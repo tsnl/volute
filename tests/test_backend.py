@@ -2473,7 +2473,7 @@ class BackendTests(unittest.TestCase):
                 "orphan-impl",
             ),
             (
-                "struct Local impl Arc<Local>: Drop = def drop(self) = () struct Main def main() = ()",
+                "struct Local impl Arc<Local>: Index<Int32, Int32> = def index(self, key: Int32) -> Int32 = 0 struct Main def main() = ()",
                 "orphan-impl",
             ),
             (
@@ -2523,118 +2523,6 @@ class BackendTests(unittest.TestCase):
         self.assertIn('declare void @"ffi_take_ptr"(ptr', ptr_ir)
         self.assertIn("store ptr", ptr_ir)
         self.assertIn("load ptr", ptr_ir)
-
-    def test_drop_trait_resolution_and_diagnostics(self) -> None:
-        prog = elaborate_text(
-            textwrap.dedent("""\
-                struct Handle { fd: Int32 }
-                impl Handle: Drop =
-                  def drop(self) = ()
-
-                struct Quiet { id: Int32 }
-                impl Quiet: Drop =
-                  def drop(self) noa = ()
-
-                struct Holder<T> { item: T }
-                for<T: Eq>
-                impl Holder<T>: Drop =
-                  def drop(self) = ()
-
-                struct Plain { x: Int32 }
-
-                struct Main
-                  def probe(
-                    h: Handle,
-                    q: Quiet,
-                    b: Holder<Int32>,
-                    f: Holder<Float64>,
-                    p: Plain,
-                  ) = ()
-                  def main() = ()
-                """)
-        )
-        main_impl = prog.entry.owner
-        assert isinstance(main_impl, tir.ImplDecl)
-        probe = main_impl.methods["probe"]
-        handle_ty, quiet_ty, holder_ty, float_holder_ty, plain_ty = (
-            ty for _, ty in probe.params
-        )
-
-        h_drop = tir.resolve_drop_impl(prog.impls_by_trait, prog.drop_trait, handle_ty)
-        assert h_drop is not None
-        self.assertEqual(h_drop[0].name, "drop")
-        self.assertFalse(h_drop[0].noa)
-        self.assertEqual(h_drop[2], ())
-
-        q_drop = tir.resolve_drop_impl(prog.impls_by_trait, prog.drop_trait, quiet_ty)
-        assert q_drop is not None
-        self.assertTrue(q_drop[0].noa)
-
-        b_drop = tir.resolve_drop_impl(prog.impls_by_trait, prog.drop_trait, holder_ty)
-        assert b_drop is not None
-        self.assertEqual(b_drop[2], (tir.INT32,))
-
-        self.assertIsNone(
-            tir.resolve_drop_impl(prog.impls_by_trait, prog.drop_trait, float_holder_ty)
-        )
-
-        self.assertIsNone(
-            tir.resolve_drop_impl(prog.impls_by_trait, prog.drop_trait, plain_ty)
-        )
-        self.assertIsNone(
-            tir.resolve_drop_impl(prog.impls_by_trait, prog.drop_trait, tir.INT32)
-        )
-
-        failures = (
-            (
-                "struct S impl S: Drop struct Main def main() = ()",
-                "missing-implementation",
-            ),
-            (
-                "struct S impl S: Drop = def drop(self) -> Int32 = 0 struct Main def main() = ()",
-                "signature-mismatch",
-            ),
-            (
-                "impl Int32: Drop = def drop(self) = () struct Main def main() = ()",
-                "orphan-impl",
-            ),
-            (
-                "for<T> impl Arc<T>: Drop = def drop(self) = () struct Main def main() = ()",
-                "orphan-impl",
-            ),
-            (
-                "struct S impl S: Drop = def drop(self) = () impl S: Drop = def drop(self) = () struct Main def main() = ()",
-                "overlapping-impls",
-            ),
-        )
-        for bad, err_id in failures:
-            with self.subTest(bad=bad), self.assertRaises(UserError) as raised:
-                elaborate_text(bad)
-            self.assertEqual(raised.exception.id, err_id)
-
-        # Cyclic conditional `Drop` bounds raise `bound-cycle` rather than `RecursionError`.
-        cyclic_prog = elaborate_text(
-            textwrap.dedent("""\
-                trait A
-                trait B
-                for<T: B> impl T: A
-                for<T: A> impl T: B
-                struct Cyclic<T> { x: T }
-                for<T: A> impl Cyclic<T>: Drop =
-                  def drop(self) = ()
-                struct Main
-                  def probe(c: Cyclic<Int32>) = ()
-                  def main() = ()
-                """)
-        )
-        cyclic_owner = cyclic_prog.entry.owner
-        assert isinstance(cyclic_owner, tir.ImplDecl)
-        cyclic_ty = cyclic_owner.methods["probe"].params[0][1]
-        with self.assertRaises(UserError) as raised:
-            tir.resolve_drop_impl(
-                cyclic_prog.impls_by_trait, cyclic_prog.drop_trait, cyclic_ty
-            )
-        self.assertEqual(raised.exception.id, "bound-cycle")
 
     def test_natural_c_alignment_layouts(self) -> None:
         prog = elaborate_text(
@@ -3225,99 +3113,73 @@ class BackendTests(unittest.TestCase):
             ):
                 run(main_program(bad))
 
-        # 2. `Drop` trait runtime execution order: value `Drop`, zero-field `Drop`,
-        #    shared `Arc<Guard>` dropping exactly once, `Span<Guard>::set` dropping
-        #    replaced element, and `Guard` with inner RC `Text` leaking zero bytes.
-        drop_program = textwrap.dedent("""\
-            struct Print
-              extern def print(text: Text) from "volute_runtime__print_utf8"
-
+        # 2. Structs that hold RC `Text`: a shared `Arc<Guard>` read through both
+        #    of its references, and `Span<Guard>::set` replacing an element, leave
+        #    nothing allocated.
+        guards = textwrap.dedent("""\
             struct Guard { id: Int32, label: Text }
-            impl Guard: Drop =
-              def drop(self) = Print::print(fmt("drop({}:{})\\n", self.id, self.label))
 
-            struct ScopeTag
-            impl ScopeTag: Drop =
-              def drop(self) = Print::print("scope_end\\n")
-
-            struct Main
+            struct Guards
               def touch(a: Arc<Guard>, b: Arc<Guard>) -> Int32 = a.get().id + b.get().id
-              def main() =
-                let _ = ScopeTag {} in
-                let shared = Arc::new(Guard { id = 1, label = fmt("s{}", 1) }) in
-                let _ = Main::touch(shared, shared) in
-                let gs = [
-                  Guard { id = 2, label = fmt("a{}", 2) },
-                  Guard { id = 3, label = fmt("b{}", 3) },
-                ].span() in
-                let gs = gs.set(0, Guard { id = 4, label = fmt("c{}", 4) }) in
-                Print::print(fmt("len={}\\n", gs.len()))
-            """)
-        self.assertEqual(
-            run(drop_program),
-            "scope_end\n"
-            "drop(1:s1)\n"
-            "drop(1:s1)\n"
-            "drop(1:s1)\n"
-            "drop(2:a2)\n"
-            "drop(4:c4)\n"
-            "drop(3:b3)\n"
-            "len=2\n",
-        )
-        # Shared `Arc<Guard>` without `.get()` copies drops `Guard` strictly ONCE!
-        arc_once_program = textwrap.dedent("""\
-            struct Print
-              extern def print(text: Text) from "volute_runtime__print_utf8"
-
-            struct Guard { id: Int32, label: Text }
-            impl Guard: Drop =
-              def drop(self) = Print::print(fmt("drop({}:{})\\n", self.id, self.label))
-
-            struct Main
-              def keep_both(a: Arc<Guard>, b: Arc<Guard>) =
-                Print::print("inside\\n");
+              def keep_one(a: Arc<Guard>, b: Arc<Guard>) -> Text =
                 let _ = a in
-                let _ = b in
-                Print::print("done\\n")
-              def main() =
-                let g = Arc::new(Guard { id = 7, label = fmt("once{}", 7) }) in
-                Main::keep_both(g, g)
+                b.get().label
             """)
-        self.assertEqual(
-            run(arc_once_program),
-            "inside\ndrop(7:once7)\ndone\n",
-        )
+        guards_body = textwrap.dedent("""\
+            let shared = Arc::new(Guard { id = 1, label = fmt("s{}", 1) }) in
+            let gs = [
+              Guard { id = 2, label = fmt("a{}", 2) },
+              Guard { id = 3, label = fmt("b{}", 3) },
+            ].span() in
+            let gs = gs.set(0, Guard { id = 4, label = fmt("c{}", 4) }) in
+            show(fmt(
+              "{} {} {} {}",
+              Guards::touch(shared, shared),
+              Guards::keep_one(shared, shared),
+              gs[0].label,
+              gs.len(),
+            ))
+            """)
+        self.assertEqual(run(main_program(guards_body, guards)), "2 s1 c4 2\n")
         # `Span::raw()` keeps its backing `Span<T>` alive across `Ptr<T>` uses
         # (both straight-line and merged across `if` branches, and when `s` is
         # simultaneously passed by value alongside `s.raw()`).
         raw_lifetime = textwrap.dedent("""\
-            struct Guard { id: Int32 }
-            impl Guard: Drop =
-              def drop(self) = Print::print(fmt("drop({})\\n", self.id))
-
             struct Sum
               def make(n: Int32) -> Span<Int32> =
                 Span::alloc<Int32>(3, n).set(1, n + 10).set(2, n + 20)
               def both(p: Ptr<Int32>, s: Span<Int32>) -> Int32 =
                 let _ = p in
                 s[0] + s[1] + s[2]
-              def use_guard_ptr(p: Ptr<Guard>) =
+              def use_ptr(p: Ptr<Text>) =
                 let _ = p in
                 Print::print("used\\n")
               def branch_raw(cond: Bool) =
-                let s1 = [Guard { id = 1 }].span() in
-                let s2 = [Guard { id = 2 }].span() in
+                let s1 = [fmt("a{}", 1)].span() in
+                let s2 = [fmt("b{}", 2)].span() in
                 let p = if cond then s1.raw() else s2.raw() in
-                Sum::use_guard_ptr(p)
+                Sum::use_ptr(p)
             """)
+        raw_program = main_program(
+            "let s = Sum::make(5) in show(Sum::both(s.raw(), s)); Sum::branch_raw(true)",
+            raw_lifetime,
+        )
+        self.assertEqual(run(raw_program), "45\nused\n")
+        # Both spans are still owned when the pointer is used, and die after it.
+        branch_raw = next(
+            f for f in compile_text(raw_program).functions if "branch_raw" in f.name
+        )
+        use_at = next(
+            i
+            for i, stmt in enumerate(branch_raw.body)
+            if isinstance(stmt, mir.Call) and "use_ptr" in stmt.callee
+        )
+        use = branch_raw.body[use_at]
+        assert isinstance(use, mir.Call)
+        self.assertEqual(len(use.live_rc), 2)
         self.assertEqual(
-            run(
-                main_program(
-                    "let s = Sum::make(5) in show(Sum::both(s.raw(), s)); Sum::branch_raw(true)",
-                    raw_lifetime,
-                )
-            ),
-            "45\nused\ndrop(1)\ndrop(2)\n",
+            [type(stmt) for stmt in branch_raw.body[use_at + 1 :]],
+            [mir.Drop, mir.Drop, mir.Return],
         )
         # Aborting `if` branch with a non-never call while an RC local is live in sibling branch.
         abort_branch = textwrap.dedent("""\
@@ -3338,57 +3200,6 @@ class BackendTests(unittest.TestCase):
             ),
             "ok1\n",
         )
-        # Destructuring `let Handle { ... } = self` and rebinding `let h = self` inside
-        # `Drop::drop(self)` must NOT re-arm `Drop::drop` into infinite recursion.
-        drop_destructure = textwrap.dedent("""\
-            struct Print
-              extern def print(text: Text) from "volute_runtime__print_utf8"
-
-            struct Handle { id: Int32, name: Text }
-            impl Handle: Drop =
-              def drop(self) =
-                let h = self in
-                let Handle { id, name } = h in
-                Print::print(fmt("free({}:{})\\n", id, name))
-
-            struct Tag
-            impl Tag: Drop =
-              def drop(self) =
-                let t = self in
-                let _ = t in
-                Print::print("tag\\n")
-
-            struct Main
-              def main() =
-                let _ = Handle { id = 9, name = fmt("h{}", 9) } in
-                let _ = Tag {} in
-                Print::print("end\\n")
-            """)
-        self.assertEqual(run(drop_destructure), "free(9:h9)\ntag\nend\n")
-        # `extern def drop(self)` inside `impl ...: Drop` is rejected at elaboration.
-        with self.assertRaises(UserError) as err:
-            elaborate_text(
-                textwrap.dedent("""\
-                    struct Bad
-                    impl Bad: Drop =
-                      extern def drop(self) from "c_bad_drop"
-                    struct Main
-                      def main() = ()
-                    """)
-            )
-        self.assertEqual(err.exception.id, "extern-signature")
-        # `impl <ExternStruct>: Drop` is rejected at elaboration.
-        with self.assertRaises(UserError) as err2:
-            elaborate_text(
-                textwrap.dedent("""\
-                    struct extern HostObj
-                    impl HostObj: Drop =
-                      def drop(self) = ()
-                    struct Main
-                      def main() = ()
-                    """)
-            )
-        self.assertEqual(err2.exception.id, "extern-signature")
 
     @unittest.skipUnless(HAS_TOOLS, "clang and ninja are required")
     def test_tco_and_constant_stack_drop_at_o0(self) -> None:

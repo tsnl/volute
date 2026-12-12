@@ -44,7 +44,7 @@ def apply(program: mir.Program) -> mir.Program:
         ).run()
         for fn in program.functions
     )
-    transformed = specialize_trmc(transformed, never_callees, program.boxes)
+    transformed = specialize_trmc(transformed, never_callees)
     result = replace(program, functions=transformed)
     verify(result)
     return result
@@ -99,21 +99,6 @@ def stmt_diverges(stmt: mir.Stmt, never_callees: frozenset[str]) -> bool:
 def box_size_key(boxes: tuple[mir.BoxDesc, ...], box_id: int) -> tuple[int, int]:
     desc = boxes[box_id]
     return (desc.header, desc.payload.size)
-
-
-def has_inline_drop(plan: mir.RcPlan | None) -> bool:
-    """True when `plan` contains an inline `Drop` impl (whose copy/drop count is observable)."""
-    match plan:
-        case mir.RcDrop():
-            return True
-        case mir.RcFields(fields=fields):
-            return any(has_inline_drop(c) for _, c in fields)
-        case mir.RcArray(element=elem):
-            return has_inline_drop(elem)
-        case mir.RcCases(cases=cases):
-            return any(has_inline_drop(c) for _, c in cases)
-        case _:
-            return False
 
 
 @dataclass
@@ -186,7 +171,6 @@ class FnPerceus:
                 i + 1 < len(stmts)
                 and isinstance(stmt, mir.LoadArc)
                 and stmt.dst is not None
-                and not has_inline_drop(self.boxes[stmt.box_id].payload.rc)
             ):
                 nxt = stmts[i + 1]
                 if isinstance(nxt, mir.Drop) and nxt.local == stmt.src:
@@ -454,16 +438,9 @@ def compute_borrowed_params(
 ) -> dict[str, frozenset[int]]:
     """Compute greatest fixed point of read-only borrowed parameter indices per internal function."""
     pinned: set[str] = set()
-    for b in program.boxes:
-        collect_rc_drop_fns(b.payload.rc, pinned)
-    for sb in program.span_bufs:
-        collect_rc_drop_fns(sb.element.rc, pinned)
     for fn in program.functions:
         if fn.export is not None:
             pinned.add(fn.name)
-        collect_rc_drop_fns(fn.result_rc, pinned)
-        for decl in fn.locals:
-            collect_rc_drop_fns(decl.layout.rc, pinned)
         for stmt in iter_stmts(fn.body):
             match stmt:
                 case mir.TaskStart(entry_fn=ef):
@@ -559,23 +536,6 @@ def compute_borrowed_params(
     return {name: frozenset(idxs) for name, idxs in borrowed.items() if idxs}
 
 
-def collect_rc_drop_fns(plan: mir.RcPlan | None, out: set[str]) -> None:
-    match plan:
-        case mir.RcDrop(drop_fn=name, inner=inner):
-            out.add(name)
-            collect_rc_drop_fns(inner, out)
-        case mir.RcFields(fields=fields):
-            for _, child in fields:
-                collect_rc_drop_fns(child, out)
-        case mir.RcArray(element=elem):
-            collect_rc_drop_fns(elem, out)
-        case mir.RcCases(cases=cases):
-            for _, child in cases:
-                collect_rc_drop_fns(child, out)
-        case _:
-            pass
-
-
 def iter_stmts(stmts: tuple[mir.Stmt, ...]) -> list[mir.Stmt]:
     out: list[mir.Stmt] = []
     for stmt in stmts:
@@ -620,12 +580,11 @@ def tail_calls_in(
 def specialize_trmc(
     functions: tuple[mir.Function, ...],
     never_callees: frozenset[str],
-    boxes: tuple[mir.BoxDesc, ...],
 ) -> tuple[mir.Function, ...]:
     """Generate `$into` TRMC variants for recursive `Arc<T>`-returning tail-constructor functions."""
     eligible: dict[str, int] = {}
     for fn in functions:
-        bid = trmc_box_id(fn, boxes)
+        bid = trmc_box_id(fn)
         if bid is not None:
             eligible[fn.name] = bid
     if not eligible:
@@ -974,14 +933,13 @@ def match_trmc_site(
     return call, asm.tag, other_fields, hole_off, alloc.reuse
 
 
-def trmc_box_id(fn: mir.Function, boxes: tuple[mir.BoxDesc, ...]) -> int | None:
+def trmc_box_id(fn: mir.Function) -> int | None:
     if (
         fn.export is None
         and not fn.returns_never
         and fn.ret_slot is None
         and isinstance(fn.result_rc, mir.RcArc)
         and not fn.result_rc.nullable
-        and not isinstance(boxes[fn.result_rc.box_id].payload.rc, mir.RcDrop)
     ):
         return fn.result_rc.box_id
     return None

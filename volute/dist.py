@@ -12,7 +12,7 @@ from . import llvm, mir, vocab
 from .excepts import UserError
 from .source import Cursor, File, Loc, Span
 
-__all__ = ["build", "execute", "resolve_ninja", "runtime_dir"]
+__all__ = ["build", "execute", "fcontext_filename", "resolve_ninja", "runtime_dir"]
 
 
 #

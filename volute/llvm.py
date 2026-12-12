@@ -161,8 +161,6 @@ RESERVED_LINK_NAMES: frozenset[str] = frozenset(
         "volute_cont_resume",
         "volute_cont_bind",
         "volute_cont_drop",
-        "volute_drop_enter",
-        "volute_drop_exit",
         "VoluteHostRef",
         "VoluteSpan",
     )
@@ -391,12 +389,6 @@ class Emitter:
     def volute_cont_drop_fn(self) -> ir.Function:
         return self.declare_external("volute_cont_drop", VOID, [PTR])
 
-    def volute_drop_enter_fn(self) -> ir.Function:
-        return self.declare_external("volute_drop_enter", VOID, [PTR])
-
-    def volute_drop_exit_fn(self) -> ir.Function:
-        return self.declare_external("volute_drop_exit", VOID, [PTR])
-
     def constant(self, data: bytes, align: int) -> ir.GlobalVariable:
         key = (data, align)
         if key not in self.constants:
@@ -534,7 +526,7 @@ class Emitter:
         match plan:
             case None:
                 return False
-            case mir.RcDrop() | mir.RcHostRef() | mir.RcCont() | mir.RcReuse():
+            case mir.RcHostRef() | mir.RcCont() | mir.RcReuse():
                 return True
             case mir.RcArc(box_id=bid):
                 key = ("arc", bid)
@@ -797,33 +789,6 @@ class Emitter:
                 tok = b.load(base, typ=PTR, align=mir.PTR_SIZE)
                 b.call(self.drop_reuse_fn(bid), [tok], cconv="tailcc", tail=MUST_TAIL)
                 b.ret_void()
-            case mir.RcDrop(drop_fn=drop_name, size=size, align=align, inner=inner):
-                if retain:
-                    if inner is not None:
-                        b.call(
-                            self.rc_helper(inner, True),
-                            [base],
-                            cconv="tailcc",
-                            tail=MUST_TAIL,
-                        )
-                    b.ret_void()
-                else:
-                    guard = alloca_opaque(
-                        b,
-                        ir.ArrayType(I8, mir.PTR_SIZE * 2),
-                        mir.PTR_SIZE,
-                        "drop_guard",
-                    )
-                    target = self.funcs[drop_name]
-                    val = b.load(
-                        base,
-                        typ=agg_param_type(mir.Layout(size, align, None)),
-                        align=align,
-                    )
-                    b.call(self.volute_drop_enter_fn(), [guard])
-                    b.call(target, [val], cconv="tailcc")
-                    b.call(self.volute_drop_exit_fn(), [guard])
-                    b.ret_void()
             case mir.RcFields(fields=fields):
                 for off, child in fields[:-1]:
                     b.call(

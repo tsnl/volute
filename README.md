@@ -1,7 +1,7 @@
 # `volute`
 
 A small, pure functional, value-oriented programming language with Perceus
-reference counting, `Drop`, guaranteed `tailcc` tail-call optimization,
+reference counting, guaranteed `tailcc` tail-call optimization,
 stackful coroutines, and an LLVM IR backend (`llvmlite` + `clang` + `ninja`)
 targeting 64-bit native executables (`x86_64` / `aarch64` on Linux, macOS, and
 Windows).
@@ -51,11 +51,9 @@ struct Print
   use natural C11 alignment. `Arc<T>` is a single-word stb-style reference-counted
   pointer (`rc` at `ptr - 8`); `Span<T>` is a 3-word `{ data, len, box }`
   bounds-checked slice with O(1) zero-copy `subspan` and Perceus copy-on-write
-  `set`; `Ptr<T>` is an opaque raw FFI pointer. `trait Drop` runs cleanup on
-  each owned copy of a value as it dies (once for a payload that stays inside
-  its `Arc<T>`), with O(1)-stack drops on recursive types. Dying boxes are
-  reused in place, and recursion that ends in a constructor, such as `map` over
-  a list, runs in O(1) stack.
+  `set`; `Ptr<T>` is an opaque raw FFI pointer. Recursive types drop in O(1)
+  stack, dying boxes are reused in place, and recursion that ends in a
+  constructor, such as `map` over a list, runs in O(1) stack.
 - **Static guarantees**: `noa` statically verifies that a function's body
   never heap-allocates; traits and bounded generics check once at declaration
   and monomorphize; `match` is exhaustive; `perceus.verify` statically checks

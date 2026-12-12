@@ -289,13 +289,12 @@ class CoroutineTests(unittest.TestCase):
 
     @unittest.skipUnless(HAS_TOOLS, "clang is required")
     def test_abandoned_cont_and_task_forced_unwind_drop_zero_leaks(self) -> None:
-        # Abandoning an unresumed `Cont<T>` runs `Drop::drop` and Perceus RC
-        # cleanup on EVERY live local across multiple nested call frames on the
-        # fiber stack, leaving ZERO leaked bytes (`volute_report_leaks() == 0`).
-        decls = textwrap.dedent("""\
-            struct Guard { id: Int32, label: Text }
-            impl Guard: Drop =
-              def drop(self) = Print::print(fmt("drop({}:{})\\n", self.id, self.label))
+        # Abandoning an unresumed `Cont<T>` releases EVERY live local across
+        # multiple nested call frames on the fiber stack, there and then,
+        # leaving ZERO leaked bytes (`volute_report_leaks() == 0`).
+        decls = GUARD + textwrap.dedent("""\
+            struct Held { guard: Guard, label: Text }
+              def id(self) -> Int32 = self.guard.id()
 
             struct Ops
               def abandon(k: Cont<Int32>) =
@@ -303,91 +302,75 @@ class CoroutineTests(unittest.TestCase):
                 let _ = k in
                 Print::print("abandoned\\n")
 
-              def bind_and_drop(k: Cont<Guard>) =
+              def bind_and_drop(k: Cont<Held>) =
                 Print::print("binding\\n");
-                let t = k.bind(Guard { id = 99, label = fmt("bound{}", 99) }) in
+                let t = k.bind(Held { guard = Guard::make(99), label = fmt("bound{}", 99) }) in
                 let _ = t in
                 Print::print("unbound_dropped\\n")
 
             struct UnwindBody { mode: Int32 }
             impl UnwindBody: TaskFn =
               def run(self) =
-                let g1 = Guard { id = 1, label = fmt("outer{}", 1) } in
-                let s1 = [Guard { id = 2, label = fmt("span{}", 2) }].span() in
+                let g1 = Held { guard = Guard::make(1), label = fmt("outer{}", 1) } in
+                let s1 = [Held { guard = Guard::make(2), label = fmt("span{}", 2) }].span() in
                 let _ = UnwindBody::mid(self.mode) in
-                Print::print(fmt("UNREACHABLE {} {}\\n", g1.id, s1.len()))
+                Print::print(fmt("UNREACHABLE {} {}\\n", g1.id(), s1.len()))
 
             impl UnwindBody =
               def mid(mode: Int32) -> Int32 =
-                let g3 = Arc::new(Guard { id = 3, label = fmt("arc{}", 3) }) in
+                let g3 = Arc::new(Held { guard = Guard::make(3), label = fmt("arc{}", 3) }) in
                 let r = UnwindBody::inner(mode) in
-                r + g3.get().id
+                r + g3.get().id()
 
               def inner(mode: Int32) -> Int32 =
-                let g4 = Guard { id = 4, label = fmt("inner{}", 4) } in
+                let g4 = Held { guard = Guard::make(4), label = fmt("inner{}", 4) } in
                 if mode == 0 then
                   let v = await Ops::abandon() in
-                  v + g4.id
+                  v + g4.id()
                 else
                   let g5 = await Ops::bind_and_drop() in
-                  g5.id + g4.id
+                  g5.id() + g4.id()
+
+            struct UnrunBody { g: Held }
+            impl UnrunBody: TaskFn =
+              def run(self) = Print::print(fmt("UNREACHABLE {}\\n", self.g.id()))
             """)
         body = textwrap.dedent("""\
             Task::start(UnwindBody { mode = 0 }, Task::default_stack_size()).run();
             Task::start(UnwindBody { mode = 1 }, Task::default_stack_size()).run();
             let unrun = Task::start(
-              UnrunBody { g = Guard { id = 77, label = fmt("never{}", 77) } },
+              UnrunBody { g = Held { guard = Guard::make(77), label = fmt("never{}", 77) } },
               Task::default_stack_size(),
             ) in
             let _ = unrun in
             Print::print("all_clean\\n")
             """)
-        unrun_decl = textwrap.dedent("""\
-            struct UnrunBody { g: Guard }
-            impl UnrunBody: TaskFn =
-              def run(self) = Print::print(fmt("UNREACHABLE {}\\n", self.g.id))
-            """)
-        output = run(main_program(body, decls + "\n" + unrun_decl))
         expected = (
             "abandoning\n"
-            "drop(4:inner4)\n"
-            "drop(3:arc3)\n"
-            "drop(2:span2)\n"
-            "drop(1:outer1)\n"
+            "drop(4)\n"
+            "drop(3)\n"
+            "drop(2)\n"
+            "drop(1)\n"
             "abandoned\n"
             "binding\n"
-            "drop(99:bound99)\n"
-            "drop(4:inner4)\n"
-            "drop(3:arc3)\n"
-            "drop(2:span2)\n"
-            "drop(1:outer1)\n"
+            "drop(99)\n"
+            "drop(4)\n"
+            "drop(3)\n"
+            "drop(2)\n"
+            "drop(1)\n"
             "unbound_dropped\n"
-            "drop(77:never77)\n"
+            "drop(77)\n"
             "all_clean\n"
         )
-        self.assertEqual(output, expected)
-        # Also verify `-O2 -flto` compiles and force-unwinds cleanly with zero leaks.
-        with tempfile.TemporaryDirectory() as directory:
-            entry = dist.build(
-                compile_text(main_program(body, decls + "\n" + unrun_decl)),
-                Path(directory) / "coro_o2",
-                opt_level="2",
-            )
-            proc = subprocess.run(
-                (str(entry),), capture_output=True, text=True, check=True
-            )
-            self.assertEqual(proc.stderr, "")
-            self.assertEqual(proc.stdout, expected)
+        self.assertEqual(run_with_guards(main_program(body, decls)), expected)
+        # `-O2` force-unwinds as cleanly, with zero leaks.
+        self.assertEqual(run_with_guards(main_program(body, decls), "-O2"), expected)
 
     @unittest.skipUnless(HAS_TOOLS, "clang is required")
     def test_nested_forced_unwind_fiber_holding_another_cont(self) -> None:
         # Fiber X holds a live `Cont<Int32>` for suspended Fiber Y when Fiber X
         # itself is abandoned; unwinding X must re-entrantly unwind Y with zero leaks.
-        decls = textwrap.dedent("""\
-            struct Guard { tag: Text }
-            impl Guard: Drop =
-              def drop(self) = Print::print(fmt("drop({})\\n", self.tag))
-
+        decls = GUARD + textwrap.dedent("""\
             struct Ops
               def handoff_to_x(ky: Cont<Int32>) =
                 Task::start(FiberX { ky = ky }, Task::default_stack_size()).run()
@@ -400,33 +383,31 @@ class CoroutineTests(unittest.TestCase):
             struct FiberY
             impl FiberY: TaskFn =
               def run(self) =
-                let gy = Guard { tag = fmt("y{}", 1) } in
+                let gy = Guard::make(1) in
+                let label = fmt("y{}", 1) in
                 let v = await Ops::handoff_to_x() in
-                Print::print(fmt("UNREACHABLE {} {}\\n", v, gy.tag))
+                Print::print(fmt("UNREACHABLE {} {} {}\\n", v, gy.id(), label))
 
             struct FiberX { ky: Cont<Int32> }
             impl FiberX: TaskFn =
               def run(self) =
-                let gx = Guard { tag = fmt("x{}", 1) } in
+                let gx = Guard::make(2) in
+                let label = fmt("x{}", 2) in
                 let v = await Ops::abandon_x() in
                 self.ky.resume(v);
-                Print::print(fmt("UNREACHABLE {}\\n", gx.tag))
+                Print::print(fmt("UNREACHABLE {} {}\\n", gx.id(), label))
             """)
         body = "Task::start(FiberY {}, Task::default_stack_size()).run()"
         self.assertEqual(
-            run(main_program(body, decls)),
-            "drop_x\ndrop(x1)\ndrop(y1)\nafter_x\n",
+            run_with_guards(main_program(body, decls)),
+            "drop_x\ndrop(2)\ndrop(1)\nafter_x\n",
         )
 
     @unittest.skipUnless(HAS_TOOLS, "clang is required")
     def test_nested_handler_await_cont_never_and_stack_overflow_guard(self) -> None:
         # 1. An inner fiber's await handler calls `await` on the outer fiber;
         #    both resuming AND abandoning the outer fiber work cleanly with zero leaks.
-        nested_handler = textwrap.dedent("""\
-            struct Guard { tag: Text }
-            impl Guard: Drop =
-              def drop(self) = Print::print(fmt("drop({})\\n", self.tag))
-
+        nested_handler = GUARD + textwrap.dedent("""\
             struct Ops
               def outer_resume(k: Cont<Int32>) = k.resume(40)
               def outer_abandon(k: Cont<Int32>) =
@@ -444,40 +425,38 @@ class CoroutineTests(unittest.TestCase):
             struct Inner { abandon: Bool }
             impl Inner: TaskFn =
               def run(self) =
-                let gi = Guard { tag = fmt("inner{}", 1) } in
+                let gi = Guard::make(1) in
+                let label = fmt("inner{}", 1) in
                 let res = await Ops::inner_handler(self.abandon) in
-                Print::print(fmt("inner_res={} {}\\n", res, gi.tag))
+                Print::print(fmt("inner_res={} {} {}\\n", res, gi.id(), label))
 
             struct Outer { abandon: Bool }
             impl Outer: TaskFn =
               def run(self) =
-                let go = Guard { tag = fmt("outer{}", 1) } in
+                let go = Guard::make(2) in
+                let label = fmt("outer{}", 2) in
                 Task::start(Inner { abandon = self.abandon }, Task::default_stack_size()).run();
-                Print::print(fmt("outer_done {}\\n", go.tag))
+                Print::print(fmt("outer_done {} {}\\n", go.id(), label))
             """)
         self.assertEqual(
-            run(
+            run_with_guards(
                 main_program(
                     "Task::start(Outer { abandon = false }, Task::default_stack_size()).run();"
                     "Task::start(Outer { abandon = true }, Task::default_stack_size()).run()",
                     nested_handler,
                 )
             ),
-            "drop(inner1)\n"
-            "inner_res=42 inner1\n"
-            "drop(outer1)\n"
-            "outer_done outer1\n"
-            "drop(inner1)\n"
-            "drop(outer1)\n"
+            "drop(1)\n"
+            "inner_res=42 1 inner1\n"
+            "drop(2)\n"
+            "outer_done 2 outer2\n"
+            "drop(1)\n"
+            "drop(2)\n"
             "outer_abandoned\n",
         )
 
         # 2. `await` on `Cont<Never>` diverges cleanly (in `if` branch with sibling RC).
-        cont_never = textwrap.dedent("""\
-            struct Guard { tag: Text }
-            impl Guard: Drop =
-              def drop(self) = Print::print(fmt("drop({})\\n", self.tag))
-
+        cont_never = GUARD + textwrap.dedent("""\
             struct Abort
               def stop(k: Cont<Never>) =
                 let _ = k in
@@ -486,18 +465,19 @@ class CoroutineTests(unittest.TestCase):
             struct NeverBody
             impl NeverBody: TaskFn =
               def run(self) =
-                let g = Guard { tag = fmt("n{}", 1) } in
+                let g = Guard::make(1) in
+                let label = fmt("n{}", 1) in
                 let x: Int32 = if false then 1 else await Abort::stop() in
-                Print::print(fmt("UNREACHABLE {} {}\\n", x, g.tag))
+                Print::print(fmt("UNREACHABLE {} {} {}\\n", x, g.id(), label))
             """)
         self.assertEqual(
-            run(
+            run_with_guards(
                 main_program(
                     "Task::start(NeverBody {}, Task::default_stack_size()).run()",
                     cont_never,
                 )
             ),
-            "drop(n1)\nstopped\n",
+            "drop(1)\nstopped\n",
         )
 
         # 3. Overflowing `stack_size` traps cleanly instead of wrapping to 0.
@@ -514,20 +494,18 @@ class CoroutineTests(unittest.TestCase):
                 )
             )
 
-        # 4. Queued resumed fiber's `resume_slot` RC/`Drop` payload is dropped
-        #    (zero leaks) when an outer await abandons the enclosing trampoline.
-        queued_resume_unwind = textwrap.dedent("""\
-            struct Guard { tag: Text }
-            impl Guard: Drop =
-              def drop(self) = Print::print(fmt("drop({})\\n", self.tag))
+        # 4. Queued resumed fiber's `resume_slot` RC payload is dropped (zero
+        #    leaks) when an outer await abandons the enclosing trampoline.
+        queued_resume_unwind = GUARD + textwrap.dedent("""\
+            struct Held { guard: Guard, label: Text }
 
             struct Ops
               def outer_abandon(k: Cont<Int32>) =
                 let _ = k in
                 Print::print("abandoned\\n")
 
-              def resume_then_abandon(use_bind: Bool, ki: Cont<Guard>) =
-                let payload = Guard { tag = fmt("res{}", 1) } in
+              def resume_then_abandon(use_bind: Bool, ki: Cont<Held>) =
+                let payload = Held { guard = Guard::make(7), label = fmt("res{}", 7) } in
                 if use_bind then
                   ki.bind(payload).run();
                   let _ = await Ops::outer_abandon() in ()
@@ -538,9 +516,9 @@ class CoroutineTests(unittest.TestCase):
             struct Inner { use_bind: Bool }
             impl Inner: TaskFn =
               def run(self) =
-                let gi = Guard { tag = fmt("inner{}", 1) } in
+                let gi = Guard::make(1) in
                 let r = await Ops::resume_then_abandon(self.use_bind) in
-                Print::print(fmt("UNREACHABLE {} {}\\n", gi.tag, r.tag))
+                Print::print(fmt("UNREACHABLE {} {}\\n", gi.id(), r.label))
 
             struct Outer { use_bind: Bool }
             impl Outer: TaskFn =
@@ -548,50 +526,15 @@ class CoroutineTests(unittest.TestCase):
                 Task::start(Inner { use_bind = self.use_bind }, Task::default_stack_size()).run()
             """)
         self.assertEqual(
-            run(
+            run_with_guards(
                 main_program(
                     "Task::start(Outer { use_bind = false }, Task::default_stack_size()).run();"
                     "Task::start(Outer { use_bind = true }, Task::default_stack_size()).run()",
                     queued_resume_unwind,
                 )
             ),
-            "drop(res1)\ndrop(inner1)\nabandoned\n"
-            "drop(res1)\ndrop(inner1)\nabandoned\n",
+            "drop(7)\ndrop(1)\nabandoned\ndrop(7)\ndrop(1)\nabandoned\n",
         )
-
-        # 5. `await` inside `Drop::drop` during normal scope exit (direct and via `Arc`)
-        #    traps cleanly instead of unwinding past compiler-generated RC helpers.
-        for drop_body in (
-            "let _ = BadDrop { tag = 1 } in ()",
-            "let _ = Arc::new(BadDrop { tag = 1 }) in ()",
-        ):
-            drop_await = textwrap.dedent(f"""\
-                struct Ops
-                  def abandon(k: Cont<Unit>) =
-                    let _ = k in ()
-
-                struct BadDrop {{ tag: Int32 }}
-                impl BadDrop: Drop =
-                  def drop(self) = await Ops::abandon()
-
-                struct Driver
-                impl Driver: TaskFn =
-                  def run(self) =
-                    {drop_body}
-                """)
-            with tempfile.TemporaryDirectory() as td:
-                binary = dist.build(
-                    compile_text(
-                        main_program(
-                            "Task::start(Driver {}, Task::default_stack_size()).run()",
-                            drop_await,
-                        )
-                    ),
-                    Path(td) / "main",
-                )
-                proc = subprocess.run([str(binary)], capture_output=True, text=True)
-            self.assertNotEqual(proc.returncode, 0)
-            self.assertIn("await called outside of a Task", proc.stderr)
 
     def test_zero_cost_no_landingpad_for_noa_or_empty_live_rc(self) -> None:
         src = main_program(
@@ -667,14 +610,10 @@ class CoroutineTests(unittest.TestCase):
     def test_trmc_forced_unwind_drops_partial_chain_zero_leaks(self) -> None:
         # Forced coroutine unwind mid-way through a TRMC `lmap$into` drops the
         # already-allocated partial chain (ending in the `NULL` hole) with zero leaks.
-        decls = textwrap.dedent("""\
-            struct Guard { tag: Text }
-            impl Guard: Drop =
-              def drop(self) = Print::print(fmt("drop({})\\n", self.tag))
-
+        decls = GUARD + textwrap.dedent("""\
             enum List
               | Nil
-              | Cons { g: Guard, n: Int64, tail: Arc<List> }
+              | Cons { g: Guard, label: Text, n: Int64, tail: Arc<List> }
 
             struct Ops
               def step(n: Int64, k: Cont<Int64>) =
@@ -689,7 +628,8 @@ class CoroutineTests(unittest.TestCase):
                 else Ops::build(
                   n - 1,
                   Arc::new(List::Cons {
-                    g = Guard { tag = fmt("in{}", n) },
+                    g = Guard::make(Int32(n)),
+                    label = fmt("in{}", n),
                     n = n,
                     tail = acc,
                   }),
@@ -698,11 +638,12 @@ class CoroutineTests(unittest.TestCase):
               def trmc_map(xs: Arc<List>) -> Arc<List> =
                 match xs.get() with
                   | List::Nil -> Arc::new(List::Nil)
-                  | List::Cons { g, n, tail } ->
+                  | List::Cons { g, label, n, tail } ->
                     let v = await Ops::step(n) in
                     let _ = g in
                     Arc::new(List::Cons {
-                      g = Guard { tag = fmt("out{}", v) },
+                      g = Guard::make(Int32(v)),
+                      label = label.concat("!"),
                       n = v,
                       tail = Ops::trmc_map(tail),
                     })
@@ -721,17 +662,93 @@ class CoroutineTests(unittest.TestCase):
             )
         )
         self.assertTrue(any(f.name.endswith("trmc_map$into") for f in prog.functions))
-        out = run(
+        out = run_with_guards(
             main_program(
                 "Task::start(Driver {}, Task::default_stack_size()).run()",
                 decls,
             )
         )
-        # Nodes 1 and 2 constructed into partial chain (`out10`, `out20`), then unwind
-        # at node 3 drops in-flight `in3`, remaining `in4`, and partial chain `out10`/`out20`.
+        # Nodes 1 and 2 are built into the partial chain (guards 10 and 20); the
+        # unwind at node 3 then releases the node in flight (3), the one not yet
+        # reached (4), and the partial chain.
         self.assertIn("abort_at_3\n", out)
-        self.assertIn("drop(out10)\n", out)
-        self.assertIn("drop(out20)\n", out)
-        self.assertIn("drop(in3)\n", out)
-        self.assertIn("drop(in4)\n", out)
+        self.assertIn("drop(10)\n", out)
+        self.assertIn("drop(20)\n", out)
+        self.assertIn("drop(3)\n", out)
+        self.assertIn("drop(4)\n", out)
         self.assertNotIn("UNREACHABLE", out)
+
+
+#
+# A host handle that reports its release
+#
+
+
+# `Guard::make(id)` is a handle whose release prints `drop(id)`; `id` is not 0,
+# which would be a null handle.
+GUARD = textwrap.dedent("""\
+    struct extern Guard
+      extern def make(id: Int32) -> Guard from "test_guard"
+      extern def id(self) -> Int32 from "test_guard_id"
+
+    """)
+
+GUARD_C = textwrap.dedent("""\
+    #include "volute_runtime.h"
+
+    #include <stdint.h>
+    #include <stdio.h>
+
+    static void test_guard_release(void *value) {
+        printf("drop(%d)\\n", (int)(intptr_t)value);
+        fflush(stdout);
+    }
+
+    VoluteHostRef test_guard(uint32_t id) {
+        VoluteHostRef ref = { (void *)(intptr_t)id, test_guard_release };
+        return ref;
+    }
+
+    uint32_t test_guard_id(void *value) {
+        return (uint32_t)(intptr_t)value;
+    }
+    """)
+
+
+def run_with_guards(text: str, opt: str = "-O0") -> str:
+    """Build a program that uses `GUARD`, run it, and assert zero leaks."""
+    assert CLANG is not None
+    program = compile_text(text)
+    unit = llvm.emit(program)
+    rt = dist.runtime_dir().resolve()
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "main.ll").write_text(unit.ir, encoding="utf-8")
+        (root / "main_ffi.c").write_text(unit.ffi, encoding="utf-8")
+        (root / "guard.c").write_text(GUARD_C, encoding="utf-8")
+        subprocess.run(
+            (
+                CLANG,
+                opt,
+                "-fexceptions",
+                "-Wno-override-module",
+                f"-I{rt}",
+                str(root / "main.ll"),
+                str(root / "main_ffi.c"),
+                str(root / "guard.c"),
+                str(rt / "volute_runtime.c"),
+                str(rt / "volute_fiber.c"),
+                str(rt / dist.fcontext_filename(program.config)),
+                "-lm",
+                "-o",
+                str(root / "main"),
+            ),
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        result = subprocess.run(
+            (str(root / "main"),), capture_output=True, text=True, check=True
+        )
+    assert result.stderr == "", f"unexpected stderr (memory leak?):\n{result.stderr}"
+    return result.stdout

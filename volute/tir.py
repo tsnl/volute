@@ -93,7 +93,6 @@ __all__ = [
     "is_type",
     "map_types",
     "match_trait_impl",
-    "resolve_drop_impl",
     "resolve_trait_impl",
     "struct_fields_of",
     "substitute",
@@ -126,7 +125,6 @@ def elaborate(
         entry=main,
         config=config,
         impls_by_trait={tr: tuple(xs) for tr, xs in el.impls_by_trait.items()},
-        drop_trait=el.core_trait("Drop"),
         task_fn_trait=el.prelude_trait("prelude.coro", "TaskFn"),
     )
 
@@ -138,7 +136,6 @@ class Program:
     entry: MethodDecl
     config: vocab.BuildConfig
     impls_by_trait: Mapping[TraitDecl, tuple[ImplDecl, ...]]
-    drop_trait: TraitDecl
     task_fn_trait: TraitDecl
 
 
@@ -377,19 +374,6 @@ def resolve_trait_impl(
         f"missing impl of {describe_trait(trait, qualified=True)} for"
         f" {describe(receiver)}"
     )
-
-
-def resolve_drop_impl(
-    impls_by_trait: Mapping[TraitDecl, Iterable[ImplDecl]],
-    drop_trait: TraitDecl,
-    receiver: Type,
-) -> tuple[MethodDecl, ImplDecl, tuple[GenericArg, ...]] | None:
-    """Return the concrete `Drop::drop` impl for `receiver`, if any."""
-    found = find_trait_impl(impls_by_trait, TraitRef(drop_trait, ()), receiver, set())
-    if found is None:
-        return None
-    impl, bindings = found
-    return impl.methods["drop"], impl, bindings
 
 
 def describe_value(val: ValueArg) -> str:
@@ -1763,18 +1747,6 @@ class Elaborator:
             if impl.trait is not None:
                 assert pending.node.trait is not None
                 self._check_trait_bounds(impl.trait, pending.node.trait.loc)
-                if (
-                    impl.trait.decl.module.name == "prelude.core"
-                    and impl.trait.decl.name == "Drop"
-                    and isinstance(impl.target, DataType)
-                    and isinstance(impl.target.decl, ExternStructDecl)
-                ):
-                    raise UserError(
-                        impl.loc,
-                        "extern-signature",
-                        f"extern struct {impl.target.decl.name} cannot implement Drop;"
-                        " its cleanup is governed by VoluteHostRef.release",
-                    )
         for decl in self.datas:
             self.ensure_data_cases(decl)
         for trait in self.traits:
@@ -1954,16 +1926,6 @@ class Elaborator:
     ) -> None:
         assert impl.trait is not None
         trait_decl = impl.trait.decl
-        if (
-            trait_decl.module.name == "prelude.core"
-            and trait_decl.name == "Drop"
-            and isinstance(written.body, ExternLink)
-        ):
-            raise UserError(
-                written.loc,
-                "extern-signature",
-                "Drop::drop cannot be an extern def; call the extern helper from a Volute def drop(self)",
-            )
         env_trait: dict[GenericParam, GenericArg] = {
             trait_decl.self_param: impl.target,
             **dict(zip(trait_decl.formals, impl.trait.args, strict=True)),

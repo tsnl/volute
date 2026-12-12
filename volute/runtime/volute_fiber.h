@@ -60,8 +60,6 @@ void *volute_cont_bind(
     VoluteDropFn drop_fn
 );
 void volute_cont_drop(void *cont_ptr);
-void volute_drop_enter(void *guard_buf);
-void volute_drop_exit(const void *guard_buf);
 
 #ifdef __cplusplus
 }

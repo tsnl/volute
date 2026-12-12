@@ -52,7 +52,6 @@ __all__ = [
     "RcArray",
     "RcCases",
     "RcCont",
-    "RcDrop",
     "RcFields",
     "RcHostRef",
     "RcPlan",
@@ -142,16 +141,6 @@ class RcReuse:
 
 
 @dataclass(frozen=True)
-class RcDrop:
-    """A value with a `Drop::drop` impl plus any inner RC child fields."""
-
-    drop_fn: str
-    size: int
-    align: int
-    inner: RcPlan | None
-
-
-@dataclass(frozen=True)
 class RcFields:
     """RC-bearing fields of a struct or flattened composite."""
 
@@ -169,27 +158,19 @@ class RcArray:
 
 @dataclass(frozen=True)
 class RcCases:
-    """Tagged enum whose listed `(tag, plan)` cases carry RC or `Drop` values."""
+    """Tagged enum whose listed `(tag, plan)` cases carry RC values."""
 
     cases: tuple[tuple[int, RcPlan], ...]
 
 
 type RcPlan = (
-    RcArc
-    | RcSpan
-    | RcHostRef
-    | RcCont
-    | RcReuse
-    | RcDrop
-    | RcFields
-    | RcArray
-    | RcCases
+    RcArc | RcSpan | RcHostRef | RcCont | RcReuse | RcFields | RcArray | RcCases
 )
 
 
 @dataclass(frozen=True)
 class Layout:
-    """Natural C memory layout and structural RC/Drop plan of a concrete type."""
+    """Natural C memory layout and structural RC plan of a concrete type."""
 
     size: int
     align: int
@@ -350,7 +331,7 @@ class Dup:
 
 @dataclass(frozen=True)
 class Drop:
-    """Consume and release an owned RC/`Drop` local."""
+    """Consume and release an owned RC local."""
 
     local: int
 
@@ -845,12 +826,9 @@ class Lowerer:
 
     def _data_layout(self, type_: tir.DataType) -> Layout:
         cases = tir.cases_of(type_)
-        drop_found = tir.resolve_drop_impl(
-            self.program.impls_by_trait, self.program.drop_trait, type_
-        )
         # Nullable-pointer optimization: 2-case enum with 1 empty case + 1 single
-        # non-null RC pointer payload (and no custom `Drop`) fits in 1 scalar `ptr`.
-        if len(cases) == 2 and drop_found is None:
+        # non-null RC pointer payload fits in 1 scalar `ptr`.
+        if len(cases) == 2:
             case_non_zero: list[list[Layout]] = [
                 [fl for f in fields if not (fl := self.layout_of(f.type)).zero_size]
                 for _, _, fields in cases
@@ -892,19 +870,11 @@ class Lowerer:
         size = align_up(max_end, max_align) if max_end > 0 else 0
         align = max_align if size else 1
         if not rc_cases:
-            inner: RcPlan | None = None
+            plan: RcPlan | None = None
         elif tag_size == 0:
-            inner = rc_cases[0][1]
+            plan = rc_cases[0][1]
         else:
-            inner = RcCases(tuple(rc_cases))
-        if drop_found is not None:
-            drop_method, drop_impl, impl_args = drop_found
-            drop_name = self.request(Spec(drop_method, drop_impl, type_, impl_args, ()))
-            if size == 0:
-                size = 1
-            plan: RcPlan | None = RcDrop(drop_name, size, align, inner)
-        else:
-            plan = inner
+            plan = RcCases(tuple(rc_cases))
         return Layout(
             size=size,
             align=align,
@@ -961,12 +931,6 @@ class Lowerer:
         for p_ty in param_types:
             self.layout_of(p_ty)
 
-        is_drop_impl = (
-            spec.impl.trait is not None
-            and spec.impl.trait.decl is self.program.drop_trait
-            and method.name == "drop"
-        )
-
         match method.body:
             case tir.ExternLink(link_name=link_name):
                 params = tuple(
@@ -1002,7 +966,6 @@ class Lowerer:
                     res_ty,
                     body,
                     export,
-                    strip_self_drop=is_drop_impl,
                     noa=method.noa,
                 )
                 self.functions.append(fn)
@@ -1063,7 +1026,6 @@ class FnLowerer:
         body: tir.Expr,
         export: str | None,
         *,
-        strip_self_drop: bool = False,
         noa: bool = False,
     ) -> Function:
         res_lay = self.layout_of(res_ty)
@@ -1073,10 +1035,6 @@ class FnLowerer:
         param_locals: list[int] = []
         for pid, p_ty in enumerate(param_types):
             p_lay = self.layout_of(p_ty)
-            if pid == 0 and strip_self_drop and isinstance(p_lay.rc, RcDrop):
-                # Inside `T::drop(self)`, strip the outer `RcDrop` so Perceus
-                # drops only `self`'s child RC fields instead of recursing.
-                p_lay = replace(p_lay, rc=p_lay.rc.inner)
             if p_lay.zero_size:
                 self.tir_locals[pid] = None
                 continue
@@ -1370,7 +1328,7 @@ class FnLowerer:
         self, expr: tir.Expr, concrete: tir.Type, *, allow_enum_rc: bool = False
     ) -> bytes | None:
         lay = self.layout_of(concrete)
-        if lay.has_rc and not (allow_enum_rc and not isinstance(lay.rc, RcDrop)):
+        if lay.has_rc and not allow_enum_rc:
             return None
         match expr:
             case tir.Const(value=None):

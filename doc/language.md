@@ -4,7 +4,7 @@ A reference for Volute's syntax, type system, memory model, and toolchain.
 
 - [Values, structs, and enums](#values-structs-and-enums)
 - [Pattern matching, bindings, and control flow](#pattern-matching-bindings-and-control-flow)
-- [Memory model: Perceus RC, `Arc<T>`, `Span<T>`, `Ptr<T>`, `Drop`, and `noa`](#memory-model-perceus-rc-arct-spant-ptrt-drop-and-noa)
+- [Memory model: Perceus RC, `Arc<T>`, `Span<T>`, `Ptr<T>`, and `noa`](#memory-model-perceus-rc-arct-spant-ptrt-and-noa)
 - [Coroutines: `Task`, `Cont<T>`, and `await`](#coroutines-task-contt-and-await)
 - [Traits, generics, and `derive`](#traits-generics-and-derive)
 - [Primitives, arrays, spans, and text](#primitives-arrays-spans-and-text)
@@ -19,8 +19,8 @@ Volute is a pure functional, immutable, value-oriented language targeting 64-bit
 native platforms (`x86_64` and `aarch64` on Linux, macOS, and Windows). Structs,
 enums, and fixed arrays are value types laid out with natural C11 alignment. A
 type that contains itself directly has infinite size and is rejected (use
-`Arc<T>` for recursive types). Zero-sized types—`Unit`, empty structs without
-`Drop`, or arrays of zero-sized elements—are erased from storage and ABI
+`Arc<T>` for recursive types). Zero-sized types—`Unit`, empty structs, or
+arrays of zero-sized elements—are erased from storage and ABI
 signatures, though expressions that produce them still run.
 
 A `struct` declares named fields in braces, optionally followed directly by its
@@ -116,7 +116,7 @@ struct Sum
 `Never` is the uninhabited type (coercing to any expected type), returned by
 `Panic::trap()` and any `-> Never` function.
 
-## Memory model: Perceus RC, `Arc<T>`, `Span<T>`, `Ptr<T>`, `Drop`, and `noa`
+## Memory model: Perceus RC, `Arc<T>`, `Span<T>`, `Ptr<T>`, and `noa`
 
 ### Built-in reference types
 
@@ -126,7 +126,7 @@ struct Sum
 | `Span<T>` | 3-word (24-byte) `{ data, len, box }` where `box` points to `ArrayBuf<T>` (`backing_len` at `box - 16`, `rc` at `box - 8`) or `null` for static literals | `arr.span()`, `Span::alloc<T>(len, fill)`, `s[i]`, `s.len()`, `s.subspan(start, len)`, `s.set(i, v)` (COW), `s.raw()` |
 | `Ptr<T>` | 1-word (8-byte) opaque raw FFI pointer | Returned by `s.raw()`; passed directly to `extern def` (no dereference or pointer arithmetic in Volute) |
 
-### Perceus ownership and `Drop`
+### Perceus ownership
 
 The compiler inserts exact Perceus reference counting (`volute/perceus.py`) and
 statically verifies balanced ownership on every control-flow path before code
@@ -145,14 +145,11 @@ generation:
   current box *before* tail-calling (`musttail call tailcc`) the drop helper of a
   trailing `Arc<U>` field, so arbitrarily deep self- and mutually-recursive
   structures drop in O(1) stack space at `-O0`.
-- **`Drop` trait**: for a type that implements `trait Drop = def drop(self)`,
-  `drop` runs on every owned copy of a value as that copy dies. `drop` takes
-  the copy by value, so its fields die inside `drop` like any parameter's.
-  Using an inline value again after handing it on (to a `let`, a field, or an
-  owned argument) makes such a copy, and so does reading the payload of an
-  `Arc<T>` with `a.get()`: one value built once can run `drop` several times.
-  A payload that stays inside its `Arc<T>` is dropped exactly once, when the
-  last reference dies. `drop` cannot `await`.
+- **No destructors**: a value's death frees memory and runs no Volute code,
+  so nothing a program computes depends on when or how often the compiler
+  copies and drops. A resource that needs cleanup is a host handle
+  (`struct extern`): the runtime calls its `release` once, when the last
+  reference dies.
 - **Leak detection**: the native runtime tracks all heap allocations and reports
   any leaks on exit (returning exit code 2 from standalone executables if any
   blocks remain live).
@@ -185,9 +182,8 @@ non-`noa` function. `Arc::new`, `arr.span()`, `Span::alloc`, `Span::set`, and
 `await` may allocate and are rejected inside `noa`; `Arc::get`, `Span::len`,
 `Span::subspan`, `Span::index`, and `Span::raw` are `noa`.
 
-The check covers the calls written in a function's body, not the drops the
-compiler inserts: when a value whose `Drop` impl is not `noa` dies inside a
-`noa` function, that impl runs there and may allocate.
+The drops the compiler inserts never allocate. A host handle's `release` is
+host code, outside what the check can see.
 
 ## Coroutines: `Task`, `Cont<T>`, and `await`
 
@@ -231,9 +227,9 @@ stack. Anywhere else they run it at once, nested on the current stack, until
 it finishes or suspends again.
 
 Resuming or binding a continuation a second time aborts the program, as do
-running a task a second time, an `await` outside any task, and an `await`
-inside `Drop::drop`. An `extern def` cannot take or return a `Cont<T>`, and an
-`await` callee cannot be `extern` or `intrinsic`.
+running a task a second time and an `await` outside any task. An `extern def`
+cannot take or return a `Cont<T>`, and an `await` callee cannot be `extern` or
+`intrinsic`.
 
 A task's stack is `stack_size` bytes, at least 64 KiB and rounded up to whole
 pages, above a guard page, so running off its end faults. The size is fixed
@@ -470,7 +466,7 @@ Each `.volute` file is a module:
 - **Standard library namespaces** (`prelude`, `std`, and their submodules) are
   reserved and loaded from `volute/lib/`. The prelude
   (`volute/lib/prelude.volute`) is imported automatically by every module and
-  exports `Option`, `Panic`, `Drop`, `Text`, `Display`, `Index`, `Task`,
+  exports `Option`, `Panic`, `Text`, `Display`, `Index`, `Task`,
   `TaskFn`, `PartialEq`, `Eq`, `PartialOrd`, `Ord`, and the operator traits
   (`Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Not`, `BitNot`, `BitAnd`,
   `BitOr`, `BitXor`, `Shl`, `Shr`). `Arc<T>`, `Span<T>`, `Ptr<T>` and `Cont<T>`
@@ -508,8 +504,8 @@ set of impls. Method calls only consider impls in scope at the call site.
 - `volute/formatter.py` — formats `.volute` source directly from Tree-sitter
   CSTs, preserving comments and magic trailing commas without polluting `ast.py`.
 - `volute/tir.py` — elaborates `ast.Program -> tir.Program`, synthesizing
-  primitive operator impls and resolving modules, bounds, impls, `Drop` impls,
-  `noa` constraints, and pattern decision trees once.
+  primitive operator impls and resolving modules, bounds, impls, `noa`
+  constraints, and pattern decision trees once.
 - `volute/mir.py` — monomorphizes `tir.Program`, computes natural C11-aligned
   layouts, structural `RcPlan`s, and resolved extern ABIs, and lowers function
   bodies to raw value-level ANF MIR (`mir.Program`, no RC ops).

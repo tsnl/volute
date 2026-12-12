@@ -569,24 +569,3 @@ void volute_cont_drop(void *cont_ptr) {
         volute_fiber_force_unwind(fiber);
     }
 }
-
-typedef struct VoluteDropGuard {
-    VoluteFiber *fiber;
-    VoluteTrampoline *trampoline;
-} VoluteDropGuard;
-
-_Static_assert(sizeof(VoluteDropGuard) == 2 * sizeof(void *), "drop guard layout");
-
-void volute_drop_enter(void *guard_buf) {
-    VoluteDropGuard *g = (VoluteDropGuard *)guard_buf;
-    g->fiber = volute_current_fiber;
-    g->trampoline = volute_current_trampoline;
-    volute_current_fiber = NULL;
-    volute_current_trampoline = NULL;
-}
-
-void volute_drop_exit(const void *guard_buf) {
-    const VoluteDropGuard *g = (const VoluteDropGuard *)guard_buf;
-    volute_current_fiber = g->fiber;
-    volute_current_trampoline = g->trampoline;
-}
