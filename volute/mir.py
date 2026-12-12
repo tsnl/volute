@@ -12,6 +12,7 @@ from typing import Literal
 
 from . import tir, vocab
 from .excepts import InternalError, UserError
+from .source import Loc
 
 __all__ = [
     "PTR_SIZE",
@@ -260,6 +261,7 @@ type ExternAbi = ExternDirect | ExternRef | ExternOptionRef
 class ExternFunc:
     name: str
     link_name: str
+    loc: Loc
     params: tuple[ExternAbi, ...]
     result: ExternAbi | None
     returns_aggregate: bool = False
@@ -687,33 +689,19 @@ class Lowerer:
         root = Spec(main, main.owner, main.self_type, (), ())
         exports: dict[str, str] = {root.name: "main"}
         self.pending.append(root)
-        while self.pending or self.pending_boxes or self.pending_spans:
-            while self.pending:
-                spec = self.pending.pop()
-                if spec.name not in self.started:
-                    self._specialize(spec, export=exports.get(spec.name))
-            while self.pending_boxes:
-                target = self.pending_boxes.pop()
-                bid = self.box_ids[target]
-                if bid not in self.box_descs:
-                    payload = self.layout_of(target)
-                    self.box_descs[bid] = BoxDesc(
-                        id=bid,
-                        name=tir.describe(target, qualified=True),
-                        payload=payload,
-                        header=max(PTR_SIZE, payload.align),
-                    )
-            while self.pending_spans:
-                elem_ty = self.pending_spans.pop()
-                sid = self.span_ids[elem_ty]
-                if sid not in self.span_descs:
-                    elem = self.layout_of(elem_ty)
-                    self.span_descs[sid] = SpanBufDesc(
-                        id=sid,
-                        name=tir.describe(elem_ty, qualified=True),
-                        element=elem,
-                        header=max(PTR_SIZE * 2, elem.align),
-                    )
+        while self.pending:
+            spec = self.pending.pop()
+            if spec.name in self.started:
+                continue
+            try:
+                self._specialize(spec, export=exports.get(spec.name))
+                self._describe_heap()
+            except ArrayTooLong as error:
+                raise UserError(
+                    spec.method.loc,
+                    "array-too-long",
+                    f"array {tir.describe(error.type)} exceeds 64-bit size limit",
+                ) from error
         boxes = tuple(self.box_descs[i] for i in range(len(self.box_descs)))
         span_bufs = tuple(self.span_descs[i] for i in range(len(self.span_descs)))
         return Program(
@@ -723,6 +711,29 @@ class Lowerer:
             span_bufs=span_bufs,
             config=self.program.config,
         )
+
+    def _describe_heap(self) -> None:
+        while self.pending_boxes or self.pending_spans:
+            while self.pending_boxes:
+                target = self.pending_boxes.pop()
+                payload = self.layout_of(target)
+                bid = self.box_ids[target]
+                self.box_descs[bid] = BoxDesc(
+                    id=bid,
+                    name=tir.describe(target, qualified=True),
+                    payload=payload,
+                    header=max(PTR_SIZE, payload.align),
+                )
+            while self.pending_spans:
+                elem_ty = self.pending_spans.pop()
+                elem = self.layout_of(elem_ty)
+                sid = self.span_ids[elem_ty]
+                self.span_descs[sid] = SpanBufDesc(
+                    id=sid,
+                    name=tir.describe(elem_ty, qualified=True),
+                    element=elem,
+                    header=max(PTR_SIZE * 2, elem.align),
+                )
 
     def request(self, spec: Spec) -> str:
         if spec.name not in self.started:
@@ -765,23 +776,14 @@ class Lowerer:
                     length.value, int
                 )
                 count = length.value
-                if count >= 1 << 63:
-                    raise UserError(
-                        self.program.entry.loc,
-                        "array-too-long",
-                        f"array {tir.describe(type_)} exceeds 64-bit size limit",
-                    )
                 elem = self.layout_of(element) if count > 0 else None
-                if elem is None or elem.zero_size:
+                total = count * (elem.size if elem is not None else 0)
+                if max(count, total) >= 1 << 63:
+                    raise ArrayTooLong(type_)
+                if total == 0:
                     lay = Layout(0, 1, None)
                 else:
-                    total = count * elem.size
-                    if total >= 1 << 63:
-                        raise UserError(
-                            self.program.entry.loc,
-                            "array-too-long",
-                            f"array {tir.describe(type_)} exceeds 64-bit size limit",
-                        )
+                    assert elem is not None
                     rc = (
                         RcArray(count, elem.size, elem.rc)
                         if elem.rc is not None
@@ -945,6 +947,7 @@ class Lowerer:
                     ExternFunc(
                         name=spec.name,
                         link_name=link_name,
+                        loc=method.loc,
                         params=params,
                         result=result,
                         returns_aggregate=res_lay.is_aggregate,
@@ -978,6 +981,13 @@ class Lowerer:
 
 class Diverged(Exception):
     """Unconditional control transfer inside `FnLowerer`."""
+
+
+@dataclass
+class ArrayTooLong(Exception):
+    """An array type whose size does not fit; `Lowerer.lower` says where."""
+
+    type: tir.Type
 
 
 @dataclass

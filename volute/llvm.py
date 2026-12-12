@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from llvmlite import ir
 
 from . import mir, vocab
+from .excepts import InternalError, UserError
+from .source import Loc
 
 __all__ = ["Unit", "emit"]
 
@@ -309,13 +311,13 @@ class Emitter:
             self.funcs[ext.name] = ir_fn
 
     def declare_external(
-        self, name: str, ret: ir.Type, params: list[ir.Type]
+        self, name: str, ret: ir.Type, params: list[ir.Type], loc: Loc | None = None
     ) -> ir.Function:
         ftype = ir.FunctionType(ret, params)
         if name in self.extern_decls:
             existing = self.extern_decls[name]
             if existing.ftype != ftype:
-                raise ValueError(f"incompatible extern declarations for {name!r}")
+                raise incompatible_extern(name, loc)
             return existing
         fn = ir.Function(self.module, ftype, name)
         self.extern_decls[name] = fn
@@ -867,11 +869,11 @@ class Emitter:
         sig = (ret_tag, tuple(param_tags))
         existing = self.host_sigs.get(sym)
         if existing is not None and existing != sig:
-            raise ValueError(f"incompatible extern declarations for {sym!r}")
+            raise incompatible_extern(sym, ext.loc)
         self.host_sigs[sym] = sig
 
     def _emit_extern(self, ext: mir.ExternFunc) -> None:
-        sym = validate_link_name(ext.link_name)
+        sym = validate_link_name(ext)
         self._register_host_sig(sym, ext)
         wrapper = self.funcs[ext.name]
         b = ir.IRBuilder(wrapper.append_basic_block("entry"))
@@ -923,7 +925,9 @@ class Emitter:
         if ref_result:
             assert tmp is not None
             ffi_name = self._add_host_ref_ffi_wrapper(sym, ext.params)
-            callee = self.declare_external(ffi_name, VOID, [PTR, *c_param_types])
+            callee = self.declare_external(
+                ffi_name, VOID, [PTR, *c_param_types], ext.loc
+            )
             b.call(callee, [tmp, *c_args])
             host_val = b.load(tmp, typ=PTR, align=mir.PTR_SIZE)
             is_null = b.icmp_unsigned("==", host_val, NULL_PTR)
@@ -951,7 +955,7 @@ class Emitter:
             if isinstance(ext.result, mir.ExternDirect)
             else VOID
         )
-        callee = self.declare_external(sym, c_ret, c_param_types)
+        callee = self.declare_external(sym, c_ret, c_param_types, ext.loc)
         raw = b.call(callee, c_args)
         if ext.returns_never:
             b.call(self.trap_fn(), [])
@@ -2324,7 +2328,7 @@ def normalize_extern_result(
 def symbol_names(program: mir.Program) -> dict[str, str]:
     used: set[str] = set(RESERVED_LINK_NAMES)
     for ext in program.externs:
-        used.add(validate_link_name(ext.link_name))
+        used.add(validate_link_name(ext))
     names: dict[str, str] = {}
     for fn in program.functions:
         if fn.export is not None:
@@ -2354,9 +2358,25 @@ def sanitize(name: str) -> str:
     return cleaned or "fn"
 
 
-def validate_link_name(name: str) -> str:
+def validate_link_name(ext: mir.ExternFunc) -> str:
+    name = ext.link_name
     if not C_IDENTIFIER.fullmatch(name) or name in C_KEYWORDS:
-        raise ValueError(f"extern link name {name!r} is not a valid C identifier")
+        raise UserError(
+            ext.loc,
+            "extern-signature",
+            f"extern link name {name!r} is not a valid C identifier",
+        )
     if name in RESERVED_LINK_NAMES or name.startswith(RESERVED_LINK_PREFIXES):
-        raise ValueError(f"extern link name {name!r} is reserved by the Volute runtime")
+        raise UserError(
+            ext.loc,
+            "extern-signature",
+            f"extern link name {name!r} is reserved by the Volute runtime",
+        )
     return name
+
+
+def incompatible_extern(name: str, loc: Loc | None) -> UserError | InternalError:
+    message = f"incompatible extern declarations for {name!r}"
+    if loc is None:
+        return InternalError(message)
+    return UserError(loc, "extern-signature", message)

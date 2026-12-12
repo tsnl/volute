@@ -49,10 +49,7 @@ def build(
     h_path = output.with_name(f"{output.name}.h")
     ninja_path = output.parent / "build.ninja"
     error_loc = default_loc(ll_path, loc)
-    try:
-        unit = llvm.emit(program)
-    except ValueError as error:
-        raise UserError(error_loc, "extern-signature", str(error)) from error
+    unit = llvm.emit(program)
     write_if_changed(ll_path, unit.ir)
     write_if_changed(ffi_path, unit.ffi)
     write_if_changed(h_path, unit.header)

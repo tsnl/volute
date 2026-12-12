@@ -389,6 +389,14 @@ class BackendTests(unittest.TestCase):
                 with self.assertRaises(UserError) as raised:
                     compile_text(text)
                 self.assertEqual(raised.exception.id, id_)
+        # An array too long to lay out is reported at the method that needs it.
+        with self.assertRaises(UserError) as too_long:
+            compile_text(
+                "struct K def f() = let a: Option<[1152921504606846976]Int64> = Option::None in ()\n"
+                "struct Main def main() = K::f()"
+            )
+        self.assertEqual(too_long.exception.id, "array-too-long")
+        self.assertEqual(too_long.exception.loc.span.beg.line, 0)
         # Struct construction propagates inferred type parameters left-to-right.
         compile_text(
             "enum Box<T> | Empty | Full { value: T } "
@@ -2942,7 +2950,7 @@ class BackendTests(unittest.TestCase):
             # 1000 (bool) + 10 (echo_i8(-1)) + 5 (u8) + (-2) (i16) = 1013
             self.assertEqual(res.stdout.strip(), "1013")
 
-        # Duplicate/colliding/reserved extern link names raise ValueError (mapped to `extern-signature`),
+        # Duplicate/colliding/reserved extern link names are `extern-signature` errors at the extern,
         # while compatible `Handle` + `Option<Handle>` share one `_ffi.c` wrapper.
         dedup_unit = llvm.emit(
             compile_text(
@@ -2970,8 +2978,10 @@ class BackendTests(unittest.TestCase):
             'struct A extern def f() from "volute_ffi_0" struct Main def main() = A::f()',
         )
         for bad in bad_externs:
-            with self.subTest(bad_extern=bad), self.assertRaises(ValueError):
+            with self.subTest(bad_extern=bad), self.assertRaises(UserError) as raised:
                 llvm.emit(compile_text(bad))
+            self.assertEqual(raised.exception.id, "extern-signature")
+            self.assertGreater(raised.exception.loc.span.beg.offset, 0)
 
         # Internal function whose sanitized name matches an extern link_name does not collide.
         collide_unit = llvm.emit(
