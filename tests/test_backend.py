@@ -3389,7 +3389,7 @@ class BackendTests(unittest.TestCase):
             "60\n",
         )
 
-        # 2. Static immortal `ConstArc`, `TakeArc` in-place reuse (unique & shared),
+        # 2. Static immortal `ConstArc`, `DropReuse` in-place reuse (unique & shared),
         #    and O(1)-stack box-last-field TRMC (`lmap`, `lfilter`, `lappend`, mutual TRMC) at `-O0`.
         trmc_decls = textwrap.dedent("""\
             enum List
@@ -3495,7 +3495,7 @@ class BackendTests(unittest.TestCase):
         ):
             self.assertIn(fn_name, by_name)
             stmts = perceus.iter_stmts(by_name[fn_name].body)
-            self.assertTrue(any(isinstance(s, mir.TakeArc) for s in stmts))
+            self.assertTrue(any(isinstance(s, mir.DropReuse) for s in stmts))
             self.assertTrue(
                 any(
                     isinstance(s, mir.WriteArcHole) and s.reuse is not None
@@ -3504,9 +3504,9 @@ class BackendTests(unittest.TestCase):
             )
             self.assertTrue(any(isinstance(s, mir.TailCall) for s in stmts))
         # `inc_tree` also TRMC-specializes its right spine (`inc_tree$into`), reusing
-        # `TakeArc` tokens via BOTH `AllocArc(reuse=...)` (Leaf) and `WriteArcHole(reuse=...)` (Node)!
+        # `DropReuse` tokens via BOTH `AllocArc(reuse=...)` (Leaf) and `WriteArcHole(reuse=...)` (Node)!
         inc_stmts = perceus.iter_stmts(by_name["main.Ops.inc_tree$into"].body)
-        self.assertTrue(any(isinstance(s, mir.TakeArc) for s in inc_stmts))
+        self.assertTrue(any(isinstance(s, mir.DropReuse) for s in inc_stmts))
         self.assertTrue(
             any(isinstance(s, mir.AllocArc) and s.reuse is not None for s in inc_stmts)
         )

@@ -1119,6 +1119,8 @@ class FunctionEmitter:
                     decl.layout.align,
                     name,
                 )
+            elif decl.storage == "view":
+                al = alloca_opaque(self.b, PTR, mir.PTR_SIZE, name)
             else:
                 ty, align = local_scalar(decl)
                 al = alloca_opaque(self.b, ty, align, name)
@@ -1152,6 +1154,8 @@ class FunctionEmitter:
     def _slot(self, lid: int) -> ir.Value:
         if lid in self.param_vals:
             return self.param_vals[lid]
+        if self.fn.locals[lid].storage == "view":
+            return self.b.load(self.allocas[lid], typ=PTR, align=mir.PTR_SIZE)
         return self.allocas[lid]
 
     def _statements(self, stmts: tuple[mir.Stmt, ...]) -> None:
@@ -1304,11 +1308,10 @@ class FunctionEmitter:
                             self._store_value(byte_gep(b, base, off), src)
                 case mir.AllocArc(d, src, box_id, reuse):
                     self._emit_alloc_arc(d, src, box_id, reuse)
-                case mir.LoadArc(d, src, _):
-                    if d is not None:
-                        self._copy_and_retain(d, self._val(src))
-                case mir.TakeArc(d, tok, src, box_id):
-                    self._emit_take_arc(d, tok, src, box_id)
+                case mir.BorrowArc(d, src):
+                    b.store(self._val(src), self.allocas[d], align=mir.PTR_SIZE)
+                case mir.DropReuse(tok, src, box_id):
+                    self._emit_drop_reuse(tok, src, box_id)
                 case mir.ArrayToSpan(d, src, length, span_id):
                     self._emit_array_to_span(d, src, length, span_id)
                 case mir.SpanAlloc(d, count_lid, fill, span_id):
@@ -1438,37 +1441,31 @@ class FunctionEmitter:
             self._store_value(payload_ptr, src)
         self._store_local(dst, payload_ptr)
 
-    def _emit_take_arc(self, dst: int, tok: int | None, src: int, box_id: int) -> None:
+    def _emit_drop_reuse(self, tok: int, src: int, box_id: int) -> None:
+        """Release `src`; `tok` is its box, emptied, if nothing else held it."""
         b = self.b
-        desc = self.emitter.program.boxes[box_id]
+        payload_rc = self.emitter.program.boxes[box_id].payload.rc
         p = self._val(src)
         rc = b.load(byte_gep(b, p, -mir.PTR_SIZE), typ=I64, align=mir.PTR_SIZE)
-        unique_bb = self.ir_fn.append_basic_block("take_unique")
-        shared_bb = self.ir_fn.append_basic_block("take_shared")
-        done_bb = self.ir_fn.append_basic_block("take_done")
+        unique_bb = self.ir_fn.append_basic_block("reuse_unique")
+        shared_bb = self.ir_fn.append_basic_block("reuse_shared")
+        done_bb = self.ir_fn.append_basic_block("reuse_done")
         b.cbranch(b.icmp_unsigned("==", rc, I64(1)), unique_bb, shared_bb)
 
         b.position_at_end(unique_bb)
-        self._copy_from_ptr(dst, p, retain=False)
-        if tok is not None:
-            self._store_local(tok, p)
-        else:
-            b.call(self.emitter.volute_free_fn(), [byte_gep(b, p, -desc.header)])
+        if payload_rc is not None:
+            b.call(self.emitter.rc_helper(payload_rc, False), [p], cconv="tailcc")
+        self._store_local(tok, p)
         b.branch(done_bb)
 
         b.position_at_end(shared_bb)
-        self._copy_from_ptr(dst, p, retain=True)
         b.call(self.emitter.drop_arc_fn(box_id), [p], cconv="tailcc")
-        if tok is not None:
-            self._store_local(tok, NULL_PTR)
+        self._store_local(tok, NULL_PTR)
         b.branch(done_bb)
 
         b.position_at_end(done_bb)
 
     def _copy_and_retain(self, dst: int, src_ptr: ir.Value) -> None:
-        self._copy_from_ptr(dst, src_ptr, retain=True)
-
-    def _copy_from_ptr(self, dst: int, src_ptr: ir.Value, *, retain: bool) -> None:
         b = self.b
         decl = self.fn.locals[dst]
         layout = decl.layout
@@ -1476,7 +1473,7 @@ class FunctionEmitter:
             if layout.scalar == "ptr":
                 val = b.load(src_ptr, typ=PTR, align=mir.PTR_SIZE)
                 self._store_local(dst, val)
-                if retain and layout.rc is not None:
+                if layout.rc is not None:
                     emit_inc_scalar_rc(self.ir_fn, b, val, layout.rc)
             else:
                 prim = primitive(decl)
@@ -1489,7 +1486,7 @@ class FunctionEmitter:
                     self.emitter.memmove_fn(),
                     [self._slot(dst), src_ptr, I64(layout.size), I1(0)],
                 )
-            if retain and layout.rc is not None:
+            if layout.rc is not None:
                 b.call(
                     self.emitter.rc_helper(layout.rc, True),
                     [self._slot(dst)],

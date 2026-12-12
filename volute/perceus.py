@@ -87,7 +87,10 @@ def owning_locals(
     return {
         d.id
         for d in fn.locals
-        if d.id != fn.ret_slot and d.layout.has_rc and d.id not in borrowed_lids
+        if d.id != fn.ret_slot
+        and d.layout.has_rc
+        and d.storage != "view"
+        and d.id not in borrowed_lids
     }
 
 
@@ -155,25 +158,15 @@ class FnPerceus:
         stmts: tuple[mir.Stmt, ...],
         avail: list[tuple[int, tuple[int, int]]],
     ) -> tuple[tuple[mir.Stmt, ...], set[int]]:
-        """Fuse `(LoadArc, Drop)` into `TakeArc` and pair tokens with matching `AllocArc`."""
+        """Offer the box of each dying `Arc<T>` to a later `AllocArc` of its size."""
         out: list[mir.Stmt] = []
         used: set[int] = set()
-        i = 0
-        while i < len(stmts):
-            stmt = stmts[i]
-            if (
-                i + 1 < len(stmts)
-                and isinstance(stmt, mir.LoadArc)
-                and stmt.dst is not None
-            ):
-                nxt = stmts[i + 1]
-                if isinstance(nxt, mir.Drop) and nxt.local == stmt.src:
-                    tok = self._fresh_reuse(stmt.box_id)
-                    out.append(mir.TakeArc(stmt.dst, tok, stmt.src, stmt.box_id))
-                    avail.append((tok, box_size_key(self.boxes, stmt.box_id)))
-                    i += 2
-                    continue
+        for stmt in stmts:
             match stmt:
+                case mir.Drop(local=lid) if (bid := self._box_of(lid)) is not None:
+                    tok = self._fresh_reuse(bid)
+                    out.append(mir.DropReuse(tok, lid, bid))
+                    avail.append((tok, box_size_key(self.boxes, bid)))
                 case mir.AllocArc(reuse=None, box_id=bid):
                     key = box_size_key(self.boxes, bid)
                     matched: int | None = None
@@ -198,13 +191,22 @@ class FnPerceus:
                     out.append(mir.If(cond, yes_out, no_out))
                 case _:
                     out.append(stmt)
-            i += 1
         return tuple(out), used
+
+    def _box_of(self, lid: int) -> int | None:
+        """The box of local `lid`, if it is an `Arc<T>` that is never null."""
+        decl = self.locals[lid]
+        match decl.layout.rc:
+            case mir.RcArc(box_id=bid, nullable=False) if decl.storage == "scalar":
+                return bid
+            case _:
+                return None
 
     def _finalize_reuse(
         self, stmts: tuple[mir.Stmt, ...], live_out: frozenset[int]
     ) -> tuple[tuple[mir.Stmt, ...], frozenset[int]]:
-        """Drop unused reuse tokens on branch entry, prune unconsumed tokens, and update `live_rc`."""
+        """Drop a reuse token on entry to a branch that does not use it, make a
+        `DropReuse` whose token nothing uses a `Drop`, and add tokens to `live_rc`."""
         live: set[int] = set(live_out)
         rev: list[mir.Stmt] = []
         for stmt in reversed(stmts):
@@ -224,12 +226,12 @@ class FnPerceus:
                         no_out = (*(mir.Drop(t) for t in dead_no), *no_out)
                     rev.append(mir.If(cond, yes_out, no_out))
                     live = set(live_yes | live_no)
-                case mir.TakeArc(token=tok):
-                    if tok is not None and tok in live:
+                case mir.DropReuse(token=tok, local=lid):
+                    if tok in live:
                         live.discard(tok)
                         rev.append(stmt)
                     else:
-                        rev.append(replace(stmt, token=None))
+                        rev.append(mir.Drop(lid))
                 case mir.AllocArc(reuse=tok) if tok is not None:
                     live.add(tok)
                     rev.append(stmt)
@@ -428,7 +430,7 @@ def compute_borrowed_params(
             if not lay.has_rc:
                 continue
             # Keep `Arc<T>` parameters owned when the function allocates the same box size
-            # so `TakeArc` in-place reuse can fire.
+            # so that its box can be reused in place.
             if (
                 isinstance(lay.rc, mir.RcArc)
                 and not lay.rc.nullable
@@ -906,7 +908,7 @@ def scan_raw_owners(
     for stmt in stmts:
         defined.update(defs_of(stmt))
         match stmt:
-            case mir.SpanRaw(dst=d, src=s) if s in owning:
+            case mir.SpanRaw(dst=d, src=s) | mir.BorrowArc(dst=d, src=s) if s in owning:
                 raw[d] = frozenset((s,))
             case mir.Move(dst=d, src=s) if s in raw:
                 raw[d] = raw[s]
@@ -982,13 +984,16 @@ def effect(
             return Effect(borrowed=(s,))
         case mir.Drop(local=s) | mir.StoreArc(src=s) | mir.TaskRun(task=s):
             return Effect(owned=(s,))
+        case mir.DropReuse(token=tok, local=s):
+            return Effect((tok,), owned=(s,))
         case (
             mir.LoadTag(dst=d, src=s)
             | mir.SpanLen(dst=d, src=s)
             | mir.SpanRaw(dst=d, src=s)
+            | mir.BorrowArc(dst=d, src=s)
         ):
             return Effect((d,), borrowed=(s,))
-        case mir.Project(dst=d, src=s) | mir.LoadArc(dst=d, src=s):
+        case mir.Project(dst=d, src=s):
             return Effect(some(d), borrowed=(s,))
         case mir.IndexLoad(dst=d, src=s) | mir.SpanAlloc(dst=d, fill=s):
             return Effect(some(d), borrowed=some(s))
@@ -996,8 +1001,6 @@ def effect(
             return Effect((d,), owned=tuple(src for _, src in fields))
         case mir.AllocArc(dst=d, src=s, reuse=tok):
             return Effect((d,), owned=some(s, tok))
-        case mir.TakeArc(dst=d, token=tok, src=s):
-            return Effect(some(d, tok), owned=(s,))
         case mir.ArrayToSpan(dst=d, src=s) | mir.TaskStart(dst=d, body=s):
             return Effect((d,), owned=some(s))
         case mir.SpanSet(dst=d, src=s, value=v) | mir.ContBind(dst=d, cont=s, value=v):

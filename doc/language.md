@@ -161,9 +161,11 @@ The compiler removes counting and allocation where the program cannot tell:
 - **Borrowed parameters**: a parameter that a function only reads is passed
   without handing over ownership, and the caller drops it, unless that would
   cost the function a tail call or an in-place reuse.
-- **In-place reuse**: when `a.get()` is the last use of an `Arc<T>` that
-  nothing else holds, the payload is moved out, not copied, and the next
-  `Arc::new` of a box of the same size in that function takes over the
+- **Reading in place**: `a.get().field` and `match a.get() with ...` read the
+  payload where it is, so only the fields a program takes are copied and
+  counted.
+- **In-place reuse**: when an `Arc<T>` that nothing else holds dies, the next
+  `Arc::new` of a box of the same size in that function takes over its
   allocation.
 - **Tail recursion modulo cons**: a function that answers
   `Arc::new(Node { ..., rest = recurse(...) })`, as `map` over a list does,
@@ -510,8 +512,9 @@ set of impls. Method calls only consider impls in scope at the call site.
   layouts, structural `RcPlan`s, and resolved extern ABIs, and lowers function
   bodies to raw value-level ANF MIR (`mir.Program`, no RC ops).
 - `volute/perceus.py` — runs 2-fact backward liveness (`last` / `dead`), inserts
-  exact Perceus `Move`/`Dup`/`Drop` (keeping `Span<T>` alive across `Span::raw`
-  uses), infers borrowed parameters, pairs a dying `Arc<T>` with the allocation
+  exact Perceus `Retain`/`Drop` (keeping a `Span<T>` alive across uses of its
+  `Span::raw` pointer, and an `Arc<T>` across reads of its payload in place),
+  infers borrowed parameters, pairs a dying `Arc<T>` with the allocation
   that can reuse it, promotes tail calls to `TailCall`, splits tail-constructor
   recursion into an `$into` variant that fills its caller's box, annotates each
   call with the owned locals live across it (`live_rc`), and statically verifies

@@ -22,6 +22,7 @@ __all__ = [
     "Assemble",
     "Await",
     "Binary",
+    "BorrowArc",
     "BoxDesc",
     "Call",
     "CallInto",
@@ -32,6 +33,7 @@ __all__ = [
     "ContResume",
     "Convert",
     "Drop",
+    "DropReuse",
     "ExternAbi",
     "ExternDirect",
     "ExternFunc",
@@ -42,7 +44,6 @@ __all__ = [
     "IndexLoad",
     "InitBytes",
     "Layout",
-    "LoadArc",
     "LoadTag",
     "LocalDecl",
     "Move",
@@ -69,7 +70,6 @@ __all__ = [
     "Storage",
     "StoreArc",
     "TailCall",
-    "TakeArc",
     "TaskRun",
     "TaskStart",
     "Unary",
@@ -98,7 +98,9 @@ def lower(program: tir.Program) -> Program:
 
 
 type ValType = Literal["i32", "i64", "f32", "f64", "ptr"]
-type Storage = Literal["scalar", "slot"]
+# A view is a pointer to a value of the local's layout, held elsewhere and
+# not owned by the local.
+type Storage = Literal["scalar", "slot", "view"]
 
 
 @dataclass(frozen=True)
@@ -407,21 +409,19 @@ class AllocArc:
 
 
 @dataclass(frozen=True)
-class LoadArc:
-    """Copy payload `T` out of borrowed `Arc<T>` `src` into `dst` (retaining RC)."""
+class BorrowArc:
+    """Point view `dst` at the payload of borrowed `Arc<T>` `src`."""
 
-    dst: int | None
+    dst: int
     src: int
-    box_id: int
 
 
 @dataclass(frozen=True)
-class TakeArc:
-    """Consume `src: Arc<T>`: move out uncounted (keeping `token` or freeing) if unique, else retain+dec."""
+class DropReuse:
+    """Release owned `Arc<T>` `local`: `token` is its box if nothing else held it, else null."""
 
-    dst: int
-    token: int | None
-    src: int
+    token: int
+    local: int
     box_id: int
 
 
@@ -610,8 +610,8 @@ type Stmt = (
     | IndexLoad
     | Assemble
     | AllocArc
-    | LoadArc
-    | TakeArc
+    | BorrowArc
+    | DropReuse
     | ArrayToSpan
     | SpanAlloc
     | SpanLen
@@ -1085,8 +1085,9 @@ class FnLowerer:
             src = self.tir_locals[node.id]
             if src is not None and self.locals[src].layout.has_rc:
                 src_decl = self.locals[src]
-                tmp = self.new_local("$drop", src_decl.layout, src_decl.storage)
-                self.emit(Move(tmp, src))
+                if src_decl.storage != "view":
+                    tmp = self.new_local("$drop", src_decl.layout, src_decl.storage)
+                    self.emit(Move(tmp, src))
             return
         concrete = self.sub(node.type)
         lay = self.layout_of(concrete)
@@ -1096,9 +1097,28 @@ class FnLowerer:
         tmp = self.new_value_local("$drop", concrete)
         self._lower_into(node, tmp)
 
-    def _lower_val(self, node: tir.Expr, name: str = "$v") -> int | None:
+    def _lower_ref(self, node: tir.Expr, name: str) -> int | None:
+        """A local to read `node` through. Where `node` is the aggregate payload
+        of an `Arc<T>`, that is a view of it in its box, so that reading a field
+        copies and counts that field alone."""
         if isinstance(node, tir.Local):
             return self.tir_locals[node.id]
+        arc = arc_get_source(node)
+        payload = self.sub(node.type)
+        if arc is None or not self.layout_of(payload).is_aggregate:
+            return self._lower_val(node, name)
+        return self._borrow_arc(self._lower_scalar(arc), payload, name)
+
+    def _borrow_arc(self, arc: int, payload: tir.Type, name: str) -> int:
+        view = self.new_local(name, self.layout_of(payload), "view")
+        self.emit(BorrowArc(view, arc))
+        return view
+
+    def _lower_val(self, node: tir.Expr, name: str = "$v") -> int | None:
+        if isinstance(node, tir.Local):
+            src = self.tir_locals[node.id]
+            if src is None or self.locals[src].storage != "view":
+                return src
         concrete = self.sub(node.type)
         lay = self.layout_of(concrete)
         if lay.zero_size:
@@ -1135,25 +1155,22 @@ class FnLowerer:
             case tir.Local(id=local_id):
                 src = self.tir_locals[local_id]
                 if src is not None and dst is not None:
-                    self.emit(Move(dst, src))
+                    if self.locals[src].storage == "view":
+                        self.emit(Project(dst, src, 0))
+                    else:
+                        self.emit(Move(dst, src))
             case tir.Var(local=local, init=init, rest=rest):
                 if (
                     isinstance(init, tir.Local)
                     and (src := self.tir_locals[init.id]) is not None
+                    and self.locals[src].storage != "view"
                 ):
                     src_decl = self.locals[src]
                     lid = self.new_local(local.name, src_decl.layout, src_decl.storage)
                     self.emit(Move(lid, src))
                     self.tir_locals[local.id] = lid
                 else:
-                    ty = self.sub(local.type)
-                    if self.layout_of(ty).zero_size:
-                        self._lower_discarded(init)
-                        self.tir_locals[local.id] = None
-                    else:
-                        lid = self.new_value_local(local.name, ty)
-                        self._lower_into(init, lid)
-                        self.tir_locals[local.id] = lid
+                    self.tir_locals[local.id] = self._lower_ref(init, local.name)
                 self._lower_into(rest, dst)
             case tir.Seq(first=first, rest=rest):
                 self._lower_discarded(first)
@@ -1213,7 +1230,7 @@ class FnLowerer:
             recv_lay = self.layout_of(self.sub(cur.receiver.type))
             offset += recv_lay.case_offsets[cur.tag][cur.index]
             cur = cur.receiver
-        src = self._lower_val(cur, "$recv")
+        src = self._lower_ref(cur, "$recv")
         if src is None or dst is None:
             return
         self.emit(Project(dst, src, offset))
@@ -1222,7 +1239,7 @@ class FnLowerer:
         self, receiver: tir.Expr, index: tir.Expr, dst: int | None
     ) -> None:
         recv_ty = self.sub(receiver.type)
-        src = self._lower_val(receiver, "$seq")
+        src = self._lower_ref(receiver, "$seq")
         idx = self._lower_scalar(index)
         if isinstance(recv_ty, tir.SpanType):
             assert src is not None
@@ -1264,7 +1281,7 @@ class FnLowerer:
             self._lower_discarded(subject)
             self.emit(ConstScalar(dst, 0))
             return
-        src = self._lower_val(subject, "$subj")
+        src = self._lower_ref(subject, "$subj")
         assert src is not None
         self.emit(LoadTag(dst, src))
 
@@ -1512,8 +1529,9 @@ class FnLowerer:
             case "arc_get":
                 assert isinstance(receiver_ty, tir.ArcType)
                 src = self._lower_scalar(all_args[0])
-                bid = self.lowerer.box_id_of(receiver_ty.target)
-                self.emit(LoadArc(dst, src, bid))
+                if dst is not None:
+                    view = self._borrow_arc(src, receiver_ty.target, "$payload")
+                    self.emit(Project(dst, view, 0))
             case "span_alloc":
                 assert dst is not None and isinstance(receiver_ty, tir.SpanType)
                 count = self._lower_scalar(all_args[0])
@@ -1582,6 +1600,17 @@ class FnLowerer:
 #
 # Shared layout helpers and constants
 #
+
+
+def arc_get_source(node: tir.Expr) -> tir.Expr | None:
+    """The `Arc<T>` that `node` reads with `get`, if `node` is such a call."""
+    match node:
+        case tir.Call(
+            method=tir.MethodDecl(body=tir.IntrinsicLink(link_name="arc_get"))
+        ):
+            return node.receiver if node.receiver is not None else node.arguments[0]
+        case _:
+            return None
 
 
 SPECIALIZATION_LIMIT = 128
