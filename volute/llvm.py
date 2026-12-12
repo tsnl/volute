@@ -1,7 +1,7 @@
 """LLVM IR backend (`mir.Program -> LLVM IR + FFI C wrapper + C header`).
 
 Emits opaque-pointer LLVM IR (`.ll`) with `tailcc` for internal Volute
-functions, `tail call tailcc` for guaranteed arbitrary-signature TCO and
+functions, `musttail call tailcc` for guaranteed arbitrary-signature TCO and
 constant-stack drops, stb-style Perceus `Arc<T>` / `Span<T>` / `VoluteHostRef`
 layouts, COW `Span::set`, and `ccc` + `<entry>_ffi.c` for C FFI.
 """
@@ -182,6 +182,10 @@ RESERVED_LINK_PREFIXES: tuple[str, ...] = (
 HOST_REF_SIZE = mir.PTR_SIZE * 2
 HOST_REF_HEADER = mir.PTR_SIZE
 LP_TY = ir.LiteralStructType([PTR, I32])
+
+# LLVM refuses a `musttail` call it cannot make in constant stack, where a
+# `tail` call quietly becomes an ordinary one.
+MUST_TAIL = "musttail"
 
 
 class PersonalityFunction(ir.Function):
@@ -473,7 +477,7 @@ class Emitter:
         plan: mir.RcPlan | None,
         base: ir.Value,
     ) -> None:
-        """Drop `slot` and free `base`, using `tail call tailcc` on trailing `Arc<U>`."""
+        """Drop `slot` and free `base`, tail-calling the drop of a trailing `Arc<U>`."""
         match plan:
             case None:
                 b.call(self.volute_free_fn(), [base])
@@ -482,7 +486,7 @@ class Emitter:
                 # Load child pointer, free current box FIRST, then tail-call drop!
                 nxt = b.load(byte_gep(b, slot, off), typ=PTR, align=mir.PTR_SIZE)
                 b.call(self.volute_free_fn(), [base])
-                b.call(self.drop_arc_fn(next_id), [nxt], cconv="tailcc", tail=True)
+                b.call(self.drop_arc_fn(next_id), [nxt], cconv="tailcc", tail=MUST_TAIL)
                 b.ret_void()
             case mir.RcFields(fields=fields):
                 tail_idx = self._pick_tail_drop_field(fields)
@@ -754,7 +758,7 @@ class Emitter:
                     emit_inc_rc(fn, b, p, nullable=nullable, immortal=True)
                     b.ret_void()
                 else:
-                    b.call(self.drop_arc_fn(bid), [p], cconv="tailcc", tail=True)
+                    b.call(self.drop_arc_fn(bid), [p], cconv="tailcc", tail=MUST_TAIL)
                     b.ret_void()
             case mir.RcSpan(offset=off, span_id=sid):
                 box = b.load(
@@ -766,7 +770,9 @@ class Emitter:
                     emit_inc_rc(fn, b, box, nullable=True)
                     b.ret_void()
                 else:
-                    b.call(self.drop_span_fn(sid), [box], cconv="tailcc", tail=True)
+                    b.call(
+                        self.drop_span_fn(sid), [box], cconv="tailcc", tail=MUST_TAIL
+                    )
                     b.ret_void()
             case mir.RcHostRef(offset=off, nullable=nullable):
                 ctrl = b.load(byte_gep(b, base, off), typ=PTR, align=mir.PTR_SIZE)
@@ -774,7 +780,9 @@ class Emitter:
                     emit_inc_rc(fn, b, ctrl, nullable=nullable)
                     b.ret_void()
                 else:
-                    b.call(self.drop_host_ref_fn(), [ctrl], cconv="tailcc", tail=True)
+                    b.call(
+                        self.drop_host_ref_fn(), [ctrl], cconv="tailcc", tail=MUST_TAIL
+                    )
                     b.ret_void()
             case mir.RcCont(offset=off, nullable=nullable):
                 cont = b.load(byte_gep(b, base, off), typ=PTR, align=mir.PTR_SIZE)
@@ -782,12 +790,12 @@ class Emitter:
                     emit_inc_rc(fn, b, cont, nullable=nullable)
                     b.ret_void()
                 else:
-                    b.call(self.drop_cont_fn(), [cont], cconv="tailcc", tail=True)
+                    b.call(self.drop_cont_fn(), [cont], cconv="tailcc", tail=MUST_TAIL)
                     b.ret_void()
             case mir.RcReuse(box_id=bid):
                 assert not retain, "reuse tokens are linear and cannot be retained"
                 tok = b.load(base, typ=PTR, align=mir.PTR_SIZE)
-                b.call(self.drop_reuse_fn(bid), [tok], cconv="tailcc", tail=True)
+                b.call(self.drop_reuse_fn(bid), [tok], cconv="tailcc", tail=MUST_TAIL)
                 b.ret_void()
             case mir.RcDrop(drop_fn=drop_name, size=size, align=align, inner=inner):
                 if retain:
@@ -796,7 +804,7 @@ class Emitter:
                             self.rc_helper(inner, True),
                             [base],
                             cconv="tailcc",
-                            tail=True,
+                            tail=MUST_TAIL,
                         )
                     b.ret_void()
                 else:
@@ -828,7 +836,7 @@ class Emitter:
                     self.rc_helper(last_child, retain),
                     [byte_gep(b, base, last_off)],
                     cconv="tailcc",
-                    tail=True,
+                    tail=MUST_TAIL,
                 )
                 b.ret_void()
             case mir.RcArray(length=n, stride=stride, element=child):
@@ -864,7 +872,7 @@ class Emitter:
                         self.rc_helper(child, retain),
                         [base],
                         cconv="tailcc",
-                        tail=True,
+                        tail=MUST_TAIL,
                     )
                     b.ret_void()
                 b.position_at_end(done_bb)
@@ -1840,7 +1848,7 @@ class FunctionEmitter:
         target = self.emitter.funcs[callee]
         cconv = target.calling_convention or None
         if tail:
-            res = b.call(target, values, cconv=cconv, tail=True)
+            res = b.call(target, values, cconv=cconv, tail=MUST_TAIL)
             if self.fn.result_scalar is not None:
                 b.ret(res)
             else:

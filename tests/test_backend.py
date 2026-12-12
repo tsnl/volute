@@ -2800,6 +2800,31 @@ class BackendTests(unittest.TestCase):
         self.assertIn('define i32 @"volute_main"()', unit.ir)
         self.assertNotIn('define tailcc i32 @"volute_main"', unit.ir)
 
+        # A tail call, in a function or a drop helper, is `musttail`: LLVM makes
+        # it a jump or refuses to compile it.
+        tail_ir = llvm.emit(
+            compile_text(
+                textwrap.dedent("""\
+                    enum Chain
+                      | End
+                      | Link { rest: Arc<Chain> }
+
+                    struct Count
+                      def down(n: Int32, chain: Arc<Chain>) -> Int32 =
+                        if n == 0 then
+                          0
+                        else
+                          Count::down(n - 1, Arc::new(Chain::Link { rest = chain }))
+
+                    struct Main
+                      def main() -> Int32 = Count::down(3, Arc::new(Chain::End))
+                    """)
+            )
+        ).ir
+        self.assertIn("musttail call tailcc i32", tail_ir)
+        self.assertIn("musttail call tailcc void", tail_ir)
+        self.assertNotIn(" tail call ", tail_ir)
+
         # `-O2` builds cleanly with `-flto` across `.ll`, `_ffi.c`, and `volute_runtime.c`.
         with tempfile.TemporaryDirectory() as directory:
             entry_bin = dist.build(
