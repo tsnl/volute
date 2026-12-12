@@ -5,6 +5,7 @@ A reference for Volute's syntax, type system, memory model, and toolchain.
 - [Values, structs, and enums](#values-structs-and-enums)
 - [Pattern matching, bindings, and control flow](#pattern-matching-bindings-and-control-flow)
 - [Memory model: Perceus RC, `Arc<T>`, `Span<T>`, `Ptr<T>`, `Drop`, and `noa`](#memory-model-perceus-rc-arct-spant-ptrt-drop-and-noa)
+- [Coroutines: `Task`, `Cont<T>`, and `await`](#coroutines-task-contt-and-await)
 - [Traits, generics, and `derive`](#traits-generics-and-derive)
 - [Primitives, arrays, spans, and text](#primitives-arrays-spans-and-text)
 - [Grammar and operator precedence](#grammar-and-operator-precedence)
@@ -103,8 +104,8 @@ Volute has no loop keywords (`while`/`loop`/`break`/`continue`); iteration is
 written with tail recursion. All internal Volute functions use LLVM's `tailcc`
 calling convention, and calls in tail position (including through `if`/`match`
 branches and across mutually recursive functions of different arities) are
-promoted to `tail call tailcc` for guaranteed O(1)-stack execution even at
-`-O0`:
+promoted to `musttail call tailcc`, which LLVM compiles to a jump or refuses
+to compile, for guaranteed O(1)-stack execution even at `-O0`:
 
 ```volute
 struct Sum
@@ -141,23 +142,103 @@ generation:
   drops the replaced element and updates `data[i]` in place in O(1); when shared
   or static, it allocates a fresh tightly sized buffer.
 - **Constant-stack drops**: static `volute_drop_arc_<id>` helpers free the
-  current box *before* tail-calling (`tail call tailcc`) the drop helper of a
+  current box *before* tail-calling (`musttail call tailcc`) the drop helper of a
   trailing `Arc<U>` field, so arbitrarily deep self- and mutually-recursive
   structures drop in O(1) stack space at `-O0`.
-- **`Drop` trait**: implementing `trait Drop = def drop(self)` runs custom
-  cleanup statically when the last reference to a value is dropped (and then
-  drops any inner RC fields).
+- **`Drop` trait**: for a type that implements `trait Drop = def drop(self)`,
+  `drop` runs on every owned copy of a value as that copy dies. `drop` takes
+  the copy by value, so its fields die inside `drop` like any parameter's.
+  Using an inline value again after handing it on (to a `let`, a field, or an
+  owned argument) makes such a copy, and so does reading the payload of an
+  `Arc<T>` with `a.get()`: one value built once can run `drop` several times.
+  A payload that stays inside its `Arc<T>` is dropped exactly once, when the
+  last reference dies. `drop` cannot `await`.
 - **Leak detection**: the native runtime tracks all heap allocations and reports
   any leaks on exit (returning exit code 2 from standalone executables if any
   blocks remain live).
+
+Reference counts are not atomic: a program runs on one thread.
+
+The compiler removes counting and allocation where the program cannot tell:
+
+- **Borrowed parameters**: a parameter that a function only reads is passed
+  without handing over ownership, and the caller drops it, unless that would
+  cost the function a tail call or an in-place reuse.
+- **In-place reuse**: when `a.get()` is the last use of an `Arc<T>` that
+  nothing else holds, the payload is moved out, not copied, and the next
+  `Arc::new` of a box of the same size in that function takes over the
+  allocation.
+- **Tail recursion modulo cons**: a function that answers
+  `Arc::new(Node { ..., rest = recurse(...) })`, as `map` over a list does,
+  runs in O(1) stack: the box is allocated first and the callee fills the
+  field in.
+- **One-word `Option`**: an enum of one empty case and one case holding a
+  single `Arc<T>`, host handle or `Cont<T>` is a nullable pointer.
+- **Static constants**: `Arc::new` of a compile-time constant with no heap
+  reference inside is static data, never counted or freed.
 
 ### Static no-allocation (`noa`)
 
 Annotating a `def`, trait method, or `extern def` with `noa` asks the type
 checker to verify statically that the function never heap-allocates or calls any
-non-`noa` function. `Arc::new`, `arr.span()`, `Span::alloc`, and `Span::set`
-may allocate and are rejected inside `noa`; `Arc::get`, `Span::len`,
+non-`noa` function. `Arc::new`, `arr.span()`, `Span::alloc`, `Span::set`, and
+`await` may allocate and are rejected inside `noa`; `Arc::get`, `Span::len`,
 `Span::subspan`, `Span::index`, and `Span::raw` are `noa`.
+
+The check covers the calls written in a function's body, not the drops the
+compiler inserts: when a value whose `Drop` impl is not `noa` dies inside a
+`noa` function, that impl runs there and may allocate.
+
+## Coroutines: `Task`, `Cont<T>`, and `await`
+
+A task is a stackful coroutine: code that runs on a stack of its own and can
+suspend from any depth of calls. `Task::start(body, stack_size)` makes a task
+from a value whose type implements `TaskFn`, and `task.run()` runs it until it
+finishes or suspends:
+
+```volute
+struct Ops
+  def add_one(x: Int32, k: Cont<Int32>) = k.resume(x + 1)
+
+struct Worker { seed: Int32 }
+
+impl Worker: TaskFn =
+  def run(self) =
+    let v = await Ops::add_one(self.seed) in
+    Print::print(fmt("{}\n", v))
+
+struct Main
+  def main() = Task::start(Worker { seed = 5 }, Task::default_stack_size()).run()
+```
+
+`await f(args...)` suspends the running task and calls `f(args..., k)`, where
+`k: Cont<T>` is the task's continuation. `f` is a `def` whose last parameter is
+a `Cont<T>` and which returns `Unit`, and the `await` expression has type `T`.
+`f` runs on the stack of whoever ran the task: the main program, or another
+task, in which case `f` may itself `await`.
+
+A continuation is used once:
+
+- `k.resume(value)` resumes the task with `value` as the result of its `await`.
+- `k.bind(value)` answers a `Task` that does the same when it is run.
+- Dropping a continuation, or the task `bind` made of it, without resuming
+  cancels the suspended task: its stack is unwound, dropping every value it
+  still owns, and released.
+
+Inside an `await` callee, `resume` and `run` queue their task, which runs once
+the callee returns, so two tasks hand control back and forth in constant
+stack. Anywhere else they run it at once, nested on the current stack, until
+it finishes or suspends again.
+
+Resuming or binding a continuation a second time aborts the program, as do
+running a task a second time, an `await` outside any task, and an `await`
+inside `Drop::drop`. An `extern def` cannot take or return a `Cont<T>`, and an
+`await` callee cannot be `extern` or `intrinsic`.
+
+A task's stack is `stack_size` bytes, at least 64 KiB and rounded up to whole
+pages, above a guard page, so running off its end faults. The size is fixed
+when the task starts; `Task::default_stack_size()` is 256 KiB. Tasks are
+cooperative and run on the thread that resumes them.
 
 ## Traits, generics, and `derive`
 
@@ -307,7 +388,7 @@ left-associative:
 | Tier | Operators | Notes |
 | --- | --- | --- |
 | 1 (tightest) | `.`, `::`, `[]`, `()`, `::<T>` | Qualification, postfix access, and calls |
-| 2 | `-`, `!`, `~` | Unary prefix |
+| 2 | `-`, `!`, `~`, `await` | Unary prefix (`await` applies to a call) |
 | 3 | `*`, `/`, `%` | Multiplicative |
 | 4 | `+`, `-` | Additive |
 | 5 | `<<`, `>>` | Bitwise shift |
@@ -389,10 +470,11 @@ Each `.volute` file is a module:
 - **Standard library namespaces** (`prelude`, `std`, and their submodules) are
   reserved and loaded from `volute/lib/`. The prelude
   (`volute/lib/prelude.volute`) is imported automatically by every module and
-  exports `Option`, `Panic`, `Drop`, `Text`, `Display`, `Index`, `PartialEq`,
-  `Eq`, `PartialOrd`, `Ord`, and the operator traits (`Add`, `Sub`, `Mul`,
-  `Div`, `Rem`, `Neg`, `Not`, `BitNot`, `BitAnd`, `BitOr`, `BitXor`, `Shl`,
-  `Shr`).
+  exports `Option`, `Panic`, `Drop`, `Text`, `Display`, `Index`, `Task`,
+  `TaskFn`, `PartialEq`, `Eq`, `PartialOrd`, `Ord`, and the operator traits
+  (`Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Not`, `BitNot`, `BitAnd`,
+  `BitOr`, `BitXor`, `Shl`, `Shr`). `Arc<T>`, `Span<T>`, `Ptr<T>` and `Cont<T>`
+  are built in, and their names cannot be declared again.
 
 A file begins with an optional `export` list (which may re-export imported
 symbols), an optional `import` block, and then its declarations:
@@ -433,20 +515,35 @@ set of impls. Method calls only consider impls in scope at the call site.
   bodies to raw value-level ANF MIR (`mir.Program`, no RC ops).
 - `volute/perceus.py` — runs 2-fact backward liveness (`last` / `dead`), inserts
   exact Perceus `Move`/`Dup`/`Drop` (keeping `Span<T>` alive across `Span::raw`
-  uses), promotes tail calls to `TailCall`, annotates per-call `live_rc` sets,
-  and statically verifies balanced ownership on every path (`perceus.verify`).
+  uses), infers borrowed parameters, pairs a dying `Arc<T>` with the allocation
+  that can reuse it, promotes tail calls to `TailCall`, splits tail-constructor
+  recursion into an `$into` variant that fills its caller's box, annotates each
+  call with the owned locals live across it (`live_rc`), and statically verifies
+  balanced ownership on every path (`perceus.verify`).
 - `volute/llvm.py` — emits LLVM 18+ opaque-pointer IR (`<entry>.ll`) via
   `llvmlite.ir` using `tailcc` for internal functions and `ccc` for exports and
   externs, plus thin C FFI wrappers (`<entry>_ffi.c`) and a C ABI header
-  (`<entry>.h`).
+  (`<entry>.h`). A call that can suspend with owned locals live across it is an
+  `invoke` whose landing pad drops them, which is what cancelling a task runs;
+  calls to `noa` and `extern` functions need none.
 - `volute/dist.py` — writes `.ll`, `_ffi.c`, `.h`, and `build.ninja`, invokes
   bundled PyPI `ninja` with `clang --target=<triple>` (and `-flto` at `-O1`+),
   and drives `volute build` / `volute run`.
 
 ### C runtime
 
-A single native C11 runtime lives under `volute/runtime/` (`volute_runtime.h`
-and `volute_runtime.c`), providing tracked aligned heap allocation
-(`volute_alloc`, `volute_free`, `volute_report_leaks`), `VoluteHostRef` release,
-`snprintf`-backed number formatting, UTF-8 text concatenation and stdout output,
-and the standalone `main()` entry point.
+A single native C11 runtime lives under `volute/runtime/`:
+
+- `volute_runtime.h` and `volute_runtime.c` provide tracked aligned heap
+  allocation (`volute_alloc`, `volute_free`, `volute_report_leaks`),
+  `VoluteHostRef` release, `snprintf`-backed number formatting, UTF-8 text
+  concatenation and stdout output, and the standalone `main()` entry point.
+- `volute_fiber.h` and `volute_fiber.c` provide tasks and continuations: a pool
+  of guard-paged stacks, the queue that runs resumed tasks in constant stack,
+  and cancellation, which unwinds a suspended task's stack with
+  `_Unwind_ForcedUnwind` so that its landing pads drop what it owns.
+- `fcontext_<arch>_<abi>.S` switch stacks, one file for each of x86-64 and
+  AArch64 under the System V / AAPCS64 and Windows ABIs.
+
+The tests run programs on the host only. For the other targets they emit IR
+and assemble the context switches; nothing is linked or run.

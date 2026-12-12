@@ -1,9 +1,10 @@
 # `volute`
 
 A small, pure functional, value-oriented programming language with Perceus
-reference counting, `Drop`, guaranteed `tailcc` tail-call optimization, and an
-LLVM IR backend (`llvmlite` + `clang` + `ninja`) targeting 64-bit native
-executables (`x86_64` / `aarch64` on Linux, macOS, and Windows).
+reference counting, `Drop`, guaranteed `tailcc` tail-call optimization,
+stackful coroutines, and an LLVM IR backend (`llvmlite` + `clang` + `ninja`)
+targeting 64-bit native executables (`x86_64` / `aarch64` on Linux, macOS, and
+Windows).
 
 ```volute
 struct Vec2 { x: Float32, y: Float32 }
@@ -50,18 +51,24 @@ struct Print
   use natural C11 alignment. `Arc<T>` is a single-word stb-style reference-counted
   pointer (`rc` at `ptr - 8`); `Span<T>` is a 3-word `{ data, len, box }`
   bounds-checked slice with O(1) zero-copy `subspan` and Perceus copy-on-write
-  `set`; `Ptr<T>` is an opaque raw FFI pointer. `trait Drop` runs cleanup
-  statically when the last reference dies, with O(1)-stack drops on recursive
-  types.
-- **Static guarantees**: `noa` statically verifies a function never
-  heap-allocates; traits and bounded generics check once at declaration and
-  monomorphize; `match` is exhaustive; `perceus.verify` statically checks
+  `set`; `Ptr<T>` is an opaque raw FFI pointer. `trait Drop` runs cleanup on
+  each owned copy of a value as it dies (once for a payload that stays inside
+  its `Arc<T>`), with O(1)-stack drops on recursive types. Dying boxes are
+  reused in place, and recursion that ends in a constructor, such as `map` over
+  a list, runs in O(1) stack.
+- **Static guarantees**: `noa` statically verifies that a function's body
+  never heap-allocates; traits and bounded generics check once at declaration
+  and monomorphize; `match` is exhaustive; `perceus.verify` statically checks
   ownership balance on every path; the grammar is conflict-free LR(1).
+- **Stackful coroutines**: `await f(args)` suspends the running `Task` from any
+  depth of calls and hands `f` its continuation, a one-shot `Cont<T>`; dropping
+  a continuation that was never resumed cancels the task and unwinds its stack,
+  dropping what it owns.
 - **LLVM (`llvmlite`) backend & guaranteed TCO**: emits LLVM 18+ IR with
-  `tailcc` (`tail call tailcc` gives arbitrary-signature O(1)-stack tail calls
-  even at `-O0`), thin C FFI wrappers, a C ABI header, and a single native C11
-  runtime (`volute_runtime.c`) compiled and linked with `clang` and bundled
-  `ninja`.
+  `tailcc` (`musttail call tailcc` gives arbitrary-signature O(1)-stack tail
+  calls even at `-O0`), thin C FFI wrappers, a C ABI header, and a single
+  native C11 runtime (`volute/runtime/`) compiled and linked with `clang` and
+  bundled `ninja`.
 
 See [doc/language.md](doc/language.md) for the full language, compiler, and
 runtime reference, and [examples/](examples/) for runnable programs.
@@ -84,6 +91,9 @@ Outputs are written under `build/volute/` (`.ast`, `.ll`, `_ffi.c`, `.h`,
 `build.ninja`, and the linked native executable). Pass `--target <triple>`
 for 64-bit `{linux, macos, windows}` × `{x86_64, aarch64}`, and `-O0`..`-O3`,
 `-Os`, or `-Oz` to set the optimization level (enabling `-flto` at `-O1`+).
+A target other than the host needs a `clang` that can compile and link for it,
+with that target's C library; `shell.nix` provides the host's alone, and only
+host builds are tested.
 
 ## Development
 
