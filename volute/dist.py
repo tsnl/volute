@@ -92,6 +92,11 @@ def render_ninja(
     compiler = resolve_clang(cc, loc)
     target_flag = f"--target={config.triple}"
     lto = [f"-O{opt_level}", "-flto"] if opt_level != "0" else []
+    lld = (
+        ["-fuse-ld=lld"]
+        if config.os == "linux" and opt_level != "0" and shutil.which("ld.lld")
+        else []
+    )
     llflags = [target_flag, "-Wno-override-module", f"-O{opt_level}", *lto[1:]]
     cflags = [
         target_flag,
@@ -102,7 +107,7 @@ def render_ninja(
         f"-I{rt}",
     ]
     asmflags = [target_flag]
-    ldflags = [target_flag, *lto, "-lm"]
+    ldflags = [target_flag, *lto, *lld, "-lm"]
     entry = (
         output.with_name(f"{output.name}{config.exe_suffix}")
         if config.exe_suffix
@@ -179,20 +184,25 @@ def write_if_changed(path: Path, text: str) -> None:
 
 
 def resolve_clang(cc: str | None, loc: Loc) -> str:
-    compiler = cc if cc is not None else os.environ.get("CC") or shutil.which("clang")
-    if compiler is None:
+    if cc is not None:
+        if "clang" not in Path(cc).name.lower():
+            raise UserError(
+                loc,
+                "tool-failed",
+                f"compiling LLVM IR requires clang (got {cc!r})",
+            )
+        return cc
+    env_cc = os.environ.get("CC")
+    if env_cc and "clang" in Path(env_cc).name.lower():
+        return env_cc
+    found = shutil.which("clang")
+    if found is None:
         raise UserError(
             loc,
             "tool-failed",
             "clang is required to compile LLVM IR (install clang or pass --cc)",
         )
-    if "clang" not in Path(compiler).name.lower():
-        raise UserError(
-            loc,
-            "tool-failed",
-            f"compiling LLVM IR requires clang (got {compiler!r})",
-        )
-    return compiler
+    return found
 
 
 def run_tool(command: tuple[str, ...], name: str, loc: Loc) -> None:
