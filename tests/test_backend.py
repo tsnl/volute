@@ -2390,9 +2390,13 @@ class BackendTests(unittest.TestCase):
                 self.assertEqual(tir.describe(init.type), "Span<Float32>")
             cur = cur.rest
         self.assertTrue(found_array_to_span)
-        self.assertEqual(tir.describe(tir.ArcType(tir.INT32)), "Arc<Int32>")
-        self.assertEqual(tir.describe(tir.SpanType(tir.UINT8)), "Span<UInt8>")
-        self.assertEqual(tir.describe(tir.PtrType(tir.FLOAT32)), "Ptr<Float32>")
+        self.assertEqual(tir.describe(tir.BuiltinType("Arc", tir.INT32)), "Arc<Int32>")
+        self.assertEqual(
+            tir.describe(tir.BuiltinType("Span", tir.UINT8)), "Span<UInt8>"
+        )
+        self.assertEqual(
+            tir.describe(tir.BuiltinType("Ptr", tir.FLOAT32)), "Ptr<Float32>"
+        )
 
         # `noa` rejects allocating built-in generic operations.
         noa_failures = (

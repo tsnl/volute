@@ -28,16 +28,16 @@ __all__ = [
     "UINT8",
     "UNIT",
     "USIZE",
-    "ArcType",
     "Array",
     "ArrayToSpan",
     "ArrayType",
     "Await",
     "Build",
+    "BuiltinName",
+    "BuiltinType",
     "Call",
     "CaseDecl",
     "Const",
-    "ContType",
     "Convert",
     "DataDecl",
     "DataType",
@@ -64,9 +64,7 @@ __all__ = [
     "PrimUnary",
     "PrimitiveType",
     "Program",
-    "PtrType",
     "Seq",
-    "SpanType",
     "StructDecl",
     "Tag",
     "TraitCall",
@@ -89,6 +87,7 @@ __all__ = [
     "extern_option_inner",
     "free_params",
     "free_params_trait",
+    "is_builtin",
     "is_extern_struct",
     "is_type",
     "map_types",
@@ -150,14 +149,8 @@ def map_types(type_: Type, fn: Callable[[Type], Type]) -> Type:
             return fn(type_)
         case ArrayType(element=element, length=length):
             return fn(ArrayType(map_types(element, fn), length))
-        case SpanType(element=element):
-            return fn(SpanType(map_types(element, fn)))
-        case ArcType(target=target):
-            return fn(ArcType(map_types(target, fn)))
-        case PtrType(target=target):
-            return fn(PtrType(map_types(target, fn)))
-        case ContType(target=target):
-            return fn(ContType(map_types(target, fn)))
+        case BuiltinType(name=name, target=target):
+            return fn(BuiltinType(name, map_types(target, fn)))
         case DataType(decl=decl, args=args):
             return fn(
                 DataType(
@@ -197,14 +190,8 @@ def substitute(type_: Type, env: Mapping[GenericParam, GenericArg]) -> Type:
             return type_
         case ArrayType(element=element, length=length):
             return ArrayType(substitute(element, env), substitute_value(length, env))
-        case SpanType(element=element):
-            return SpanType(substitute(element, env))
-        case ArcType(target=target):
-            return ArcType(substitute(target, env))
-        case PtrType(target=target):
-            return PtrType(substitute(target, env))
-        case ContType(target=target):
-            return ContType(substitute(target, env))
+        case BuiltinType(name=name, target=target):
+            return BuiltinType(name, substitute(target, env))
         case DataType(decl=decl, args=args):
             return DataType(decl, tuple(substitute_arg(a, env) for a in args))
 
@@ -234,13 +221,7 @@ def free_params(type_: Type) -> frozenset[GenericParam]:
                 walk(element)
                 if isinstance(length, ValueParam):
                     found.add(length)
-            case SpanType(element=element):
-                walk(element)
-            case (
-                ArcType(target=target)
-                | PtrType(target=target)
-                | ContType(target=target)
-            ):
+            case BuiltinType(target=target):
                 walk(target)
             case DataType(args=args):
                 for a in args:
@@ -404,14 +385,8 @@ def describe(type_: Type, qualified: bool = False) -> str:
             return name
         case ArrayType(element=element, length=length):
             return f"[{describe_value(length)}]{describe(element, qualified)}"
-        case SpanType(element=element):
-            return f"Span<{describe(element, qualified)}>"
-        case ArcType(target=target):
-            return f"Arc<{describe(target, qualified)}>"
-        case PtrType(target=target):
-            return f"Ptr<{describe(target, qualified)}>"
-        case ContType(target=target):
-            return f"Cont<{describe(target, qualified)}>"
+        case BuiltinType(name=name, target=target):
+            return f"{name}<{describe(target, qualified)}>"
         case DataType(decl=decl, args=args):
             name = decl.qualified if qualified else decl.name
             if not args:
@@ -470,6 +445,10 @@ def cases_of(
             )
         case ExternStructDecl():
             return ()
+
+
+def is_builtin(type_: Type, name: BuiltinName) -> TypeIs[BuiltinType]:
+    return isinstance(type_, BuiltinType) and type_.name == name
 
 
 def is_extern_struct(type_: Type) -> bool:
@@ -681,34 +660,15 @@ class ArrayType:
     length: ValueArg
 
 
-@dataclass(frozen=True)
-class SpanType:
-    element: Type
+type BuiltinName = Literal["Arc", "Span", "Ptr", "Cont"]
 
 
 @dataclass(frozen=True)
-class ArcType:
+class BuiltinType:
+    """`Arc<T>`, `Span<T>`, `Ptr<T>` or `Cont<T>`: a generic type the compiler lays out."""
+
+    name: BuiltinName
     target: Type
-
-
-@dataclass(frozen=True)
-class PtrType:
-    target: Type
-
-
-@dataclass(frozen=True)
-class ContType:
-    target: Type
-
-
-type BuiltinGenericCtor = type[ArcType | SpanType | PtrType | ContType]
-
-BUILTIN_GENERICS: Mapping[str, BuiltinGenericCtor] = {
-    "Arc": ArcType,
-    "Span": SpanType,
-    "Ptr": PtrType,
-    "Cont": ContType,
-}
 
 
 @dataclass(eq=False)
@@ -736,16 +696,7 @@ class ValueConst:
     type: PrimitiveType
 
 
-type Type = (
-    PrimitiveType
-    | DataType
-    | ArrayType
-    | SpanType
-    | ArcType
-    | PtrType
-    | ContType
-    | ParamType
-)
+type Type = PrimitiveType | DataType | ArrayType | BuiltinType | ParamType
 type ValueArg = ValueConst | ValueParam
 type GenericParam = ParamType | ValueParam
 type GenericArg = Type | ValueArg
@@ -767,7 +718,7 @@ FLOAT64 = PrimitiveType("Float64")
 UNIT = PrimitiveType("Unit")
 NEVER = PrimitiveType("Never")
 UINT8 = PrimitiveType("UInt8")
-BYTES = SpanType(UINT8)
+BYTES = BuiltinType("Span", UINT8)
 
 
 #
@@ -778,7 +729,7 @@ BYTES = SpanType(UINT8)
 @dataclass(frozen=True)
 class Const:
     value: bool | int | float | bytes | None
-    type: PrimitiveType | SpanType
+    type: PrimitiveType | BuiltinType
 
 
 @dataclass(frozen=True)
@@ -856,7 +807,7 @@ class Array:
 @dataclass(frozen=True)
 class ArrayToSpan:
     array: Expr
-    type: SpanType
+    type: BuiltinType
 
 
 @dataclass(frozen=True)
@@ -1890,7 +1841,7 @@ class Elaborator:
                 *params_map.values(),
                 result,
             ]
-            if any(isinstance(ty, ContType) for ty in ext_types):
+            if any(is_builtin(ty, "Cont") for ty in ext_types):
                 raise UserError(
                     node.loc,
                     "extern-signature",
@@ -2091,7 +2042,8 @@ class Elaborator:
                         )
                 return ArrayType(elem, val)
             case ast.IdType(name=name, arguments=arguments):
-                if name in BUILTIN_GENERICS:
+                builtin = builtin_name(name)
+                if builtin is not None:
                     if len(arguments) != 1:
                         raise UserError(
                             node.loc,
@@ -2105,8 +2057,9 @@ class Elaborator:
                             "type-mismatch",
                             f"expected a type argument for {name}",
                         )
-                    return BUILTIN_GENERICS[name](
-                        self._resolve(arg, scope, module, check_bounds=check_bounds)
+                    return BuiltinType(
+                        builtin,
+                        self._resolve(arg, scope, module, check_bounds=check_bounds),
                     )
                 if name not in scope:
                     raise UserError(
@@ -2197,7 +2150,7 @@ class Elaborator:
         if (
             isinstance(node, ast.IdType)
             and node.name not in scope
-            and node.name not in BUILTIN_GENERICS
+            and builtin_name(node.name) is None
         ):
             raise UserError(node.loc, "missing-symbol", f"unknown trait {node.name!r}")
         found = scope.get(node.name) if isinstance(node, ast.IdType) else None
@@ -2777,9 +2730,10 @@ class BodyElaborator:
 
     def index(self, node: ast.IndexExpr, expected: Type | None) -> Expr:
         receiver = self.expr(node.receiver)
-        if isinstance(receiver.type, ArrayType | SpanType):
+        element = indexed_element(receiver.type)
+        if element is not None:
             index = self.check(node.index, USIZE)
-            return Index(receiver, index, receiver.type.element)
+            return Index(receiver, index, element)
         trait = self.elaborator.core_trait("Index")
         return self._lookup_and_call(
             receiver.type,
@@ -2799,9 +2753,10 @@ class BodyElaborator:
         *,
         await_loc: Loc | None = None,
     ) -> Expr:
-        if node.receiver.name in BUILTIN_GENERICS and not node.receiver.arguments:
+        builtin = builtin_name(node.receiver.name)
+        if builtin is not None and not node.receiver.arguments:
             return self._builtin_generic_static_call(
-                node.receiver.name, node, expected, await_loc=await_loc
+                builtin, node, expected, await_loc=await_loc
             )
         named = self.types.get(node.receiver.name)
         if isinstance(named, TraitDecl):
@@ -2848,18 +2803,17 @@ class BodyElaborator:
 
     def _builtin_generic_static_call(
         self,
-        name: str,
+        name: BuiltinName,
         node: ast.StaticMethodCallExpr,
         expected: Type | None,
         *,
         await_loc: Loc | None = None,
     ) -> Expr:
-        ctor = BUILTIN_GENERICS[name]
         if not self.elaborator.declarations_resolved:
-            self.elaborator.ensure_inherent_impls(ctor(UNIT))
+            self.elaborator.ensure_inherent_impls(BuiltinType(name, UNIT))
         matches: list[tuple[ImplDecl, MethodDecl]] = []
         for impl in tuple(self.module.inherent_impls):
-            if not isinstance(impl.target, ctor):
+            if not is_builtin(impl.target, name):
                 continue
             method = (
                 impl.methods.get(node.method)
@@ -2914,7 +2868,7 @@ class BodyElaborator:
             )
             return Await(call, res_type) if await_loc is not None else call
         if not node.arguments:
-            if matches or self._has_builtin_trait_instance_method(ctor, node.method):
+            if matches or self._has_builtin_trait_instance_method(name, node.method):
                 raise UserError(
                     node.loc,
                     "receiver-mismatch",
@@ -2924,7 +2878,7 @@ class BodyElaborator:
                 node.loc, "missing-method", f"{name} has no method {node.method!r}"
             )
         recv = self.expr(node.arguments[0])
-        if isinstance(recv.type, ctor):
+        if is_builtin(recv.type, name):
             return self._lookup_and_call(
                 recv.type,
                 recv,
@@ -2935,7 +2889,7 @@ class BodyElaborator:
                 node.loc,
                 await_loc=await_loc,
             )
-        if matches or self._has_builtin_trait_instance_method(ctor, node.method):
+        if matches or self._has_builtin_trait_instance_method(name, node.method):
             raise UserError(
                 node.arguments[0].loc,
                 "type-mismatch",
@@ -2964,10 +2918,10 @@ class BodyElaborator:
 
     def _has_builtin_trait_instance_method(
         self,
-        ctor: BuiltinGenericCtor,
+        name: BuiltinName,
         method_name: str,
     ) -> bool:
-        probe = ctor(UNIT)
+        probe = BuiltinType(name, UNIT)
         if not self.elaborator.declarations_resolved:
             for decl in dict.fromkeys(self.module.visible.values()):
                 if isinstance(decl, TraitDecl):
@@ -2978,7 +2932,7 @@ class BodyElaborator:
             if trait_method is None or not trait_method.has_self:
                 continue
             for impl in tuple(bucket):
-                if isinstance(impl.target, ctor | ParamType):
+                if is_builtin(impl.target, name) or isinstance(impl.target, ParamType):
                     return True
         return False
 
@@ -3227,7 +3181,7 @@ class BodyElaborator:
                 )
             if name == "span":
                 self.check_noa("span", loc)
-                return ArrayToSpan(receiver, SpanType(receiver.type.element))
+                return ArrayToSpan(receiver, BuiltinType("Span", receiver.type.element))
             length = receiver.type.length
             len_expr: Expr = (
                 Const(length.value, USIZE)
@@ -3893,7 +3847,7 @@ class BodyElaborator:
                         "pattern-mismatch",
                         f"extern struct {named.name} cannot be destructured",
                     )
-                if isinstance(named, type):
+                if isinstance(named, str):
                     raise UserError(
                         node.loc,
                         "pattern-mismatch",
@@ -3927,7 +3881,7 @@ class BodyElaborator:
                         "pattern-mismatch",
                         f"extern struct {named.name} cannot be destructured",
                     )
-                if isinstance(named, type):
+                if isinstance(named, str):
                     raise UserError(
                         node.loc,
                         "pattern-mismatch",
@@ -3985,9 +3939,10 @@ class BodyElaborator:
 
     def _lookup_type(
         self, name: str, loc: Loc
-    ) -> Type | Decl | ValueParam | BuiltinGenericCtor:
-        if name in BUILTIN_GENERICS:
-            return BUILTIN_GENERICS[name]
+    ) -> Type | Decl | ValueParam | BuiltinName:
+        builtin = builtin_name(name)
+        if builtin is not None:
+            return builtin
         if name not in self.types:
             raise UserError(loc, "missing-symbol", f"unknown type {name!r}")
         return self.types[name]
@@ -4400,13 +4355,9 @@ def type_children(
             return tuple(zip(a1, a2, strict=True))
         case ArrayType(element=e1, length=n1), ArrayType(element=e2, length=n2):
             return ((e1, e2), (n1, n2))
-        case SpanType(element=e1), SpanType(element=e2):
-            return ((e1, e2),)
-        case ArcType(target=t1), ArcType(target=t2):
-            return ((t1, t2),)
-        case PtrType(target=t1), PtrType(target=t2):
-            return ((t1, t2),)
-        case ContType(target=t1), ContType(target=t2):
+        case BuiltinType(name=n1, target=t1), BuiltinType(name=n2, target=t2) if (
+            n1 == n2
+        ):
             return ((t1, t2),)
         case _:
             return None
@@ -4430,8 +4381,8 @@ def impl_target_key(node: ast.Impl, module: Module) -> TargetKey:
     match node.type:
         case ast.PrimitiveType(name=name):
             return ("prim", name)
-        case ast.IdType(name=name) if name in BUILTIN_GENERICS:
-            return name.lower()
+        case ast.IdType(name=name) if builtin_name(name) is not None:
+            return name
         case ast.IdType(name=name) if isinstance(
             decl := module.visible.get(name),
             StructDecl | ExternStructDecl | EnumDecl,
@@ -4451,14 +4402,8 @@ def type_key(type_: Type) -> TargetKey:
             return decl
         case ArrayType():
             return "array"
-        case SpanType():
-            return "span"
-        case ArcType():
-            return "arc"
-        case PtrType():
-            return "ptr"
-        case ContType():
-            return "cont"
+        case BuiltinType(name=name):
+            return name
         case ParamType():
             return None
 
@@ -4512,11 +4457,28 @@ def find_trait_impl(
         proving.discard(key)
 
 
+def builtin_name(name: str) -> BuiltinName | None:
+    match name:
+        case "Arc" | "Span" | "Ptr" | "Cont":
+            return name
+        case _:
+            return None
+
+
+def indexed_element(type_: Type) -> Type | None:
+    """The element type of an array or a span."""
+    match type_:
+        case ArrayType(element=element) | BuiltinType(name="Span", target=element):
+            return element
+        case _:
+            return None
+
+
 def is_local_type(type_: Type, module: Module) -> bool:
     if isinstance(type_, DataType):
         return type_.decl.module is module
     return is_prelude(module.name) and isinstance(
-        type_, PrimitiveType | ArrayType | SpanType | ArcType | PtrType | ContType
+        type_, PrimitiveType | ArrayType | BuiltinType
     )
 
 
@@ -4646,7 +4608,8 @@ def check_await_signature(
             "type-mismatch",
             f"await callee {method.name!r} cannot be an extern or intrinsic def",
         )
-    if not params or not isinstance(params[-1], ContType):
+    cont = params[-1] if params else None
+    if cont is None or not is_builtin(cont, "Cont"):
         raise UserError(
             await_loc,
             "type-mismatch",
@@ -4658,7 +4621,7 @@ def check_await_signature(
             "type-mismatch",
             f"await callee {method.name!r} must return Unit, found {describe(result)}",
         )
-    return params[:-1], params[-1].target
+    return params[:-1], cont.target
 
 
 def call_hit(

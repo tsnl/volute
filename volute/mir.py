@@ -777,15 +777,15 @@ class Lowerer:
             case tir.PrimitiveType(name=name):
                 vt, size = prim_layout(name)
                 lay = Layout(size, size, vt, prim=name)
-            case tir.SpanType(element=element):
+            case tir.BuiltinType(name="Span", target=element):
                 sid = self.span_id_of(element)
                 lay = Layout(PTR_SIZE * 3, PTR_SIZE, None, rc=RcSpan(0, sid))
-            case tir.ArcType(target=target):
+            case tir.BuiltinType(name="Arc", target=target):
                 bid = self.box_id_of(target)
                 lay = Layout(PTR_SIZE, PTR_SIZE, "ptr", rc=RcArc(0, bid))
-            case tir.PtrType():
+            case tir.BuiltinType(name="Ptr"):
                 lay = Layout(PTR_SIZE, PTR_SIZE, "ptr")
-            case tir.ContType():
+            case tir.BuiltinType(name="Cont"):
                 lay = Layout(PTR_SIZE, PTR_SIZE, "ptr", rc=RcCont(0))
             case tir.ArrayType(element=element, length=length):
                 assert isinstance(length, tir.ValueConst) and isinstance(
@@ -1258,9 +1258,9 @@ class FnLowerer:
         recv_ty = self.sub(receiver.type)
         src = self._lower_ref(receiver, "$seq")
         idx = self._lower_scalar(index)
-        if isinstance(recv_ty, tir.SpanType):
+        if isinstance(recv_ty, tir.BuiltinType):
             assert src is not None
-            stride = self.layout_of(recv_ty.element).size
+            stride = self.layout_of(recv_ty.target).size
             self.emit(IndexLoad(dst, src, idx, is_span=True, stride=stride))
             return
         assert isinstance(recv_ty, tir.ArrayType)
@@ -1533,7 +1533,7 @@ class FnLowerer:
                 self.emit(Unreachable())
                 raise Diverged
             case "arc_new":
-                assert dst is not None and isinstance(receiver_ty, tir.ArcType)
+                assert dst is not None and isinstance(receiver_ty, tir.BuiltinType)
                 bid = self.lowerer.box_id_of(receiver_ty.target)
                 const_data = self._const_bytes(
                     all_args[0], receiver_ty.target, allow_enum_rc=True
@@ -1544,7 +1544,7 @@ class FnLowerer:
                 src = self._lower_val(all_args[0], "$box")
                 self.emit(AllocArc(dst, src, bid))
             case "arc_get":
-                assert isinstance(receiver_ty, tir.ArcType)
+                assert isinstance(receiver_ty, tir.BuiltinType)
                 src = self._lower_scalar(all_args[0])
                 if dst is not None:
                     view = self._borrow_arc(src, receiver_ty.target, "$payload")
@@ -1561,10 +1561,10 @@ class FnLowerer:
                 callee = self.lowerer.text_join(node.method.loc)
                 self.emit(Call(dst, callee, (parts, count)))
             case "span_alloc":
-                assert dst is not None and isinstance(receiver_ty, tir.SpanType)
+                assert dst is not None and isinstance(receiver_ty, tir.BuiltinType)
                 count = self._lower_scalar(all_args[0])
                 fill = self._lower_val(all_args[1], "$fill")
-                sid = self.lowerer.span_id_of(receiver_ty.element)
+                sid = self.lowerer.span_id_of(receiver_ty.target)
                 self.emit(SpanAlloc(dst, count, fill, sid))
             case "span_len":
                 assert dst is not None
@@ -1572,20 +1572,20 @@ class FnLowerer:
                 assert src is not None
                 self.emit(SpanLen(dst, src))
             case "span_subspan":
-                assert dst is not None and isinstance(receiver_ty, tir.SpanType)
+                assert dst is not None and isinstance(receiver_ty, tir.BuiltinType)
                 src = self._lower_val(all_args[0], "$span")
                 assert src is not None
                 start = self._lower_scalar(all_args[1])
                 length = self._lower_scalar(all_args[2])
-                sid = self.lowerer.span_id_of(receiver_ty.element)
+                sid = self.lowerer.span_id_of(receiver_ty.target)
                 self.emit(SpanSubspan(dst, src, start, length, sid))
             case "span_set":
-                assert dst is not None and isinstance(receiver_ty, tir.SpanType)
+                assert dst is not None and isinstance(receiver_ty, tir.BuiltinType)
                 src = self._lower_val(all_args[0], "$span")
                 assert src is not None
                 idx = self._lower_scalar(all_args[1])
                 val = self._lower_val(all_args[2], "$val")
-                sid = self.lowerer.span_id_of(receiver_ty.element)
+                sid = self.lowerer.span_id_of(receiver_ty.target)
                 self.emit(SpanSet(dst, src, idx, val, sid))
             case "span_raw":
                 assert dst is not None
@@ -1617,7 +1617,7 @@ class FnLowerer:
                 val_lid = self._lower_val(all_args[1], "$val")
                 self.emit(ContResume(cont_lid, val_lid))
             case "cont_bind":
-                assert dst is not None and isinstance(receiver_ty, tir.ContType)
+                assert dst is not None and isinstance(receiver_ty, tir.BuiltinType)
                 cont_lid = self._lower_scalar(all_args[0])
                 val_lid = self._lower_val(all_args[1], "$val")
                 self.emit(ContBind(dst, cont_lid, val_lid))
