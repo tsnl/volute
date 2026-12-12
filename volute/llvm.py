@@ -8,7 +8,7 @@ layouts, COW `Span::set`, and `ccc` + `<entry>_ffi.c` for C FFI.
 
 import re
 import struct
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 from llvmlite import ir
@@ -85,14 +85,6 @@ C_SCALAR_TYPES: Mapping[mir.ValType | None, str] = {
     "f32": "float",
     "f64": "double",
     "ptr": "void *",
-}
-
-FLOAT_ORDERED_CMP: Mapping[vocab.BinaryOperator, str] = {
-    "==": "==",
-    "<": "<",
-    "<=": "<=",
-    ">": ">",
-    ">=": ">=",
 }
 
 C_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -372,7 +364,7 @@ class Emitter:
         return self.extern_decls[name]
 
     def volute_fiber_suspend_fn(self) -> ir.Function:
-        return self.declare_external("volute_fiber_suspend", VOID, [PTR, PTR, PTR, I64])
+        return self.declare_external("volute_fiber_suspend", VOID, [PTR, PTR, PTR])
 
     def volute_task_start_fn(self) -> ir.Function:
         return self.declare_external(
@@ -422,16 +414,37 @@ class Emitter:
     # Perceus retain and static constant-stack drop helpers
     #
 
+    def internal_fn(
+        self, name: str, params: list[ir.Type], *, tailcc: bool = True
+    ) -> ir.Function:
+        """A function the module keeps to itself, which returns nothing and can
+        be unwound through."""
+        fn = ir.Function(self.module, ir.FunctionType(VOID, params), name)
+        fn.linkage = "internal"
+        fn.attributes.add("uwtable")
+        if tailcc:
+            fn.calling_convention = "tailcc"
+        return fn
+
+    def scalar_drop_fn(self, plan: mir.RcPlan) -> ir.Function:
+        """The function that drops what a pointer counted by `plan` refers to."""
+        match plan:
+            case mir.RcArc(box_id=bid):
+                return self.drop_arc_fn(bid)
+            case mir.RcHostRef():
+                return self.drop_host_ref_fn()
+            case mir.RcCont():
+                return self.drop_cont_fn()
+            case mir.RcReuse(box_id=bid):
+                return self.drop_reuse_fn(bid)
+            case _:
+                raise AssertionError(f"unexpected scalar RcPlan {plan!r}")
+
     def drop_arc_fn(self, box_id: int) -> ir.Function:
         if box_id in self.arc_drop_fns:
             return self.arc_drop_fns[box_id]
         desc = self.program.boxes[box_id]
-        fn = ir.Function(
-            self.module, ir.FunctionType(VOID, [PTR]), f"volute_drop_arc_{box_id}"
-        )
-        fn.linkage = "internal"
-        fn.calling_convention = "tailcc"
-        fn.attributes.add("uwtable")
+        fn = self.internal_fn(f"volute_drop_arc_{box_id}", [PTR])
         self.arc_drop_fns[box_id] = fn
 
         b = ir.IRBuilder(fn.append_basic_block("entry"))
@@ -557,12 +570,7 @@ class Emitter:
         if span_id in self.span_drop_fns:
             return self.span_drop_fns[span_id]
         desc = self.program.span_bufs[span_id]
-        fn = ir.Function(
-            self.module, ir.FunctionType(VOID, [PTR]), f"volute_drop_span_{span_id}"
-        )
-        fn.linkage = "internal"
-        fn.calling_convention = "tailcc"
-        fn.attributes.add("uwtable")
+        fn = self.internal_fn(f"volute_drop_span_{span_id}", [PTR])
         self.span_drop_fns[span_id] = fn
 
         b = ir.IRBuilder(fn.append_basic_block("entry"))
@@ -589,32 +597,23 @@ class Emitter:
             backing_len = b.load(
                 byte_gep(b, box, -(mir.PTR_SIZE * 2)), typ=I64, align=mir.PTR_SIZE
             )
-            loop_bb = fn.append_basic_block("loop")
-            body_bb = fn.append_basic_block("body")
-            after_bb = fn.append_basic_block("after_loop")
-            b.branch(loop_bb)
-            b.position_at_end(loop_bb)
-            idx = b.phi(I64, name="i")
-            idx.add_incoming(I64(0), free_bb)
-            b.cbranch(b.icmp_unsigned("<", idx, backing_len), body_bb, after_bb)
-            b.position_at_end(body_bb)
-            off_val = b.mul(idx, I64(desc.element.size))
-            elem_ptr = opaque(b.gep(box, [off_val], source_etype=I8))
-            b.call(elem_drop, [elem_ptr], cconv="tailcc")
-            nxt = b.add(idx, I64(1))
-            idx.add_incoming(nxt, body_bb)
-            b.branch(loop_bb)
-            b.position_at_end(after_bb)
+            emit_counted_loop(
+                fn,
+                b,
+                backing_len,
+                lambda index: b.call(
+                    elem_drop,
+                    [element_ptr(b, box, index, desc.element.size)],
+                    cconv="tailcc",
+                ),
+            )
         base = byte_gep(b, box, -desc.header)
         b.call(self.volute_free_fn(), [base])
         b.ret_void()
         return fn
 
     def _stb_drop_fn(self, name: str, release_fn: ir.Function) -> ir.Function:
-        fn = ir.Function(self.module, ir.FunctionType(VOID, [PTR]), name)
-        fn.linkage = "internal"
-        fn.calling_convention = "tailcc"
-        fn.attributes.add("uwtable")
+        fn = self.internal_fn(name, [PTR])
         b = ir.IRBuilder(fn.append_basic_block("entry"))
         ctrl = fn.args[0]
         check_bb = fn.append_basic_block("check")
@@ -656,12 +655,7 @@ class Emitter:
         header = self.program.boxes[box_id].header
         if header in self.reuse_drop_fns:
             return self.reuse_drop_fns[header]
-        fn = ir.Function(
-            self.module, ir.FunctionType(VOID, [PTR]), f"volute_drop_reuse_{header}"
-        )
-        fn.linkage = "internal"
-        fn.calling_convention = "tailcc"
-        fn.attributes.add("uwtable")
+        fn = self.internal_fn(f"volute_drop_reuse_{header}", [PTR])
         self.reuse_drop_fns[header] = fn
         b = ir.IRBuilder(fn.append_basic_block("entry"))
         tok = fn.args[0]
@@ -680,9 +674,7 @@ class Emitter:
         if plan in self.c_drop_thunks:
             return self.c_drop_thunks[plan]
         name = f"volute_c_drop_{len(self.c_drop_thunks)}"
-        fn = ir.Function(self.module, ir.FunctionType(VOID, [PTR]), name)
-        fn.linkage = "internal"
-        fn.attributes.add("uwtable")
+        fn = self.internal_fn(name, [PTR], tailcc=False)
         self.c_drop_thunks[plan] = fn
         b = ir.IRBuilder(fn.append_basic_block("entry"))
         b.call(self.rc_helper(plan, False), [fn.args[0]], cconv="tailcc")
@@ -695,9 +687,7 @@ class Emitter:
         if key in self.task_entry_thunks:
             return self.task_entry_thunks[key]
         name = f"volute_task_entry_{len(self.task_entry_thunks)}"
-        fn = ir.Function(self.module, ir.FunctionType(VOID, [PTR]), name)
-        fn.linkage = "internal"
-        fn.attributes.add("uwtable")
+        fn = self.internal_fn(name, [PTR], tailcc=False)
         self.task_entry_thunks[key] = fn
         b = ir.IRBuilder(fn.append_basic_block("entry"))
         target = self.funcs[entry_fn]
@@ -717,9 +707,7 @@ class Emitter:
         if key in self.await_thunks:
             return self.await_thunks[key]
         name = f"volute_await_thunk_{len(self.await_thunks)}"
-        fn = ir.Function(self.module, ir.FunctionType(VOID, [PTR, PTR]), name)
-        fn.linkage = "internal"
-        fn.attributes.add("uwtable")
+        fn = self.internal_fn(name, [PTR, PTR], tailcc=False)
         self.await_thunks[key] = fn
         b = ir.IRBuilder(fn.append_basic_block("entry"))
         args_ptr, cont_ptr = fn.args[0], fn.args[1]
@@ -738,58 +726,37 @@ class Emitter:
         if key in self.rc_helpers:
             return self.rc_helpers[key]
         name = f"volute_{'retain' if retain else 'drop'}_{len(self.rc_helpers)}"
-        fn = ir.Function(self.module, ir.FunctionType(VOID, [PTR]), name)
-        fn.linkage = "internal"
-        fn.calling_convention = "tailcc"
-        fn.attributes.add("uwtable")
+        fn = self.internal_fn(name, [PTR])
         self.rc_helpers[key] = fn
         b = ir.IRBuilder(fn.append_basic_block("entry"))
         base = fn.args[0]
         match plan:
-            case mir.RcArc(offset=off, box_id=bid, nullable=nullable):
+            case (
+                mir.RcArc(offset=off)
+                | mir.RcHostRef(offset=off)
+                | mir.RcCont(offset=off)
+            ):
                 p = b.load(byte_gep(b, base, off), typ=PTR, align=mir.PTR_SIZE)
                 if retain:
-                    emit_inc_rc(fn, b, p, nullable=nullable, immortal=True)
-                    b.ret_void()
+                    emit_inc_scalar_rc(fn, b, p, plan)
                 else:
-                    b.call(self.drop_arc_fn(bid), [p], cconv="tailcc", tail=MUST_TAIL)
-                    b.ret_void()
+                    b.call(
+                        self.scalar_drop_fn(plan), [p], cconv="tailcc", tail=MUST_TAIL
+                    )
+                b.ret_void()
             case mir.RcSpan(offset=off, span_id=sid):
-                box = b.load(
-                    byte_gep(b, base, off + mir.PTR_SIZE * 2),
-                    typ=PTR,
-                    align=mir.PTR_SIZE,
-                )
+                box = span_box(b, byte_gep(b, base, off))
                 if retain:
                     emit_inc_rc(fn, b, box, nullable=True)
-                    b.ret_void()
                 else:
                     b.call(
                         self.drop_span_fn(sid), [box], cconv="tailcc", tail=MUST_TAIL
                     )
-                    b.ret_void()
-            case mir.RcHostRef(offset=off, nullable=nullable):
-                ctrl = b.load(byte_gep(b, base, off), typ=PTR, align=mir.PTR_SIZE)
-                if retain:
-                    emit_inc_rc(fn, b, ctrl, nullable=nullable)
-                    b.ret_void()
-                else:
-                    b.call(
-                        self.drop_host_ref_fn(), [ctrl], cconv="tailcc", tail=MUST_TAIL
-                    )
-                    b.ret_void()
-            case mir.RcCont(offset=off, nullable=nullable):
-                cont = b.load(byte_gep(b, base, off), typ=PTR, align=mir.PTR_SIZE)
-                if retain:
-                    emit_inc_rc(fn, b, cont, nullable=nullable)
-                    b.ret_void()
-                else:
-                    b.call(self.drop_cont_fn(), [cont], cconv="tailcc", tail=MUST_TAIL)
-                    b.ret_void()
-            case mir.RcReuse(box_id=bid):
+                b.ret_void()
+            case mir.RcReuse():
                 assert not retain, "reuse tokens are linear and cannot be retained"
                 tok = b.load(base, typ=PTR, align=mir.PTR_SIZE)
-                b.call(self.drop_reuse_fn(bid), [tok], cconv="tailcc", tail=MUST_TAIL)
+                b.call(self.scalar_drop_fn(plan), [tok], cconv="tailcc", tail=MUST_TAIL)
                 b.ret_void()
             case mir.RcFields(fields=fields):
                 for off, child in fields[:-1]:
@@ -808,24 +775,16 @@ class Emitter:
                 b.ret_void()
             case mir.RcArray(length=n, stride=stride, element=child):
                 child_fn = self.rc_helper(child, retain)
-                loop_bb = fn.append_basic_block("loop")
-                body_bb = fn.append_basic_block("body")
-                done_bb = fn.append_basic_block("done")
-                entry_bb = b.block
-                assert entry_bb is not None
-                b.branch(loop_bb)
-                b.position_at_end(loop_bb)
-                idx = b.phi(I64, name="i")
-                idx.add_incoming(I64(0), entry_bb)
-                b.cbranch(b.icmp_unsigned("<", idx, I64(n)), body_bb, done_bb)
-                b.position_at_end(body_bb)
-                off_val = b.mul(idx, I64(stride))
-                elem_ptr = opaque(b.gep(base, [off_val], source_etype=I8))
-                b.call(child_fn, [elem_ptr], cconv="tailcc")
-                nxt = b.add(idx, I64(1))
-                idx.add_incoming(nxt, body_bb)
-                b.branch(loop_bb)
-                b.position_at_end(done_bb)
+                emit_counted_loop(
+                    fn,
+                    b,
+                    I64(n),
+                    lambda index: b.call(
+                        child_fn,
+                        [element_ptr(b, base, index, stride)],
+                        cconv="tailcc",
+                    ),
+                )
                 b.ret_void()
             case mir.RcCases(cases=cases):
                 tag = b.load(base, typ=I32, align=4)
@@ -860,7 +819,7 @@ class Emitter:
             else "void"
         )
         param_tags: list[str] = []
-        if ext.returns_aggregate and not ref_result:
+        if ext.returns_aggregate:
             param_tags.append("ptr")
         for abi in ext.params:
             param_tags.append(
@@ -890,8 +849,7 @@ class Emitter:
 
         c_param_types: list[ir.Type] = []
         c_args: list[ir.Value] = []
-        if ext.returns_aggregate and not ref_result:
-            assert out_arg is not None
+        if out_arg is not None:
             c_param_types.append(PTR)
             c_args.append(out_arg)
 
@@ -1034,14 +992,7 @@ class Emitter:
                 b.unreachable()
                 return
             if main_fn.result_rc is not None:
-                # Drop any returned scalar RC value (`Arc<T>` or `ExternStruct`).
-                slot = alloca_opaque(b, PTR, mir.PTR_SIZE, "res")
-                b.store(res, slot, align=mir.PTR_SIZE)
-                b.call(
-                    self.rc_helper(main_fn.result_rc, False),
-                    [slot],
-                    cconv="tailcc",
-                )
+                b.call(self.scalar_drop_fn(main_fn.result_rc), [res], cconv="tailcc")
         b.ret_void()
 
     def _render_ffi(self) -> str:
@@ -1264,34 +1215,20 @@ class FunctionEmitter:
                     idx = self._val(idx_lid)
                     if arr_len is None:
                         assert s is not None
-                        span_slot = self._slot(s)
-                        limit = b.load(
-                            byte_gep(b, span_slot, mir.PTR_SIZE),
-                            typ=I64,
-                            align=mir.PTR_SIZE,
+                        span = self._slot(s)
+                        self._trap_if(
+                            b.icmp_unsigned(">=", idx, span_len(b, span)), "oob"
                         )
-                        self._trap_if(b.icmp_unsigned(">=", idx, limit), "oob")
                         if d is not None:
-                            data_ptr = b.load(span_slot, typ=PTR, align=mir.PTR_SIZE)
-                            elem_ptr = opaque(
-                                b.gep(
-                                    data_ptr,
-                                    [b.mul(idx, I64(stride))],
-                                    source_etype=I8,
-                                )
+                            self._copy_and_retain(
+                                d, element_ptr(b, span_data(b, span), idx, stride)
                             )
-                            self._copy_and_retain(d, elem_ptr)
                     else:
                         self._trap_if(b.icmp_unsigned(">=", idx, I64(arr_len)), "oob")
                         if d is not None and s is not None:
-                            elem_ptr = opaque(
-                                b.gep(
-                                    self._slot(s),
-                                    [b.mul(idx, I64(stride))],
-                                    source_etype=I8,
-                                )
+                            self._copy_and_retain(
+                                d, element_ptr(b, self._slot(s), idx, stride)
                             )
-                            self._copy_and_retain(d, elem_ptr)
                 case mir.Assemble(d, tag, fields):
                     null_tag = loc[d].layout.nullable_null_tag
                     if null_tag is not None:
@@ -1316,18 +1253,9 @@ class FunctionEmitter:
                 case mir.SpanAlloc(d, count_lid, fill, span_id):
                     self._emit_span_alloc(d, count_lid, fill, span_id)
                 case mir.SpanLen(d, s):
-                    self._store_local(
-                        d,
-                        b.load(
-                            byte_gep(b, self._slot(s), mir.PTR_SIZE),
-                            typ=I64,
-                            align=mir.PTR_SIZE,
-                        ),
-                    )
+                    self._store_local(d, span_len(b, self._slot(s)))
                 case mir.SpanRaw(d, s):
-                    self._store_local(
-                        d, b.load(self._slot(s), typ=PTR, align=mir.PTR_SIZE)
-                    )
+                    self._store_local(d, span_data(b, self._slot(s)))
                 case mir.SpanSubspan(d, s, start_lid, len_lid, span_id):
                     self._emit_span_subspan(d, s, start_lid, len_lid, span_id)
                 case mir.SpanSet(d, s, idx_lid, val_lid, span_id):
@@ -1379,18 +1307,7 @@ class FunctionEmitter:
         assert plan is not None
         b = self.b
         if decl.storage == "scalar":
-            val = self._val(lid)
-            match plan:
-                case mir.RcArc(box_id=bid):
-                    b.call(self.emitter.drop_arc_fn(bid), [val], cconv="tailcc")
-                case mir.RcHostRef():
-                    b.call(self.emitter.drop_host_ref_fn(), [val], cconv="tailcc")
-                case mir.RcCont():
-                    b.call(self.emitter.drop_cont_fn(), [val], cconv="tailcc")
-                case mir.RcReuse(box_id=bid):
-                    b.call(self.emitter.drop_reuse_fn(bid), [val], cconv="tailcc")
-                case _:
-                    raise AssertionError(f"unexpected scalar RcPlan {plan!r}")
+            b.call(self.emitter.scalar_drop_fn(plan), [self._val(lid)], cconv="tailcc")
         else:
             b.call(
                 self.emitter.rc_helper(plan, False), [self._slot(lid)], cconv="tailcc"
@@ -1568,34 +1485,18 @@ class FunctionEmitter:
 
         b.position_at_end(alloc_bb)
         box = self._alloc_span_buf(count, desc)
-        loop_bb = self.ir_fn.append_basic_block("salloc_loop")
-        body_bb = self.ir_fn.append_basic_block("salloc_body")
-        after_bb = self.ir_fn.append_basic_block("salloc_after")
-        alloc_end = b.block
-        assert alloc_end is not None
-        b.branch(loop_bb)
 
-        b.position_at_end(loop_bb)
-        idx = b.phi(I64, name="i")
-        idx.add_incoming(I64(0), alloc_end)
-        b.cbranch(b.icmp_unsigned("<", idx, count), body_bb, after_bb)
+        def fill_element(index: ir.Value) -> None:
+            element = element_ptr(b, box, index, desc.element.size)
+            self._store_value(element, fill)
+            if desc.element.rc is not None:
+                b.call(
+                    self.emitter.rc_helper(desc.element.rc, True),
+                    [element],
+                    cconv="tailcc",
+                )
 
-        b.position_at_end(body_bb)
-        elem_ptr = opaque(
-            b.gep(box, [b.mul(idx, I64(desc.element.size))], source_etype=I8)
-        )
-        self._store_value(elem_ptr, fill)
-        if desc.element.rc is not None:
-            b.call(
-                self.emitter.rc_helper(desc.element.rc, True),
-                [elem_ptr],
-                cconv="tailcc",
-            )
-        nxt = b.add(idx, I64(1))
-        idx.add_incoming(nxt, body_bb)
-        b.branch(loop_bb)
-
-        b.position_at_end(after_bb)
+        emit_counted_loop(self.ir_fn, b, count, fill_element)
         self._write_span_desc(dst, box, count, box)
         b.branch(done_bb)
 
@@ -1606,14 +1507,8 @@ class FunctionEmitter:
     ) -> None:
         b = self.b
         desc = self.emitter.program.span_bufs[span_id]
-        src_slot = self._slot(src)
-        data = b.load(src_slot, typ=PTR, align=mir.PTR_SIZE)
-        old_len = b.load(
-            byte_gep(b, src_slot, mir.PTR_SIZE), typ=I64, align=mir.PTR_SIZE
-        )
-        box = b.load(
-            byte_gep(b, src_slot, mir.PTR_SIZE * 2), typ=PTR, align=mir.PTR_SIZE
-        )
+        span = self._slot(src)
+        data, old_len, box = span_data(b, span), span_len(b, span), span_box(b, span)
         start = self._val(start_lid)
         length = self._val(len_lid)
         # Overflow-safe range check: `start <= old_len && length <= old_len - start`.
@@ -1635,9 +1530,7 @@ class FunctionEmitter:
         b.branch(done_bb)
 
         b.position_at_end(nonempty_bb)
-        new_data = opaque(
-            b.gep(data, [b.mul(start, I64(desc.element.size))], source_etype=I8)
-        )
+        new_data = element_ptr(b, data, start, desc.element.size)
         self._write_span_desc(dst, new_data, length, box)
         b.branch(done_bb)
 
@@ -1648,14 +1541,8 @@ class FunctionEmitter:
     ) -> None:
         b = self.b
         desc = self.emitter.program.span_bufs[span_id]
-        src_slot = self._slot(src)
-        data = b.load(src_slot, typ=PTR, align=mir.PTR_SIZE)
-        length = b.load(
-            byte_gep(b, src_slot, mir.PTR_SIZE), typ=I64, align=mir.PTR_SIZE
-        )
-        box = b.load(
-            byte_gep(b, src_slot, mir.PTR_SIZE * 2), typ=PTR, align=mir.PTR_SIZE
-        )
+        span = self._slot(src)
+        data, length, box = span_data(b, span), span_len(b, span), span_box(b, span)
         idx = self._val(idx_lid)
         self._trap_if(b.icmp_unsigned(">=", idx, length), "set_oob")
         if desc.element.size == 0 or val_lid is None:
@@ -1676,7 +1563,7 @@ class FunctionEmitter:
         # Unique fast path: drop old element at `data[idx]`, write `val` in place.
         b.position_at_end(unique_bb)
         elem_size = desc.element.size
-        target_ptr = opaque(b.gep(data, [b.mul(idx, I64(elem_size))], source_etype=I8))
+        target_ptr = element_ptr(b, data, idx, elem_size)
         if desc.element.rc is not None:
             b.call(
                 self.emitter.rc_helper(desc.element.rc, False),
@@ -1695,38 +1582,23 @@ class FunctionEmitter:
         b.call(self.emitter.memcpy_fn(), [fresh, data, byte_len, I1(0)])
         if desc.element.rc is not None:
             elem_ret = self.emitter.rc_helper(desc.element.rc, True)
-            loop_bb = self.ir_fn.append_basic_block("cow_loop")
-            body_bb = self.ir_fn.append_basic_block("cow_body")
-            do_ret_bb = self.ir_fn.append_basic_block("cow_ret")
-            step_bb = self.ir_fn.append_basic_block("cow_step")
-            after_bb = self.ir_fn.append_basic_block("cow_after")
-            cow_end = b.block
-            assert cow_end is not None
-            b.branch(loop_bb)
 
-            b.position_at_end(loop_bb)
-            j = b.phi(I64, name="j")
-            j.add_incoming(I64(0), cow_end)
-            b.cbranch(b.icmp_unsigned("<", j, length), body_bb, after_bb)
+            def retain_kept(index: ir.Value) -> None:
+                keep_bb = self.ir_fn.append_basic_block("cow_keep")
+                next_bb = self.ir_fn.append_basic_block("cow_next")
+                b.cbranch(b.icmp_unsigned("!=", index, idx), keep_bb, next_bb)
+                b.position_at_end(keep_bb)
+                b.call(
+                    elem_ret,
+                    [element_ptr(b, fresh, index, elem_size)],
+                    cconv="tailcc",
+                )
+                b.branch(next_bb)
+                b.position_at_end(next_bb)
 
-            b.position_at_end(body_bb)
-            b.cbranch(b.icmp_unsigned("!=", j, idx), do_ret_bb, step_bb)
+            emit_counted_loop(self.ir_fn, b, length, retain_kept)
 
-            b.position_at_end(do_ret_bb)
-            jp = opaque(b.gep(fresh, [b.mul(j, I64(elem_size))], source_etype=I8))
-            b.call(elem_ret, [jp], cconv="tailcc")
-            b.branch(step_bb)
-
-            b.position_at_end(step_bb)
-            jnxt = b.add(j, I64(1))
-            j.add_incoming(jnxt, step_bb)
-            b.branch(loop_bb)
-            b.position_at_end(after_bb)
-
-        fresh_target = opaque(
-            b.gep(fresh, [b.mul(idx, I64(elem_size))], source_etype=I8)
-        )
-        self._store_value(fresh_target, val_lid)
+        self._store_value(element_ptr(b, fresh, idx, elem_size), val_lid)
         b.call(self.emitter.drop_span_fn(span_id), [box], cconv="tailcc")
         self._write_span_desc(dst, fresh, length, fresh)
         b.branch(done_bb)
@@ -1850,6 +1722,12 @@ class FunctionEmitter:
         self._store_value(buf, lid)
         return buf, lay.size, lay.align
 
+    def _drop_thunk(self, lid: int | None) -> ir.Value:
+        """What the runtime calls to drop local `lid` where it is packed, or
+        null if nothing in it is counted."""
+        plan = self.fn.locals[lid].layout.rc if lid is not None else None
+        return self.emitter.c_drop_thunk(plan) if plan is not None else NULL_PTR
+
     def _emit_await(
         self,
         dst: int | None,
@@ -1893,7 +1771,7 @@ class FunctionEmitter:
                 scalar_resume = True
         self._emit_unwindable_call(
             self.emitter.volute_fiber_suspend_fn(),
-            [thunk, args_buf, resume_buf, I64(value_size)],
+            [thunk, args_buf, resume_buf],
             None,
             live_rc,
         )
@@ -1913,12 +1791,6 @@ class FunctionEmitter:
             self.fn.locals[body].layout if body is not None else mir.Layout(0, 1, None)
         )
         body_ptr, size, align = self._packed_value_ptr(body)
-        entry_thunk = self.emitter.task_entry_thunk(entry_fn, body_layout)
-        drop_thunk: ir.Value = (
-            self.emitter.c_drop_thunk(body_layout.rc)
-            if body_layout.rc is not None
-            else NULL_PTR
-        )
         res = self.b.call(
             self.emitter.volute_task_start_fn(),
             [
@@ -1926,8 +1798,8 @@ class FunctionEmitter:
                 I64(size),
                 I64(align),
                 self._val(stack_size),
-                entry_thunk,
-                drop_thunk,
+                self.emitter.task_entry_thunk(entry_fn, body_layout),
+                self._drop_thunk(body),
             ],
         )
         self._store_local(dst, res)
@@ -1942,36 +1814,20 @@ class FunctionEmitter:
     def _emit_cont_resume(
         self, cont: int, value: int | None, live_rc: tuple[int, ...]
     ) -> None:
-        val_rc = self.fn.locals[value].layout.rc if value is not None else None
         val_ptr, size, _ = self._packed_value_ptr(value)
-        drop_thunk: ir.Value = (
-            self.emitter.c_drop_thunk(val_rc) if val_rc is not None else NULL_PTR
-        )
-        cont_val = self._val(cont)
         self._emit_unwindable_call(
             self.emitter.volute_cont_resume_fn(),
-            [cont_val, val_ptr, I64(size), drop_thunk],
+            [self._val(cont), val_ptr, I64(size), self._drop_thunk(value)],
             None,
             (*live_rc, cont),
         )
         self._emit_drop_local(cont)
 
     def _emit_cont_bind(self, dst: int, cont: int, value: int | None) -> None:
-        value_layout = (
-            self.fn.locals[value].layout
-            if value is not None
-            else mir.Layout(0, 1, None)
-        )
         val_ptr, size, align = self._packed_value_ptr(value)
-        drop_thunk: ir.Value = (
-            self.emitter.c_drop_thunk(value_layout.rc)
-            if value_layout.rc is not None
-            else NULL_PTR
-        )
-        cont_val = self._val(cont)
         res = self.b.call(
             self.emitter.volute_cont_bind_fn(),
-            [cont_val, val_ptr, I64(size), I64(align), drop_thunk],
+            [self._val(cont), val_ptr, I64(size), I64(align), self._drop_thunk(value)],
         )
         self._store_local(dst, res)
         self._emit_drop_local(cont)
@@ -2037,7 +1893,7 @@ class FunctionEmitter:
                 case "!=":
                     return b.zext(b.fcmp_unordered("!=", a, b_val), I32)
                 case _:
-                    return b.zext(b.fcmp_ordered(FLOAT_ORDERED_CMP[op], a, b_val), I32)
+                    return b.zext(b.fcmp_ordered(op, a, b_val), I32)
 
         width = int_width(ty)
         signed = ty in vocab.SIGNED
@@ -2184,6 +2040,50 @@ def byte_gep(b: ir.IRBuilder, base: ir.Value, offset: int) -> ir.Value:
     return base if offset == 0 else opaque(b.gep(base, [I64(offset)], source_etype=I8))
 
 
+def element_ptr(
+    b: ir.IRBuilder, base: ir.Value, index: ir.Value, stride: int
+) -> ir.Value:
+    return opaque(b.gep(base, [b.mul(index, I64(stride))], source_etype=I8))
+
+
+def span_data(b: ir.IRBuilder, span: ir.Value) -> ir.Value:
+    return b.load(span, typ=PTR, align=mir.PTR_SIZE)
+
+
+def span_len(b: ir.IRBuilder, span: ir.Value) -> ir.Value:
+    return b.load(byte_gep(b, span, mir.PTR_SIZE), typ=I64, align=mir.PTR_SIZE)
+
+
+def span_box(b: ir.IRBuilder, span: ir.Value) -> ir.Value:
+    return b.load(byte_gep(b, span, mir.PTR_SIZE * 2), typ=PTR, align=mir.PTR_SIZE)
+
+
+def emit_counted_loop(
+    fn: ir.Function,
+    b: ir.IRBuilder,
+    count: ir.Value,
+    body: Callable[[ir.Value], object],
+) -> None:
+    """Emit `body(index)` for each index below `count`, and leave `b` after the loop."""
+    entry = b.block
+    assert entry is not None
+    loop_bb = fn.append_basic_block("loop")
+    body_bb = fn.append_basic_block("loop_body")
+    after_bb = fn.append_basic_block("loop_end")
+    b.branch(loop_bb)
+    b.position_at_end(loop_bb)
+    index = b.phi(I64, name="i")
+    index.add_incoming(I64(0), entry)
+    b.cbranch(b.icmp_unsigned("<", index, count), body_bb, after_bb)
+    b.position_at_end(body_bb)
+    body(index)
+    latch = b.block
+    assert latch is not None
+    index.add_incoming(b.add(index, I64(1)), latch)
+    b.branch(loop_bb)
+    b.position_at_end(after_bb)
+
+
 def load_packed_value(b: ir.IRBuilder, ptr: ir.Value, layout: mir.Layout) -> ir.Value:
     """Load a Volute value from its natural C memory representation into an SSA value."""
     if layout.scalar == "ptr":
@@ -2240,7 +2140,7 @@ def primitive(local: mir.LocalDecl) -> vocab.PrimitiveType:
 
 
 def int_width(prim: vocab.PrimitiveType) -> int:
-    return 1 if prim == "Bool" else vocab.int_bits(prim)
+    return 1 if prim == "Bool" else vocab.INT_BITS[prim]
 
 
 def scalar_constant(value: int | float | bool, vt: mir.ValType | None) -> ir.Value:

@@ -890,12 +890,20 @@ class BackendTests(unittest.TestCase):
         for body, expected in cases.items():
             with self.subTest(body=body):
                 self.assertEqual(run(main_program(body)), expected)
-        # However many parts, the text is built by one join, not a chain of concats.
-        fmt_ir = llvm.emit(
-            compile_text(main_program('show(fmt("{} {} {}", 1, 2, 3))'))
-        ).ir
-        self.assertIn("volute_text_join", fmt_ir)
-        self.assertNotIn("volute_text_concat", fmt_ir)
+        # However many parts, the text is built by one join.
+        fmt_main = next(
+            f
+            for f in compile_text(
+                main_program('show(fmt("{} {} {}", 1, 2, 3))')
+            ).functions
+            if f.export == "main"
+        )
+        joins = [
+            s
+            for s in perceus.iter_stmts(fmt_main.body)
+            if isinstance(s, mir.Call) and s.callee == "$text_join"
+        ]
+        self.assertEqual(len(joins), 1)
         failures = {
             'Print::print(fmt("{} {}", 1))': "argument-count",
             'Print::print(fmt("none", 1))': "argument-count",

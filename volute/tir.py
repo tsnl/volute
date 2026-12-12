@@ -3853,80 +3853,67 @@ class BodyElaborator:
                 assert isinstance(lit, Const) and lit.value is not None
                 return PatLit(lit.value, lit), ()
             case ast.StructPattern():
-                named = self._lookup_type(node.type, node.loc)
-                if isinstance(named, ExternStructDecl):
+                data = self._destructured(node, subject)
+                if not isinstance(data.decl, StructDecl):
                     raise UserError(
                         node.loc,
                         "pattern-mismatch",
-                        f"extern struct {named.name} cannot be destructured",
-                    )
-                if isinstance(named, str):
-                    raise UserError(
-                        node.loc,
-                        "pattern-mismatch",
-                        f"{node.type} cannot be destructured",
-                    )
-                if isinstance(named, StructDecl | EnumDecl):
-                    self.elaborator.ensure_data_cases(named)
-                if not isinstance(subject, DataType) or subject.decl is not named:
-                    raise UserError(
-                        node.loc,
-                        "pattern-mismatch",
-                        f"a {describe(subject)} is never a {node.type}",
-                    )
-                if not isinstance(subject.decl, StructDecl):
-                    raise UserError(
-                        node.loc,
-                        "pattern-mismatch",
-                        f"a {describe(subject)} is not a struct",
+                        f"a {describe(data)} is not a struct",
                     )
                 return self._field_patterns(
                     node.fields,
-                    case_fields_of(subject, 0),
+                    case_fields_of(data, 0),
                     0,
-                    describe(subject),
+                    describe(data),
                 )
             case ast.EnumPattern():
-                named = self._lookup_type(node.type, node.loc)
-                if isinstance(named, ExternStructDecl):
+                data = self._destructured(node, subject)
+                if not isinstance(data.decl, EnumDecl):
                     raise UserError(
                         node.loc,
                         "pattern-mismatch",
-                        f"extern struct {named.name} cannot be destructured",
+                        f"a {describe(data)} is not an enum",
                     )
-                if isinstance(named, str):
-                    raise UserError(
-                        node.loc,
-                        "pattern-mismatch",
-                        f"{node.type} cannot be destructured",
-                    )
-                if isinstance(named, StructDecl | EnumDecl):
-                    self.elaborator.ensure_data_cases(named)
-                if not isinstance(subject, DataType) or subject.decl is not named:
-                    raise UserError(
-                        node.loc,
-                        "pattern-mismatch",
-                        f"a {describe(subject)} is never a {node.type}",
-                    )
-                if not isinstance(subject.decl, EnumDecl):
-                    raise UserError(
-                        node.loc,
-                        "pattern-mismatch",
-                        f"a {describe(subject)} is not an enum",
-                    )
-                found = subject.decl.case_by_name(node.case)
+                found = data.decl.case_by_name(node.case)
                 if found is None:
                     raise UserError(
                         node.loc,
                         "missing-case",
-                        f"{describe(subject)} has no case {node.case}",
+                        f"{describe(data)} has no case {node.case}",
                     )
                 return self._field_patterns(
                     node.fields,
-                    case_fields_of(subject, found.tag),
+                    case_fields_of(data, found.tag),
                     found.tag,
                     f"{node.type}::{node.case}",
                 )
+
+    def _destructured(
+        self, node: ast.StructPattern | ast.EnumPattern, subject: Type
+    ) -> DataType:
+        """`subject`, which is of the struct or enum that pattern `node` names."""
+        named = self._lookup_type(node.type, node.loc)
+        if isinstance(named, ExternStructDecl):
+            raise UserError(
+                node.loc,
+                "pattern-mismatch",
+                f"extern struct {named.name} cannot be destructured",
+            )
+        if isinstance(named, str):
+            raise UserError(
+                node.loc,
+                "pattern-mismatch",
+                f"{node.type} cannot be destructured",
+            )
+        if isinstance(named, StructDecl | EnumDecl):
+            self.elaborator.ensure_data_cases(named)
+        if not isinstance(subject, DataType) or subject.decl is not named:
+            raise UserError(
+                node.loc,
+                "pattern-mismatch",
+                f"a {describe(subject)} is never a {node.type}",
+            )
+        return subject
 
     def _field_patterns(
         self,
@@ -4279,7 +4266,7 @@ def eval_prim_unary(
         case "~":
             assert isinstance(val, int) and not isinstance(val, bool)
             if prim in vocab.UNSIGNED:
-                return (~val) & ((1 << vocab.int_bits(prim)) - 1)
+                return (~val) & ((1 << vocab.INT_BITS[prim]) - 1)
             return ~val
 
 
@@ -4338,7 +4325,7 @@ def eval_prim_binary(
         case "^":
             return left ^ right
         case "<<" | ">>":
-            bits = vocab.int_bits(prim)
+            bits = vocab.INT_BITS[prim]
             if not 0 <= right < bits:
                 raise UserError(
                     loc,

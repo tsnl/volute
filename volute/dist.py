@@ -57,8 +57,7 @@ def build(
         ll_path, ffi_path, output, program.config, opt_level, cc, error_loc
     )
     write_if_changed(ninja_path, ninja_text)
-    ninja_bin = resolve_ninja()
-    run_tool((ninja_bin, "-C", str(output.parent)), ninja_bin, error_loc)
+    run_tool((resolve_ninja(), "-C", str(output.parent)), error_loc)
     return entry
 
 
@@ -105,11 +104,7 @@ def render_ninja(
     ]
     asmflags = [target_flag]
     ldflags = [target_flag, *lto, *lld, "-lm"]
-    entry = (
-        output.with_name(f"{output.name}{config.exe_suffix}")
-        if config.exe_suffix
-        else output
-    )
+    entry = output.with_name(output.name + config.exe_suffix)
     target_name = escape_ninja_path(entry.name)
 
     sources: tuple[tuple[str, str, str], ...] = (
@@ -202,7 +197,8 @@ def resolve_clang(cc: str | None, loc: Loc) -> str:
     return found
 
 
-def run_tool(command: tuple[str, ...], name: str, loc: Loc) -> None:
+def run_tool(command: tuple[str, ...], loc: Loc) -> None:
+    name = command[0]
     try:
         result = subprocess.run(command, capture_output=True, text=True, check=False)
     except OSError as error:

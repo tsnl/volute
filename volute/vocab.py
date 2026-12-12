@@ -15,6 +15,7 @@ __all__ = [
     "DEFAULT_CONFIG",
     "FLOATS",
     "INTEGERS",
+    "INT_BITS",
     "NUMBERS",
     "OSES",
     "SIGNED",
@@ -33,7 +34,6 @@ __all__ = [
     "float_fits",
     "host_arch",
     "host_os",
-    "int_bits",
     "limits",
     "literal_fits",
     "unary_result",
@@ -208,14 +208,10 @@ def literal_fits(value: int, name: PrimitiveType) -> bool:
 
 def limits(name: PrimitiveType) -> tuple[int, int]:
     """The least and greatest values of an integer type."""
-    bits = int_bits(name)
+    bits = INT_BITS[name]
     if name in UNSIGNED:
         return 0, (1 << bits) - 1
     return -(1 << (bits - 1)), (1 << (bits - 1)) - 1
-
-
-def int_bits(name: PrimitiveType) -> int:
-    return INT_BITS[name]
 
 
 def float_fits(value: float, name: PrimitiveType) -> bool:

@@ -105,15 +105,6 @@ uint32_t volute_text_eq(const VoluteSpan *a, const VoluteSpan *b) {
     return memcmp(a->data, b->data, a->len) == 0 ? 1u : 0u;
 }
 
-void volute_text_concat(VoluteSpan *out, const VoluteSpan *a, const VoluteSpan *b) {
-    if (a->len > SIZE_MAX - b->len) abort();
-    size_t total = a->len + b->len;
-    uint8_t *buf = volute_alloc_byte_span(total, out);
-    if (!buf) return;
-    if (a->len) memcpy(buf, a->data, a->len);
-    if (b->len) memcpy(buf + a->len, b->data, b->len);
-}
-
 void volute_text_join(VoluteSpan *out, const VoluteSpan *parts, size_t count) {
     size_t total = 0;
     for (size_t i = 0; i < count; ++i) {

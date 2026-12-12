@@ -178,7 +178,6 @@ typedef struct VoluteFiber {
     VoluteAwaitThunkFn suspend_thunk;
     void *suspend_args;
     void *resume_slot;
-    size_t value_size;
     VoluteDropFn resume_drop_fn;
     struct _Unwind_Exception unwind_exc;
     struct VoluteFiber *next_ready;
@@ -186,9 +185,6 @@ typedef struct VoluteFiber {
 
 typedef struct VoluteCont {
     VoluteFiber *fiber;
-    void *resume_slot;
-    size_t value_size;
-    uint8_t consumed;
 } VoluteCont;
 
 typedef enum VoluteTaskKind {
@@ -205,7 +201,6 @@ typedef struct VoluteTask {
     VoluteTaskEntryFn entry_fn;
     VoluteDropFn drop_fn;
     VoluteFiber *fiber;
-    void *resume_slot;
 } VoluteTask;
 
 typedef struct VoluteTrampoline {
@@ -324,18 +319,26 @@ static void volute_trampoline_scope_clear(int *unused) {
     volute_current_trampoline = NULL;
 }
 
-static void *volute_alloc_cont(VoluteFiber *fiber) {
-    uint8_t *raw = (uint8_t *)volute_alloc(
-        sizeof(int64_t) + sizeof(VoluteCont), 8, "Cont"
-    );
-    int64_t *rc = (int64_t *)raw;
+static void *volute_alloc_counted(size_t size, const char *type_name) {
+    int64_t *rc = (int64_t *)volute_alloc(sizeof(int64_t) + size, 8, type_name);
     *rc = 1;
-    VoluteCont *cont = (VoluteCont *)(raw + sizeof(int64_t));
+    return rc + 1;
+}
+
+static void *volute_alloc_cont(VoluteFiber *fiber) {
+    VoluteCont *cont = (VoluteCont *)volute_alloc_counted(sizeof(VoluteCont), "Cont");
     cont->fiber = fiber;
-    cont->resume_slot = fiber->resume_slot;
-    cont->value_size = fiber->value_size;
-    cont->consumed = 0;
     return cont;
+}
+
+static VoluteFiber *volute_cont_take(VoluteCont *cont, const char *what) {
+    VoluteFiber *fiber = cont->fiber;
+    if (fiber == NULL) {
+        fprintf(stderr, "volute: %s called on an already-consumed Cont\n", what);
+        abort();
+    }
+    cont->fiber = NULL;
+    return fiber;
 }
 
 static void volute_trampoline_drive(VoluteFiber *initial) {
@@ -403,12 +406,8 @@ static void volute_task_release(void *ptr) {
 }
 
 static void *volute_wrap_task_host_ref(VoluteTask *task) {
-    uint8_t *raw = (uint8_t *)volute_alloc(
-        sizeof(int64_t) + sizeof(VoluteHostRef), 8, "Task"
-    );
-    int64_t *rc = (int64_t *)raw;
-    *rc = 1;
-    VoluteHostRef *ref = (VoluteHostRef *)(raw + sizeof(int64_t));
+    VoluteHostRef *ref =
+        (VoluteHostRef *)volute_alloc_counted(sizeof(VoluteHostRef), "Task");
     ref->value = task;
     ref->release = volute_task_release;
     return ref;
@@ -437,8 +436,7 @@ static VoluteTask *volute_alloc_task(
 void volute_fiber_suspend(
     VoluteAwaitThunkFn thunk,
     void *args_ptr,
-    void *resume_slot,
-    size_t value_size
+    void *resume_slot
 ) {
     VoluteFiber *fiber = volute_current_fiber;
     if (fiber == NULL) {
@@ -448,7 +446,6 @@ void volute_fiber_suspend(
     fiber->suspend_thunk = thunk;
     fiber->suspend_args = args_ptr;
     fiber->resume_slot = resume_slot;
-    fiber->value_size = value_size;
     fiber->state = VOLUTE_FIBER_SUSPENDED;
     VoluteTrampoline *prev_tr = volute_current_trampoline;
     volute_current_trampoline = NULL;
@@ -500,9 +497,9 @@ void volute_task_run(void *task_host_ref) {
     } else {
         VoluteFiber *fiber = task->fiber;
         task->fiber = NULL;
-        if (task->payload_size > 0 && task->resume_slot != NULL) {
+        if (task->payload_size > 0 && fiber->resume_slot != NULL) {
             memcpy(
-                task->resume_slot,
+                fiber->resume_slot,
                 (uint8_t *)task + task->payload_offset,
                 task->payload_size
             );
@@ -520,16 +517,9 @@ void volute_cont_resume(
     size_t value_size,
     VoluteDropFn drop_fn
 ) {
-    VoluteCont *cont = (VoluteCont *)cont_ptr;
-    if (cont->consumed || cont->fiber == NULL) {
-        fprintf(stderr, "volute: Cont::resume called on an already-consumed Cont\n");
-        abort();
-    }
-    cont->consumed = 1;
-    VoluteFiber *fiber = cont->fiber;
-    cont->fiber = NULL;
-    if (value_size > 0 && cont->resume_slot != NULL && value_ptr != NULL) {
-        memcpy(cont->resume_slot, value_ptr, value_size);
+    VoluteFiber *fiber = volute_cont_take((VoluteCont *)cont_ptr, "Cont::resume");
+    if (value_size > 0 && fiber->resume_slot != NULL && value_ptr != NULL) {
+        memcpy(fiber->resume_slot, value_ptr, value_size);
         fiber->resume_drop_fn = drop_fn;
     }
     fiber->state = VOLUTE_FIBER_READY;
@@ -543,28 +533,18 @@ void *volute_cont_bind(
     size_t value_align,
     VoluteDropFn drop_fn
 ) {
-    VoluteCont *cont = (VoluteCont *)cont_ptr;
-    if (cont->consumed || cont->fiber == NULL) {
-        fprintf(stderr, "volute: Cont::bind called on an already-consumed Cont\n");
-        abort();
-    }
-    cont->consumed = 1;
-    VoluteFiber *fiber = cont->fiber;
-    cont->fiber = NULL;
-
+    VoluteFiber *fiber = volute_cont_take((VoluteCont *)cont_ptr, "Cont::bind");
     VoluteTask *task = volute_alloc_task(value_ptr, value_size, value_align);
     task->kind = VOLUTE_TASK_RESUME;
     task->fiber = fiber;
-    task->resume_slot = cont->resume_slot;
     task->drop_fn = drop_fn;
     return volute_wrap_task_host_ref(task);
 }
 
 void volute_cont_drop(void *cont_ptr) {
     VoluteCont *cont = (VoluteCont *)cont_ptr;
-    if (!cont->consumed && cont->fiber != NULL) {
-        cont->consumed = 1;
-        VoluteFiber *fiber = cont->fiber;
+    VoluteFiber *fiber = cont->fiber;
+    if (fiber != NULL) {
         cont->fiber = NULL;
         volute_fiber_force_unwind(fiber);
     }

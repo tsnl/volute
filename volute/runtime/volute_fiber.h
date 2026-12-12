@@ -34,8 +34,7 @@ VoluteFcontext volute_fcontext_make(
 void volute_fiber_suspend(
     VoluteAwaitThunkFn thunk,
     void *args_ptr,
-    void *resume_slot,
-    size_t value_size
+    void *resume_slot
 );
 void *volute_task_start(
     const void *body_ptr,

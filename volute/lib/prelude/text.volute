@@ -12,7 +12,7 @@ struct Text { bytes: Span<UInt8> }
 
   def byte(self, index: USize) noa -> UInt8 = self.bytes[index]
 
-  extern def concat(self, other: Text) -> Text from "volute_text_concat"
+  def concat(self, other: Text) -> Text = Text::join([self, other])
 
   # The texts of `parts`, one after another. `fmt` is written with it.
   intrinsic def join<n: USize>(parts: [n]Text) -> Text from "text_join"
