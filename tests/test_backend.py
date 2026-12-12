@@ -1579,6 +1579,66 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(raised.exception.id, "duplicate-name")
 
     @unittest.skipUnless(HAS_TOOLS, "C compiler is required")
+    def test_static_calls_infer_type_arguments(self) -> None:
+        # `Box::make(41)`: a generic type named without its arguments has them
+        # inferred, as `Arc::new(v)` does.
+        declarations = textwrap.dedent("""\
+            struct Box<T> { value: T }
+              def make(value: T) -> Box<T> = Box { value = value }
+              def get(self) -> T = self.value
+
+            enum Tree<T>
+              | Leaf
+              | Node { value: T }
+
+              def leaf() -> Tree<T> = Tree::Leaf
+              def node(value: T) -> Tree<T> = Tree::Node { value = value }
+              def value_or(self, other: T) -> T =
+                match self with
+                  | Tree::Leaf -> other
+                  | Tree::Node { value } -> value
+
+            struct Shown<T: Display> { value: T }
+              def make(value: T) -> Shown<T> = Shown { value = value }
+
+            struct Pair<A, B> { a: A, b: B }
+              def swap(self) -> Pair<B, A> = Pair { a = self.b, b = self.a }
+
+            impl Pair<Int32, Int32> =
+              def zero() -> Pair<Int32, Int32> = Pair { a = 0, b = 0 }
+
+            impl Pair<Bool, Bool> =
+              def zero() -> Pair<Bool, Bool> = Pair { a = false, b = false }
+
+            struct Plain
+            """)
+        cases = {
+            "show(Box::make(41).get())": "41\n",
+            "show(Box::get(Box::make(true)))": "true\n",
+            "let t: Tree<Int32> = Tree::leaf() in show(t.value_or(7))": "7\n",
+            "show(Tree::value_or(Tree::node(1), 0))": "1\n",
+            "show(Box::make<Int64>(5).get())": "5\n",
+            "show(Shown::make(3).value)": "3\n",
+            "show(Pair::swap(Pair { a = 1, b = true }).a)": "true\n",
+            "show(Pair<Int32, Int32>::zero().a)": "0\n",
+        }
+        for body, expected in cases.items():
+            with self.subTest(body=body):
+                self.assertEqual(run(main_program(body, declarations)), expected)
+        failures = {
+            "let _ = Tree::leaf() in ()": "cannot-infer",
+            "let _ = Shown::make(Plain {}) in ()": "unsatisfied-bound",
+            "let _ = Box::nope(1) in ()": "missing-method",
+            "let _ = Box::get(1) in ()": "type-mismatch",
+            "let _ = Box::get() in ()": "receiver-mismatch",
+            "let _ = Pair::zero() in ()": "ambiguous-method",
+        }
+        for body, id_ in failures.items():
+            with self.subTest(body=body), self.assertRaises(UserError) as raised:
+                compile_text(main_program(body, declarations))
+            self.assertEqual(raised.exception.id, id_)
+
+    @unittest.skipUnless(HAS_TOOLS, "C compiler is required")
     def test_parameterized_traits_and_defaults(self) -> None:
         convert_decls = textwrap.dedent("""\
             trait Convert<To> =

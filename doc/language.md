@@ -284,6 +284,8 @@ Inherent and trait methods can also be called with uniform function call syntax
 (`Type::method(value, ...)` or `Trait::method(value, ...)`). Explicit type
 arguments follow `::` on method calls (`x.f::<Int32>(y)`, since `x.f < y`
 compares) and `<...>` or `::<...>` on static calls (`T::f<U>()`, `T::f::<U>()`).
+A static call may name a generic type without its arguments, which are then
+inferred from the call: `Box::make(1)`, like `Arc::new(v)`.
 
 ### Compile-time value parameters and expressions
 

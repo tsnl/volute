@@ -2753,14 +2753,14 @@ class BodyElaborator:
         *,
         await_loc: Loc | None = None,
     ) -> Expr:
-        builtin = builtin_name(node.receiver.name)
-        if builtin is not None and not node.receiver.arguments:
-            return self._builtin_generic_static_call(
-                builtin, node, expected, await_loc=await_loc
-            )
         named = self.types.get(node.receiver.name)
         if isinstance(named, TraitDecl):
             return self.call_through_trait(named, node, expected, await_loc=await_loc)
+        generic = self._unapplied(node.receiver)
+        if generic is not None:
+            return self._static_call_inferring(
+                generic, node, expected, await_loc=await_loc
+            )
         owner = self.resolve(node.receiver)
         hits = self.elaborator.lookup_candidates(
             owner, node.method, node.loc, self.module
@@ -2801,19 +2801,35 @@ class BodyElaborator:
             await_loc=await_loc,
         )
 
-    def _builtin_generic_static_call(
+    def _unapplied(self, node: ast.IdType) -> Type | None:
+        """The generic type that `node` names without its arguments, with
+        placeholders standing for them."""
+        if node.arguments:
+            return None
+        builtin = builtin_name(node.name)
+        if builtin is not None:
+            return BuiltinType(builtin, UNIT)
+        named = self.types.get(node.name)
+        if isinstance(named, StructDecl | EnumDecl) and named.formals:
+            return DataType(named, named.formals)
+        return None
+
+    def _static_call_inferring(
         self,
-        name: BuiltinName,
+        generic: Type,
         node: ast.StaticMethodCallExpr,
         expected: Type | None,
         *,
         await_loc: Loc | None = None,
     ) -> Expr:
+        """`Arc::new(v)`, `Box::make(1)`: a static call on a generic type named
+        without its arguments, which are inferred along with the method's own."""
+        name = node.receiver.name
         if not self.elaborator.declarations_resolved:
-            self.elaborator.ensure_inherent_impls(BuiltinType(name, UNIT))
+            self.elaborator.ensure_inherent_impls(generic)
         matches: list[tuple[ImplDecl, MethodDecl]] = []
         for impl in tuple(self.module.inherent_impls):
-            if not is_builtin(impl.target, name):
+            if not same_generic(impl.target, generic):
                 continue
             method = (
                 impl.methods.get(node.method)
@@ -2868,7 +2884,7 @@ class BodyElaborator:
             )
             return Await(call, res_type) if await_loc is not None else call
         if not node.arguments:
-            if matches or self._has_builtin_trait_instance_method(name, node.method):
+            if matches or self._has_trait_instance_method(generic, node.method):
                 raise UserError(
                     node.loc,
                     "receiver-mismatch",
@@ -2878,7 +2894,7 @@ class BodyElaborator:
                 node.loc, "missing-method", f"{name} has no method {node.method!r}"
             )
         recv = self.expr(node.arguments[0])
-        if is_builtin(recv.type, name):
+        if same_generic(recv.type, generic):
             return self._lookup_and_call(
                 recv.type,
                 recv,
@@ -2889,7 +2905,7 @@ class BodyElaborator:
                 node.loc,
                 await_loc=await_loc,
             )
-        if matches or self._has_builtin_trait_instance_method(name, node.method):
+        if matches or self._has_trait_instance_method(generic, node.method):
             raise UserError(
                 node.arguments[0].loc,
                 "type-mismatch",
@@ -2916,12 +2932,7 @@ class BodyElaborator:
             )
         return self.static_call(call, expected, await_loc=node.loc)
 
-    def _has_builtin_trait_instance_method(
-        self,
-        name: BuiltinName,
-        method_name: str,
-    ) -> bool:
-        probe = BuiltinType(name, UNIT)
+    def _has_trait_instance_method(self, probe: Type, method_name: str) -> bool:
         if not self.elaborator.declarations_resolved:
             for decl in dict.fromkeys(self.module.visible.values()):
                 if isinstance(decl, TraitDecl):
@@ -2932,7 +2943,9 @@ class BodyElaborator:
             if trait_method is None or not trait_method.has_self:
                 continue
             for impl in tuple(bucket):
-                if is_builtin(impl.target, name) or isinstance(impl.target, ParamType):
+                if same_generic(impl.target, probe) or isinstance(
+                    impl.target, ParamType
+                ):
                     return True
         return False
 
@@ -4463,6 +4476,17 @@ def builtin_name(name: str) -> BuiltinName | None:
             return name
         case _:
             return None
+
+
+def same_generic(left: Type, right: Type) -> bool:
+    """Whether two types are one generic type, whatever its arguments."""
+    match left, right:
+        case BuiltinType(name=a), BuiltinType(name=b):
+            return a == b
+        case DataType(decl=a), DataType(decl=b):
+            return a is b
+        case _:
+            return False
 
 
 def indexed_element(type_: Type) -> Type | None:
