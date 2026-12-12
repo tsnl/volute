@@ -19,21 +19,37 @@ env:
 
 jobs:
   tests:
-    # The status the ruleset "Require CI on main" asks for, by this name.
-    name: Complete correctness checks
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      # How one target fares says little about the next.
+      fail-fast: false
+      matrix:
+        include:
+          # The status the ruleset "Require CI on main" asks for, by this name.
+          - name: Complete correctness checks
+            os: ubuntu-24.04
+          - name: Tests on aarch64 Linux
+            os: ubuntu-24.04-arm
+          - name: Tests on aarch64 macOS
+            os: macos-15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      # NIX_BUILD_SHELL is the Bash on PATH, which Nixpkgs needs to be Bash 5.
+      # macOS comes with Bash 3.
+      - name: Install a current Bash
+        if: runner.os == 'macOS'
+        run: brew install bash
       # shell.nix reads its nixpkgs from npins/sources.json.
       - uses: cachix/install-nix-action@3c6342b75005b9cc7c7d4069c3e9179247c89012 # v31
       - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
         with:
-          primary-key: nix-${{ runner.os }}-${{ hashFiles('shell.nix', 'npins/**') }}
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('shell.nix', 'npins/**') }}
           # An older store can already contain most of a newly pinned shell.
-          restore-prefixes-first-match: nix-${{ runner.os }}-
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
       - name: Generate the parser, lint, and check types
         shell: nix-shell --arg withGraphics false --run "bash -euo pipefail {0}"
         run: make check
@@ -41,10 +57,10 @@ jobs:
       # generated again.
       - name: Check the committed parser matches the grammar
         run: git diff --exit-code tree-sitter-volute/src
-      # The tests compile each program to C11 + build.ninja and run the native binary.
+      # The tests compile each program to LLVM IR + C11 + build.ninja and run the native binary.
       - name: Run the tests
         shell: nix-shell --arg withGraphics false --run "bash -euo pipefail {0}"
         run: uv run --locked python -m unittest discover -s tests
-      - name: Build browser example with Emscripten + Ninja
+      - name: Run native hello_world example
         shell: nix-shell --arg withGraphics false --run "bash -euo pipefail {0}"
-        run: uv run --locked volute build examples/hello_world.volute --target browser
+        run: uv run --locked volute run examples/hello_world.volute

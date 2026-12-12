@@ -11,8 +11,7 @@ let
   lavapipe = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json";
 in
 # What `make` and the tests run: uv with Python for the compiler, tree-sitter
-# to generate the parser, ninja + clang to compile native C11, and emscripten
-# for browser targets.
+# to generate the parser, and ninja + clang + lld to compile LLVM IR & C11.
 # `editors/zed/pin-grammar.sh` runs toml-cli and moreutils' sponge.
 # CI enters this same shell.
 pkgs.mkShell (
@@ -26,8 +25,8 @@ pkgs.mkShell (
         gnumake
         nixfmt
         clang
+        lld
         ninja
-        emscripten
         python3
         uv
         tree-sitter
