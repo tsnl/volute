@@ -133,7 +133,8 @@ statically verifies balanced ownership on every control-flow path before code
 generation:
 
 - **Move-by-default**: a local's last use moves ownership without touching the
-  reference count; earlier uses insert `Dup`.
+  reference count; an earlier use takes a reference of its own first
+  (`Retain`).
 - **Eager drops**: dead owned locals are dropped immediately on branch entry
   and before calls (not deferred to lexical scope exit). Backing `Span<T>`
   locals of `Ptr<T>` values from `Span::raw()` are kept alive across uses of
@@ -361,6 +362,11 @@ sub-slice trapping on overflow or out-of-bounds, `s.set(index, value)` returns
 an updated span with O(1) in-place update when uniquely owned and COW when
 shared, and `.len()` returns its `USize` length). Spans compare by element with
 `==`; compare arrays via `a.span() == b.span()`.
+
+An array is held inline, like a struct: binding, passing or returning one
+copies all of it, and a call passes it one machine word at a time, which slows
+a build once an array holds thousands of elements. Data that large belongs in a
+`Span<T>`.
 
 ### Text and formatting
 
