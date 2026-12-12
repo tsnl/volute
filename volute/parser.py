@@ -842,15 +842,14 @@ def desugar_fmt(
         parts.append(ast.LiteralExpr(loc=loc, value=pieces[-1]))
     if not parts:
         return ast.LiteralExpr(loc=loc, value="")
-    result = parts[0]
-    for part in parts[1:]:
-        result = ast.StaticMethodCallExpr(
-            loc=loc,
-            receiver=ast.IdType(loc=loc, name="Text"),
-            method="concat",
-            arguments=(result, part),
-        )
-    return result
+    if len(parts) == 1:
+        return parts[0]
+    return ast.StaticMethodCallExpr(
+        loc=loc,
+        receiver=ast.IdType(loc=loc, name="Text"),
+        method="join",
+        arguments=(ast.ArrayExpr(loc=loc, elements=tuple(parts)),),
+    )
 
 
 def desugar_derive(

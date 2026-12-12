@@ -14,6 +14,9 @@ struct Text { bytes: Span<UInt8> }
 
   extern def concat(self, other: Text) -> Text from "volute_text_concat"
 
+  # The texts of `parts`, one after another. `fmt` is written with it.
+  intrinsic def join<n: USize>(parts: [n]Text) -> Text from "text_join"
+
 impl Text: PartialEq =
   extern def eq(self, other: Text) noa -> Bool from "volute_text_eq"
 

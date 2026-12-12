@@ -96,18 +96,21 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(literal.loc.span.beg.column, literal.loc.span.beg.offset)
         with self.assertRaises(dataclasses.FrozenInstanceError):
             mutate(literal, "value", "changed")
-        # `fmt(...)` desugars directly to `Display::display` and `Text::concat`.
+        # `fmt(...)` desugars directly to `Display::display` and one `Text::join`.
         format_ = expression(
             r'fmt("{{a}} {}\n{}", x, y.z(),)', ast.StaticMethodCallExpr
         )
         self.assertEqual(expect(format_.receiver, ast.IdType).name, "Text")
-        self.assertEqual(format_.method, "concat")
-        left_concat = expect(format_.arguments[0], ast.StaticMethodCallExpr)
-        self.assertEqual(expect(left_concat.arguments[1], ast.LiteralExpr).value, "\n")
-        inner_concat = expect(left_concat.arguments[0], ast.StaticMethodCallExpr)
-        self.assertEqual(
-            expect(inner_concat.arguments[0], ast.LiteralExpr).value, "{a} "
-        )
+        self.assertEqual(format_.method, "join")
+        parts = expect(format_.arguments[0], ast.ArrayExpr).elements
+        self.assertEqual(len(parts), 4)
+        self.assertEqual(expect(parts[0], ast.LiteralExpr).value, "{a} ")
+        self.assertEqual(expect(parts[1], ast.StaticMethodCallExpr).method, "display")
+        self.assertEqual(expect(parts[2], ast.LiteralExpr).value, "\n")
+        # One value alone is its own text, and no values make a literal.
+        alone = expression('fmt("{}", x)', ast.StaticMethodCallExpr)
+        self.assertEqual(alone.method, "display")
+        self.assertEqual(expression('fmt("plain")', ast.LiteralExpr).value, "plain")
         # `include_str` parses cleanly into `IncludeStrExpr` without touching disk during parse.
         inc = expression('include_str("shaders/tri.wgsl")', ast.IncludeStrExpr)
         self.assertEqual(inc.path, "shaders/tri.wgsl")

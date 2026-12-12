@@ -365,13 +365,15 @@ shared, and `.len()` returns its `USize` length). Spans compare by element with
 `Text` (defined in `volute/lib/prelude/text.volute`) is an immutable UTF-8
 wrapper over `Span<UInt8>`. String literals live in static data with zero heap
 allocation (`box = null`). `.len()` and `.byte(i)` inspect bytes without
-copying, and `.concat(other)` joins two texts. Valid escapes are `\n`, `\r`,
-`\t`, `\0`, `\\`, `\"`, and `\u{1F41A}` for Unicode scalar values.
+copying, `.concat(other)` joins two texts, and `Text::join([a, b, c])` joins an
+array of them with one allocation. Valid escapes are `\n`, `\r`, `\t`, `\0`,
+`\\`, `\"`, and `\u{1F41A}` for Unicode scalar values.
 
 `fmt("first {}, total {}\n", first, total)` requires a string literal format
 (`{{` and `}}` escape braces), checks argument count at compile time, formats
 values via `Display::display(self) -> Text` (implemented by numbers via C11
-`snprintf`, `Bool`, `Text`, and `Arc<T: Display>`), and builds the result.
+`snprintf`, `Bool`, `Text`, and `Arc<T: Display>`), and joins the pieces with
+`Text::join`.
 
 `include_str("shader.wgsl")` reads a UTF-8 file relative to the including source
 file at compile time and embeds its contents as a static `Text` value with zero

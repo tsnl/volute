@@ -739,6 +739,23 @@ class Lowerer:
             self.pending.append(spec)
         return spec.name
 
+    def text_join(self, loc: Loc) -> str:
+        """The runtime's join of `count` texts at a pointer, declared on first use."""
+        name = "$text_join"
+        if name not in self.started:
+            self.started.add(name)
+            self.externs.append(
+                ExternFunc(
+                    name=name,
+                    link_name="volute_text_join",
+                    loc=loc,
+                    params=(ExternDirect("ptr"), ExternDirect("i64", prim="USize")),
+                    result=None,
+                    returns_aggregate=True,
+                )
+            )
+        return name
+
     def box_id_of(self, target: tir.Type) -> int:
         if target not in self.box_ids:
             self.box_ids[target] = len(self.box_ids)
@@ -1532,6 +1549,17 @@ class FnLowerer:
                 if dst is not None:
                     view = self._borrow_arc(src, receiver_ty.target, "$payload")
                     self.emit(Project(dst, view, 0))
+            case "text_join":
+                assert dst is not None and isinstance(node, tir.Call)
+                parts = self._lower_val(all_args[0], "$parts")
+                if parts is None:
+                    self.emit(ConstBytes(dst, b""))
+                    return
+                assert isinstance(method_args[0], tir.ValueConst)
+                count = self.new_local("$count", self.layout_of(tir.USIZE), "scalar")
+                self.emit(ConstScalar(count, method_args[0].value))
+                callee = self.lowerer.text_join(node.method.loc)
+                self.emit(Call(dst, callee, (parts, count)))
             case "span_alloc":
                 assert dst is not None and isinstance(receiver_ty, tir.SpanType)
                 count = self._lower_scalar(all_args[0])

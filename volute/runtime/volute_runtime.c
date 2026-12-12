@@ -114,6 +114,20 @@ void volute_text_concat(VoluteSpan *out, const VoluteSpan *a, const VoluteSpan *
     if (b->len) memcpy(buf + a->len, b->data, b->len);
 }
 
+void volute_text_join(VoluteSpan *out, const VoluteSpan *parts, size_t count) {
+    size_t total = 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (parts[i].len > SIZE_MAX - total) abort();
+        total += parts[i].len;
+    }
+    uint8_t *buf = volute_alloc_byte_span(total, out);
+    if (!buf) return;
+    for (size_t i = 0; i < count; ++i) {
+        if (parts[i].len) memcpy(buf, parts[i].data, parts[i].len);
+        buf += parts[i].len;
+    }
+}
+
 void volute_format_i64(VoluteSpan *out, int64_t value) {
     char buf[32];
     int n = snprintf(buf, sizeof buf, "%" PRId64, value);
