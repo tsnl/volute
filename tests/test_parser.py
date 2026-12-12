@@ -650,6 +650,10 @@ class ParserTests(unittest.TestCase):
                 3,
                 "expected )",
             ),
+            "struct A\nimpl A =\n  def f() =\n    let await = 1 in\n    await + 1": (
+                4,
+                "invalid syntax",
+            ),
         }
         for text, (line, message) in places.items():
             with self.subTest(text=text), self.assertRaises(UserError) as raised:

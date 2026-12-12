@@ -24,7 +24,7 @@ export default grammar({
         global: _ => [
             "struct", "enum", "self", "trait", "impl", "for", "def", "noa", "let", "in",
             "export", "import", "derive", "cfg", "fmt", "include_str",
-            "match", "with", "and", "or",
+            "match", "with", "and", "or", "await",
             "if", "then", "else", "true", "false", "extern", "intrinsic", "from",
         ],
     },
