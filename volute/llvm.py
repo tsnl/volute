@@ -1206,25 +1206,17 @@ class FunctionEmitter:
                                 I1(0),
                             ],
                         )
-                case mir.Dup(d, s):
-                    layout = loc[d].layout
-                    if loc[d].storage == "scalar":
-                        val = self._val(s)
-                        self._store_local(d, val)
-                        if layout.rc is not None:
-                            emit_inc_scalar_rc(self.ir_fn, b, val, layout.rc)
+                case mir.Retain(s):
+                    plan = loc[s].layout.rc
+                    assert plan is not None
+                    if loc[s].storage == "scalar":
+                        emit_inc_scalar_rc(self.ir_fn, b, self._val(s), plan)
                     else:
-                        if layout.size:
-                            b.call(
-                                self.emitter.memmove_fn(),
-                                [self._slot(d), self._slot(s), I64(layout.size), I1(0)],
-                            )
-                        if layout.rc is not None:
-                            b.call(
-                                self.emitter.rc_helper(layout.rc, True),
-                                [self._slot(d)],
-                                cconv="tailcc",
-                            )
+                        b.call(
+                            self.emitter.rc_helper(plan, True),
+                            [self._slot(s)],
+                            cconv="tailcc",
+                        )
                 case mir.Drop(s):
                     self._emit_drop_local(s)
                 case mir.Unary(d, op, s):

@@ -3529,7 +3529,7 @@ class BackendTests(unittest.TestCase):
             "250000500000 62501000000 120 18\n",
         )
 
-        # 3. TCO-preserving borrowed parameters: zero `Dup` at call sites & `TailCall` preserved,
+        # 3. TCO-preserving borrowed parameters: zero `Retain` at call sites & `TailCall` preserved,
         #    plus mixed borrowed + owned same-variable call.
         borrow_decls = textwrap.dedent("""\
             struct ReadOps
@@ -3557,13 +3557,13 @@ class BackendTests(unittest.TestCase):
             any(isinstance(s, mir.TailCall) for s in perceus.iter_stmts(sum_fn.body))
         )
         self.assertEqual(mix_fn.borrowed_params, (mix_fn.param_locals[0],))
-        # Calling `sum_at(s, ...)` twice requires zero `Dup`s; only `mix(s, s)` needs 1 `Dup`.
-        main_dups = [
+        # Calling `sum_at(s, ...)` twice retains nothing; only `mix(s, s)` retains, once.
+        main_retains = [
             s
             for s in perceus.iter_stmts(b_fns["main.Main.main"].body)
-            if isinstance(s, mir.Dup)
+            if isinstance(s, mir.Retain)
         ]
-        self.assertEqual(len(main_dups), 1)
+        self.assertEqual(len(main_retains), 1)
         self.assertEqual(run(main_program(borrow_body, borrow_decls)), "120\n")
 
     @unittest.skipUnless(HAS_TOOLS, "clang and ninja are required")

@@ -32,7 +32,6 @@ __all__ = [
     "ContResume",
     "Convert",
     "Drop",
-    "Dup",
     "ExternAbi",
     "ExternDirect",
     "ExternFunc",
@@ -58,6 +57,7 @@ __all__ = [
     "RcPlan",
     "RcReuse",
     "RcSpan",
+    "Retain",
     "Return",
     "SpanAlloc",
     "SpanBufDesc",
@@ -278,8 +278,8 @@ class Program:
 
 
 #
-# MIR statements (value-level ANF; `perceus.py` turns shared `Move` into `Dup`,
-# inserts `Drop`, promotes `TailCall`, and annotates `Call.live_rc`)
+# MIR statements (value-level ANF; `perceus.py` inserts `Retain` and `Drop`,
+# promotes `TailCall`, and annotates `Call.live_rc`)
 #
 
 
@@ -324,11 +324,10 @@ class Move:
 
 
 @dataclass(frozen=True)
-class Dup:
-    """Copy `src` into fresh local `dst` and retain all RC refs inside `dst`."""
+class Retain:
+    """Take one more reference to everything that owned `local` refers to."""
 
-    dst: int
-    src: int
+    local: int
 
 
 @dataclass(frozen=True)
@@ -601,7 +600,7 @@ type Stmt = (
     | ConstArc
     | InitBytes
     | Move
-    | Dup
+    | Retain
     | Drop
     | Unary
     | Binary
