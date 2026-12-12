@@ -24,10 +24,7 @@ __all__ = ["apply", "verify"]
 
 def apply(program: mir.Program) -> mir.Program:
     """Insert Perceus `Retain`/`Drop`, promote `TailCall`, annotate `live_rc`, and verify."""
-    extern_names = frozenset(e.name for e in program.externs)
-    never_callees = frozenset(
-        f.name for f in program.functions if f.returns_never
-    ) | frozenset(e.name for e in program.externs if e.returns_never)
+    extern_names, never_callees = call_facts(program)
     tailcc_shapes = {
         f.name: ret_shape(f)
         for f in program.functions
@@ -53,10 +50,7 @@ def apply(program: mir.Program) -> mir.Program:
 
 def verify(program: mir.Program) -> None:
     """Statically verify Perceus ownership balance on every path of every MIR function."""
-    extern_names = frozenset(e.name for e in program.externs)
-    never_callees = frozenset(
-        f.name for f in program.functions if f.returns_never
-    ) | frozenset(e.name for e in program.externs if e.returns_never)
+    extern_names, never_callees = call_facts(program)
     borrowed_by_fn = {
         fn.name: frozenset(
             idx for idx, pid in enumerate(fn.param_locals) if pid in fn.borrowed_params
@@ -70,6 +64,15 @@ def verify(program: mir.Program) -> None:
 #
 # 2-fact backward Perceus transformation and TailCall promotion
 #
+
+
+def call_facts(program: mir.Program) -> tuple[frozenset[str], frozenset[str]]:
+    """The names of the externs, and of every callee that never returns."""
+    callees = (*program.functions, *program.externs)
+    return (
+        frozenset(e.name for e in program.externs),
+        frozenset(c.name for c in callees if c.returns_never),
+    )
 
 
 type RetShape = tuple[str, mir.ValType | None]
@@ -216,16 +219,12 @@ class FnPerceus:
                     rev.append(stmt)
                 case mir.If(cond=cond, then=yes, otherwise=no):
                     after = frozenset(live)
-                    yes_out, live_yes = self._finalize_reuse(yes, after)
-                    no_out, live_no = self._finalize_reuse(no, after)
-                    dead_yes = sorted(live_no - live_yes)
-                    if dead_yes:
-                        yes_out = (*(mir.Drop(t) for t in dead_yes), *yes_out)
-                    dead_no = sorted(live_yes - live_no)
-                    if dead_no:
-                        no_out = (*(mir.Drop(t) for t in dead_no), *no_out)
-                    rev.append(mir.If(cond, yes_out, no_out))
-                    live = set(live_yes | live_no)
+                    joined, live = join_branches(
+                        cond,
+                        *self._finalize_reuse(yes, after),
+                        *self._finalize_reuse(no, after),
+                    )
+                    rev.append(joined)
                 case mir.DropReuse(token=tok, local=lid):
                     if tok in live:
                         live.discard(tok)
@@ -275,20 +274,12 @@ class FnPerceus:
                         live.add(val)
                 case mir.If(cond=cond, then=then_body, otherwise=else_body):
                     after_if = frozenset(live)
-                    then_out, live_then = self._transform_block(
-                        then_body, after_if, raw_owners
+                    joined, live = join_branches(
+                        cond,
+                        *self._transform_block(then_body, after_if, raw_owners),
+                        *self._transform_block(else_body, after_if, raw_owners),
                     )
-                    else_out, live_else = self._transform_block(
-                        else_body, after_if, raw_owners
-                    )
-                    dead_then = sorted(live_else - live_then)
-                    if dead_then:
-                        then_out = (*(mir.Drop(lid) for lid in dead_then), *then_out)
-                    dead_else = sorted(live_then - live_else)
-                    if dead_else:
-                        else_out = (*(mir.Drop(lid) for lid in dead_else), *else_out)
-                    rev.append(mir.If(cond, then_out, else_out))
-                    live = set(live_then | live_else)
+                    rev.append(joined)
                 case _:
                     self._transform_simple(stmt, live, rev, raw_owners)
 
@@ -394,11 +385,10 @@ def compute_borrowed_params(
     tailcc_shapes: dict[str, RetShape],
 ) -> dict[str, frozenset[int]]:
     """Compute greatest fixed point of read-only borrowed parameter indices per internal function."""
-    pinned: set[str] = set()
-    for fn in program.functions:
-        if fn.export is not None:
-            pinned.add(fn.name)
-        for stmt in iter_stmts(fn.body):
+    all_stmts_by_fn = {fn.name: iter_stmts(fn.body) for fn in program.functions}
+    pinned = {fn.name for fn in program.functions if fn.export is not None}
+    for stmts in all_stmts_by_fn.values():
+        for stmt in stmts:
             match stmt:
                 case mir.TaskStart(entry_fn=ef):
                     pinned.add(ef)
@@ -408,12 +398,10 @@ def compute_borrowed_params(
                     pass
 
     borrowed: dict[str, set[int]] = {}
-    all_stmts_by_fn: dict[str, list[mir.Stmt]] = {}
     tail_calls_by_fn: dict[str, list[mir.Call]] = {}
 
     for fn in program.functions:
-        stmts = iter_stmts(fn.body)
-        all_stmts_by_fn[fn.name] = stmts
+        stmts = all_stmts_by_fn[fn.name]
         tail_calls_by_fn[fn.name] = (
             tail_calls_in(fn.body, fn.ret_slot) if fn.export is None else []
         )
@@ -927,6 +915,20 @@ def scan_raw_owners(
     return raw, defined
 
 
+def join_branches(
+    cond: int,
+    yes: tuple[mir.Stmt, ...],
+    live_yes: frozenset[int],
+    no: tuple[mir.Stmt, ...],
+    live_no: frozenset[int],
+) -> tuple[mir.If, set[int]]:
+    """The `If` of two branches, each first dropping what only the other keeps
+    live, and what is live on entry to it."""
+    drop_yes = (mir.Drop(lid) for lid in sorted(live_no - live_yes))
+    drop_no = (mir.Drop(lid) for lid in sorted(live_yes - live_no))
+    return mir.If(cond, (*drop_yes, *yes), (*drop_no, *no)), set(live_yes | live_no)
+
+
 def block_terminates(
     stmts: tuple[mir.Stmt, ...], never_callees: frozenset[str]
 ) -> bool:
@@ -934,9 +936,7 @@ def block_terminates(
         match stmt:
             case mir.Unreachable() | mir.Return() | mir.TailCall():
                 return True
-            case mir.Call(callee=callee) if callee in never_callees:
-                return True
-            case mir.Await(returns_never=True):
+            case _ if stmt_diverges(stmt, never_callees):
                 return True
             case mir.If(then=yes, otherwise=no):
                 if block_terminates(yes, never_callees) and block_terminates(

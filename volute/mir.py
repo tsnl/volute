@@ -8,6 +8,7 @@ passes (`perceus.py`, `llvm.py`) never import `tir`.
 import struct
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from typing import Literal
 
 from . import tir, vocab
@@ -78,7 +79,6 @@ __all__ = [
     "WriteArcHole",
     "align_up",
     "lower",
-    "prim_layout",
 ]
 
 
@@ -195,6 +195,14 @@ class Layout:
     @property
     def has_rc(self) -> bool:
         return self.rc is not None
+
+    @property
+    def has_tag(self) -> bool:
+        return self.tag_size > 0 or self.nullable_null_tag is not None
+
+    @property
+    def storage(self) -> Storage:
+        return "scalar" if self.scalar is not None else "slot"
 
 
 @dataclass(frozen=True)
@@ -384,7 +392,6 @@ class IndexLoad:
     dst: int | None
     src: int | None
     index: int
-    is_span: bool
     stride: int
     array_len: int | None = None
 
@@ -647,14 +654,21 @@ class Spec:
     impl_args: tuple[tir.GenericArg, ...]
     method_args: tuple[tir.GenericArg, ...]
 
-    @property
+    @cached_property
+    def trait(self) -> tir.TraitRef | None:
+        """The trait this is an impl of, at the impl's arguments."""
+        if self.impl.trait is None:
+            return None
+        impl_env = dict(zip(self.impl.formals, self.impl_args, strict=True))
+        return tir.substitute_trait(self.impl.trait, impl_env)
+
+    @cached_property
     def name(self) -> str:
-        if self.impl.trait is not None:
-            impl_env = dict(zip(self.impl.formals, self.impl_args, strict=True))
-            trait_ref = tir.substitute_trait(self.impl.trait, impl_env)
-            via = f" as {tir.describe_trait(trait_ref, qualified=True)}"
-        else:
-            via = ""
+        via = (
+            f" as {tir.describe_trait(self.trait, qualified=True)}"
+            if self.trait is not None
+            else ""
+        )
         spelled = ", ".join(
             tir.describe_arg(a, qualified=True) for a in self.method_args
         )
@@ -775,7 +789,7 @@ class Lowerer:
             case tir.PrimitiveType(name="Unit" | "Never"):
                 lay = Layout(0, 1, None)
             case tir.PrimitiveType(name=name):
-                vt, size = prim_layout(name)
+                vt, size = PRIM_LAYOUT[name]
                 lay = Layout(size, size, vt, prim=name)
             case tir.BuiltinType(name="Span", target=element):
                 sid = self.span_id_of(element)
@@ -931,9 +945,8 @@ class Lowerer:
                 **dict(zip(method.formals, spec.method_args, strict=True)),
             }
         else:
-            assert spec.impl.trait is not None
-            impl_env = dict(zip(spec.impl.formals, spec.impl_args, strict=True))
-            trait_ref = tir.substitute_trait(spec.impl.trait, impl_env)
+            trait_ref = spec.trait
+            assert trait_ref is not None
             env = {
                 trait_ref.decl.self_param: spec.receiver,
                 **dict(zip(trait_ref.decl.formals, trait_ref.args, strict=True)),
@@ -1028,7 +1041,7 @@ class FnLowerer:
     def new_value_local(self, name: str, ty: tir.Type) -> int:
         lay = self.layout_of(ty)
         assert not lay.zero_size
-        return self.new_local(name, lay, "scalar" if lay.scalar is not None else "slot")
+        return self.new_local(name, lay, lay.storage)
 
     def emit(self, stmt: Stmt) -> None:
         self.stmts.append(stmt)
@@ -1064,8 +1077,7 @@ class FnLowerer:
             if p_lay.zero_size:
                 self.tir_locals[pid] = None
                 continue
-            storage: Storage = "scalar" if p_lay.scalar is not None else "slot"
-            raw = self.new_local(f"$p{pid}", p_lay, storage)
+            raw = self.new_local(f"$p{pid}", p_lay, p_lay.storage)
             param_locals.append(raw)
             self.tir_locals[pid] = raw
 
@@ -1106,13 +1118,7 @@ class FnLowerer:
                     tmp = self.new_local("$drop", src_decl.layout, src_decl.storage)
                     self.emit(Move(tmp, src))
             return
-        concrete = self.sub(node.type)
-        lay = self.layout_of(concrete)
-        if lay.zero_size:
-            self._lower_into(node, None)
-            return
-        tmp = self.new_value_local("$drop", concrete)
-        self._lower_into(node, tmp)
+        self._lower_val(node, "$drop")
 
     def _lower_ref(self, node: tir.Expr, name: str) -> int | None:
         """A local to read `node` through. Where `node` is the aggregate payload
@@ -1261,7 +1267,7 @@ class FnLowerer:
         if isinstance(recv_ty, tir.BuiltinType):
             assert src is not None
             stride = self.layout_of(recv_ty.target).size
-            self.emit(IndexLoad(dst, src, idx, is_span=True, stride=stride))
+            self.emit(IndexLoad(dst, src, idx, stride))
             return
         assert isinstance(recv_ty, tir.ArrayType)
         assert isinstance(recv_ty.length, tir.ValueConst) and isinstance(
@@ -1270,31 +1276,13 @@ class FnLowerer:
         elem_lay = self.layout_of(recv_ty.element)
         if src is None:
             # Zero-size array (e.g. `[2]Unit` or `[0]Int32`): still bounds-check!
-            self.emit(
-                IndexLoad(
-                    None,
-                    None,
-                    idx,
-                    is_span=False,
-                    stride=0,
-                    array_len=recv_ty.length.value,
-                )
-            )
+            self.emit(IndexLoad(None, None, idx, 0, recv_ty.length.value))
             return
-        self.emit(
-            IndexLoad(
-                dst,
-                src,
-                idx,
-                is_span=False,
-                stride=elem_lay.size,
-                array_len=recv_ty.length.value,
-            )
-        )
+        self.emit(IndexLoad(dst, src, idx, elem_lay.size, recv_ty.length.value))
 
     def _lower_tag(self, subject: tir.Expr, dst: int) -> None:
         lay = self.layout_of(self.sub(subject.type))
-        if lay.tag_size == 0 and lay.nullable_null_tag is None:
+        if not lay.has_tag:
             self._lower_discarded(subject)
             self.emit(ConstScalar(dst, 0))
             return
@@ -1345,12 +1333,11 @@ class FnLowerer:
         lay = self.layout_of(concrete)
         declared = tir.case_fields_of(concrete, node.tag)
         offsets = lay.case_offsets[node.tag]
-        has_tag = lay.tag_size > 0 or lay.nullable_null_tag is not None
         self._lower_aggregate(
             node,
             concrete,
             dst,
-            node.tag if has_tag else None,
+            node.tag if lay.has_tag else None,
             ((expr, declared[idx].type, offsets[idx]) for idx, expr in node.fields),
         )
 
@@ -1415,41 +1402,37 @@ class FnLowerer:
             case _:
                 return None
 
-    def _resolve_call(
-        self, node: tir.Call | tir.TraitCall
-    ) -> tuple[
-        tir.MethodDecl,
-        tir.ImplDecl,
-        tir.Type,
-        tuple[tir.GenericArg, ...],
-        tuple[tir.GenericArg, ...],
-    ]:
+    def _resolve_call(self, node: tir.Call | tir.TraitCall) -> Spec:
         method_args = tuple(tir.substitute_arg(a, self.env) for a in node.method_args)
-        if isinstance(node, tir.Call):
-            impl = node.impl
-            impl_args = tuple(tir.substitute_arg(a, self.env) for a in node.impl_args)
-            impl_env = dict(zip(impl.formals, impl_args, strict=True))
-            receiver_ty = tir.substitute(impl.target, impl_env)
-            method = node.method
-        else:
-            receiver_ty = self.sub(node.receiver_type)
-            trait_ref = tir.substitute_trait(node.trait, self.env)
-            impl, impl_args = tir.resolve_trait_impl(
-                self.lowerer.program.impls_by_trait, trait_ref, receiver_ty
+        if isinstance(node, tir.TraitCall):
+            return self._trait_spec(
+                tir.substitute_trait(node.trait, self.env),
+                self.sub(node.receiver_type),
+                node.method,
+                method_args,
             )
-            method = (
-                impl.methods.get(node.method) or trait_ref.decl.methods[node.method]
-            )
-        return method, impl, receiver_ty, impl_args, method_args
+        impl_args = tuple(tir.substitute_arg(a, self.env) for a in node.impl_args)
+        impl_env = dict(zip(node.impl.formals, impl_args, strict=True))
+        receiver = tir.substitute(node.impl.target, impl_env)
+        return Spec(node.method, node.impl, receiver, impl_args, method_args)
+
+    def _trait_spec(
+        self,
+        trait: tir.TraitRef,
+        receiver: tir.Type,
+        method_name: str,
+        method_args: tuple[tir.GenericArg, ...],
+    ) -> Spec:
+        """The method of `trait` that `receiver`'s impl gives or inherits."""
+        impl, impl_args = tir.resolve_trait_impl(
+            self.lowerer.program.impls_by_trait, trait, receiver
+        )
+        method = impl.methods.get(method_name) or trait.decl.methods[method_name]
+        return Spec(method, impl, receiver, impl_args, method_args)
 
     def _lower_arg_list(self, node: tir.Call | tir.TraitCall) -> tuple[int, ...]:
         arg_ids: list[int] = []
-        all_args = (
-            (node.receiver, *node.arguments)
-            if node.receiver is not None
-            else node.arguments
-        )
-        for arg in all_args:
+        for arg in call_operands(node):
             arg_ty = self.sub(arg.type)
             if self.layout_of(arg_ty).zero_size:
                 self._lower_discarded(arg)
@@ -1460,9 +1443,8 @@ class FnLowerer:
         return tuple(arg_ids)
 
     def _lower_call(self, node: tir.Call | tir.TraitCall, dst: int | None) -> None:
-        method, impl, receiver_ty, impl_args, method_args = self._resolve_call(node)
-
-        match method.body:
+        spec = self._resolve_call(node)
+        match spec.method.body:
             case tir.PrimUnary(op=op):
                 assert node.receiver is not None and dst is not None
                 val = self._lower_scalar(node.receiver)
@@ -1483,32 +1465,26 @@ class FnLowerer:
                 self.emit(ConstScalar(dst, value))
                 return
             case tir.IntrinsicLink(link_name=link_name):
-                self._lower_intrinsic(link_name, receiver_ty, method_args, node, dst)
+                self._lower_intrinsic(link_name, spec, node, dst)
                 return
             case _:
                 pass
 
-        callee = self.lowerer.request(
-            Spec(method, impl, receiver_ty, impl_args, method_args)
-        )
         arg_ids = self._lower_arg_list(node)
-        self.emit(Call(dst, callee, arg_ids))
+        self.emit(Call(dst, self.lowerer.request(spec), arg_ids))
         if self.sub(node.type) == tir.NEVER:
             raise Diverged
 
     def _lower_await(self, node: tir.Await, dst: int | None) -> None:
-        method, impl, receiver_ty, impl_args, method_args = self._resolve_call(
-            node.call
-        )
+        spec = self._resolve_call(node.call)
+        method = spec.method
         if isinstance(method.body, tir.ExternLink | tir.IntrinsicLink):
             raise UserError(
                 method.loc,
                 "extern-signature",
                 f"await target {method.name!r} cannot be an extern or intrinsic def",
             )
-        callee = self.lowerer.request(
-            Spec(method, impl, receiver_ty, impl_args, method_args)
-        )
+        callee = self.lowerer.request(spec)
         arg_ids = self._lower_arg_list(node.call)
         is_never = self.sub(node.type) == tir.NEVER
         self.emit(Await(dst, callee, arg_ids, returns_never=is_never))
@@ -1518,16 +1494,12 @@ class FnLowerer:
     def _lower_intrinsic(
         self,
         link_name: str,
-        receiver_ty: tir.Type,
-        method_args: tuple[tir.GenericArg, ...],
+        spec: Spec,
         node: tir.Call | tir.TraitCall,
         dst: int | None,
     ) -> None:
-        all_args = (
-            (node.receiver, *node.arguments)
-            if node.receiver is not None
-            else node.arguments
-        )
+        receiver_ty, method_args = spec.receiver, spec.method_args
+        all_args = call_operands(node)
         match link_name:
             case "trap":
                 self.emit(Unreachable())
@@ -1550,7 +1522,7 @@ class FnLowerer:
                     view = self._borrow_arc(src, receiver_ty.target, "$payload")
                     self.emit(Project(dst, view, 0))
             case "text_join":
-                assert dst is not None and isinstance(node, tir.Call)
+                assert dst is not None
                 parts = self._lower_val(all_args[0], "$parts")
                 if parts is None:
                     self.emit(ConstBytes(dst, b""))
@@ -1558,7 +1530,7 @@ class FnLowerer:
                 assert isinstance(method_args[0], tir.ValueConst)
                 count = self.new_local("$count", self.layout_of(tir.USIZE), "scalar")
                 self.emit(ConstScalar(count, method_args[0].value))
-                callee = self.lowerer.text_join(node.method.loc)
+                callee = self.lowerer.text_join(spec.method.loc)
                 self.emit(Call(dst, callee, (parts, count)))
             case "span_alloc":
                 assert dst is not None and isinstance(receiver_ty, tir.BuiltinType)
@@ -1596,15 +1568,9 @@ class FnLowerer:
                 assert dst is not None and len(method_args) == 1
                 body_ty = method_args[0]
                 assert tir.is_type(body_ty)
-                trait_ref = tir.TraitRef(self.lowerer.program.task_fn_trait, ())
-                run_impl, run_impl_args = tir.resolve_trait_impl(
-                    self.lowerer.program.impls_by_trait, trait_ref, body_ty
-                )
-                run_method = (
-                    run_impl.methods.get("run") or trait_ref.decl.methods["run"]
-                )
+                task_fn = tir.TraitRef(self.lowerer.program.task_fn_trait, ())
                 entry_fn = self.lowerer.request(
-                    Spec(run_method, run_impl, body_ty, run_impl_args, ())
+                    self._trait_spec(task_fn, body_ty, "run", ())
                 )
                 body_lid = self._lower_val(all_args[0], "$body")
                 stack_lid = self._lower_scalar(all_args[1])
@@ -1636,9 +1602,16 @@ def arc_get_source(node: tir.Expr) -> tir.Expr | None:
         case tir.Call(
             method=tir.MethodDecl(body=tir.IntrinsicLink(link_name="arc_get"))
         ):
-            return node.receiver if node.receiver is not None else node.arguments[0]
+            return call_operands(node)[0]
         case _:
             return None
+
+
+def call_operands(node: tir.Call | tir.TraitCall) -> tuple[tir.Expr, ...]:
+    """The receiver, where there is one, and then the arguments."""
+    if node.receiver is None:
+        return node.arguments
+    return (node.receiver, *node.arguments)
 
 
 SPECIALIZATION_LIMIT = 128
@@ -1675,24 +1648,14 @@ PRIM_PACK: Mapping[vocab.PrimitiveType, str] = {
 }
 
 
-def prim_layout(name: vocab.PrimitiveType) -> tuple[ValType, int]:
-    return PRIM_LAYOUT[name]
-
-
 def align_up(offset: int, align: int) -> int:
     return (offset + align - 1) & ~(align - 1) if align > 1 else offset
 
 
 def append_rc_field(items: list[tuple[int, RcPlan]], offset: int, plan: RcPlan) -> None:
     match plan:
-        case RcArc(offset=inner, box_id=bid, nullable=nullable):
-            items.append((0, RcArc(offset + inner, bid, nullable)))
-        case RcSpan(offset=inner, span_id=sid):
-            items.append((0, RcSpan(offset + inner, sid)))
-        case RcHostRef(offset=inner, nullable=nullable):
-            items.append((0, RcHostRef(offset + inner, nullable)))
-        case RcCont(offset=inner, nullable=nullable):
-            items.append((0, RcCont(offset + inner, nullable)))
+        case RcArc() | RcSpan() | RcHostRef() | RcCont():
+            items.append((0, replace(plan, offset=offset + plan.offset)))
         case RcFields(fields=sub):
             for sub_off, child in sub:
                 append_rc_field(items, offset + sub_off, child)

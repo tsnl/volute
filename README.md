@@ -90,8 +90,9 @@ Outputs are written under `build/volute/` (`.ast`, `.ll`, `_ffi.c`, `.h`,
 for 64-bit `{linux, macos, windows}` × `{x86_64, aarch64}`, and `-O0`..`-O3`,
 `-Os`, or `-Oz` to set the optimization level (enabling `-flto` at `-O1`+).
 A target other than the host needs a `clang` that can compile and link for it,
-with that target's C library; `shell.nix` provides the host's alone, and only
-host builds are tested.
+with that target's C library; `shell.nix` provides the host's alone. CI builds
+and runs programs on x86-64 Linux, aarch64 Linux and aarch64 macOS. The Windows
+targets and x86-64 macOS are not tested.
 
 ## Development
 

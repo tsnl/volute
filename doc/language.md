@@ -554,5 +554,6 @@ A single native C11 runtime lives under `volute/runtime/`:
 - `fcontext_<arch>_<abi>.S` switch stacks, one file for each of x86-64 and
   AArch64 under the System V / AAPCS64 and Windows ABIs.
 
-The tests run programs on the host only. For the other targets they emit IR
-and assemble the context switches; nothing is linked or run.
+CI runs the tests on x86-64 Linux, aarch64 Linux and aarch64 macOS. For the
+Windows targets and x86-64 macOS the tests emit IR and assemble the context
+switches, and nothing is linked or run.

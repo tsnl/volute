@@ -1260,9 +1260,9 @@ class FunctionEmitter:
                                 emit_inc_scalar_rc(self.ir_fn, b, val, dst_rc)
                         else:
                             self._copy_and_retain(d, byte_gep(b, self._slot(s), off))
-                case mir.IndexLoad(d, s, idx_lid, is_span, stride, arr_len):
+                case mir.IndexLoad(d, s, idx_lid, stride, arr_len):
                     idx = self._val(idx_lid)
-                    if is_span:
+                    if arr_len is None:
                         assert s is not None
                         span_slot = self._slot(s)
                         limit = b.load(
@@ -1282,7 +1282,6 @@ class FunctionEmitter:
                             )
                             self._copy_and_retain(d, elem_ptr)
                     else:
-                        assert arr_len is not None
                         self._trap_if(b.icmp_unsigned(">=", idx, I64(arr_len)), "oob")
                         if d is not None and s is not None:
                             elem_ptr = opaque(
