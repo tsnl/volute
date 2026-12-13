@@ -144,6 +144,13 @@ def _compile_llvm_ir(ctx, ll):
         user_compile_flags = ctx.fragments.cpp.copts + [
             "-Wno-override-module",
             "-Wno-unused-command-line-argument",
+            # The register allocator of an optimized build, at every level.
+            # The fast one that -O0 would use reloads a spilled value between
+            # a call and the stack adjustment after it. On aarch64 it reads
+            # that value from a stack pointer the `tailcc` callee has just
+            # moved, by popping the arguments it was passed on the stack.
+            "-mllvm",
+            "-optimize-regalloc",
         ],
         source_file = ll.path,
         output_file = obj.path,

@@ -749,7 +749,10 @@ parameter or a local binding may take one, as it may take any outer name.
   runs `volute compile` with its own Python, compiles the `.ll` with
   the C toolchain's clang and its flags (`-c opt` gives `-O2`), and links it
   with `_ffi.c`, the runtime (`//volute/runtime`) and the C libraries in
-  `deps`. The C toolchain is the hermetic clang of the `llvm` module, which
+  `deps`. The `.ll` is always compiled with `-mllvm -optimize-regalloc`: the
+  register allocator that LLVM uses at `-O0` miscompiles, on aarch64, a
+  `tailcc` call that passes arguments on the stack. The C toolchain is the
+  hermetic clang of the `llvm` module, which
   brings each target's C library headers and runtimes and cross-compiles.
   `bazelisk build //examples:hello_world_volute --output_groups=ast,ll` shows
   a program's syntax tree and IR.
