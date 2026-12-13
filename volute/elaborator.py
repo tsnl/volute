@@ -193,7 +193,9 @@ class Elaborator:
             for group in module.file.imports:
                 imported = self.modules[group.module]
                 if group.names is None:
-                    self.declare_import(module, group, last_name(group.module), imported)
+                    self.declare_import(
+                        module, group, last_name(group.module), imported
+                    )
                 for name in group.names or ():
                     found = self.exported(imported, name, group.loc, 0)
                     self.declare_import(module, group, name, found)
@@ -430,7 +432,7 @@ class Elaborator:
             self.unindexed.append(item)
             return definition
 
-        for scalar in sorted(core.SCALARS):
+        for scalar in core.SCALARS.values():
             for binary, (class_name, field_name) in vocab.BINARY_CLASSES.items():
                 result = vocab.binary_result(binary, scalar)
                 if result is not None:
@@ -606,21 +608,23 @@ class Elaborator:
                 bytes_ = core.Lit(value.encode("utf-8"), core.BYTES)
                 return core.Make(core.Def(text), 0, (bytes_,)), self.value_of(text, loc)
             case float():
-                name = "f32" if scalar == "f32" else "f64"
-                if not vocab.float_fits(value, name):
+                float_type = scalar if scalar == "f32" else "f64"
+                if not vocab.float_fits(value, float_type):
                     raise UserError(
                         loc,
                         "literal-out-of-range",
-                        f"this literal is too large for a {name}",
+                        f"this literal is too large for a {float_type}",
                     )
-                return core.Lit(value, name), core.builtin_type(name)
+                return core.Lit(value, float_type), core.builtin_type(float_type)
             case int():
-                name = scalar if scalar in vocab.INTEGERS else "i32"
-                if not vocab.literal_fits(value, name):
+                int_type = (
+                    scalar if scalar is not None and scalar in vocab.INTEGERS else "i32"
+                )
+                if not vocab.literal_fits(value, int_type):
                     raise UserError(
-                        loc, "literal-out-of-range", f"{value} is not a {name}"
+                        loc, "literal-out-of-range", f"{value} is not a {int_type}"
                     )
-                return core.Lit(value, name), core.builtin_type(name)
+                return core.Lit(value, int_type), core.builtin_type(int_type)
 
     def name(
         self,
@@ -643,7 +647,7 @@ class Elaborator:
                     f"{expr.name} is a module; name what is in it, as in"
                     f" `{expr.name}.name`",
                 )
-            if isinstance(found, core.Primitive):
+            if isinstance(found, core.TypeFormer):
                 term, type_ = core.Prim(found), core.primitive_type(found)
             else:
                 term, type_ = core.Def(found), self.type_of(found, expr.loc)
@@ -653,7 +657,7 @@ class Elaborator:
 
     def resolve(
         self, text: str, module: Module, loc: Loc
-    ) -> core.Definition | core.Primitive | Module:
+    ) -> core.Definition | core.TypeFormer | Module:
         found = module.visible.get(text) or core.TYPE_PRIMITIVES.get(text)
         if found is None:
             raise UserError(loc, "missing-symbol", f"nothing is named {text} here")
@@ -818,9 +822,7 @@ class Elaborator:
             callee.loc, "type-mismatch", f"{core.describe(type_)} is not a function"
         )
 
-    def callee(
-        self, expr: ast.ExprNode, ctx: Context
-    ) -> tuple[core.Term, core.Value]:
+    def callee(self, expr: ast.ExprNode, ctx: Context) -> tuple[core.Term, core.Value]:
         """The function of a call, whose square pack the call fills in."""
         if isinstance(expr, ast.NameExpr):
             return self.name(expr, ctx, None, apply_square=False)
@@ -838,7 +840,7 @@ class Elaborator:
         """`i64(n)`: a number type applied to a number converts it."""
         target_type = self.evaluate(type_term, ctx, expr.function.loc)
         target = core.scalar_name(target_type)
-        if target not in vocab.NUMBERS or len(expr.arguments) != 1:
+        if target is None or target == "bool" or len(expr.arguments) != 1:
             raise UserError(
                 expr.loc,
                 "invalid-conversion",
@@ -848,7 +850,7 @@ class Elaborator:
         (argument,) = expr.arguments
         operand, operand_type = self.infer(argument, ctx)
         source = core.scalar_name(operand_type)
-        if source not in vocab.NUMBERS:
+        if source is None or source == "bool":
             raise UserError(
                 argument.loc,
                 "invalid-conversion",
@@ -929,9 +931,7 @@ class Elaborator:
                 terms.append(term)
                 if is_static:
                     self.require_static(term, argument.loc)
-                    value = core.Thunk(
-                        lambda term=term: core.evaluate(term, ctx.env)
-                    )
+                    value = core.Thunk(lambda term=term: core.evaluate(term, ctx.env))
             env = core.bind(env, param.name, value)
         result = self.run(lambda: core.evaluate(node.result, env), loc)
         numbers = [d for d in deferred if d.rank == 0]
@@ -950,9 +950,7 @@ class Elaborator:
                 )
         return tuple(cast(list[core.Term], terms)), result, continuation
 
-    def await_(
-        self, expr: ast.AwaitExpr, ctx: Context
-    ) -> tuple[core.Term, core.Value]:
+    def await_(self, expr: ast.AwaitExpr, ctx: Context) -> tuple[core.Term, core.Value]:
         call = expr.call
         callee = call.function
         function, type_ = self.callee(callee, ctx)
@@ -972,7 +970,7 @@ class Elaborator:
         resumed = core.force(continuation)
         if (
             not isinstance(resumed, core.PrimValue)
-            or resumed.primitive.name != "Cont"
+            or resumed.primitive is not core.TYPE_PRIMITIVES["Cont"]
             or self.unify(result, core.UNIT, expr.loc) is not Verdict.EQUAL
         ):
             raise UserError(
@@ -1421,7 +1419,9 @@ class Elaborator:
                 "field-mismatch",
                 f"{core.describe(data)} has no field {extra.name}",
             )
-        order = [decl.text for decl in shape.fields if decl.text in {i.name for i in inits}]
+        order = [
+            decl.text for decl in shape.fields if decl.text in {i.name for i in inits}
+        ]
         if order == [init.name for init in inits]:
             return core.Make(type_term, case, tuple(fields)), data
         return self.make_in_written_order(type_term, case, shape, inits, fields), data
@@ -1450,9 +1450,7 @@ class Elaborator:
             made = core.Let(names[init.name], value, made)
         return made
 
-    def field(
-        self, expr: ast.FieldExpr, ctx: Context
-    ) -> tuple[core.Term, core.Value]:
+    def field(self, expr: ast.FieldExpr, ctx: Context) -> tuple[core.Term, core.Value]:
         module = self.module_named(expr.receiver, ctx)
         if module is not None:
             found = self.exported(module, expr.member, expr.loc, 0)
@@ -1518,7 +1516,9 @@ class Elaborator:
             )
         return core.Make(receiver, case, ()), value
 
-    def extern(self, expr: ast.ExternExpr, ctx: Context) -> tuple[core.Term, core.Value]:
+    def extern(
+        self, expr: ast.ExternExpr, ctx: Context
+    ) -> tuple[core.Term, core.Value]:
         what = "an intrinsic" if expr.is_intrinsic else "an extern"
         if expr.is_intrinsic and not is_stdlib_module(ctx.module.name):
             raise UserError(
@@ -1539,13 +1539,8 @@ class Elaborator:
             raise UserError(
                 expr.type.loc, "extern-signature", "an extern has no square pack"
             )
-        primitive = core.Primitive(
-            expr.link_name,
-            "intrinsic" if expr.is_intrinsic else "extern",
-            signature=type_,
-            loc=expr.loc,
-        )
-        return core.Prim(primitive), type_
+        supplied = core.Supplied(expr.link_name, expr.is_intrinsic, type_, expr.loc)
+        return core.Prim(supplied), type_
 
     #
     # Control flow and bindings
@@ -1588,7 +1583,11 @@ class Elaborator:
         if element_type is None:
             # A number takes its type from an element that has one.
             typed = next(
-                (i for i, e in enumerate(expr.elements) if not is_numeric_literal_expr(e)),
+                (
+                    i
+                    for i, e in enumerate(expr.elements)
+                    if not is_numeric_literal_expr(e)
+                ),
                 0,
             )
             if not expr.elements:
@@ -1742,7 +1741,9 @@ class Elaborator:
             if argument is not None:
                 shown = self.infer(argument, ctx)
                 parts.append(
-                    self.class_method("Display", "display", [shown], ctx, argument.loc)[0]
+                    self.class_method("Display", "display", [shown], ctx, argument.loc)[
+                        0
+                    ]
                 )
         text = self.prelude_definition("Text")
         text_type = self.value_of(text, expr.loc)
@@ -1950,7 +1951,9 @@ class Matcher:
                 )
                 return core.If(
                     test,
-                    self.rows(self.literal_rows(rows, occurrence, value), ctx, uncovered),
+                    self.rows(
+                        self.literal_rows(rows, occurrence, value), ctx, uncovered
+                    ),
                     self.rows(
                         self.literal_rows(rows, occurrence, Other(value)),
                         ctx,
@@ -2034,7 +2037,9 @@ class Matcher:
                         "field-mismatch",
                         f"{shape.name} has no field {field_pattern.name}",
                     )
-                tests.append((names[position[field_pattern.name]], field_pattern.pattern))
+                tests.append(
+                    (names[position[field_pattern.name]], field_pattern.pattern)
+                )
         return Row(tests, list(row.bound), row.arm)
 
     def pattern_case(
@@ -2188,7 +2193,9 @@ def occurrence_text(name: core.Name) -> str:
 
 def is_never(type_: core.Value) -> bool:
     type_ = core.force(type_)
-    return isinstance(type_, core.PrimValue) and type_.primitive.name == "never"
+    return type_ is core.NEVER or (
+        isinstance(type_, core.PrimValue) and type_.primitive is core.NEVER.primitive
+    )
 
 
 def compose(wraps: list[Wrap]) -> Wrap:
@@ -2222,7 +2229,7 @@ def array_element(hint: core.Value | None) -> core.Value | None:
     hint = core.force(hint) if hint is not None else None
     if (
         isinstance(hint, core.PrimValue)
-        and hint.primitive.name == "Arr"
+        and hint.primitive is core.TYPE_PRIMITIVES["Arr"]
         and len(hint.arguments) == 2
     ):
         return hint.arguments[0]
@@ -2318,10 +2325,10 @@ def effect_in(term: core.Term) -> str | None:
     """What in `term` can only happen while the program runs, if anything.
     A function's body runs only when it is called."""
     match term:
-        case core.App(function=core.Prim(primitive=primitive)) if (
-            primitive.kind == "extern"
+        case core.App(
+            function=core.Prim(primitive=core.Supplied(name=name, is_intrinsic=False))
         ):
-            return primitive.name
+            return name
         case core.Await():
             return "`await`"
         case core.App(function=function, arguments=arguments):

@@ -748,16 +748,8 @@ class Lowerer:
             case tir.PrimitiveType(name=name):
                 vt, size = PRIM_LAYOUT[name]
                 lay = Layout(size, size, vt, prim=name)
-            case tir.BuiltinType(name="Span", target=element):
-                sid = self.span_id_of(element)
-                lay = Layout(PTR_SIZE * 3, PTR_SIZE, None, rc=RcSpan(0, sid))
-            case tir.BuiltinType(name="Arc", target=target):
-                bid = self.box_id_of(target)
-                lay = Layout(PTR_SIZE, PTR_SIZE, "ptr", rc=RcArc(0, bid))
-            case tir.BuiltinType(name="Ptr"):
-                lay = Layout(PTR_SIZE, PTR_SIZE, "ptr")
-            case tir.BuiltinType(name="Cont"):
-                lay = Layout(PTR_SIZE, PTR_SIZE, "ptr", rc=RcCont(0))
+            case tir.BuiltinType(name=name, target=target):
+                lay = self._builtin_layout(name, target)
             case tir.ArrayType(element=element, length=count):
                 elem = self.layout_of(element) if count > 0 else None
                 total = count * (elem.size if elem is not None else 0)
@@ -791,6 +783,19 @@ class Lowerer:
         self.layouts[type_] = lay
         return lay
 
+    def _builtin_layout(self, name: tir.BuiltinName, target: tir.Type) -> Layout:
+        match name:
+            case "Span":
+                sid = self.span_id_of(target)
+                return Layout(PTR_SIZE * 3, PTR_SIZE, None, rc=RcSpan(0, sid))
+            case "Arc":
+                bid = self.box_id_of(target)
+                return Layout(PTR_SIZE, PTR_SIZE, "ptr", rc=RcArc(0, bid))
+            case "Ptr":
+                return Layout(PTR_SIZE, PTR_SIZE, "ptr")
+            case "Cont":
+                return Layout(PTR_SIZE, PTR_SIZE, "ptr", rc=RcCont(0))
+
     def _pack_fields(
         self, field_types: Iterable[tir.Type], *, start: int = 0
     ) -> tuple[tuple[int, ...], int, int, RcPlan | None]:
@@ -813,7 +818,11 @@ class Lowerer:
         # non-null RC pointer payload fits in 1 scalar `ptr`.
         if len(cases) == 2:
             case_non_zero: list[list[Layout]] = [
-                [fl for f in case.fields if not (fl := self.layout_of(f.type)).zero_size]
+                [
+                    fl
+                    for f in case.fields
+                    if not (fl := self.layout_of(f.type)).zero_size
+                ]
                 for case in cases
             ]
             for null_tag in (0, 1):
@@ -1363,7 +1372,7 @@ class FnLowerer:
                 self.emit(SpanRaw(dst, src))
             case "task_start":
                 assert dst is not None
-                entry_fn = closure_apply(all_args[0].type)
+                entry_fn = tir.closure_apply(all_args[0].type).name
                 body_lid = self._lower_val(all_args[0], "$body")
                 stack_lid = self._lower_scalar(all_args[1])
                 self.emit(TaskStart(dst, body_lid, stack_lid, entry_fn))
@@ -1395,15 +1404,6 @@ def arc_get_source(node: tir.Expr) -> tir.Expr | None:
             return arc
         case _:
             return None
-
-
-def closure_apply(type_: tir.Type) -> str:
-    """The function that calls a function value of `type_`."""
-    match type_:
-        case tir.BuiltinType(target=tir.DataType(decl=tir.DataDecl(apply=str() as name))):
-            return name
-        case _:
-            raise InternalError(f"{tir.describe(type_)} is not a function")
 
 
 def suspending_functions(functions: Iterable[Function]) -> frozenset[str]:

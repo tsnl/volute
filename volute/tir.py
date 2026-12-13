@@ -61,6 +61,7 @@ __all__ = [
     "Var",
     "case_fields_of",
     "cases_of",
+    "closure_apply",
     "describe",
     "is_extern_struct",
     "specialize",
@@ -155,7 +156,7 @@ class DataDecl:
     loc: Loc
     cases: list[CaseDecl] = field(default_factory=list)
     # For a closure: the function that calls a value of this type.
-    apply: str | None = None
+    apply: Function | None = None
 
 
 @dataclass(frozen=True)
@@ -432,7 +433,7 @@ class Specializer:
     unwritten: list[Callable[[], None]] = field(default_factory=list)
     counts: dict[core.Lam, int] = field(default_factory=dict)
     data: dict[object, DataType] = field(default_factory=dict)
-    closures: dict[Type, Closure] = field(default_factory=dict)
+    closures: dict[tuple[tuple[Type, ...], Type], Closure] = field(default_factory=dict)
     externs: dict[object, Extern] = field(default_factory=dict)
     wrappers: dict[object, core.LamValue] = field(default_factory=dict)
     names: set[str] = field(default_factory=set)
@@ -506,8 +507,10 @@ class Specializer:
         """The closed type of run-time values that `type_` is."""
         type_ = core.force(type_)
         match type_:
-            case core.PrimValue(primitive=primitive, arguments=arguments):
-                return self.builtin_type(primitive.name, arguments)
+            case core.PrimValue(
+                primitive=core.TypeFormer(name=name), arguments=arguments
+            ):
+                return self.builtin_type(name, arguments)
             case core.DataValue():
                 return self.data_type(type_)
             case core.PiValue(node=node, env=env):
@@ -523,8 +526,8 @@ class Specializer:
                 return ArrayType(self.type_of(element), length)
             case "Arc" | "Span" | "Ptr" | "Cont", (target,):
                 return BuiltinType(name, self.type_of(target))
-            case _, () if name in SCALAR_TYPES:
-                return PrimitiveType(SCALAR_TYPES[name])
+            case _, () if name in RUNTIME_TYPES:
+                return PrimitiveType(RUNTIME_TYPES[name])
             case _:
                 raise InternalError(f"{name} is not a type of run-time values")
 
@@ -545,24 +548,20 @@ class Specializer:
         return made
 
     def closure(self, params: tuple[Type, ...], result: Type) -> Closure:
-        """The closure type of functions from `params` to `result`, named
-        by its types so that it is found again."""
+        found = self.closures.get((params, result))
+        if found is not None:
+            return found
         written = ", ".join(map(describe, params))
-        name = f"Π ({written}) {describe(result)}"
-        for found in self.closures.values():
-            if found.decl.name == name and found.apply.result == result:
-                if tuple(p.type for p in found.apply.params[1:]) == params:
-                    return found
-        decl = DataDecl(name, "closure", self.origin)
+        decl = DataDecl(f"Π ({written}) {describe(result)}", "closure", self.origin)
         type_ = BuiltinType("Arc", DataType(decl))
         locals_ = (
             Local(0, "$closure", type_),
             *(Local(i + 1, f"$a{i}", t) for i, t in enumerate(params)),
         )
-        apply = Function(self.unique(f"apply {name}"), locals_, result, self.origin)
-        decl.apply = apply.name
-        self.functions.append(apply)
-        made = self.closures[type_] = Closure(type_, decl, apply)
+        name = self.unique(f"apply {decl.name}")
+        decl.apply = Function(name, locals_, result, self.origin)
+        self.functions.append(decl.apply)
+        made = self.closures[params, result] = Closure(type_, decl, decl.apply)
         return made
 
     def closure_value(
@@ -594,18 +593,14 @@ class Specializer:
         return Intrinsic("arc_new", (built,), closure.type)
 
     def extern(
-        self, primitive: core.Primitive, params: tuple[Type, ...], result: Type
+        self, supplied: core.Supplied, params: tuple[Type, ...], result: Type
     ) -> Extern:
-        key = (primitive.name, params, result)
+        key = (supplied.name, params, result)
         found = self.externs.get(key)
         if found is None:
-            found = self.externs[key] = Extern(
-                self.unique(primitive.name),
-                primitive.name,
-                primitive.loc or self.origin,
-                params,
-                result,
-            )
+            name = self.unique(supplied.name)
+            found = Extern(name, supplied.name, supplied.loc, params, result)
+            self.externs[key] = found
         return found
 
     def wrapper(
@@ -633,9 +628,8 @@ class Specializer:
                 (*map(core.quote, before), *(core.Var(name) for name in names)),
             )
             result = core.quote(core.evaluate(signature.node.result, env))
-            node = core.Lam(
-                core.Pi(tuple(params), result), call, primitive.name, primitive.loc
-            )
+            name = core.primitive_name(primitive)
+            node = core.Lam(core.Pi(tuple(params), result), call, name)
             found = self.wrappers[key] = core.LamValue(node, None)
         return found
 
@@ -694,7 +688,9 @@ class Body:
             ):
                 test = self.residual(condition, env)
                 if isinstance(test, core.Lit):
-                    return self.residual(consequence if test.value else alternative, env)
+                    return self.residual(
+                        consequence if test.value else alternative, env
+                    )
                 then = self.expr(consequence, env)
                 otherwise = self.expr(alternative, env)
                 return If(self.lift(test), then, otherwise, joined(then, otherwise))
@@ -775,20 +771,20 @@ class Body:
                 return Const(None, UNIT)
             case core.Lit(value=bytes() as content):
                 return Const(content, BYTES)
-            case core.Lit(value=literal, type=type_):
-                return Const(literal, PrimitiveType(SCALAR_TYPES[type_]))
+            case core.Lit(value=literal, type=type_) if type_ != core.BYTES:
+                return Const(literal, PrimitiveType(type_))
             case core.MakeValue(type=type_, case=case, fields=fields):
                 items = tuple(self.lift(item) for item in fields)
                 return self.made(core.force(type_), case, items)
             case core.PrimValue(
-                primitive=core.Primitive(name="arc_new"), arguments=(target, held)
+                primitive=core.Supplied(name="arc_new"), arguments=(target, held)
             ):
                 boxed = BuiltinType("Arc", self.specializer.type_of(target))
                 return Intrinsic("arc_new", (self.lift(held),), boxed)
             case core.LamValue():
                 return self.specializer.closure_value(value, (), ())
             case core.PrimValue(primitive=primitive, arguments=before) if (
-                primitive.kind != "type"
+                not isinstance(primitive, core.TypeFormer)
             ):
                 wrapped = self.specializer.wrapper(primitive, before)
                 return self.specializer.closure_value(wrapped, (), ())
@@ -865,8 +861,8 @@ class Body:
     ) -> Residual:
         if isinstance(function, EXPRS):
             operands = tuple(self.expr(argument, env) for argument in arguments)
-            closure = self.specializer.closures[function.type]
-            return Call(closure.apply.name, (function, *operands), closure.apply.result)
+            apply = closure_apply(function.type)
+            return Call(apply.name, (function, *operands), apply.result)
         function = core.force(function)
         match function:
             case core.LamValue(node=node, env=callee_env):
@@ -884,7 +880,7 @@ class Body:
                 )
                 return Call(copy.name, passed, copy.result)
             case core.PrimValue(primitive=primitive, arguments=before) if (
-                primitive.kind != "type"
+                not isinstance(primitive, core.TypeFormer)
             ):
                 return self.primitive(primitive, before, arguments, env)
             case _:
@@ -944,23 +940,22 @@ class Body:
                 pass
         passed = tuple(self.lift(o) for o in operands if not isinstance(o, Static))
         type_ = self.specializer.type_of(result)
-        match primitive.kind:
-            case "binary":
-                return Binary(primitive.name, passed[0], passed[1], type_)
-            case "unary":
-                return Unary(primitive.name, passed[0], type_)
-            case "convert":
-                assert isinstance(type_, PrimitiveType)
-                return Convert(passed[0], type_)
-            case "intrinsic":
-                return self.intrinsic(primitive.name, passed, type_)
-            case "extern":
+        match primitive:
+            case core.BinaryOperation(operator=operator):
+                return Binary(operator, passed[0], passed[1], type_)
+            case core.UnaryOperation(operator=operator):
+                return Unary(operator, passed[0], type_)
+            case core.Conversion(target=target):
+                return Convert(passed[0], PrimitiveType(target))
+            case core.Supplied(name=name, is_intrinsic=True):
+                return self.intrinsic(name, passed, type_)
+            case core.Supplied():
                 extern = self.specializer.extern(
                     primitive, tuple(operand.type for operand in passed), type_
                 )
                 return Call(extern.name, passed, type_)
-            case "type":
-                raise InternalError(f"{primitive.name} is a type, not a function")
+            case core.TypeFormer(name=name):
+                raise InternalError(f"{name} is a type, not a function")
 
     def intrinsic(self, name: str, operands: tuple[Expr, ...], type_: Type) -> Expr:
         """An intrinsic on run-time operands. The two that only a static
@@ -979,7 +974,7 @@ class Body:
         self, function: Residual, arguments: tuple[core.Term, ...], env: core.Env
     ) -> Expr:
         if isinstance(function, EXPRS):
-            callee = self.specializer.closures[function.type].apply
+            callee = closure_apply(function.type)
             passed = (function, *(self.expr(argument, env) for argument in arguments))
         else:
             function = core.force(function)
@@ -1009,12 +1004,21 @@ class Static:
 
 SPECIALIZATION_LIMIT = 128
 
-SCALAR_TYPES: dict[str, vocab.PrimitiveType] = {
-    **{name: name for name in vocab.NUMBERS},
-    "bool": "bool",
+# The builtin types that hold a value while the program runs, by name.
+RUNTIME_TYPES: dict[str, vocab.PrimitiveType] = {
+    **core.SCALARS,
     "unit": "unit",
     "never": "never",
 }
+
+
+def closure_apply(type_: Type) -> Function:
+    """The function that calls a function value of `type_`."""
+    match type_:
+        case BuiltinType(target=DataType(decl=DataDecl(apply=Function() as apply))):
+            return apply
+        case _:
+            raise InternalError(f"{describe(type_)} is not a function")
 
 
 def runtime(name: core.Name) -> core.NVar:

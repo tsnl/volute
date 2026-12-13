@@ -373,9 +373,7 @@ class Formatter:
         )
 
     def format_args(self, node: tree_sitter.Node) -> str:
-        items = [
-            self.format_expr(a) for a in node.children_by_field_name("argument")
-        ]
+        items = [self.format_expr(a) for a in node.children_by_field_name("argument")]
         return listed("(", items, ")", has_trailing(node))
 
     #

@@ -621,9 +621,7 @@ def derive_instance(
             ),
         )
         for p in data.params:
-            params.append(
-                ast.Param(loc=loc, name=p.name, type=p.type, is_square=True)
-            )
+            params.append(ast.Param(loc=loc, name=p.name, type=p.type, is_square=True))
             if isinstance(p.type, ast.NameExpr) and p.type.name == "Type":
                 params.append(
                     ast.Param(
@@ -692,9 +690,7 @@ def class_of(loc: source.Loc, class_name: str, param_name: str) -> ast.ExprNode:
     )
 
 
-def derive_struct_eq(
-    loc: source.Loc, fields: Iterable[ast.FieldDecl]
-) -> ast.ExprNode:
+def derive_struct_eq(loc: source.Loc, fields: Iterable[ast.FieldDecl]) -> ast.ExprNode:
     return all_equal(
         loc,
         [

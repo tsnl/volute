@@ -23,13 +23,17 @@ __all__ = [
     "BOOL",
     "BYTES",
     "NEVER",
+    "SCALARS",
     "TYPE",
+    "TYPE_PRIMITIVES",
     "UNIT",
     "USIZE",
     "App",
     "Arm",
     "Await",
+    "BinaryOperation",
     "Case",
+    "Conversion",
     "Data",
     "DataValue",
     "Def",
@@ -65,17 +69,22 @@ __all__ = [
     "Same",
     "SameFailed",
     "StaticTrap",
+    "Supplied",
     "Term",
     "Thunk",
+    "TypeFormer",
+    "UnaryOperation",
     "Value",
     "Verdict",
     "With",
     "apply",
+    "apply_primitive",
     "array_type",
     "binary_primitive",
     "bind",
     "builtin_type",
     "convert_primitive",
+    "definition_value",
     "describe",
     "evaluate",
     "field_types",
@@ -89,7 +98,9 @@ __all__ = [
     "lookup",
     "open_params",
     "primitive_arity",
+    "primitive_name",
     "primitive_type",
+    "project",
     "quote",
     "scalar_name",
     "unary_primitive",
@@ -370,9 +381,10 @@ def describe(value: Value) -> str:
         case Lit(value=literal):
             return describe_literal(literal)
         case PrimValue(primitive=primitive, arguments=arguments):
+            name = primitive_name(primitive)
             if not arguments:
-                return primitive.name
-            return f"{primitive.name}({', '.join(describe(a) for a in arguments)})"
+                return name
+            return f"{name}({', '.join(describe(a) for a in arguments)})"
         case DataValue(node=node, env=env):
             return node.name + describe_packs(node.maker, env)
         case LamValue(node=node, env=env):
@@ -470,6 +482,9 @@ class Def:
 
 type Literal_ = int | float | bool | bytes | None
 
+# What a text literal holds: a `Span(u8)` that is never counted or freed.
+type Bytes = Literal["bytes"]
+
 
 @dataclass(frozen=True, eq=False, slots=True)
 class Lit:
@@ -477,7 +492,7 @@ class Lit:
     text. It is a term and its own value."""
 
     value: Literal_
-    type: str
+    type: vocab.PrimitiveType | Bytes
 
 
 @dataclass(frozen=True, eq=False, slots=True)
@@ -675,19 +690,47 @@ class Definition:
 
 
 @dataclass(frozen=True, eq=False, slots=True)
-class Primitive:
-    """Something the compiler or the host supplies: a type, an operator, an
-    intrinsic or an extern function."""
+class TypeFormer:
+    """A builtin type, or one that takes arguments: `i32`, `Arr`."""
 
     name: str
-    kind: Literal["type", "binary", "unary", "convert", "intrinsic", "extern"]
-    # The scalar type an operator works on; for a conversion, its source.
-    operand: str = ""
-    # A conversion's target.
-    target: str = ""
-    # An intrinsic's or extern's function type, which is closed.
-    signature: Value | None = None
-    loc: Loc | None = None
+
+
+@dataclass(frozen=True, eq=False, slots=True)
+class BinaryOperation:
+    """`operator` on two scalars of the type `operand`, as one instruction."""
+
+    operator: vocab.BinaryOperator
+    operand: vocab.PrimitiveType
+
+
+@dataclass(frozen=True, eq=False, slots=True)
+class UnaryOperation:
+    operator: vocab.UnaryOperator
+    operand: vocab.PrimitiveType
+
+
+@dataclass(frozen=True, eq=False, slots=True)
+class Conversion:
+    """A number of the type `source` as one of the type `target`."""
+
+    source: vocab.PrimitiveType
+    target: vocab.PrimitiveType
+
+
+@dataclass(frozen=True, eq=False, slots=True)
+class Supplied:
+    """A function that the compiler supplies (an intrinsic) or the host
+    does (an extern), under its link name. Its type is closed."""
+
+    name: str
+    is_intrinsic: bool
+    signature: PiValue
+    loc: Loc
+
+
+# What the compiler or the host supplies.
+type Primitive = TypeFormer | BinaryOperation | UnaryOperation | Conversion | Supplied
 
 
 #
@@ -1082,8 +1125,12 @@ def function_signature(value: Value) -> tuple[Pi, Env] | None:
     match value:
         case LamValue(node=node, env=env):
             return node.signature, env
-        case PrimValue(primitive=Primitive(signature=PiValue(node=node, env=env))):
-            return node, env
+        case PrimValue(primitive=primitive, arguments=()) if not isinstance(
+            primitive, TypeFormer
+        ):
+            signature = primitive_type(primitive)
+            assert isinstance(signature, PiValue)
+            return signature.node, signature.env
         case _:
             return None
 
@@ -1093,7 +1140,7 @@ def is_function(value: Value) -> bool:
         case LamValue() | NVar() | NApp() | NField():
             return True
         case PrimValue(primitive=primitive, arguments=arguments):
-            return primitive.kind != "type" or len(arguments) < type_arity(primitive)
+            return len(arguments) < primitive_arity(primitive)
         case _:
             return False
 
@@ -1197,15 +1244,13 @@ def describe_made(type_: Value, case: int, fields: tuple[Value, ...]) -> str:
 
 def describe_application(function: Value, arguments: tuple[Value, ...]) -> str:
     written = [describe(a) for a in arguments]
-    if isinstance(function, PrimValue):
-        operator = function.primitive
-        if operator.kind == "binary":
-            return f"{written[0]} {operator.name} {written[1]}"
-        if operator.kind == "unary":
-            return f"{operator.name}{written[0]}"
-        if operator.kind == "convert":
-            return f"{operator.target}({written[0]})"
-    return f"{describe(function)}({', '.join(written)})"
+    match function:
+        case PrimValue(primitive=BinaryOperation(operator=operator)):
+            return f"{written[0]} {operator} {written[1]}"
+        case PrimValue(primitive=UnaryOperation(operator=operator)):
+            return f"{operator}{written[0]}"
+        case _:
+            return f"{describe(function)}({', '.join(written)})"
 
 
 #
@@ -1236,67 +1281,74 @@ def function_type(params: tuple[Value, ...], result: Value) -> PiValue:
     )
 
 
-def scalar_name(type_: Value) -> str | None:
+def scalar_name(type_: Value) -> vocab.PrimitiveType | None:
     """The name of `type_` when it is a number type or `bool`."""
     type_ = force(type_)
     if (
         isinstance(type_, PrimValue)
+        and isinstance(type_.primitive, TypeFormer)
         and not type_.arguments
-        and type_.primitive.name in SCALARS
     ):
-        return type_.primitive.name
+        return SCALARS.get(type_.primitive.name)
     return None
 
 
-def binary_primitive(operator: vocab.BinaryOperator, operand: str) -> Primitive:
-    return OPERATORS["binary", operator, operand]
+def binary_primitive(
+    operator: vocab.BinaryOperator, operand: vocab.PrimitiveType
+) -> BinaryOperation:
+    return BINARY_OPERATIONS[operator, operand]
 
 
-def unary_primitive(operator: vocab.UnaryOperator, operand: str) -> Primitive:
-    return OPERATORS["unary", operator, operand]
+def unary_primitive(
+    operator: vocab.UnaryOperator, operand: vocab.PrimitiveType
+) -> UnaryOperation:
+    return UNARY_OPERATIONS[operator, operand]
 
 
-def convert_primitive(source: str, target: str) -> Primitive:
-    return OPERATORS["convert", source, target]
+def convert_primitive(
+    source: vocab.PrimitiveType, target: vocab.PrimitiveType
+) -> Conversion:
+    return CONVERSIONS[source, target]
 
 
-def type_arity(primitive: Primitive) -> int:
-    return TYPE_ARITY[primitive.name]
+def primitive_name(primitive: Primitive) -> str:
+    match primitive:
+        case TypeFormer(name=name) | Supplied(name=name):
+            return name
+        case BinaryOperation(operator=operator) | UnaryOperation(operator=operator):
+            return operator
+        case Conversion(target=target):
+            return target
 
 
 def primitive_arity(primitive: Primitive) -> int:
-    match primitive.kind:
-        case "type":
-            return TYPE_ARITY[primitive.name]
-        case "binary":
+    match primitive:
+        case TypeFormer(name=name):
+            return TYPE_ARITY[name]
+        case BinaryOperation():
             return 2
-        case "unary" | "convert":
+        case UnaryOperation() | Conversion():
             return 1
-        case "intrinsic" | "extern":
-            assert isinstance(primitive.signature, PiValue)
-            return len(primitive.signature.node.params)
+        case Supplied(signature=signature):
+            return len(signature.node.params)
 
 
 def primitive_type(primitive: Primitive) -> Value:
     """The type of a builtin: `Type` for a type, a function type otherwise."""
-    match primitive.kind:
-        case "type":
-            return TYPE_FORMERS.get(primitive.name, TYPE)
-        case "binary":
-            operand = builtin_type(primitive.operand)
-            result = vocab.binary_result(primitive.name, primitive.operand)
+    match primitive:
+        case TypeFormer(name=name):
+            return TYPE_FORMERS.get(name, TYPE)
+        case BinaryOperation(operator=operator, operand=operand):
+            result = vocab.binary_result(operator, operand)
             assert result is not None
-            return function_type((operand, operand), builtin_type(result))
-        case "unary":
-            operand = builtin_type(primitive.operand)
-            return function_type((operand,), operand)
-        case "convert":
-            return function_type(
-                (builtin_type(primitive.operand),), builtin_type(primitive.target)
-            )
-        case "intrinsic" | "extern":
-            assert primitive.signature is not None
-            return primitive.signature
+            scalar = builtin_type(operand)
+            return function_type((scalar, scalar), builtin_type(result))
+        case UnaryOperation(operand=operand):
+            return function_type((builtin_type(operand),), builtin_type(operand))
+        case Conversion(source=source, target=target):
+            return function_type((builtin_type(source),), builtin_type(target))
+        case Supplied(signature=signature):
+            return signature
 
 
 TYPE_ARITY = {
@@ -1312,15 +1364,20 @@ TYPE_ARITY = {
     "Cont": 1,
 }
 
-TYPE_PRIMITIVES = {name: Primitive(name, "type") for name in TYPE_ARITY}
+TYPE_PRIMITIVES = {name: TypeFormer(name) for name in TYPE_ARITY}
 
-SCALARS = frozenset((*vocab.NUMBERS, "bool"))
+# The types an operator works on, by name.
+SCALARS: dict[str, vocab.PrimitiveType] = {
+    **{name: name for name in vocab.NUMBERS},
+    "bool": "bool",
+}
 
 TYPE = builtin_type("Type")
 BOOL = builtin_type("bool")
 UNIT = builtin_type("unit")
 NEVER = builtin_type("never")
 USIZE = builtin_type("usize")
+BYTES: Bytes = "bytes"
 
 
 def type_former(*params: tuple[str, Value]) -> PiValue:
@@ -1344,30 +1401,26 @@ TYPE_FORMERS = {
     "Ptr": type_former(("T", TYPE)),
     "Cont": type_former(("T", TYPE)),
 }
-# What a text literal holds: a `Span(u8)` that is never counted or freed.
-BYTES = "bytes"
 
+BINARY_OPERATIONS = {
+    (operator, operand): BinaryOperation(operator, operand)
+    for operand in SCALARS.values()
+    for operator in vocab.BINARY_OPERATORS
+    if vocab.binary_result(operator, operand) is not None
+}
 
-def make_operators() -> dict[tuple[str, str, str], Primitive]:
-    operators: dict[tuple[str, str, str], Primitive] = {}
-    for operand in SCALARS:
-        for binary in vocab.BINARY_OPERATORS:
-            if vocab.binary_result(binary, operand) is not None:
-                operators["binary", binary, operand] = Primitive(
-                    binary, "binary", operand
-                )
-        for unary in vocab.UNARY_OPERATORS:
-            if vocab.unary_result(unary, operand) is not None:
-                operators["unary", unary, operand] = Primitive(unary, "unary", operand)
-    for source in vocab.NUMBERS:
-        for target in vocab.NUMBERS:
-            operators["convert", source, target] = Primitive(
-                target, "convert", source, target
-            )
-    return operators
+UNARY_OPERATIONS = {
+    (operator, operand): UnaryOperation(operator, operand)
+    for operand in SCALARS.values()
+    for operator in vocab.UNARY_OPERATORS
+    if vocab.unary_result(operator, operand) is not None
+}
 
-
-OPERATORS = make_operators()
+CONVERSIONS = {
+    (source, target): Conversion(source, target)
+    for source in vocab.NUMBERS
+    for target in vocab.NUMBERS
+}
 
 
 def apply_primitive(primitive: Primitive, arguments: tuple[Value, ...]) -> Value:
@@ -1376,31 +1429,24 @@ def apply_primitive(primitive: Primitive, arguments: tuple[Value, ...]) -> Value
     forced = tuple(force(a) for a in arguments)
     if len(forced) < primitive_arity(primitive):
         return PrimValue(primitive, forced)
-    match primitive.kind:
-        case "type":
+    match primitive, forced:
+        case TypeFormer(), _:
             return PrimValue(primitive, forced)
-        case "binary":
-            left, right = forced
-            if isinstance(left, Lit) and isinstance(right, Lit):
-                return fold_binary(primitive, left, right)
-        case "unary":
-            (operand,) = forced
-            if isinstance(operand, Lit):
-                return fold_unary(primitive, operand)
-        case "convert":
-            (operand,) = forced
-            if isinstance(operand, Lit):
-                assert isinstance(operand.value, int | float)
-                return Lit(
-                    convert_number(operand.value, primitive.operand, primitive.target),
-                    primitive.target,
-                )
-        case "intrinsic" | "extern":
+        case BinaryOperation(), (Lit() as left, Lit() as right):
+            return fold_binary(primitive, left, right)
+        case UnaryOperation(), (Lit() as operand,):
+            return fold_unary(primitive, operand)
+        case Conversion(source=source, target=target), (Lit(value=value),):
+            assert isinstance(value, int | float)
+            return Lit(convert_number(value, source, target), target)
+        case Supplied(), _:
             folded = fold_intrinsic(primitive, forced)
             if folded is not None:
                 return folded
             if not any(is_neutral(a) for a in forced):
                 raise StaticTrap(f"{primitive.name} cannot run while compiling")
+        case _:
+            pass
     return NApp(PrimValue(primitive, ()), forced)
 
 
@@ -1408,7 +1454,7 @@ def is_neutral(value: Value) -> bool:
     return isinstance(value, NVar | NApp | NField | NIf | NMatch | MetaValue)
 
 
-def fold_intrinsic(primitive: Primitive, arguments: tuple[Value, ...]) -> Value | None:
+def fold_intrinsic(primitive: Supplied, arguments: tuple[Value, ...]) -> Value | None:
     """What an intrinsic gives when its arguments are known, for the few
     that can run while compiling."""
     match primitive.name, arguments:
@@ -1416,7 +1462,7 @@ def fold_intrinsic(primitive: Primitive, arguments: tuple[Value, ...]) -> Value 
             return PrimValue(primitive, arguments)
         case "arc_get", (
             _,
-            PrimValue(primitive=Primitive(name="arc_new"), arguments=(_, held)),
+            PrimValue(primitive=Supplied(name="arc_new"), arguments=(_, held)),
         ):
             return held
         case "array_len", (_, length, _):
@@ -1429,8 +1475,8 @@ def fold_intrinsic(primitive: Primitive, arguments: tuple[Value, ...]) -> Value 
             return None
 
 
-def fold_binary(primitive: Primitive, left: Lit, right: Lit) -> Lit:
-    operator, operand = primitive.name, primitive.operand
+def fold_binary(primitive: BinaryOperation, left: Lit, right: Lit) -> Lit:
+    operator, operand = primitive.operator, primitive.operand
     a, b = left.value, right.value
     assert isinstance(a, int | float) and isinstance(b, int | float)
     match operator:
@@ -1451,10 +1497,12 @@ def fold_binary(primitive: Primitive, left: Lit, right: Lit) -> Lit:
     if operand in vocab.FLOATS:
         return Lit(round_float(float_arithmetic(operator, a, b), operand), operand)
     assert isinstance(a, int) and isinstance(b, int)
-    return Lit(wrap_integer(integer_arithmetic(operator, a, b, operand), operand), operand)
+    return Lit(
+        wrap_integer(integer_arithmetic(operator, a, b, operand), operand), operand
+    )
 
 
-def float_arithmetic(operator: str, a: float, b: float) -> float:
+def float_arithmetic(operator: vocab.BinaryOperator, a: float, b: float) -> float:
     match operator:
         case "+":
             return a + b
@@ -1472,7 +1520,9 @@ def float_arithmetic(operator: str, a: float, b: float) -> float:
             raise InternalError(f"no float operator {operator}")
 
 
-def integer_arithmetic(operator: str, a: int, b: int, operand: str) -> int:
+def integer_arithmetic(
+    operator: vocab.BinaryOperator, a: int, b: int, operand: vocab.PrimitiveType
+) -> int:
     bits = vocab.INT_BITS[operand]
     match operator:
         case "+":
@@ -1503,22 +1553,22 @@ def integer_arithmetic(operator: str, a: int, b: int, operand: str) -> int:
             raise InternalError(f"no integer operator {operator}")
 
 
-def fold_unary(primitive: Primitive, operand: Lit) -> Lit:
-    value = operand.value
-    match primitive.name:
-        case "!":
+def fold_unary(primitive: UnaryOperation, operand: Lit) -> Lit:
+    value, type_ = operand.value, primitive.operand
+    match primitive.operator, value:
+        case "!", bool():
             return Lit(not value, "bool")
-        case "~":
-            assert isinstance(value, int)
-            return Lit(wrap_integer(~value, primitive.operand), primitive.operand)
+        case "~", int():
+            return Lit(wrap_integer(-value - 1, type_), type_)
+        case "-", float():
+            return Lit(-value, type_)
+        case "-", int():
+            return Lit(wrap_integer(-value, type_), type_)
         case _:
-            assert isinstance(value, int | float)
-            if primitive.operand in vocab.FLOATS:
-                return Lit(-value, primitive.operand)
-            return Lit(wrap_integer(-value, primitive.operand), primitive.operand)
+            raise InternalError(f"no {primitive.operator} of {describe(operand)}")
 
 
-def wrap_integer(value: int, type_: str) -> int:
+def wrap_integer(value: int, type_: vocab.PrimitiveType) -> int:
     bits = vocab.INT_BITS[type_]
     value &= (1 << bits) - 1
     if type_ in vocab.SIGNED and value >= 1 << (bits - 1):
@@ -1526,7 +1576,7 @@ def wrap_integer(value: int, type_: str) -> int:
     return value
 
 
-def round_float(value: float, type_: str) -> float:
+def round_float(value: float, type_: vocab.PrimitiveType) -> float:
     if type_ == "f64":
         return value
     try:
@@ -1535,7 +1585,9 @@ def round_float(value: float, type_: str) -> float:
         return math.copysign(math.inf, value)
 
 
-def convert_number(value: int | float, source: str, target: str) -> int | float:
+def convert_number(
+    value: int | float, source: vocab.PrimitiveType, target: vocab.PrimitiveType
+) -> int | float:
     """As the machine converts: an integer keeps its low bits, and a float
     becomes the nearest integer toward zero that fits."""
     if target in vocab.FLOATS:
@@ -1550,4 +1602,3 @@ def convert_number(value: int | float, source: str, target: str) -> int | float:
             return high
         return int(value)
     return wrap_integer(int(value), target)
-
