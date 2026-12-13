@@ -706,7 +706,7 @@ def build_trmc_pair(
         export=None,
         returns_never=False,
         result_rc=None,
-        noa=fn.noa,
+        never_suspends=fn.never_suspends,
         borrowed_params=fn.borrowed_params,
     )
 

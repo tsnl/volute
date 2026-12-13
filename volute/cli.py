@@ -2,12 +2,14 @@
 
 import argparse
 import os
+import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from pprint import pformat
 from typing import cast
 
-from . import formatter, llvm, mir, perceus, tir, vocab
+from . import elaborator, formatter, llvm, mir, perceus, tir, vocab
 from .excepts import InternalError, UserError
 from .parser import Parser
 
@@ -20,6 +22,30 @@ __all__ = ["main"]
 
 
 def main() -> None:
+    """Run the command on a thread with room for deep recursion: a program's
+    static calls run on the compiler's own stack."""
+    sys.setrecursionlimit(RECURSION_LIMIT)
+    threading.stack_size(STACK_SIZE)
+    outcome: list[BaseException] = []
+
+    def guarded() -> None:
+        try:
+            run()
+        except BaseException as error:
+            outcome.append(error)
+
+    thread = threading.Thread(target=guarded)
+    thread.start()
+    thread.join()
+    if outcome:
+        raise outcome[0]
+
+
+RECURSION_LIMIT = 200_000
+STACK_SIZE = 1 << 30
+
+
+def run() -> None:
     # `bazel run` starts a program among its runfiles; work where it was asked.
     os.chdir(os.environ.get("BUILD_WORKING_DIRECTORY", "."))
     args_parser = build_arg_parser()
@@ -52,8 +78,8 @@ def run_compiler(parser: Parser, args: CompileArgs) -> None:
     parsed = parser.parse_program(args.path, Path.cwd() / "src")
     entry_file = parsed.modules[parsed.entry]
     write_output(args.output, ".ast", pformat(entry_file, sort_dicts=False) + "\n")
-    checked = tir.elaborate(parsed, args.entry, args.config)
-    unit = llvm.emit(perceus.apply(mir.lower(checked)))
+    checked = elaborator.elaborate(parsed, args.entry, args.config)
+    unit = llvm.emit(perceus.apply(mir.lower(tir.specialize(checked))))
     write_output(args.output, ".ll", unit.ir)
     write_output(args.output, "_ffi.c", unit.ffi)
     write_output(args.output, ".h", unit.header)
@@ -140,8 +166,8 @@ def configure_compile_arguments(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--entry",
-        default="Main",
-        help="struct containing static main() (default: Main)",
+        default="main",
+        help="the function the program starts in (default: main)",
     )
     parser.add_argument(
         "--target",

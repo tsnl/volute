@@ -1,19 +1,18 @@
 # Fibonacci numbers by plain recursion.
 
-struct Main
-  def main() =
-    let f0 = Fibonacci::fn(42) in
-    let f1 = Fibonacci::fn(44) in
-    Print::print(fmt("{}\n", f0 + f1))
+main = λ () => (
+  f0 = fibonacci(42);
+  f1 = fibonacci(44);
+  print(fmt("{}\n", f0 + f1))
+);
 
-struct Fibonacci
-  def fn(n: Int32) noa -> Int32 =
-    if n <= 1 then
-      n
-    else
-      let f0 = Fibonacci::fn(n - 1) in
-      let f1 = Fibonacci::fn(n - 2) in
-      f0 + f1
+fibonacci = λ (n: i32) i32 =>
+  if (n <= 1)
+    n
+  else (
+    f0 = fibonacci(n - 1);
+    f1 = fibonacci(n - 2);
+    f0 + f1
+  );
 
-struct Print
-  extern def print(text: Text) noa from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";

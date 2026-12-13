@@ -1,64 +1,57 @@
-"""Minimal desugared core syntax nodes for Volute.
+"""Syntax tree nodes for Volute.
 
-Surface sugar (inline struct/enum methods, derives, `if`, `and`/`or`, `;`,
-`fmt`, `include_str`, parentheses, and unary/binary value operators) is
-desugared during CST -> AST construction in `parser.py`. Formatting works
-directly from the Tree-sitter CST (`formatter.py`), so nothing here carries
-comments or formatting metadata.
+A file is a list of bindings, and everything else is an expression: a
+function, a function type, a struct and an enum are all values. `parser.py`
+desugars blocks, `x:f(a)` calls and `derive` while it builds this tree.
+Formatting works directly from the Tree-sitter CST (`formatter.py`), so
+nothing here carries comments or formatting metadata.
 """
 
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from . import vocab
 from .source import Loc
 
 __all__ = [
     "ArrayExpr",
-    "ArrayType",
     "AwaitExpr",
+    "BinaryExpr",
     "BindPattern",
+    "Binding",
+    "CallExpr",
+    "CaseDecl",
     "CfgPredicate",
-    "ConversionExpr",
-    "DataDef",
-    "Def",
-    "Definition",
-    "DotExpr",
-    "Enum",
-    "EnumCase",
+    "ConstructionExpr",
+    "DataPattern",
     "EnumExpr",
-    "EnumPattern",
     "Export",
     "ExprNode",
-    "ExternStruct",
+    "ExternExpr",
+    "ExternStructExpr",
+    "FieldDecl",
+    "FieldExpr",
     "FieldInit",
     "FieldPattern",
     "File",
-    "Formal",
-    "GenericArg",
-    "IdType",
-    "Impl",
+    "FmtExpr",
+    "IfExpr",
     "Import",
     "IncludeStrExpr",
     "IndexExpr",
+    "LambdaExpr",
     "LetExpr",
-    "LidExpr",
     "LiteralExpr",
     "LiteralPattern",
     "LiteralValue",
     "MatchArm",
     "MatchExpr",
-    "MethodCallExpr",
+    "NameExpr",
     "Param",
     "PatternNode",
-    "PrimitiveType",
+    "PiExpr",
     "Program",
-    "StaticMethodCallExpr",
-    "Struct",
     "StructExpr",
-    "StructPattern",
-    "Trait",
-    "TypeNode",
+    "UnaryExpr",
     "WildcardPattern",
 ]
 
@@ -86,7 +79,7 @@ class File:
     loc: Loc
     export: Export | None = None
     imports: tuple[Import, ...] = ()
-    definitions: tuple[Definition, ...] = ()
+    bindings: tuple[Binding, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -104,102 +97,24 @@ class CfgPredicate:
 
 @dataclass(frozen=True, kw_only=True)
 class Import:
+    """The names brought in from a module, or the module itself under its
+    last name when `names` is `None`."""
+
     loc: Loc
     module: str
-    names: tuple[str, ...] = ()
-    cfgs: tuple[CfgPredicate, ...] = ()
-
-
-#
-# Definitions
-#
-
-
-@dataclass(frozen=True, kw_only=True)
-class Struct:
-    loc: Loc
-    name: str
-    formals: tuple[Formal, ...] = ()
-    fields: tuple[Param, ...] = ()
+    names: tuple[str, ...] | None = None
     cfgs: tuple[CfgPredicate, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
-class ExternStruct:
+class Binding:
+    """`name = value;`, or an instance: `impl name = value;`, `impl _ = value;`."""
+
     loc: Loc
-    name: str
+    name: str | None
+    value: ExprNode
+    is_impl: bool = False
     cfgs: tuple[CfgPredicate, ...] = ()
-
-
-@dataclass(frozen=True, kw_only=True)
-class Enum:
-    loc: Loc
-    name: str
-    formals: tuple[Formal, ...] = ()
-    cases: tuple[EnumCase, ...] = ()
-    cfgs: tuple[CfgPredicate, ...] = ()
-
-
-@dataclass(frozen=True, kw_only=True)
-class EnumCase:
-    loc: Loc
-    name: str
-    fields: tuple[Param, ...] = ()
-
-
-@dataclass(frozen=True, kw_only=True)
-class Trait:
-    loc: Loc
-    name: str
-    formals: tuple[Formal, ...] = ()
-    supers: tuple[TypeNode, ...] = ()
-    body: tuple[Def, ...] = ()
-    cfgs: tuple[CfgPredicate, ...] = ()
-
-
-@dataclass(frozen=True, kw_only=True)
-class Impl:
-    loc: Loc
-    formals: tuple[Formal, ...] = ()
-    type: TypeNode
-    trait: TypeNode | None = None
-    defs: tuple[Def, ...] = ()
-    cfgs: tuple[CfgPredicate, ...] = ()
-
-
-@dataclass(frozen=True, kw_only=True)
-class Formal:
-    loc: Loc
-    name: str
-    bounds: tuple[TypeNode, ...] = ()
-    default: TypeNode | None = None
-    value_type: TypeNode | None = None
-
-
-@dataclass(frozen=True, kw_only=True)
-class Param:
-    loc: Loc
-    name: str
-    type: TypeNode
-
-
-@dataclass(frozen=True, kw_only=True)
-class Def:
-    loc: Loc
-    name: str
-    formals: tuple[Formal, ...] = ()
-    has_self: bool = False
-    params: tuple[Param, ...] = ()
-    return_type: TypeNode | None = None
-    noa: bool = False
-    body: ExprNode | None = None
-    link_name: str | None = None
-    is_intrinsic: bool = False
-
-
-type DataDef = Struct | ExternStruct | Enum
-
-type Definition = DataDef | Trait | Impl
 
 
 #
@@ -217,42 +132,49 @@ class LiteralExpr:
 
 
 @dataclass(frozen=True, kw_only=True)
-class IncludeStrExpr:
-    loc: Loc
-    path: str
-
-
-@dataclass(frozen=True, kw_only=True)
-class LidExpr:
+class NameExpr:
     loc: Loc
     name: str
 
 
 @dataclass(frozen=True, kw_only=True)
-class LetExpr:
+class Param:
+    """A parameter of a function or of a function type. Its name is `None`
+    for `_`, and its type is `None` where the function's expected type gives it."""
+
     loc: Loc
-    pattern: PatternNode
-    type: TypeNode | None = None
-    init: ExprNode
+    name: str | None
+    type: ExprNode | None = None
+    is_square: bool = False
+    is_impl: bool = False
+
+
+@dataclass(frozen=True, kw_only=True)
+class LambdaExpr:
+    loc: Loc
+    params: tuple[Param, ...] = ()
+    has_round_pack: bool = True
+    result: ExprNode | None = None
     body: ExprNode
 
 
 @dataclass(frozen=True, kw_only=True)
-class MatchExpr:
+class PiExpr:
     loc: Loc
-    value: ExprNode
-    arms: tuple[MatchArm, ...]
+    params: tuple[Param, ...] = ()
+    has_round_pack: bool = True
+    result: ExprNode
 
 
 @dataclass(frozen=True, kw_only=True)
-class MatchArm:
+class CallExpr:
     loc: Loc
-    pattern: PatternNode
-    body: ExprNode
+    function: ExprNode
+    arguments: tuple[ExprNode, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
-class DotExpr:
+class FieldExpr:
     loc: Loc
     receiver: ExprNode
     member: str
@@ -266,23 +188,11 @@ class IndexExpr:
 
 
 @dataclass(frozen=True, kw_only=True)
-class ArrayExpr:
+class ConstructionExpr:
+    """A struct, or a case of an enum when `type` is `Enum.Case`."""
+
     loc: Loc
-    elements: tuple[ExprNode, ...] = ()
-
-
-@dataclass(frozen=True, kw_only=True)
-class StructExpr:
-    loc: Loc
-    type: IdType
-    fields: tuple[FieldInit, ...] = ()
-
-
-@dataclass(frozen=True, kw_only=True)
-class EnumExpr:
-    loc: Loc
-    type: IdType
-    case: str
+    type: ExprNode
     fields: tuple[FieldInit, ...] = ()
 
 
@@ -294,82 +204,145 @@ class FieldInit:
 
 
 @dataclass(frozen=True, kw_only=True)
-class ConversionExpr:
+class StructExpr:
     loc: Loc
-    type: PrimitiveType
+    fields: tuple[FieldDecl, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class EnumExpr:
+    loc: Loc
+    cases: tuple[CaseDecl, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class CaseDecl:
+    loc: Loc
+    name: str
+    fields: tuple[FieldDecl, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class FieldDecl:
+    loc: Loc
+    name: str
+    type: ExprNode
+    is_impl: bool = False
+
+
+@dataclass(frozen=True, kw_only=True)
+class ExternStructExpr:
+    loc: Loc
+
+
+@dataclass(frozen=True, kw_only=True)
+class ExternExpr:
+    """A function supplied by the host, or by the compiler when `is_intrinsic`."""
+
+    loc: Loc
+    type: ExprNode
+    link_name: str
+    is_intrinsic: bool = False
+
+
+@dataclass(frozen=True, kw_only=True)
+class IfExpr:
+    loc: Loc
+    condition: ExprNode
+    consequence: ExprNode
+    alternative: ExprNode
+
+
+@dataclass(frozen=True, kw_only=True)
+class MatchExpr:
+    loc: Loc
+    subject: ExprNode
+    arms: tuple[MatchArm, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class MatchArm:
+    loc: Loc
+    pattern: PatternNode
+    body: ExprNode
+
+
+@dataclass(frozen=True, kw_only=True)
+class LetExpr:
+    """`name = value; body`. A `name` of `None` discards the value."""
+
+    loc: Loc
+    name: str | None
     value: ExprNode
+    body: ExprNode
+    is_impl: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
-class MethodCallExpr:
+class ArrayExpr:
     loc: Loc
-    receiver: ExprNode
-    method: str
-    type_arguments: tuple[GenericArg, ...] = ()
-    arguments: tuple[ExprNode, ...] = ()
+    elements: tuple[ExprNode, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
-class StaticMethodCallExpr:
+class UnaryExpr:
     loc: Loc
-    receiver: IdType
-    method: str
-    type_arguments: tuple[GenericArg, ...] = ()
-    arguments: tuple[ExprNode, ...] = ()
+    operator: str
+    operand: ExprNode
+
+
+@dataclass(frozen=True, kw_only=True)
+class BinaryExpr:
+    loc: Loc
+    operator: str
+    left: ExprNode
+    right: ExprNode
 
 
 @dataclass(frozen=True, kw_only=True)
 class AwaitExpr:
     loc: Loc
-    call: MethodCallExpr | StaticMethodCallExpr
+    call: CallExpr
+
+
+@dataclass(frozen=True, kw_only=True)
+class FmtExpr:
+    """`pieces` are the format's text around its holes, one more than `arguments`."""
+
+    loc: Loc
+    pieces: tuple[str, ...]
+    arguments: tuple[ExprNode, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class IncludeStrExpr:
+    loc: Loc
+    path: str
 
 
 type ExprNode = (
     LiteralExpr
-    | IncludeStrExpr
-    | LidExpr
-    | LetExpr
-    | MatchExpr
-    | DotExpr
+    | NameExpr
+    | LambdaExpr
+    | PiExpr
+    | CallExpr
+    | FieldExpr
     | IndexExpr
-    | ArrayExpr
+    | ConstructionExpr
     | StructExpr
     | EnumExpr
-    | ConversionExpr
-    | MethodCallExpr
-    | StaticMethodCallExpr
+    | ExternStructExpr
+    | ExternExpr
+    | IfExpr
+    | MatchExpr
+    | LetExpr
+    | ArrayExpr
+    | UnaryExpr
+    | BinaryExpr
     | AwaitExpr
+    | FmtExpr
+    | IncludeStrExpr
 )
-
-
-#
-# Type specifiers
-#
-
-
-@dataclass(frozen=True, kw_only=True)
-class PrimitiveType:
-    loc: Loc
-    name: vocab.PrimitiveType
-
-
-@dataclass(frozen=True, kw_only=True)
-class IdType:
-    loc: Loc
-    name: str
-    arguments: tuple[GenericArg, ...] = ()
-
-
-@dataclass(frozen=True, kw_only=True)
-class ArrayType:
-    loc: Loc
-    element: TypeNode
-    length: ExprNode
-
-
-type TypeNode = PrimitiveType | IdType | ArrayType
-
-type GenericArg = TypeNode | ExprNode
 
 
 #
@@ -395,18 +368,13 @@ class LiteralPattern:
 
 
 @dataclass(frozen=True, kw_only=True)
-class StructPattern:
-    loc: Loc
-    type: str
-    fields: tuple[FieldPattern, ...] = ()
+class DataPattern:
+    """A struct, or a case of an enum when `type` is `Enum.Case`. Without
+    braces `fields` is `None`, which only a case may be."""
 
-
-@dataclass(frozen=True, kw_only=True)
-class EnumPattern:
     loc: Loc
-    type: str
-    case: str
-    fields: tuple[FieldPattern, ...] = ()
+    type: ExprNode
+    fields: tuple[FieldPattern, ...] | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -416,6 +384,4 @@ class FieldPattern:
     pattern: PatternNode
 
 
-type PatternNode = (
-    WildcardPattern | BindPattern | LiteralPattern | StructPattern | EnumPattern
-)
+type PatternNode = WildcardPattern | BindPattern | LiteralPattern | DataPattern

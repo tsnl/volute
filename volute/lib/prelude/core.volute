@@ -1,92 +1,62 @@
-# Core traits, Option, and trapping (primitive operator impls are synthesized by the compiler).
+# Option, trapping, and the typeclasses that the operators go through. The
+# compiler supplies their instances for the number types and `bool`.
 
-export { Option, Panic, Index, PartialEq, Eq, PartialOrd, Ord, Add, Sub, Mul, Div, Rem, Neg, Not, BitNot, BitAnd, BitOr, BitXor, Shl, Shr }
+export { Option, trap, the, Index, Eq, Ord, Add, Sub, Mul, Div, Rem, Neg, Not, BitNot, BitAnd, BitOr, BitXor, Shl, Shr }
 
 # A value, or none.
-derive(PartialEq, Eq)
-enum Option<T>
-  | None
-  | Some { value: T }
+derive(Eq)
+Option = λ (T: Type) => enum { None, Some { value: T } };
 
-# Unrecoverable runtime abort.
-struct Panic
-  intrinsic def trap() noa -> Never from "trap"
+# Abort the program.
+trap = intrinsic Π () never from "trap";
 
-# Indexed lookup `x[key]`.
-trait Index<Key, Out> =
-  def index(self, key: Key) -> Out
+# `x` as a `T`, which says what type a literal has: `the(usize, 0)`.
+the = λ (T: Type, x: T) T => x;
 
-# `==` and `!=`.
-trait PartialEq =
-  def eq(self, other: Self) -> Bool
+# `c[key]`.
+Index = λ (C: Type, K: Type, O: Type) => struct { index: Π (c: C, key: K) O };
 
-  def ne(self, other: Self) -> Bool = !self.eq(other)
+# `==`, and `!=` as its opposite.
+Eq = λ (T: Type) => struct { eq: Π (a: T, b: T) bool };
 
-# An equality that is reflexive: every value equals itself. Floats are only
-# PartialEq, since NaN is not equal to NaN.
-trait Eq: PartialEq
+# `<`. `a > b` is `b < a`, and `<=` and `>=` also hold where `==` does.
+Ord = λ (T: Type) => struct { impl eq: Eq(T), lt: Π (a: T, b: T) bool };
 
-# `<`, `<=`, `>`, `>=`: implementing `lt` provides the other three.
-trait PartialOrd: PartialEq =
-  def lt(self, other: Self) -> Bool
+# `a + b`. The operands and the result may be three different types.
+Add = λ (L: Type, R: Type, O: Type) => struct { add: Π (a: L, b: R) O };
 
-  def le(self, other: Self) -> Bool = self.lt(other) or self.eq(other)
+# `a - b`.
+Sub = λ (L: Type, R: Type, O: Type) => struct { sub: Π (a: L, b: R) O };
 
-  def gt(self, other: Self) -> Bool = other.lt(self)
+# `a * b`.
+Mul = λ (L: Type, R: Type, O: Type) => struct { mul: Π (a: L, b: R) O };
 
-  def ge(self, other: Self) -> Bool = other.lt(self) or self.eq(other)
+# `a / b`.
+Div = λ (L: Type, R: Type, O: Type) => struct { div: Π (a: L, b: R) O };
 
-# A total order. Floats are PartialOrd only.
-trait Ord: PartialOrd + Eq
+# `a % b`.
+Rem = λ (L: Type, R: Type, O: Type) => struct { rem: Π (a: L, b: R) O };
 
-# Binary `+`.
-trait Add<Rhs = Self, Out = Self> =
-  def add(self, other: Rhs) -> Out
+# `-a`.
+Neg = λ (T: Type, O: Type) => struct { neg: Π (a: T) O };
 
-# Binary `-`.
-trait Sub<Rhs = Self, Out = Self> =
-  def sub(self, other: Rhs) -> Out
+# `!a`.
+Not = λ (T: Type, O: Type) => struct { not: Π (a: T) O };
 
-# Binary `*`.
-trait Mul<Rhs = Self, Out = Self> =
-  def mul(self, other: Rhs) -> Out
+# `~a`.
+BitNot = λ (T: Type, O: Type) => struct { bit_not: Π (a: T) O };
 
-# Binary `/`.
-trait Div<Rhs = Self, Out = Self> =
-  def div(self, other: Rhs) -> Out
+# `a & b`.
+BitAnd = λ (L: Type, R: Type, O: Type) => struct { bit_and: Π (a: L, b: R) O };
 
-# Binary `%`.
-trait Rem<Rhs = Self, Out = Self> =
-  def rem(self, other: Rhs) -> Out
+# `a | b`.
+BitOr = λ (L: Type, R: Type, O: Type) => struct { bit_or: Π (a: L, b: R) O };
 
-# Unary `-`.
-trait Neg<Out = Self> =
-  def neg(self) -> Out
+# `a ^ b`.
+BitXor = λ (L: Type, R: Type, O: Type) => struct { bit_xor: Π (a: L, b: R) O };
 
-# Unary `!`.
-trait Not<Out = Self> =
-  def not(self) -> Out
+# `a << b`.
+Shl = λ (L: Type, R: Type, O: Type) => struct { shl: Π (a: L, b: R) O };
 
-# Unary `~`.
-trait BitNot<Out = Self> =
-  def bit_not(self) -> Out
-
-# Binary `&`.
-trait BitAnd<Rhs = Self, Out = Self> =
-  def bit_and(self, other: Rhs) -> Out
-
-# Binary `|`.
-trait BitOr<Rhs = Self, Out = Self> =
-  def bit_or(self, other: Rhs) -> Out
-
-# Binary `^`.
-trait BitXor<Rhs = Self, Out = Self> =
-  def bit_xor(self, other: Rhs) -> Out
-
-# Binary `<<`.
-trait Shl<Rhs = Self, Out = Self> =
-  def shl(self, other: Rhs) -> Out
-
-# Binary `>>`.
-trait Shr<Rhs = Self, Out = Self> =
-  def shr(self, other: Rhs) -> Out
+# `a >> b`.
+Shr = λ (L: Type, R: Type, O: Type) => struct { shr: Π (a: L, b: R) O };

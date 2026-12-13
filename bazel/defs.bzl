@@ -15,7 +15,7 @@ load("@rules_python//python:defs.bzl", "py_test")
 # Public API
 #
 
-def volute_binary(name, src, entry = "Main", deps = [], **kwargs):
+def volute_binary(name, src, entry = "main", deps = [], **kwargs):
     """An executable that runs `entry`'s `main`, in the program that `src` begins.
 
     `deps` are the `volute_library` targets `src` imports, and the
@@ -23,7 +23,7 @@ def volute_binary(name, src, entry = "Main", deps = [], **kwargs):
     """
     _volute_program(name, src, entry, deps, kwargs)
 
-def volute_test(name, src, out = None, entry = "Main", deps = [], **kwargs):
+def volute_test(name, src, out = None, entry = "main", deps = [], **kwargs):
     """A test that runs a program like `volute_binary`'s and checks how it ends.
 
     Args:
@@ -189,7 +189,7 @@ _volute_compile = rule(
     implementation = _volute_compile_impl,
     attrs = {
         "src": attr.label(mandatory = True, allow_single_file = [".volute"]),
-        "entry": attr.string(default = "Main"),
+        "entry": attr.string(default = "main"),
         "deps": attr.label_list(providers = [[VoluteInfo], [CcInfo]]),
         "_compiler": attr.label(
             default = Label("//volute:volutec"),

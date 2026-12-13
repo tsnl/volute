@@ -1,0 +1,17 @@
+# `Arr(T, n)`: `n` values of `T` held inline.
+
+export { len, span }
+
+import {
+  prelude.core { Index }
+}
+
+# How many values the array holds, which its type says.
+len = intrinsic Π [T: Type, n: usize] (it: Arr(T, n)) usize from "array_len";
+
+# The array's values, moved to the heap.
+span = intrinsic Π [T: Type, n: usize] (it: Arr(T, n)) Span(T) from "array_span";
+
+at = intrinsic Π [T: Type, n: usize] (it: Arr(T, n), index: usize) T from "array_index";
+
+impl _ = λ [T: Type, n: usize] => Index(Arr(T, n), usize, T) { index = at };

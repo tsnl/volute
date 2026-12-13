@@ -10,8 +10,8 @@ from typing import Literal
 
 __all__ = [
     "ARCHES",
-    "BINARY_TRAITS",
-    "BUILTIN_TYPE_NAMES",
+    "BINARY_CLASSES",
+    "BINARY_OPERATORS",
     "DEFAULT_CONFIG",
     "FLOATS",
     "INTEGERS",
@@ -19,7 +19,8 @@ __all__ = [
     "NUMBERS",
     "OSES",
     "SIGNED",
-    "UNARY_TRAITS",
+    "UNARY_CLASSES",
+    "UNARY_OPERATORS",
     "UNSIGNED",
     "Arch",
     "BinaryOperator",
@@ -46,20 +47,20 @@ __all__ = [
 
 
 type PrimitiveType = Literal[
-    "Int8",
-    "Int16",
-    "Int32",
-    "Int64",
-    "UInt8",
-    "UInt16",
-    "UInt32",
-    "UInt64",
-    "USize",
-    "Float32",
-    "Float64",
-    "Bool",
-    "Unit",
-    "Never",
+    "i8",
+    "i16",
+    "i32",
+    "i64",
+    "u8",
+    "u16",
+    "u32",
+    "u64",
+    "usize",
+    "f32",
+    "f64",
+    "bool",
+    "unit",
+    "never",
 ]
 
 type UnaryOperator = Literal["-", "!", "~"]
@@ -92,28 +93,42 @@ type OptLevel = Literal["0", "1", "2", "3", "s", "z"]
 OSES: tuple[Os, ...] = ("linux", "macos", "windows")
 ARCHES: tuple[Arch, ...] = ("x86_64", "aarch64")
 
-SIGNED: tuple[PrimitiveType, ...] = ("Int8", "Int16", "Int32", "Int64")
-UNSIGNED: tuple[PrimitiveType, ...] = ("UInt8", "UInt16", "UInt32", "UInt64", "USize")
+SIGNED: tuple[PrimitiveType, ...] = ("i8", "i16", "i32", "i64")
+UNSIGNED: tuple[PrimitiveType, ...] = ("u8", "u16", "u32", "u64", "usize")
 INTEGERS: tuple[PrimitiveType, ...] = SIGNED + UNSIGNED
-FLOATS: tuple[PrimitiveType, ...] = ("Float32", "Float64")
+FLOATS: tuple[PrimitiveType, ...] = ("f32", "f64")
 NUMBERS: tuple[PrimitiveType, ...] = INTEGERS + FLOATS
-BUILTIN_TYPE_NAMES: frozenset[str] = frozenset(
-    (*NUMBERS, "Bool", "Unit", "Never", "Self", "Arc", "Span", "Ptr", "Cont")
+
+UNARY_OPERATORS: tuple[UnaryOperator, ...] = ("-", "!", "~")
+BINARY_OPERATORS: tuple[BinaryOperator, ...] = (
+    "|",
+    "^",
+    "&",
+    "==",
+    "!=",
+    "<",
+    "<=",
+    ">",
+    ">=",
+    "<<",
+    ">>",
+    "+",
+    "-",
+    "*",
+    "/",
+    "%",
 )
 
-UNARY_TRAITS: Mapping[UnaryOperator, tuple[str, str]] = {
+# The prelude's typeclass for each operator, and the field that holds its
+# function. `==` and `<` are `Eq.eq` and `Ord.lt`, and the other comparisons
+# are written with those two.
+UNARY_CLASSES: Mapping[UnaryOperator, tuple[str, str]] = {
     "-": ("Neg", "neg"),
     "!": ("Not", "not"),
     "~": ("BitNot", "bit_not"),
 }
 
-BINARY_TRAITS: Mapping[BinaryOperator, tuple[str, str]] = {
-    "==": ("PartialEq", "eq"),
-    "!=": ("PartialEq", "ne"),
-    "<": ("PartialOrd", "lt"),
-    "<=": ("PartialOrd", "le"),
-    ">": ("PartialOrd", "gt"),
-    ">=": ("PartialOrd", "ge"),
+BINARY_CLASSES: Mapping[BinaryOperator, tuple[str, str]] = {
     "+": ("Add", "add"),
     "-": ("Sub", "sub"),
     "*": ("Mul", "mul"),
@@ -176,8 +191,8 @@ def unary_result(operator: UnaryOperator, name: PrimitiveType) -> PrimitiveType 
             return name
         case "~" if name in INTEGERS:
             return name
-        case "!" if name == "Bool":
-            return "Bool"
+        case "!" if name == "bool":
+            return "bool"
         case _:
             return None
 
@@ -186,10 +201,10 @@ def binary_result(
     operator: BinaryOperator, name: PrimitiveType
 ) -> PrimitiveType | None:
     """Result type of a primitive binary instruction."""
-    if operator in ("==", "!=") and (name in NUMBERS or name == "Bool"):
-        return "Bool"
+    if operator in ("==", "!=") and (name in NUMBERS or name == "bool"):
+        return "bool"
     if operator in ("<", "<=", ">", ">=") and name in NUMBERS:
-        return "Bool"
+        return "bool"
     if operator in ("+", "-", "*", "/") and name in NUMBERS:
         return name
     if operator in ("%", "<<", ">>", "&", "|", "^") and name in INTEGERS:
@@ -215,7 +230,7 @@ def limits(name: PrimitiveType) -> tuple[int, int]:
 
 
 def float_fits(value: float, name: PrimitiveType) -> bool:
-    if name == "Float64":
+    if name == "f64":
         return math.isfinite(value)
     try:
         rounded = struct.unpack("<f", struct.pack("<f", value))[0]
@@ -230,15 +245,15 @@ def float_fits(value: float, name: PrimitiveType) -> bool:
 
 
 INT_BITS: Mapping[PrimitiveType, int] = {
-    "Int8": 8,
-    "UInt8": 8,
-    "Int16": 16,
-    "UInt16": 16,
-    "Int32": 32,
-    "UInt32": 32,
-    "Int64": 64,
-    "UInt64": 64,
-    "USize": 64,
+    "i8": 8,
+    "u8": 8,
+    "i16": 16,
+    "u16": 16,
+    "i32": 32,
+    "u32": 32,
+    "i64": 64,
+    "u64": 64,
+    "usize": 64,
 }
 
 

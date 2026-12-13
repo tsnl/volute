@@ -1,39 +1,28 @@
-# Traits, impl blocks, bounds, and a blanket impl.
+# Typeclasses, instances, and an instance made from another.
 
-struct Main
-  def main() =
-    let point = Point { x = 2, y = 3 } in
-    let labelled = LabelledPoint { point = point, label = "origin-ish" } in
-    Print::print(fmt("{} {}\n", TraitDemo::greet(labelled), labelled.point))
+main = λ () => (
+  point = Point { x = 2, y = 3 };
+  labelled = LabelledPoint { point = point, label = "origin-ish" };
+  print(fmt("{} {}\n", greet(labelled), labelled.point))
+);
 
-struct TraitDemo
-  def greet<T: Shout>(value: T) -> Text = value.shout()
+greet = λ [T: Type, impl s: Shout(T)] (value: T) Text => s.shout(value);
 
-trait Shout =
-  def shout(self) -> Text
+Shout = λ (T: Type) => struct { shout: Π (it: T) Text };
 
-# Every Named type can shout its greeting.
-for<T: Named>
-impl T: Shout =
-  def shout(self) -> Text = self.greeting()
+# Every Named type can shout its name.
+impl _ = λ [T: Type, impl n: Named(T)] => Shout(T) { shout = λ (it) => n.name(it) };
 
-trait Named =
-  def name(self) -> Text
-
-  # A method with a body serves every impl, which cannot replace it.
-  def greeting(self) -> Text = self.name()
+Named = λ (T: Type) => struct { name: Π (it: T) Text };
 
 # Composition over inheritance: a labelled point holds a point.
-struct LabelledPoint { point: Point, label: Text }
+LabelledPoint = struct { point: Point, label: Text };
 
-impl LabelledPoint: Named =
-  def name(self) -> Text = self.label
+impl _ = Named(LabelledPoint) { name = λ (it) => it.label };
 
-struct Point { x: Int32, y: Int32 }
+Point = struct { x: i32, y: i32 };
 
 # A type displays itself through its parts.
-impl Point: Display =
-  def display(self) -> Text = fmt("({}, {})", self.x, self.y)
+impl _ = Display(Point) { display = λ (it) => fmt("({}, {})", it.x, it.y) };
 
-struct Print
-  extern def print(text: Text) noa from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
