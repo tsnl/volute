@@ -1,47 +1,46 @@
-struct Pair<T> { a: T, b: T }
+Pair = λ (T: Type) => struct { a: T, b: T };
 
-struct Ops
-  def dup_use(a: Arc<Int32>, b: Arc<Int32>) -> Int32 = a.get() + b.get()
+dup_use = λ (a: Arc(i32), b: Arc(i32)) i32 => arc.get(a) + arc.get(b);
 
-  def ignore(unused: Arc<Text>, keep: Int32) -> Int32 = keep
+ignore = λ (unused: Arc(Text), keep: i32) i32 => keep;
 
-  def fill_span(s: Span<Int32>, i: USize, n: USize) -> Span<Int32> = if i >= n then s else Ops::fill_span(s.set(i, Int32(i * 10)), i + 1, n)
+fill_span = λ (s: Span(i32), i: usize, n: usize) Span(i32) =>
+  if (i >= n) s else fill_span(span.set(s, i, i32(i * 10)), i + 1, n);
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-  def main() =
-    let x = Arc::new(21) in
-    let dup_sum = Ops::dup_use(x, x) in
-    let p = Pair { a = Arc::new(fmt("v{}", 1)), b = Arc::new(fmt("v{}", 2)) } in
-    let ign = Ops::ignore(Arc::new(fmt("drop{}", 99)), 7) in
-    let a1 = [1, 2, 3, 4].span() in
-    let a2 = a1.set(1, 20) in
-    let a3 = a2.set(2, 30) in
-    let s0 = Span::alloc(5, 0) in
-    let s1 = Ops::fill_span(s0, 0, 5) in
-    let sub = s1.subspan(1, 3) in
-    let sub_cow = sub.set(1, 999) in
-    let empty_sub = s1.subspan(2, 0) in
-    let zero_rc = Span::alloc(0, fmt("zero{}", 1)) in
-    let ts = Span::alloc(3, fmt("hi{}", 1)) in
-    let ts2 = ts.set(1, fmt("bye{}", 2)) in
-    let br = if true then p.a.get() else p.b.get() in
-    Main::show(fmt(
-      "{} {} {} {} {} {} {} {} {} {} {} {}",
-      dup_sum,
-      ign,
-      a1[1],
-      a3[1] + a3[2],
-      s1[2],
-      sub[1],
-      sub_cow[1],
-      empty_sub.len(),
-      zero_rc.len(),
-      ts[1],
-      ts2[1],
-      br,
-    ))
+main = λ () => (
+  x = arc.new(21);
+  dup_sum = dup_use(x, x);
+  p = Pair(Arc(Text)) { a = arc.new(fmt("v{}", 1)), b = arc.new(fmt("v{}", 2)) };
+  ign = ignore(arc.new(fmt("drop{}", 99)), 7);
+  a1 = array.span([1, 2, 3, 4]);
+  a2 = span.set(a1, 1, 20);
+  a3 = span.set(a2, 2, 30);
+  s0 = span.alloc(5, 0);
+  s1 = fill_span(s0, 0, 5);
+  sub = span.subspan(s1, 1, 3);
+  sub_cow = span.set(sub, 1, 999);
+  empty_sub = span.subspan(s1, 2, 0);
+  zero_rc = span.alloc(0, fmt("zero{}", 1));
+  ts = span.alloc(3, fmt("hi{}", 1));
+  ts2 = span.set(ts, 1, fmt("bye{}", 2));
+  br = if (true) arc.get(p.a) else arc.get(p.b);
+  show(fmt(
+    "{} {} {} {} {} {} {} {} {} {} {} {}",
+    dup_sum,
+    ign,
+    a1[1],
+    a3[1] + a3[2],
+    s1[2],
+    sub[1],
+    sub_cow[1],
+    span.len(empty_sub),
+    span.len(zero_rc),
+    ts[1],
+    ts2[1],
+    br,
+  ))
+);

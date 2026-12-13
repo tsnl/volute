@@ -1,52 +1,56 @@
-struct Vec2 { x: Float32, y: Float32 }
+Vec2 = struct { x: f32, y: f32 };
 
-struct Mat2 { a: Float32, b: Float32, c: Float32, d: Float32 }
+Mat2 = struct { a: f32, b: f32, c: f32, d: f32 };
 
-impl Vec2: Add =
-  def add(self, other: Vec2) -> Vec2 = Vec2 { x = self.x + other.x, y = self.y + other.y }
+impl _ = Add(Vec2, Vec2, Vec2) {
+  add = λ (a, b) => Vec2 { x = a.x + b.x, y = a.y + b.y },
+};
 
-impl Vec2: Mul<Float32> =
-  def mul(self, other: Float32) -> Vec2 = Vec2 { x = self.x * other, y = self.y * other }
+impl _ = Mul(Vec2, f32, Vec2) {
+  mul = λ (a, b) => Vec2 { x = a.x * b, y = a.y * b },
+};
 
-impl Float32: Mul<Vec2, Vec2> =
-  def mul(self, other: Vec2) -> Vec2 = Vec2 { x = self * other.x, y = self * other.y }
+impl _ = Mul(f32, Vec2, Vec2) {
+  mul = λ (a, b) => Vec2 { x = a * b.x, y = a * b.y },
+};
 
-impl Vec2: Mul<Vec2, Float32> =
-  def mul(self, other: Vec2) -> Float32 = self.x * other.x + self.y * other.y
+impl _ = Mul(Vec2, Vec2, f32) {
+  mul = λ (a, b) => a.x * b.x + a.y * b.y,
+};
 
-impl Mat2: Mul<Vec2, Vec2> =
-  def mul(self, other: Vec2) -> Vec2 =
+impl _ = Mul(Mat2, Vec2, Vec2) {
+  mul = λ (a, b) =>
     Vec2 {
-      x = self.a * other.x + self.b * other.y,
-      y = self.c * other.x + self.d * other.y,
-    }
+      x = a.a * b.x + a.b * b.y,
+      y = a.c * b.x + a.d * b.y,
+    },
+};
 
-struct Ops
-  def square<T: Mul>(x: T) -> T = x * x
+square = λ [T: Type, impl m: Mul(T, T, T)] (x: T) T => x * x;
 
-  def fma<A: Mul<B, P>, B, P: Add<C, Out>, C, Out>(a: A, b: B, c: C) -> Out = a * b + c
+fma = λ [A: Type, B: Type, P: Type, C: Type, Out: Type, impl m: Mul(A, B, P), impl a: Add(P, C, Out)] (x: A, y: B, z: C) Out =>
+  x * y + z;
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-  def main() =
-    let v = Vec2 { x = 2.0, y = 3.0 } in
-    let u = Vec2 { x = 4.0, y = 5.0 } in
-    let m = Mat2 { a = 1.0, b = 2.0, c = 3.0, d = 4.0 } in
-    let r_scale = v * 2.0 in
-    let r_nested = v * (1.0 + 1.0) in
-    let l_scale = 3.0 * v in
-    let dot: Float32 = v * u in
-    let mv = m * v in
-    let fma_mv = Ops::fma(m, v, u) in
-    let fma_int = Ops::fma(3, 4, 5) in
-    let sq = Ops::square(6) in
-    let c = true in
-    let big: Int64 = (if c then 1 else 2) + 3 in
-    let flt: Float32 = (if c then 1.0 else 2.0) * 0.5 in
-    let neg: Int64 = -(if c then 1 else 2) in
-    Main::show(fmt("{} {} {} {} {} {} {}", r_scale.x, r_scale.y, r_nested.x, r_nested.y, l_scale.x, l_scale.y, dot));
-    Main::show(fmt("{} {} {} {} {} {} {} {} {}", mv.x, mv.y, fma_mv.x, fma_mv.y, fma_int, sq, big, flt, neg))
+main = λ () => (
+  v = Vec2 { x = 2.0, y = 3.0 };
+  u = Vec2 { x = 4.0, y = 5.0 };
+  m = Mat2 { a = 1.0, b = 2.0, c = 3.0, d = 4.0 };
+  r_scale = v * 2.0;
+  r_nested = v * (1.0 + 1.0);
+  l_scale = 3.0 * v;
+  dot = the(f32, v * u);
+  mv = m * v;
+  fma_mv = fma(m, v, u);
+  fma_int = fma(3, 4, 5);
+  sq = square(6);
+  c = true;
+  big = the(i64, (if (c) 1 else 2) + 3);
+  flt = the(f32, (if (c) 1.0 else 2.0) * 0.5);
+  neg = the(i64, -(if (c) 1 else 2));
+  show(fmt("{} {} {} {} {} {} {}", r_scale.x, r_scale.y, r_nested.x, r_nested.y, l_scale.x, l_scale.y, dot));
+  show(fmt("{} {} {} {} {} {} {} {} {}", mv.x, mv.y, fma_mv.x, fma_mv.y, fma_int, sq, big, flt, neg))
+);

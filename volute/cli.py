@@ -13,7 +13,7 @@ from . import elaborator, formatter, llvm, mir, perceus, tir, vocab
 from .excepts import InternalError, UserError
 from .parser import Parser
 
-__all__ = ["main"]
+__all__ = ["main", "run"]
 
 
 #

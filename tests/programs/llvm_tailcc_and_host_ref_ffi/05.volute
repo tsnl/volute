@@ -1,9 +1,8 @@
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-  def main() =
-    let min64: Int64 = -9223372036854775808 in
-    Main::show(min64 / -1)
+main = λ () => (
+  min64 = the(i64, -9223372036854775808);
+  show(min64 / -1)
+);

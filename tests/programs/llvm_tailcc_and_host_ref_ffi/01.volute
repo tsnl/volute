@@ -1,8 +1,5 @@
-struct Main
-  def value() -> Int8 = Int8(0) - Int8(1)
+value = λ () i8 => i8(0) - i8(1);
 
-impl Main =
-  def main() = ValuePrint::print(fmt("{}\n", Main::value()))
+main = λ () => print(fmt("{}\n", value()));
 
-struct ValuePrint
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";

@@ -143,12 +143,35 @@ class Goal:
 @dataclass(frozen=True)
 class Deferred:
     """An argument checked after the others, which settle its type: a
-    number (rank 0), then a function with a parameter of unwritten type."""
+    number (rank 0), then a function with a parameter of unwritten type.
+    Its term goes in `terms[slot]`."""
 
+    terms: list[core.Term | None]
     slot: int
     argument: ast.ExprNode
     type: core.Value
     rank: int
+
+
+@dataclass(frozen=True)
+class Expected:
+    """The type an expression is expected to have: one it must have, where
+    it is checked against it, or one it is only likely to have."""
+
+    type: core.Value
+    is_required: bool = False
+
+
+@dataclass
+class Pending:
+    """What a call has yet to infer: the square arguments nothing has said
+    yet, the instances search owes, and the arguments that wait for those."""
+
+    ctx: Context
+    loc: Loc
+    holes: list[core.Meta] = field(default_factory=list)
+    goals: list[Goal] = field(default_factory=list)
+    deferred: list[Deferred] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -286,14 +309,12 @@ class Elaborator:
             raise UserError(
                 module.file.loc, "invalid-entry", f"the program has no `{name}`"
             )
-        expected = core.function_type((), core.UNIT)
-        if core.unify(self.type_of(definition, definition.loc), expected) is not (
-            Verdict.EQUAL
-        ):
+        type_ = core.force(self.type_of(definition, definition.loc))
+        if not isinstance(type_, core.PiValue) or type_.node.params:
             raise UserError(
                 definition.loc,
                 "invalid-entry",
-                f"`{name}` is a function of no arguments that gives unit",
+                f"`{name}` is a function of no arguments",
             )
         return definition
 
@@ -306,13 +327,23 @@ class Elaborator:
         own definition, that is the type its first line promises."""
         item = self.items[definition]
         if item.state == "new":
-            self.check_item(item)
+            self.settled(lambda: self.check_item(item))
         elif item.state == "running":
             item.observed = True
             if definition.type is None:
-                definition.type = self.promised_type(item, loc)
+                definition.type = self.settled(lambda: self.promised_type(item, loc))
         assert definition.type is not None
         return definition.type
+
+    def settled[T](self, check: Callable[[], T]) -> T:
+        """Run a check whose inferences stand whatever comes of the search
+        that asked for it: a search undoes what it inferred for an instance
+        it then does not take, and only that."""
+        trail, self.trail = self.trail, []
+        try:
+            return check()
+        finally:
+            self.trail = trail
 
     def check_item(self, item: Item) -> None:
         assert item.syntax is not None
@@ -456,26 +487,12 @@ class Elaborator:
     def check(
         self, expr: ast.ExprNode, expected: core.Value, ctx: Context
     ) -> core.Term:
-        """The term for `expr`, which must have the type `expected`. Each
-        arm of a branch is held to that type on its own, so that an arm may
-        have a type that only its own copies make the same."""
-        match expr:
-            case ast.IfExpr():
-                return core.If(
-                    self.check(expr.condition, core.BOOL, ctx),
-                    self.check(expr.consequence, expected, ctx),
-                    self.check(expr.alternative, expected, ctx),
-                )
-            case ast.MatchExpr():
-                return Matcher(self, expr, None, expected).compile(ctx)[0]
-            case ast.LetExpr():
-                name, value, inner = self.let_value(expr, ctx)
-                return core.Let(name, value, self.check(expr.body, expected, inner))
-            case ast.NameExpr() | ast.FieldExpr():
-                term, actual = self.callee(expr, ctx)
-                term, actual = self.as_value(expr, term, actual, expected, ctx)
-            case _:
-                term, actual = self.infer(expr, ctx, expected)
+        """The term for `expr`, which must have the type `expected`."""
+        if isinstance(expr, ast.NameExpr | ast.FieldExpr):
+            term, actual = self.callee(expr, ctx)
+            term, actual = self.as_value(expr, term, actual, expected, ctx)
+        else:
+            term, actual = self.infer(expr, ctx, Expected(expected, True))
         return self.expect(term, actual, expected, expr.loc)
 
     def as_value(
@@ -496,7 +513,8 @@ class Elaborator:
         ):
             return term, actual
         if not actual.node.has_round_pack:
-            return self.apply_function(term, actual, (), ctx, expr.loc, expected)
+            required = Expected(expected, True)
+            return self.apply_function(term, actual, (), ctx, expr.loc, required)
         if not isinstance(expected, core.PiValue):
             return term, actual
         if not is_builtin(term):
@@ -512,7 +530,7 @@ class Elaborator:
                     ),
                 ),
             )
-            return self.infer(wrapped, ctx, expected)
+            return self.infer(wrapped, ctx, Expected(expected, True))
         env = actual.env
         holes: list[core.Meta] = []
         goals: list[Goal] = []
@@ -536,21 +554,22 @@ class Elaborator:
         return core.App(term, tuple(core.MetaTerm(h) for h in holes)), waiting
 
     def infer(
-        self, expr: ast.ExprNode, ctx: Context, hint: core.Value | None = None
+        self, expr: ast.ExprNode, ctx: Context, expected: Expected | None = None
     ) -> tuple[core.Term, core.Value]:
-        """The term for `expr` and its type. `hint` is the type it is
+        """The term for `expr` and its type. `expected` is the type it is
         expected to have, which settles what `expr` alone leaves open."""
+        hint = expected.type if expected is not None else None
         match expr:
             case ast.LiteralExpr(value=value):
                 return self.literal(value, hint, expr.loc)
             case ast.NameExpr():
-                return self.name(expr, ctx, hint, apply_square=True)
+                return self.name(expr, ctx, expected, apply_square=True)
             case ast.LambdaExpr():
                 return self.function(expr, ctx, hint, None)
             case ast.PiExpr():
                 return self.function_type(expr, ctx)
             case ast.CallExpr():
-                return self.call(expr, ctx, hint)
+                return self.call(expr, ctx, expected)
             case ast.FieldExpr():
                 return self.field(expr, ctx)
             case ast.IndexExpr():
@@ -573,19 +592,19 @@ class Elaborator:
             case ast.ExternExpr():
                 return self.extern(expr, ctx)
             case ast.IfExpr():
-                return self.conditional(expr, ctx, hint)
+                return self.conditional(expr, ctx, expected)
             case ast.MatchExpr():
-                return Matcher(self, expr, hint, None).compile(ctx)
+                return Matcher(self, expr, expected).compile(ctx)
             case ast.LetExpr():
                 name, value, inner = self.let_value(expr, ctx)
-                body, type_ = self.infer(expr.body, inner, hint)
+                body, type_ = self.infer(expr.body, inner, expected)
                 return core.Let(name, value, body), type_
             case ast.ArrayExpr():
                 return self.array(expr, ctx, hint)
             case ast.UnaryExpr():
-                return self.unary(expr, ctx, hint)
+                return self.unary(expr, ctx, likely(hint))
             case ast.BinaryExpr():
-                return self.binary(expr, ctx, hint)
+                return self.binary(expr, ctx, likely(hint))
             case ast.AwaitExpr():
                 return self.await_(expr, ctx)
             case ast.FmtExpr():
@@ -630,7 +649,7 @@ class Elaborator:
         self,
         expr: ast.NameExpr,
         ctx: Context,
-        hint: core.Value | None,
+        expected: Expected | None,
         *,
         apply_square: bool,
     ) -> tuple[core.Term, core.Value]:
@@ -652,7 +671,7 @@ class Elaborator:
             else:
                 term, type_ = core.Def(found), self.type_of(found, expr.loc)
         if apply_square:
-            return self.apply_square(term, type_, ctx, expr.loc, hint)
+            return self.apply_square(term, type_, ctx, expr.loc, expected)
         return term, type_
 
     def resolve(
@@ -669,12 +688,12 @@ class Elaborator:
         type_: core.Value,
         ctx: Context,
         loc: Loc,
-        hint: core.Value | None,
+        expected: Expected | None,
     ) -> tuple[core.Term, core.Value]:
         """A function with only a square pack is applied where it is named."""
         type_ = core.force(type_)
         if isinstance(type_, core.PiValue) and not type_.node.has_round_pack:
-            return self.apply_function(term, type_, (), ctx, loc, hint)
+            return self.apply_function(term, type_, (), ctx, loc, expected)
         return term, type_
 
     def value_of(self, definition: core.Definition, loc: Loc) -> core.Value:
@@ -696,6 +715,9 @@ class Elaborator:
         params, inner, expected_env, wrap = self.header(
             expr.params, ctx, expected, owner
         )
+        if not isinstance(expr.body, ast.LambdaExpr | ast.StructExpr | ast.EnumExpr):
+            # A function written inside this one's body is named after it.
+            inner = replace(inner, name=f"{ctx.name}.λ")
         result: core.Value | None = None
         result_term: core.Term | None = None
         if expr.result is not None:
@@ -715,6 +737,10 @@ class Elaborator:
             body, result = self.infer(expr.body, inner)
             self.static_if_result_is(params, result, expr.loc)
             signature = core.Pi(params, core.quote(result), expr.has_round_pack)
+        if not expr.has_round_pack:
+            # With only a square pack it is applied where it is named, while
+            # compiling: it is a value for each choice of its arguments.
+            self.require_static(body, expr.body.loc)
         function = core.Lam(signature, wrap(body), ctx.name, expr.loc)
         if isinstance(body, core.Lam | core.Data) and body.maker is None:
             body.maker = function
@@ -804,18 +830,32 @@ class Elaborator:
     #
 
     def call(
-        self, expr: ast.CallExpr, ctx: Context, hint: core.Value | None
+        self,
+        expr: ast.CallExpr,
+        ctx: Context,
+        expected: Expected | None,
+        *,
+        apply_result: bool = True,
     ) -> tuple[core.Term, core.Value]:
+        """A call. Where the function has only a square pack and gives a
+        function, as `λ (k: i32) => λ [T: Type, impl s: Scale(T, k)] => λ (it: T) …`
+        does once `k` is given, the call's arguments are what the square
+        pack is inferred from."""
         callee = expr.function
         function, type_ = self.callee(callee, ctx)
         type_ = core.force(type_)
+        pending = Pending(ctx, expr.loc)
         if isinstance(type_, core.PiValue) and not type_.node.has_round_pack:
-            function, type_ = self.apply_square(function, type_, ctx, callee.loc, None)
+            terms, type_, _ = self.open_pack(type_, (), pending, False)
+            function = core.App(function, as_terms(terms), callee.loc)
             type_ = core.force(type_)
         if isinstance(type_, core.PiValue):
-            return self.apply_function(
-                function, type_, expr.arguments, ctx, expr.loc, hint
-            )
+            terms, result, _ = self.open_pack(type_, expr.arguments, pending, False)
+            self.settle(pending, result, expected)
+            called = core.App(function, as_terms(terms), expr.loc)
+            if apply_result:
+                return self.apply_square(called, result, ctx, expr.loc, expected)
+            return called, result
         if self.unify(type_, core.TYPE, callee.loc) is Verdict.EQUAL:
             return self.conversion(function, expr, ctx)
         raise UserError(
@@ -826,6 +866,8 @@ class Elaborator:
         """The function of a call, whose square pack the call fills in."""
         if isinstance(expr, ast.NameExpr):
             return self.name(expr, ctx, None, apply_square=False)
+        if isinstance(expr, ast.CallExpr):
+            return self.call(expr, ctx, None, apply_result=False)
         if isinstance(expr, ast.FieldExpr):
             module = self.module_named(expr.receiver, ctx)
             if module is not None:
@@ -868,25 +910,26 @@ class Elaborator:
         arguments: tuple[ast.ExprNode, ...],
         ctx: Context,
         loc: Loc,
-        hint: core.Value | None,
+        expected: Expected | None,
     ) -> tuple[core.Term, core.Value]:
-        terms, result, _ = self.arguments(type_, arguments, ctx, loc, hint, False)
-        return core.App(function, terms, loc), result
+        pending = Pending(ctx, loc)
+        terms, result, _ = self.open_pack(type_, arguments, pending, False)
+        self.settle(pending, result, expected)
+        return core.App(function, as_terms(terms), loc), result
 
-    def arguments(
+    def open_pack(
         self,
         type_: core.PiValue,
         arguments: tuple[ast.ExprNode, ...],
-        ctx: Context,
-        loc: Loc,
-        hint: core.Value | None,
+        pending: Pending,
         awaiting: bool,
-    ) -> tuple[tuple[core.Term, ...], core.Value, core.Value | None]:
-        """Check a call's arguments against a function type, inferring what
-        its square pack leaves out. The answer is one term for each
-        parameter, the result type, and the type of the last parameter when
-        `awaiting` leaves that one to the task's continuation."""
-        node = type_.node
+    ) -> tuple[list[core.Term | None], core.Value, core.Value | None]:
+        """Check a call's arguments against a function type, leaving in
+        `pending` what its square pack does not say and the arguments that
+        wait for it. The answer is a term for each parameter, the result
+        type, and the type of the last parameter when `awaiting` leaves that
+        one to the task's continuation."""
+        node, ctx, loc = type_.node, pending.ctx, pending.loc
         written = sum(not p.is_square for p in node.params) - awaiting
         if len(arguments) != written:
             raise UserError(
@@ -896,9 +939,6 @@ class Elaborator:
             )
         env = type_.env
         terms: list[core.Term | None] = []
-        holes: list[core.Meta] = []
-        goals: list[Goal] = []
-        deferred: list[Deferred] = []
         continuation: core.Value | None = None
         remaining = iter(arguments)
         for position, param in enumerate(node.params):
@@ -909,9 +949,9 @@ class Elaborator:
                 meta = core.Meta(param.name.text)
                 terms.append(core.MetaTerm(meta))
                 if param.is_impl:
-                    goals.append(Goal(meta, param_type))
+                    pending.goals.append(Goal(meta, param_type))
                 else:
-                    holes.append(meta)
+                    pending.holes.append(meta)
                 env = core.bind(env, param.name, core.MetaValue(meta))
                 continue
             if awaiting and position == len(node.params) - 1:
@@ -924,7 +964,9 @@ class Elaborator:
             )
             rank = None if is_static else deferral(argument, param_type)
             if rank is not None:
-                deferred.append(Deferred(len(terms), argument, param_type, rank))
+                pending.deferred.append(
+                    Deferred(terms, len(terms), argument, param_type, rank)
+                )
                 terms.append(None)
             else:
                 term = self.check(argument, param_type, ctx)
@@ -934,21 +976,29 @@ class Elaborator:
                     value = core.Thunk(lambda term=term: core.evaluate(term, ctx.env))
             env = core.bind(env, param.name, value)
         result = self.run(lambda: core.evaluate(node.result, env), loc)
-        numbers = [d for d in deferred if d.rank == 0]
-        self.solve_goals(goals, ctx, loc, numbers, final=False)
-        for late in sorted(deferred, key=lambda d: d.rank):
-            terms[late.slot] = self.check(late.argument, late.type, ctx)
-        if hint is not None:
-            self.unify(result, hint, loc)
-        self.solve_goals(goals, ctx, loc, [], final=True)
-        for hole in holes:
+        return terms, result, continuation
+
+    def settle(
+        self, pending: Pending, result: core.Value, expected: Expected | None
+    ) -> None:
+        """Infer what a call left open. A type the call must have settles
+        its square arguments before a number is given its default type; a
+        type it is only likely to have does so after."""
+        ctx, loc = pending.ctx, pending.loc
+        if expected is not None and expected.is_required:
+            self.unify(result, expected.type, loc)
+        numbers = [d for d in pending.deferred if d.rank == 0]
+        self.solve_goals(pending.goals, ctx, loc, numbers, final=False)
+        for late in sorted(pending.deferred, key=lambda d: d.rank):
+            late.terms[late.slot] = self.check(late.argument, late.type, ctx)
+        if expected is not None and not expected.is_required:
+            self.unify(result, expected.type, loc)
+        self.solve_goals(pending.goals, ctx, loc, [], final=True)
+        for hole in pending.holes:
             if hole.term is None:
                 raise UserError(
-                    loc,
-                    "cannot-infer",
-                    f"nothing here says what {hole.text} is",
+                    loc, "cannot-infer", f"nothing here says what {hole.text} is"
                 )
-        return tuple(cast(list[core.Term], terms)), result, continuation
 
     def await_(self, expr: ast.AwaitExpr, ctx: Context) -> tuple[core.Term, core.Value]:
         call = expr.call
@@ -963,9 +1013,12 @@ class Elaborator:
                 "type-mismatch",
                 "`await` calls a function whose last parameter is a `Cont(T)`",
             )
-        terms, result, continuation = self.arguments(
-            type_, call.arguments, ctx, expr.loc, None, True
+        pending = Pending(ctx, expr.loc)
+        opened, result, continuation = self.open_pack(
+            type_, call.arguments, pending, True
         )
+        self.settle(pending, result, None)
+        terms = as_terms(opened)
         assert continuation is not None
         resumed = core.force(continuation)
         if (
@@ -1007,7 +1060,7 @@ class Elaborator:
                     goal.type, ctx, loc, 0, lambda: all(map(number_may_fit, numbers))
                 )
                 if len(fits) == 1:
-                    self.fill(goal.meta, fits[0](), ctx, loc)
+                    self.fill(goal.meta, self.found(fits[0](), loc), ctx, loc)
                     progress = True
                 elif final:
                     raise self.no_instance(goal.type, len(fits), loc)
@@ -1016,7 +1069,13 @@ class Elaborator:
         fits = self.instances_for(goal, ctx, loc, 0, lambda: True)
         if len(fits) != 1:
             raise self.no_instance(goal, len(fits), loc)
-        return fits[0]()
+        return self.found(fits[0](), loc)
+
+    def found(self, instance: core.Term, loc: Loc) -> core.Term:
+        """An instance that search found is used while compiling, so what it
+        mentions is static."""
+        self.require_static(instance, loc)
+        return instance
 
     def no_instance(self, goal: core.Value, found: int, loc: Loc) -> UserError:
         if is_open_goal(goal):
@@ -1135,9 +1194,10 @@ class Elaborator:
         it can be found inside its own definition; nothing yet for one that
         is being checked and promises none."""
         definition = item.definition
-        if definition.type is None and item.syntax is not None:
+        syntax = item.syntax
+        if definition.type is None and syntax is not None:
             ctx = Context(item.module, definition.name)
-            definition.type = self.predict(item.syntax.value, ctx)
+            definition.type = self.settled(lambda: self.predict(syntax.value, ctx))
         if definition.type is None:
             if item.state == "running":
                 return None
@@ -1267,6 +1327,9 @@ class Elaborator:
         assert isinstance(method, core.PiValue)
         env = method.env
         numbers: list[Deferred] = []
+        terms: list[core.Term | None] = [
+            operand[0] if isinstance(operand, tuple) else None for operand in operands
+        ]
         for slot, (param, operand) in enumerate(
             zip(method.node.params, operands, strict=True)
         ):
@@ -1275,22 +1338,18 @@ class Elaborator:
                 if self.unify(operand[1], param_type, loc) is Verdict.DIFFERENT:
                     raise self.no_instance(goal, 0, loc)
             else:
-                numbers.append(Deferred(slot, operand, param_type, 0))
+                numbers.append(Deferred(terms, slot, operand, param_type, 0))
             env = core.bind(env, param.name, core.NVar(core.Name(param.name.text)))
         fits = self.instances_for(
             goal, ctx, loc, 0, lambda: all(map(number_may_fit, numbers))
         )
         if len(fits) != 1:
             raise self.no_instance(goal, len(fits), loc)
-        instance = fits[0]()
-        terms = [
-            operand[0] if isinstance(operand, tuple) else None for operand in operands
-        ]
+        instance = self.found(fits[0](), loc)
         for number in numbers:
             terms[number.slot] = self.check(number.argument, number.type, ctx)
         result = self.run(lambda: core.evaluate(method.node.result, env), loc)
-        callee = core.Project(instance, index)
-        return core.App(callee, tuple(cast(list[core.Term], terms)), loc), result
+        return core.App(core.Project(instance, index), as_terms(terms), loc), result
 
     #
     # Types, their values and their fields
@@ -1396,7 +1455,8 @@ class Elaborator:
             )
             init = written.pop(decl.text, None)
             if init is not None:
-                term = self.check(init.value, field_type, ctx)
+                named = replace(ctx, name=f"{core.describe(data)}.{decl.text}")
+                term = self.check(init.value, field_type, named)
             elif decl.is_impl:
                 term = self.find_instance(field_type, ctx, loc)
             else:
@@ -1547,12 +1607,20 @@ class Elaborator:
     #
 
     def conditional(
-        self, expr: ast.IfExpr, ctx: Context, hint: core.Value | None
+        self, expr: ast.IfExpr, ctx: Context, expected: Expected | None
     ) -> tuple[core.Term, core.Value]:
+        """An `if`. Where its type is given, each arm is held to that type
+        on its own, so that an arm may have a type that only its own copies
+        make the same. Otherwise its type is that of the first arm that
+        returns."""
         condition = self.check(expr.condition, core.BOOL, ctx)
-        consequence, type_ = self.infer(expr.consequence, ctx, hint)
+        if expected is not None and expected.is_required:
+            consequence = self.check(expr.consequence, expected.type, ctx)
+            alternative = self.check(expr.alternative, expected.type, ctx)
+            return core.If(condition, consequence, alternative), expected.type
+        consequence, type_ = self.infer(expr.consequence, ctx, expected)
         if is_never(type_):
-            alternative, type_ = self.infer(expr.alternative, ctx, hint)
+            alternative, type_ = self.infer(expr.alternative, ctx, expected)
         else:
             alternative = self.check(expr.alternative, type_, ctx)
         return core.If(condition, consequence, alternative), type_
@@ -1612,7 +1680,7 @@ class Elaborator:
     #
 
     def unary(
-        self, expr: ast.UnaryExpr, ctx: Context, hint: core.Value | None
+        self, expr: ast.UnaryExpr, ctx: Context, hint: Expected | None
     ) -> tuple[core.Term, core.Value]:
         operator = cast(vocab.UnaryOperator, expr.operator)
         operand, type_ = self.infer(expr.operand, ctx, hint)
@@ -1626,7 +1694,7 @@ class Elaborator:
         )
 
     def binary(
-        self, expr: ast.BinaryExpr, ctx: Context, hint: core.Value | None
+        self, expr: ast.BinaryExpr, ctx: Context, hint: Expected | None
     ) -> tuple[core.Term, core.Value]:
         if expr.operator in ("and", "or"):
             left = self.check(expr.left, core.BOOL, ctx)
@@ -1637,6 +1705,12 @@ class Elaborator:
         operator = cast(vocab.BinaryOperator, expr.operator)
         operand_hint = hint if operator in vocab.BINARY_CLASSES else None
         left, right = self.operands(expr, ctx, operand_hint)
+        if isinstance(left, tuple) and is_never(left[1]):
+            return left
+        if isinstance(right, tuple) and is_never(right[1]):
+            if not isinstance(left, tuple):
+                return right
+            return core.Let(core.Name("_"), left[0], right[0]), core.NEVER
         if isinstance(left, tuple) and isinstance(right, tuple):
             scalar = core.scalar_name(left[1])
             if scalar is not None and scalar == core.scalar_name(right[1]):
@@ -1655,7 +1729,7 @@ class Elaborator:
         return self.comparison(operator, left, right, ctx, expr.loc)
 
     def operands(
-        self, expr: ast.BinaryExpr, ctx: Context, hint: core.Value | None
+        self, expr: ast.BinaryExpr, ctx: Context, hint: Expected | None
     ) -> tuple[
         tuple[core.Term, core.Value] | ast.ExprNode,
         tuple[core.Term, core.Value] | ast.ExprNode,
@@ -1674,7 +1748,7 @@ class Elaborator:
         scalar = core.scalar_name(typed[1])
         operand: tuple[core.Term, core.Value] | ast.ExprNode = number
         if scalar is not None and numeric_literal_matches(number, scalar):
-            operand = self.infer(number, ctx, typed[1])
+            operand = self.infer(number, ctx, likely(typed[1]))
         elif scalar is not None:
             operand = self.infer(number, ctx)
         return (operand, typed) if left_number else (typed, operand)
@@ -1882,9 +1956,9 @@ class Matcher:
 
     elaborator: Elaborator
     expr: ast.MatchExpr
-    hint: core.Value | None
-    # The type every arm must have, when the match stands where one is expected.
-    expected: core.Value | None
+    # The type the match is expected to have. Where it must have it, each
+    # arm is held to that type on its own.
+    expected: Expected | None
     types: dict[core.Name, core.Value] = field(default_factory=dict)
     named: dict[int, tuple[core.DataValue, int]] = field(default_factory=dict)
     result: core.Value | None = None
@@ -1909,8 +1983,9 @@ class Matcher:
                     "unreachable-arm",
                     "no value reaches this arm: the arms before it take them all",
                 )
-        result = self.expected or self.result or core.NEVER
-        return core.Let(name, subject, tree), result
+        if self.expected is not None and self.expected.is_required:
+            return core.Let(name, subject, tree), self.expected.type
+        return core.Let(name, subject, tree), self.result or core.NEVER
 
     def rows(self, rows: list[Row], ctx: Context, uncovered: str) -> core.Term:
         if not rows:
@@ -2124,10 +2199,10 @@ class Matcher:
                 scope=(Local(text, occurrence, self.types[occurrence]), ctx.scope),
             )
         body = self.expr.arms[row.arm].body
-        if self.expected is not None:
-            return self.elaborator.check(body, self.expected, ctx)
+        if self.expected is not None and self.expected.is_required:
+            return self.elaborator.check(body, self.expected.type, ctx)
         if self.result is None or is_never(self.result):
-            term, type_ = self.elaborator.infer(body, ctx, self.hint)
+            term, type_ = self.elaborator.infer(body, ctx, self.expected)
             escaping = {occurrence for _, occurrence in row.bound}
             if escaping & set(core.free_names(core.quote(type_))):
                 raise UserError(
@@ -2162,6 +2237,16 @@ def is_stdlib_module(name: str) -> bool:
 
 def last_name(module: str) -> str:
     return module.rsplit(".", 1)[-1]
+
+
+def likely(type_: core.Value | None) -> Expected | None:
+    """`type_` as what an expression is likely, not bound, to have."""
+    return Expected(type_) if type_ is not None else None
+
+
+def as_terms(terms: list[core.Term | None]) -> tuple[core.Term, ...]:
+    """The arguments of a call once none waits to be checked."""
+    return tuple(cast(list[core.Term], terms))
 
 
 def is_open_goal(goal: core.Value) -> bool:

@@ -920,6 +920,14 @@ def open_params(
     return env, tuple(variables), tuple(types)
 
 
+def is_type_former(type_: Value) -> bool:
+    """Whether a value of `type_` is a type, or a function that makes one."""
+    type_ = force(type_)
+    return isinstance(type_, PiValue) or (
+        isinstance(type_, PrimValue) and type_.primitive is TYPE.primitive
+    )
+
+
 def field_types(data: DataValue, case: int) -> Iterator[tuple[FieldDecl, Value, Env]]:
     """Each field of a case with its type. A field's type may mention the
     fields before it, which stay unknown here."""
@@ -927,7 +935,10 @@ def field_types(data: DataValue, case: int) -> Iterator[tuple[FieldDecl, Value, 
     for decl in data.node.cases[case].fields:
         type_ = evaluate(decl.type, env)
         yield decl, type_, env
-        env = bind(env, decl.name, fresh_variable(decl.name, type_))
+        # Whether the field's type is static-only is not asked here: that
+        # question is answered by walking fields, this one among them.
+        unknown = NVar(Name(decl.name.text), pending=not is_type_former(type_))
+        env = bind(env, decl.name, unknown)
 
 
 #
@@ -1173,11 +1184,16 @@ def static_only(type_: Value, seen: set[object]) -> bool:
             if node in seen:
                 return False
             seen.add(node)
-            return any(
-                decl.name.is_static or static_only(field_type, seen)
-                for case in range(len(node.cases))
-                for decl, field_type, _ in field_types(DataValue(node, env), case)
-            )
+            try:
+                return any(
+                    decl.name.is_static or static_only(field_type, seen)
+                    for case in range(len(node.cases))
+                    for decl, field_type, _ in field_types(DataValue(node, env), case)
+                )
+            except Incomplete:
+                # A type that holds one still being defined, as two that
+                # hold each other do.
+                return False
         case _:
             return False
 
@@ -1467,6 +1483,8 @@ def fold_intrinsic(primitive: Supplied, arguments: tuple[Value, ...]) -> Value |
             return held
         case "array_len", (_, length, _):
             return length
+        case "array_fill", (element, Lit(value=int() as count) as length, value):
+            return MakeValue(array_type(element, length), 0, (value,) * count)
         case "array_index", (_, _, MakeValue(fields=items), Lit(value=int() as at)):
             if at >= len(items):
                 raise StaticTrap(f"index {at} is past the end of {len(items)} items")

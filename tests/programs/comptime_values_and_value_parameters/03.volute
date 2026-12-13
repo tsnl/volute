@@ -1,40 +1,30 @@
-struct Tag<n: Int32>
+First = λ (n: i32) => struct { marker: Arr(unit, usize(n)) };
 
-struct First<n: Int32>
+count = λ () i32 => 1 + 1 + 5;
 
-impl First<Tag<1 + 1>::count()> =
-  def ok() noa -> Int32 = 77
+ok = λ (it: First(7)) i32 => 77;
 
-impl Tag<1 + 1> =
-  def count() noa -> Int32 = 7
+make = λ () First(count()) => First(count()) { marker = array.fill(usize(count()), ()) };
 
-  def make() noa -> First<Tag<1 + 1>::count()> = First {}
+Frame = struct { tiles: Arr(u8, probe()) };
 
-struct Frame { tiles: [K::probe()]UInt8 }
+four = λ () usize => 4;
 
-struct Helper
+probe = λ () usize => four();
 
-impl Helper =
-  def four() noa -> USize = 4
+Vec = λ (n: usize) => struct { data: Arr(i32, n) };
 
-struct K
+impl _ = Add(Vec(1 + 1), Vec(1 + 1), Vec(1 + 1)) {
+  add = λ (a, b) => Vec(2) { data = [a.data[0] + b.data[0], a.data[1] + b.data[1]] },
+};
 
-impl K =
-  def probe() noa -> USize = Helper::four()
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-struct Vec<n: USize> { data: [n]Int32 }
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-impl Vec<1 + 1>: Add =
-  def add(self, other: Self) -> Self = Vec { data = [self.data[0] + other.data[0], self.data[1] + other.data[1]] }
-
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
-
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
-
-  def main() =
-    let f: First<7> = Tag<2>::make() in
-    let frame = Frame { tiles = [1, 2, 3, 4] } in
-    let v = Vec { data = [10, 20] } + Vec { data = [3, 4] } in
-    Main::show(fmt("{} {} {} {}", First<7>::ok(), frame.tiles.len(), v.data[0], v.data[1]))
+main = λ () => (
+  f = the(First(7), make());
+  frame = Frame { tiles = [1, 2, 3, 4] };
+  v = Vec(2) { data = [10, 20] } + Vec(2) { data = [3, 4] };
+  show(fmt("{} {} {} {}", ok(f), array.len(frame.tiles), v.data[0], v.data[1]))
+);

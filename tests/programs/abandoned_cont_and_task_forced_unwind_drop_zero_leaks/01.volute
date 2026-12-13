@@ -1,64 +1,59 @@
-struct extern Guard
-  extern def make(id: Int32) -> Guard from "test_guard"
+Guard = extern struct;
 
-  extern def id(self) -> Int32 from "test_guard_id"
+make = extern Π (id: i32) Guard from "test_guard";
 
-struct Held { guard: Guard, label: Text }
-  def id(self) -> Int32 = self.guard.id()
+guard_id = extern Π (it: Guard) i32 from "test_guard_id";
 
-struct Ops
-  def abandon(k: Cont<Int32>) =
-    Print::print("abandoning\n");
-    let _ = k in
-    Print::print("abandoned\n")
+Held = struct { guard: Guard, label: Text };
 
-  def bind_and_drop(k: Cont<Held>) =
-    Print::print("binding\n");
-    let t = k.bind(Held { guard = Guard::make(99), label = fmt("bound{}", 99) }) in
-    let _ = t in
-    Print::print("unbound_dropped\n")
+held_id = λ (it: Held) i32 => guard_id(it.guard);
 
-struct UnwindBody { mode: Int32 }
+abandon = λ (k: Cont(i32)) => (
+  print("abandoning\n");
+  _ = k;
+  print("abandoned\n")
+);
 
-impl UnwindBody: TaskFn =
-  def run(self) =
-    let g1 = Held { guard = Guard::make(1), label = fmt("outer{}", 1) } in
-    let s1 = [Held { guard = Guard::make(2), label = fmt("span{}", 2) }].span() in
-    let _ = UnwindBody::mid(self.mode) in
-    Print::print(fmt("UNREACHABLE {} {}\n", g1.id(), s1.len()))
+bind_and_drop = λ (k: Cont(Held)) => (
+  print("binding\n");
+  t = cont.bind(k, Held { guard = make(99), label = fmt("bound{}", 99) });
+  _ = t;
+  print("unbound_dropped\n")
+);
 
-impl UnwindBody =
-  def mid(mode: Int32) -> Int32 =
-    let g3 = Arc::new(Held { guard = Guard::make(3), label = fmt("arc{}", 3) }) in
-    let r = UnwindBody::inner(mode) in
-    r + g3.get().id()
+unwind_body = λ (mode: i32) => (
+  g1 = Held { guard = make(1), label = fmt("outer{}", 1) };
+  s1 = array.span([Held { guard = make(2), label = fmt("span{}", 2) }]);
+  _ = mid(mode);
+  print(fmt("UNREACHABLE {} {}\n", held_id(g1), span.len(s1)))
+);
 
-  def inner(mode: Int32) -> Int32 =
-    let g4 = Held { guard = Guard::make(4), label = fmt("inner{}", 4) } in
-    if mode == 0 then
-      let v = await Ops::abandon() in
-      v + g4.id()
-    else
-      let g5 = await Ops::bind_and_drop() in
-      g5.id() + g4.id()
+mid = λ (mode: i32) i32 => (
+  g3 = arc.new(Held { guard = make(3), label = fmt("arc{}", 3) });
+  r = inner(mode);
+  r + held_id(arc.get(g3))
+);
 
-struct UnrunBody { g: Held }
+inner = λ (mode: i32) i32 => (
+  g4 = Held { guard = make(4), label = fmt("inner{}", 4) };
+  if (mode == 0) (
+    v = await abandon();
+    v + held_id(g4)
+  ) else (
+    g5 = await bind_and_drop();
+    held_id(g5) + held_id(g4)
+  )
+);
 
-impl UnrunBody: TaskFn =
-  def run(self) = Print::print(fmt("UNREACHABLE {}\n", self.g.id()))
+unrun_body = λ (g: Held) => print(fmt("UNREACHABLE {}\n", held_id(g)));
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
-
-  def main() =
-    Task::start(UnwindBody { mode = 0 }, Task::default_stack_size()).run();
-    Task::start(UnwindBody { mode = 1 }, Task::default_stack_size()).run();
-    let unrun = Task::start(
-      UnrunBody { g = Held { guard = Guard::make(77), label = fmt("never{}", 77) } },
-      Task::default_stack_size(),
-    ) in
-    let _ = unrun in
-    Print::print("all_clean\n")
+main = λ () => (
+  task.run(task.start(λ () => unwind_body(0), task.default_stack_size));
+  task.run(task.start(λ () => unwind_body(1), task.default_stack_size));
+  g = Held { guard = make(77), label = fmt("never{}", 77) };
+  unrun = task.start(λ () => unrun_body(g), task.default_stack_size);
+  _ = unrun;
+  print("all_clean\n")
+);

@@ -869,12 +869,10 @@ class Body:
                 operands_, result = self.arguments(
                     node.signature, callee_env, (), arguments, env
                 )
-                static = tuple(o for o in operands_ if isinstance(o, Static))
-                if len(static) == len(operands_) and core.is_static_only(result):
-                    return core.apply(function, tuple(o.value for o in static))
-                copy = self.specializer.copy(
-                    function, tuple(o.value for o in static), ()
-                )
+                static = tuple(o.value for o in operands_ if isinstance(o, Static))
+                if runs_while_compiling(node.signature, len(static), result):
+                    return core.apply(function, static)
+                copy = self.specializer.copy(function, static, ())
                 passed = tuple(
                     self.lift(o) for o in operands_ if not isinstance(o, Static)
                 )
@@ -1029,6 +1027,16 @@ def runtime(name: core.Name) -> core.NVar:
 
 def is_static_param(param: core.Param, type_: core.Value) -> bool:
     return param.is_square or param.name.is_static or core.is_static_only(type_)
+
+
+def runs_while_compiling(signature: core.Pi, static: int, result: core.Value) -> bool:
+    """Whether a call with `static` static arguments is worked out here, as
+    against being left as a call for the program to make: one of a function
+    with only a square pack, which is a value for each choice of its
+    arguments, or one whose result exists only while compiling."""
+    return static == len(signature.params) and (
+        not signature.has_round_pack or core.is_static_only(result)
+    )
 
 
 def joined(then: Expr, otherwise: Expr) -> Type:

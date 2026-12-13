@@ -19,6 +19,8 @@ Index = λ (C: Type, K: Type, O: Type) => struct { index: Π (c: C, key: K) O };
 # `==`, and `!=` as its opposite.
 Eq = λ (T: Type) => struct { eq: Π (a: T, b: T) bool };
 
+impl _ = Eq(unit) { eq = λ (_, _) => true };
+
 # `<`. `a > b` is `b < a`, and `<=` and `>=` also hold where `==` does.
 Ord = λ (T: Type) => struct { impl eq: Eq(T), lt: Π (a: T, b: T) bool };
 

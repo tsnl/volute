@@ -1,28 +1,26 @@
-struct P { x: Int32, y: Int32 }
+P = struct { x: i32, y: i32 };
 
-impl P: Display =
-  def display(self) -> Text = fmt("({}, {})", self.x, self.y)
+impl _ = Display(P) { display = λ (it) => fmt("({}, {})", it.x, it.y) };
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-struct Main
-  def main() =
-    let small: UInt8 = 255 in
-    let big: UInt64 = 18446744073709551615 in
-    let point = fmt("{}", P { x = 1, y = -2 }) in
-    Print::print(fmt(
-      "n={} {} {} {} {} {} {}{{}}\n",
-      -7,
-      small,
-      big,
-      1 << 4,
-      true,
-      2.5,
-      point,
-    ));
-    Print::print(fmt("{}{}{}", "é".concat(""), "".concat("ü"), point.concat("!\n")));
-    let tenth: Float32 = 0.1 in
-    let large: Float32 = 16777217.0 in
-    let third = Float32(1.0 / 3.0) in
-    Print::print(fmt("{} {} {} {} {}\n", tenth, large, third, -tenth / 0.0, Float64(tenth)))
+main = λ () => (
+  small = the(u8, 255);
+  big = the(u64, 18446744073709551615);
+  point = fmt("{}", P { x = 1, y = -2 });
+  print(fmt(
+    "n={} {} {} {} {} {} {}{{}}\n",
+    -7,
+    small,
+    big,
+    1 << 4,
+    true,
+    2.5,
+    point,
+  ));
+  print(fmt("{}{}{}", text.concat("é", ""), text.concat("", "ü"), text.concat(point, "!\n")));
+  tenth = the(f32, 0.1);
+  large = the(f32, 16777217.0);
+  third = f32(1.0 / 3.0);
+  print(fmt("{} {} {} {} {}\n", tenth, large, third, -tenth / 0.0, f64(tenth)))
+);

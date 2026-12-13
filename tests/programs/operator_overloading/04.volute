@@ -1,84 +1,65 @@
-derive(PartialEq, Eq)
-struct Vec2 { x: Int32, y: Int32 }
+derive(Eq)
+Vec2 = struct { x: i32, y: i32 };
 
-impl Vec2: Display =
-  def display(self) -> Text = fmt("({}, {})", self.x, self.y)
+impl _ = Display(Vec2) { display = λ (it) => fmt("({}, {})", it.x, it.y) };
 
-impl Vec2: Add =
-  def add(self, other: Vec2) noa -> Vec2 = Vec2 { x = self.x + other.x, y = self.y + other.y }
+impl _ = Add(Vec2, Vec2, Vec2) { add = λ (a, b) => Vec2 { x = a.x + b.x, y = a.y + b.y } };
 
-impl Vec2: Sub =
-  def sub(self, other: Vec2) noa -> Vec2 = Vec2 { x = self.x - other.x, y = self.y - other.y }
+impl _ = Sub(Vec2, Vec2, Vec2) { sub = λ (a, b) => Vec2 { x = a.x - b.x, y = a.y - b.y } };
 
-impl Vec2: Mul =
-  def mul(self, other: Vec2) noa -> Vec2 = Vec2 { x = self.x * other.x, y = self.y * other.y }
+impl _ = Mul(Vec2, Vec2, Vec2) { mul = λ (a, b) => Vec2 { x = a.x * b.x, y = a.y * b.y } };
 
-impl Vec2: Div =
-  def div(self, other: Vec2) noa -> Vec2 = Vec2 { x = self.x / other.x, y = self.y / other.y }
+impl _ = Div(Vec2, Vec2, Vec2) { div = λ (a, b) => Vec2 { x = a.x / b.x, y = a.y / b.y } };
 
-impl Vec2: Rem =
-  def rem(self, other: Vec2) noa -> Vec2 = Vec2 { x = self.x % other.x, y = self.y % other.y }
+impl _ = Rem(Vec2, Vec2, Vec2) { rem = λ (a, b) => Vec2 { x = a.x % b.x, y = a.y % b.y } };
 
-impl Vec2: Neg =
-  def neg(self) noa -> Vec2 = Vec2 { x = -self.x, y = -self.y }
+impl _ = Neg(Vec2, Vec2) { neg = λ (a) => Vec2 { x = -a.x, y = -a.y } };
 
-derive(PartialEq, Eq)
-struct Bits { raw: UInt32 }
+derive(Eq)
+Bits = struct { raw: u32 };
 
-impl Bits: BitAnd =
-  def bit_and(self, other: Bits) noa -> Bits = Bits { raw = self.raw & other.raw }
+impl _ = BitAnd(Bits, Bits, Bits) { bit_and = λ (a, b) => Bits { raw = a.raw & b.raw } };
 
-impl Bits: BitOr =
-  def bit_or(self, other: Bits) noa -> Bits = Bits { raw = self.raw | other.raw }
+impl _ = BitOr(Bits, Bits, Bits) { bit_or = λ (a, b) => Bits { raw = a.raw | b.raw } };
 
-impl Bits: BitXor =
-  def bit_xor(self, other: Bits) noa -> Bits = Bits { raw = self.raw ^ other.raw }
+impl _ = BitXor(Bits, Bits, Bits) { bit_xor = λ (a, b) => Bits { raw = a.raw ^ b.raw } };
 
-impl Bits: BitNot =
-  def bit_not(self) noa -> Bits = Bits { raw = ~self.raw }
+impl _ = BitNot(Bits, Bits) { bit_not = λ (a) => Bits { raw = ~a.raw } };
 
-impl Bits: Shl =
-  def shl(self, other: Bits) noa -> Bits = Bits { raw = self.raw << other.raw }
+impl _ = Shl(Bits, Bits, Bits) { shl = λ (a, b) => Bits { raw = a.raw << b.raw } };
 
-impl Bits: Shr =
-  def shr(self, other: Bits) noa -> Bits = Bits { raw = self.raw >> other.raw }
+impl _ = Shr(Bits, Bits, Bits) { shr = λ (a, b) => Bits { raw = a.raw >> b.raw } };
 
-struct Flag { on: Bool }
+Flag = struct { on: bool };
 
-impl Flag: Not =
-  def not(self) noa -> Flag = Flag { on = !self.on }
+impl _ = Not(Flag, Flag) { not = λ (a) => Flag { on = !a.on } };
 
-derive(PartialEq, Eq)
-struct Score { value: Int32 }
+derive(Eq)
+Score = struct { value: i32 };
 
-impl Score: PartialOrd =
-  def lt(self, other: Score) noa -> Bool = self.value < other.value
+impl _ = Ord(Score) { lt = λ (a, b) => a.value < b.value };
 
-impl Score: Ord
+add_twice = λ [T: Type, impl a: Add(T, T, T)] (x: T, y: T) T => x + y + y;
 
-struct Ops
-  def add_twice<T: Add>(a: T, b: T) -> T = a + b + b
+clamp = λ [T: Type, impl o: Ord(T)] (x: T, lo: T, hi: T) T =>
+  if (x < lo)
+    lo
+  else if (x > hi)
+    hi
+  else
+    x;
 
-  def clamp<T: PartialOrd>(x: T, lo: T, hi: T) -> T =
-    if x < lo then
-      lo
-    else if x > hi then
-      hi
-    else
-      x
+sum_negated = λ (a: Vec2, b: Vec2) Vec2 => a + -b;
 
-  def sum_noa(a: Vec2, b: Vec2) noa -> Vec2 = a + -b
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
-
-  def main() =
-    let a = Score { value = 3 } in
-    let b = Score { value = 5 } in
-    Main::show(a < b);
-    Main::show(a <= a);
-    Main::show(b > a);
-    Main::show(a >= b)
+main = λ () => (
+  a = Score { value = 3 };
+  b = Score { value = 5 };
+  show(a < b);
+  show(a <= a);
+  show(b > a);
+  show(a >= b)
+);

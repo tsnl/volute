@@ -1,23 +1,22 @@
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-  def main() =
-    let nan = 0.0 / 0.0 in
-    let inf = 1.0 / 0.0 in
-    let ninf = -1.0 / 0.0 in
-    let f32_big: Float32 = 1e+30 in
-    let min64: Int64 = -9223372036854775808 in
-    Main::show(fmt(
-      "{} {} {} {} {} {} {} {}",
-      Int64(nan),
-      Int64(inf),
-      Int64(ninf),
-      UInt64(nan),
-      UInt64(inf),
-      UInt64(ninf),
-      Int64(f32_big),
-      min64 % -1,
-    ))
+main = λ () => (
+  nan = 0.0 / 0.0;
+  inf = 1.0 / 0.0;
+  ninf = -1.0 / 0.0;
+  f32_big = the(f32, 1e+30);
+  min64 = the(i64, -9223372036854775808);
+  show(fmt(
+    "{} {} {} {} {} {} {} {}",
+    i64(nan),
+    i64(inf),
+    i64(ninf),
+    u64(nan),
+    u64(inf),
+    u64(ninf),
+    i64(f32_big),
+    min64 % -1,
+  ))
+);

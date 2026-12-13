@@ -1,78 +1,80 @@
-enum List
-  | Nil
-  | Cons { head: Int64, tail: Arc<List> }
+List = enum { Nil, Cons { head: i64, tail: Arc(List) } };
 
-enum Tree
-  | Leaf { v: Int64 }
-  | Node { left: Arc<Tree>, right: Arc<Tree> }
+Tree = enum { Leaf { v: i64 }, Node { left: Arc(Tree), right: Arc(Tree) } };
 
-struct Ops
-  def build(n: Int64, acc: Arc<List>) -> Arc<List> = if n <= 0 then acc else Ops::build(n - 1, Arc::new(List::Cons { head = n, tail = acc }))
+build = λ (n: i64, acc: Arc(List)) Arc(List) =>
+  if (n <= 0) acc else build(n - 1, arc.new(List.Cons { head = n, tail = acc }));
 
-  def lmap(xs: Arc<List>) -> Arc<List> =
-    match xs.get() with
-      | List::Nil -> Arc::new(List::Nil)
-      | List::Cons { head, tail } -> Arc::new(List::Cons { head = head + 1, tail = Ops::lmap(tail) })
+lmap = λ (xs: Arc(List)) Arc(List) =>
+  match (arc.get(xs)) {
+    List.Nil => arc.new(List.Nil),
+    List.Cons { head, tail } => arc.new(List.Cons { head = head + 1, tail = lmap(tail) }),
+  };
 
-  def lfilter(xs: Arc<List>) -> Arc<List> =
-    match xs.get() with
-      | List::Nil -> Arc::new(List::Nil)
-      | List::Cons { head, tail } -> if head % 2 == 0 then Arc::new(List::Cons { head = head, tail = Ops::lfilter(tail) }) else Ops::lfilter(tail)
+lfilter = λ (xs: Arc(List)) Arc(List) =>
+  match (arc.get(xs)) {
+    List.Nil => arc.new(List.Nil),
+    List.Cons { head, tail } =>
+      if (head % 2 == 0) arc.new(List.Cons { head = head, tail = lfilter(tail) }) else lfilter(tail),
+  };
 
-  def lappend(xs: Arc<List>, ys: Arc<List>) -> Arc<List> =
-    match xs.get() with
-      | List::Nil -> ys
-      | List::Cons { head, tail } -> Arc::new(List::Cons { head = head, tail = Ops::lappend(tail, ys) })
+lappend = λ (xs: Arc(List), ys: Arc(List)) Arc(List) =>
+  match (arc.get(xs)) {
+    List.Nil => ys,
+    List.Cons { head, tail } => arc.new(List.Cons { head = head, tail = lappend(tail, ys) }),
+  };
 
-  def even_map(xs: Arc<List>) -> Arc<List> =
-    match xs.get() with
-      | List::Nil -> Arc::new(List::Nil)
-      | List::Cons { head, tail } -> Arc::new(List::Cons { head = head + 1, tail = Ops::odd_map(tail) })
+even_map = λ (xs: Arc(List)) Arc(List) =>
+  match (arc.get(xs)) {
+    List.Nil => arc.new(List.Nil),
+    List.Cons { head, tail } => arc.new(List.Cons { head = head + 1, tail = odd_map(tail) }),
+  };
 
-  def odd_map(xs: Arc<List>) -> Arc<List> =
-    match xs.get() with
-      | List::Nil -> Arc::new(List::Nil)
-      | List::Cons { head, tail } -> Arc::new(List::Cons { head = head + 2, tail = Ops::even_map(tail) })
+odd_map = λ (xs: Arc(List)) Arc(List) =>
+  match (arc.get(xs)) {
+    List.Nil => arc.new(List.Nil),
+    List.Cons { head, tail } => arc.new(List.Cons { head = head + 2, tail = even_map(tail) }),
+  };
 
-  def lsum(xs: Arc<List>, acc: Int64) -> Int64 =
-    match xs.get() with
-      | List::Nil -> acc
-      | List::Cons { head, tail } -> Ops::lsum(tail, acc + head)
+lsum = λ (xs: Arc(List), acc: i64) i64 =>
+  match (arc.get(xs)) {
+    List.Nil => acc,
+    List.Cons { head, tail } => lsum(tail, acc + head),
+  };
 
-  def inc_tree(t: Arc<Tree>) -> Arc<Tree> =
-    match t.get() with
-      | Tree::Leaf { v } -> Arc::new(Tree::Leaf { v = v + 1 })
-      | Tree::Node { left, right } -> Arc::new(Tree::Node { left = Ops::inc_tree(left), right = Ops::inc_tree(right) })
+inc_tree = λ (t: Arc(Tree)) Arc(Tree) =>
+  match (arc.get(t)) {
+    Tree.Leaf { v } => arc.new(Tree.Leaf { v = v + 1 }),
+    Tree.Node { left, right } => arc.new(Tree.Node { left = inc_tree(left), right = inc_tree(right) }),
+  };
 
-  def sum_tree(t: Arc<Tree>) -> Int64 =
-    match t.get() with
-      | Tree::Leaf { v } -> v
-      | Tree::Node { left, right } -> Ops::sum_tree(left) + Ops::sum_tree(right)
+sum_tree = λ (t: Arc(Tree)) i64 =>
+  match (arc.get(t)) {
+    Tree.Leaf { v } => v,
+    Tree.Node { left, right } => sum_tree(left) + sum_tree(right),
+  };
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
-
-  def main() =
-    let nil = Arc::new(List::Nil) in
-    let _ = nil.get() in
-    let xs = Ops::build(1000000, nil) in
-    let mapped = Ops::lmap(xs) in
-    let filtered = Ops::lfilter(mapped) in
-    let s1 = Ops::lsum(filtered, 0) in
-    let a = Ops::build(250000, Arc::new(List::Nil)) in
-    let b = Ops::build(250000, Arc::new(List::Nil)) in
-    let s2 = Ops::lsum(Ops::even_map(Ops::lappend(a, b)), 0) in
-    let sh = Ops::build(10, Arc::new(List::Nil)) in
-    let sh2 = Ops::lmap(sh) in
-    let s3 = Ops::lsum(sh, 0) + Ops::lsum(sh2, 0) in
-    let t = Arc::new(Tree::Node {
-      left = Arc::new(Tree::Leaf { v = 3 }),
-      right = Arc::new(Tree::Leaf { v = 4 }),
-    }) in
-    let t_shared = Ops::inc_tree(t) in
-    let t_uniq = Ops::inc_tree(t_shared) in
-    let s4 = Ops::sum_tree(t) + Ops::sum_tree(t_uniq) in
-    Print::print(fmt("{} {} {} {}\n", s1, s2, s3, s4))
+main = λ () => (
+  nil = arc.new(List.Nil);
+  _ = arc.get(nil);
+  xs = build(1000000, nil);
+  mapped = lmap(xs);
+  filtered = lfilter(mapped);
+  s1 = lsum(filtered, 0);
+  a = build(250000, arc.new(List.Nil));
+  b = build(250000, arc.new(List.Nil));
+  s2 = lsum(even_map(lappend(a, b)), 0);
+  sh = build(10, arc.new(List.Nil));
+  sh2 = lmap(sh);
+  s3 = lsum(sh, 0) + lsum(sh2, 0);
+  t = arc.new(Tree.Node {
+    left = arc.new(Tree.Leaf { v = 3 }),
+    right = arc.new(Tree.Leaf { v = 4 }),
+  });
+  t_shared = inc_tree(t);
+  t_uniq = inc_tree(t_shared);
+  s4 = sum_tree(t) + sum_tree(t_uniq);
+  print(fmt("{} {} {} {}\n", s1, s2, s3, s4))
+);

@@ -1,15 +1,13 @@
-struct Guarded
-  def pick(ok: Bool, msg: Text) -> Text =
-    if ok then
-      msg
-    else
-    ( Print::print("err\n");
-      Panic::trap() )
+pick = λ (ok: bool, msg: Text) Text =>
+  if (ok)
+    msg
+  else (
+    print("err\n");
+    trap()
+  );
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-  def main() = Main::show(Guarded::pick(true, fmt("ok{}", 1)))
+main = λ () => show(pick(true, fmt("ok{}", 1)));

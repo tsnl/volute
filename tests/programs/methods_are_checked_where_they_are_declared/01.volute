@@ -1,31 +1,31 @@
-trait Named =
-  def name(self) -> Text
+Named = λ (T: Type) => struct { name: Π (it: T) Text };
 
-trait Loud: Named =
-  def shout(self) -> Text = fmt("{}!", self.name())
+Loud = λ (T: Type) => struct { impl named: Named(T) };
 
-trait Pick =
-  def pick<U>(self, value: U) -> U
+Pick = λ (T: Type) => struct { pick: Π [U: Type] (it: T, value: U) U };
 
-struct S { n: Int32 }
+S = struct { n: i32 };
 
-impl S: Named =
-  def name(self) -> Text = "s"
+name = λ [T: Type, impl n: Named(T)] (it: T) Text => n.name(it);
 
-impl S: Loud
+# The default method of `Loud`.
+shout = λ [T: Type, impl l: Loud(T)] (it: T) Text => fmt("{}!", name(it));
 
-impl S: Pick =
-  def pick<V>(self, value: V) -> V = value
+pick = λ [T: Type, U: Type, impl p: Pick(T)] (it: T, value: U) U => p.pick(it, value);
 
-struct G
-  def twice<T: Loud>(x: T) -> Text = fmt("{}{}", x.shout(), x.name())
+impl _ = Named(S) { name = λ (it) => "s" };
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+impl _ = Loud(S) {};
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+impl _ = Pick(S) { pick = λ [V: Type] (it, value) => value };
 
-  def main() =
-    Main::show(G::twice(S { n = 2 }));
-    Main::show(S { n = 2 }.pick(3))
+twice = λ [T: Type, impl l: Loud(T)] (x: T) Text => fmt("{}{}", shout(x), name(x));
+
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+
+main = λ () => (
+  show(twice(S { n = 2 }));
+  show(pick(S { n = 2 }, 3))
+);

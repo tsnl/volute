@@ -1,21 +1,19 @@
-enum List<T>
-  | Nil
-  | Cons { head: T, tail: Arc<List<T>> }
+List = λ (T: Type) => enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
 
-struct Lists
-  def build(n: Int64, acc: Arc<List<Int64>>) -> Arc<List<Int64>> = if n == 0 then acc else Lists::build(n - 1, Arc::new(List::Cons { head = n, tail = acc }))
+build = λ (n: i64, acc: Arc(List(i64))) Arc(List(i64)) =>
+  if (n == 0) acc else build(n - 1, arc.new(List(i64).Cons { head = n, tail = acc }));
 
-  def head_or_zero(xs: Arc<List<Int64>>) -> Int64 =
-    match xs.get() with
-      | List::Nil -> 0
-      | List::Cons { head, tail = _ } -> head
+head_or_zero = λ (xs: Arc(List(i64))) i64 =>
+  match (arc.get(xs)) {
+    List(i64).Nil => 0,
+    List(i64).Cons { head, tail = _ } => head,
+  };
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-  def main() =
-    let xs = Lists::build(1000000, Arc::new(List<Int64>::Nil)) in
-    Main::show(Lists::head_or_zero(xs))
+main = λ () => (
+  xs = build(1000000, arc.new(List(i64).Nil));
+  show(head_or_zero(xs))
+);

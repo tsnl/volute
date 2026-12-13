@@ -1,11 +1,6 @@
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
-
-  def main() =
-    Print::print(fmt(
-      "{{}} and {{{}}}\n",
-      1,
-    ))
+main = λ () => print(fmt(
+  "{{}} and {{{}}}\n",
+  1,
+));

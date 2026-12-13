@@ -1,7 +1,6 @@
-struct Main
-  def main() =
-    Print::print_utf8("héllo 🌍\n");
-    Print::print_utf8("done")
+print_utf8 = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-struct Print
-  extern def print_utf8(text: Text) from "volute_runtime__print_utf8"
+main = λ () => (
+  print_utf8("héllo 🌍\n");
+  print_utf8("done")
+);

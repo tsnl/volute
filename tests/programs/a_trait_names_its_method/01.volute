@@ -1,29 +1,29 @@
-trait A =
-  def name(self) -> Text
+A = λ (T: Type) => struct { name: Π (it: T) Text };
 
-  def twice<T>(self, value: T) -> T = value
+B = λ (T: Type) => struct { name: Π (it: T) Text };
 
-trait B =
-  def name(self) -> Text
+name_a = λ [T: Type, impl a: A(T)] (it: T) Text => a.name(it);
 
-struct S
+name_b = λ [T: Type, impl b: B(T)] (it: T) Text => b.name(it);
 
-impl S: A =
-  def name(self) -> Text = "a"
+# A's default method, with a type parameter of its own.
+twice = λ [T: Type, U: Type, impl a: A(T)] (it: T, value: U) U => value;
 
-impl S: B =
-  def name(self) -> Text = "b"
+S = struct {};
 
-struct G
-  def both<T: A + B>(value: T) -> Text = A::name(value).concat(B::name(value))
+impl _ = A(S) { name = λ (it) => "a" };
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+impl _ = B(S) { name = λ (it) => "b" };
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+both = λ [T: Type, impl a: A(T), impl b: B(T)] (value: T) Text =>
+  text.concat(a.name(value), b.name(value));
 
-  def main() =
-    Main::show(fmt("{}{}{}", A::name(S {}), B::name(S {}), G::both(S {})));
-    Main::show(A::twice<Int32>(S {}, 7));
-    Main::show(A::twice(S {}, 8))
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+
+main = λ () => (
+  show(fmt("{}{}{}", name_a(S {}), name_b(S {}), both(S {})));
+  show(twice(S {}, 7));
+  show(twice(S {}, 8))
+);

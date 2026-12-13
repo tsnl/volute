@@ -1,28 +1,21 @@
-trait Convert<To> =
-  def convert(self) -> To
+Convert = λ (T: Type, To: Type) => struct { convert: Π (it: T) To };
 
-impl Int32: Convert<Float32> =
-  def convert(self) -> Float32 = Float32(self)
+impl _ = Convert(i32, f32) { convert = λ (it) => f32(it) };
 
-impl Int32: Convert<Text> =
-  def convert(self) -> Text = fmt("int({})", self)
+impl _ = Convert(i32, Text) { convert = λ (it) => fmt("int({})", it) };
 
-impl Int32: Convert<Int64> =
-  def convert(self) -> Int64 = Int64(self)
+impl _ = Convert(i32, i64) { convert = λ (it) => i64(it) };
 
-struct Helpers
-  def convert_via<A, B: Convert<A>>(b: B) -> A = b.convert()
+convert = λ [T: Type, To: Type, impl c: Convert(T, To)] (it: T) To => c.convert(it);
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
-
-  def main() =
-    let f1 = Convert<Float32>::convert(7) in
-    let f2: Float32 = Convert::convert(8) in
-    let t1: Text = (9).convert() in
-    let t2: Text = Convert<Text>::convert(10) in
-    let c_txt: Text = Helpers::convert_via(12) in
-    Main::show(fmt("{} {} {} {} {}", f1, f2, t1, t2, c_txt))
+main = λ () => (
+  f1 = the(f32, convert(7));
+  f2 = the(f32, convert(8));
+  t1 = the(Text, convert(9));
+  t2 = the(Text, convert(10));
+  c_txt = the(Text, convert(12));
+  show(fmt("{} {} {} {} {}", f1, f2, t1, t2, c_txt))
+);
