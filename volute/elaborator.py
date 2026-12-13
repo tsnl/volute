@@ -413,7 +413,7 @@ class Elaborator:
             return
         type_ = self.type_of(item.definition, item.definition.loc)
         local = item.module.name
-        for head, path, made in self.offered(type_, item.definition.loc):
+        for head, path, made in self.offered(type_, None, item.definition.loc):
             if path:
                 continue
             arguments = (
@@ -712,6 +712,8 @@ class Elaborator:
         owner: Item | None,
     ) -> tuple[core.Term, core.Value]:
         expected = fitting_function_type(expr, hint)
+        if expected is None and hint is not None:
+            require_written_types(expr, hint)
         params, inner, expected_env, wrap = self.header(
             expr.params, ctx, expected, owner
         )
@@ -812,13 +814,15 @@ class Elaborator:
                     " here; write it",
                 )
             text = param.name or "_"
+            is_static_only = core.is_static_only(type_)
             name = core.Name(
                 text,
                 is_static=param.is_square
+                or is_static_only
                 or (hinted is not None and hinted.name.is_static),
             )
             self.binders[name] = ParamBinder(owner)
-            variable = core.NVar(name, pending=not core.is_static_only(type_))
+            variable = core.NVar(name, pending=not is_static_only)
             ctx = ctx.bind(Local(text, name, type_, param.is_impl), variable)
             if hinted is not None:
                 expected_env = core.bind(expected_env, hinted.name, variable)
@@ -1156,14 +1160,16 @@ class Elaborator:
         lexical = [
             Candidate(core.Var(local.name), local.type, path)
             for local in ctx.instances()
-            for found, path, _ in self.offered(local.type, loc)
+            for found, path, _ in self.offered(local.type, None, loc)
             if found is head
         ]
         named = [
             Candidate(core.Def(definition), type_, path)
             for definition in ctx.module.named_instances
             if (type_ := self.instance_type(self.items[definition], loc)) is not None
-            for found, path, _ in self.offered(type_, loc)
+            for found, path, _ in self.offered(
+                type_, self.items[definition].syntax, loc
+            )
             if found is head
         ]
         self.index_instances(loc)
@@ -1183,7 +1189,7 @@ class Elaborator:
             if type_ is None:
                 waiting.append(item)
                 continue
-            for head, path, _ in self.offered(type_, loc):
+            for head, path, _ in self.offered(type_, item.syntax, loc):
                 self.offers.setdefault(head, []).append(
                     Candidate(core.Def(item.definition), type_, path)
                 )
@@ -1205,33 +1211,42 @@ class Elaborator:
         return definition.type
 
     def offered(
-        self, type_: core.Value, loc: Loc
+        self, type_: core.Value, binding: ast.Binding | None, loc: Loc
     ) -> list[tuple[core.Data, tuple[int, ...], core.DataValue]]:
         """The typeclasses a value of `type_` is an instance of: its own, and
-        through its `impl` fields those of the instances it holds."""
-        return self.run(lambda: self.offered_by(type_), loc)
+        through its `impl` fields those of the instances it holds. A field
+        that `binding`, which makes the value, leaves out is not one: search
+        fills it, so the instance in it is found without this one."""
+        made = binding.value if binding is not None else None
+        return self.run(lambda: self.offered_by(type_, made), loc)
 
     def offered_by(
-        self, type_: core.Value
+        self, type_: core.Value, made: ast.ExprNode | None
     ) -> list[tuple[core.Data, tuple[int, ...], core.DataValue]]:
         type_ = core.force(type_)
         if isinstance(type_, core.PiValue) and not type_.node.has_round_pack:
             inner, _, _ = core.open_params(type_.node.params, type_.env)
             type_ = core.force(core.evaluate(type_.node.result, inner))
         found: list[tuple[core.Data, tuple[int, ...], core.DataValue]] = []
-        pending: list[tuple[core.Value, tuple[int, ...]]] = [(type_, ())]
+        pending: list[tuple[core.Value, tuple[int, ...], ast.ExprNode | None]] = [
+            (type_, (), made)
+        ]
         while pending:
-            current, path = pending.pop()
+            current, path, made = pending.pop()
             current = core.force(current)
             if not isinstance(current, core.DataValue) or len(path) > SEARCH_DEPTH:
                 continue
             found.append((current.node, path, current))
-            if current.node.kind == "struct":
-                for index, (decl, field_type, _) in enumerate(
-                    core.field_types(current, 0)
-                ):
-                    if decl.is_impl:
-                        pending.append((field_type, (*path, index)))
+            if current.node.kind != "struct":
+                continue
+            written = written_fields(made)
+            for index, (decl, field_type, _) in enumerate(core.field_types(current, 0)):
+                if not decl.is_impl:
+                    continue
+                if written is None:
+                    pending.append((field_type, (*path, index), None))
+                elif decl.text in written:
+                    pending.append((field_type, (*path, index), written[decl.text]))
         return found
 
     def try_candidate(
@@ -1540,6 +1555,14 @@ class Elaborator:
                     decl.name,
                     core.Thunk(lambda earlier=earlier: core.evaluate(earlier, ctx.env)),
                 )
+        if isinstance(type_, core.PiValue):
+            raise UserError(
+                expr.loc,
+                "missing-field",
+                f"{expr.member} is asked of a function, which has no fields; a"
+                " type that takes arguments is given them first, as in"
+                f" `Option(i32).{expr.member}`",
+            )
         raise UserError(
             expr.loc,
             "missing-field",
@@ -1993,6 +2016,16 @@ class Matcher:
                     "no value reaches this arm: the arms before it take them all",
                 )
         if self.expected is not None and self.expected.is_required:
+            # What an arm's pattern binds is gone after the match, so no
+            # square argument around it may have been inferred to hold one.
+            bound = set(self.types) - {name}
+            if bound & set(core.free_names(core.quote(self.expected.type))):
+                raise UserError(
+                    self.expr.loc,
+                    "type-mismatch",
+                    "the type of this match depends on a value one of its"
+                    " patterns binds",
+                )
             return core.Let(name, subject, tree), self.expected.type
         return core.Let(name, subject, tree), self.result or core.NEVER
 
@@ -2258,6 +2291,18 @@ def as_terms(terms: list[core.Term | None]) -> tuple[core.Term, ...]:
     return tuple(cast(list[core.Term], terms))
 
 
+def written_fields(made: ast.ExprNode | None) -> dict[str, ast.ExprNode] | None:
+    """The fields that `made` writes, when it is a construction, alone or
+    as what a block or a function with only a square pack gives."""
+    match made:
+        case ast.ConstructionExpr(fields=fields):
+            return {init.name: init.value for init in fields}
+        case ast.LambdaExpr(has_round_pack=False, body=body) | ast.LetExpr(body=body):
+            return written_fields(body)
+        case _:
+            return None
+
+
 def is_open_goal(goal: core.Value) -> bool:
     """Whether a typeclass is asked for with none of its arguments known
     yet, so that every instance of it would fit."""
@@ -2325,6 +2370,19 @@ def fitting_function_type(
     ):
         return hint
     return None
+
+
+def require_written_types(expr: ast.LambdaExpr, hint: core.Value) -> None:
+    """A function takes no parameter's type from a function type that its
+    packs do not fit."""
+    if isinstance(core.force(hint), core.PiValue) and any(
+        param.type is None for param in expr.params
+    ):
+        raise UserError(
+            expr.loc,
+            "type-mismatch",
+            f"expected {core.describe(hint)}, found a function with other parameters",
+        )
 
 
 def array_element(hint: core.Value | None) -> core.Value | None:

@@ -88,8 +88,10 @@ and it holds the names it mentions:
 
 ```volute
 make_adder = λ (n: i32) Π (x: i32) i32 => λ (x: i32) => x + n;
-compose = λ [A: Type, B: Type, C: Type] (f: Π (a: A) B, g: Π (b: B) C) Π (a: A) C =>
-  λ (a: A) => g(f(a));
+compose = λ [A: Type, B: Type, C: Type] (
+  f: Π (a: A) B,
+  g: Π (b: B) C,
+) Π (a: A) C => λ (a: A) => g(f(a));
 ```
 
 Where the expected type gives a parameter's type, a function may leave it out:
@@ -162,12 +164,11 @@ ignored, so `Shape.Circle` matches any circle. Matches must be exhaustive, and
 any arm made unreachable by earlier arms is an error.
 
 ```volute
-area = λ (shape: Shape) f32 =>
-  match (shape) {
-    Shape.Circle { radius } => 3.14159 * radius * radius,
-    Shape.Rect { width, height } => width * height,
-    Shape.Empty => 0.0,
-  };
+area = λ (shape: Shape) f32 => match (shape) {
+  Shape.Circle { radius } => 3.14159 * radius * radius,
+  Shape.Rect { width, height } => width * height,
+  Shape.Empty => 0.0,
+};
 ```
 
 ### Blocks
@@ -199,8 +200,7 @@ LLVM compiles to a jump or refuses to compile, for guaranteed O(1)-stack
 execution even at `-O0`:
 
 ```volute
-sum_up_to = λ (n: i64, total: i64) i64 =>
-  if (n == 0) total else sum_up_to(n - 1, total + n);
+sum_up_to = λ (n: i64, total: i64) i64 => if (n == 0) total else sum_up_to(n - 1, total + n);
 ```
 
 `never` is the type of an expression that does not return, such as `trap()`.
@@ -221,8 +221,11 @@ impl _ = Shape(Square) {
   name = λ (_) => "square",
 };
 
-describe = λ [T: Type, impl s: Shape(T)] (shape: T) Text =>
-  fmt("{}: {}", s.name(shape), s.area(shape));
+describe = λ [T: Type, impl s: Shape(T)] (shape: T) Text => fmt(
+  "{}: {}",
+  s.name(shape),
+  s.area(shape),
+);
 ```
 
 - `impl` in front of a binding offers its value to instance search. `impl _ =`
@@ -252,7 +255,10 @@ describe = λ [T: Type, impl s: Shape(T)] (shape: T) Text =>
   impl _ = Ord(Score) { lt = λ (a, b) => a.value < b.value };
   ```
 
-  Wherever an `Ord(T)` is available to search, its `eq` is too.
+  Wherever an `Ord(T)` parameter is in reach of search, its `eq` is too. An
+  instance binding offers the instances it holds in the `impl` fields it
+  writes. A field it leaves out is filled where it is written, by an instance
+  found without it: the `Ord(Score)` above needs an `Eq(Score)` of its own.
 
 ### Typeclasses over type functions
 
@@ -268,8 +274,12 @@ impl _ = Functor(Box) {
   map = λ [A: Type, B: Type] (xs, f) => Box(B) { value = f(xs.value) },
 };
 
-map = λ [F: Π (A: Type) Type, A: Type, B: Type, impl functor: Functor(F)] (xs: F(A), f: Π (a: A) B) F(B) =>
-  functor.map(xs, f);
+map = λ [
+  F: Π (A: Type) Type,
+  A: Type,
+  B: Type,
+  impl functor: Functor(F),
+] (xs: F(A), f: Π (a: A) B) F(B) => functor.map(xs, f);
 ```
 
 `F` is inferred from an argument: `Box(i32)` is `Box` applied to `i32`, the
@@ -360,15 +370,20 @@ called with. Each such **copy** knows its static values, so `ones(5)` and
   `Nest(n - 1)`.
 - Any other call stays a call, to the copy for its own static arguments, even
   when every argument is known.
-- An operator on known numbers is worked out, and an `if` or `match` on a known
-  value keeps only the arm taken. A function can therefore recurse on a static
-  number and end:
+- An operator on known numbers is worked out as the running program would
+  work it out, so integer arithmetic wraps there too, and an `if` or `match`
+  on a known value keeps only the arm taken. A function can therefore recurse
+  on a static number and end:
 
   ```volute
   Nest = λ (n: usize) Type => if (n == 0) i32 else Box(Nest(n - 1));
 
   nest = λ (n: usize, seed: i32) Nest(n) =>
-    if (n == 0) seed else Box(Nest(n - 1)) { value = nest(n - 1, seed) };
+    if (n == 0)
+      seed
+    else Box(Nest(n - 1)) {
+      value = nest(n - 1, seed),
+    };
   ```
 
 A function is checked once, where it is written, against its parameters as
@@ -685,7 +700,8 @@ The prelude gives every module:
   import the names: `import { prelude.span { len, set } }`.
 
 `bool`, the number types, `unit`, `never`, `Type`, `Arr`, `Arc`, `Span`, `Ptr`
-and `Cont` are built in, and their names cannot be bound again.
+and `Cont` are built in. A module does not bind one of their names; a
+parameter or a local binding may take one, as it may take any outer name.
 
 ## Compiler passes and runtime
 
