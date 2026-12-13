@@ -1,9 +1,8 @@
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+main = λ () => (
+  x = the(i16, -32768);
+  show(x / -1)
+);
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-  def main() =
-    let x: Int16 = -32768 in
-    Main::show(x / -1)
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";

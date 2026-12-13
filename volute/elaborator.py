@@ -846,8 +846,6 @@ class Elaborator:
                 " number type converts the one number it is applied to",
             )
         (argument,) = expr.arguments
-        if numeric_literal_matches(argument, target):
-            return self.infer(argument, ctx, target_type)
         operand, operand_type = self.infer(argument, ctx)
         source = core.scalar_name(operand_type)
         if source not in vocab.NUMBERS:
@@ -1023,6 +1021,12 @@ class Elaborator:
         return fits[0]()
 
     def no_instance(self, goal: core.Value, found: int, loc: Loc) -> UserError:
+        if is_open_goal(goal):
+            return UserError(
+                loc,
+                "cannot-infer",
+                f"nothing here says which {core.describe(goal)} is meant",
+            )
         if found:
             return UserError(
                 loc,
@@ -1063,12 +1067,14 @@ class Elaborator:
                 "bound-cycle",
                 f"the search for an instance of {core.describe(goal)} does not end",
             )
+        if is_open_goal(goal):
+            return []
         for tier, first_wins in self.candidate_tiers(goal, ctx, loc):
             fits: list[Candidate] = []
             for candidate in tier:
                 mark = len(self.trail)
-                found = self.try_candidate(candidate, goal, ctx, loc, depth)
-                if found is not None and accept():
+                found = self.try_candidate(candidate, goal, ctx, loc, depth, accept)
+                if found is not None:
                     fits.append(candidate)
                 self.undo(mark)
             if fits:
@@ -1076,7 +1082,8 @@ class Elaborator:
                 fits = [c for c in fits if len(c.path) == nearest]
                 return [
                     lambda candidate=candidate: cast(
-                        core.Term, self.try_candidate(candidate, goal, ctx, loc, depth)
+                        core.Term,
+                        self.try_candidate(candidate, goal, ctx, loc, depth, accept),
                     )
                     for candidate in (fits[:1] if first_wins else fits)
                 ]
@@ -1170,13 +1177,29 @@ class Elaborator:
         return found
 
     def try_candidate(
-        self, candidate: Candidate, goal: core.Value, ctx: Context, loc: Loc, depth: int
+        self,
+        candidate: Candidate,
+        goal: core.Value,
+        ctx: Context,
+        loc: Loc,
+        depth: int,
+        accept: Callable[[], bool],
     ) -> core.Term | None:
-        """The term for `candidate` as an instance of `goal`, if it is one."""
-        return self.run(lambda: self.candidate_term(candidate, goal, ctx, loc, depth), loc)
+        """The term for `candidate` as an instance of `goal`, if it is one.
+        `accept` is asked once the candidate's type is known to be the
+        goal's, before the instances it needs in turn are searched for."""
+        return self.run(
+            lambda: self.candidate_term(candidate, goal, ctx, loc, depth, accept), loc
+        )
 
     def candidate_term(
-        self, candidate: Candidate, goal: core.Value, ctx: Context, loc: Loc, depth: int
+        self,
+        candidate: Candidate,
+        goal: core.Value,
+        ctx: Context,
+        loc: Loc,
+        depth: int,
+        accept: Callable[[], bool],
     ) -> core.Term | None:
         term, type_ = candidate.term, core.force(candidate.type)
         holes: list[core.Meta] = []
@@ -1199,7 +1222,7 @@ class Elaborator:
             assert isinstance(type_, core.DataValue)
             _, field_type, _ = list(core.field_types(type_, 0))[index]
             term, type_ = core.Project(term, index), core.force(field_type)
-        if self.unify(type_, goal, loc) is not Verdict.EQUAL:
+        if self.unify(type_, goal, loc) is not Verdict.EQUAL or not accept():
             return None
         if isinstance(candidate.term, core.Def):
             self.type_of(candidate.term.definition, loc)
@@ -2134,6 +2157,21 @@ def is_stdlib_module(name: str) -> bool:
 
 def last_name(module: str) -> str:
     return module.rsplit(".", 1)[-1]
+
+
+def is_open_goal(goal: core.Value) -> bool:
+    """Whether a typeclass is asked for with none of its arguments known
+    yet, so that every instance of it would fit."""
+    goal = core.force(goal)
+    if not isinstance(goal, core.DataValue) or goal.node.maker is None:
+        return False
+    arguments = [
+        core.force(core.lookup(goal.env, param.name))
+        for param in goal.node.maker.signature.params
+    ]
+    return bool(arguments) and all(
+        isinstance(argument, core.MetaValue) for argument in arguments
+    )
 
 
 def is_builtin(term: core.Term) -> bool:

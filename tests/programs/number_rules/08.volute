@@ -1,10 +1,9 @@
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+main = λ () => (
+  show(i16(1000000000.0));
+  show(i32(30000000000.0));
+  show(i8(0.0 / 0.0))
+);
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-  def main() =
-    Main::show(Int16(1000000000.0));
-    Main::show(Int32(30000000000.0));
-    Main::show(Int8(0.0 / 0.0))
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
