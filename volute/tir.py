@@ -953,11 +953,7 @@ class Body:
                 assert isinstance(type_, PrimitiveType)
                 return Convert(passed[0], type_)
             case "intrinsic":
-                if primitive.name == "array_len":
-                    assert isinstance(passed[0].type, ArrayType)
-                    length = Const(passed[0].type.length, USIZE)
-                    return Seq(passed[0], length, USIZE)
-                return Intrinsic(primitive.name, passed, type_)
+                return self.intrinsic(primitive.name, passed, type_)
             case "extern":
                 extern = self.specializer.extern(
                     primitive, tuple(operand.type for operand in passed), type_
@@ -965,6 +961,19 @@ class Body:
                 return Call(extern.name, passed, type_)
             case "type":
                 raise InternalError(f"{primitive.name} is a type, not a function")
+
+    def intrinsic(self, name: str, operands: tuple[Expr, ...], type_: Type) -> Expr:
+        """An intrinsic on run-time operands. The two that only a static
+        length shapes are written out here."""
+        match name, operands, type_:
+            case "array_len", (array,), _:
+                assert isinstance(array.type, ArrayType)
+                return Seq(array, Const(array.type.length, USIZE), USIZE)
+            case "array_fill", (value,), ArrayType(length=length):
+                held = self.local("$fill", value.type)
+                return Var(held, value, Array((held,) * length, type_), type_)
+            case _:
+                return Intrinsic(name, operands, type_)
 
     def await_(
         self, function: Residual, arguments: tuple[core.Term, ...], env: core.Env

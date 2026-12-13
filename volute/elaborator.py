@@ -360,12 +360,13 @@ class Elaborator:
                 params, inner, _, _ = self.header(expr.params, ctx, None, None)
                 if expr.result is not None:
                     result = self.check(expr.result, core.TYPE, inner)
-                    self.evaluate(result, inner, expr.result.loc)
+                    predicted = self.evaluate(result, inner, expr.result.loc)
                 else:
                     predicted = self.predict(expr.body, inner)
                     if predicted is None:
                         return None
                     result = core.quote(predicted)
+                self.static_if_result_is(params, predicted, expr.loc)
                 return core.PiValue(
                     core.Pi(params, result, expr.has_round_pack), ctx.env
                 )
@@ -453,11 +454,26 @@ class Elaborator:
     def check(
         self, expr: ast.ExprNode, expected: core.Value, ctx: Context
     ) -> core.Term:
-        if isinstance(expr, ast.NameExpr | ast.FieldExpr):
-            term, actual = self.callee(expr, ctx)
-            term, actual = self.as_value(expr, term, actual, expected, ctx)
-        else:
-            term, actual = self.infer(expr, ctx, expected)
+        """The term for `expr`, which must have the type `expected`. Each
+        arm of a branch is held to that type on its own, so that an arm may
+        have a type that only its own copies make the same."""
+        match expr:
+            case ast.IfExpr():
+                return core.If(
+                    self.check(expr.condition, core.BOOL, ctx),
+                    self.check(expr.consequence, expected, ctx),
+                    self.check(expr.alternative, expected, ctx),
+                )
+            case ast.MatchExpr():
+                return Matcher(self, expr, None, expected).compile(ctx)[0]
+            case ast.LetExpr():
+                name, value, inner = self.let_value(expr, ctx)
+                return core.Let(name, value, self.check(expr.body, expected, inner))
+            case ast.NameExpr() | ast.FieldExpr():
+                term, actual = self.callee(expr, ctx)
+                term, actual = self.as_value(expr, term, actual, expected, ctx)
+            case _:
+                term, actual = self.infer(expr, ctx, expected)
         return self.expect(term, actual, expected, expr.loc)
 
     def as_value(
@@ -557,9 +573,11 @@ class Elaborator:
             case ast.IfExpr():
                 return self.conditional(expr, ctx, hint)
             case ast.MatchExpr():
-                return Matcher(self, expr, hint).compile(ctx)
+                return Matcher(self, expr, hint, None).compile(ctx)
             case ast.LetExpr():
-                return self.let(expr, ctx, hint)
+                name, value, inner = self.let_value(expr, ctx)
+                body, type_ = self.infer(expr.body, inner, hint)
+                return core.Let(name, value, body), type_
             case ast.ArrayExpr():
                 return self.array(expr, ctx, hint)
             case ast.UnaryExpr():
@@ -684,12 +702,14 @@ class Elaborator:
             result = self.run(lambda: core.evaluate(promised, expected_env), expr.loc)
             result_term = core.quote(result)
         if result is not None and result_term is not None:
+            self.static_if_result_is(params, result, expr.loc)
             signature = core.Pi(params, result_term, expr.has_round_pack)
             if owner is not None:
                 owner.definition.type = core.PiValue(signature, ctx.env)
             body = self.check(expr.body, result, inner)
         else:
             body, result = self.infer(expr.body, inner)
+            self.static_if_result_is(params, result, expr.loc)
             signature = core.Pi(params, core.quote(result), expr.has_round_pack)
         function = core.Lam(signature, wrap(body), ctx.name, expr.loc)
         if isinstance(body, core.Lam | core.Data) and body.maker is None:
@@ -701,8 +721,18 @@ class Elaborator:
     ) -> tuple[core.Term, core.Value]:
         params, inner, _, _ = self.header(expr.params, ctx, None, None)
         result = self.check(expr.result, core.TYPE, inner)
-        self.evaluate(result, inner, expr.result.loc)
+        result_type = self.evaluate(result, inner, expr.result.loc)
+        self.static_if_result_is(params, result_type, expr.loc)
         return core.Pi(params, result, expr.has_round_pack), core.TYPE
+
+    def static_if_result_is(
+        self, params: tuple[core.Param, ...], result: core.Value, loc: Loc
+    ) -> None:
+        """A function whose result exists only while compiling, as a type
+        does, runs then, so it needs every argument then."""
+        if self.run(lambda: core.is_static_only(result), loc):
+            for param in params:
+                param.name.is_static = True
 
     def header(
         self,
@@ -1506,17 +1536,18 @@ class Elaborator:
             alternative = self.check(expr.alternative, type_, ctx)
         return core.If(condition, consequence, alternative), type_
 
-    def let(
-        self, expr: ast.LetExpr, ctx: Context, hint: core.Value | None
-    ) -> tuple[core.Term, core.Value]:
+    def let_value(
+        self, expr: ast.LetExpr, ctx: Context
+    ) -> tuple[core.Name, core.Term, Context]:
+        """The name and value that a binding binds, and the context of
+        what follows it."""
         value, value_type = self.infer(expr.value, ctx)
         text = expr.name or "_"
         name = core.Name(text)
         inner = self.bind_let(ctx, Local(text, name, value_type, expr.is_impl), value)
         if self.run(lambda: core.is_static_only(value_type), expr.loc):
             self.demand(name, expr.loc)
-        body, type_ = self.infer(expr.body, inner, hint)
-        return core.Let(name, value, body), type_
+        return name, value, inner
 
     def bind_let(self, ctx: Context, local: Local, value: core.Term) -> Context:
         """A binding's value is worked out here only if a type asks for it."""
@@ -1825,6 +1856,8 @@ class Matcher:
     elaborator: Elaborator
     expr: ast.MatchExpr
     hint: core.Value | None
+    # The type every arm must have, when the match stands where one is expected.
+    expected: core.Value | None
     types: dict[core.Name, core.Value] = field(default_factory=dict)
     named: dict[int, tuple[core.DataValue, int]] = field(default_factory=dict)
     result: core.Value | None = None
@@ -1849,9 +1882,8 @@ class Matcher:
                     "unreachable-arm",
                     "no value reaches this arm: the arms before it take them all",
                 )
-        if self.result is None:
-            self.result = core.NEVER
-        return core.Let(name, subject, tree), self.result
+        result = self.expected or self.result or core.NEVER
+        return core.Let(name, subject, tree), result
 
     def rows(self, rows: list[Row], ctx: Context, uncovered: str) -> core.Term:
         if not rows:
@@ -2061,6 +2093,8 @@ class Matcher:
                 scope=(Local(text, occurrence, self.types[occurrence]), ctx.scope),
             )
         body = self.expr.arms[row.arm].body
+        if self.expected is not None:
+            return self.elaborator.check(body, self.expected, ctx)
         if self.result is None or is_never(self.result):
             term, type_ = self.elaborator.infer(body, ctx, self.hint)
             escaping = {occurrence for _, occurrence in row.bound}
