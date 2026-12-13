@@ -1,0 +1,40 @@
+load("@rules_cc//cc:defs.bzl", "cc_binary")
+load("@rules_python//python:defs.bzl", "py_library")
+
+py_library(
+    name = "tree_sitter_volute",
+    srcs = ["tree_sitter_volute/__init__.py"],
+    data = [
+        "tree_sitter_volute/__init__.pyi",
+        "tree_sitter_volute/py.typed",
+        ":tree_sitter_volute/_binding.abi3.so",
+    ],
+    imports = ["."],
+    visibility = ["//visibility:public"],
+)
+
+# The extension module, on Python's stable ABI.
+cc_binary(
+    name = "tree_sitter_volute/_binding.abi3.so",
+    srcs = ["tree_sitter_volute/binding.c"],
+    copts = [
+        "-std=c11",
+        "-fvisibility=hidden",
+    ],
+    defines = [
+        "PY_SSIZE_T_CLEAN",
+        "Py_LIMITED_API=0x030E0000",
+    ],
+    linkopts = select({
+        "@platforms//os:macos": [
+            "-undefined",
+            "dynamic_lookup",
+        ],
+        "//conditions:default": [],
+    }),
+    linkshared = True,
+    deps = [
+        "//tree-sitter-volute:parser",
+        "@rules_python//python/cc:current_py_cc_headers",
+    ],
+)

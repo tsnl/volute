@@ -1,0 +1,83 @@
+module(
+    name = "volute",
+    version = "0.1.0",
+)
+
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_cc", version = "0.2.30")
+
+# A hermetic clang, with its own C library headers and runtimes for each target.
+bazel_dep(name = "llvm", version = "0.8.27")
+
+register_toolchains("@llvm//toolchain:all")
+
+# Python, with the packages that uv.lock pins.
+bazel_dep(name = "rules_python", version = "2.5.2")
+
+python = use_extension("@rules_python//python/extensions:python.bzl", "python")
+python.toolchain(
+    is_default = True,
+    python_version = "3.14",
+)
+
+rules_python_config = use_extension("@rules_python//python/extensions:config.bzl", "config")
+rules_python_config.explicit_init_py(default = True)
+
+pip = use_extension("@rules_python//python/extensions:pip.bzl", "pip")
+pip.parse(
+    hub_name = "pip",
+    python_version = "3.14",
+    uv_lock = "//:uv.lock",
+)
+use_repo(pip, "pip")
+
+# wgpu-native, for the GPU tensors in src/tensor, from its release builds.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+WGPU_NATIVE_URL = "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-{}-release.zip"
+
+http_archive(
+    name = "wgpu_native_linux_x86_64",
+    build_file = "//third_party:wgpu_native.BUILD",
+    sha256 = "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a",
+    url = WGPU_NATIVE_URL.format("linux-x86_64"),
+)
+
+http_archive(
+    name = "wgpu_native_linux_aarch64",
+    build_file = "//third_party:wgpu_native.BUILD",
+    sha256 = "015fcdf1dbae82e614a783cc38017e5399ae0927a889fe9b69c9b664bc61b47a",
+    url = WGPU_NATIVE_URL.format("linux-aarch64"),
+)
+
+http_archive(
+    name = "wgpu_native_macos_aarch64",
+    build_file = "//third_party:wgpu_native.BUILD",
+    sha256 = "a5797a37b1adf720bcd5dcffb291edbbd5b7b14be0a3874c28e6393a655a7a3e",
+    url = WGPU_NATIVE_URL.format("macos-aarch64"),
+)
+
+# The tree-sitter command-line tool, which generates the parser in
+# tree-sitter-volute/src from its grammar.
+TREE_SITTER_CLI_URL = "https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.1/tree-sitter-cli-{}.zip"
+
+http_archive(
+    name = "tree_sitter_cli_linux_x86_64",
+    build_file_content = 'exports_files(["tree-sitter"])',
+    sha256 = "c7e686aec16ba17053c2e6fd87600ccb10cf8ba3d055756b17e756d538e11114",
+    url = TREE_SITTER_CLI_URL.format("linux-x64"),
+)
+
+http_archive(
+    name = "tree_sitter_cli_linux_aarch64",
+    build_file_content = 'exports_files(["tree-sitter"])',
+    sha256 = "3c0d0113cae3fea36f2336c271cbdacbcdb349edb006319155652b9386803c55",
+    url = TREE_SITTER_CLI_URL.format("linux-arm64"),
+)
+
+http_archive(
+    name = "tree_sitter_cli_macos_aarch64",
+    build_file_content = 'exports_files(["tree-sitter"])',
+    sha256 = "6362cda144b6e45d92c739d4eafb7e3c322f0545b0b959b4f7ca7d53fb3300fa",
+    url = TREE_SITTER_CLI_URL.format("macos-arm64"),
+)

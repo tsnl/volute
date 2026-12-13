@@ -1,0 +1,23 @@
+struct Pair { a: UInt16, b: Int64 }
+
+enum Tag
+  | One { n: Int32 }
+  | Two { x: Int32, y: Int32 }
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() =
+    let i: USize = 1 in
+    let p = [Pair { a = 7, b = -10 }, Pair { a = 42, b = 999999999999 }][i] in
+    let t = [Tag::One { n = 3 }, Tag::Two { x = 4, y = 5 }][i] in
+    let sum =
+      match t with
+        | Tag::One { n } -> n
+        | Tag::Two { x, y } -> x + y
+    in
+    let zeros: [16]UInt8 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] in
+    Main::show(fmt("{} {} {} {}", p.a, p.b, sum, zeros[3] + zeros[0]))

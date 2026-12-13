@@ -1,0 +1,36 @@
+trait Convert<To> =
+  def convert(self) -> To
+
+impl Int32: Convert<Float32> =
+  def convert(self) -> Float32 = Float32(self)
+
+impl Int32: Convert<Text> =
+  def convert(self) -> Text = fmt("int({})", self)
+
+impl Int32: Convert<Int64> =
+  def convert(self) -> Int64 = Int64(self)
+
+struct Helpers
+  def convert_via<A, B: Convert<A>>(b: B) -> A = b.convert()
+
+trait Feed<T> =
+  def feed(self, item: T) -> Int64
+
+struct Holder<A> { acc: A }
+
+for<A: Add, B: Convert<A>>
+impl Holder<A>: Feed<B> =
+  def feed(self, item: B) -> Int64 =
+    let _ = self.acc + item.convert() in
+    42
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() =
+    let h = Holder<Int64> { acc = 10 } in
+    let n: Int32 = 5 in
+    Main::show(h.feed(n))

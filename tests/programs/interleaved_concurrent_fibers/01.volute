@@ -1,0 +1,35 @@
+struct Handoff
+  def start_b(first_msg: Text, ka: Cont<Text>) =
+    let tb = Task::start(FiberB { ka = ka, incoming = first_msg }, Task::default_stack_size()) in
+    tb.run()
+
+  def bounce(reply: Text, other: Cont<Text>, self_k: Cont<Text>) =
+    other.resume(reply);
+    # Wait: `other` runs until it completes or hands back; here `self_k` is resumed next.
+    let _ = self_k in
+    ()
+
+struct FiberB { ka: Cont<Text>, incoming: Text }
+
+impl FiberB: TaskFn =
+  def run(self) =
+    Print::print(fmt("B got {}\n", self.incoming));
+    self.ka.resume(fmt("pong{}", 1))
+
+struct FiberA { tag: Int32 }
+
+impl FiberA: TaskFn =
+  def run(self) =
+    Print::print("A start\n");
+    let r1 = await Handoff::start_b(fmt("ping{}", self.tag)) in
+    Print::print(fmt("A got {}\n", r1));
+    let r2 = await Handoff::start_b(fmt("ping{}", self.tag + 1)) in
+    Print::print(fmt("A done {}\n", r2))
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() = Task::start(FiberA { tag = 1 }, Task::default_stack_size()).run()

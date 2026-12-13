@@ -1,14 +1,8 @@
-#if defined(__APPLE__)
-#define VOLUTE_SYM(name) _##name
-#else
-#define VOLUTE_SYM(name) name
-#endif
-
 .text
 .p2align 4
 
-.globl VOLUTE_SYM(volute_fcontext_jump)
-VOLUTE_SYM(volute_fcontext_jump):
+.globl volute_fcontext_jump
+volute_fcontext_jump:
     .cfi_startproc
     pushq %rbp
     pushq %rbx
@@ -29,8 +23,8 @@ VOLUTE_SYM(volute_fcontext_jump):
     .cfi_endproc
 
 .p2align 4
-.globl VOLUTE_SYM(volute_fcontext_ontop)
-VOLUTE_SYM(volute_fcontext_ontop):
+.globl volute_fcontext_ontop
+volute_fcontext_ontop:
     .cfi_startproc
     pushq %rbp
     pushq %rbx
@@ -51,8 +45,8 @@ VOLUTE_SYM(volute_fcontext_ontop):
     .cfi_endproc
 
 .p2align 4
-.globl VOLUTE_SYM(volute_fcontext_make)
-VOLUTE_SYM(volute_fcontext_make):
+.globl volute_fcontext_make
+volute_fcontext_make:
     .cfi_startproc
     movq %rdi, %rax
     andq $-16, %rax
@@ -81,6 +75,4 @@ volute_fcontext_trampoline:
     ud2
     .cfi_endproc
 
-#if defined(__linux__)
 .section .note.GNU-stack,"",@progbits
-#endif

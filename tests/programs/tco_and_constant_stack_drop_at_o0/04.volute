@@ -1,0 +1,23 @@
+enum EvenNode
+  | End
+  | More { v: Int32, next: Arc<OddNode> }
+
+enum OddNode
+  | Stop
+  | Next { a: Int32, b: Int32, next: Arc<EvenNode> }
+
+struct Chain
+  def build_even(n: Int32, acc: Arc<EvenNode>) -> Arc<EvenNode> = if n == 0 then acc else Chain::build_odd(n - 1, Arc::new(OddNode::Next { a = n, b = n, next = acc }))
+
+  def build_odd(n: Int32, acc: Arc<OddNode>) -> Arc<EvenNode> = if n == 0 then Arc::new(EvenNode::More { v = 0, next = acc }) else Chain::build_even(n - 1, Arc::new(EvenNode::More { v = n, next = acc }))
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() =
+    let c = Chain::build_even(500000, Arc::new(EvenNode::End)) in
+    let _ = c in
+    Main::show(1)

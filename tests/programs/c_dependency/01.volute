@@ -1,0 +1,5 @@
+struct Counter
+  extern def next(count: Int32) noa -> Int32 from "host_counter_next"
+
+struct Main
+  def main() = if Counter::next(Counter::next(1)) == 5 then () else Panic::trap()

@@ -1,0 +1,46 @@
+trait Base<T> =
+  def base(self) -> T
+
+trait Child<U>: Base<Option<U>> =
+  def peek(self) -> Option<U> = self.base()
+
+struct Holder<T> { value: T }
+
+for<T>
+impl Holder<T>: Base<Option<T>> =
+  def base(self) -> Option<T> = Option::Some { value = self.value }
+
+for<T>
+impl Holder<T>: Child<T>
+
+struct Helpers
+  def via_child<U, S: Child<U>>(s: S) -> Option<U> = s.peek()
+
+  def via_base<U, S: Child<U>>(s: S) -> Option<U> = s.base()
+
+  def forward_child<V, R: Child<V>>(r: R) -> Option<V> = Helpers::via_child(r)
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() =
+    let h = Holder { value = 99 } in
+    let r1 =
+      match Helpers::via_child(h) with
+        | Option::Some { value } -> value
+        | Option::None -> 0
+    in
+    let r2 =
+      match Helpers::forward_child(h) with
+        | Option::Some { value } -> value
+        | Option::None -> 0
+    in
+    let r3 =
+      match Helpers::via_base(h) with
+        | Option::Some { value } -> value
+        | Option::None -> 0
+    in
+    Main::show(fmt("{} {} {}", r1, r2, r3))

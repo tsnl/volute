@@ -1,10 +1,10 @@
 # `volute`
 
 A small, pure functional, value-oriented programming language with Perceus
-reference counting, guaranteed `tailcc` tail-call optimization,
-stackful coroutines, and an LLVM IR backend (`llvmlite` + `clang` + `ninja`)
-targeting 64-bit native executables (`x86_64` / `aarch64` on Linux, macOS, and
-Windows).
+reference counting, guaranteed `tailcc` tail-call optimization, stackful
+coroutines, and an LLVM IR backend (`llvmlite`), built by Bazel with `clang`
+into 64-bit native executables (`x86_64` and `aarch64` on Linux and Windows,
+`aarch64` on macOS).
 
 ```volute
 struct Vec2 { x: Float32, y: Float32 }
@@ -65,40 +65,78 @@ struct Print
 - **LLVM (`llvmlite`) backend & guaranteed TCO**: emits LLVM 18+ IR with
   `tailcc` (`musttail call tailcc` gives arbitrary-signature O(1)-stack tail
   calls even at `-O0`), thin C FFI wrappers, a C ABI header, and a single
-  native C11 runtime (`volute/runtime/`) compiled and linked with `clang` and
-  bundled `ninja`.
+  native C11 runtime (`volute/runtime/`), built and linked by Bazel with
+  `clang`.
 
 See [doc/language.md](doc/language.md) for the full language, compiler, and
 runtime reference, and [examples/](examples/) for runnable programs.
 
 ## Build and run
 
-Requires `clang` (`ninja` is bundled via PyPI in the project venv; `shell.nix`
-provides the full toolchain). Pass a source file containing a `Main` struct
-with a zero-argument static `main` method (or pass `--entry <Struct>` to
-override):
+Bazel builds Volute programs, run through `bazelisk`, which fetches the version
+in `.bazelversion`. The compiler writes each program's LLVM IR, its C wrappers
+and its C header. A hermetic clang that Bazel downloads (the
+[`llvm`](https://github.com/hermeticbuild/hermetic-llvm) module), with its own
+C library headers and runtimes for each target, builds them and links them with
+the runtime. Bazel brings its own Python and the packages `uv.lock` pins, so
+building needs only `bazelisk`:
 
 ```sh
-uv run volute build examples/hello_world.volute
-uv run volute run examples/hello_world.volute
-uv run volute build examples/hello_world.volute -O2
-uv run volute build examples/hello_world.volute --target aarch64-unknown-linux-gnu
+bazelisk run //examples:hello_world
+bazelisk build -c opt //examples:fibonacci
+bazelisk test //...
 ```
 
-Outputs are written under `build/volute/` (`.ast`, `.ll`, `_ffi.c`, `.h`,
-`build.ninja`, and the linked native executable). Pass `--target <triple>`
-for 64-bit `{linux, macos, windows}` × `{x86_64, aarch64}`, and `-O0`..`-O3`,
-`-Os`, or `-Oz` to set the optimization level (enabling `-flto` at `-O1`+).
-A target other than the host needs a `clang` that can compile and link for it,
-with that target's C library; `shell.nix` provides the host's alone. CI builds
-and runs programs on x86-64 Linux, aarch64 Linux and aarch64 macOS. The Windows
-targets and x86-64 macOS are not tested.
+A program is a `volute_binary`, which runs `Main`'s `main` (or pass
+`entry = "<Struct>"`). Its `deps` are the `volute_library` targets it imports,
+and the `cc_library` targets that define its `extern def`s:
+
+```starlark
+load("//bazel:defs.bzl", "volute_binary")
+
+volute_binary(
+    name = "tensor_demo",
+    src = "tensor_demo.volute",
+    deps = [
+        "//src:tensor",
+        "//src/tensor:cpu",
+        "//src/tensor:gpu",
+        "//src/tensor:sym",
+    ],
+)
+```
+
+`src/tensor/BUILD.bazel` gives the GPU tensors a `cc_library` of their C over
+wgpu-native, which Bazel downloads, so `bazelisk run //app:tensor_demo` trains a
+small network on the GPU (on Linux, given a Vulkan driver).
+
+Bazel's platform sets the `cfg(os = ..., arch = ...)` a program is compiled
+for, and `select()` picks a C library for a platform. The toolchain
+cross-compiles from any of them: `bazelisk build
+--platforms=@llvm//platforms:windows_x86_64 //examples:hello_world` writes a
+Windows executable. CI builds and runs programs on x86-64 Linux, aarch64 Linux
+and aarch64 macOS; Windows executables build, but have never run.
+
+`bazelisk run //volute:volutec -- compile FILE.volute -o OUT` writes
+`OUT.ast`, `OUT.ll`, `OUT_ffi.c` and `OUT.h`; `--target <triple>` picks the
+platform.
 
 ## Development
 
-Targets Python 3.14 and C11 (`shell.nix` provides the full toolchain):
+Targets Python 3.14 and C11, with `bazelisk` and `uv`:
 
-- `make` — generate the Tree-sitter parser, sync `.venv`, and run `ruff`,
-  strict `basedpyright` (no explicit or inferred `Any`), and `volute format --check`.
-- `make test` — run the test suite (`uv run --locked pytest tests/`).
-- `make format` — format Python and Volute files.
+- `bazelisk test //...` — the compiler's tests, a check that the parser in
+  `tree-sitter-volute/src` is what `grammar.js` generates, and every program in
+  `tests/programs` and `examples/`, each of which must print its `.out` file
+  (or, without one, fail).
+- `bazelisk run //bazel:check` — `ruff`, strict `basedpyright` (no explicit or
+  inferred `Any`) and `volute format --check`; uv installs the tools from
+  `uv.lock`.
+- `bazelisk run //bazel:format` — format Python and Volute files.
+- `bazelisk run //tree-sitter-volute:generate` — generate the parser from
+  `grammar.js`, after changing it.
+- `bazelisk run //tests:fuzz -- tests/programs/fuzz SEED ROUNDS` — write random
+  programs with what they must print, for `bazelisk test` to run.
+
+On NixOS, which keeps bash out of `/bin`, `tools/bazel` and `.bazelrc` point
+Bazel at the system's; what Bazel downloads runs through nix-ld.

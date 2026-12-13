@@ -1,0 +1,51 @@
+"""Run a Volute program and check how it ends.
+
+    run_program.py PROGRAM [EXPECTED]
+    run_program.py PROGRAM --fails
+
+A program passes when it exits 0, prints exactly what the file EXPECTED holds
+(or nothing) and writes nothing to stderr, where the runtime reports a leak.
+With `--fails`, a program passes when it exits with any other status.
+"""
+
+import difflib
+import subprocess
+import sys
+from pathlib import Path
+
+__all__: tuple[str, ...] = ()
+
+
+#
+# Public API
+#
+
+
+def main(program: str, *expectation: str) -> str | None:
+    """What went wrong, or nothing."""
+    result = subprocess.run((program,), capture_output=True, text=True, check=False)
+    if expectation == ("--fails",):
+        return None if result.returncode else f"{program} exited 0; it should fail"
+    expected = Path(expectation[0]).read_text(encoding="utf-8") if expectation else ""
+    return problems(result, expected) or None
+
+
+def problems(result: subprocess.CompletedProcess[str], expected: str) -> str:
+    found: list[str] = []
+    if result.returncode:
+        found.append(f"exit status {result.returncode}")
+    if result.stderr:
+        found.append(f"stderr:\n{result.stderr}")
+    if result.stdout != expected:
+        diff = difflib.unified_diff(
+            expected.splitlines(keepends=True),
+            result.stdout.splitlines(keepends=True),
+            "expected",
+            "printed",
+        )
+        found.append("".join(diff))
+    return "\n".join(found)
+
+
+if __name__ == "__main__":
+    sys.exit(main(*sys.argv[1:]))

@@ -417,11 +417,12 @@ expressions up to bitwise XOR (`^`) directly; wrap forms containing bare `|`
 
 Use prefix `cfg(...)` attributes before a top-level `struct`, `enum`, `trait`,
 `impl`, or `import` group to select definitions for a build. `os` (`linux`,
-`macos`, or `windows`) and `arch` (`x86_64` or `aarch64`) are derived from
-`--target <triple>` (defaulting to the host machine's 64-bit triple).
-Comma-separated predicates (and multiple stacked `cfg(...)` attributes) must all
-match. To gate individual methods on a type, place them in a `cfg(...) impl`
-block:
+`macos`, or `windows`) and `arch` (`x86_64` or `aarch64`; macOS is `aarch64`
+only) are derived from the Bazel platform a program is built for (or from
+`volute compile --target <triple>`, defaulting to the host machine's 64-bit
+triple). Comma-separated predicates (and multiple stacked `cfg(...)`
+attributes) must all match. To gate individual methods on a type, place them in
+a `cfg(...) impl` block:
 
 ```volute
 struct Clock
@@ -455,6 +456,12 @@ declared signatures. Aggregate parameters are passed to C as `const` pointers
 `VoluteHostRef` returns are bridged via thin generated C wrappers in
 `<entry>_ffi.c`.
 
+The C that defines `extern def`s is not named in Volute. Bazel builds it: a
+`cc_library` in the `deps` of the program's `volute_binary`, or of a
+`volute_library` it imports, is compiled and linked into the program, and
+`select()` chooses one for a platform. Its C can include `volute_runtime.h`
+from the `//volute/runtime` target.
+
 Compiler-supplied intrinsics use the parallel `intrinsic def` form (allowed
 only in the standard library namespaces `prelude` and `std`), which may take
 type parameters and binds to built-in compiler lowering rather than a host import.
@@ -470,11 +477,13 @@ nullable `void *` in parameters and nullable `VoluteHostRef` in return types).
 Each `.volute` file is a module:
 
 - **Library modules** live under `src/` relative to the current working
-  directory, named by path without `.volute`: `src/geo/points.volute` is
-  `geo.points`, and `src/geo.volute` is `geo` (with submodules under
-  `src/geo/`).
+  directory (the workspace root, under Bazel), named by path without
+  `.volute`: `src/geo/points.volute` is `geo.points`, and `src/geo.volute` is
+  `geo` (with submodules under `src/geo/`). Under Bazel, a `volute_library`
+  lists each module, and the libraries it imports in its `deps`.
 - **Entry-point scripts** (such as `examples/*.volute` or `app/*.volute`) are
-  passed by path to `volute build` / `volute run` and cannot be imported.
+  the `src` of a `volute_binary`, or passed by path to `volute compile`, and
+  cannot be imported.
 - **Standard library namespaces** (`prelude`, `std`, and their submodules) are
   reserved and loaded from `volute/lib/`. The prelude
   (`volute/lib/prelude.volute`) is imported automatically by every module and
@@ -535,9 +544,16 @@ set of impls. Method calls only consider impls in scope at the call site.
   (`<entry>.h`). A call that can suspend with owned locals live across it is an
   `invoke` whose landing pad drops them, which is what cancelling a task runs;
   calls to `noa` and `extern` functions need none.
-- `volute/dist.py` — writes `.ll`, `_ffi.c`, `.h`, and `build.ninja`, invokes
-  bundled PyPI `ninja` with `clang --target=<triple>` (and `-flto` at `-O1`+),
-  and drives `volute build` / `volute run`.
+- `volute/cli.py` — `volute compile` writes the program's syntax tree
+  (`.ast`), `.ll`, `_ffi.c`, and `.h`.
+- `bazel/defs.bzl` — `volute_library`, `volute_binary` and `volute_test`. Bazel
+  runs `volute compile` with its own Python, compiles the `.ll` with
+  the C toolchain's clang and its flags (`-c opt` gives `-O2`), and links it
+  with `_ffi.c`, the runtime (`//volute/runtime`) and the C libraries in
+  `deps`. The C toolchain is the hermetic clang of the `llvm` module, which
+  brings each target's C library headers and runtimes and cross-compiles.
+  `bazelisk build //examples:hello_world_volute --output_groups=ast,ll` shows
+  a program's syntax tree and IR.
 
 ### C runtime
 
@@ -554,6 +570,6 @@ A single native C11 runtime lives under `volute/runtime/`:
 - `fcontext_<arch>_<abi>.S` switch stacks, one file for each of x86-64 and
   AArch64 under the System V / AAPCS64 and Windows ABIs.
 
-CI runs the tests on x86-64 Linux, aarch64 Linux and aarch64 macOS. For the
-Windows targets and x86-64 macOS the tests emit IR and assemble the context
-switches, and nothing is linked or run.
+CI runs every Bazel test, and the programs again optimized, on x86-64 Linux,
+aarch64 Linux and aarch64 macOS, and cross-compiles the runtime for the Windows
+targets, where no program has run yet.

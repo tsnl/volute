@@ -1,0 +1,39 @@
+struct Box<T> { value: T }
+  def make(value: T) -> Box<T> = Box { value = value }
+
+  def get(self) -> T = self.value
+
+enum Tree<T>
+  | Leaf
+  | Node { value: T }
+
+  def leaf() -> Tree<T> = Tree::Leaf
+
+  def node(value: T) -> Tree<T> = Tree::Node { value = value }
+
+  def value_or(self, other: T) -> T =
+    match self with
+      | Tree::Leaf -> other
+      | Tree::Node { value } -> value
+
+struct Shown<T: Display> { value: T }
+  def make(value: T) -> Shown<T> = Shown { value = value }
+
+struct Pair<A, B> { a: A, b: B }
+  def swap(self) -> Pair<B, A> = Pair { a = self.b, b = self.a }
+
+impl Pair<Int32, Int32> =
+  def zero() -> Pair<Int32, Int32> = Pair { a = 0, b = 0 }
+
+impl Pair<Bool, Bool> =
+  def zero() -> Pair<Bool, Bool> = Pair { a = false, b = false }
+
+struct Plain
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() = Main::show(Pair<Int32, Int32>::zero().a)

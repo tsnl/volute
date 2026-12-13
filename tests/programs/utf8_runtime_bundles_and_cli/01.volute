@@ -1,0 +1,7 @@
+struct Main
+  def main() =
+    Print::print_utf8("héllo 🌍\n");
+    Print::print_utf8("done")
+
+struct Print
+  extern def print_utf8(text: Text) from "volute_runtime__print_utf8"

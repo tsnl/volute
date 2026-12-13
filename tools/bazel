@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Bazelisk runs this file in Bazel's place. Bazel runs `bazel run` through
+# /bin/bash, which NixOS does not have, so it gets the bash running this file.
+[ -x /bin/bash ] || export BAZEL_SH="${BAZEL_SH:-$BASH}"
+exec "$BAZEL_REAL" "$@"

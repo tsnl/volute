@@ -1,0 +1,13 @@
+struct Identity
+  def id<T>(x: T) -> T = x
+
+struct Main
+  def value() -> Int32 =
+    let first = Identity::id(4) in
+    if Identity::id(true) then first else 0
+
+impl Main =
+  def main() = ValuePrint::print(fmt("{}\n", Main::value()))
+
+struct ValuePrint
+  extern def print(text: Text) from "volute_runtime__print_utf8"

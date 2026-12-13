@@ -94,7 +94,7 @@ All advice applies to both Python and Volute unless explicitly specified or inap
 -   Check your code for formatting.
     -   If all parameters of a function don't fit on one line, insert a trailing comma and split parameters, one
         per-line.
-    -   (Python) Use `make format` to enforce formatting.
+    -   Use `bazelisk run //bazel:format` to enforce formatting.
 
 -   (Volute) Indent by two spaces. Use ML-style `let ... in` bindings and `;` for sequencing:
 

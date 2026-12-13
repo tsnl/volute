@@ -1,0 +1,15 @@
+struct Body
+
+impl Body: TaskFn =
+  def run(self) = ()
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() =
+    let t = Task::start(Body {}, Task::default_stack_size()) in
+    t.run();
+    t.run()

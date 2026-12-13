@@ -1,0 +1,33 @@
+trait Combine<Rhs = Self, Out = Self> =
+  def combine(self, other: Rhs) -> Out
+
+struct Vec2 { x: Float32, y: Float32 }
+
+impl Int32: Combine =
+  def combine(self, other: Int32) -> Int32 = self + other
+
+impl Vec2: Combine<Float32> =
+  def combine(self, other: Float32) -> Vec2 = Vec2 { x = self.x * other, y = self.y * other }
+
+impl Vec2: Combine<Vec2, Float32> =
+  def combine(self, other: Vec2) -> Float32 = self.x * other.x + self.y * other.y
+
+struct Helpers
+  def double_combine<T: Combine>(x: T) -> T = x.combine(x)
+
+  def scale<T: Combine<Float32>>(x: T, s: Float32) -> T = x.combine(s)
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() =
+    let v = Vec2 { x = 2.0, y = 3.0 } in
+    let scaled = v.combine(4.0) in
+    let ufcs = Combine<Float32>::combine(v, 3.0) in
+    let dot = Combine<Vec2, Float32>::combine(v, Vec2 { x = 5.0, y = 6.0 }) in
+    let dc = Helpers::double_combine(21) in
+    let sc = Helpers::scale(v, 2.0) in
+    Main::show(fmt("{} {} {} {} {} {} {} {}", scaled.x, scaled.y, ufcs.x, ufcs.y, dot, dc, sc.x, sc.y))

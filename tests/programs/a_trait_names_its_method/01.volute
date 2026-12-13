@@ -1,0 +1,29 @@
+trait A =
+  def name(self) -> Text
+
+  def twice<T>(self, value: T) -> T = value
+
+trait B =
+  def name(self) -> Text
+
+struct S
+
+impl S: A =
+  def name(self) -> Text = "a"
+
+impl S: B =
+  def name(self) -> Text = "b"
+
+struct G
+  def both<T: A + B>(value: T) -> Text = A::name(value).concat(B::name(value))
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() =
+    Main::show(fmt("{}{}{}", A::name(S {}), B::name(S {}), G::both(S {})));
+    Main::show(A::twice<Int32>(S {}, 7));
+    Main::show(A::twice(S {}, 8))

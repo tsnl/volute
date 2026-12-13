@@ -1,0 +1,51 @@
+load("@rules_cc//cc:defs.bzl", "cc_library")
+load("@rules_python//python:defs.bzl", "py_binary", "py_test")
+
+# The parser tree-sitter generates from grammar.js, as committed in src/.
+cc_library(
+    name = "parser",
+    srcs = ["src/parser.c"],
+    hdrs = glob(["src/tree_sitter/*.h"]),
+    copts = [
+        "-std=c11",
+        "-fvisibility=hidden",
+    ],
+    defines = ["TREE_SITTER_HIDE_SYMBOLS"],
+    includes = ["src"],
+    visibility = ["//tree-sitter-volute/bindings/python:__pkg__"],
+)
+
+alias(
+    name = "tree_sitter_cli",
+    actual = select({
+        "//bazel:linux_x86_64": "@tree_sitter_cli_linux_x86_64//:tree-sitter",
+        "//bazel:linux_aarch64": "@tree_sitter_cli_linux_aarch64//:tree-sitter",
+        "//bazel:macos_aarch64": "@tree_sitter_cli_macos_aarch64//:tree-sitter",
+    }),
+)
+
+GRAMMAR = [
+    "grammar.js",
+    "tree-sitter.json",
+    ":tree_sitter_cli",
+]
+
+# `bazelisk run //tree-sitter-volute:generate` writes src/ from grammar.js.
+py_binary(
+    name = "generate",
+    srcs = ["generate.py"],
+    args = ["$(rootpath :tree_sitter_cli)"],
+    data = GRAMMAR,
+)
+
+py_test(
+    name = "generated_test",
+    size = "small",
+    srcs = ["generate.py"],
+    args = [
+        "$(rootpath :tree_sitter_cli)",
+        "--check",
+    ],
+    data = GRAMMAR + glob(["src/**"]),
+    main = "generate.py",
+)

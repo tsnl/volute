@@ -1,0 +1,27 @@
+trait Sink =
+  def write(self, text: Text)
+
+  def line(self, text: Text) = self.write(fmt("{}\n", text))
+
+struct Console { tag: Int32 }
+
+impl Console: Sink =
+  extern def write(self, text: Text) from "volute_runtime__write_to"
+
+struct Null
+
+impl Null: Sink =
+  extern def write(self, text: Text) from "volute_runtime__print_utf8"
+
+struct G
+  def twice<S: Sink>(sink: S, text: Text) =
+    sink.line(text);
+    sink.line(text)
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() = G::twice(Null {}, "to a trait")

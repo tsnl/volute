@@ -1,0 +1,80 @@
+derive(PartialEq, Eq)
+struct Vec2 { x: Int32, y: Int32 }
+
+impl Vec2: Display =
+  def display(self) -> Text = fmt("({}, {})", self.x, self.y)
+
+impl Vec2: Add =
+  def add(self, other: Vec2) noa -> Vec2 = Vec2 { x = self.x + other.x, y = self.y + other.y }
+
+impl Vec2: Sub =
+  def sub(self, other: Vec2) noa -> Vec2 = Vec2 { x = self.x - other.x, y = self.y - other.y }
+
+impl Vec2: Mul =
+  def mul(self, other: Vec2) noa -> Vec2 = Vec2 { x = self.x * other.x, y = self.y * other.y }
+
+impl Vec2: Div =
+  def div(self, other: Vec2) noa -> Vec2 = Vec2 { x = self.x / other.x, y = self.y / other.y }
+
+impl Vec2: Rem =
+  def rem(self, other: Vec2) noa -> Vec2 = Vec2 { x = self.x % other.x, y = self.y % other.y }
+
+impl Vec2: Neg =
+  def neg(self) noa -> Vec2 = Vec2 { x = -self.x, y = -self.y }
+
+derive(PartialEq, Eq)
+struct Bits { raw: UInt32 }
+
+impl Bits: BitAnd =
+  def bit_and(self, other: Bits) noa -> Bits = Bits { raw = self.raw & other.raw }
+
+impl Bits: BitOr =
+  def bit_or(self, other: Bits) noa -> Bits = Bits { raw = self.raw | other.raw }
+
+impl Bits: BitXor =
+  def bit_xor(self, other: Bits) noa -> Bits = Bits { raw = self.raw ^ other.raw }
+
+impl Bits: BitNot =
+  def bit_not(self) noa -> Bits = Bits { raw = ~self.raw }
+
+impl Bits: Shl =
+  def shl(self, other: Bits) noa -> Bits = Bits { raw = self.raw << other.raw }
+
+impl Bits: Shr =
+  def shr(self, other: Bits) noa -> Bits = Bits { raw = self.raw >> other.raw }
+
+struct Flag { on: Bool }
+
+impl Flag: Not =
+  def not(self) noa -> Flag = Flag { on = !self.on }
+
+derive(PartialEq, Eq)
+struct Score { value: Int32 }
+
+impl Score: PartialOrd =
+  def lt(self, other: Score) noa -> Bool = self.value < other.value
+
+impl Score: Ord
+
+struct Ops
+  def add_twice<T: Add>(a: T, b: T) -> T = a + b + b
+
+  def clamp<T: PartialOrd>(x: T, lo: T, hi: T) -> T =
+    if x < lo then
+      lo
+    else if x > hi then
+      hi
+    else
+      x
+
+  def sum_noa(a: Vec2, b: Vec2) noa -> Vec2 = a + -b
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() =
+    Main::show(Ops::clamp(10, 0, 5));
+    Main::show(Ops::clamp(Score { value = 1 }, Score { value = 2 }, Score { value = 9 }).value)

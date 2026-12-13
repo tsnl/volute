@@ -1,0 +1,7 @@
+drop(1)
+inner_res=42 1 inner1
+drop(2)
+outer_done 2 outer2
+drop(1)
+drop(2)
+outer_abandoned

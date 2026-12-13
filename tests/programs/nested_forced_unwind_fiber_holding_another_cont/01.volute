@@ -1,0 +1,39 @@
+struct extern Guard
+  extern def make(id: Int32) -> Guard from "test_guard"
+
+  extern def id(self) -> Int32 from "test_guard_id"
+
+struct Ops
+  def handoff_to_x(ky: Cont<Int32>) = Task::start(FiberX { ky = ky }, Task::default_stack_size()).run()
+
+  def abandon_x(kx: Cont<Int32>) =
+    Print::print("drop_x\n");
+    let _ = kx in
+    Print::print("after_x\n")
+
+struct FiberY
+
+impl FiberY: TaskFn =
+  def run(self) =
+    let gy = Guard::make(1) in
+    let label = fmt("y{}", 1) in
+    let v = await Ops::handoff_to_x() in
+    Print::print(fmt("UNREACHABLE {} {} {}\n", v, gy.id(), label))
+
+struct FiberX { ky: Cont<Int32> }
+
+impl FiberX: TaskFn =
+  def run(self) =
+    let gx = Guard::make(2) in
+    let label = fmt("x{}", 2) in
+    let v = await Ops::abandon_x() in
+    self.ky.resume(v);
+    Print::print(fmt("UNREACHABLE {} {}\n", gx.id(), label))
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() = Task::start(FiberY {}, Task::default_stack_size()).run()

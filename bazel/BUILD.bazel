@@ -1,0 +1,41 @@
+load("@rules_python//python:defs.bzl", "py_binary")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["run_program.py"])
+
+# `bazelisk run //bazel:check` checks the source tree; `//bazel:format` formats it.
+[
+    py_binary(
+        name = name,
+        srcs = ["lint.py"],
+        args = flags,
+        main = "lint.py",
+        deps = ["//volute"],
+    )
+    for name, flags in [
+        (
+            "check",
+            ["--check"],
+        ),
+        ("format", []),
+    ]
+]
+
+# A setting for each platform that Volute builds for.
+[
+    config_setting(
+        name = os + "_" + cpu,
+        constraint_values = [
+            "@platforms//os:" + os,
+            "@platforms//cpu:" + cpu,
+        ],
+    )
+    for os, cpu in [
+        ("linux", "x86_64"),
+        ("linux", "aarch64"),
+        ("macos", "aarch64"),
+        ("windows", "x86_64"),
+        ("windows", "aarch64"),
+    ]
+]

@@ -1,0 +1,52 @@
+load("@rules_cc//cc:defs.bzl", "cc_library")
+load("//bazel:defs.bzl", "volute_library")
+
+package(default_visibility = ["//visibility:public"])
+
+volute_library(
+    name = "shape",
+    srcs = ["shape.volute"],
+)
+
+volute_library(
+    name = "cpu",
+    srcs = ["cpu.volute"],
+    deps = [
+        ":shape",
+        "//src:tensor",
+    ],
+)
+
+volute_library(
+    name = "sym",
+    srcs = ["sym.volute"],
+    deps = [
+        ":shape",
+        "//src:tensor",
+    ],
+)
+
+volute_library(
+    name = "gpu",
+    srcs = [
+        "gpu.volute",
+        "shaders/kernels.wgsl",
+    ],
+    deps = [
+        ":cpu",
+        ":shape",
+        ":wgpu_bridge",
+        "//src:tensor",
+    ],
+)
+
+# The `extern def`s of gpu.volute, over wgpu-native.
+cc_library(
+    name = "wgpu_bridge",
+    srcs = ["wgpu_native.c"],
+    copts = ["-std=c11"],
+    deps = [
+        "//third_party:wgpu_native",
+        "//volute/runtime",
+    ],
+)

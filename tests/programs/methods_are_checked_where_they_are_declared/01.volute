@@ -1,0 +1,31 @@
+trait Named =
+  def name(self) -> Text
+
+trait Loud: Named =
+  def shout(self) -> Text = fmt("{}!", self.name())
+
+trait Pick =
+  def pick<U>(self, value: U) -> U
+
+struct S { n: Int32 }
+
+impl S: Named =
+  def name(self) -> Text = "s"
+
+impl S: Loud
+
+impl S: Pick =
+  def pick<V>(self, value: V) -> V = value
+
+struct G
+  def twice<T: Loud>(x: T) -> Text = fmt("{}{}", x.shout(), x.name())
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() =
+    Main::show(G::twice(S { n = 2 }));
+    Main::show(S { n = 2 }.pick(3))

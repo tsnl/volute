@@ -1,0 +1,45 @@
+struct extern Guard
+  extern def make(id: Int32) -> Guard from "test_guard"
+
+  extern def id(self) -> Int32 from "test_guard_id"
+
+struct Held { guard: Guard, label: Text }
+
+struct Ops
+  def outer_abandon(k: Cont<Int32>) =
+    let _ = k in
+    Print::print("abandoned\n")
+
+  def resume_then_abandon(use_bind: Bool, ki: Cont<Held>) =
+    let payload = Held { guard = Guard::make(7), label = fmt("res{}", 7) } in
+    if use_bind then
+      ki.bind(payload).run();
+      let _ = await Ops::outer_abandon() in
+      ()
+    else
+      ki.resume(payload);
+      let _ = await Ops::outer_abandon() in
+      ()
+
+struct Inner { use_bind: Bool }
+
+impl Inner: TaskFn =
+  def run(self) =
+    let gi = Guard::make(1) in
+    let r = await Ops::resume_then_abandon(self.use_bind) in
+    Print::print(fmt("UNREACHABLE {} {}\n", gi.id(), r.label))
+
+struct Outer { use_bind: Bool }
+
+impl Outer: TaskFn =
+  def run(self) = Task::start(Inner { use_bind = self.use_bind }, Task::default_stack_size()).run()
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() =
+    Task::start(Outer { use_bind = false }, Task::default_stack_size()).run();
+    Task::start(Outer { use_bind = true }, Task::default_stack_size()).run()

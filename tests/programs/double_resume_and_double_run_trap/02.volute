@@ -1,0 +1,20 @@
+struct Bad
+  def both(k: Cont<Int32>) =
+    let t = k.bind(1) in
+    let _ = t in
+    k.resume(2)
+
+struct Body
+
+impl Body: TaskFn =
+  def run(self) =
+    let _ = await Bad::both() in
+    ()
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() = Task::start(Body {}, Task::default_stack_size()).run()

@@ -1,0 +1,15 @@
+struct Guarded
+  def pick(ok: Bool, msg: Text) -> Text =
+    if ok then
+      msg
+    else
+    ( Print::print("err\n");
+      Panic::trap() )
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() = Main::show(Guarded::pick(true, fmt("ok{}", 1)))

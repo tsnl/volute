@@ -1,0 +1,20 @@
+# A task is cancelled while it holds text: unwinding its stack drops the text,
+# and the program ends with nothing leaked.
+struct Ops
+  def abandon(k: Cont<Int32>) =
+    let _ = k in
+    ()
+
+struct Holder
+
+impl Holder: TaskFn =
+  def run(self) =
+    let held = fmt("held {}", 1) in
+    let resumed = await Ops::abandon() in
+    Check::unreachable(fmt("{} {}", held, resumed))
+
+struct Check
+  def unreachable(text: Text) = Panic::trap()
+
+struct Main
+  def main() = Task::start(Holder {}, Task::default_stack_size()).run()

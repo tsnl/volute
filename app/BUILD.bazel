@@ -1,0 +1,12 @@
+load("//bazel:defs.bzl", "volute_binary")
+
+volute_binary(
+    name = "tensor_demo",
+    src = "tensor_demo.volute",
+    deps = [
+        "//src:tensor",
+        "//src/tensor:cpu",
+        "//src/tensor:gpu",
+        "//src/tensor:sym",
+    ],
+)

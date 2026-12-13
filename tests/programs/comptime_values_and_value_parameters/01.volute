@@ -1,0 +1,92 @@
+struct Buf<T, n: USize> { data: [n]T }
+  def size(self) noa -> USize = n
+
+  def data_len(self) noa -> USize = self.data.len()
+
+  def first(self) noa -> T = self.data[0]
+
+derive(PartialEq, Eq)
+struct Tagged<T, k: Int32> { value: T }
+  def tag(self) noa -> Int32 = k
+
+enum MaybeArr<n: USize>
+  | Full { data: [n]Int32 }
+  | Empty
+
+  def total(self) noa -> Int32 =
+    match self with
+      | MaybeArr::Empty -> 0
+      | MaybeArr::Full { data } -> Math::sum(data)
+
+trait Scale<factor: Int32> =
+  def scaled(self) noa -> Int32
+
+trait AddBias<bias: Int32, Out = Self> =
+  def biased(self) noa -> Out
+
+for<k: Int32>
+impl Int32: Scale<k> =
+  def scaled(self) noa -> Int32 = self * k
+
+for<b: Int32>
+impl Int32: AddBias<b> =
+  def biased(self) noa -> Int32 = self + b
+
+struct Flag<on: Bool>
+  def is_on() noa -> Bool = on
+
+  def add_const<k: Int32>(self) noa -> Int32 = k
+
+  def static_const<k: Int32>() noa -> Int32 = k
+
+struct Math
+  def sum_from<n: USize>(xs: [n]Int32, i: USize, total: Int32) noa -> Int32 = if i >= n then total else Math::sum_from(xs, i + 1, total + xs[i])
+
+  def sum<n: USize>(xs: [n]Int32) noa -> Int32 = Math::sum_from(xs, 0, 0)
+
+  def dot_from<n: USize>(
+    a: Buf<Int32, n>,
+    b: Buf<Int32, n>,
+    i: USize,
+    total: Int32,
+  ) noa -> Int32 = if i >= n then total else Math::dot_from(a, b, i + 1, total + a.data[i] * b.data[i])
+
+  def dot<n: USize>(a: Buf<Int32, n>, b: Buf<Int32, n>) noa -> Int32 = Math::dot_from(a, b, 0, 0)
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() =
+    let a = Buf { data = [1, 2, 3] } in
+    let b: Buf<Int32, 1 + 2> = Buf { data = [4, 5, 6] } in
+    let t1: Tagged<Int32, 9> = Tagged { value = 5 } in
+    let t2: Tagged<Int32, 4 + 5> = Tagged { value = 5 } in
+    let t3: Tagged<Int32, 9> = Tagged { value = 6 } in
+    let empty_buf: Buf<Int32, 0> = Buf { data = [] } in
+    let m1: MaybeArr<3> = MaybeArr::Full { data = [7, 8, 9] } in
+    let m2: MaybeArr<3> = MaybeArr::Empty in
+    Main::show(fmt(
+      "{} {} {} {} {} {} {} {} {} {} {} {}",
+      a.size(),
+      a.data_len(),
+      a.first(),
+      t1 == t2,
+      t1 == t3,
+      t1.tag(),
+      empty_buf.size(),
+      m1.total(),
+      m2.total(),
+      Math::sum([10, 20, 30, 40]),
+      Math::dot(a, b),
+      Scale<3 + 4>::scaled(6),
+    ));
+    Main::show(fmt(
+      "{} {} {} {}",
+      Flag<true>::is_on(),
+      Flag<true>::static_const<17>(),
+      (Flag<true> {}).add_const::<25>(),
+      AddBias<10>::biased(32),
+    ))

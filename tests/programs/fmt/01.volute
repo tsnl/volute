@@ -1,0 +1,28 @@
+struct P { x: Int32, y: Int32 }
+
+impl P: Display =
+  def display(self) -> Text = fmt("({}, {})", self.x, self.y)
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def main() =
+    let small: UInt8 = 255 in
+    let big: UInt64 = 18446744073709551615 in
+    let point = fmt("{}", P { x = 1, y = -2 }) in
+    Print::print(fmt(
+      "n={} {} {} {} {} {} {}{{}}\n",
+      -7,
+      small,
+      big,
+      1 << 4,
+      true,
+      2.5,
+      point,
+    ));
+    Print::print(fmt("{}{}{}", "é".concat(""), "".concat("ü"), point.concat("!\n")));
+    let tenth: Float32 = 0.1 in
+    let large: Float32 = 16777217.0 in
+    let third = Float32(1.0 / 3.0) in
+    Print::print(fmt("{} {} {} {} {}\n", tenth, large, third, -tenth / 0.0, Float64(tenth)))

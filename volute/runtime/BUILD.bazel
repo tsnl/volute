@@ -1,0 +1,24 @@
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+cc_library(
+    name = "runtime",
+    srcs = [
+        "volute_fiber.c",
+        "volute_fiber.h",
+        "volute_runtime.c",
+    ] + select({
+        "//bazel:linux_x86_64": ["fcontext_x86_64_sysv.S"],
+        "//bazel:windows_x86_64": ["fcontext_x86_64_win.S"],
+        "//bazel:linux_aarch64": ["fcontext_aarch64_aapcs.S"],
+        "//bazel:macos_aarch64": ["fcontext_aarch64_aapcs.S"],
+        "//bazel:windows_aarch64": ["fcontext_aarch64_win.S"],
+    }),
+    hdrs = ["volute_runtime.h"],
+    copts = [
+        "-std=c11",
+        "-fexceptions",
+    ],
+    includes = ["."],
+    linkopts = ["-lm"],
+    visibility = ["//visibility:public"],
+)

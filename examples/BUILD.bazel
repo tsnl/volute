@@ -1,0 +1,33 @@
+load("//bazel:defs.bzl", "volute_binary", "volute_test")
+
+filegroup(
+    name = "sources",
+    srcs = glob(["*.volute"]),
+    visibility = ["//tests:__pkg__"],
+)
+
+EXAMPLES = [
+    "arrays_records",
+    "fibonacci",
+    "generics",
+    "hello_world",
+    "shapes",
+    "traits",
+]
+
+[
+    volute_binary(
+        name = example,
+        src = example + ".volute",
+    )
+    for example in EXAMPLES
+]
+
+[
+    volute_test(
+        name = example + "_test",
+        src = example + ".volute",
+        out = example + ".out",
+    )
+    for example in EXAMPLES
+]

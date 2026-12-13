@@ -1,13 +1,13 @@
-"""Parse, check, lower, compile, and format Volute programs."""
+"""Compile Volute programs to LLVM IR and C, and format Volute source."""
 
 import argparse
+import os
 from dataclasses import dataclass
-from hashlib import sha256
 from pathlib import Path
 from pprint import pformat
-from typing import Literal, cast
+from typing import cast
 
-from . import dist, formatter, mir, perceus, tir, vocab
+from . import formatter, llvm, mir, perceus, tir, vocab
 from .excepts import InternalError, UserError
 from .parser import Parser
 
@@ -20,6 +20,8 @@ __all__ = ["main"]
 
 
 def main() -> None:
+    # `bazel run` starts a program among its runfiles; work where it was asked.
+    os.chdir(os.environ.get("BUILD_WORKING_DIRECTORY", "."))
     args_parser = build_arg_parser()
     args = parse_cli_args(args_parser)
     parser = Parser()
@@ -46,24 +48,15 @@ def main() -> None:
 
 
 def run_compiler(parser: Parser, args: CompileArgs) -> None:
-    src_root = Path.cwd() / "src"
-    parsed = parser.parse_program(args.path, src_root)
+    """Write `<output>.ast`, `<output>.ll`, `<output>_ffi.c` and `<output>.h`."""
+    parsed = parser.parse_program(args.path, Path.cwd() / "src")
     entry_file = parsed.modules[parsed.entry]
-    write_output(
-        args.output.with_suffix(".ast"), pformat(entry_file, sort_dicts=False) + "\n"
-    )
+    write_output(args.output, ".ast", pformat(entry_file, sort_dicts=False) + "\n")
     checked = tir.elaborate(parsed, args.entry, args.config)
-    lowered = perceus.apply(mir.lower(checked))
-    entry_bin = dist.build(
-        lowered,
-        args.output,
-        args.opt_level,
-        entry_file.loc,
-        cc=args.cc,
-    )
-    if args.command == "run":
-        raise SystemExit(dist.execute(entry_bin, entry_file.loc))
-    print(entry_bin)
+    unit = llvm.emit(perceus.apply(mir.lower(checked)))
+    write_output(args.output, ".ll", unit.ir)
+    write_output(args.output, "_ffi.c", unit.ffi)
+    write_output(args.output, ".h", unit.header)
 
 
 def run_format(parser: Parser, args: FormatArgs) -> None:
@@ -86,30 +79,18 @@ type CliArgs = CompileArgs | FormatArgs
 
 @dataclass(frozen=True)
 class CompileArgs:
-    command: Literal["build", "run"]
     path: Path
     entry: str
     output: Path
     config: vocab.BuildConfig
-    opt_level: vocab.OptLevel
-    cc: str | None
 
     @staticmethod
     def from_argparse_namespace(args: argparse.Namespace) -> CompileArgs:
-        command = cast(Literal["build", "run"], args.command)
-        path = cast(Path, args.path)
-        entry = cast(str, args.entry)
-        digest = sha256(str(path.resolve()).encode("utf-8")).hexdigest()[:8]
-        output = Path("build/volute") / f"{path.stem}-{digest}-{entry}" / entry
-        target = cast(str | None, args.target)
         return CompileArgs(
-            command=command,
-            path=path,
-            entry=entry,
-            output=output,
-            config=vocab.build_config(target),
-            opt_level=cast(vocab.OptLevel, args.opt_level),
-            cc=cast(str | None, args.cc),
+            path=cast(Path, args.path),
+            entry=cast(str, args.entry),
+            output=cast(Path, args.output),
+            config=vocab.build_config(cast(str | None, args.target)),
         )
 
 
@@ -136,14 +117,12 @@ def parse_cli_args(args_parser: argparse.ArgumentParser) -> CliArgs:
 
 def build_arg_parser() -> argparse.ArgumentParser:
     args_parser = argparse.ArgumentParser(
-        description="Compile or format Volute programs."
+        description="Compile Volute programs to LLVM IR and C, or format them."
     )
     commands = args_parser.add_subparsers(dest="command", required=True)
-    for command in ("build", "run"):
-        subparser = commands.add_parser(
-            command, help=f"{command.capitalize()} a Volute program"
-        )
-        configure_compile_arguments(subparser)
+    configure_compile_arguments(
+        commands.add_parser("compile", help="Compile a Volute program to LLVM IR and C")
+    )
     configure_format_arguments(
         commands.add_parser("format", help="Format Volute source files in place")
     )
@@ -153,6 +132,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def configure_compile_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("path", type=Path, help="Volute source file")
     parser.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        required=True,
+        help="write <output>.ast, <output>.ll, <output>_ffi.c and <output>.h",
+    )
+    parser.add_argument(
         "--entry",
         default="Main",
         help="struct containing static main() (default: Main)",
@@ -161,18 +147,6 @@ def configure_compile_arguments(parser: argparse.ArgumentParser) -> None:
         "--target",
         default=None,
         help="target triple (e.g. x86_64-unknown-linux-gnu, aarch64-apple-darwin, x86_64-w64-windows-gnu)",
-    )
-    parser.add_argument(
-        "-O",
-        dest="opt_level",
-        choices=("0", "1", "2", "3", "s", "z"),
-        default="0",
-        help="optimization level forwarded to the C compiler",
-    )
-    parser.add_argument(
-        "--cc",
-        default=None,
-        help="override C compiler executable",
     )
 
 
@@ -195,7 +169,8 @@ def configure_format_arguments(parser: argparse.ArgumentParser) -> None:
 #
 
 
-def write_output(path: Path, text: str) -> None:
+def write_output(stem: Path, suffix: str, text: str) -> None:
+    path = stem.with_name(stem.name + suffix)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
 
