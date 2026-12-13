@@ -1,6 +1,7 @@
 """Compile Volute programs to LLVM IR and C, and format Volute source."""
 
 import argparse
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from pprint import pformat
@@ -19,6 +20,8 @@ __all__ = ["main"]
 
 
 def main() -> None:
+    # `bazel run` starts a program among its runfiles; work where it was asked.
+    os.chdir(os.environ.get("BUILD_WORKING_DIRECTORY", "."))
     args_parser = build_arg_parser()
     args = parse_cli_args(args_parser)
     parser = Parser()

@@ -1,0 +1,13 @@
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() =
+    let y: Float32 = 1.0 / 2.0 in
+    let z: Float32 = -(1.0 + 2.0) / 2.0 in
+    let n: Int64 = 1 + 2 in
+    let m: Int64 = -(1) in
+    let u: UInt8 = ~0 in
+    Main::show(fmt("{} {} {} {} {}", y, z, n, m, u))

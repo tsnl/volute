@@ -1,0 +1,26 @@
+struct extern Guard
+  extern def make(id: Int32) -> Guard from "test_guard"
+
+  extern def id(self) -> Int32 from "test_guard_id"
+
+struct Abort
+  def stop(k: Cont<Never>) =
+    let _ = k in
+    Print::print("stopped\n")
+
+struct NeverBody
+
+impl NeverBody: TaskFn =
+  def run(self) =
+    let g = Guard::make(1) in
+    let label = fmt("n{}", 1) in
+    let x: Int32 = if false then 1 else await Abort::stop() in
+    Print::print(fmt("UNREACHABLE {} {} {}\n", x, g.id(), label))
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() = Task::start(NeverBody {}, Task::default_stack_size()).run()

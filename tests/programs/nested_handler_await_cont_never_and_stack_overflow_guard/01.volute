@@ -1,0 +1,47 @@
+struct extern Guard
+  extern def make(id: Int32) -> Guard from "test_guard"
+
+  extern def id(self) -> Int32 from "test_guard_id"
+
+struct Ops
+  def outer_resume(k: Cont<Int32>) = k.resume(40)
+
+  def outer_abandon(k: Cont<Int32>) =
+    let _ = k in
+    Print::print("outer_abandoned\n")
+
+  def inner_handler(abandon: Bool, ki: Cont<Int32>) =
+    if abandon then
+      let v = await Ops::outer_abandon() in
+      ki.resume(v)
+    else
+      let v = await Ops::outer_resume() in
+      ki.resume(v + 2)
+
+struct Inner { abandon: Bool }
+
+impl Inner: TaskFn =
+  def run(self) =
+    let gi = Guard::make(1) in
+    let label = fmt("inner{}", 1) in
+    let res = await Ops::inner_handler(self.abandon) in
+    Print::print(fmt("inner_res={} {} {}\n", res, gi.id(), label))
+
+struct Outer { abandon: Bool }
+
+impl Outer: TaskFn =
+  def run(self) =
+    let go = Guard::make(2) in
+    let label = fmt("outer{}", 2) in
+    Task::start(Inner { abandon = self.abandon }, Task::default_stack_size()).run();
+    Print::print(fmt("outer_done {} {}\n", go.id(), label))
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() =
+    Task::start(Outer { abandon = false }, Task::default_stack_size()).run();
+    Task::start(Outer { abandon = true }, Task::default_stack_size()).run()

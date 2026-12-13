@@ -5,8 +5,9 @@ schema_version = 1
 description = "Syntax highlighting for Volute"
 
 # A commit on main whose generated parser has every node the queries name:
-# `./pin-grammar.sh` moves it on to the last one that changed the parser.
+# `bazelisk run //editors/zed:pin_grammar` moves it on to the last one that
+# changed the parser.
 [grammars.volute]
 repository = "https://github.com/tsnl/volute"
-rev = "4132fcd181fc7f3960f4d222a24669af4637cfcc"
+rev = "f0eba7b20d14225ef5280b6048b12394da704885"
 path = "tree-sitter-volute"

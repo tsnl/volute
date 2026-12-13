@@ -1,0 +1,21 @@
+enum List<T>
+  | Nil
+  | Cons { head: T, tail: Arc<List<T>> }
+
+struct Lists
+  def build(n: Int64, acc: Arc<List<Int64>>) -> Arc<List<Int64>> = if n == 0 then acc else Lists::build(n - 1, Arc::new(List::Cons { head = n, tail = acc }))
+
+  def head_or_zero(xs: Arc<List<Int64>>) -> Int64 =
+    match xs.get() with
+      | List::Nil -> 0
+      | List::Cons { head, tail = _ } -> head
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() =
+    let xs = Lists::build(1000000, Arc::new(List<Int64>::Nil)) in
+    Main::show(Lists::head_or_zero(xs))

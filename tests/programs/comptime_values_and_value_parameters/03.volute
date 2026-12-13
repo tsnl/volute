@@ -1,0 +1,40 @@
+struct Tag<n: Int32>
+
+struct First<n: Int32>
+
+impl First<Tag<1 + 1>::count()> =
+  def ok() noa -> Int32 = 77
+
+impl Tag<1 + 1> =
+  def count() noa -> Int32 = 7
+
+  def make() noa -> First<Tag<1 + 1>::count()> = First {}
+
+struct Frame { tiles: [K::probe()]UInt8 }
+
+struct Helper
+
+impl Helper =
+  def four() noa -> USize = 4
+
+struct K
+
+impl K =
+  def probe() noa -> USize = Helper::four()
+
+struct Vec<n: USize> { data: [n]Int32 }
+
+impl Vec<1 + 1>: Add =
+  def add(self, other: Self) -> Self = Vec { data = [self.data[0] + other.data[0], self.data[1] + other.data[1]] }
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() =
+    let f: First<7> = Tag<2>::make() in
+    let frame = Frame { tiles = [1, 2, 3, 4] } in
+    let v = Vec { data = [10, 20] } + Vec { data = [3, 4] } in
+    Main::show(fmt("{} {} {} {}", First<7>::ok(), frame.tiles.len(), v.data[0], v.data[1]))

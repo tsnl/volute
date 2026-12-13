@@ -1,0 +1,20 @@
+enum E
+  | A { value: Int32 }
+  | B
+
+derive(PartialEq)
+enum One
+  | Only { value: Int32 }
+
+struct P { x: Bool, y: Bool }
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() =
+    1 + 2;
+    E::A { value = 3 };
+    Main::show(4)

@@ -1,12 +1,11 @@
 import dataclasses
-import subprocess
-import sys
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
 from typing import cast
 
+from tests.test_backend import run_cli
 from volute import ast, source
 from volute.formatter import format_source
 from volute.parser import Parser
@@ -560,7 +559,7 @@ class FormatterTests(unittest.TestCase):
 #
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).parents[1]
 SOURCES = sorted(
     [*ROOT.glob("examples/*.volute"), *ROOT.glob("volute/lib/**/*.volute")]
 )
@@ -577,15 +576,6 @@ def parse(text: str, path: Path = Path("test.volute")) -> ast.File:
     return parser.parse(source.File(path, text))
 
 
-def run_cli(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, "-m", "volute.cli", *args],
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-    )
-
-
 def without_locations(value: object) -> object:
     """Compare ASTs ignoring source locations."""
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
@@ -595,3 +585,7 @@ def without_locations(value: object) -> object:
     if isinstance(value, tuple):
         return tuple(map(without_locations, cast(tuple[object, ...], value)))
     return value
+
+
+if __name__ == "__main__":
+    unittest.main()

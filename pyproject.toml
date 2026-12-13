@@ -4,30 +4,12 @@ version = "0.1.0"
 readme = "README.md"
 authors = [{ name = "Nikhil Idiculla", email = "nikhil.idiculla@gmail.com" }]
 requires-python = ">=3.14,<3.15"
+# Bazel builds the compiler and its tree-sitter binding; uv pins what they use
+# from PyPI, and the tools in the dev group.
 dependencies = [
     "llvmlite>=0.50.0",
     "tree-sitter>=0.27.0",
-    "tree-sitter-volute",
 ]
-
-[project.scripts]
-volute = "volute.cli:main"
-
-[project.optional-dependencies]
-dev = ["pytest"]
-
-[build-system]
-requires = ["uv_build>=0.13.4,<0.14.0"]
-build-backend = "uv_build"
-
-[tool.uv.build-backend]
-module-root = ""
-
-[tool.uv.workspace]
-members = ["tree-sitter-volute", "."]
-
-[tool.uv.sources]
-tree-sitter-volute = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -59,9 +41,9 @@ indent-style = "space"
 docstring-code-format = true
 
 [tool.basedpyright]
-include = ["volute", "tests"]
-venvPath = "."
-venv = ".venv"
+include = ["volute", "tests", "bazel", "editors", "tree-sitter-volute/generate.py"]
+# The tree-sitter binding is built by Bazel; its stub is beside its source.
+extraPaths = ["tree-sitter-volute/bindings/python"]
 pythonVersion = "3.14"
 typeCheckingMode = "strict"
 reportAny = "error"

@@ -5,10 +5,11 @@ toolchain builds them. That toolchain must be LLVM-based: it compiles the IR.
 """
 
 load("@rules_cc//cc:action_names.bzl", "ACTION_NAMES")
-load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_test")
+load("@rules_cc//cc:defs.bzl", "cc_binary")
 load("@rules_cc//cc:find_cc_toolchain.bzl", "find_cc_toolchain", "use_cc_toolchain")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
+load("@rules_python//python:defs.bzl", "py_test")
 
 #
 # Public API
@@ -20,11 +21,33 @@ def volute_binary(name, src, entry = "Main", deps = [], **kwargs):
     `deps` are the `volute_library` targets `src` imports, and the
     `cc_library` targets that define its `extern def`s.
     """
-    _volute_program(cc_binary, name, src, entry, deps, kwargs)
+    _volute_program(name, src, entry, deps, kwargs)
 
-def volute_test(name, src, entry = "Main", deps = [], **kwargs):
-    """A test that passes when the program exits 0: it did not trap or leak."""
-    _volute_program(cc_test, name, src, entry, deps, kwargs)
+def volute_test(name, src, out = None, entry = "Main", deps = [], **kwargs):
+    """A test that runs a program like `volute_binary`'s and checks how it ends.
+
+    Args:
+      name: the test.
+      src: the `.volute` file that begins the program.
+      out: a file holding exactly what the program must print, with nothing on
+        stderr (where the runtime reports a leak) and exit status 0. Without
+        it, the program must fail: trap or exit non-zero.
+      entry: the struct whose `main` the program runs.
+      deps: as `volute_binary`'s.
+      **kwargs: what every test takes, such as `tags`.
+    """
+    program = name + "_program"
+    _volute_program(program, src, entry, deps, {"testonly": True})
+    runner = Label("//bazel:run_program.py")
+    py_test(
+        name = name,
+        size = "small",
+        srcs = [runner],
+        main = runner,
+        args = ["$(rootpath :%s)" % program] + (["$(rootpath %s)" % out] if out else ["--fails"]),
+        data = [":" + program] + ([out] if out else []),
+        **kwargs
+    )
 
 #
 # Libraries
@@ -65,7 +88,7 @@ def _volute_srcs(deps):
 # Programs
 #
 
-def _volute_program(cc_rule, name, src, entry, deps, kwargs):
+def _volute_program(name, src, entry, deps, kwargs):
     _volute_compile(
         name = name + "_volute",
         src = src,
@@ -73,7 +96,7 @@ def _volute_program(cc_rule, name, src, entry, deps, kwargs):
         deps = deps,
         visibility = ["//visibility:private"],
     )
-    cc_rule(
+    cc_binary(
         name = name,
         srcs = [":" + name + "_volute"],
         copts = ["-std=c11", "-fexceptions"],
@@ -94,12 +117,8 @@ def _volute_compile_impl(ctx):
     ctx.actions.run(
         executable = ctx.executable._compiler,
         arguments = [args],
-        inputs = depset(
-            [ctx.file.src],
-            transitive = [_volute_srcs(ctx.attr.deps), ctx.attr._compiler_srcs[DefaultInfo].files],
-        ),
+        inputs = depset([ctx.file.src], transitive = [_volute_srcs(ctx.attr.deps)]),
         outputs = outputs.values(),
-        env = {"PYTHONPATH": "."},
         mnemonic = "VoluteCompile",
         progress_message = "Compiling Volute %{label}",
     )
@@ -173,12 +192,10 @@ _volute_compile = rule(
         "entry": attr.string(default = "Main"),
         "deps": attr.label_list(providers = [[VoluteInfo], [CcInfo]]),
         "_compiler": attr.label(
-            default = Label("@volute_python//:volutec"),
-            allow_single_file = True,
+            default = Label("//volute:volutec"),
             executable = True,
             cfg = "exec",
         ),
-        "_compiler_srcs": attr.label(default = Label("//volute:compiler_srcs")),
         "_os": attr.label_keyed_string_dict(default = {
             "@platforms//os:linux": "linux",
             "@platforms//os:macos": "macos",

@@ -1,0 +1,23 @@
+# Signed narrow ints are sign-extended in the C ABI, and `Bool` and narrow-int
+# returns from the host are normalized: 1000 + 10 + 5 + (-2).
+struct Host
+  extern def dirty_bool() noa -> Bool from "host_dirty_bool"
+
+  extern def dirty_i8() noa -> Int8 from "host_dirty_i8"
+
+  extern def dirty_u8() noa -> UInt8 from "host_dirty_u8"
+
+  extern def dirty_i16() noa -> Int16 from "host_dirty_i16"
+
+  extern def echo_i8(x: Int8) noa -> Int32 from "host_echo_i8"
+
+struct Main
+  def main() =
+    let b = if Host::dirty_bool() then 1000 else 0 in
+    let i8 = Host::dirty_i8() in
+    let u8 = Host::dirty_u8() in
+    let i16 = Host::dirty_i16() in
+    Print::print(fmt("{}\n", b + Host::echo_i8(i8) + Int32(u8) + Int32(i16)))
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"

@@ -1,0 +1,11 @@
+struct Pair { left: Int32, right: Int32 }
+  def sum(self) -> Int32 = self.left + self.right
+
+struct Main
+  def value() -> Int32 = Pair { right = 4, left = 3 }.sum()
+
+impl Main =
+  def main() = ValuePrint::print(fmt("{}\n", Main::value()))
+
+struct ValuePrint
+  extern def print(text: Text) from "volute_runtime__print_utf8"

@@ -1,0 +1,32 @@
+struct Marker
+
+struct Wrapped { marker: Marker, nothing: Unit }
+
+struct Mixed { a: Unit, b: Int32, c: Marker, d: Int32 }
+  def sum(self) -> Int32 = self.b + self.d
+
+enum Maybe<T>
+  | None
+  | Some { value: T }
+
+struct Main
+  def id<T>(x: T) -> T = x
+
+  def payload(m: Maybe<Unit>) -> Int32 =
+    match m with
+      | Maybe::Some { value = () } -> 7
+      | Maybe::None -> 0
+
+  def value() -> Int32 =
+    let u = () in
+    let w = Wrapped { marker = Marker {}, nothing = Main::id(u) } in
+    let m = Mixed { d = 4, c = w.marker, b = 3, a = w.nothing } in
+    let units: [3]Unit = [(), (), ()] in
+    let none: [0]Int32 = [] in
+    m.sum() * 1000 + Int32(units.len()) * 100 + Main::payload(Maybe::Some { value = () }) * 10 + Int32(none.len())
+
+impl Main =
+  def main() = ValuePrint::print(fmt("{}\n", Main::value()))
+
+struct ValuePrint
+  extern def print(text: Text) from "volute_runtime__print_utf8"

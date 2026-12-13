@@ -1,0 +1,12 @@
+import {
+  prelude.core { Panic }
+}
+
+struct Main
+  def value() -> Int32 = if false then Panic::trap() else 1
+
+impl Main =
+  def main() = ValuePrint::print(fmt("{}\n", Main::value()))
+
+struct ValuePrint
+  extern def print(text: Text) from "volute_runtime__print_utf8"

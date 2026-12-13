@@ -1,0 +1,10 @@
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() =
+    let f: Float32 = -0.5 in
+    Main::show(f);
+    Main::show(f * 3.0)

@@ -1,0 +1,40 @@
+struct Ops
+  def add_one(x: Int32, k: Cont<Int32>) = k.resume(x + 1)
+
+  def echo_text(msg: Text, k: Cont<Text>) =
+    let t = k.bind(msg.concat("!")) in
+    t.run()
+
+  def give_unit(k: Cont<Unit>) = k.resume(())
+
+  def give_generic<T>(val: T, k: Cont<T>) = k.resume(val)
+
+  def instance_mul(self, x: Int32, k: Cont<Int32>) = k.resume(x * 3)
+
+struct Worker { seed: Int32, label: Text }
+
+impl Worker: TaskFn =
+  def run(self) =
+    let a = Worker::deep_a(self.seed) in
+    let msg = await Ops::echo_text(self.label) in
+    let _ = await Ops::give_unit() in
+    let b: Int64 = await Ops::give_generic(Int64(a)) in
+    let c = await Ops {}.instance_mul(a) in
+    Print::print(fmt("a={} b={} c={} msg={}\n", a, b, c, msg))
+
+impl Worker =
+  def deep_a(n: Int32) -> Int32 = Worker::deep_b(n) + 10
+
+  def deep_b(n: Int32) -> Int32 =
+    let v = await Ops::add_one(n) in
+    v * 2
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() =
+    let w = Worker { seed = 5, label = fmt("hi{}", 7) } in
+    Task::start(w, Task::default_stack_size()).run()

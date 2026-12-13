@@ -1,0 +1,46 @@
+trait Shape =
+  def area(self) -> Int32
+
+  def twice(self) -> Int32 = self.area() * 2
+
+trait Describe =
+  def size(self) -> Int32
+
+struct Square { side: Int32 }
+
+struct Rect { w: Int32, h: Int32 }
+  def square(side: Int32) -> Rect = Rect { w = side, h = side }
+
+  # The type's own method wins over the trait's.
+  def twice(self) -> Int32 = 7
+
+struct Box<T: Shape> { value: T }
+  def area(self) -> Int32 = self.value.area()
+
+impl Square: Shape =
+  def area(self) -> Int32 = self.side * self.side
+
+impl Rect: Shape =
+  def area(self) -> Int32 = self.w * self.h
+
+# A blanket impl: every Shape describes itself.
+for<T: Shape>
+impl T: Describe =
+  def size(self) -> Int32 = self.area() + 1
+
+trait Sized: Shape
+
+impl Square: Sized
+
+struct Main
+  def total<S: Shape>(shape: S) -> Int32 = shape.twice()
+
+  def sized<S: Sized>(shape: S) -> Int32 = shape.area() + 1
+
+  def value() -> Int32 = Main::total(Square { side = 3 })
+
+impl Main =
+  def main() = ValuePrint::print(fmt("{}\n", Main::value()))
+
+struct ValuePrint
+  extern def print(text: Text) from "volute_runtime__print_utf8"

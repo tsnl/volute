@@ -1,0 +1,4 @@
+struct S { x: Int32, y: Int64 }
+
+struct Main
+  def main() -> S = S { x = 1, y = 2 }

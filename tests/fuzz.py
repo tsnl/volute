@@ -6,17 +6,24 @@ are shared, handed on, updated via COW `set`, sliced with `subspan`, taken
 apart and rebuilt in every mix a few levels of nesting allow, which is where
 a reference count is lost or taken twice.
 
-    uv run --locked python tests/fuzz.py SEED ROUNDS [COUNT]
+    bazelisk run //tests:fuzz -- DIR SEED ROUNDS [COUNT] [--split]
 
-runs ROUNDS programs of COUNT expressions from SEED on, and names each
-expression that prints something else, traps, or leaves a block allocated.
+writes ROUNDS programs of COUNT expressions from SEED on into DIR, each with
+the .out file it must print, and `bazelisk test //tests/programs/...` runs
+them when DIR is a directory there. With `--split`, each expression is a
+program of its own, which names the one that prints something else, traps, or
+leaves a block allocated.
 """
 
+import os
 import random
-import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+from tests.test_backend import main_program
+from volute import formatter, source
 
 __all__ = ["cases", "program", "program_of"]
 
@@ -415,39 +422,29 @@ def longer_than_two(span: Made[Span]) -> Made[bool]:
 
 
 #
-# Running many
+# Writing many
 #
 
 
 def main() -> None:
-    seed, rounds = int(sys.argv[1]), int(sys.argv[2])
-    count = int(sys.argv[3]) if len(sys.argv) > 3 else 40
-    wrong = 0
-    for at in range(seed, seed + rounds):
+    split = "--split" in sys.argv
+    directory, seed, rounds, *rest = (a for a in sys.argv[1:] if a != "--split")
+    count = int(rest[0]) if rest else 40
+    root = Path(os.environ.get("BUILD_WORKSPACE_DIRECTORY", ".")) / directory
+    root.mkdir(parents=True, exist_ok=True)
+    for at in range(int(seed), int(seed) + int(rounds)):
         made = cases(at, count)
-        if failure(made) is None:
-            continue
-        for index, one in enumerate(made):
-            found = failure([one])
-            if found is not None:
-                wrong += 1
-                print(
-                    f"seed {at} case {index}: {found}\n  {one[0]}\n  must print {one[1]}"
-                )
-    print(f"{rounds} programs of {count} expressions, {wrong} wrong")
-    sys.exit(1 if wrong else 0)
+        groups = [[one] for one in made] if split else [made]
+        for index, group in enumerate(groups):
+            name = f"{at:04d}_{index:02d}" if split else f"{at:04d}"
+            write(root / name, *program_of(group))
 
 
-def failure(made: list[Made[str]]) -> str | None:
-    """What went wrong when the cases ran as one program, or nothing."""
-    import test_backend
-
-    declarations, body, expected = program_of(made)
-    try:
-        printed = test_backend.run(test_backend.main_program(body, declarations))
-    except (subprocess.CalledProcessError, AssertionError) as error:
-        return f"failed: {error}"
-    return None if printed == expected else f"printed {printed!r}"
+def write(stem: Path, declarations: str, body: str, expected: str) -> None:
+    path = stem.with_suffix(".volute")
+    text = main_program(body, declarations)
+    path.write_text(formatter.format_source(source.File(path, text)))
+    stem.with_suffix(".out").write_text(expected)
 
 
 if __name__ == "__main__":

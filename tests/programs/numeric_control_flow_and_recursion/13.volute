@@ -1,0 +1,8 @@
+struct Main
+  def value() -> Int32 = if 2 == USize(2) then 1 else 0
+
+impl Main =
+  def main() = ValuePrint::print(fmt("{}\n", Main::value()))
+
+struct ValuePrint
+  extern def print(text: Text) from "volute_runtime__print_utf8"

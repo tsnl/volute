@@ -13,10 +13,6 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
-env:
-  # Use Bash from PATH so nix-shell does not probe <nixpkgs> for its shell.
-  NIX_BUILD_SHELL: bash
-
 jobs:
   tests:
     name: ${{ matrix.name }}
@@ -38,34 +34,27 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      # NIX_BUILD_SHELL is the Bash on PATH, which Nixpkgs needs to be Bash 5.
-      # macOS comes with Bash 3.
-      - name: Install a current Bash
-        if: runner.os == 'macOS'
-        run: brew install bash
-      # shell.nix reads its nixpkgs from npins/sources.json.
-      - uses: cachix/install-nix-action@3c6342b75005b9cc7c7d4069c3e9179247c89012 # v31
-      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
+      # uv installs the ruff and basedpyright that uv.lock pins.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
         with:
-          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('shell.nix', 'npins/**') }}
-          # An older store can already contain most of a newly pinned shell.
-          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
-      - name: Generate the parser, lint, and check types
-        shell: nix-shell --arg withGraphics false --run "bash -euo pipefail {0}"
-        run: make check
-      # Zed builds the grammar from the committed parser, which make has just
-      # generated again.
-      - name: Check the committed parser matches the grammar
-        run: git diff --exit-code tree-sitter-volute/src
-      # The tests compile each program to LLVM IR and C, and build and run it with clang.
-      - name: Run the tests
-        shell: nix-shell --arg withGraphics false --run "bash -euo pipefail {0}"
-        run: uv run --locked python -m unittest discover -s tests
-      # Bazel runs the compiler that make synced into .venv. Its tests run only
-      # here: on NixOS its test wrapper finds no /bin/bash.
-      - name: Build, test and run with Bazel
-        shell: nix-shell --arg withGraphics false --run "bash -euo pipefail {0}"
+          bazelisk-cache: true
+          disk-cache: ${{ matrix.os }}
+          repository-cache: true
+      - name: Lint, and check formatting and types
+        run: bazelisk run //bazel:check
+      # The compiler's tests, the generated parser, and every program in
+      # tests/programs and examples/.
+      - name: Test
+        run: bazelisk test //...
+      - name: Test the programs, optimized
+        run: bazelisk test -c opt //tests/programs/... //examples/...
+      - name: Run hello_world
+        run: bazelisk run //examples:hello_world
+      # The runtime, context switches included, compiles for the other targets.
+      - name: Cross-compile the runtime
+        if: matrix.os == 'ubuntu-24.04'
         run: |
-          bazelisk build //...
-          bazelisk test //...
-          bazelisk run //examples:hello_world
+          for platform in linux_aarch64 macos_aarch64 windows_x86_64 windows_aarch64; do
+            bazelisk build --platforms=@llvm//platforms:$platform //volute/runtime
+          done

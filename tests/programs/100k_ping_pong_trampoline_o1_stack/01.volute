@@ -1,0 +1,25 @@
+struct Ping
+  def step(n: Int32, k: Cont<Int32>) = k.resume(n - 1)
+
+struct Runner { count: Int32 }
+
+impl Runner: TaskFn =
+  def run(self) =
+    let final_n = Runner::loop(self.count, 0) in
+    Print::print(fmt("done={}\n", final_n))
+
+impl Runner =
+  def loop(n: Int32, acc: Int32) -> Int32 =
+    if n == 0 then
+      acc
+    else
+      let nxt = await Ping::step(n) in
+      Runner::loop(nxt, acc + 1)
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() = Task::start(Runner { count = 100000 }, Task::default_stack_size()).run()

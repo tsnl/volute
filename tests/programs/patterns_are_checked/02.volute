@@ -1,0 +1,21 @@
+enum E
+  | A { value: Int32 }
+  | B
+
+derive(PartialEq)
+enum One
+  | Only { value: Int32 }
+
+struct P { x: Bool, y: Bool }
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() =
+    Main::show(match "b" with
+      | "a" -> 1
+      | "b" -> 2
+      | _ -> 3)

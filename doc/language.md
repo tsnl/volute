@@ -547,7 +547,7 @@ set of impls. Method calls only consider impls in scope at the call site.
 - `volute/cli.py` — `volute compile` writes the program's syntax tree
   (`.ast`), `.ll`, `_ffi.c`, and `.h`.
 - `bazel/defs.bzl` — `volute_library`, `volute_binary` and `volute_test`. Bazel
-  runs `volute compile` with the Python in `.venv`, compiles the `.ll` with
+  runs `volute compile` with its own Python, compiles the `.ll` with
   the C toolchain's clang and its flags (`-c opt` gives `-O2`), and links it
   with `_ffi.c`, the runtime (`//volute/runtime`) and the C libraries in
   `deps`. The C toolchain is the hermetic clang of the `llvm` module, which
@@ -570,7 +570,6 @@ A single native C11 runtime lives under `volute/runtime/`:
 - `fcontext_<arch>_<abi>.S` switch stacks, one file for each of x86-64 and
   AArch64 under the System V / AAPCS64 and Windows ABIs.
 
-CI runs the tests, and builds and tests every Bazel target, on x86-64 Linux,
-aarch64 Linux and aarch64 macOS. For the Windows targets the tests emit IR and
-assemble the context switches; Bazel cross-compiles Windows executables, but
-none has run.
+CI runs every Bazel test, and the programs again optimized, on x86-64 Linux,
+aarch64 Linux and aarch64 macOS, and cross-compiles the runtime for the Windows
+targets, where no program has run yet.

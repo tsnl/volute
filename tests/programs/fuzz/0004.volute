@@ -1,0 +1,336 @@
+enum List
+  | Nil
+  | Cons { head: Text, tail: Arc<List> }
+
+struct W { n: Int32, v: Span<Text>, t: Text }
+
+struct M
+  def mk_fill(buf: Span<Text>, i: USize, tag: Int32) -> Span<Text> = if i >= buf.len() then buf else M::mk_fill(buf.set(i, fmt("{}s{}", tag, i)), i + 1, tag)
+
+  def mk(n: USize, tag: Int32) -> Span<Text> = M::mk_fill(Span::alloc<Text>(n, ""), 0, tag)
+
+  def all(xs: Span<Text>, i: USize, acc: Text) -> Text = if i == xs.len() then acc else M::all(xs, i + 1, acc.concat(xs[i]))
+
+  def cat(a: Text, b: Text) -> Text = a.concat(b)
+
+  def idt(a: Text) -> Text = a
+
+  def ids(a: Span<Text>) -> Span<Text> = a
+
+  def pick(c: Bool, a: Span<Text>, b: Span<Text>) -> Span<Text> = if c then a else b
+
+  def pickt(c: Bool, a: Text, b: Text) -> Text = if c then b else a
+
+  def first(a: Span<Text>) -> Text = a[0]
+
+  def eqt(a: Text, b: Text) -> Bool = a.len() == b.len()
+
+  def w(v: Span<Text>, t: Text) -> W = W { n = 1, v = v, t = t }
+
+  def wv(w: W) -> Span<Text> = w.v
+
+  def wt(w: W) -> Text = w.t
+
+  def sets(a: Span<Text>, x: Text) -> Span<Text> = a.set(0, x)
+
+  def cons(h: Text, t: Arc<List>) -> Arc<List> = Arc::new(List::Cons { head = h, tail = t })
+
+  def lcat(xs: Arc<List>, acc: Text) -> Text =
+    match xs.get() with
+      | List::Nil -> acc
+      | List::Cons { head, tail } -> M::lcat(tail, acc.concat(head))
+
+  def lmap(xs: Arc<List>, x: Text) -> Arc<List> =
+    match xs.get() with
+      | List::Nil -> Arc::new(List::Nil)
+      | List::Cons { head, tail } -> Arc::new(List::Cons { head = head.concat(x), tail = M::lmap(tail, x) })
+
+  def ltail(xs: Arc<List>) -> Arc<List> =
+    match xs.get() with
+      | List::Nil -> Arc::new(List::Nil)
+      | List::Cons { head = _, tail } -> tail
+
+struct Cases
+  def c0() =
+    let t1 = fmt("a{}", 1) in
+    let t2 = fmt("b{}", 2) in
+    let s1 = M::mk(3, 1) in
+    let s2 = M::mk(2, 2) in
+    let l1 = M::cons(fmt("c{}", 3), M::cons(fmt("d{}", 4), Arc::new(List::Nil))) in
+    let w1 = M::w(M::mk(2, 3), fmt("w{}", 5)) in
+    Main::show(M::all(s2, 0, ""))
+
+  def c1() =
+    let t1 = fmt("a{}", 1) in
+    let t2 = fmt("b{}", 2) in
+    let s1 = M::mk(3, 1) in
+    let s2 = M::mk(2, 2) in
+    let l1 = M::cons(fmt("c{}", 3), M::cons(fmt("d{}", 4), Arc::new(List::Nil))) in
+    let w1 = M::w(M::mk(2, 3), fmt("w{}", 5)) in
+    Main::show(t1)
+
+  def c2() =
+    let t1 = fmt("a{}", 1) in
+    let t2 = fmt("b{}", 2) in
+    let s1 = M::mk(3, 1) in
+    let s2 = M::mk(2, 2) in
+    let l1 = M::cons(fmt("c{}", 3), M::cons(fmt("d{}", 4), Arc::new(List::Nil))) in
+    let w1 = M::w(M::mk(2, 3), fmt("w{}", 5)) in
+    Main::show(M::lcat(( let x1 = M::cons(t2, l1) in
+      M::lmap(l1, ( let x2 = M::all(s1, 0, "") in
+        M::wt(w1) )) ), ""))
+
+  def c3() =
+    let t1 = fmt("a{}", 1) in
+    let t2 = fmt("b{}", 2) in
+    let s1 = M::mk(3, 1) in
+    let s2 = M::mk(2, 2) in
+    let l1 = M::cons(fmt("c{}", 3), M::cons(fmt("d{}", 4), Arc::new(List::Nil))) in
+    let w1 = M::w(M::mk(2, 3), fmt("w{}", 5)) in
+    Main::show(M::lcat(Arc::new(List::Cons { head = t2, tail = l1 }), ""))
+
+  def c4() =
+    let t1 = fmt("a{}", 1) in
+    let t2 = fmt("b{}", 2) in
+    let s1 = M::mk(3, 1) in
+    let s2 = M::mk(2, 2) in
+    let l1 = M::cons(fmt("c{}", 3), M::cons(fmt("d{}", 4), Arc::new(List::Nil))) in
+    let w1 = M::w(M::mk(2, 3), fmt("w{}", 5)) in
+    Main::show(M::all(( let x1 =
+      ( let d2 = t1 in
+        M::cat(d2, d2) ) in
+      [t2, t2].span() ), 0, ""))
+
+  def c5() =
+    let t1 = fmt("a{}", 1) in
+    let t2 = fmt("b{}", 2) in
+    let s1 = M::mk(3, 1) in
+    let s2 = M::mk(2, 2) in
+    let l1 = M::cons(fmt("c{}", 3), M::cons(fmt("d{}", 4), Arc::new(List::Nil))) in
+    let w1 = M::w(M::mk(2, 3), fmt("w{}", 5)) in
+    Main::show(t2)
+
+  def c6() =
+    let t1 = fmt("a{}", 1) in
+    let t2 = fmt("b{}", 2) in
+    let s1 = M::mk(3, 1) in
+    let s2 = M::mk(2, 2) in
+    let l1 = M::cons(fmt("c{}", 3), M::cons(fmt("d{}", 4), Arc::new(List::Nil))) in
+    let w1 = M::w(M::mk(2, 3), fmt("w{}", 5)) in
+    Main::show(t2)
+
+  def c7() =
+    let t1 = fmt("a{}", 1) in
+    let t2 = fmt("b{}", 2) in
+    let s1 = M::mk(3, 1) in
+    let s2 = M::mk(2, 2) in
+    let l1 = M::cons(fmt("c{}", 3), M::cons(fmt("d{}", 4), Arc::new(List::Nil))) in
+    let w1 = M::w(M::mk(2, 3), fmt("w{}", 5)) in
+    Main::show(M::lcat(( match (l1).get() with
+        | List::Nil ->
+          ( match ( M::lmap(l1, ( let x5 = l1 in
+                t2 )) ).get() with
+              | List::Nil -> l1
+              | List::Cons { head = h3, tail = r4 } -> M::lmap((if true then l1 else l1), (s2)[1]) )
+        | List::Cons { head = h1, tail = r2 } -> r2 ), ""))
+
+  def c8() =
+    let t1 = fmt("a{}", 1) in
+    let t2 = fmt("b{}", 2) in
+    let s1 = M::mk(3, 1) in
+    let s2 = M::mk(2, 2) in
+    let l1 = M::cons(fmt("c{}", 3), M::cons(fmt("d{}", 4), Arc::new(List::Nil))) in
+    let w1 = M::w(M::mk(2, 3), fmt("w{}", 5)) in
+    Main::show(M::all((s2).subspan(0, 2), 0, ""))
+
+  def c9() =
+    let t1 = fmt("a{}", 1) in
+    let t2 = fmt("b{}", 2) in
+    let s1 = M::mk(3, 1) in
+    let s2 = M::mk(2, 2) in
+    let l1 = M::cons(fmt("c{}", 3), M::cons(fmt("d{}", 4), Arc::new(List::Nil))) in
+    let w1 = M::w(M::mk(2, 3), fmt("w{}", 5)) in
+    Main::show(M::lcat(( let x1 =
+      ( let x2 = l1 in
+        x2 ) in
+      M::ltail(x1) ), t2))
+
+  def c10() =
+    let t1 = fmt("a{}", 1) in
+    let t2 = fmt("b{}", 2) in
+    let s1 = M::mk(3, 1) in
+    let s2 = M::mk(2, 2) in
+    let l1 = M::cons(fmt("c{}", 3), M::cons(fmt("d{}", 4), Arc::new(List::Nil))) in
+    let w1 = M::w(M::mk(2, 3), fmt("w{}", 5)) in
+    Main::show(M::all((s1).subspan(0, 2), 0, ""))
+
+  def c11() =
+    let t1 = fmt("a{}", 1) in
+    let t2 = fmt("b{}", 2) in
+    let s1 = M::mk(3, 1) in
+    let s2 = M::mk(2, 2) in
+    let l1 = M::cons(fmt("c{}", 3), M::cons(fmt("d{}", 4), Arc::new(List::Nil))) in
+    let w1 = M::w(M::mk(2, 3), fmt("w{}", 5)) in
+    Main::show(M::all([t1, M::all(s1, 0, "")].span(), 0, ""))
+
+  def c12() =
+    let t1 = fmt("a{}", 1) in
+    let t2 = fmt("b{}", 2) in
+    let s1 = M::mk(3, 1) in
+    let s2 = M::mk(2, 2) in
+    let l1 = M::cons(fmt("c{}", 3), M::cons(fmt("d{}", 4), Arc::new(List::Nil))) in
+    let w1 = M::w(M::mk(2, 3), fmt("w{}", 5)) in
+    Main::show(M::lcat(l1, ""))
+
+  def c13() =
+    let t1 = fmt("a{}", 1) in
+    let t2 = fmt("b{}", 2) in
+    let s1 = M::mk(3, 1) in
+    let s2 = M::mk(2, 2) in
+    let l1 = M::cons(fmt("c{}", 3), M::cons(fmt("d{}", 4), Arc::new(List::Nil))) in
+    let w1 = M::w(M::mk(2, 3), fmt("w{}", 5)) in
+    Main::show(M::lcat(Arc::new(List::Cons { head = M::idt(t1), tail = M::lmap(l1, t1) }), ""))
+
+  def c14() =
+    let t1 = fmt("a{}", 1) in
+    let t2 = fmt("b{}", 2) in
+    let s1 = M::mk(3, 1) in
+    let s2 = M::mk(2, 2) in
+    let l1 = M::cons(fmt("c{}", 3), M::cons(fmt("d{}", 4), Arc::new(List::Nil))) in
+    let w1 = M::w(M::mk(2, 3), fmt("w{}", 5)) in
+    Main::show(t2)
+
+  def c15() =
+    let t1 = fmt("a{}", 1) in
+    let t2 = fmt("b{}", 2) in
+    let s1 = M::mk(3, 1) in
+    let s2 = M::mk(2, 2) in
+    let l1 = M::cons(fmt("c{}", 3), M::cons(fmt("d{}", 4), Arc::new(List::Nil))) in
+    let w1 = M::w(M::mk(2, 3), fmt("w{}", 5)) in
+    Main::show(t2)
+
+  def c16() =
+    let t1 = fmt("a{}", 1) in
+    let t2 = fmt("b{}", 2) in
+    let s1 = M::mk(3, 1) in
+    let s2 = M::mk(2, 2) in
+    let l1 = M::cons(fmt("c{}", 3), M::cons(fmt("d{}", 4), Arc::new(List::Nil))) in
+    let w1 = M::w(M::mk(2, 3), fmt("w{}", 5)) in
+    Main::show(M::lcat(( let x1 = l1 in
+      x1 ), ""))
+
+  def c17() =
+    let t1 = fmt("a{}", 1) in
+    let t2 = fmt("b{}", 2) in
+    let s1 = M::mk(3, 1) in
+    let s2 = M::mk(2, 2) in
+    let l1 = M::cons(fmt("c{}", 3), M::cons(fmt("d{}", 4), Arc::new(List::Nil))) in
+    let w1 = M::w(M::mk(2, 3), fmt("w{}", 5)) in
+    Main::show(( if (((if true then s2 else s1)).len() > 2) then
+      ( let x1 = (if true then l1 else l1) in
+        (t2).concat(t1) )
+      else
+        (s2)[1] ))
+
+  def c18() =
+    let t1 = fmt("a{}", 1) in
+    let t2 = fmt("b{}", 2) in
+    let s1 = M::mk(3, 1) in
+    let s2 = M::mk(2, 2) in
+    let l1 = M::cons(fmt("c{}", 3), M::cons(fmt("d{}", 4), Arc::new(List::Nil))) in
+    let w1 = M::w(M::mk(2, 3), fmt("w{}", 5)) in
+    Main::show(M::all((M::wv(M::w(s2, t1))).set(1, t1), 0, ""))
+
+  def c19() =
+    let t1 = fmt("a{}", 1) in
+    let t2 = fmt("b{}", 2) in
+    let s1 = M::mk(3, 1) in
+    let s2 = M::mk(2, 2) in
+    let l1 = M::cons(fmt("c{}", 3), M::cons(fmt("d{}", 4), Arc::new(List::Nil))) in
+    let w1 = M::w(M::mk(2, 3), fmt("w{}", 5)) in
+    Main::show(M::lcat(( let x1 = l1 in
+      ( match (M::ltail(l1)).get() with
+          | List::Nil -> Arc::new(List::Cons { head = t1, tail = l1 })
+          | List::Cons { head = h2, tail = r3 } -> M::lmap(l1, t1) ) ), ""))
+
+  def c20() =
+    let t1 = fmt("a{}", 1) in
+    let t2 = fmt("b{}", 2) in
+    let s1 = M::mk(3, 1) in
+    let s2 = M::mk(2, 2) in
+    let l1 = M::cons(fmt("c{}", 3), M::cons(fmt("d{}", 4), Arc::new(List::Nil))) in
+    let w1 = M::w(M::mk(2, 3), fmt("w{}", 5)) in
+    Main::show(M::all(s2, 0, ""))
+
+  def c21() =
+    let t1 = fmt("a{}", 1) in
+    let t2 = fmt("b{}", 2) in
+    let s1 = M::mk(3, 1) in
+    let s2 = M::mk(2, 2) in
+    let l1 = M::cons(fmt("c{}", 3), M::cons(fmt("d{}", 4), Arc::new(List::Nil))) in
+    let w1 = M::w(M::mk(2, 3), fmt("w{}", 5)) in
+    Main::show(M::lcat(M::cons(t1, ( let x1 = l1 in
+      l1 )), ""))
+
+  def c22() =
+    let t1 = fmt("a{}", 1) in
+    let t2 = fmt("b{}", 2) in
+    let s1 = M::mk(3, 1) in
+    let s2 = M::mk(2, 2) in
+    let l1 = M::cons(fmt("c{}", 3), M::cons(fmt("d{}", 4), Arc::new(List::Nil))) in
+    let w1 = M::w(M::mk(2, 3), fmt("w{}", 5)) in
+    Main::show(M::all(M::pick(M::eqt(t2, t2), s2, (s2).set(1, t1)), 0, ""))
+
+  def c23() =
+    let t1 = fmt("a{}", 1) in
+    let t2 = fmt("b{}", 2) in
+    let s1 = M::mk(3, 1) in
+    let s2 = M::mk(2, 2) in
+    let l1 = M::cons(fmt("c{}", 3), M::cons(fmt("d{}", 4), Arc::new(List::Nil))) in
+    let w1 = M::w(M::mk(2, 3), fmt("w{}", 5)) in
+    Main::show(M::wt(( let x1 = t2 in
+      w1 )))
+
+  def c24() =
+    let t1 = fmt("a{}", 1) in
+    let t2 = fmt("b{}", 2) in
+    let s1 = M::mk(3, 1) in
+    let s2 = M::mk(2, 2) in
+    let l1 = M::cons(fmt("c{}", 3), M::cons(fmt("d{}", 4), Arc::new(List::Nil))) in
+    let w1 = M::w(M::mk(2, 3), fmt("w{}", 5)) in
+    Main::show(M::lcat(Arc::new(List::Cons { head = ( match (l1).get() with
+        | List::Nil -> t1
+        | List::Cons { head = h1, tail = r2 } -> t2 ), tail = l1 }), ""))
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() =
+    Cases::c0();
+    Cases::c1();
+    Cases::c2();
+    Cases::c3();
+    Cases::c4();
+    Cases::c5();
+    Cases::c6();
+    Cases::c7();
+    Cases::c8();
+    Cases::c9();
+    Cases::c10();
+    Cases::c11();
+    Cases::c12();
+    Cases::c13();
+    Cases::c14();
+    Cases::c15();
+    Cases::c16();
+    Cases::c17();
+    Cases::c18();
+    Cases::c19();
+    Cases::c20();
+    Cases::c21();
+    Cases::c22();
+    Cases::c23();
+    Cases::c24()

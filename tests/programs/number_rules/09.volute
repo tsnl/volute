@@ -1,0 +1,9 @@
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() =
+    let x: Int32 = 2147483647 in
+    Main::show(x + 1)

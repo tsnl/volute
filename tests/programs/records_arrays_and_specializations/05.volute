@@ -1,0 +1,13 @@
+struct Box<T> { value: T }
+  def get(self) -> T = self.value
+
+  def copy(self, value: T) -> Box<T> = Box<T> { value = value }
+
+struct Main
+  def value() -> Int32 = Box { value = 1 }.copy(2).get()
+
+impl Main =
+  def main() = ValuePrint::print(fmt("{}\n", Main::value()))
+
+struct ValuePrint
+  extern def print(text: Text) from "volute_runtime__print_utf8"

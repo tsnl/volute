@@ -1,0 +1,11 @@
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() =
+    let c = true in
+    let x: Int64 = 1 + (if c then 2 else 3) in
+    let y: Int64 = if c then 0 else 1 + Panic::trap() in
+    Main::show(fmt("{} {}", x, y))

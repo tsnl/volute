@@ -1,0 +1,10 @@
+struct Main
+  def value() -> Int32 =
+    let x = if true then 4 else 5 in
+    x * 2
+
+impl Main =
+  def main() = ValuePrint::print(fmt("{}\n", Main::value()))
+
+struct ValuePrint
+  extern def print(text: Text) from "volute_runtime__print_utf8"

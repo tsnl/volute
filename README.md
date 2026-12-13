@@ -78,7 +78,8 @@ in `.bazelversion`. The compiler writes each program's LLVM IR, its C wrappers
 and its C header. A hermetic clang that Bazel downloads (the
 [`llvm`](https://github.com/hermeticbuild/hermetic-llvm) module), with its own
 C library headers and runtimes for each target, builds them and links them with
-the runtime. In the Nix shell (`shell.nix`), after `make sync`:
+the runtime. Bazel brings its own Python and the packages `uv.lock` pins, so
+building needs only `bazelisk`:
 
 ```sh
 bazelisk run //examples:hello_world
@@ -114,17 +115,28 @@ for, and `select()` picks a C library for a platform. The toolchain
 cross-compiles from any of them: `bazelisk build
 --platforms=@llvm//platforms:windows_x86_64 //examples:hello_world` writes a
 Windows executable. CI builds and runs programs on x86-64 Linux, aarch64 Linux
-and aarch64 macOS; Windows executables build, but have never run. On NixOS,
-`bazelisk test` fails: Bazel's test wrapper needs `/bin/bash`.
+and aarch64 macOS; Windows executables build, but have never run.
 
-`uv run volute compile FILE.volute -o OUT` writes `OUT.ast`, `OUT.ll`,
-`OUT_ffi.c` and `OUT.h` without Bazel; `--target <triple>` picks the platform.
+`bazelisk run //volute:volutec -- compile FILE.volute -o OUT` writes
+`OUT.ast`, `OUT.ll`, `OUT_ffi.c` and `OUT.h`; `--target <triple>` picks the
+platform.
 
 ## Development
 
-Targets Python 3.14 and C11 (`shell.nix` provides the full toolchain):
+Targets Python 3.14 and C11, with `bazelisk` and `uv`:
 
-- `make` — generate the Tree-sitter parser, sync `.venv`, and run `ruff`,
-  strict `basedpyright` (no explicit or inferred `Any`), and `volute format --check`.
-- `make test` — run the test suite (`uv run --locked pytest tests/`).
-- `make format` — format Python and Volute files.
+- `bazelisk test //...` — the compiler's tests, a check that the parser in
+  `tree-sitter-volute/src` is what `grammar.js` generates, and every program in
+  `tests/programs` and `examples/`, each of which must print its `.out` file
+  (or, without one, fail).
+- `bazelisk run //bazel:check` — `ruff`, strict `basedpyright` (no explicit or
+  inferred `Any`) and `volute format --check`; uv installs the tools from
+  `uv.lock`.
+- `bazelisk run //bazel:format` — format Python and Volute files.
+- `bazelisk run //tree-sitter-volute:generate` — generate the parser from
+  `grammar.js`, after changing it.
+- `bazelisk run //tests:fuzz -- tests/programs/fuzz SEED ROUNDS` — write random
+  programs with what they must print, for `bazelisk test` to run.
+
+On NixOS, which keeps bash out of `/bin`, `tools/bazel` and `.bazelrc` point
+Bazel at the system's; what Bazel downloads runs through nix-ld.

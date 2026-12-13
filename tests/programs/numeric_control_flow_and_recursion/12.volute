@@ -1,0 +1,10 @@
+struct Main
+  def value() -> Int32 =
+    let b: UInt8 = 200 in
+    Int32(b + 100)
+
+impl Main =
+  def main() = ValuePrint::print(fmt("{}\n", Main::value()))
+
+struct ValuePrint
+  extern def print(text: Text) from "volute_runtime__print_utf8"

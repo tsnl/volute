@@ -1,0 +1,51 @@
+import {
+  tensor { Tensor, TensorContext }
+  tensor.cpu { Cpu, CpuTensor }
+}
+
+struct Main
+  def main() =
+    let cpu = Cpu {} in
+    let s23: [2]USize = [2, 3] in
+    let s3: [1]USize = [3] in
+    let da: [6]Float32 = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] in
+    let db: [3]Float32 = [10.0, 20.0, 30.0] in
+    let a = cpu.from_span(da.span(), s23.span()) in
+    let b = cpu.from_span(db.span(), s3.span()) in
+    let sum_ab = a + b in
+    let d_exp: [6]Float32 = [11.0, 22.0, 33.0, 14.0, 25.0, 36.0] in
+    Check::expect(sum_ab.allclose(cpu.from_span(d_exp.span(), s23.span()), 0.0001));
+    # Zero-copy transpose + reshape on non-contiguous view.
+    let at = a.t() in
+    let s32: [2]USize = [3, 2] in
+    let d_at: [6]Float32 = [1.0, 4.0, 2.0, 5.0, 3.0, 6.0] in
+    Check::expect(at.allclose(cpu.from_span(d_at.span(), s32.span()), 0.0001));
+    let s6: [1]USize = [6] in
+    Check::expect(at.reshape(s6.span()).allclose(cpu.from_span(d_at.span(), s6.span()), 0.0001));
+    # Reductions and softmax.
+    let row_sum = a.sum(1) in
+    let d_rs: [2]Float32 = [6.0, 15.0] in
+    let s2: [1]USize = [2] in
+    Check::expect(row_sum.allclose(cpu.from_span(d_rs.span(), s2.span()), 0.0001));
+    let row_max = a.max(1) in
+    let d_rm: [2]Float32 = [3.0, 6.0] in
+    Check::expect(row_max.allclose(cpu.from_span(d_rm.span(), s2.span()), 0.0001));
+    let probs = a.softmax(1) in
+    let ones2 = cpu.ones(s2.span()) in
+    Check::expect(probs.sum(1).allclose(ones2, 0.0001));
+    # Batched matmul: [2, 2, 3] @ [1, 3, 2] -> [2, 2, 2].
+    let sa3: [3]USize = [2, 2, 3] in
+    let sb3: [3]USize = [1, 3, 2] in
+    let d_ba: [12]Float32 = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 2.0, 0.0, 1.0, 0.0, 1.0, 2.0] in
+    let d_bb: [6]Float32 = [1.0, 0.0, 0.0, 1.0, 1.0, 1.0] in
+    let mm = cpu.from_span(d_ba.span(), sa3.span()).matmul(cpu.from_span(d_bb.span(), sb3.span())) in
+    let sm3: [3]USize = [2, 2, 2] in
+    let d_mm: [8]Float32 = [4.0, 5.0, 10.0, 11.0, 3.0, 1.0, 2.0, 3.0] in
+    Check::expect(mm.allclose(cpu.from_span(d_mm.span(), sm3.span()), 0.0001));
+    Print::print("ok\n")
+
+struct Check
+  def expect(cond: Bool) noa = if cond then () else Panic::trap()
+
+struct Print
+  extern def print(text: Text) noa from "volute_runtime__print_utf8"

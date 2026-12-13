@@ -1,0 +1,14 @@
+struct Mutual
+  def even(n: Int64, buf: Span<Int64>) -> Int64 = if n == 0 then buf[0] else Mutual::odd(n - 1, buf, 1, 2)
+
+  def odd(n: Int64, buf: Span<Int64>, a: Int64, b: Int64) -> Int64 = if n == 0 then a + b else Mutual::even(n - 1, buf.set(0, buf[0] + a))
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() =
+    let b = Span::alloc<Int64>(1, 10) in
+    Main::show(Mutual::even(1000000, b))

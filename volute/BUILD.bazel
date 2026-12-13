@@ -1,8 +1,21 @@
-filegroup(
-    name = "compiler_srcs",
-    srcs = glob([
-        "*.py",
-        "lib/**/*.volute",
-    ]),
+load("@rules_python//python:defs.bzl", "py_binary", "py_library")
+
+py_library(
+    name = "volute",
+    srcs = glob(["*.py"]),
+    data = glob(["lib/**/*.volute"]),
+    imports = [".."],
     visibility = ["//visibility:public"],
+    deps = [
+        "//tree-sitter-volute/bindings/python:tree_sitter_volute",
+        "@pip//llvmlite",
+        "@pip//tree_sitter",
+    ],
+)
+
+py_binary(
+    name = "volutec",
+    main_module = "volute.cli",
+    visibility = ["//visibility:public"],
+    deps = [":volute"],
 )

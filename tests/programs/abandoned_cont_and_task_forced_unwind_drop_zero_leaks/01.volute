@@ -1,0 +1,64 @@
+struct extern Guard
+  extern def make(id: Int32) -> Guard from "test_guard"
+
+  extern def id(self) -> Int32 from "test_guard_id"
+
+struct Held { guard: Guard, label: Text }
+  def id(self) -> Int32 = self.guard.id()
+
+struct Ops
+  def abandon(k: Cont<Int32>) =
+    Print::print("abandoning\n");
+    let _ = k in
+    Print::print("abandoned\n")
+
+  def bind_and_drop(k: Cont<Held>) =
+    Print::print("binding\n");
+    let t = k.bind(Held { guard = Guard::make(99), label = fmt("bound{}", 99) }) in
+    let _ = t in
+    Print::print("unbound_dropped\n")
+
+struct UnwindBody { mode: Int32 }
+
+impl UnwindBody: TaskFn =
+  def run(self) =
+    let g1 = Held { guard = Guard::make(1), label = fmt("outer{}", 1) } in
+    let s1 = [Held { guard = Guard::make(2), label = fmt("span{}", 2) }].span() in
+    let _ = UnwindBody::mid(self.mode) in
+    Print::print(fmt("UNREACHABLE {} {}\n", g1.id(), s1.len()))
+
+impl UnwindBody =
+  def mid(mode: Int32) -> Int32 =
+    let g3 = Arc::new(Held { guard = Guard::make(3), label = fmt("arc{}", 3) }) in
+    let r = UnwindBody::inner(mode) in
+    r + g3.get().id()
+
+  def inner(mode: Int32) -> Int32 =
+    let g4 = Held { guard = Guard::make(4), label = fmt("inner{}", 4) } in
+    if mode == 0 then
+      let v = await Ops::abandon() in
+      v + g4.id()
+    else
+      let g5 = await Ops::bind_and_drop() in
+      g5.id() + g4.id()
+
+struct UnrunBody { g: Held }
+
+impl UnrunBody: TaskFn =
+  def run(self) = Print::print(fmt("UNREACHABLE {}\n", self.g.id()))
+
+struct Print
+  extern def print(text: Text) from "volute_runtime__print_utf8"
+
+struct Main
+  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+
+  def main() =
+    Task::start(UnwindBody { mode = 0 }, Task::default_stack_size()).run();
+    Task::start(UnwindBody { mode = 1 }, Task::default_stack_size()).run();
+    let unrun = Task::start(
+      UnrunBody { g = Held { guard = Guard::make(77), label = fmt("never{}", 77) } },
+      Task::default_stack_size(),
+    ) in
+    let _ = unrun in
+    Print::print("all_clean\n")

@@ -1,0 +1,71 @@
+load("@rules_cc//cc:defs.bzl", "cc_library")
+load("//bazel:defs.bzl", "volute_test")
+
+# A handle whose release prints `drop(id)`, for the coroutine programs.
+cc_library(
+    name = "guard",
+    srcs = ["guard.c"],
+    deps = ["//volute/runtime"],
+)
+
+# The host of the `struct extern Handle` programs.
+cc_library(
+    name = "host_ref",
+    srcs = ["host_ref.c"],
+    deps = ["//volute/runtime"],
+)
+
+# Host functions that return narrow values with dirty upper bits.
+cc_library(
+    name = "narrow_ints",
+    srcs = ["narrow_ints.c"],
+)
+
+# A host function for the program that calls into C.
+cc_library(
+    name = "counter",
+    srcs = ["counter.c"],
+)
+
+# What each program needs besides the prelude and the runtime.
+DEPS = {
+    "c_dependency/01": [":counter"],
+    "host_ref_ffi/01": [":host_ref"],
+    "host_ref_ffi/02": [":host_ref"],
+    "narrow_extern_ints/01": [":narrow_ints"],
+    "abandoned_cont_and_task_forced_unwind_drop_zero_leaks/01": [":guard"],
+    "cpu_ops_views_broadcast_and_batched_matmul/01": [
+        "//src/tensor:cpu",
+        "//src/tensor:shape",
+        "//src:tensor",
+    ],
+    "nested_forced_unwind_fiber_holding_another_cont/01": [":guard"],
+    "nested_handler_await_cont_never_and_stack_overflow_guard/01": [":guard"],
+    "nested_handler_await_cont_never_and_stack_overflow_guard/02": [":guard"],
+    "nested_handler_await_cont_never_and_stack_overflow_guard/04": [":guard"],
+    "symbolic_grad_and_second_derivative/01": [
+        "//src/tensor:cpu",
+        "//src/tensor:shape",
+        "//src/tensor:sym",
+        "//src:tensor",
+    ],
+    "trmc_forced_unwind_drops_partial_chain_zero_leaks/01": [":guard"],
+}
+
+# A program prints exactly its .out file and leaks nothing, or, without one,
+# fails.
+[
+    volute_test(
+        name = src.removesuffix(".volute"),
+        src = src,
+        out = (glob(
+            [src.removesuffix(".volute") + ".out"],
+            allow_empty = True,
+        ) or [None])[0],
+        deps = DEPS.get(
+            src.removesuffix(".volute"),
+            [],
+        ),
+    )
+    for src in glob(["*/*.volute"])
+]

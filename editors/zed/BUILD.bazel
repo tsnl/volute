@@ -1,0 +1,13 @@
+load("@rules_python//python:defs.bzl", "py_binary")
+
+filegroup(
+    name = "highlights",
+    srcs = ["languages/volute/highlights.scm"],
+    visibility = ["//tests:__pkg__"],
+)
+
+# `bazelisk run //editors/zed:pin_grammar` moves extension.toml's `rev` on.
+py_binary(
+    name = "pin_grammar",
+    srcs = ["pin_grammar.py"],
+)

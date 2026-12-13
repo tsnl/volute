@@ -1,0 +1,8 @@
+# A handle the host returns as `{ NULL, NULL }` traps.
+struct extern Handle
+  extern def open_null(id: Int32) -> Handle from "host_maybe_open"
+
+struct Main
+  def main() =
+    let _ = Handle::open_null(0) in
+    ()
