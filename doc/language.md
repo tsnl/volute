@@ -2,129 +2,353 @@
 
 A reference for Volute's syntax, type system, memory model, and toolchain.
 
-- [Values, structs, and enums](#values-structs-and-enums)
-- [Pattern matching, bindings, and control flow](#pattern-matching-bindings-and-control-flow)
-- [Memory model: Perceus RC, `Arc<T>`, `Span<T>`, `Ptr<T>`, and `noa`](#memory-model-perceus-rc-arct-spant-ptrt-and-noa)
-- [Coroutines: `Task`, `Cont<T>`, and `await`](#coroutines-task-contt-and-await)
-- [Traits, generics, and `derive`](#traits-generics-and-derive)
+- [Bindings and values](#bindings-and-values)
+- [Functions and function types](#functions-and-function-types)
+- [Structs and enums](#structs-and-enums)
+- [Pattern matching, blocks, and control flow](#pattern-matching-blocks-and-control-flow)
+- [Typeclasses and instances](#typeclasses-and-instances)
+- [Static values and copies](#static-values-and-copies)
+- [Memory model: Perceus RC, `Arc(T)`, `Span(T)`, and `Ptr(T)`](#memory-model-perceus-rc-arct-spant-and-ptrt)
+- [Coroutines: `Task`, `Cont(T)`, and `await`](#coroutines-task-contt-and-await)
 - [Primitives, arrays, spans, and text](#primitives-arrays-spans-and-text)
 - [Grammar and operator precedence](#grammar-and-operator-precedence)
 - [Externs and host interop](#externs-and-host-interop)
 - [Modules, exports, and imports](#modules-exports-and-imports)
 - [Compiler passes and runtime](#compiler-passes-and-runtime)
 
-## Values, structs, and enums
+## Bindings and values
 
 Volute is a pure functional, immutable, value-oriented language targeting 64-bit
-native platforms (`x86_64` and `aarch64` on Linux, macOS, and Windows). Structs,
-enums, and fixed arrays are value types laid out with natural C11 alignment. A
-type that contains itself directly has infinite size and is rejected (use
-`Arc<T>` for recursive types). Zero-sized types—`Unit`, empty structs, or
-arrays of zero-sized elements—are erased from storage and ABI
+native platforms (`x86_64` and `aarch64` on Linux, macOS, and Windows).
+
+Everything is a value: a number, a function, a type, a typeclass. A file is a
+list of bindings, and `name = value;` is the one binding form:
+
+```volute
+answer = 42;
+double = λ (x: i32) i32 => x * 2;
+Point = struct { x: i32, y: i32 };
+Box = λ (T: Type) => struct { value: T };
+```
+
+`double` is a function. `Point` is a type. `Box` is a function from a type to a
+type, so `Box(i32)` is a type, written as the call it is. No syntax is special
+to types: `Arr(f32, 3)` is an array type and `Π (x: i32) i32` a function type.
+
+A binding states no type. The value says what it is: a function by its
+parameters and result type, a struct by `struct`, a value of a struct by the
+type it names. Where a literal alone leaves its type open, the prelude's `the`
+states it: `the(usize, 0)`.
+
+A name has one binding in its module, and bindings may come in any order. A
+top-level binding is worked out while compiling, so it cannot call the host.
+The program starts in the entry file's `main`, a function of no arguments.
+
+## Functions and function types
+
+`λ (x: T) T => x` is a function, and `Π (x: T) T` is the type of one. The
+result type follows the parameters, with no colon, and a function may leave it
+out to have it inferred from the body:
+
+```volute
+factorial = λ (n: i64) i64 => if (n <= 1) 1 else n * factorial(n - 1);
+square = λ (x: f64) => x * x;
+```
+
+A function that calls itself states its result type, since its type must be
+known from its first line.
+
+A function may start with a **square pack**, whose arguments are never written
+at a call. Each is inferred from the other arguments and their types, or, when
+marked `impl`, found by [instance search](#typeclasses-and-instances):
+
+```volute
+identity = λ [T: Type] (value: T) T => value;
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+```
+
+`identity(3)` passes `i32` for `T`. A function with only a square pack is
+applied wherever it is named. After a square pack, a parenthesis opens the
+round pack.
+
+A function is a value like any other. It can be passed, returned, and stored,
+and it holds the names it mentions:
+
+```volute
+make_adder = λ (n: i32) Π (x: i32) i32 => λ (x: i32) => x + n;
+compose = λ [A: Type, B: Type, C: Type] (f: Π (a: A) B, g: Π (b: B) C) Π (a: A) C =>
+  λ (a: A) => g(f(a));
+```
+
+Where the expected type gives a parameter's type, a function may leave it out:
+`sum_with(λ (x) => x * x, 4)`.
+
+`x:f(a)` is `f(x, a)`, where `f` is any function in scope: `box:get()`,
+`text:len()`. There are no methods, and no two functions share a name.
+
+A parameter named `_` is not bound.
+
+## Structs and enums
+
+Structs, enums, and fixed arrays are value types laid out with natural C11
+alignment. A type that contains itself directly has infinite size and is
+rejected (use `Arc(T)` for recursive types). Zero-sized types—`unit`, empty
+structs, or arrays of zero-sized elements—are erased from storage and ABI
 signatures, though expressions that produce them still run.
 
-A `struct` declares named fields in braces, optionally followed directly by its
-inherent `def` and `extern def` methods (or in a separate `impl T = ...` block
-in the same module). Empty declarations omit the braces:
+`struct { … }` is a type with named fields, and a value of it names its type
+and gives each field:
 
 ```volute
-struct Marker
+Vec2 = struct { x: f32, y: f32 };
+Marker = struct {};
 
-struct Vec2 { x: Float32, y: Float32 }
-  def dot(self, other: Vec2) noa -> Float32 =
-    self.x * other.x + self.y * other.y
+origin = Vec2 { x = 0.0, y = 0.0 };
 ```
 
-Construct structs by field name (`Vec2 { x = 1.0, y = 2.0 }`, `Marker {}`).
-There are no tuples or anonymous records.
+There are no tuples and no anonymous records.
 
-An `enum` lists its cases with `|` (each optionally carrying named fields) and
-may define inherent methods directly underneath:
+`enum { … }` lists cases, each optionally holding named fields. A case is
+always written with its enum, in expressions and in patterns:
 
 ```volute
-enum Shape
-  | Circle { radius: Float32 }
-  | Rect { width: Float32, height: Float32 }
-  | Empty
+Shape = enum {
+  Circle { radius: f32 },
+  Rect { width: f32, height: f32 },
+  Empty,
+};
 
-  def area(self) noa -> Float32 =
-    match self with
-      | Shape::Circle { radius } -> 3.14159 * radius * radius
-      | Shape::Rect { width, height } -> width * height
-      | Shape::Empty -> 0.0
+unit_circle = Shape.Circle { radius = 1.0 };
+nothing = Shape.Empty;
 ```
 
-Cases are always qualified by their enum name (`Shape::Circle { radius = 2.0 }`,
-`Shape::Empty`) in both expressions and patterns.
+A type that takes arguments is a function, so its cases carry them:
+`Option(i32).Some { value = 1 }`, `Option(i32).None`. A local name shortens
+that: `Maybe = Option(i32);`.
 
-## Pattern matching, bindings, and control flow
+`struct` and `enum` are expressions. Each makes the same type whenever it is
+evaluated with the same values for the outer names it mentions, so `Box(i32)`
+is one type wherever it is written. A parameter that the type never mentions
+makes no new type: `Id = λ (T: Type) => struct { raw: u64 }` gives one type for
+every `T`. A field that mentions it tells them apart, and a zero-length array
+costs nothing: `tag: Arr(T, 0)`.
 
-### `match` and `let ... in` patterns
+## Pattern matching, blocks, and control flow
 
-`match` tests literals, enum cases (`List::Cons { head, tail }`), and struct
-fields (`Point { x, y = 0 }`). Any field omitted from a pattern is ignored, so
-`List::Cons` matches any `Cons`. Types named in patterns must be in scope.
-Matches must be exhaustive, and any arm made unreachable by earlier arms is an
-error.
+### `match`
 
-`let <pattern> [: <type>] = <init> in <body>` binds an immutable value by
-irrefutable pattern and infers its type unless annotated:
+`match (value) { pattern => result, … }` tests literals, enum cases
+(`List(i64).Cons { head, tail }`), and struct fields (`Point { x, y = 0 }`). In
+a pattern a bare name binds, `_` matches anything, `field` alone binds the
+field to its own name, and `field = pattern` tests it. A field left out is
+ignored, so `Shape.Circle` matches any circle. Matches must be exhaustive, and
+any arm made unreachable by earlier arms is an error.
 
 ```volute
-let Point { x, y } = p in
-let count: USize = 0 in
-x + y + Int32(count)
+area = λ (shape: Shape) f32 =>
+  match (shape) {
+    Shape.Circle { radius } => 3.14159 * radius * radius,
+    Shape.Rect { width, height } => width * height,
+    Shape.Empty => 0.0,
+  };
 ```
 
-### Sequencing (`;`)
+### Blocks
 
-Binary `;` evaluates its left operand, discards its result (dropping any owned
-resources eagerly), and evaluates to its right operand. Multi-step expressions
-can nest `let ... in` and `;` directly inside method bodies, `if` branches,
-`match` arms, or parentheses:
+Parentheses make a block. Bindings and expressions run in order, each ended by
+`;`, and the block's value is its last expression. A block that ends in `;`,
+like the empty pair `()`, is the unit value:
 
 ```volute
-let big_value =
-  let x = 42 in
-  let y = 44 in
-  x + y
-in
-big_value
+main = λ () => (
+  point = Point { x = 2, y = 3 };
+  print(fmt("{}\n", point.x + point.y));
+  point.x * point.y
+);
 ```
 
-Parameters and fields always state their types; a `def` without a return type
-returns `Unit`. Receivers are always by-value `self`; there is no mutation and
-no place assignment.
+A local binding sees the bindings before it, and may reuse a name. An
+expression followed by `;` runs and its value is dropped at once.
 
-### `if`, tail recursion, and `Never`
+### `if`, tail recursion, and `never`
 
-`if cond then a else b` is an expression and always requires `else`.
+`if (cond) a else b` is an expression and always has its `else`.
 
-Volute has no loop keywords (`while`/`loop`/`break`/`continue`); iteration is
-written with tail recursion. All internal Volute functions use LLVM's `tailcc`
-calling convention, and calls in tail position (including through `if`/`match`
-branches and across mutually recursive functions of different arities) are
-promoted to `musttail call tailcc`, which LLVM compiles to a jump or refuses
-to compile, for guaranteed O(1)-stack execution even at `-O0`:
+Volute has no loops; iteration is written with tail recursion. All internal
+Volute functions use LLVM's `tailcc` calling convention, and calls in tail
+position (including through `if`/`match` arms and across mutually recursive
+functions of different arities) are promoted to `musttail call tailcc`, which
+LLVM compiles to a jump or refuses to compile, for guaranteed O(1)-stack
+execution even at `-O0`:
 
 ```volute
-struct Sum
-  def up_to(n: Int64, acc: Int64) noa -> Int64 =
-    if n == 0 then acc else Sum::up_to(n - 1, acc + n)
+sum_up_to = λ (n: i64, total: i64) i64 =>
+  if (n == 0) total else sum_up_to(n - 1, total + n);
 ```
 
-`Never` is the uninhabited type (coercing to any expected type), returned by
-`Panic::trap()` and any `-> Never` function.
+`never` is the type of an expression that does not return, such as `trap()`.
+It stands wherever any type is expected.
 
-## Memory model: Perceus RC, `Arc<T>`, `Span<T>`, `Ptr<T>`, and `noa`
+## Typeclasses and instances
+
+A typeclass is a function from a type to a struct of functions, and an
+instance is a value of that struct. Both are ordinary values; `impl` is the
+only word they add.
+
+```volute
+Shape = λ (T: Type) => struct { area: Π (it: T) f64, name: Π (it: T) Text };
+Square = struct { side: f64 };
+
+impl _ = Shape(Square) {
+  area = λ (it) => it.side * it.side,
+  name = λ (_) => "square",
+};
+
+describe = λ [T: Type, impl s: Shape(T)] (shape: T) Text =>
+  fmt("{}: {}", s.name(shape), s.area(shape));
+```
+
+- `impl` in front of a binding offers its value to instance search. `impl _ =`
+  makes an anonymous instance and `impl name =` a named one.
+- `impl` in front of a square parameter asks search to fill it: `describe`
+  receives the `Shape(T)` that search finds, and calls its functions as
+  `s.area(shape)`. Two typeclasses may share a field name.
+- An instance for many types is a function with only a square pack, which
+  search applies:
+
+  ```volute
+  Box = λ (T: Type) => struct { value: T };
+
+  impl _ = λ [T: Type, impl s: Shape(T)] => Shape(Box(T)) {
+    area = λ (it) => s.area(it.value),
+    name = λ (it) => s.name(it.value),
+  };
+  ```
+
+- A field marked `impl` holds another instance, which is how one typeclass
+  builds on another. Search looks inside it, and fills it when a construction
+  leaves it out:
+
+  ```volute
+  Ord = λ (T: Type) => struct { impl eq: Eq(T), lt: Π (a: T, b: T) bool };
+
+  impl _ = Ord(Score) { lt = λ (a, b) => a.value < b.value };
+  ```
+
+  Wherever an `Ord(T)` is available to search, its `eq` is too.
+
+### Where an instance is found
+
+Search takes the nearest instance that fits, and it is an error when two at
+the same distance do:
+
+1. `impl` parameters and local `impl` bindings in scope, innermost first.
+2. Named instances whose name is in scope in the module.
+3. Anonymous instances, from every module.
+
+Within one of these, an instance itself comes before one that another
+instance holds in an `impl` field.
+
+An anonymous instance must be written in the module of its typeclass or of a
+type it is for, so no two modules can offer the same one. A named instance may
+be written anywhere, and is found only where its name is in scope.
+
+### Operators, equality, and `derive`
+
+An operator on two operands of one number type, or on `bool`, is a single
+instruction. On any other operands it calls the function of a prelude
+typeclass, for the instance that the operand types select:
+
+- `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `<<`, `>>` are `Add.add`, `Sub.sub`,
+  `Mul.mul`, `Div.div`, `Rem.rem`, `BitAnd.bit_and`, `BitOr.bit_or`,
+  `BitXor.bit_xor`, `Shl.shl`, and `Shr.shr`. Each typeclass takes the left
+  type, the right type and the result type, so `Mul(Vec2, f32, Vec2)` and
+  `Mul(f32, Vec2, Vec2)` are both instances.
+- Unary `-`, `!`, `~` are `Neg.neg`, `Not.not`, and `BitNot.bit_not`, which
+  take the operand type and the result type.
+- `==` is `Eq.eq`, and `!=` is its opposite. Nothing compares by identity.
+- `<` is `Ord.lt`. `a > b` is `b < a`, and `a <= b` and `a >= b` also hold
+  where `a == b` does.
+- `c[key]` is `Index.index`, for an instance of `Index(C, K, O)`.
+
+The compiler supplies these instances for the number types and `bool`, so
+generic code can ask for them: `λ [T: Type, impl a: Add(T, T, T)] …`.
+
+`derive(Eq)` in front of a binding of a struct or enum writes its `Eq`
+instance from the fields, or the case and then its fields. For a type that
+takes arguments, the instance asks for an `Eq` of each `Type` argument.
+
+```volute
+derive(Eq)
+Pair = λ (A: Type, B: Type) => struct { first: A, second: B };
+```
+
+## Static values and copies
+
+A type may mention values: `Arr(f32, 3)`, `Buf(i32, n)`. A value that a type
+mentions is **static**: it is known while compiling. A parameter is static
+when it is in a square pack, when its type is one that exists only while
+compiling (`Type`, or a function that itself needs a static argument), when
+the function's result is such a type, or when any type in the function
+mentions it:
+
+```volute
+Buf = λ (T: Type, n: usize) => struct { data: Arr(T, n) };
+
+size = λ [T: Type, n: usize] (buf: Buf(T, n)) usize => n;
+ones = λ (n: usize) Arr(i32, n) => array.fill(n, 1);
+```
+
+`ones` takes `n` in its round pack, and `n` is static because the result type
+mentions it. An argument for a static parameter must itself be worked out
+while compiling: from literals, operators, static names, and calls. A value
+that only the running program knows, such as one the host returns, cannot be
+in a type.
+
+A function is compiled once for each combination of static arguments it is
+called with. Each such **copy** knows its static values, so `ones(5)` and
+`ones(7)` are two functions. Inside a copy:
+
+- A call whose result is a type runs while compiling: `Box(i32)`,
+  `Nest(n - 1)`.
+- Any other call stays a call, to the copy for its own static arguments, even
+  when every argument is known.
+- An operator on known numbers is worked out, and an `if` or `match` on a known
+  value keeps only the arm taken. A function can therefore recurse on a static
+  number and end:
+
+  ```volute
+  Nest = λ (n: usize) Type => if (n == 0) i32 else Box(Nest(n - 1));
+
+  nest = λ (n: usize, seed: i32) Nest(n) =>
+    if (n == 0) seed else Box(Nest(n - 1)) { value = nest(n - 1, seed) };
+  ```
+
+A function is checked once, where it is written, against its parameters as
+unknowns. Comparing two types then has three answers: the same, different, or
+stuck on a static value that is not known yet. `Arr(i32, n)` against
+`Span(i32)` is different, and an error where the function is written.
+`Arr(i32, n + n)` against `Arr(i32, 2 * n)` is stuck: the comparison is kept
+with the function and asked again in each copy, where both sides are numbers.
+One that fails is reported for the values of that copy. A type parameter is
+never stuck: `T` is the same as `T` and different from every other type, so
+generic code is held to what its `impl` parameters give it.
+
+In a function that calls itself, a parameter is static only when the first
+line shows it: by a later parameter's type or by the result type.
+
+## Memory model: Perceus RC, `Arc(T)`, `Span(T)`, and `Ptr(T)`
 
 ### Built-in reference types
 
 | Type | Layout | Construction / operations |
 | --- | --- | --- |
-| `Arc<T>` | 1-word (8-byte) stb-style pointer directly to `T` (`rc` at `ptr - 8`, alloc base at `ptr - max(8, align_of(T))`) | `Arc::new(v)` allocates; `a.get()` reads `T` (`noa`) |
-| `Span<T>` | 3-word (24-byte) `{ data, len, box }` where `box` points to `ArrayBuf<T>` (`backing_len` at `box - 16`, `rc` at `box - 8`) or `null` for static literals | `arr.span()`, `Span::alloc<T>(len, fill)`, `s[i]`, `s.len()`, `s.subspan(start, len)`, `s.set(i, v)` (COW), `s.raw()` |
-| `Ptr<T>` | 1-word (8-byte) opaque raw FFI pointer | Returned by `s.raw()`; passed directly to `extern def` (no dereference or pointer arithmetic in Volute) |
+| `Arc(T)` | 1-word (8-byte) stb-style pointer directly to `T` (`rc` at `ptr - 8`, alloc base at `ptr - max(8, align_of(T))`) | `arc.new(v)` allocates; `arc.get(a)` reads `T` |
+| `Span(T)` | 3-word (24-byte) `{ data, len, box }` where `box` points to `ArrayBuf(T)` (`backing_len` at `box - 16`, `rc` at `box - 8`) or `null` for static literals | `array.span(xs)`, `span.alloc(len, fill)`, `s[i]`, `span.len(s)`, `span.subspan(s, start, len)`, `span.set(s, i, v)` (COW), `span.raw(s)` |
+| `Ptr(T)` | 1-word (8-byte) opaque raw FFI pointer | Returned by `span.raw(s)`; passed directly to an extern (no dereference or pointer arithmetic in Volute) |
+
+A function value is an `Arc` of the names it holds, or static data when it
+holds none.
 
 ### Perceus ownership
 
@@ -136,20 +360,20 @@ generation:
   reference count; an earlier use takes a reference of its own first
   (`Retain`).
 - **Eager drops**: dead owned locals are dropped immediately on branch entry
-  and before calls (not deferred to lexical scope exit). Backing `Span<T>`
-  locals of `Ptr<T>` values from `Span::raw()` are kept alive across uses of
+  and before calls (not deferred to lexical scope exit). Backing `Span(T)`
+  locals of `Ptr(T)` values from `span.raw` are kept alive across uses of
   the raw pointer.
-- **Copy-on-write `Span::set`**: when `box != null` and `rc == 1`, `s.set(i, v)`
-  drops the replaced element and updates `data[i]` in place in O(1); when shared
-  or static, it allocates a fresh tightly sized buffer.
+- **Copy-on-write `span.set`**: when `box != null` and `rc == 1`,
+  `span.set(s, i, v)` drops the replaced element and updates `data[i]` in place
+  in O(1); when shared or static, it allocates a fresh tightly sized buffer.
 - **Constant-stack drops**: static `volute_drop_arc_<id>` helpers free the
   current box *before* tail-calling (`musttail call tailcc`) the drop helper of a
-  trailing `Arc<U>` field, so arbitrarily deep self- and mutually-recursive
+  trailing `Arc(U)` field, so arbitrarily deep self- and mutually-recursive
   structures drop in O(1) stack space at `-O0`.
 - **No destructors**: a value's death frees memory and runs no Volute code,
   so nothing a program computes depends on when or how often the compiler
   copies and drops. A resource that needs cleanup is a host handle
-  (`struct extern`): the runtime calls its `release` once, when the last
+  (`extern struct`): the runtime calls its `release` once, when the last
   reference dies.
 - **Leak detection**: the native runtime tracks all heap allocations and reports
   any leaks on exit (returning exit code 2 from standalone executables if any
@@ -162,64 +386,50 @@ The compiler removes counting and allocation where the program cannot tell:
 - **Borrowed parameters**: a parameter that a function only reads is passed
   without handing over ownership, and the caller drops it, unless that would
   cost the function a tail call or an in-place reuse.
-- **Reading in place**: `a.get().field` and `match a.get() with ...` read the
-  payload where it is, so only the fields a program takes are copied and
+- **Reading in place**: `arc.get(a).field` and `match (arc.get(a)) { … }` read
+  the payload where it is, so only the fields a program takes are copied and
   counted.
-- **In-place reuse**: when an `Arc<T>` that nothing else holds dies, the next
-  `Arc::new` of a box of the same size in that function takes over its
+- **In-place reuse**: when an `Arc(T)` that nothing else holds dies, the next
+  `arc.new` of a box of the same size in that function takes over its
   allocation.
 - **Tail recursion modulo cons**: a function that answers
-  `Arc::new(Node { ..., rest = recurse(...) })`, as `map` over a list does,
+  `arc.new(Node { …, rest = recurse(…) })`, as `map` over a list does,
   runs in O(1) stack: the box is allocated first and the callee fills the
   field in.
 - **One-word `Option`**: an enum of one empty case and one case holding a
-  single `Arc<T>`, host handle or `Cont<T>` is a nullable pointer.
-- **Static constants**: `Arc::new` of a compile-time constant with no heap
+  single `Arc(T)`, host handle or `Cont(T)` is a nullable pointer.
+- **Static constants**: `arc.new` of a compile-time constant with no heap
   reference inside is static data, never counted or freed.
 
-### Static no-allocation (`noa`)
-
-Annotating a `def`, trait method, or `extern def` with `noa` asks the type
-checker to verify statically that the function never heap-allocates or calls any
-non-`noa` function. `Arc::new`, `arr.span()`, `Span::alloc`, `Span::set`, and
-`await` may allocate and are rejected inside `noa`; `Arc::get`, `Span::len`,
-`Span::subspan`, `Span::index`, and `Span::raw` are `noa`.
-
-The drops the compiler inserts never allocate. A host handle's `release` is
-host code, outside what the check can see.
-
-## Coroutines: `Task`, `Cont<T>`, and `await`
+## Coroutines: `Task`, `Cont(T)`, and `await`
 
 A task is a stackful coroutine: code that runs on a stack of its own and can
-suspend from any depth of calls. `Task::start(body, stack_size)` makes a task
-from a value whose type implements `TaskFn`, and `task.run()` runs it until it
-finishes or suspends:
+suspend from any depth of calls. `task.start(body, stack_size)` makes a task
+from a function of no arguments, and `task.run(t)` runs it until it finishes or
+suspends:
 
 ```volute
-struct Ops
-  def add_one(x: Int32, k: Cont<Int32>) = k.resume(x + 1)
+add_one = λ (x: i32, k: Cont(i32)) => cont.resume(k, x + 1);
 
-struct Worker { seed: Int32 }
+work = λ (seed: i32) => (
+  v = await add_one(seed);
+  print(fmt("{}\n", v))
+);
 
-impl Worker: TaskFn =
-  def run(self) =
-    let v = await Ops::add_one(self.seed) in
-    Print::print(fmt("{}\n", v))
-
-struct Main
-  def main() = Task::start(Worker { seed = 5 }, Task::default_stack_size()).run()
+main = λ () => task.run(task.start(λ () => work(5), task.default_stack_size));
 ```
 
 `await f(args...)` suspends the running task and calls `f(args..., k)`, where
-`k: Cont<T>` is the task's continuation. `f` is a `def` whose last parameter is
-a `Cont<T>` and which returns `Unit`, and the `await` expression has type `T`.
-`f` runs on the stack of whoever ran the task: the main program, or another
-task, in which case `f` may itself `await`.
+`k: Cont(T)` is the task's continuation. `f` is a function whose last parameter
+is a `Cont(T)` and whose result is unit, and the `await` expression has type
+`T`. `f` runs on the stack of whoever ran the task: the main program, or
+another task, in which case `f` may itself `await`.
 
 A continuation is used once:
 
-- `k.resume(value)` resumes the task with `value` as the result of its `await`.
-- `k.bind(value)` answers a `Task` that does the same when it is run.
+- `cont.resume(k, value)` resumes the task with `value` as the result of its
+  `await`.
+- `cont.bind(k, value)` answers a `Task` that does the same when it is run.
 - Dropping a continuation, or the task `bind` made of it, without resuming
   cancels the suspended task: its stack is unwound, dropping every value it
   still owns, and released.
@@ -230,102 +440,13 @@ stack. Anywhere else they run it at once, nested on the current stack, until
 it finishes or suspends again.
 
 Resuming or binding a continuation a second time aborts the program, as do
-running a task a second time and an `await` outside any task. An `extern def`
-cannot take or return a `Cont<T>`, and an `await` callee cannot be `extern` or
-`intrinsic`.
+running a task a second time and an `await` outside any task. An extern cannot
+take or return a `Cont(T)`.
 
 A task's stack is `stack_size` bytes, at least 64 KiB and rounded up to whole
 pages, above a guard page, so running off its end faults. The size is fixed
-when the task starts; `Task::default_stack_size()` is 256 KiB. Tasks are
+when the task starts; `task.default_stack_size` is 256 KiB. Tasks are
 cooperative and run on the thread that resumes them.
-
-## Traits, generics, and `derive`
-
-A `trait` declares required methods (no body) and optional default methods (with
-a body, shared by all impls and not overridable). Traits may declare type
-parameters with optional trailing default type arguments (`trait Combine<Rhs = Self, Out = Self>`)
-and supertraits (`trait Eq: PartialEq`): implementing a trait requires its
-supertraits, and bounding by a trait provides its supertraits' methods. Default
-type arguments may reference `Self` and earlier type parameters of the same
-trait, and are filled uniformly in bounds, supertraits, impl headers, and
-explicit `Trait<Args>::method(...)` calls (omitting `<Args>` in
-`Trait::method(...)` infers them from the call).
-
-```volute
-trait Named =
-  def name(self) -> Text
-  def greeting(self) -> Text = self.name()
-
-trait Shout =
-  def shout(self) -> Text
-
-for<T: Named>
-impl T: Shout =
-  def shout(self) -> Text = self.greeting()
-```
-
-Empty traits and impls omit `=` (`trait Marker`, `impl Int8: Eq`). An `impl`
-without a trait (`impl MyType = ...`) defines inherent methods on any type in
-its defining module, equivalent to writing `def` directly beneath `struct` or
-`enum`.
-
-### Generics and static dispatch
-
-Type parameters need no bound (`struct Box<T> { value: T }`) and may list one
-or more trait bounds (`<T: Display + Eq>`). Generic code can use only methods
-granted by its bounds, so every declaration—including struct/enum bounds in
-fields, cases, signatures, and impl headers—is type-checked once at declaration
-time with rigid type parameters. Cyclic bound proofs and overlapping impls are
-rejected where declared.
-
-There are no trait objects: every generic call is monomorphized at
-specialization time. Method lookup checks inherent methods first, then in-scope
-trait impls; two matching candidates in the same tier are an ambiguity error.
-Inherent and trait methods can also be called with uniform function call syntax
-(`Type::method(value, ...)` or `Trait::method(value, ...)`). Explicit type
-arguments follow `::` on method calls (`x.f::<Int32>(y)`, since `x.f < y`
-compares) and `<...>` or `::<...>` on static calls (`T::f<U>()`, `T::f::<U>()`).
-A static call may name a generic type without its arguments, which are then
-inferred from the call: `Box::make(1)`, like `Arc::new(v)`.
-
-### Compile-time value parameters and expressions
-
-Structs, enums, traits, impls, and methods may also take compile-time value
-parameters of any integer type or `Bool` (`struct Buf<T, n: USize> { data: [n]T }`).
-A value parameter is in scope as a constant of its type inside the declaration
-and its method bodies, and can stand as an array length (`[n]T`) or generic
-argument (`Buf<Int32, n>`). Value parameters cannot carry trait bounds or
-defaults.
-
-Array lengths (`[expr]T`) and value generic arguments (`Buf<Int32, expr>`) accept
-either a single value parameter in scope or a closed compile-time scalar
-expression—literals, `let` bindings, `if`/`match`, integer/`Bool` operators and
-conversions, and calls to `noa` functions over integers, `Bool`, and `Unit`.
-Compile-time evaluation is order-independent across declarations, checks integer
-arithmetic and conversions for overflow, and rejects cyclic calls. Open
-arithmetic on value parameters (such as `[n + 1]Int32`), aggregates, floats,
-strings, non-`noa` functions, and intrinsics are not supported in compile-time
-expressions.
-
-### Operator overloading, equality, and `derive`
-
-All value operators desugar directly to prelude trait calls (primitive impls
-are synthesized by the compiler and inlined to single instructions in MIR):
-
-- `==` / `!=` call `PartialEq::eq` / `PartialEq::ne`; `Eq: PartialEq` adds
-  reflexivity (floats implement `PartialEq` only). Nothing compares by identity.
-- `<`, `<=`, `>`, `>=` call `PartialOrd::lt` / `le` / `gt` / `ge` (implementing
-  `lt` provides the other three); `Ord: PartialOrd + Eq` adds total ordering.
-- `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `<<`, `>>` call `Add::add`,
-  `Sub::sub`, `Mul::mul`, `Div::div`, `Rem::rem`, `BitAnd::bit_and`,
-  `BitOr::bit_or`, `BitXor::bit_xor`, `Shl::shl`, and `Shr::shr` (each declared
-  with trailing default parameters `<Rhs = Self, Out = Self>`, allowing
-  mixed-operand arithmetic like `Vec2: Mul<Float32, Vec2>` and `Float32: Mul<Vec2, Vec2>`).
-- Unary `-`, `!`, `~` call `Neg::neg`, `Not::not`, and `BitNot::bit_not` (each
-  declared with `<Out = Self>`).
-
-`derive(PartialEq, Eq)` on a `struct` or `enum` generates field-by-field (or
-case-then-fields) impls, bounding each type parameter by the derived trait.
 
 ## Primitives, arrays, spans, and text
 
@@ -333,59 +454,64 @@ case-then-fields) impls, bounding each type parameter by the derived trait.
 
 | Category | Types |
 | --- | --- |
-| Signed integers | `Int8`, `Int16`, `Int32`, `Int64` |
-| Unsigned integers | `UInt8`, `UInt16`, `UInt32`, `UInt64`, `USize` (64-bit) |
-| Floating-point | `Float32`, `Float64` |
-| Other | `Bool`, `Unit`, `Never` |
+| Signed integers | `i8`, `i16`, `i32`, `i64` |
+| Unsigned integers | `u8`, `u16`, `u32`, `u64`, `usize` (64-bit) |
+| Floating-point | `f32`, `f64` |
+| Other | `bool`, `unit`, `never`, `Type` |
 
-Literals default to `Int32` and `Float64` unless standing where an expected
-type is known—an annotated `let`, return expression, argument, field, the other
-operand of a binary operator, or inside value-preserving unary/binary
-expressions (`let x: Float32 = 1.0 / 3.0 in ...` infers `Float32` for both
-literals). A leading sign is part of the literal, so `-128` fits `Int8`.
+Literals default to `i32` and `f64` unless standing where a type is expected—a
+return expression, an argument, a field, the other operand of a binary
+operator, or inside a unary or binary expression that stands in such a place
+(`the(f32, 1.0 / 3.0)` makes both literals `f32`). A leading sign is part of
+the literal, so `-128` fits `i8`.
 
 Integer `+`, `-`, and `*` wrap modulo bit width. `/` and `%` round toward zero
 and trap on a zero divisor or `MIN / -1`. Shift counts (`<<`, `>>`) are taken
 modulo the type's width. Unary `-` applies to signed integers and floats; `~` to
-integers; `!` to `Bool`. Apply a primitive type name to convert explicitly
-(`Int64(n)`): float-to-int truncates toward zero and saturates; narrowing
+integers; `!` to `bool`. Apply a number type to convert explicitly
+(`i64(n)`): float-to-int truncates toward zero and saturates; narrowing
 integers drop high bits.
 
 ### Arrays and spans
 
-`[N]T` is a fixed-length array whose count `N` (a `USize` value parameter or
-compile-time expression) is part of the type. `Span<T>` is a bounds-checked
-3-word slice over an array buffer (`arr.span()` copies the array into an
-`ArrayBuf<T>`, `Span::alloc<T>(count, fill)` allocates a runtime-sized buffer
-initialized from `fill`, `s.subspan(start, count)` creates an O(1) zero-copy
-sub-slice trapping on overflow or out-of-bounds, `s.set(index, value)` returns
-an updated span with O(1) in-place update when uniquely owned and COW when
-shared, and `.len()` returns its `USize` length). Spans compare by element with
-`==`; compare arrays via `a.span() == b.span()`.
+`Arr(T, n)` is a fixed-length array whose count `n`, a static `usize`, is part
+of the type. `[a, b, c]` is an array of its elements, `xs[i]` reads one and
+traps past the end, `array.len(xs)` is `n`, and `array.fill(n, value)` is `n`
+copies of `value`.
+
+`Span(T)` is a bounds-checked 3-word slice over an array buffer
+(`array.span(xs)` copies the array into an `ArrayBuf(T)`, `span.alloc(count,
+fill)` allocates a runtime-sized buffer initialized from `fill`,
+`span.subspan(s, start, count)` creates an O(1) zero-copy sub-slice trapping on
+overflow or out-of-bounds, `span.set(s, index, value)` returns an updated span
+with O(1) in-place update when uniquely owned and COW when shared, and
+`span.len(s)` returns its `usize` length). Spans compare by element with `==`;
+compare arrays via `array.span(a) == array.span(b)`.
 
 An array is held inline, like a struct: binding, passing or returning one
 copies all of it, and a call passes it one machine word at a time, which slows
 a build once an array holds thousands of elements. Data that large belongs in a
-`Span<T>`.
+`Span(T)`.
 
 ### Text and formatting
 
 `Text` (defined in `volute/lib/prelude/text.volute`) is an immutable UTF-8
-wrapper over `Span<UInt8>`. String literals live in static data with zero heap
-allocation (`box = null`). `.len()` and `.byte(i)` inspect bytes without
-copying, `.concat(other)` joins two texts, and `Text::join([a, b, c])` joins an
-array of them with one allocation. Valid escapes are `\n`, `\r`, `\t`, `\0`,
-`\\`, `\"`, and `\u{1F41A}` for Unicode scalar values.
+wrapper over `Span(u8)`. String literals live in static data with zero heap
+allocation (`box = null`). `text.len(t)` and `text.byte(t, i)` inspect bytes
+without copying, `text.concat(a, b)` joins two texts, and
+`text.join([a, b, c])` joins an array of them with one allocation. Valid
+escapes are `\n`, `\r`, `\t`, `\0`, `\\`, `\"`, and `\u{1F41A}` for Unicode
+scalar values.
 
 `fmt("first {}, total {}\n", first, total)` requires a string literal format
 (`{{` and `}}` escape braces), checks argument count at compile time, formats
-values via `Display::display(self) -> Text` (implemented by numbers via C11
-`snprintf`, `Bool`, `Text`, and `Arc<T: Display>`), and joins the pieces with
-`Text::join`.
+values via `Display.display` (which numbers have through C11 `snprintf`, as
+do `bool`, `Text`, and `Arc(T)` of a type that has it), and joins the pieces
+with `text.join`.
 
 `include_str("shader.wgsl")` reads a UTF-8 file relative to the including source
 file at compile time and embeds its contents as a static `Text` value with zero
-heap allocation (so it is allowed in `noa` functions).
+heap allocation.
 
 ## Grammar and operator precedence
 
@@ -395,7 +521,7 @@ left-associative:
 
 | Tier | Operators | Notes |
 | --- | --- | --- |
-| 1 (tightest) | `.`, `::`, `[]`, `()`, `::<T>` | Qualification, postfix access, and calls |
+| 1 (tightest) | `.`, `:`, `[]`, `()`, `{}` | Fields, calls, indexing and construction |
 | 2 | `-`, `!`, `~`, `await` | Unary prefix (`await` applies to a call) |
 | 3 | `*`, `/`, `%` | Multiplicative |
 | 4 | `+`, `-` | Additive |
@@ -407,70 +533,64 @@ left-associative:
 | 10 | `==`, `!=` | Equality |
 | 11 | `and` | Short-circuiting logical AND |
 | 12 | `or` | Short-circuiting logical OR |
-| 13 (loosest) | `;` | Sequencing (right-associative with `let ... in`) |
 
-A `match` arm body accepts `let ... in`, `if ... then ... else`, and
-expressions up to bitwise XOR (`^`) directly; wrap forms containing bare `|`
-(bitwise OR or nested `match`) or `;` sequences in parentheses.
+A function, a function type, an `if` and an extern run as far right as they
+can, so none is an operand of an operator without parentheses. The condition
+of an `if` and the subject of a `match` are in parentheses, since
+`match x { … }` would read as a construction of `x`. A name holds a letter;
+`_` alone is a hole. A comment runs from `#` to the end of its line.
 
 ## Externs and host interop
 
-Use prefix `cfg(...)` attributes before a top-level `struct`, `enum`, `trait`,
-`impl`, or `import` group to select definitions for a build. `os` (`linux`,
-`macos`, or `windows`) and `arch` (`x86_64` or `aarch64`; macOS is `aarch64`
-only) are derived from the Bazel platform a program is built for (or from
-`volute compile --target <triple>`, defaulting to the host machine's 64-bit
-triple). Comma-separated predicates (and multiple stacked `cfg(...)`
-attributes) must all match. To gate individual methods on a type, place them in
-a `cfg(...) impl` block:
+Use prefix `cfg(...)` attributes before a top-level binding or an `import`
+group to select it for a build. `os` (`linux`, `macos`, or `windows`) and
+`arch` (`x86_64` or `aarch64`; macOS is `aarch64` only) are derived from the
+Bazel platform a program is built for (or from `volute compile --target
+<triple>`, defaulting to the host machine's 64-bit triple). Comma-separated
+predicates (and multiple stacked `cfg(...)` attributes) must all match. A name
+may be bound once for each build:
 
 ```volute
-struct Clock
-
 cfg(os = linux)
-impl Clock =
-  extern def now() noa -> Float64 from "linux_now"
+now = extern Π () f64 from "linux_now";
 
 cfg(os = macos)
-impl Clock =
-  extern def now() noa -> Float64 from "macos_now"
+now = extern Π () f64 from "macos_now";
 ```
 
-Place `cfg(...)` directly before each top-level declaration (and before
-`derive(...)` on a `struct` or `enum`). A guard on a `struct` or `enum` also
-covers its inline methods and derived impls. The parser parses every alternative
-into the AST, and elaboration validates every `cfg(...)` predicate before
-filtering and dropping modules unreachable through active imports.
+The parser parses every alternative, and elaboration validates every
+`cfg(...)` predicate before filtering and dropping modules unreachable through
+active imports.
 
-Runtime-provided functions are declared as `extern def` inside a `struct` or
-non-generic `impl` and can satisfy trait requirements:
+`extern <function type> from "<symbol>"` is a function that the host supplies:
 
 ```volute
-struct Print
-  extern def print(text: Text) noa from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 ```
 
-Extern methods cannot have type parameters, and the compiler trusts their
-declared signatures. Aggregate parameters are passed to C as `const` pointers
-(`const VoluteSpan *` for `Span<T>`/`Text`); `Ptr<T>` passes as `void *`;
-`VoluteHostRef` returns are bridged via thin generated C wrappers in
+An extern has no square pack, and the compiler trusts its type. It runs only
+in the program, never while compiling. Aggregate parameters are passed to C as
+`const` pointers (`const VoluteSpan *` for `Span(T)`/`Text`); `Ptr(T)` passes as
+`void *`; `VoluteHostRef` returns are bridged via thin generated C wrappers in
 `<entry>_ffi.c`.
 
-The C that defines `extern def`s is not named in Volute. Bazel builds it: a
+The C that defines an extern is not named in Volute. Bazel builds it: a
 `cc_library` in the `deps` of the program's `volute_binary`, or of a
 `volute_library` it imports, is compiled and linked into the program, and
 `select()` chooses one for a platform. Its C can include `volute_runtime.h`
 from the `//volute/runtime` target.
 
-Compiler-supplied intrinsics use the parallel `intrinsic def` form (allowed
-only in the standard library namespaces `prelude` and `std`), which may take
-type parameters and binds to built-in compiler lowering rather than a host import.
+Compiler-supplied intrinsics use the parallel `intrinsic <function type> from
+"<name>"` form (allowed only in the standard library namespaces `prelude` and
+`std`), which may have a square pack and binds to built-in compiler lowering
+rather than a host import.
 
 Opaque host handles—represented in the C ABI as `VoluteHostRef` (`{ void *value; void (*release)(void *); }`) with stb-style Perceus lifetime tracking—are
-declared as `struct extern GpuBuffer`. They have no fields or type parameters,
-cannot be constructed directly in Volute, and pass their `void *` handle
-directly across `extern def` calls (`Option<GpuBuffer>` bridges symmetrically to
-nullable `void *` in parameters and nullable `VoluteHostRef` in return types).
+made by `extern struct`: `GpuBuffer = extern struct;`. They have no fields,
+cannot be constructed in Volute, and pass their `void *` handle directly
+across extern calls. An enum of one empty case and one case holding a handle,
+such as `Option(GpuBuffer)`, bridges to a nullable `void *` in parameters and
+a nullable `VoluteHostRef` in results.
 
 ## Modules, exports, and imports
 
@@ -486,54 +606,68 @@ Each `.volute` file is a module:
   cannot be imported.
 - **Standard library namespaces** (`prelude`, `std`, and their submodules) are
   reserved and loaded from `volute/lib/`. The prelude
-  (`volute/lib/prelude.volute`) is imported automatically by every module and
-  exports `Option`, `Panic`, `Text`, `Display`, `Index`, `Task`,
-  `TaskFn`, `PartialEq`, `Eq`, `PartialOrd`, `Ord`, and the operator traits
-  (`Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Not`, `BitNot`, `BitAnd`,
-  `BitOr`, `BitXor`, `Shl`, `Shr`). `Arc<T>`, `Span<T>`, `Ptr<T>` and `Cont<T>`
-  are built in, and their names cannot be declared again.
+  (`volute/lib/prelude.volute`) is imported automatically by every module.
 
 A file begins with an optional `export` list (which may re-export imported
-symbols), an optional `import` block, and then its declarations:
+names), an optional `import` block, and then its bindings:
 
 ```volute
-export { Point, Area }
+export { Point, area }
 import {
-  geo.shapes { Circle }
+  geo.shapes { Circle, area }
+  geo.units
 }
 ```
 
-### Bundles and coherence
+An import group with names brings those names in. A module written alone is
+brought in under its last name, and what it exports is reached through it:
+`units.meters(3.0)`. A module's own bindings and imports come before the
+prelude's names, so a module may bind a name that the prelude also has.
 
-Exporting a struct, enum, or trait exports its bundle (the declaration and its
-associated impls). Inherent methods belong to their type; trait impls belong to
-their trait, so a trait's methods are in scope wherever the trait is imported.
-Every inherent `impl` must be written in the module that declares its type.
-A trait `impl` must be written in the module that declares its trait, or else a
-local type must appear in the target type or trait arguments before any type
-parameter (the RFC 1023 orphan rule), ensuring every module sees a consistent
-set of impls. Method calls only consider impls in scope at the call site.
+The prelude gives every module:
+
+- the types `Option`, `Text` and `Task`;
+- `the` and `trap`;
+- the typeclasses `Eq`, `Ord`, `Display`, `Index`, and those of the operators
+  (`Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Not`, `BitNot`, `BitAnd`,
+  `BitOr`, `BitXor`, `Shl`, `Shr`);
+- the modules `arc`, `array`, `cont`, `span`, `task` and `text`, whose
+  functions are written `arc.new(v)`, `span.len(s)`, `task.run(t)`. To write
+  `s:len()`, import the name: `import { prelude.span { len } }`.
+
+`bool`, the number types, `unit`, `never`, `Type`, `Arr`, `Arc`, `Span`, `Ptr`
+and `Cont` are built in, and their names cannot be bound again.
 
 ## Compiler passes and runtime
 
 ### Compiler pipeline
 
 - `volute/parser.py` — parses a module graph (including the prelude) from
-  Tree-sitter parse trees and desugars surface syntax (`if`, `and`, `or`, `;`,
-  operators, `fmt`, `include_str`, inline `def`s, `derive`) into the minimal
-  core `ast.Program` (`volute/ast.py`).
+  Tree-sitter parse trees into the syntax tree `ast.Program` (`volute/ast.py`),
+  writing blocks as nested bindings, `x:f(a)` as a call, and each `derive` as
+  the instance it stands for.
 - `volute/formatter.py` — formats `.volute` source directly from Tree-sitter
   CSTs, preserving comments and magic trailing commas without polluting `ast.py`.
-- `volute/tir.py` — elaborates `ast.Program -> tir.Program`, synthesizing
-  primitive operator impls and resolving modules, bounds, impls, `noa`
-  constraints, and pattern decision trees once.
-- `volute/mir.py` — monomorphizes `tir.Program`, computes natural C11-aligned
-  layouts, structural `RcPlan`s, and resolved extern ABIs, and lowers function
-  bodies to raw value-level ANF MIR (`mir.Program`, no RC ops).
+- `volute/core.py` — core terms and values, and the evaluator that the next
+  two passes run: normalization by evaluation, where a call unfolds, a binding
+  substitutes, and an unknown is carried along. Comparing two values answers
+  the same, different, or stuck.
+- `volute/elaborator.py` — elaborates `ast.Program -> core.Program`: resolves
+  names, infers square arguments, searches for instances, compiles patterns to
+  decision trees, and checks each binding once, evaluating types as it goes.
+  It marks what is static and leaves each stuck comparison in the term.
+- `volute/tir.py` — writes one closed function for each copy
+  (`core.Program -> tir.Program`): static code runs, and the rest is written
+  down as a typed expression with every type closed. A function passed as a
+  value becomes a case of an enum, one enum for each function type, and a call
+  of such a value a match on the case.
+- `volute/mir.py` — computes natural C11-aligned layouts, structural
+  `RcPlan`s, and resolved extern ABIs, and lowers function bodies to raw
+  value-level ANF MIR (`mir.Program`, no RC ops).
 - `volute/perceus.py` — runs 2-fact backward liveness (`last` / `dead`), inserts
-  exact Perceus `Retain`/`Drop` (keeping a `Span<T>` alive across uses of its
-  `Span::raw` pointer, and an `Arc<T>` across reads of its payload in place),
-  infers borrowed parameters, pairs a dying `Arc<T>` with the allocation
+  exact Perceus `Retain`/`Drop` (keeping a `Span(T)` alive across uses of its
+  `span.raw` pointer, and an `Arc(T)` across reads of its payload in place),
+  infers borrowed parameters, pairs a dying `Arc(T)` with the allocation
   that can reuse it, promotes tail calls to `TailCall`, splits tail-constructor
   recursion into an `$into` variant that fills its caller's box, annotates each
   call with the owned locals live across it (`live_rc`), and statically verifies
@@ -543,7 +677,7 @@ set of impls. Method calls only consider impls in scope at the call site.
   externs, plus thin C FFI wrappers (`<entry>_ffi.c`) and a C ABI header
   (`<entry>.h`). A call that can suspend with owned locals live across it is an
   `invoke` whose landing pad drops them, which is what cancelling a task runs;
-  calls to `noa` and `extern` functions need none.
+  calls to externs and to functions that never `await` need none.
 - `volute/cli.py` — `volute compile` writes the program's syntax tree
   (`.ast`), `.ll`, `_ffi.c`, and `.h`.
 - `bazel/defs.bzl` — `volute_library`, `volute_binary` and `volute_test`. Bazel

@@ -1055,7 +1055,8 @@ class Elaborator:
     ) -> list[Callable[[], core.Term]]:
         """Every instance that fits `goal`, each as the step that takes it.
         A nearer one hides the rest: a binder or local instance, then a
-        named instance in scope, then the anonymous ones."""
+        named instance in scope, then the anonymous ones. Among those, an
+        instance itself hides one that another instance holds in a field."""
         if depth > SEARCH_DEPTH:
             raise UserError(
                 loc,
@@ -1063,20 +1064,22 @@ class Elaborator:
                 f"the search for an instance of {core.describe(goal)} does not end",
             )
         for tier, first_wins in self.candidate_tiers(goal, ctx, loc):
-            fits: list[Callable[[], core.Term]] = []
+            fits: list[Candidate] = []
             for candidate in tier:
                 mark = len(self.trail)
                 found = self.try_candidate(candidate, goal, ctx, loc, depth)
                 if found is not None and accept():
-                    fits.append(
-                        lambda candidate=candidate: cast(
-                            core.Term,
-                            self.try_candidate(candidate, goal, ctx, loc, depth),
-                        )
-                    )
+                    fits.append(candidate)
                 self.undo(mark)
             if fits:
-                return fits[:1] if first_wins else fits
+                nearest = min(len(candidate.path) for candidate in fits)
+                fits = [c for c in fits if len(c.path) == nearest]
+                return [
+                    lambda candidate=candidate: cast(
+                        core.Term, self.try_candidate(candidate, goal, ctx, loc, depth)
+                    )
+                    for candidate in (fits[:1] if first_wins else fits)
+                ]
         return []
 
     def candidate_tiers(
