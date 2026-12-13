@@ -100,12 +100,11 @@ class CoroutineTests(unittest.TestCase):
         self.assertEqual(err_targs.exception.id, "type-argument-count")
 
     @unittest.skipUnless(HAS_TOOLS, "clang is required")
-    def test_fcontext_assembly_all_six_targets(self) -> None:
+    def test_fcontext_assembly_every_target(self) -> None:
         assert CLANG is not None
         rt = native.RUNTIME_DIR
         cases = (
             ("x86_64-unknown-linux-gnu", "fcontext_x86_64_sysv.S"),
-            ("x86_64-apple-darwin", "fcontext_x86_64_sysv.S"),
             ("x86_64-w64-windows-gnu", "fcontext_x86_64_win.S"),
             ("aarch64-unknown-linux-gnu", "fcontext_aarch64_aapcs.S"),
             ("aarch64-apple-darwin", "fcontext_aarch64_aapcs.S"),

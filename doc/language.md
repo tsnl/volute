@@ -417,12 +417,12 @@ expressions up to bitwise XOR (`^`) directly; wrap forms containing bare `|`
 
 Use prefix `cfg(...)` attributes before a top-level `struct`, `enum`, `trait`,
 `impl`, or `import` group to select definitions for a build. `os` (`linux`,
-`macos`, or `windows`) and `arch` (`x86_64` or `aarch64`) are derived from
-the Bazel platform a program is built for (or from `volute compile --target
-<triple>`, defaulting to the host machine's 64-bit triple).
-Comma-separated predicates (and multiple stacked `cfg(...)` attributes) must all
-match. To gate individual methods on a type, place them in a `cfg(...) impl`
-block:
+`macos`, or `windows`) and `arch` (`x86_64` or `aarch64`; macOS is `aarch64`
+only) are derived from the Bazel platform a program is built for (or from
+`volute compile --target <triple>`, defaulting to the host machine's 64-bit
+triple). Comma-separated predicates (and multiple stacked `cfg(...)`
+attributes) must all match. To gate individual methods on a type, place them in
+a `cfg(...) impl` block:
 
 ```volute
 struct Clock
@@ -569,5 +569,5 @@ A single native C11 runtime lives under `volute/runtime/`:
   AArch64 under the System V / AAPCS64 and Windows ABIs.
 
 CI runs the tests, and builds and tests every Bazel target, on x86-64 Linux,
-aarch64 Linux and aarch64 macOS. For the Windows targets and x86-64 macOS the
-tests emit IR and assemble the context switches, and nothing is linked or run.
+aarch64 Linux and aarch64 macOS. For the Windows targets the tests emit IR and
+assemble the context switches, and nothing is linked or run.

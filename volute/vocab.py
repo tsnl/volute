@@ -277,4 +277,7 @@ def parse_target_triple(triple: str) -> BuildConfig:
         raise ValueError(
             f"unsupported target OS in {triple!r}; expected linux, macos/darwin, or windows"
         )
-    return BuildConfig(os=next(iter(matched_os)), arch=arch, triple="-".join(parts))
+    os_name = next(iter(matched_os))
+    if (os_name, arch) == ("macos", "x86_64"):
+        raise ValueError(f"unsupported target {triple!r}; macOS targets are aarch64")
+    return BuildConfig(os=os_name, arch=arch, triple="-".join(parts))

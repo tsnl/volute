@@ -2050,6 +2050,7 @@ class BackendTests(unittest.TestCase):
             "x86_64--linux",
             "x86_64-linux-windows",
             "wasm32-unknown-unknown",
+            "x86_64-apple-darwin",
         ):
             with self.subTest(bad_triple=bad_triple), self.assertRaises(ValueError):
                 vocab.build_config(bad_triple)

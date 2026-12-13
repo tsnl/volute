@@ -8,7 +8,6 @@ cc_library(
         "volute_runtime.c",
     ] + select({
         "//bazel:linux_x86_64": ["fcontext_x86_64_sysv.S"],
-        "//bazel:macos_x86_64": ["fcontext_x86_64_sysv.S"],
         "//bazel:windows_x86_64": ["fcontext_x86_64_win.S"],
         "//bazel:linux_aarch64": ["fcontext_aarch64_aapcs.S"],
         "//bazel:macos_aarch64": ["fcontext_aarch64_aapcs.S"],

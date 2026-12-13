@@ -74,11 +74,11 @@ RUNTIME_DIR = Path(__file__).resolve().parents[1] / "volute" / "runtime"
 
 def fcontext_filename(config: vocab.BuildConfig) -> str:
     match config.os, config.arch:
-        case (("linux" | "macos"), "x86_64"):
-            return "fcontext_x86_64_sysv.S"
         case "windows", "x86_64":
             return "fcontext_x86_64_win.S"
-        case (("linux" | "macos"), "aarch64"):
-            return "fcontext_aarch64_aapcs.S"
         case "windows", "aarch64":
             return "fcontext_aarch64_win.S"
+        case _, "x86_64":
+            return "fcontext_x86_64_sysv.S"
+        case _, "aarch64":
+            return "fcontext_aarch64_aapcs.S"

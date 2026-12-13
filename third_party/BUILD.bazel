@@ -8,7 +8,6 @@ alias(
     actual = select({
         "//bazel:linux_x86_64": "@wgpu_native_linux_x86_64//:wgpu_native",
         "//bazel:linux_aarch64": "@wgpu_native_linux_aarch64//:wgpu_native",
-        "//bazel:macos_x86_64": "@wgpu_native_macos_x86_64//:wgpu_native",
         "//bazel:macos_aarch64": "@wgpu_native_macos_aarch64//:wgpu_native",
         "//conditions:default": ":no_wgpu_native",
     }),

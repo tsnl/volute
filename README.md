@@ -3,8 +3,8 @@
 A small, pure functional, value-oriented programming language with Perceus
 reference counting, guaranteed `tailcc` tail-call optimization, stackful
 coroutines, and an LLVM IR backend (`llvmlite`), built by Bazel with `clang`
-into 64-bit native executables (`x86_64` / `aarch64` on Linux, macOS, and
-Windows).
+into 64-bit native executables (`x86_64` and `aarch64` on Linux and Windows,
+`aarch64` on macOS).
 
 ```volute
 struct Vec2 { x: Float32, y: Float32 }
@@ -112,7 +112,7 @@ Bazel's platform sets the `cfg(os = ..., arch = ...)` a program is compiled
 for, and `select()` picks a C library for a platform. Building for another
 platform needs a C toolchain for it registered with Bazel; `shell.nix` provides
 the host's alone. CI builds and runs programs on x86-64 Linux, aarch64 Linux
-and aarch64 macOS. The Windows targets and x86-64 macOS are not tested. On
+and aarch64 macOS. The Windows targets are not tested. On
 NixOS, `bazelisk test` fails: Bazel's test wrapper needs `/bin/bash`.
 
 `uv run volute compile FILE.volute -o OUT` writes `OUT.ast`, `OUT.ll`,

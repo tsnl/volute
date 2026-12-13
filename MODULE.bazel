@@ -30,13 +30,6 @@ http_archive(
 )
 
 http_archive(
-    name = "wgpu_native_macos_x86_64",
-    build_file = "//third_party:wgpu_native.BUILD",
-    sha256 = "8e2f7378548ddd0e2cf21e7d864dda46e953f0af724855a33778b85ead206d41",
-    url = WGPU_NATIVE_URL.format("macos-x86_64"),
-)
-
-http_archive(
     name = "wgpu_native_macos_aarch64",
     build_file = "//third_party:wgpu_native.BUILD",
     sha256 = "a5797a37b1adf720bcd5dcffb291edbbd5b7b14be0a3874c28e6393a655a7a3e",
