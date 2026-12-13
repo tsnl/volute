@@ -81,6 +81,7 @@ class Formatter:
             self.format_export(export_node) if export_node is not None else "",
             self.format_imports(import_node) if import_node is not None else "",
             *(self.format_binding(b) for b in root.children_by_field_name("item")),
+            "\n".join(comment_line(line) for line in self.comments.get(AFTER, ())),
         )
         text = "\n\n".join(section for section in sections if section)
         return f"{text}\n" if text else ""
@@ -445,6 +446,7 @@ HUGGING = frozenset(
         "construction_expr",
         "enum_expr",
         "fmt_expr",
+        "include_str_expr",
         "lambda_expr",
         "match_expr",
         "struct_expr",
@@ -468,9 +470,17 @@ def place_comments(root: tree_sitter.Node) -> dict[int, tuple[str, ...]]:
     for start_row, end_row, start_byte, lines in comment_blocks(
         comment_nodes, token_rows
     ):
-        owner = comment_owner(start_row, end_row, start_byte, tokens, starts) or root
-        placed[owner.id] = placed.get(owner.id, ()) + lines
+        if tokens and start_byte > tokens[-1].start_byte:
+            key = AFTER
+        else:
+            owner = comment_owner(start_row, end_row, start_byte, tokens, starts)
+            key = (owner or root).id
+        placed[key] = placed.get(key, ()) + lines
     return placed
+
+
+# Where the comments after a file's last token are kept: no node has this id.
+AFTER = -1
 
 
 def comment_blocks(

@@ -2,19 +2,13 @@
 
 Summary = struct { first: i32, total: i32 };
 
-main = λ () =>
-  match (summarize([10, 20, 30])) {
-    Summary { first, total } => print(fmt("first {}, total {}\n", first, total)),
-  };
+main = λ () => match (summarize([10, 20, 30])) {
+  Summary { first, total } => print(fmt("first {}, total {}\n", first, total)),
+};
 
-summarize = λ (values: Arr(i32, 3)) Summary =>
-  Summary { first = values[0], total = sum_from(values, 0, 0) };
+summarize = λ (values: Arr(i32, 3)) Summary => Summary { first = values[0], total = sum_from(values, 0, 0) };
 
 # Add each value to the total so far, from the first to the last.
-sum_from = λ (values: Arr(i32, 3), index: usize, total: i32) i32 =>
-  if (index >= array.len(values))
-    total
-  else
-    sum_from(values, index + 1, total + values[index]);
+sum_from = λ (values: Arr(i32, 3), index: usize, total: i32) i32 => if (index >= array.len(values)) total else sum_from(values, index + 1, total + values[index]);
 
 print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
