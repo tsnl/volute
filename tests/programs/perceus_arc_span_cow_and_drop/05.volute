@@ -13,16 +13,20 @@ show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
 main = λ () => (
   shared = arc.new(Guard { id = 1, label = fmt("s{}", 1) });
-  gs = array.span([
-    Guard { id = 2, label = fmt("a{}", 2) },
-    Guard { id = 3, label = fmt("b{}", 3) },
-  ]);
+  gs = array.span(
+    [
+      Guard { id = 2, label = fmt("a{}", 2) },
+      Guard { id = 3, label = fmt("b{}", 3) },
+    ],
+  );
   gs = span.set(gs, 0, Guard { id = 4, label = fmt("c{}", 4) });
-  show(fmt(
-    "{} {} {} {}",
-    touch(shared, shared),
-    keep_one(shared, shared),
-    gs[0].label,
-    span.len(gs),
-  ))
+  show(
+    fmt(
+      "{} {} {} {}",
+      touch(shared, shared),
+      keep_one(shared, shared),
+      gs[0].label,
+      span.len(gs),
+    ),
+  )
 );

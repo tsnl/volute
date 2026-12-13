@@ -30,8 +30,7 @@ inner = λ (use_bind: bool) => (
   print(fmt("UNREACHABLE {} {}\n", guard_id(gi), r.label))
 );
 
-outer = λ (use_bind: bool) =>
-  task.run(task.start(λ () => inner(use_bind), task.default_stack_size));
+outer = λ (use_bind: bool) => task.run(task.start(λ () => inner(use_bind), task.default_stack_size));
 
 print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 

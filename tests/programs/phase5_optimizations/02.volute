@@ -2,57 +2,47 @@ List = enum { Nil, Cons { head: i64, tail: Arc(List) } };
 
 Tree = enum { Leaf { v: i64 }, Node { left: Arc(Tree), right: Arc(Tree) } };
 
-build = λ (n: i64, acc: Arc(List)) Arc(List) =>
-  if (n <= 0) acc else build(n - 1, arc.new(List.Cons { head = n, tail = acc }));
+build = λ (n: i64, acc: Arc(List)) Arc(List) => if (n <= 0) acc else build(n - 1, arc.new(List.Cons { head = n, tail = acc }));
 
-lmap = λ (xs: Arc(List)) Arc(List) =>
-  match (arc.get(xs)) {
-    List.Nil => arc.new(List.Nil),
-    List.Cons { head, tail } => arc.new(List.Cons { head = head + 1, tail = lmap(tail) }),
-  };
+lmap = λ (xs: Arc(List)) Arc(List) => match (arc.get(xs)) {
+  List.Nil => arc.new(List.Nil),
+  List.Cons { head, tail } => arc.new(List.Cons { head = head + 1, tail = lmap(tail) }),
+};
 
-lfilter = λ (xs: Arc(List)) Arc(List) =>
-  match (arc.get(xs)) {
-    List.Nil => arc.new(List.Nil),
-    List.Cons { head, tail } =>
-      if (head % 2 == 0) arc.new(List.Cons { head = head, tail = lfilter(tail) }) else lfilter(tail),
-  };
+lfilter = λ (xs: Arc(List)) Arc(List) => match (arc.get(xs)) {
+  List.Nil => arc.new(List.Nil),
+  List.Cons { head, tail } => if (head % 2 == 0) arc.new(List.Cons { head = head, tail = lfilter(tail) }) else lfilter(tail),
+};
 
-lappend = λ (xs: Arc(List), ys: Arc(List)) Arc(List) =>
-  match (arc.get(xs)) {
-    List.Nil => ys,
-    List.Cons { head, tail } => arc.new(List.Cons { head = head, tail = lappend(tail, ys) }),
-  };
+lappend = λ (xs: Arc(List), ys: Arc(List)) Arc(List) => match (arc.get(xs)) {
+  List.Nil => ys,
+  List.Cons { head, tail } => arc.new(List.Cons { head = head, tail = lappend(tail, ys) }),
+};
 
-even_map = λ (xs: Arc(List)) Arc(List) =>
-  match (arc.get(xs)) {
-    List.Nil => arc.new(List.Nil),
-    List.Cons { head, tail } => arc.new(List.Cons { head = head + 1, tail = odd_map(tail) }),
-  };
+even_map = λ (xs: Arc(List)) Arc(List) => match (arc.get(xs)) {
+  List.Nil => arc.new(List.Nil),
+  List.Cons { head, tail } => arc.new(List.Cons { head = head + 1, tail = odd_map(tail) }),
+};
 
-odd_map = λ (xs: Arc(List)) Arc(List) =>
-  match (arc.get(xs)) {
-    List.Nil => arc.new(List.Nil),
-    List.Cons { head, tail } => arc.new(List.Cons { head = head + 2, tail = even_map(tail) }),
-  };
+odd_map = λ (xs: Arc(List)) Arc(List) => match (arc.get(xs)) {
+  List.Nil => arc.new(List.Nil),
+  List.Cons { head, tail } => arc.new(List.Cons { head = head + 2, tail = even_map(tail) }),
+};
 
-lsum = λ (xs: Arc(List), acc: i64) i64 =>
-  match (arc.get(xs)) {
-    List.Nil => acc,
-    List.Cons { head, tail } => lsum(tail, acc + head),
-  };
+lsum = λ (xs: Arc(List), acc: i64) i64 => match (arc.get(xs)) {
+  List.Nil => acc,
+  List.Cons { head, tail } => lsum(tail, acc + head),
+};
 
-inc_tree = λ (t: Arc(Tree)) Arc(Tree) =>
-  match (arc.get(t)) {
-    Tree.Leaf { v } => arc.new(Tree.Leaf { v = v + 1 }),
-    Tree.Node { left, right } => arc.new(Tree.Node { left = inc_tree(left), right = inc_tree(right) }),
-  };
+inc_tree = λ (t: Arc(Tree)) Arc(Tree) => match (arc.get(t)) {
+  Tree.Leaf { v } => arc.new(Tree.Leaf { v = v + 1 }),
+  Tree.Node { left, right } => arc.new(Tree.Node { left = inc_tree(left), right = inc_tree(right) }),
+};
 
-sum_tree = λ (t: Arc(Tree)) i64 =>
-  match (arc.get(t)) {
-    Tree.Leaf { v } => v,
-    Tree.Node { left, right } => sum_tree(left) + sum_tree(right),
-  };
+sum_tree = λ (t: Arc(Tree)) i64 => match (arc.get(t)) {
+  Tree.Leaf { v } => v,
+  Tree.Node { left, right } => sum_tree(left) + sum_tree(right),
+};
 
 print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
@@ -69,10 +59,12 @@ main = λ () => (
   sh = build(10, arc.new(List.Nil));
   sh2 = lmap(sh);
   s3 = lsum(sh, 0) + lsum(sh2, 0);
-  t = arc.new(Tree.Node {
-    left = arc.new(Tree.Leaf { v = 3 }),
-    right = arc.new(Tree.Leaf { v = 4 }),
-  });
+  t = arc.new(
+    Tree.Node {
+      left = arc.new(Tree.Leaf { v = 3 }),
+      right = arc.new(Tree.Leaf { v = 4 }),
+    },
+  );
   t_shared = inc_tree(t);
   t_uniq = inc_tree(t_shared);
   s4 = sum_tree(t) + sum_tree(t_uniq);

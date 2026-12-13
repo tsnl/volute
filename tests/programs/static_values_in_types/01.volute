@@ -6,8 +6,7 @@ size = λ [T: Type, n: usize] (buf: Buf(T, n)) usize => n;
 
 first = λ [T: Type, n: usize] (buf: Buf(T, n)) T => buf.data[0];
 
-sum_from = λ [n: usize] (xs: Arr(i32, n), i: usize, total: i32) i32 =>
-  if (i >= n) total else sum_from(xs, i + 1, total + xs[i]);
+sum_from = λ [n: usize] (xs: Arr(i32, n), i: usize, total: i32) i32 => if (i >= n) total else sum_from(xs, i + 1, total + xs[i]);
 
 sum = λ [n: usize] (xs: Arr(i32, n)) i32 => sum_from(xs, 0, 0);
 
@@ -32,8 +31,7 @@ Nest = λ (n: usize) Type => if (n == 0) i32 else Box(Nest(n - 1));
 
 # Each copy knows `n`, so it keeps one arm of the `if`, and the copies end
 # at 0.
-nest = λ (n: usize, seed: i32) Nest(n) =>
-  if (n == 0) seed else Box(Nest(n - 1)) { value = nest(n - 1, seed) };
+nest = λ (n: usize, seed: i32) Nest(n) => if (n == 0) seed else Box(Nest(n - 1)) { value = nest(n - 1, seed) };
 
 peel = λ (nested: Nest(2)) i32 => nested.value.value;
 

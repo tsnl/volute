@@ -10,11 +10,10 @@ Maybe = λ (T: Type) => enum { None, Some { value: T } };
 
 id = λ [T: Type] (x: T) T => x;
 
-payload = λ (m: Maybe(unit)) i32 =>
-  match (m) {
-    Maybe(unit).Some { value = () } => 7,
-    Maybe(unit).None => 0,
-  };
+payload = λ (m: Maybe(unit)) i32 => match (m) {
+  Maybe(unit).Some { value = () } => 7,
+  Maybe(unit).None => 0,
+};
 
 value = λ () i32 => (
   u = ();

@@ -9,4 +9,10 @@ print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
 show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-main = λ () => show(match ("b") { "a" => 1, "b" => 2, _ => 3 });
+main = λ () => show(
+  match ("b") {
+    "a" => 1,
+    "b" => 2,
+    _ => 3,
+  },
+);

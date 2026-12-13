@@ -17,108 +17,90 @@ __all__ = ["CoroutineTests"]
 class CoroutineTests(unittest.TestCase):
     def test_await_parser_formatter_and_diagnostics(self) -> None:
         src = textwrap.dedent("""\
-            struct Ops
-              def step(x: Int32, k: Cont<Int32>) = k.resume(x + 1)
+            Ops = struct {};
 
-            struct Main
-              def work(ops: Ops) -> Int32 =
-                let a = await Ops::step(10) in
-                let b = await ops.step(a) in
-                b
-              def main() = ()
+            step = λ (ops: Ops, x: i32, k: Cont(i32)) => cont.resume(k, x + 1);
+
+            work = λ (ops: Ops) i32 => (
+              a = await step(ops, 10);
+              b = await ops:step(a);
+              b
+            );
+
+            main = λ () => ();
             """)
         f = source.File(Path("coro.volute"), src)
         formatted = formatter.format_source(f)
-        self.assertIn("await Ops::step(10)", formatted)
-        self.assertIn("await ops.step(a)", formatted)
+        self.assertIn("await step(ops, 10)", formatted)
+        self.assertIn("await ops:step(a)", formatted)
         self.assertEqual(
             formatter.format_source(source.File(Path("coro.volute"), formatted)),
             formatted,
         )
         # Parse roundtrip
         parsed = parser.Parser().parse(source.File(Path("coro.volute"), formatted))
-        self.assertTrue(parsed.definitions)
+        self.assertTrue(parsed.bindings)
 
-        # `await` is rejected inside `noa`.
-        with self.assertRaises(UserError) as err_noa:
-            elaborate_text(
-                textwrap.dedent("""\
-                    struct Ops
-                      def step(k: Cont<Int32>) = k.resume(1)
-                    struct Main
-                      def bad() noa -> Int32 = await Ops::step()
-                      def main() = ()
-                    """)
-            )
-        self.assertEqual(err_noa.exception.id, "noa-violation")
+        # `await` calls a function whose last parameter is a `Cont(T)` and
+        # whose result is unit.
+        failures = {
+            "step = λ (x: i32) => ();\nbad = λ () => await step();": "type-mismatch",
+            "step = λ () => ();\nbad = λ () => await step();": "type-mismatch",
+            "step = λ (x: i32) => ();\nbad = λ () => await step(1);": "argument-count",
+            "step = λ (x: i32, y: i32) => ();\nbad = λ () => await step(1);": (
+                "type-mismatch"
+            ),
+            "step = λ (k: Cont(i32)) i32 => 0;\nbad = λ () i32 => await step();": (
+                "type-mismatch"
+            ),
+        }
+        for text, id_ in failures.items():
+            with self.subTest(text=text), self.assertRaises(UserError) as raised:
+                elaborate_text(text + "\nmain = λ () => ();")
+            self.assertEqual(raised.exception.id, id_)
 
-        # `await` callee must take `Cont<T>` as its last parameter and return `Unit`.
-        with self.assertRaises(UserError) as err_param:
-            elaborate_text(
-                textwrap.dedent("""\
-                    struct Ops
-                      def step(x: Int32) = ()
-                    struct Main
-                      def bad() = await Ops::step(1)
-                      def main() = ()
-                    """)
-            )
-        self.assertEqual(err_param.exception.id, "type-mismatch")
-
-        with self.assertRaises(UserError) as err_ret:
-            elaborate_text(
-                textwrap.dedent("""\
-                    struct Ops
-                      def step(k: Cont<Int32>) -> Int32 = 0
-                    struct Main
-                      def bad() -> Int32 = await Ops::step()
-                      def main() = ()
-                    """)
-            )
-        self.assertEqual(err_ret.exception.id, "type-mismatch")
-
-        # Excess trait type arguments on `await Trait<...>::op(...)` are rejected.
-        with self.assertRaises(UserError) as err_targs:
-            elaborate_text(
-                textwrap.dedent("""\
-                    trait AsyncOp<T> =
-                      def op(self, k: Cont<T>)
-                    struct S
-                    impl S: AsyncOp<Int32> =
-                      def op(self, k: Cont<Int32>) = k.resume(1)
-                    struct Main
-                      def bad() -> Int32 = await AsyncOp<Int32, Int64>::op(S {})
-                      def main() = ()
-                    """)
-            )
-        self.assertEqual(err_targs.exception.id, "type-argument-count")
-
-    def test_zero_cost_no_landingpad_for_noa_or_empty_live_rc(self) -> None:
+    def test_zero_cost_no_landingpad_where_nothing_suspends(self) -> None:
         src = main_program(
-            "show(Pure::compute(10))",
+            "show(compute(10))",
             textwrap.dedent("""\
-                struct Pure
-                  def leaf(x: Int32) noa -> Int32 = x + 1
-                  def compute(x: Int32) noa -> Int32 = Pure::leaf(x) * 2
+                leaf = λ (x: i32) i32 => x + 1;
+                compute = λ (x: i32) i32 => leaf(x) * 2;
                 """),
         )
         ir_text = llvm.emit(compile_text(src)).ir
-        # Pure `noa` functions carry zero landing pads and zero personality pointers.
-        compute_ir = ir_text.split(
-            'define internal tailcc i32 @"volute_main_Pure_compute"'
-        )[1].split("\n}\n")[0]
+        # A function that never awaits, and calls none that does, carries no
+        # landing pad and no personality pointer.
+        compute_ir = ir_text.split('define internal tailcc i32 @"volute_compute"')[
+            1
+        ].split("\n}\n")[0]
         self.assertNotIn("personality", compute_ir)
         self.assertNotIn("invoke", compute_ir)
         self.assertNotIn("landingpad", compute_ir)
 
+        # A call that may suspend with a counted local live across it is an
+        # `invoke`, whose landing pad drops the local when the task is cancelled.
+        suspending = main_program(
+            "task.run(task.start(λ () => show(held(41)), task.default_stack_size))",
+            textwrap.dedent("""\
+                step = λ (x: i32, k: Cont(i32)) => cont.resume(k, x + 1);
+                wait = λ (x: i32) i32 => await step(x);
+                held = λ (n: i32) i32 => (
+                  box = arc.new(n);
+                  wait(1) + arc.get(box)
+                );
+                """),
+        )
+        held_ir = (
+            llvm.emit(compile_text(suspending))
+            .ir.split('define internal tailcc i32 @"volute_held"')[1]
+            .split("\n}\n")[0]
+        )
+        self.assertIn("invoke", held_ir)
+        self.assertIn("landingpad", held_ir)
+
         # Windows targets emit SEH personality (`__gcc_personality_seh0`).
         win_src = main_program(
-            "Task::start(W {}, Task::default_stack_size()).run()",
-            textwrap.dedent("""\
-                struct W
-                impl W: TaskFn =
-                  def run(self) = ()
-                """),
+            "task.run(task.start(λ () => (), task.default_stack_size))"
         )
         win_ir = llvm.emit(
             compile_text(
@@ -131,91 +113,67 @@ class CoroutineTests(unittest.TestCase):
         self.assertIn('personality ptr @"__gcc_personality_seh0"', win_ir)
         self.assertNotIn("__gcc_personality_v0", win_ir)
 
-        # Builtin `Cont` name, `extern def` with `Cont<T>`, and multi-impl 0-param `await`.
+        # `Cont` is built in, and an extern cannot take or return one.
         with self.assertRaises(UserError) as err:
-            elaborate_text("struct Cont { x: Int32 }\nstruct Main\n  def main() = ()\n")
+            elaborate_text("Cont = struct { x: i32 };\nmain = λ () => ();\n")
         self.assertEqual(err.exception.id, "duplicate-name")
-
-        with self.assertRaises(UserError) as err:
-            elaborate_text(
-                textwrap.dedent("""\
-                    struct Ext
-                      extern def bad(k: Cont<Int32>) from "bad_sym"
-                    struct Main
-                      def main() = ()
-                    """)
-            )
-        self.assertEqual(err.exception.id, "extern-signature")
-
-        with self.assertRaises(UserError) as err:
-            elaborate_text(
-                textwrap.dedent("""\
-                    trait BadOp<T> =
-                      def op(self) -> Unit
-                    struct S
-                    impl S: BadOp<Int32> =
-                      def op(self) = ()
-                    impl S: BadOp<Int64> =
-                      def op(self) = ()
-                    struct Main
-                      def main() = await (S {}).op()
-                    """)
-            )
-        self.assertEqual(err.exception.id, "type-mismatch")
+        for signature in ("Π (k: Cont(i32)) unit", "Π () Cont(i32)"):
+            with self.subTest(signature=signature), self.assertRaises(UserError) as err:
+                elaborate_text(
+                    f'bad = extern {signature} from "bad_sym";\nmain = λ () => ();\n'
+                )
+            self.assertEqual(err.exception.id, "extern-signature")
 
     def test_trmc_forced_unwind_drops_partial_chain_zero_leaks(self) -> None:
-        # Forced coroutine unwind mid-way through a TRMC `lmap$into` drops the
+        # Forced coroutine unwind mid-way through a TRMC `trmc_map$into` drops the
         # already-allocated partial chain (ending in the `NULL` hole) with zero leaks.
         decls = GUARD + textwrap.dedent("""\
-            enum List
-              | Nil
-              | Cons { g: Guard, label: Text, n: Int64, tail: Arc<List> }
+            List = enum { Nil, Cons { g: Guard, label: Text, n: i64, tail: Arc(List) } };
 
-            struct Ops
-              def step(n: Int64, k: Cont<Int64>) =
-                if n == 3 then
-                  let _ = k in
-                  Print::print("abort_at_3\\n")
-                else
-                  k.resume(n * 10)
+            step = λ (n: i64, k: Cont(i64)) =>
+              if (n == 3) (
+                _ = k;
+                print("abort_at_3\\n")
+              ) else
+                cont.resume(k, n * 10);
 
-              def build(n: Int64, acc: Arc<List>) -> Arc<List> =
-                if n <= 0 then acc
-                else Ops::build(
+            build = λ (n: i64, acc: Arc(List)) Arc(List) =>
+              if (n <= 0)
+                acc
+              else
+                build(
                   n - 1,
-                  Arc::new(List::Cons {
-                    g = Guard::make(Int32(n)),
+                  arc.new(List.Cons {
+                    g = guard_make(i32(n)),
                     label = fmt("in{}", n),
                     n = n,
                     tail = acc,
                   }),
-                )
+                );
 
-              def trmc_map(xs: Arc<List>) -> Arc<List> =
-                match xs.get() with
-                  | List::Nil -> Arc::new(List::Nil)
-                  | List::Cons { g, label, n, tail } ->
-                    let v = await Ops::step(n) in
-                    let _ = g in
-                    Arc::new(List::Cons {
-                      g = Guard::make(Int32(v)),
-                      label = label.concat("!"),
-                      n = v,
-                      tail = Ops::trmc_map(tail),
-                    })
+            trmc_map = λ (xs: Arc(List)) Arc(List) =>
+              match (arc.get(xs)) {
+                List.Nil => arc.new(List.Nil),
+                List.Cons { g, label, n, tail } => (
+                  v = await step(n);
+                  _ = g;
+                  arc.new(List.Cons {
+                    g = guard_make(i32(v)),
+                    label = text.concat(label, "!"),
+                    n = v,
+                    tail = trmc_map(tail),
+                  })
+                ),
+              };
 
-            struct Driver
-            impl Driver: TaskFn =
-              def run(self) =
-                let xs = Ops::build(4, Arc::new(List::Nil)) in
-                let _ = Ops::trmc_map(xs) in
-                Print::print("UNREACHABLE\\n")
+            drive = λ () => (
+              xs = build(4, arc.new(List.Nil));
+              _ = trmc_map(xs);
+              print("UNREACHABLE\\n")
+            );
             """)
         prog = compile_text(
-            main_program(
-                "Task::start(Driver {}, Task::default_stack_size()).run()",
-                decls,
-            )
+            main_program("task.run(task.start(drive, task.default_stack_size))", decls)
         )
         self.assertTrue(any(f.name.endswith("trmc_map$into") for f in prog.functions))
 
@@ -225,12 +183,14 @@ class CoroutineTests(unittest.TestCase):
 #
 
 
-# `Guard::make(id)` is a handle whose release prints `drop(id)`; `id` is not 0,
+# `guard_make(id)` is a handle whose release prints `drop(id)`; `id` is not 0,
 # which would be a null handle.
 GUARD = textwrap.dedent("""\
-    struct extern Guard
-      extern def make(id: Int32) -> Guard from "test_guard"
-      extern def id(self) -> Int32 from "test_guard_id"
+    Guard = extern struct;
+
+    guard_make = extern Π (id: i32) Guard from "test_guard";
+
+    guard_id = extern Π (it: Guard) i32 from "test_guard_id";
 
     """)
 

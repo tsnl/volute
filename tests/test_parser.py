@@ -48,7 +48,9 @@ class ParserTests(unittest.TestCase):
         self.assertEqual((anonymous.name, anonymous.is_impl), (None, True))
         self.assertEqual((named.name, named.is_impl), ("named", True))
         made = expect(anonymous.value, ast.ConstructionExpr)
-        self.assertEqual(name_of(expect(made.type, ast.CallExpr).arguments[0]), "Square")
+        self.assertEqual(
+            name_of(expect(made.type, ast.CallExpr).arguments[0]), "Square"
+        )
         area = expect(made.fields[0].value, ast.LambdaExpr)
         self.assertEqual(made.fields[0].name, "area")
         # A parameter's type may be left to the type expected of the function,
@@ -213,9 +215,7 @@ class ParserTests(unittest.TestCase):
         self.assertIsNone(hole.name)
 
     def test_conditions_and_matches(self) -> None:
-        conditional = expect(
-            parse_expr("if (a) 1 else if (b) 2 else 3"), ast.IfExpr
-        )
+        conditional = expect(parse_expr("if (a) 1 else if (b) 2 else 3"), ast.IfExpr)
         self.assertIsInstance(conditional.alternative, ast.IfExpr)
         match = expect(
             parse_expr(
@@ -260,7 +260,9 @@ class ParserTests(unittest.TestCase):
             "derive(Eq)\nShape = enum { Empty, Circle { radius: f64 } };\n"
         )
         point, point_eq, pair, pair_eq, shape, shape_eq = file.bindings
-        self.assertEqual([b.name for b in (point, pair, shape)], ["Point", "Pair", "Shape"])
+        self.assertEqual(
+            [b.name for b in (point, pair, shape)], ["Point", "Pair", "Shape"]
+        )
         for derived in (point_eq, pair_eq, shape_eq):
             self.assertEqual((derived.name, derived.is_impl), (None, True))
         made = expect(point_eq.value, ast.ConstructionExpr)
@@ -298,10 +300,15 @@ class ParserTests(unittest.TestCase):
         assert file.export is not None
         self.assertEqual(file.export.names, ("Point", "area"))
         shapes, units, linux = file.imports
-        self.assertEqual((shapes.module, shapes.names), ("geo.shapes", ("Circle", "area")))
+        self.assertEqual(
+            (shapes.module, shapes.names), ("geo.shapes", ("Circle", "area"))
+        )
         # A module written alone is brought in under its last name.
         self.assertEqual((units.module, units.names), ("geo.units", None))
-        self.assertEqual([(c.key, c.value) for c in linux.cfgs], [("os", "linux"), ("arch", "x86_64")])
+        self.assertEqual(
+            [(c.key, c.value) for c in linux.cfgs],
+            [("os", "linux"), ("arch", "x86_64")],
+        )
         now, point, point_eq = file.bindings
         self.assertEqual([(c.key, c.value) for c in now.cfgs], [("os", "linux")])
         # A guard on a binding also covers the instances it derives.

@@ -8,16 +8,18 @@ main = λ () => (
   small = the(u8, 255);
   big = the(u64, 18446744073709551615);
   point = fmt("{}", P { x = 1, y = -2 });
-  print(fmt(
-    "n={} {} {} {} {} {} {}{{}}\n",
-    -7,
-    small,
-    big,
-    1 << 4,
-    true,
-    2.5,
-    point,
-  ));
+  print(
+    fmt(
+      "n={} {} {} {} {} {} {}{{}}\n",
+      -7,
+      small,
+      big,
+      1 << 4,
+      true,
+      2.5,
+      point,
+    ),
+  );
   print(fmt("{}{}{}", text.concat("é", ""), text.concat("", "ü"), text.concat(point, "!\n")));
   tenth = the(f32, 0.1);
   large = the(f32, 16777217.0);

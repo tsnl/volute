@@ -1,5 +1,4 @@
-value = λ () i32 =>
-  if (false and (1 / 0 == 0)) 7 else 9;
+value = λ () i32 => if (false and (1 / 0 == 0)) 7 else 9;
 
 main = λ () => print(fmt("{}\n", value()));
 

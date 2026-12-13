@@ -11,18 +11,16 @@ first = λ [T: Type, n: usize] (it: Buf(T, n)) T => it.data[0];
 derive(Eq)
 Tagged = λ (T: Type, k: i32) => struct { value: T, tag: Arr(unit, usize(k)) };
 
-tagged = λ (T: Type, k: i32, value: T) Tagged(T, k) =>
-  Tagged(T, k) { value = value, tag = array.fill(usize(k), ()) };
+tagged = λ (T: Type, k: i32, value: T) Tagged(T, k) => Tagged(T, k) { value = value, tag = array.fill(usize(k), ()) };
 
 tag = λ [T: Type, k: i32] (it: Tagged(T, k)) i32 => k;
 
 MaybeArr = λ (n: usize) => enum { Full { data: Arr(i32, n) }, Empty };
 
-total = λ [n: usize] (it: MaybeArr(n)) i32 =>
-  match (it) {
-    MaybeArr(n).Empty => 0,
-    MaybeArr(n).Full { data } => sum(data),
-  };
+total = λ [n: usize] (it: MaybeArr(n)) i32 => match (it) {
+  MaybeArr(n).Empty => 0,
+  MaybeArr(n).Full { data } => sum(data),
+};
 
 # A typeclass for each factor, and one for each bias.
 Scale = λ (T: Type, factor: i32) => struct { scaled: Π (it: T) i32, tag: Arr(unit, usize(factor)) };
@@ -46,13 +44,11 @@ add_const = λ (it: Flag(true), k: i32) i32 => k;
 
 static_const = λ (k: i32) i32 => k;
 
-sum_from = λ [n: usize] (xs: Arr(i32, n), i: usize, total: i32) i32 =>
-  if (i >= n) total else sum_from(xs, i + 1, total + xs[i]);
+sum_from = λ [n: usize] (xs: Arr(i32, n), i: usize, total: i32) i32 => if (i >= n) total else sum_from(xs, i + 1, total + xs[i]);
 
 sum = λ [n: usize] (xs: Arr(i32, n)) i32 => sum_from(xs, 0, 0);
 
-dot_from = λ [n: usize] (a: Buf(i32, n), b: Buf(i32, n), i: usize, total: i32) i32 =>
-  if (i >= n) total else dot_from(a, b, i + 1, total + a.data[i] * b.data[i]);
+dot_from = λ [n: usize] (a: Buf(i32, n), b: Buf(i32, n), i: usize, total: i32) i32 => if (i >= n) total else dot_from(a, b, i + 1, total + a.data[i] * b.data[i]);
 
 dot = λ [n: usize] (a: Buf(i32, n), b: Buf(i32, n)) i32 => dot_from(a, b, 0, 0);
 
@@ -69,26 +65,30 @@ main = λ () => (
   empty_buf = Buf(i32, 0) { data = [] };
   m1 = MaybeArr(3).Full { data = [7, 8, 9] };
   m2 = MaybeArr(3).Empty;
-  show(fmt(
-    "{} {} {} {} {} {} {} {} {} {} {} {}",
-    size(a),
-    data_len(a),
-    first(a),
-    t1 == t2,
-    t1 == t3,
-    tag(t1),
-    size(empty_buf),
-    total(m1),
-    total(m2),
-    sum([10, 20, 30, 40]),
-    dot(a, b),
-    scaled(3 + 4)(6),
-  ));
-  show(fmt(
-    "{} {} {} {}",
-    is_on(true),
-    static_const(17),
-    add_const(Flag(true) {}, 25),
-    biased(10)(32),
-  ))
+  show(
+    fmt(
+      "{} {} {} {} {} {} {} {} {} {} {} {}",
+      size(a),
+      data_len(a),
+      first(a),
+      t1 == t2,
+      t1 == t3,
+      tag(t1),
+      size(empty_buf),
+      total(m1),
+      total(m2),
+      sum([10, 20, 30, 40]),
+      dot(a, b),
+      scaled(3 + 4)(6),
+    ),
+  );
+  show(
+    fmt(
+      "{} {} {} {}",
+      is_on(true),
+      static_const(17),
+      add_const(Flag(true) {}, 25),
+      biased(10)(32),
+    ),
+  )
 );

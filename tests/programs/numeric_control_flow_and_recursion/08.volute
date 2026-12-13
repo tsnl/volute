@@ -1,5 +1,4 @@
-value = λ () i32 =>
-  fib(10);
+value = λ () i32 => fib(10);
 
 fib = λ (n: i32) i32 => if (n <= 1) n else fib(n - 1) + fib(n - 2);
 

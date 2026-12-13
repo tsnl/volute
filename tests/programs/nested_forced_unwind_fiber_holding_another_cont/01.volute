@@ -4,8 +4,7 @@ make = extern Π (id: i32) Guard from "test_guard";
 
 guard_id = extern Π (it: Guard) i32 from "test_guard_id";
 
-handoff_to_x = λ (ky: Cont(i32)) =>
-  task.run(task.start(λ () => fiber_x(ky), task.default_stack_size));
+handoff_to_x = λ (ky: Cont(i32)) => task.run(task.start(λ () => fiber_x(ky), task.default_stack_size));
 
 abandon_x = λ (kx: Cont(i32)) => (
   print("drop_x\n");

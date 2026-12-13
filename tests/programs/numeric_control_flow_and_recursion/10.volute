@@ -1,5 +1,4 @@
-value = λ () i32 =>
-  i32(u8(300));
+value = λ () i32 => i32(u8(300));
 
 main = λ () => print(fmt("{}\n", value()));
 

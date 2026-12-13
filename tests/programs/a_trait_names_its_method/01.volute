@@ -15,8 +15,7 @@ impl _ = A(S) { name = λ (it) => "a" };
 
 impl _ = B(S) { name = λ (it) => "b" };
 
-both = λ [T: Type, impl a: A(T), impl b: B(T)] (value: T) Text =>
-  text.concat(a.name(value), b.name(value));
+both = λ [T: Type, impl a: A(T), impl b: B(T)] (value: T) Text => text.concat(a.name(value), b.name(value));
 
 print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 

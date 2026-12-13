@@ -1,5 +1,4 @@
-sum_at = λ (s: Span(i64), i: usize, acc: i64) i64 =>
-  if (i >= span.len(s)) acc else sum_at(s, i + 1, acc + s[i]);
+sum_at = λ (s: Span(i64), i: usize, acc: i64) i64 => if (i >= span.len(s)) acc else sum_at(s, i + 1, acc + s[i]);
 
 mix = λ (borrowed: Span(i64), owned: Span(i64)) i64 => (
   updated = span.set(owned, 0, 99);

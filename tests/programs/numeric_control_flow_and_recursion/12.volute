@@ -1,8 +1,7 @@
-value = λ () i32 =>
-  (
-    b = the(u8, 200);
-    i32(b + 100)
-  );
+value = λ () i32 => (
+  b = the(u8, 200);
+  i32(b + 100)
+);
 
 main = λ () => print(fmt("{}\n", value()));
 

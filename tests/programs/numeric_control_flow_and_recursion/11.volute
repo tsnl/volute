@@ -1,8 +1,7 @@
-value = λ () i32 =>
-  (
-    x = the(usize, 3);
-    i32(x * 2 - 1)
-  );
+value = λ () i32 => (
+  x = the(usize, 3);
+  i32(x * 2 - 1)
+);
 
 main = λ () => print(fmt("{}\n", value()));
 

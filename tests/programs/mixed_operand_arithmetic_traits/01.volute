@@ -19,17 +19,15 @@ impl _ = Mul(Vec2, Vec2, f32) {
 };
 
 impl _ = Mul(Mat2, Vec2, Vec2) {
-  mul = λ (a, b) =>
-    Vec2 {
-      x = a.a * b.x + a.b * b.y,
-      y = a.c * b.x + a.d * b.y,
-    },
+  mul = λ (a, b) => Vec2 {
+    x = a.a * b.x + a.b * b.y,
+    y = a.c * b.x + a.d * b.y,
+  },
 };
 
 square = λ [T: Type, impl m: Mul(T, T, T)] (x: T) T => x * x;
 
-fma = λ [A: Type, B: Type, P: Type, C: Type, Out: Type, impl m: Mul(A, B, P), impl a: Add(P, C, Out)] (x: A, y: B, z: C) Out =>
-  x * y + z;
+fma = λ [A: Type, B: Type, P: Type, C: Type, Out: Type, impl m: Mul(A, B, P), impl a: Add(P, C, Out)] (x: A, y: B, z: C) Out => x * y + z;
 
 print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 

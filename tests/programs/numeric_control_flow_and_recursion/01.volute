@@ -1,5 +1,4 @@
-value = λ () i32 =>
-  2 + 3 * 4;
+value = λ () i32 => 2 + 3 * 4;
 
 main = λ () => print(fmt("{}\n", value()));
 

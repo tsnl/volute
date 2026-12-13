@@ -4,8 +4,7 @@ dup_use = λ (a: Arc(i32), b: Arc(i32)) i32 => arc.get(a) + arc.get(b);
 
 ignore = λ (unused: Arc(Text), keep: i32) i32 => keep;
 
-fill_span = λ (s: Span(i32), i: usize, n: usize) Span(i32) =>
-  if (i >= n) s else fill_span(span.set(s, i, i32(i * 10)), i + 1, n);
+fill_span = λ (s: Span(i32), i: usize, n: usize) Span(i32) => if (i >= n) s else fill_span(span.set(s, i, i32(i * 10)), i + 1, n);
 
 print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
@@ -28,19 +27,21 @@ main = λ () => (
   ts = span.alloc(3, fmt("hi{}", 1));
   ts2 = span.set(ts, 1, fmt("bye{}", 2));
   br = if (true) arc.get(p.a) else arc.get(p.b);
-  show(fmt(
-    "{} {} {} {} {} {} {} {} {} {} {} {}",
-    dup_sum,
-    ign,
-    a1[1],
-    a3[1] + a3[2],
-    s1[2],
-    sub[1],
-    sub_cow[1],
-    span.len(empty_sub),
-    span.len(zero_rc),
-    ts[1],
-    ts2[1],
-    br,
-  ))
+  show(
+    fmt(
+      "{} {} {} {} {} {} {} {} {} {} {} {}",
+      dup_sum,
+      ign,
+      a1[1],
+      a3[1] + a3[2],
+      s1[2],
+      sub[1],
+      sub_cow[1],
+      span.len(empty_sub),
+      span.len(zero_rc),
+      ts[1],
+      ts2[1],
+      br,
+    ),
+  )
 );

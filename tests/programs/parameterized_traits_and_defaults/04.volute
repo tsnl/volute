@@ -7,6 +7,7 @@ impl _ = Convert(i32, Text) { convert = λ (it) => fmt("int({})", it) };
 impl _ = Convert(i32, i64) { convert = λ (it) => i64(it) };
 
 convert = λ [T: Type, To: Type, impl c: Convert(T, To)] (it: T) To => c.convert(it);
+
 Feed = λ (S: Type, T: Type) => struct { feed: Π (it: S, item: T) i64 };
 
 Holder = λ (A: Type) => struct { acc: A };

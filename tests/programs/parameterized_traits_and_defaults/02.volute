@@ -12,8 +12,7 @@ impl _ = Combine(Vec2, Vec2, f32) {
   combine = λ (a, b) => a.x * b.x + a.y * b.y,
 };
 
-combine = λ [T: Type, Rhs: Type, Out: Type, impl c: Combine(T, Rhs, Out)] (it: T, other: Rhs) Out =>
-  c.combine(it, other);
+combine = λ [T: Type, Rhs: Type, Out: Type, impl c: Combine(T, Rhs, Out)] (it: T, other: Rhs) Out => c.combine(it, other);
 
 double_combine = λ [T: Type, impl c: Combine(T, T, T)] (x: T) T => combine(x, x);
 

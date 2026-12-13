@@ -1,5 +1,4 @@
-value = λ () i32 =>
-  if (2 == usize(2)) 1 else 0;
+value = λ () i32 => if (2 == usize(2)) 1 else 0;
 
 main = λ () => print(fmt("{}\n", value()));
 

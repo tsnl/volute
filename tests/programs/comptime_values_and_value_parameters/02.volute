@@ -23,12 +23,14 @@ main = λ () => (
   fib_arr = the(Arr(i32, fib(6)), [1, 2, 3, 4, 5, 6, 7, 8]);
   sum_arr = the(Arr(i32, sum_to(3)), [1, 2, 3, 4, 5, 6]);
   bit_arr = the(Arr(u8, bits()), [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-  show(fmt(
-    "{} {} {} {} {}",
-    array.len(fib_arr),
-    array.len(sum_arr),
-    array.len(bit_arr),
-    known(usize(deep(900))),
-    known(usize(deep_non_tail(900))),
-  ))
+  show(
+    fmt(
+      "{} {} {} {} {}",
+      array.len(fib_arr),
+      array.len(sum_arr),
+      array.len(bit_arr),
+      known(usize(deep(900))),
+      known(usize(deep_non_tail(900))),
+    ),
+  )
 );

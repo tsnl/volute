@@ -10,11 +10,10 @@ tree_leaf = λ (T: Type) Tree(T) => Tree(T).Leaf;
 
 tree_node = λ [T: Type] (value: T) Tree(T) => Tree(T).Node { value = value };
 
-value_or = λ [T: Type] (it: Tree(T), other: T) T =>
-  match (it) {
-    Tree(T).Leaf => other,
-    Tree(T).Node { value } => value,
-  };
+value_or = λ [T: Type] (it: Tree(T), other: T) T => match (it) {
+  Tree(T).Leaf => other,
+  Tree(T).Node { value } => value,
+};
 
 Shown = λ (T: Type) => struct { value: T };
 

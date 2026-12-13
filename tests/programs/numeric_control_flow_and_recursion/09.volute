@@ -1,8 +1,7 @@
-value = λ () i32 =>
-  (
-    x = if (true) 4 else 5;
-    x * 2
-  );
+value = λ () i32 => (
+  x = if (true) 4 else 5;
+  x * 2
+);
 
 main = λ () => print(fmt("{}\n", value()));
 

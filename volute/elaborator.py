@@ -1023,7 +1023,7 @@ class Elaborator:
         resumed = core.force(continuation)
         if (
             not isinstance(resumed, core.PrimValue)
-            or resumed.primitive is not core.TYPE_PRIMITIVES["Cont"]
+            or not is_continuation(resumed)
             or self.unify(result, core.UNIT, expr.loc) is not Verdict.EQUAL
         ):
             raise UserError(
@@ -1598,6 +1598,15 @@ class Elaborator:
         if not expr.is_intrinsic and any(p.is_square for p in type_.node.params):
             raise UserError(
                 expr.type.loc, "extern-signature", "an extern has no square pack"
+            )
+        inner, _, params = core.open_params(type_.node.params, type_.env)
+        result = core.evaluate(type_.node.result, inner)
+        if not expr.is_intrinsic and any(map(is_continuation, (*params, result))):
+            raise UserError(
+                expr.type.loc,
+                "extern-signature",
+                "an extern cannot take or return a `Cont(T)`: only Volute code"
+                " resumes a task",
             )
         supplied = core.Supplied(expr.link_name, expr.is_intrinsic, type_, expr.loc)
         return core.Prim(supplied), type_
@@ -2274,6 +2283,14 @@ def is_builtin(term: core.Term) -> bool:
 def occurrence_text(name: core.Name) -> str:
     """A name no program can write, for a part of a match's subject."""
     return f"${id(name)}"
+
+
+def is_continuation(type_: core.Value) -> bool:
+    type_ = core.force(type_)
+    return (
+        isinstance(type_, core.PrimValue)
+        and type_.primitive is core.TYPE_PRIMITIVES["Cont"]
+    )
 
 
 def is_never(type_: core.Value) -> bool:

@@ -1,8 +1,10 @@
-value = λ () i32 =>
+value = λ () i32 => (
+  x = 1;
   (
-    x = 1;
-    (x = 2; x) + x
-  );
+    x = 2;
+    x
+  ) + x
+);
 
 main = λ () => print(fmt("{}\n", value()));
 
