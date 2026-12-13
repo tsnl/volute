@@ -254,6 +254,30 @@ describe = λ [T: Type, impl s: Shape(T)] (shape: T) Text =>
 
   Wherever an `Ord(T)` is available to search, its `eq` is too.
 
+### Typeclasses over type functions
+
+A typeclass may take a function from a type to a type, such as `Box` or
+`Option`, and its functions may have square packs of their own:
+
+```volute
+Functor = λ (F: Π (A: Type) Type) => struct {
+  map: Π [A: Type, B: Type] (xs: F(A), f: Π (a: A) B) F(B),
+};
+
+impl _ = Functor(Box) {
+  map = λ [A: Type, B: Type] (xs, f) => Box(B) { value = f(xs.value) },
+};
+
+map = λ [F: Π (A: Type) Type, A: Type, B: Type, impl functor: Functor(F)] (xs: F(A), f: Π (a: A) B) F(B) =>
+  functor.map(xs, f);
+```
+
+`F` is inferred from an argument: `Box(i32)` is `Box` applied to `i32`, the
+function that made the type and its last pack of arguments. A type of two
+arguments takes them one at a time to be used this way:
+`Either = λ (E: Type) => λ (A: Type) => enum { … }` makes `Either(Text)(i32)`
+the function `Either(Text)` applied to `i32`.
+
 ### Where an instance is found
 
 Search takes the nearest instance that fits, and it is an error when two at

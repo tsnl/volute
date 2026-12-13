@@ -1,0 +1,66 @@
+# Where an instance is found, and what an `impl` field gives.
+
+Named = λ (T: Type) => struct { name: Π (it: T) Text };
+
+Dog = struct { age: i32 };
+
+impl _ = Named(Dog) { name = λ (it) => "dog" };
+
+# A named instance is found where its name is in scope, before an anonymous one.
+impl loud = Named(Dog) { name = λ (it) => "DOG" };
+
+name_of = λ [T: Type, impl n: Named(T)] (it: T) Text => n.name(it);
+
+# A local instance is nearer still.
+whisper = λ (it: Dog) Text => (
+  impl quiet = Named(Dog) { name = λ (it) => "(dog)" };
+  name_of(it)
+);
+
+# An `impl` field holds another instance. Search fills it when a
+# construction leaves it out, and looks inside it wherever the outer
+# instance is in reach.
+Rank = λ (T: Type) => struct { rank: Π (it: T) i32 };
+
+Pet = λ (T: Type) => struct { impl named: Named(T), impl rank: Rank(T), toy: Π (it: T) Text };
+
+impl _ = Rank(Dog) { rank = λ (it) => it.age };
+
+impl _ = Pet(Dog) { toy = λ (it) => "ball" };
+
+describe = λ [T: Type, impl p: Pet(T)] (it: T) Text => fmt("{} {} {}", name_of(it), rank_of(it), p.toy(it));
+
+rank_of = λ [T: Type, impl r: Rank(T)] (it: T) i32 => r.rank(it);
+
+# `<=`, `>` and `>=` are written with `Ord.lt` and `Eq.eq`, and `!=` with
+# `Eq.eq`; an `Ord` instance holds its `Eq`.
+derive(Eq)
+Score = struct { value: i32 };
+
+impl _ = Ord(Score) { lt = λ (a, b) => a.value < b.value };
+
+compare = λ [T: Type, impl o: Ord(T)] (a: T, b: T) Text => fmt("{} {} {} {} {} {}", a < b, a <= b, a > b, a >= b, a == b, a != b);
+
+# An instance made from another, and one from two.
+Pair = λ (A: Type, B: Type) => struct { first: A, second: B };
+
+impl _ = λ [A: Type, B: Type, impl a: Named(A), impl b: Named(B)] => Named(Pair(A, B)) {
+  name = λ (it) => fmt("{}+{}", a.name(it.first), b.name(it.second)),
+};
+
+Cat = struct {};
+
+impl _ = Named(Cat) { name = λ (it) => "cat" };
+
+main = λ () => (
+  dog = Dog { age = 3 };
+  print(fmt("{}\n", name_of(dog)));
+  print(fmt("{}\n", whisper(dog)));
+  print(fmt("{}\n", describe(dog)));
+  print(fmt("{}\n", compare(Score { value = 1 }, Score { value = 2 })));
+  print(fmt("{}\n", compare(Score { value = 2 }, Score { value = 2 })));
+  print(fmt("{}\n", compare(2.5, 1.5)));
+  print(fmt("{}\n", name_of(Pair(Dog, Cat) { first = dog, second = Cat {} })))
+);
+
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
