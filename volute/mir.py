@@ -103,7 +103,7 @@ type Storage = Literal["scalar", "slot", "view"]
 
 @dataclass(frozen=True)
 class RcArc:
-    """An 8-byte stb-style `Arc<T>` pointer (`rc` at `ptr - 8`)."""
+    """An 8-byte stb-style `Arc(T)` pointer (`rc` at `ptr - 8`)."""
 
     offset: int
     box_id: int
@@ -112,7 +112,7 @@ class RcArc:
 
 @dataclass(frozen=True)
 class RcSpan:
-    """A 24-byte `Span<T>` descriptor (`{ data, len, box }`, `box` at `offset + 16`)."""
+    """A 24-byte `Span(T)` descriptor (`{ data, len, box }`, `box` at `offset + 16`)."""
 
     offset: int
     span_id: int
@@ -128,7 +128,7 @@ class RcHostRef:
 
 @dataclass(frozen=True)
 class RcCont:
-    """An 8-byte stb-style one-shot `Cont<T>` pointer (`rc` at `ptr - 8`)."""
+    """An 8-byte stb-style one-shot `Cont(T)` pointer (`rc` at `ptr - 8`)."""
 
     offset: int
     nullable: bool = False
@@ -205,7 +205,7 @@ class Layout:
 
 @dataclass(frozen=True)
 class BoxDesc:
-    """Heap layout of an stb-style `Arc<T>` allocation (`rc` at `ptr - 8`)."""
+    """Heap layout of an stb-style `Arc(T)` allocation (`rc` at `ptr - 8`)."""
 
     id: int
     name: str
@@ -215,7 +215,7 @@ class BoxDesc:
 
 @dataclass(frozen=True)
 class SpanBufDesc:
-    """Heap layout of an stb-style `ArrayBuf<T>` (`backing_len` at `-16`, `rc` at `-8`)."""
+    """Heap layout of an stb-style `ArrayBuf(T)` (`backing_len` at `-16`, `rc` at `-8`)."""
 
     id: int
     name: str
@@ -308,7 +308,7 @@ class ConstBytes:
 
 @dataclass(frozen=True)
 class ConstArc:
-    """Write a static immortal `Arc<T>` pointer (`rc = -1` in rodata) into `dst`."""
+    """Write a static immortal `Arc(T)` pointer (`rc = -1` in rodata) into `dst`."""
 
     dst: int
     content: bytes
@@ -406,7 +406,7 @@ class Assemble:
 
 @dataclass(frozen=True)
 class AllocArc:
-    """Allocate (or reuse via `reuse`) an stb-style `Arc<T>` box (`rc = 1`), consuming `src`."""
+    """Allocate (or reuse via `reuse`) an stb-style `Arc(T)` box (`rc = 1`), consuming `src`."""
 
     dst: int
     src: int | None
@@ -416,7 +416,7 @@ class AllocArc:
 
 @dataclass(frozen=True)
 class BorrowArc:
-    """Point view `dst` at the payload of borrowed `Arc<T>` `src`."""
+    """Point view `dst` at the payload of borrowed `Arc(T)` `src`."""
 
     dst: int
     src: int
@@ -424,7 +424,7 @@ class BorrowArc:
 
 @dataclass(frozen=True)
 class DropReuse:
-    """Release owned `Arc<T>` `local`: `token` is its box if nothing else held it, else null."""
+    """Release owned `Arc(T)` `local`: `token` is its box if nothing else held it, else null."""
 
     token: int
     local: int
@@ -433,7 +433,7 @@ class DropReuse:
 
 @dataclass(frozen=True)
 class ArrayToSpan:
-    """Move fixed array `src` into a fresh `ArrayBuf<T>` span in `dst`."""
+    """Move fixed array `src` into a fresh `ArrayBuf(T)` span in `dst`."""
 
     dst: int
     src: int | None
@@ -443,7 +443,7 @@ class ArrayToSpan:
 
 @dataclass(frozen=True)
 class SpanAlloc:
-    """Allocate a `Span<T>` of `count` copies of borrowed `fill` in `dst`."""
+    """Allocate a `Span(T)` of `count` copies of borrowed `fill` in `dst`."""
 
     dst: int
     count: int
@@ -453,7 +453,7 @@ class SpanAlloc:
 
 @dataclass(frozen=True)
 class SpanLen:
-    """Load `USize` length of borrowed `Span<T>` `src` into `dst`."""
+    """Load `usize` length of borrowed `Span(T)` `src` into `dst`."""
 
     dst: int
     src: int
@@ -461,7 +461,7 @@ class SpanLen:
 
 @dataclass(frozen=True)
 class SpanRaw:
-    """Load opaque `Ptr<T>` data pointer of borrowed `Span<T>` `src` into `dst`."""
+    """Load opaque `Ptr(T)` data pointer of borrowed `Span(T)` `src` into `dst`."""
 
     dst: int
     src: int
@@ -469,7 +469,7 @@ class SpanRaw:
 
 @dataclass(frozen=True)
 class SpanSubspan:
-    """Bounds-checked O(1) view of owned `Span<T>` `src` into `dst`."""
+    """Bounds-checked O(1) view of owned `Span(T)` `src` into `dst`."""
 
     dst: int
     src: int
@@ -480,7 +480,7 @@ class SpanSubspan:
 
 @dataclass(frozen=True)
 class SpanSet:
-    """Perceus COW update of owned `Span<T>` `src` at `index` with owned `value`."""
+    """Perceus COW update of owned `Span(T)` `src` at `index` with owned `value`."""
 
     dst: int
     src: int
@@ -507,7 +507,7 @@ class TailCall:
 
 @dataclass(frozen=True)
 class WriteArcHole:
-    """TRMC: allocate/reuse `Arc<T>` with a `NULL` hole at `hole_offset`, store it into `*out_ptr`, and yield `&box[hole_offset]` in `next_out`."""
+    """TRMC: allocate/reuse `Arc(T)` with a `NULL` hole at `hole_offset`, store it into `*out_ptr`, and yield `&box[hole_offset]` in `next_out`."""
 
     next_out: int
     out_ptr: int
@@ -520,7 +520,7 @@ class WriteArcHole:
 
 @dataclass(frozen=True)
 class StoreArc:
-    """TRMC base case: move owning `src: Arc<T>` into `*out_ptr`."""
+    """TRMC base case: move owning `src: Arc(T)` into `*out_ptr`."""
 
     out_ptr: int
     src: int
@@ -528,7 +528,7 @@ class StoreArc:
 
 @dataclass(frozen=True)
 class CallInto:
-    """TRMC wrapper call: initialize `dst: Arc<T>` to `NULL`, call `callee(&dst, *args)` with unwind cleanup on `dst`."""
+    """TRMC wrapper call: initialize `dst: Arc(T)` to `NULL`, call `callee(&dst, *args)` with unwind cleanup on `dst`."""
 
     dst: int
     callee: str
@@ -538,7 +538,7 @@ class CallInto:
 
 @dataclass(frozen=True)
 class Await:
-    """Suspend current fiber, passing `Cont<T>` to `callee(*args, cont)` on trampoline."""
+    """Suspend current fiber, passing `Cont(T)` to `callee(*args, cont)` on trampoline."""
 
     dst: int | None
     callee: str

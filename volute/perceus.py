@@ -161,7 +161,7 @@ class FnPerceus:
         stmts: tuple[mir.Stmt, ...],
         avail: list[tuple[int, tuple[int, int]]],
     ) -> tuple[tuple[mir.Stmt, ...], set[int]]:
-        """Offer the box of each dying `Arc<T>` to a later `AllocArc` of its size."""
+        """Offer the box of each dying `Arc(T)` to a later `AllocArc` of its size."""
         out: list[mir.Stmt] = []
         used: set[int] = set()
         for stmt in stmts:
@@ -197,7 +197,7 @@ class FnPerceus:
         return tuple(out), used
 
     def _box_of(self, lid: int) -> int | None:
-        """The box of local `lid`, if it is an `Arc<T>` that is never null."""
+        """The box of local `lid`, if it is an `Arc(T)` that is never null."""
         decl = self.locals[lid]
         match decl.layout.rc:
             case mir.RcArc(box_id=bid, nullable=False) if decl.storage == "scalar":
@@ -417,7 +417,7 @@ def compute_borrowed_params(
             lay = fn.locals[pid].layout
             if not lay.has_rc:
                 continue
-            # Keep `Arc<T>` parameters owned when the function allocates the same box size
+            # Keep `Arc(T)` parameters owned when the function allocates the same box size
             # so that its box can be reused in place.
             if (
                 isinstance(lay.rc, mir.RcArc)
@@ -516,7 +516,7 @@ def specialize_trmc(
     functions: tuple[mir.Function, ...],
     never_callees: frozenset[str],
 ) -> tuple[mir.Function, ...]:
-    """Generate `$into` TRMC variants for recursive `Arc<T>`-returning tail-constructor functions."""
+    """Generate `$into` TRMC variants for recursive `Arc(T)`-returning tail-constructor functions."""
     eligible: dict[str, int] = {}
     for fn in functions:
         bid = trmc_box_id(fn)
@@ -710,7 +710,7 @@ def build_trmc_pair(
         borrowed_params=fn.borrowed_params,
     )
 
-    # Compact wrapper `fn(params) -> Arc<T>` calling `CallInto(res, fn$into, params)`.
+    # Compact wrapper `fn(params) Arc(T)` calling `CallInto(res, fn$into, params)`.
     w_locals: list[mir.LocalDecl] = []
     w_params: list[int] = []
     w_borrowed: list[int] = []
@@ -890,7 +890,7 @@ def scan_raw_owners(
     outer_raw: dict[int, frozenset[int]],
     owning: set[int],
 ) -> tuple[dict[int, frozenset[int]], set[int]]:
-    """Map `Ptr<T>` locals to enclosing owning `Span<T>` locals across straight-line and `If` blocks."""
+    """Map `Ptr(T)` locals to enclosing owning `Span(T)` locals across straight-line and `If` blocks."""
     raw = dict(outer_raw)
     defined: set[int] = set()
     for stmt in stmts:

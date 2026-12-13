@@ -2,8 +2,8 @@
 
 Emits opaque-pointer LLVM IR (`.ll`) with `tailcc` for internal Volute
 functions, `musttail call tailcc` for guaranteed arbitrary-signature TCO and
-constant-stack drops, stb-style Perceus `Arc<T>` / `Span<T>` / `VoluteHostRef`
-layouts, COW `Span::set`, and `ccc` + `<entry>_ffi.c` for C FFI.
+constant-stack drops, stb-style Perceus `Arc(T)` / `Span(T)` / `VoluteHostRef`
+layouts, COW `span.set`, and `ccc` + `<entry>_ffi.c` for C FFI.
 """
 
 import re
@@ -403,7 +403,7 @@ class Emitter:
         return self.constant(text.encode("utf-8") + b"\x00", 1)
 
     def const_arc(self, b: ir.IRBuilder, content: bytes, box_id: int) -> ir.Value:
-        """Return pointer to a static immortal `Arc<T>` payload (`rc = -1` in rodata)."""
+        """Return pointer to a static immortal `Arc(T)` payload (`rc = -1` in rodata)."""
         desc = self.program.boxes[box_id]
         pad = b"\x00" * (desc.header - mir.PTR_SIZE)
         raw = pad + struct.pack("<q", -1) + content
@@ -484,7 +484,7 @@ class Emitter:
         plan: mir.RcPlan | None,
         base: ir.Value,
     ) -> None:
-        """Drop `slot` and free `base`, tail-calling the drop of a trailing `Arc<U>`."""
+        """Drop `slot` and free `base`, tail-calling the drop of a trailing `Arc(U)`."""
         match plan:
             case None:
                 b.call(self.volute_free_fn(), [base])
@@ -863,7 +863,7 @@ class Emitter:
                 c_param_types.append(PTR)
                 c_args.append(val)
             else:
-                # `Option<ExternStruct>` is a nullable `ptr` (`null` = `None`, non-null = `VoluteHostRef *`).
+                # `Option(ExternStruct)` is a nullable `ptr` (`null` = `None`, non-null = `VoluteHostRef *`).
                 is_some = b.icmp_unsigned("!=", arg, NULL_PTR)
                 some_bb = wrapper.append_basic_block("opt_some")
                 merge_bb = wrapper.append_basic_block("opt_merge")
@@ -1325,7 +1325,7 @@ class FunctionEmitter:
         return byte_gep(self.b, base, desc.header)
 
     def _emit_alloc_arc_ptr(self, box_id: int, reuse: int | None) -> ir.Value:
-        """Obtain a fresh or reused `Arc<T>` payload pointer with `rc = 1`."""
+        """Obtain a fresh or reused `Arc(T)` payload pointer with `rc = 1`."""
         b = self.b
         desc = self.emitter.program.boxes[box_id]
         if reuse is None:

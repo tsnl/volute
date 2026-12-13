@@ -83,7 +83,7 @@ static uint8_t *volute_alloc_byte_span(size_t len, VoluteSpan *out) {
         return NULL;
     }
     if (len > SIZE_MAX - 16) abort();
-    uint8_t *base = volute_alloc(16 + len, 16, "Span<UInt8>");
+    uint8_t *base = volute_alloc(16 + len, 16, "Span(u8)");
     uint64_t *meta = (uint64_t *)base;
     meta[0] = (uint64_t)len;
     meta[1] = 1;
