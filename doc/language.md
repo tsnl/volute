@@ -550,8 +550,10 @@ set of impls. Method calls only consider impls in scope at the call site.
   runs `volute compile` with the Python in `.venv`, compiles the `.ll` with
   the C toolchain's clang and its flags (`-c opt` gives `-O2`), and links it
   with `_ffi.c`, the runtime (`//volute/runtime`) and the C libraries in
-  `deps`. `bazelisk build //examples:hello_world_volute --output_groups=ast,ll`
-  shows a program's syntax tree and IR.
+  `deps`. The C toolchain is the hermetic clang of the `llvm` module, which
+  brings each target's C library headers and runtimes and cross-compiles.
+  `bazelisk build //examples:hello_world_volute --output_groups=ast,ll` shows
+  a program's syntax tree and IR.
 
 ### C runtime
 
@@ -570,4 +572,5 @@ A single native C11 runtime lives under `volute/runtime/`:
 
 CI runs the tests, and builds and tests every Bazel target, on x86-64 Linux,
 aarch64 Linux and aarch64 macOS. For the Windows targets the tests emit IR and
-assemble the context switches, and nothing is linked or run.
+assemble the context switches; Bazel cross-compiles Windows executables, but
+none has run.

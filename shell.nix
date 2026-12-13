@@ -11,8 +11,9 @@ let
   lavapipe = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json";
 in
 # What `make`, the tests and Bazel run: uv with Python for the compiler,
-# tree-sitter to generate the parser, clang + lld to compile LLVM IR & C11, and
-# bazelisk, which runs the Bazel in .bazelversion, to build programs.
+# tree-sitter to generate the parser, clang to build the tests' programs, and
+# bazelisk, which runs the Bazel in .bazelversion to build programs with a
+# clang of its own.
 # `editors/zed/pin-grammar.sh` runs toml-cli and moreutils' sponge.
 # CI enters this same shell.
 pkgs.mkShell (
@@ -26,7 +27,6 @@ pkgs.mkShell (
         gnumake
         nixfmt
         clang
-        lld
         bazelisk
         python3
         uv

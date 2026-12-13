@@ -12,3 +12,9 @@ volute_test(
     src = "c_dependency.volute",
     deps = [":counter"],
 )
+
+# Cancelling a task unwinds its stack through the toolchain's unwinder.
+volute_test(
+    name = "cancellation_test",
+    src = "cancellation.volute",
+)

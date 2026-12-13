@@ -6,6 +6,11 @@ module(
 bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "rules_cc", version = "0.2.30")
 
+# A hermetic clang, with its own C library headers and runtimes for each target.
+bazel_dep(name = "llvm", version = "0.8.27")
+
+register_toolchains("@llvm//toolchain:all")
+
 volute_python = use_repo_rule("//bazel:python.bzl", "volute_python")
 
 volute_python(name = "volute_python")

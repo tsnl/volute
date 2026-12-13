@@ -75,9 +75,10 @@ runtime reference, and [examples/](examples/) for runnable programs.
 
 Bazel builds Volute programs, run through `bazelisk`, which fetches the version
 in `.bazelversion`. The compiler writes each program's LLVM IR, its C wrappers
-and its C header, and Bazel's C toolchain, which must be clang, builds them and
-links them with the runtime. In the Nix shell (`shell.nix`), after
-`make sync`:
+and its C header. A hermetic clang that Bazel downloads (the
+[`llvm`](https://github.com/hermeticbuild/hermetic-llvm) module), with its own
+C library headers and runtimes for each target, builds them and links them with
+the runtime. In the Nix shell (`shell.nix`), after `make sync`:
 
 ```sh
 bazelisk run //examples:hello_world
@@ -109,11 +110,12 @@ wgpu-native, which Bazel downloads, so `bazelisk run //app:tensor_demo` trains a
 small network on the GPU (on Linux, given a Vulkan driver).
 
 Bazel's platform sets the `cfg(os = ..., arch = ...)` a program is compiled
-for, and `select()` picks a C library for a platform. Building for another
-platform needs a C toolchain for it registered with Bazel; `shell.nix` provides
-the host's alone. CI builds and runs programs on x86-64 Linux, aarch64 Linux
-and aarch64 macOS. The Windows targets are not tested. On
-NixOS, `bazelisk test` fails: Bazel's test wrapper needs `/bin/bash`.
+for, and `select()` picks a C library for a platform. The toolchain
+cross-compiles from any of them: `bazelisk build
+--platforms=@llvm//platforms:windows_x86_64 //examples:hello_world` writes a
+Windows executable. CI builds and runs programs on x86-64 Linux, aarch64 Linux
+and aarch64 macOS; Windows executables build, but have never run. On NixOS,
+`bazelisk test` fails: Bazel's test wrapper needs `/bin/bash`.
 
 `uv run volute compile FILE.volute -o OUT` writes `OUT.ast`, `OUT.ll`,
 `OUT_ffi.c` and `OUT.h` without Bazel; `--target <triple>` picks the platform.
