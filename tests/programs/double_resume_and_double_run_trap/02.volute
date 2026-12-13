@@ -1,20 +1,12 @@
-struct Bad
-  def both(k: Cont<Int32>) =
-    let t = k.bind(1) in
-    let _ = t in
-    k.resume(2)
+both = λ (k: Cont(i32)) => (
+  t = cont.bind(k, 1);
+  _ = t;
+  cont.resume(k, 2)
+);
 
-struct Body
+body = λ () => (
+  _ = await both();
+  ()
+);
 
-impl Body: TaskFn =
-  def run(self) =
-    let _ = await Bad::both() in
-    ()
-
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
-
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
-
-  def main() = Task::start(Body {}, Task::default_stack_size()).run()
+main = λ () => task.run(task.start(body, task.default_stack_size));

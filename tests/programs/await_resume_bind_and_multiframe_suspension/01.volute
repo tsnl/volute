@@ -1,40 +1,41 @@
-struct Ops
-  def add_one(x: Int32, k: Cont<Int32>) = k.resume(x + 1)
+add_one = λ (x: i32, k: Cont(i32)) => cont.resume(k, x + 1);
 
-  def echo_text(msg: Text, k: Cont<Text>) =
-    let t = k.bind(msg.concat("!")) in
-    t.run()
+echo_text = λ (msg: Text, k: Cont(Text)) => (
+  t = cont.bind(k, text.concat(msg, "!"));
+  task.run(t)
+);
 
-  def give_unit(k: Cont<Unit>) = k.resume(())
+give_unit = λ (k: Cont(unit)) => cont.resume(k, ());
 
-  def give_generic<T>(val: T, k: Cont<T>) = k.resume(val)
+give_generic = λ [T: Type] (val: T, k: Cont(T)) => cont.resume(k, val);
 
-  def instance_mul(self, x: Int32, k: Cont<Int32>) = k.resume(x * 3)
+Ops = struct {};
 
-struct Worker { seed: Int32, label: Text }
+instance_mul = λ (ops: Ops, x: i32, k: Cont(i32)) => cont.resume(k, x * 3);
 
-impl Worker: TaskFn =
-  def run(self) =
-    let a = Worker::deep_a(self.seed) in
-    let msg = await Ops::echo_text(self.label) in
-    let _ = await Ops::give_unit() in
-    let b: Int64 = await Ops::give_generic(Int64(a)) in
-    let c = await Ops {}.instance_mul(a) in
-    Print::print(fmt("a={} b={} c={} msg={}\n", a, b, c, msg))
+Worker = struct { seed: i32, label: Text };
 
-impl Worker =
-  def deep_a(n: Int32) -> Int32 = Worker::deep_b(n) + 10
+work = λ (it: Worker) => (
+  a = deep_a(it.seed);
+  msg = await echo_text(it.label);
+  _ = await give_unit();
+  b = await give_generic(i64(a));
+  c = await Ops {}:instance_mul(a);
+  print(fmt("a={} b={} c={} msg={}\n", a, b, c, msg))
+);
 
-  def deep_b(n: Int32) -> Int32 =
-    let v = await Ops::add_one(n) in
-    v * 2
+deep_a = λ (n: i32) i32 => deep_b(n) + 10;
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+deep_b = λ (n: i32) i32 => (
+  v = await add_one(n);
+  v * 2
+);
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-  def main() =
-    let w = Worker { seed = 5, label = fmt("hi{}", 7) } in
-    Task::start(w, Task::default_stack_size()).run()
+main = λ () => (
+  w = Worker { seed = 5, label = fmt("hi{}", 7) };
+  task.start(λ () => work(w), task.default_stack_size):run()
+);
+
+run = task.run;

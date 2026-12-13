@@ -1,10 +1,7 @@
-struct Main
-  def fib(n: Int32) -> Int32 = if n <= 1 then n else Main::fib(n - 1) + Main::fib(n - 2)
+value = λ () i32 => fib(10);
 
-  def value() -> Int32 = Main::fib(10)
+fib = λ (n: i32) i32 => if (n <= 1) n else fib(n - 1) + fib(n - 2);
 
-impl Main =
-  def main() = ValuePrint::print(fmt("{}\n", Main::value()))
+main = λ () => print(fmt("{}\n", value()));
 
-struct ValuePrint
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";

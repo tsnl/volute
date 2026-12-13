@@ -1,13 +1,11 @@
-struct Box<T> { value: T }
-  def get(self) -> T = self.value
+Box = λ (T: Type) => struct { value: T };
 
-  def copy(self, value: T) -> Box<T> = Box<T> { value = value }
+get = λ [T: Type] (it: Box(T)) T => it.value;
 
-struct Main
-  def value() -> Int32 = Box { value = 1 }.copy(2).get()
+copy = λ [T: Type] (it: Box(T), value: T) Box(T) => Box(T) { value = value };
 
-impl Main =
-  def main() = ValuePrint::print(fmt("{}\n", Main::value()))
+value = λ () i32 => Box(i32) { value = 1 }:copy(2):get();
 
-struct ValuePrint
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+main = λ () => print(fmt("{}\n", value()));
+
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";

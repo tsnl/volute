@@ -1,39 +1,32 @@
-struct extern Guard
-  extern def make(id: Int32) -> Guard from "test_guard"
+Guard = extern struct;
 
-  extern def id(self) -> Int32 from "test_guard_id"
+make = extern Π (id: i32) Guard from "test_guard";
 
-struct Ops
-  def handoff_to_x(ky: Cont<Int32>) = Task::start(FiberX { ky = ky }, Task::default_stack_size()).run()
+guard_id = extern Π (it: Guard) i32 from "test_guard_id";
 
-  def abandon_x(kx: Cont<Int32>) =
-    Print::print("drop_x\n");
-    let _ = kx in
-    Print::print("after_x\n")
+handoff_to_x = λ (ky: Cont(i32)) => task.run(task.start(λ () => fiber_x(ky), task.default_stack_size));
 
-struct FiberY
+abandon_x = λ (kx: Cont(i32)) => (
+  print("drop_x\n");
+  _ = kx;
+  print("after_x\n")
+);
 
-impl FiberY: TaskFn =
-  def run(self) =
-    let gy = Guard::make(1) in
-    let label = fmt("y{}", 1) in
-    let v = await Ops::handoff_to_x() in
-    Print::print(fmt("UNREACHABLE {} {} {}\n", v, gy.id(), label))
+fiber_y = λ () => (
+  gy = make(1);
+  label = fmt("y{}", 1);
+  v = await handoff_to_x();
+  print(fmt("UNREACHABLE {} {} {}\n", v, guard_id(gy), label))
+);
 
-struct FiberX { ky: Cont<Int32> }
+fiber_x = λ (ky: Cont(i32)) => (
+  gx = make(2);
+  label = fmt("x{}", 2);
+  v = await abandon_x();
+  cont.resume(ky, v);
+  print(fmt("UNREACHABLE {} {}\n", guard_id(gx), label))
+);
 
-impl FiberX: TaskFn =
-  def run(self) =
-    let gx = Guard::make(2) in
-    let label = fmt("x{}", 2) in
-    let v = await Ops::abandon_x() in
-    self.ky.resume(v);
-    Print::print(fmt("UNREACHABLE {} {}\n", gx.id(), label))
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
-
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
-
-  def main() = Task::start(FiberY {}, Task::default_stack_size()).run()
+main = λ () => task.run(task.start(fiber_y, task.default_stack_size));

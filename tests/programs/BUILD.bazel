@@ -8,7 +8,7 @@ cc_library(
     deps = ["//volute/runtime"],
 )
 
-# The host of the `struct extern Handle` programs.
+# The host of the `Handle = extern struct;` programs.
 cc_library(
     name = "host_ref",
     srcs = ["host_ref.c"],

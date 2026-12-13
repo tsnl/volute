@@ -1,27 +1,22 @@
-trait Sink =
-  def write(self, text: Text)
+Sink = λ (T: Type) => struct { write: Π (it: T, text: Text) unit };
 
-  def line(self, text: Text) = self.write(fmt("{}\n", text))
+line = λ [T: Type, impl s: Sink(T)] (it: T, text: Text) => s.write(it, fmt("{}\n", text));
 
-struct Console { tag: Int32 }
+Console = struct { tag: i32 };
 
-impl Console: Sink =
-  extern def write(self, text: Text) from "volute_runtime__write_to"
+impl _ = Sink(Console) {
+  write = extern Π (it: Console, text: Text) unit from "volute_runtime__write_to",
+};
 
-struct Null
+Null = struct {};
 
-impl Null: Sink =
-  extern def write(self, text: Text) from "volute_runtime__print_utf8"
+impl _ = Sink(Null) {
+  write = extern Π (it: Null, text: Text) unit from "volute_runtime__print_utf8",
+};
 
-struct G
-  def twice<S: Sink>(sink: S, text: Text) =
-    sink.line(text);
-    sink.line(text)
+twice = λ [S: Type, impl s: Sink(S)] (sink: S, text: Text) => (
+  line(sink, text);
+  line(sink, text)
+);
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
-
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
-
-  def main() = G::twice(Null {}, "to a trait")
+main = λ () => twice(Null {}, "to a trait");

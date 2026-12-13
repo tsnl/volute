@@ -1,21 +1,18 @@
-enum E
-  | A { value: Int32 }
-  | B
+E = enum { A { value: i32 }, B };
 
-derive(PartialEq)
-enum One
-  | Only { value: Int32 }
+derive(Eq)
+One = enum { Only { value: i32 } };
 
-struct P { x: Bool, y: Bool }
+P = struct { x: bool, y: bool };
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-  def main() =
-    Main::show(match "b" with
-      | "a" -> 1
-      | "b" -> 2
-      | _ -> 3)
+main = λ () => show(
+  match ("b") {
+    "a" => 1,
+    "b" => 2,
+    _ => 3,
+  },
+);

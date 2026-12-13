@@ -1,11 +1,9 @@
-struct Pair { left: Int32, right: Int32 }
-  def sum(self) -> Int32 = self.left + self.right
+Pair = struct { left: i32, right: i32 };
 
-struct Main
-  def value() -> Int32 = Pair { right = 4, left = 3 }.sum()
+sum = λ (it: Pair) i32 => it.left + it.right;
 
-impl Main =
-  def main() = ValuePrint::print(fmt("{}\n", Main::value()))
+value = λ () i32 => sum(Pair { right = 4, left = 3 });
 
-struct ValuePrint
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+main = λ () => print(fmt("{}\n", value()));
+
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";

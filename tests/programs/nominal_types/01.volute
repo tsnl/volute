@@ -1,0 +1,39 @@
+# A `struct` or `enum` is the same type wherever it is made with the same
+# values for the outer names it mentions.
+
+Box = λ (T: Type) => struct { value: T };
+
+# `Id` mentions `T` in no field, so it is one type for every `T`.
+Id = λ (T: Type) => struct { raw: u64 };
+
+# A field that takes no room makes each `T` its own type.
+Key = λ (T: Type) => struct { raw: u64, of: Arr(T, 0) };
+
+User = struct {};
+
+Order = struct {};
+
+raw_of = λ (id: Id(User)) u64 => id.raw;
+
+user_key = λ (key: Key(User)) u64 => key.raw;
+
+# The same expression, reached two ways, is the same type.
+Alias = Box(i32);
+
+unbox = λ (box: Box(i32)) i32 => box.value;
+
+# A type made inside a function is the same in each call with the same
+# arguments, and another for others.
+Pair = λ (A: Type, B: Type) => struct { first: A, second: B };
+
+swap = λ [A: Type, B: Type] (pair: Pair(A, B)) Pair(B, A) => Pair(B, A) { first = pair.second, second = pair.first };
+
+main = λ () => (
+  print(fmt("{}\n", raw_of(Id(Order) { raw = 7 })));
+  print(fmt("{}\n", user_key(Key(User) { raw = 8, of = [] })));
+  print(fmt("{}\n", unbox(Alias { value = 9 })));
+  swapped = swap(Pair(i32, Text) { first = 1, second = "one" });
+  print(fmt("{} {}\n", swapped.first, swapped.second))
+);
+
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";

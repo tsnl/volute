@@ -1,19 +1,19 @@
-# `struct extern` handles and `Option<Handle>` round-trip through the C wrappers.
-struct extern Handle
-  extern def open(id: Int32) -> Handle from "host_open"
+# Host handles and `Option(Handle)` round-trip through the C wrappers.
+Handle = extern struct;
 
-  extern def maybe_open(id: Int32) -> Option<Handle> from "host_maybe_open"
+open = extern Π (id: i32) Handle from "host_open";
 
-  extern def read(self) noa -> Int32 from "host_read"
+maybe_open = extern Π (id: i32) Option(Handle) from "host_maybe_open";
 
-  extern def probe(h: Option<Handle>) noa -> Int32 from "host_probe"
+read = extern Π (it: Handle) i32 from "host_read";
 
-struct Main
-  def main() =
-    let h = Handle::open(10) in
-    let a = Handle::maybe_open(20) in
-    let b = Handle::maybe_open(0) in
-    Print::print(fmt("{}\n", h.read() + Handle::probe(a) + Handle::probe(b)))
+probe = extern Π (h: Option(Handle)) i32 from "host_probe";
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+main = λ () => (
+  h = open(10);
+  a = maybe_open(20);
+  b = maybe_open(0);
+  print(fmt("{}\n", read(h) + probe(a) + probe(b)))
+);
+
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";

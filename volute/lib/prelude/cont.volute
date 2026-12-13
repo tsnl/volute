@@ -1,0 +1,13 @@
+# `Cont(T)`: a suspended task, waiting for the `T` that its `await` gives.
+
+export { resume, bind }
+
+import {
+  prelude.task { Task }
+}
+
+# Resume the task, with `value` as the result of its `await`.
+resume = intrinsic Π [T: Type] (it: Cont(T), value: T) unit from "cont_resume";
+
+# A task that resumes this one with `value` when it is run.
+bind = intrinsic Π [T: Type] (it: Cont(T), value: T) Task from "cont_bind";

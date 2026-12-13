@@ -1,19 +1,11 @@
-struct Bad
-  def dup_resume(k: Cont<Int32>) =
-    k.resume(1);
-    k.resume(2)
+dup_resume = λ (k: Cont(i32)) => (
+  cont.resume(k, 1);
+  cont.resume(k, 2)
+);
 
-struct Body
+body = λ () => (
+  _ = await dup_resume();
+  ()
+);
 
-impl Body: TaskFn =
-  def run(self) =
-    let _ = await Bad::dup_resume() in
-    ()
-
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
-
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
-
-  def main() = Task::start(Body {}, Task::default_stack_size()).run()
+main = λ () => task.run(task.start(body, task.default_stack_size));

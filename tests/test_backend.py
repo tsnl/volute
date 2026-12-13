@@ -7,10 +7,30 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from volute import ast, cli, llvm, mir, parser, perceus, source, tir, vocab
+from volute import (
+    ast,
+    cli,
+    core,
+    elaborator,
+    llvm,
+    mir,
+    parser,
+    perceus,
+    source,
+    tir,
+    vocab,
+)
 from volute.excepts import InternalError, UserError
 
-__all__ = ["BackendTests"]
+__all__ = [
+    "BackendTests",
+    "compile_text",
+    "elaborate_text",
+    "load_program",
+    "main_program",
+    "parse",
+    "run_cli",
+]
 
 
 #
@@ -19,519 +39,360 @@ __all__ = ["BackendTests"]
 
 
 class BackendTests(unittest.TestCase):
+    def test_externs_are_declared_under_their_link_names(self) -> None:
+        src = llvm.emit(compile_text(main_program('print("hello")'))).ir
+        self.assertIn('declare void @"volute_runtime__print_utf8"(ptr', src)
+        # The host supplies one function for an import, not one per type.
+        with self.assertRaises(UserError) as raised:
+            compile_text(
+                main_program("()", 'f = extern Π [T: Type] (x: T) unit from "f";')
+            )
+        self.assertEqual(raised.exception.id, "extern-signature")
+        # Only the standard library binds a compiler intrinsic.
+        with self.assertRaises(UserError) as raised:
+            compile_text(
+                main_program("()", 'f = intrinsic Π () usize from "heap_base";')
+            )
+        self.assertEqual(raised.exception.id, "intrinsic-outside-stdlib")
+
+    def test_rule_diagnostics(self) -> None:
+        typeclass = "I = λ (T: Type) => struct { f: Π (it: T) i32 };\nS = struct {};\n"
+        choice = "C = enum { A, B { value: i32 } };\n"
+        point = "P = struct { a: i32 };\n"
+        cases = {
+            # The entry is a function of no arguments.
+            "main = λ (x: i32) => ();": "invalid-entry",
+            "main = 3;": "invalid-entry",
+            "other = λ () => ();": "invalid-entry",
+            # An operator on other than two scalars of one type is an instance.
+            "main = λ () => 1.5 & 2.5;": "missing-implementation",
+            "main = λ () => -true;": "missing-implementation",
+            'main = λ () => "a" + "b";': "missing-implementation",
+            "main = λ () => (x = [1]; y = x[i32(0)]; ());": "missing-implementation",
+            "S = struct {};\nmain = λ () => (b = S {} == S {}; ());": (
+                "missing-implementation"
+            ),
+            # A type parameter is opaque: it has what its `impl` binders give.
+            "same = λ [T: Type] (a: T, b: T) bool => a == b;\nmain = λ () => ();": (
+                "missing-implementation"
+            ),
+            typeclass
+            + "g = λ [T: Type, impl i: I(T)] (v: T) i32 => v.x;\nmain = λ () => ();": (
+                "missing-field"
+            ),
+            typeclass
+            + "g = λ [T: Type, impl i: I(T)] (v: T) i32 => v;\nmain = λ () => ();": (
+                "type-mismatch"
+            ),
+            "id = λ [T: Type] (x: T) i32 => x;\nmain = λ () => ();": "type-mismatch",
+            typeclass
+            + "g = λ [T: Type, impl i: I(T)] (x: T) => ();\nmain = λ () => g(S {});": (
+                "missing-implementation"
+            ),
+            # Numbers and conversions.
+            "main = λ () => i32(true);": "invalid-conversion",
+            "main = λ () => (x = the(u8, 256); ());": "literal-out-of-range",
+            "main = λ () => [];": "cannot-infer",
+            "main = λ () => (x = if (true) 1 else false; ());": "type-mismatch",
+            "main = λ () => (a = the(Span(i32), [1, 2]); ());": "type-mismatch",
+            "main = λ () => (a = the(Arr(i32, 2), [1, 2, 3]); ());": "type-mismatch",
+            # Instances.
+            typeclass + "impl _ = I(S) {};\nmain = λ () => ();": "missing-field",
+            typeclass
+            + "impl _ = I(S) { f = λ (it) => 1, h = λ (it) => 2 };\nmain = λ () => ();": (
+                "field-mismatch"
+            ),
+            typeclass + "impl _ = I(S) { f = λ (it) => () };\nmain = λ () => ();": (
+                "type-mismatch"
+            ),
+            typeclass
+            + "impl _ = I(S) { f = λ (it) => 1 };\n"
+            + "impl _ = λ [T: Type] => I(T) { f = λ (it) => 2 };\n"
+            + "f = λ [T: Type, impl i: I(T)] (it: T) i32 => i.f(it);\n"
+            + "main = λ () => (x = f(S {}); ());": "overlapping-impls",
+            "f = λ (impl x: i32) => ();\nmain = λ () => ();": "signature-mismatch",
+            "derive(Show)\nS = struct {};\nmain = λ () => ();": "not-derivable",
+            # Matches cover every value, and each arm can be reached.
+            choice
+            + "f = λ (c: C) i32 => match (c) { C.A => 1 };\nmain = λ () => ();": (
+                "non-exhaustive-match"
+            ),
+            choice
+            + "f = λ (c: C) i32 => match (c) { C.A => 1, C.B { value = 0 } => 2 };\n"
+            + "main = λ () => ();": "non-exhaustive-match",
+            choice
+            + "f = λ (c: C) i32 => match (c) { C.A => 1, _ => 2, C.B => 3 };\n"
+            + "main = λ () => ();": "unreachable-arm",
+            choice + "main = λ () => (x = C.D; ());": "missing-case",
+            choice + "main = λ () => (x = C.B; ());": "missing-field",
+            choice + "main = λ () => match (1) { C.A => (), _ => () };": (
+                "pattern-mismatch"
+            ),
+            point + "main = λ () => match (1) { P { a } => () };": "pattern-mismatch",
+            point + "main = λ () => match (P { a = 1 }) { P { z } => () };": (
+                "field-mismatch"
+            ),
+            "P = struct { x: i32, y: i32 };\n"
+            "main = λ () => match (P { x = 1, y = 2 }) { P { x, y = x } => () };": (
+                "duplicate-name"
+            ),
+            # A type that takes arguments is a function, applied before its
+            # cases are named.
+            "L = λ (T: Type) => enum { E, N { value: T } };\n"
+            "main = λ () => (x = L.E; ());": "missing-field",
+            # Constructions.
+            point + "main = λ () => (p = P { a = 1, b = 2 }; ());": "field-mismatch",
+            point + "main = λ () => (p = P {}; ());": "missing-field",
+            point + "main = λ () => (p = P { a = 1, a = 2 }; ());": "duplicate-name",
+            point + "main = λ () => (p = P { a = 1 }; q = p.z; ());": "missing-field",
+            "C = enum { A };\nmain = λ () => (p = C {}; ());": "not-a-struct",
+            "H = extern struct;\nmain = λ () => (h = H {}; ());": (
+                "extern-struct-construction"
+            ),
+            # Names and calls.
+            "f = λ (x: i32, x: i32) i32 => x;\nmain = λ () => ();": "duplicate-name",
+            "a = 1;\na = 2;\nmain = λ () => ();": "duplicate-name",
+            "i32 = 1;\nmain = λ () => ();": "duplicate-name",
+            "main = λ () => missing(1);": "missing-symbol",
+            "main = λ () => (t = text; ());": "missing-symbol",
+            "main = λ () => (t = text.nothing; ());": "missing-symbol",
+            "f = λ (x: i32) i32 => x;\nmain = λ () => (y = f(1, 2); ());": (
+                "argument-count"
+            ),
+            "f = λ (x: i32) i32 => x;\nmain = λ () => (y = f(true); ());": (
+                "type-mismatch"
+            ),
+            "main = λ () => (x = 1; x(2));": "type-mismatch",
+            "main = λ () => (xs = [1, 2]; ys = xs.len; ());": "missing-field",
+            "make = λ [U: Type] () i32 => 1;\nmain = λ () => (b = make(); ());": (
+                "cannot-infer"
+            ),
+            # What a function's first line must say.
+            "f = λ (x) => x;\nmain = λ () => ();": "missing-annotation",
+            "loop = λ (n: i32) => loop(n);\nmain = λ () => ();": "missing-annotation",
+            "x = y;\ny = x;\nmain = λ () => ();": "missing-annotation",
+            # Copies and layouts.
+            "Box = λ (T: Type) => struct { value: T };\n"
+            "grow = λ [T: Type] (x: T) unit => grow(Box(T) { value = x });\n"
+            "main = λ () => grow(1);": "specialization-limit",
+            "main = λ () => (a = Option(Arr(i64, 1152921504606846976)).None; ());": (
+                "array-too-long"
+            ),
+            "Bad = struct { next: Bad };\n"
+            "main = λ () => (b = Option(Bad).None; ());": "infinite-size",
+        }
+        for text, id_ in cases.items():
+            with self.subTest(text=text):
+                with self.assertRaises(UserError) as raised:
+                    compile_text(text)
+                self.assertEqual(raised.exception.id, id_)
+        # An array too long to lay out is reported at the function that needs it.
+        with self.assertRaises(UserError) as too_long:
+            compile_text(
+                "f = λ () => (a = Option(Arr(i64, 1152921504606846976)).None; ());\n"
+                "main = λ () => f();"
+            )
+        self.assertEqual(too_long.exception.id, "array-too-long")
+        self.assertEqual(too_long.exception.loc.span.beg.line, 0)
+
+    def test_static_values_and_stuck_comparisons(self) -> None:
+        read = 'read = extern Π () usize from "read";\n'
+        cases = {
+            # Only what is known while compiling can be in a type.
+            read + "main = λ () => (n = read(); xs = array.fill(n, 0); ());": (
+                "not-comptime"
+            ),
+            # A top-level binding is worked out while compiling.
+            read + "n = read();\nmain = λ () => ();": "not-comptime",
+            # Two types that differ whatever the static values are differ
+            # where the function is written.
+            "wrong = λ [n: usize] (xs: Arr(i32, n)) Span(i32) => xs;\n"
+            "main = λ () => ();": "type-mismatch",
+            # A function type says which of its parameters are static.
+            "f = λ (g: Π (n: usize) Arr(i32, n)) i32 => 0;\n"
+            "h = λ (k: usize) Arr(i32, 2) => [1, 2];\n"
+            "main = λ () => (x = f(h); ());": "type-mismatch",
+        }
+        for text, id_ in cases.items():
+            with self.subTest(text=text):
+                with self.assertRaises(UserError) as raised:
+                    compile_text(text)
+                self.assertEqual(raised.exception.id, id_)
+        # A comparison that is stuck on a static value is asked in each copy,
+        # and one that fails there is reported with that copy's values.
+        stuck = "grow = λ [n: usize] (xs: Arr(i32, n)) Arr(i32, n + 1) => xs;\n"
+        elaborate_text(stuck + "main = λ () => ();")
+        with self.assertRaises(UserError) as raised:
+            compile_text(stuck + "main = λ () => (ys = grow([1, 2]); ());")
+        self.assertEqual(raised.exception.id, "type-mismatch")
+        self.assertEqual(
+            raised.exception.message,
+            "expected Arr(i32, 3), found Arr(i32, 2), for the values this is used with",
+        )
+        self.assertEqual(raised.exception.loc.span.beg.line, 0)
+        # In each copy, both sides are numbers.
+        names = [
+            fn.name
+            for fn in compile_text(
+                "twice = λ (n: usize) Arr(i32, n + n) => array.fill(2 * n, 7);\n"
+                "main = λ () => (a = twice(1); b = twice(3); c = twice(1); ());"
+            ).functions
+        ]
+        self.assertEqual(names, ["main", "twice(1)", "twice(3)"])
+
+    def test_only_reachable_copies_are_lowered(self) -> None:
+        program = compile_text(
+            textwrap.dedent("""\
+            main = λ () => (
+              _ = identity(1) + identity(2);
+            );
+            unused = λ () Text => identity("never lowered");
+            identity = λ [T: Type] (value: T) T => value;
+            """)
+        )
+        names = [fn.name for fn in program.functions]
+        self.assertEqual(names, ["main", "identity(i32)"])
+        self.assertNotIn("never lowered", llvm.emit(program).ir)
+
     def test_static_calls_and_extern_signatures(self) -> None:
         file = parse(
-            'struct Print extern def print_utf8(text: Text) from "print" struct Main def main() = Print::print_utf8("hello")'
+            'print = extern Π (text: Text) unit from "print";\n'
+            'main = λ () => print("hello");'
         )
-        print_struct, print_impl, main_struct, main_impl = file.definitions
-        assert isinstance(print_struct, ast.Struct)
-        assert isinstance(print_impl, ast.Impl)
-        assert isinstance(main_struct, ast.Struct)
-        assert isinstance(main_impl, ast.Impl)
-        self.assertEqual(print_impl.defs[0].link_name, "print")
-        self.assertIsNone(print_impl.defs[0].body)
-        self.assertIsInstance(main_impl.defs[0].body, ast.StaticMethodCallExpr)
+        print_binding, main_binding = file.bindings
+        assert isinstance(print_binding.value, ast.ExternExpr)
+        assert isinstance(main_binding.value, ast.LambdaExpr)
+        self.assertEqual(print_binding.value.link_name, "print")
+        self.assertFalse(print_binding.value.is_intrinsic)
+        self.assertIsInstance(main_binding.value.body, ast.CallExpr)
         src = llvm.emit(
-            perceus.apply(
-                mir.lower(
-                    tir.elaborate(
-                        parser.Parser().program_from_file("main", file), "Main"
-                    )
-                )
+            compile_text(
+                'print = extern Π (text: Text) unit from "print";\n'
+                'main = λ () => print("hello");'
             )
         ).ir
         self.assertIn('declare void @"print"(ptr', src)
-        # Fields stay in braces, and a trait declares no imports.
+        # An extern is a type and a link name, ended by `;`.
         for text in (
-            'struct A { extern def f() from "f" }',
-            'struct A { intrinsic def f() from "f" }',
-            'trait T = extern def f() from "f"',
-            'trait T = intrinsic def f() from "f"',
-            'struct A extern def f(x) from "f"',
-            'struct A extern f(x: Int32) from "f"',
-            'struct A intrinsic f(x: Int32) from "f"',
-            "struct A def f() = A.field",
+            'f = extern Π () unit from "f"',
+            'f = extern Π () unit "f";',
+            "f = extern Π () unit from f;",
+            'f = extern Π (x: i32) from "f";',
+            'f = extern λ (x: i32) unit => () from "f";',
+            "f = intrinsic Π () unit;",
+            "f = extern;",
             "extern Print = print(text: Text)",
         ):
             with self.subTest(text=text), self.assertRaises(UserError):
                 parse(text)
         # The host supplies one function for an import, not one per type.
         for text in (
-            'struct A extern def f<T>(x: T) from "f"',
-            'struct A<T> { x: T } extern def f() from "f"',
-            'struct A extern def f<T>(x: T) from "volute_intrinsic__id"',
+            'f = extern Π [T: Type] (x: T) unit from "f";',
+            'f = extern Π [T: Type] (x: T) unit from "volute_intrinsic__id";',
         ):
             with self.subTest(text=text), self.assertRaises(UserError) as raised:
-                compile_text(text + " struct Main def main() = ()")
+                compile_text(main_program("()", text))
             self.assertEqual(raised.exception.id, "extern-signature")
-        # `intrinsic def` is reserved for stdlib (`prelude` and `std`) modules.
+        # `intrinsic` is reserved for the standard library.
         for text in (
-            'struct A intrinsic def f() noa -> USize from "heap_base"',
-            'struct A intrinsic def f<T>() noa -> USize from "size_of"',
+            'f = intrinsic Π () usize from "heap_base";',
+            'f = intrinsic Π [T: Type] () usize from "size_of";',
         ):
             with self.subTest(text=text), self.assertRaises(UserError) as raised:
-                compile_text(text + " struct Main def main() = ()")
+                compile_text(main_program("()", text))
             self.assertEqual(raised.exception.id, "intrinsic-outside-stdlib")
+        # A function value that is not the extern itself is not one.
+        with self.assertRaises(UserError) as raised:
+            compile_text(main_program("()", 'f = extern Π (x) unit from "f";'))
+        self.assertEqual(raised.exception.id, "missing-annotation")
 
-    def test_an_extern_def_is_a_method(self) -> None:
-        # It may take `self`, sit beside defined methods, and satisfy a trait.
+    def test_an_extern_is_an_instances_function(self) -> None:
+        # It may take `it`, satisfy a typeclass, and be called through a
+        # function that asks for the instance.
         declarations = textwrap.dedent("""\
-            trait Sink =
-              def write(self, text: Text)
-              def line(self, text: Text) = self.write(fmt("{}\\n", text))
-            struct Console { tag: Int32 }
-            impl Console: Sink =
-              extern def write(self, text: Text) from "volute_runtime__write_to"
-            struct Null
-            impl Null: Sink =
-              extern def write(self, text: Text) from "volute_runtime__print_utf8"
-            struct G
-              def twice<S: Sink>(sink: S, text: Text) = sink.line(text); sink.line(text)
+            Sink = λ (T: Type) => struct { write: Π (it: T, text: Text) unit };
+            line = λ [T: Type, impl s: Sink(T)] (it: T, text: Text) =>
+              s.write(it, fmt("{}\\n", text));
+            Console = struct { tag: i32 };
+            impl _ = Sink(Console) {
+              write = extern Π (it: Console, text: Text) unit from "volute_runtime__write_to",
+            };
+            Null = struct {};
+            impl _ = Sink(Null) {
+              write = extern Π (it: Null, text: Text) unit from "volute_runtime__print_utf8",
+            };
+            twice = λ [S: Type, impl s: Sink(S)] (sink: S, text: Text) => (
+              line(sink, text);
+              line(sink, text)
+            );
             """)
-        # `self` is handed to the host first, unless it has no size.
-        src = llvm.emit(
-            compile_text(main_program('Console { tag = 1 }.line("x")', declarations))
-        ).ir
-        self.assertIn("volute_runtime__write_to", src)
-        self.assertIn("main_Console_as_main_Sink_write", src)
+        # `it` is handed to the host first, unless it has no size.
+        console = compile_text(
+            main_program('line(Console { tag = 1 }, "x")', declarations)
+        )
+        self.assertIn(
+            'declare void @"volute_runtime__write_to"(ptr', llvm.emit(console).ir
+        )
+        console_write = next(
+            e for e in console.externs if e.link_name == "volute_runtime__write_to"
+        )
+        self.assertEqual(len(console_write.params), 2)
+        null = compile_text(main_program('twice(Null {}, "x")', declarations))
+        null_write = next(
+            e for e in null.externs if e.link_name == "volute_runtime__print_utf8"
+        )
+        self.assertEqual(len(null_write.params), 1)
+        # An extern is held to the typeclass's signature like any function.
         failures = {
-            # An extern def is held to the trait's signature like any method.
-            'trait Tr =\n    def f(self) -> Int32\nstruct S\nimpl S: Tr =\n    extern def f(self) -> Text from "f"': "signature-mismatch",
-            'trait Tr =\n    def f(self) -> Int32 = 1\nstruct S\nimpl S: Tr =\n    extern def f(self) -> Int32 from "f"': "override",
+            "Tr = λ (T: Type) => struct { f: Π (it: T) i32 };\n"
+            "S = struct {};\n"
+            'impl _ = Tr(S) { f = extern Π (it: S) Text from "f" };': "type-mismatch",
+            "Tr = λ (T: Type) => struct { f: Π (it: T) i32 };\n"
+            "S = struct {};\n"
+            'impl _ = Tr(S) { f = extern Π [U: Type] (it: S) i32 from "f" };': (
+                "extern-signature"
+            ),
         }
         for extra, id_ in failures.items():
-            with self.subTest(extra=extra):
-                with self.assertRaises(UserError) as raised:
-                    compile_text(main_program('Print::print("x")', extra))
-                self.assertEqual(raised.exception.id, id_)
-
-    def test_only_reachable_specializations_are_lowered(self) -> None:
-        src = llvm.emit(
-            compile_text(
-                textwrap.dedent("""\
-                struct Main
-                  def main() -> Int32 = Identity::id(1) + Identity::id(2)
-                  def unused() -> Text = Identity::id("never lowered")
-                struct Identity
-                  def id<T>(value: T) -> T = value
-                """)
-            )
-        ).ir
-        self.assertIn("volute_main", src)
-        self.assertIn("main_Identity_id_Int32", src)
-        self.assertNotIn("unused", src)
-        self.assertNotIn("never lowered", src)
-
-    def test_rule_diagnostics(self) -> None:
-        cases = (
-            (
-                "struct Main def main(self) = ()",
-                "invalid-entry",
-            ),
-            (
-                "struct Main def main(x: Int32) = ()",
-                "invalid-entry",
-            ),
-            (
-                "struct Main<T> { value: T } def main() = ()",
-                "invalid-entry",
-            ),
-            (
-                "struct Main def main() = 1.5 & 2.5",
-                "unsatisfied-bound",
-            ),
-            (
-                "struct Main def main() = -true",
-                "unsatisfied-bound",
-            ),
-            (
-                'struct Main def main() = "a" + "b"',
-                "unsatisfied-bound",
-            ),
-            (
-                "struct Main def main() = Int32(true)",
-                "invalid-conversion",
-            ),
-            (
-                "struct Main def main() = let x: UInt8 = 256 in ()",
-                "literal-out-of-range",
-            ),
-            (
-                "struct Main def main() = let x = [1] in let y = x[Int32(0)] in ()",
-                "type-mismatch",
-            ),
-            (
-                "struct Main def main() = []",
-                "missing-annotation",
-            ),
-            (
-                "struct Main def main() = let x = if true then 1 else false in ()",
-                "type-mismatch",
-            ),
-            (
-                "trait I = def f(self) -> Int32 def g(self) -> Int32 = 1 "
-                "struct S impl S: I = def f(self) -> Int32 = 2 def g(self) -> Int32 = 3",
-                "override",
-            ),
-            (
-                "trait I = def f(self) -> Int32 struct S impl S: I",
-                "missing-implementation",
-            ),
-            (
-                "trait I = def f(self) -> Int32 struct S impl S: I = def h(self) = ()",
-                "not-a-trait-method",
-            ),
-            ("struct S impl S: Int32", "not-a-trait"),
-            (
-                "struct Main def main() = let a: Span<Int32> = [1, 2] in ()",
-                "type-mismatch",
-            ),
-            (
-                "struct Main def main() = let b = [1] == [1] in ()",
-                "unsatisfied-bound",
-            ),
-            # Bounds hold wherever a type is written, used or not.
-            (
-                "trait Shape = def area(self) -> Int32 struct Inner<U: Shape> { u: U } struct Box<T> { inner: Inner<T> }",
-                "unsatisfied-bound",
-            ),
-            (
-                "trait Shape = def area(self) -> Int32 struct Inner<U: Shape> { u: U } enum E<T> | A { value: Inner<T> }",
-                "unsatisfied-bound",
-            ),
-            (
-                "trait Shape = def area(self) -> Int32 struct Inner<U: Shape> { u: U } struct S def f(x: Inner<Int32>) = ()",
-                "unsatisfied-bound",
-            ),
-            (
-                "trait Shape = def area(self) -> Int32 trait Tr struct Inner<U: Shape> { u: U } for<T> impl Inner<T>: Tr",
-                "unsatisfied-bound",
-            ),
-            (
-                "trait Shape = def area(self) -> Int32 struct Inner<U: Shape> { u: U } trait K = def f(self) -> Inner<Bool>",
-                "unsatisfied-bound",
-            ),
-            ("derive(Show) struct S", "not-derivable"),
-            (
-                "struct S struct Main def main() = let b = S {} == S {} in ()",
-                "unsatisfied-bound",
-            ),
-            (
-                "struct Main def same<T>(a: T, b: T) -> Bool = a == b "
-                "def main() = let b = Main::same(1, 1) in ()",
-                "unsatisfied-bound",
-            ),
-            (
-                "derive(Eq) struct S struct Main def main() = let b = S {} == S {} in ()",
-                "unsatisfied-bound",
-            ),
-            ("trait E: Missing", "missing-symbol"),
-            (
-                "trait P = def p(self) -> Int32 trait E: P struct S impl S: E "
-                "struct Main def g<T: E>(x: T) = () def main() = Main::g(S {})",
-                "unsatisfied-bound",
-            ),
-            (
-                "trait A = def a(self) -> Int32 trait B = def b(self) -> Int32 for<T: B> impl T: A = def a(self) -> Int32 = self.b() for<T: A> impl T: B = def b(self) -> Int32 = self.a() struct Main def main() = let x = 1.a() in ()",
-                "bound-cycle",
-            ),
-            (
-                "struct Main def main() = let a: [2]Int32 = [1, 2, 3] in ()",
-                "type-mismatch",
-            ),
-            (
-                "trait Tr struct S for<T> impl S: Tr",
-                "unconstrained-type-parameter",
-            ),
-            ("struct S<T: Int32> { x: T }", "not-a-trait"),
-            (
-                "trait I = def f(self) -> Int32 struct S impl S: I = def f(self) = () "
-                "struct Main def main() = let x = S {}.f() in ()",
-                "signature-mismatch",
-            ),
-            (
-                "trait I = def f(self) -> Int32 struct S "
-                "impl S: I = def f(self) -> Int32 = 1 for<T> impl T: I = def f(self) -> Int32 = 2 "
-                "struct Main def main() = let x = S {}.f() in ()",
-                "overlapping-impls",
-            ),
-            (
-                # Overlapping blanket impls are rejected at declaration time.
-                "trait A trait B trait I = def f(self) -> Int32 struct S "
-                "impl S: A impl S: B "
-                "for<T: A> impl T: I = def f(self) -> Int32 = 1 for<T: B> impl T: I = def f(self) -> Int32 = 2 "
-                "struct Main def main() = let x = S {}.f() in ()",
-                "overlapping-impls",
-            ),
-            (
-                # Partial overlap between generic impls is rejected via symmetric unification.
-                "trait Tr = def f(self) -> Int32 struct Pair<A, B> { a: A, b: B } "
-                "for<T> impl Pair<T, Int32>: Tr = def f(self) -> Int32 = 1 "
-                "for<U> impl Pair<Int32, U>: Tr = def f(self) -> Int32 = 2 "
-                "struct Main def main() = ()",
-                "overlapping-impls",
-            ),
-            (
-                # Array whose byte size overflows 64-bit size limit is rejected.
-                "struct Main def main() = let a: Option<[1152921504606846976]Int64> = Option::None in ()",
-                "array-too-long",
-            ),
-            (
-                "trait I = def f(self) -> Int32 struct S struct Main "
-                "def g<T: I>(x: T) = () def main() = Main::g(S {})",
-                "unsatisfied-bound",
-            ),
-            (
-                "trait I = def f(self) -> Int32 struct S struct B<T: I> { x: T } "
-                "struct Main def main() = let b = B { x = S {} } in ()",
-                "unsatisfied-bound",
-            ),
-            (
-                "trait I = def f(self) -> Int32 struct S "
-                "struct Main def main() = let i: I = S {} in ()",
-                "trait-as-type",
-            ),
-            (
-                "enum C | A | B { value: Int32 } struct Main def f(c: C) -> Int32 = match c with | C::A -> 1 "
-                "def main() = let x = Main::f(C::A) in ()",
-                "non-exhaustive-match",
-            ),
-            (
-                "enum C | A | B { value: Int32 } struct Main def f(c: C) -> Int32 = match c with | C::A -> 1 | C::B { value = 0 } -> 2 "
-                "def main() = let x = Main::f(C::A) in ()",
-                "non-exhaustive-match",
-            ),
-            (
-                "enum C | A | B { value: Int32 } struct Main def main() = let x = C::D in ()",
-                "missing-case",
-            ),
-            (
-                "enum C | A | B { value: Int32 } struct Main def main() = let x = C::B in ()",
-                "field-mismatch",
-            ),
-            (
-                "enum C | A | B { value: Int32 } struct Main def main() = let x = C::A == C::A in ()",
-                "unsatisfied-bound",
-            ),
-            (
-                "enum C | A | B { value: Int32 } struct Main def main() = match 1 with | C::A -> () | _ -> ()",
-                "pattern-mismatch",
-            ),
-            (
-                "enum L<T> | E | N { value: T } struct Main def main() = let x = L::E in ()",
-                "cannot-infer",
-            ),
-            (
-                "enum C | A | B { value: Int32 } struct Main def main() = let C::A = C::A in ()",
-                "refutable-pattern",
-            ),
-            (
-                "struct P { a: Int32 } struct Main def main() = let P { a = 1 } = P { a = 2 } in ()",
-                "refutable-pattern",
-            ),
-            (
-                "struct P { a: Int32 } struct Main def main() = let P { a } = 1 in ()",
-                "pattern-mismatch",
-            ),
-            (
-                "struct P { a: Int32 } struct Main def main() = let P { z } = P { a = 1 } in ()",
-                "missing-field",
-            ),
-            # A type parameter is opaque: it has its bounds' methods alone.
-            (
-                "trait I = def f(self) -> Int32 struct S { x: Int32 } impl S: I = def f(self) -> Int32 = self.x struct Main "
-                "def g<T: I>(v: T) -> Int32 = v.x def main() = let y = Main::g(S { x = 1 }) in ()",
-                "missing-field",
-            ),
-            (
-                "trait I = def f(self) -> Int32 struct S { x: Int32 } impl S: I = def f(self) -> Int32 = self.x struct Main "
-                "def g<T: I>(v: T) -> Int32 = v def main() = let y = Main::g(S { x = 1 }) in ()",
-                "type-mismatch",
-            ),
-            (
-                "trait I = def f(self) -> Int32 struct S { x: Int32 } impl S: I = def f(self) -> Int32 = self.x struct Main "
-                "def g<T>(v: T) -> Int32 = v.f() def main() = let y = Main::g(S { x = 1 }) in ()",
-                "missing-method",
-            ),
-            (
-                "struct Box<T> { value: T } def make<U>() -> Int32 = 1 "
-                "struct Main def main() = let b = Box<Int32>::make() in ()",
-                "cannot-infer",
-            ),
-            (
-                "struct Box<T> { value: T } "
-                "struct Main def grow<T>(x: T) = Main::grow(Box { value = x }) "
-                "def main() = Main::grow(1)",
-                "specialization-limit",
-            ),
-            (
-                "struct P { x: Int32, y: Int32 } "
-                "struct Main def main() = let P { x, x } = P { x = 1, y = 2 } in ()",
-                "duplicate-name",
-            ),
-            (
-                "trait Shape = def area(self) -> Int32 "
-                "struct Box<T: Shape> { x: T } def tag() -> Int32 = 1 "
-                "struct Main def main() -> Int32 = Box<Int32>::tag()",
-                "unsatisfied-bound",
-            ),
-        )
-        for text, id_ in cases:
-            with self.subTest(text=text):
-                with self.assertRaises(UserError) as raised:
-                    compile_text(text)
-                self.assertEqual(raised.exception.id, id_)
-        # An array too long to lay out is reported at the method that needs it.
-        with self.assertRaises(UserError) as too_long:
-            compile_text(
-                "struct K def f() = let a: Option<[1152921504606846976]Int64> = Option::None in ()\n"
-                "struct Main def main() = K::f()"
-            )
-        self.assertEqual(too_long.exception.id, "array-too-long")
-        self.assertEqual(too_long.exception.loc.span.beg.line, 0)
-        # Struct construction propagates inferred type parameters left-to-right.
-        compile_text(
-            "enum Box<T> | Empty | Full { value: T } "
-            "struct Pair<T> { left: T, right: Box<T> } "
-            "struct Main def main() = let p = Pair { left = 1, right = Box::Empty } in ()"
-        )
+            with self.subTest(extra=extra), self.assertRaises(UserError) as raised:
+                compile_text(main_program('print("x")', extra))
+            self.assertEqual(raised.exception.id, id_)
 
     def test_zero_size_types_are_erased(self) -> None:
         program = textwrap.dedent("""\
-            struct Marker
-            struct Wrapped { marker: Marker, nothing: Unit }
-            struct Mixed { a: Unit, b: Int32, c: Marker, d: Int32 }
-              def sum(self) -> Int32 = self.b + self.d
-            enum Maybe<T> | None | Some { value: T }
-            struct Main
-              def id<T>(x: T) -> T = x
-              def payload(m: Maybe<Unit>) -> Int32 =
-                match m with
-                  | Maybe::Some { value = () } -> 7
-                  | Maybe::None -> 0
-              def main() -> Int32 =
-                let u = () in
-                let w = Wrapped { marker = Marker {}, nothing = Main::id(u) } in
-                let m = Mixed { d = 4, c = w.marker, b = 3, a = w.nothing } in
-                let units: [3]Unit = [(), (), ()] in
-                let none: [0]Int32 = [] in
-                m.sum() * 1000 + Int32(units.len()) * 100 + Main::payload(Maybe::Some { value = () }) * 10 + Int32(none.len())
+            Marker = struct {};
+            Wrapped = struct { marker: Marker, nothing: unit };
+            Mixed = struct { a: unit, b: i32, c: Marker, d: i32 };
+            sum = λ (it: Mixed) i32 => it.b + it.d;
+            Maybe = λ (T: Type) => enum { None, Some { value: T } };
+            id = λ [T: Type] (x: T) T => x;
+            payload = λ (m: Maybe(unit)) i32 =>
+              match (m) {
+                Maybe(unit).Some { value = () } => 7,
+                Maybe(unit).None => 0,
+              };
+            main = λ () i32 => (
+              u = ();
+              w = Wrapped { marker = Marker {}, nothing = id(u) };
+              m = Mixed { d = 4, c = w.marker, b = 3, a = w.nothing };
+              units = the(Arr(unit, 3), [(), (), ()]);
+              none = the(Arr(i32, 0), []);
+              sum(m) * 1000 + i32(array.len(units)) * 100
+                + payload(Maybe(unit).Some { value = () }) * 10 + i32(array.len(none))
+            );
             """)
         compiled = compile_text(program)
         src = llvm.emit(compiled).ir
-        self.assertNotIn("main_Wrapped", src)
-        self.assertNotIn("main_Marker", src)
-        self.assertIn("main_Mixed", src)
-
-    def test_modules(self) -> None:
-        files = {
-            "src/geo/points.volute": """\
-                export { Point, Area }
-                struct Point { x: Int32, y: Int32 }
-                  def sum(self) -> Int32 = self.x + self.y
-                struct Hidden
-                trait Area =
-                  def area(self) -> Int32
-                impl Point: Area =
-                  def area(self) -> Int32 = self.x * self.y
-                """,
-            "src/other.volute": """\
-                export { Point, Maker }
-                # Another Point, which must not collide with geo.points'.
-                struct Point { z: Int64 }
-                struct Maker
-                  def make() -> Point = Point { z = 7 }
-                  def z(p: Point) -> Int32 = Int32(p.z)
-                """,
-            "app/main.volute": """\
-                import {
-                  geo.points { Point, Area }
-                  other { Maker }
-                }
-                struct Main
-                  def total<T: Area>(shape: T) -> Int32 = shape.area()
-                  def main() -> Int32 =
-                    let p = Point { x = 2, y = 3 } in
-                    p.sum() * 1000 + Main::total(p) * 10 + Maker::z(Maker::make())
-                """,
-        }
-        # A module `pkg.volute` sits beside its sibling `pkg/` directory and can re-export symbols;
-        # entry scripts outside `src/` may share its stem (`app/pkg.volute`) without colliding.
-        # `__lib__.volute` is not resolved as a directory module, and entry scripts under `app/` cannot be imported.
-        with self.assertRaises(UserError) as raised:
-            load_program(
-                {
-                    "src/legacy/__lib__.volute": "export { Value } struct Value",
-                    "app/main.volute": "import { legacy { Value } } struct Main",
-                }
-            )
-        self.assertEqual(raised.exception.id, "missing-module")
-        with self.assertRaises(UserError) as raised:
-            load_program(
-                {
-                    "app/helper.volute": "export { Helper } struct Helper",
-                    "app/main.volute": "import { helper { Helper } } struct Main",
-                }
-            )
-        self.assertEqual(raised.exception.id, "missing-module")
-        # Entry files can explicitly import prelude submodules through `parse_program`.
-        failures = {
-            "import { geo.points { Hidden } } struct Main": "missing-symbol",
-            "import { nowhere { Thing } } struct Main": "missing-module",
-            "import { geo.points { Point } } struct Point": "duplicate-name",
-            "import { geo.points { Point } } struct Main impl Point = def f() = ()": "orphan-impl",
-            # A builtin type belongs to no module.
-            "struct Main impl Text = def f() = ()": "orphan-impl",
-            # A trait's methods are in scope only where the trait is.
-            "import { geo.points { Point } } struct Main "
-            "def main() = let s = Point { x = 1, y = 2 }.area() in ()": "missing-method",
-        }
-        for main, id_ in failures.items():
-            with self.subTest(main=main), self.assertRaises(UserError) as raised:
-                load_program({**files, "app/main.volute": main})
-            self.assertEqual(raised.exception.id, id_)
-        # A generic method's parameter types mean what they do where they
-        # are written: `Hidden` and `Self` are not the caller's.
-        # `prelude` and `std` are reserved stdlib namespaces: workspace files under `src/`
-        # cannot shadow them or be compiled as stdlib modules.
-        with self.assertRaises(UserError) as raised:
-            load_program(
-                {
-                    "app/main.volute": "import { prelude { Thing } } struct Main",
-                    "src/prelude.volute": "export { Thing } struct Thing",
-                }
-            )
-        self.assertEqual(raised.exception.id, "missing-symbol")
-        for reserved in ("src/prelude.volute", "src/std/webgpu.volute"):
-            with (
-                self.subTest(reserved=reserved),
-                self.assertRaises(UserError) as raised,
-            ):
-                load_program({reserved: "struct Main def main() = ()"}, entry=reserved)
-            self.assertEqual(raised.exception.id, "duplicate-name")
-        for reserved_name in ("prelude", "prelude.extra", "std", "std.webgpu"):
-            with (
-                self.subTest(reserved_name=reserved_name),
-                self.assertRaises(UserError) as raised,
-            ):
-                parser.Parser().program_from_file(reserved_name, parse("struct Main"))
-            self.assertEqual(raised.exception.id, "duplicate-name")
-        # Nor does a declaration or a type parameter take a name a type has.
-        for text in (
-            "struct Int32 { flag: Bool }",
-            "enum Self | A",
-            "struct S def f<Text>(x: Text) = ()",
-            "struct P struct S def f<P>(x: P) = ()",
-            "struct B<T> { x: T } def f<T>(self, y: T) = ()",
-        ):
-            with self.subTest(text=text), self.assertRaises(UserError) as raised:
-                compile_text(f"struct Main {text}")
-            self.assertEqual(raised.exception.id, "duplicate-name")
-        # Taking one of the prelude's names is reported where it is declared.
-        with self.assertRaises(UserError) as raised:
-            compile_text("struct Main\n\nstruct Display")
-        self.assertEqual(raised.exception.id, "duplicate-name")
-        self.assertEqual(raised.exception.loc.span.beg.line, 2)
+        self.assertNotIn("Wrapped", src)
+        self.assertNotIn("Marker", src)
+        # Only the two numbers of `Mixed` are stored; a copy for `unit` takes nothing.
+        self.assertIn('@"volute_sum"([2 x i32]', src)
+        self.assertIn('@"volute_id_unit_"()', src)
+        main = next(f for f in compiled.functions if f.name == "main")
+        stored = {local.name: local.layout.size for local in main.locals}
+        self.assertEqual(stored["m"], 8)
+        for erased in ("u", "w", "units", "none"):
+            self.assertNotIn(erased, stored)
 
     def test_fmt(self) -> None:
         # However many parts, the text is built by one join.
@@ -549,44 +410,211 @@ class BackendTests(unittest.TestCase):
         ]
         self.assertEqual(len(joins), 1)
         failures = {
-            'Print::print(fmt("{} {}", 1))': "argument-count",
-            'Print::print(fmt("none", 1))': "argument-count",
-            'Print::print(fmt("{}", Main {}))': "unsatisfied-bound",
+            'print(fmt("{} {}", 1))': "argument-count",
+            'print(fmt("none", 1))': "argument-count",
+            'print(fmt("{}", S {}))': "missing-implementation",
         }
         for body, id_ in failures.items():
             with self.subTest(body=body):
                 with self.assertRaises(UserError) as raised:
-                    compile_text(main_program(body))
+                    compile_text(main_program(body, "S = struct {};"))
                 self.assertEqual(raised.exception.id, id_)
         for literal in ('"{x}"', '"{"', '"}"', '"{0}"', '"{} }"'):
             with self.subTest(literal=literal):
                 with self.assertRaises(UserError) as raised:
-                    parse(main_program(f"Print::print(fmt({literal}, 1))"))
+                    compile_text(main_program(f"print(fmt({literal}, 1))"))
                 self.assertEqual(raised.exception.id, "invalid-format")
         # `<<` shifts integers, and nothing else.
         with self.assertRaises(UserError) as raised:
-            compile_text("struct S struct Main def main() = let x = S {} << 1 in ()")
-        self.assertEqual(raised.exception.id, "unsatisfied-bound")
+            compile_text("S = struct {};\nmain = λ () => (x = S {} << 1; ());")
+        self.assertEqual(raised.exception.id, "missing-implementation")
+
+    def test_text_literals(self) -> None:
+        # Longer than an instruction can list; equal literals share their data.
+        long = "x" * 20000
+        text = main_program(f'(print("{long}\\n"); print("{long}\\n"))')
+        self.assertEqual(llvm.emit(compile_text(text)).ir.count("x" * 20000), 1)
+        for literal in (
+            r'"\q"',
+            r'"\x41"',
+            r'"\u00e9"',
+            r'"\u{D800}"',
+            r'"\u{110000}"',
+            r'"\N{BULLET}"',
+        ):
+            with self.subTest(literal=literal), self.assertRaises(UserError) as raised:
+                parse(main_program(f"print({literal})"))
+            self.assertEqual(raised.exception.id, "invalid-escape")
+        with self.assertRaises(UserError) as raised:
+            parse(r'f = extern Π () unit from "\x";')
+        self.assertEqual(raised.exception.id, "invalid-escape")
+
+    def test_number_rules(self) -> None:
+        # The least value divided by -1 traps at every width, as a zero divisor does.
+        failures = {
+            "(x = the(u8, -1); ())": "literal-out-of-range",
+            "(x = the(i8, 128); ())": "literal-out-of-range",
+            "show(1e999)": "literal-out-of-range",
+            "(f = the(f32, 1e39); ())": "literal-out-of-range",
+            "(x = the(u32, 5); show(-x))": "missing-implementation",
+            # Explicit mismatched operand types still fail against the expected type.
+            "(x = the(i32, i64(1) + 2); ())": "type-mismatch",
+            "(x = the(u8, 1 + i32(2)); ())": "type-mismatch",
+            "(y = the(f32, f64(1.0) / 3.0); ())": "type-mismatch",
+        }
+        for body, id_ in failures.items():
+            with self.subTest(body=body), self.assertRaises(UserError) as raised:
+                compile_text(main_program(body))
+            self.assertEqual(raised.exception.id, id_)
+        # The extremes themselves are numbers.
+        compile_text(main_program("(a = the(u8, 255); b = the(i8, -128); ())"))
+
+    def test_modules(self) -> None:
+        files = {
+            "src/geo/points.volute": """\
+                export { Point, Area, sum, area_of }
+                Point = struct { x: i32, y: i32 };
+                sum = λ (it: Point) i32 => it.x + it.y;
+                Hidden = struct {};
+                Area = λ (T: Type) => struct { area: Π (it: T) i32 };
+                impl _ = Area(Point) { area = λ (it) => it.x * it.y };
+                area_of = λ [T: Type, impl a: Area(T)] (shape: T) i32 => a.area(shape);
+                """,
+            "src/other.volute": """\
+                export { Point, make, z }
+                # Another Point, which must not collide with geo.points'.
+                Point = struct { z: i64 };
+                make = λ () Point => Point { z = 7 };
+                z = λ (p: Point) i32 => i32(p.z);
+                """,
+            "app/main.volute": """\
+                import {
+                  geo.points { Point, sum, area_of }
+                  other
+                }
+                main = λ () i32 => (
+                  p = Point { x = 2, y = 3 };
+                  sum(p) * 1000 + area_of(p) * 10 + other.z(other.make())
+                );
+                """,
+        }
+        names = [fn.name for fn in load_program(files).functions]
+        self.assertEqual(
+            names,
+            [
+                "main",
+                "sum",
+                "area_of(Point, Area(Point) { area = Area(Point).area })",
+                "make",
+                "z",
+                "Area(Point).area",
+            ],
+        )
+        # A module `pkg.volute` sits beside its sibling `pkg/` directory and can re-export symbols;
+        # entry scripts outside `src/` may share its stem (`app/pkg.volute`) without colliding.
+        # `__lib__.volute` is not resolved as a directory module, and entry scripts under `app/` cannot be imported.
+        with self.assertRaises(UserError) as raised:
+            load_program(
+                {
+                    "src/legacy/__lib__.volute": "export { Value }\nValue = struct {};",
+                    "app/main.volute": "import { legacy { Value } }\nmain = λ () => ();",
+                }
+            )
+        self.assertEqual(raised.exception.id, "missing-module")
+        with self.assertRaises(UserError) as raised:
+            load_program(
+                {
+                    "app/helper.volute": "export { Helper }\nHelper = struct {};",
+                    "app/main.volute": "import { helper { Helper } }\nmain = λ () => ();",
+                }
+            )
+        self.assertEqual(raised.exception.id, "missing-module")
+        failures = {
+            "import { geo.points { Hidden } }": "missing-symbol",
+            "import { nowhere { Thing } }": "missing-module",
+            "import { geo.points { Point } }\nPoint = struct {};": "duplicate-name",
+            "import { geo.points { Point } }\n"
+            "impl _ = Eq(Point) { eq = λ (a, b) => true };": "orphan-impl",
+            # A builtin type belongs to no module.
+            "impl _ = Eq(Text) { eq = λ (a, b) => true };": "orphan-impl",
+            # A function is in scope only where it is imported.
+            "import { geo.points { Point } }\n"
+            "main2 = λ () => (p = Point { x = 1, y = 2 }; _ = area_of(p); ());": (
+                "missing-symbol"
+            ),
+            # The module's name does not bring in its parts, but its alias does.
+            "import { geo.points { Point } }\n"
+            "main2 = λ () => (_ = geo.points.sum(Point { x = 1, y = 2 }); ());": (
+                "missing-symbol"
+            ),
+            "import { geo.points { Point } }\n"
+            "main2 = λ () => (_ = Point { x = 1, y = 2 }:area(); ());": "missing-symbol",
+        }
+        for text, id_ in failures.items():
+            with self.subTest(text=text), self.assertRaises(UserError) as raised:
+                load_program(
+                    {**files, "app/main.volute": text + "\nmain = λ () => ();"}
+                )
+            self.assertEqual(raised.exception.id, id_)
+        # A module written alone is reached through its last name.
+        load_program(
+            {
+                **files,
+                "app/main.volute": "import { geo.points }\n"
+                "main = λ () => (_ = points.area_of(points.Point { x = 1, y = 2 }); ());",
+            }
+        )
+        # `prelude` and `std` are reserved stdlib namespaces: workspace files under `src/`
+        # cannot shadow them or be compiled as stdlib modules.
+        with self.assertRaises(UserError) as raised:
+            load_program(
+                {
+                    "app/main.volute": "import { prelude { Thing } }\nmain = λ () => ();",
+                    "src/prelude.volute": "export { Thing }\nThing = struct {};",
+                }
+            )
+        self.assertEqual(raised.exception.id, "missing-symbol")
+        for reserved in ("src/prelude.volute", "src/std/webgpu.volute"):
+            with (
+                self.subTest(reserved=reserved),
+                self.assertRaises(UserError) as raised,
+            ):
+                load_program({reserved: "main = λ () => ();"}, entry=reserved)
+            self.assertEqual(raised.exception.id, "duplicate-name")
+        for reserved_name in ("prelude", "prelude.extra", "std", "std.webgpu"):
+            with (
+                self.subTest(reserved_name=reserved_name),
+                self.assertRaises(UserError) as raised,
+            ):
+                parser.Parser().program_from_file(
+                    reserved_name, parse("main = λ () => ();")
+                )
+            self.assertEqual(raised.exception.id, "duplicate-name")
+        # A declaration does not take the name of a builtin type.
+        for text in ("i32 = struct { flag: bool };", "Arc = struct {};"):
+            with self.subTest(text=text), self.assertRaises(UserError) as raised:
+                compile_text(f"{text}\nmain = λ () => ();")
+            self.assertEqual(raised.exception.id, "duplicate-name")
+        # A module's own names come before the prelude's.
+        compile_text("Display = struct {};\nmain = λ () => ();")
 
     def test_include_str(self) -> None:
         files = {
             "app/main.volute": """\
-                import { gfx.shaders { Shaders } }
-                struct Main
-                  def vertex() noa -> Text = include_str("tri.wgsl")
-                  def common() noa -> Text = include_str("../shared/common.wgsl",)
-                  def empty() noa -> Text = include_str("empty.txt")
-                  def main() -> USize =
-                    Main::vertex().len() + Main::common().len()
-                      + Shaders::fragment().len() + Main::empty().len()
+                import { gfx.shaders }
+                vertex = λ () Text => include_str("tri.wgsl");
+                common = λ () Text => include_str("../shared/common.wgsl",);
+                empty = λ () Text => include_str("empty.txt");
+                main = λ () usize =>
+                  text.len(vertex()) + text.len(common())
+                    + text.len(shaders.fragment()) + text.len(empty());
                 """,
             "app/tri.wgsl": "@vertex\nfn vs() -> @builtin(position) vec4f\n",
             "app/empty.txt": "",
             "shared/common.wgsl": "// shared é🐚\n",
             "src/gfx/shaders.volute": """\
-                export { Shaders }
-                struct Shaders
-                  def fragment() noa -> Text = include_str("frag.wgsl")
+                export { fragment }
+                fragment = λ () Text => include_str("frag.wgsl");
                 """,
             "src/gfx/frag.wgsl": "@fragment\nfn fs() -> @location(0) vec4f\n",
         }
@@ -600,7 +628,7 @@ class BackendTests(unittest.TestCase):
                     load_program(
                         {
                             "app/main.volute": (
-                                f'struct Main def main() -> Text = include_str("{bad_path}")'
+                                f'main = λ () Text => include_str("{bad_path}");'
                             )
                         }
                     )
@@ -609,246 +637,258 @@ class BackendTests(unittest.TestCase):
             root = Path(directory)
             (root / "bad.bin").write_bytes(b"\xff\xfe")
             main_path = root / "main.volute"
-            main_path.write_text(
-                'struct Main def main() -> Text = include_str("bad.bin")'
-            )
+            main_path.write_text('main = λ () Text => include_str("bad.bin");')
             with self.assertRaises(UserError) as raised:
                 parsed = parser.Parser().parse_program(main_path, root / "src")
-                tir.elaborate(parsed, "Main")
+                elaborator.elaborate(parsed, "main", vocab.DEFAULT_CONFIG)
             self.assertEqual(raised.exception.id, "include-failed")
-
-    def test_text_literals(self) -> None:
-        # Longer than an instruction can list; equal literals share their data.
-        long = "x" * 20000
-        text = main_program(f'Print::print("{long}\\n"); Print::print("{long}\\n")')
-        self.assertEqual(llvm.emit(compile_text(text)).ir.count("x" * 20000), 1)
-        for literal in (
-            r'"\q"',
-            r'"\x41"',
-            r'"\u00e9"',
-            r'"\u{D800}"',
-            r'"\u{110000}"',
-            r'"\N{BULLET}"',
-        ):
-            with self.subTest(literal=literal), self.assertRaises(UserError) as raised:
-                parse(main_program(f"Print::print({literal})"))
-            self.assertEqual(raised.exception.id, "invalid-escape")
-        with self.assertRaises(UserError) as raised:
-            parse(r'struct E extern def f() from "\x"')
-        self.assertEqual(raised.exception.id, "invalid-escape")
-
-    def test_number_rules(self) -> None:
-        # The least value divided by -1 traps at every width, as a zero divisor does.
-        failures = {
-            "let x: UInt8 = -1 in ()": "literal-out-of-range",
-            "let x: Int8 = 128 in ()": "literal-out-of-range",
-            "show(1e999)": "literal-out-of-range",
-            "let f: Float32 = 1e39 in ()": "literal-out-of-range",
-            "let x: UInt32 = 5 in show(-x)": "unsatisfied-bound",
-            # Explicit mismatched operand types still fail against the expected type.
-            "let x: Int32 = Int64(1) + 2 in ()": "type-mismatch",
-            "let x: UInt8 = 1 + Int32(2) in ()": "type-mismatch",
-            "let y: Float32 = Float64(1.0) / 3.0 in ()": "type-mismatch",
-        }
-        for body, id_ in failures.items():
-            with self.subTest(body=body), self.assertRaises(UserError) as raised:
-                compile_text(main_program(body))
-            self.assertEqual(raised.exception.id, id_)
 
     def test_patterns_are_checked(self) -> None:
         declarations = textwrap.dedent("""\
-            enum E
-              | A { value: Int32 }
-              | B
-            derive(PartialEq)
-            enum One
-              | Only { value: Int32 }
-            struct P { x: Bool, y: Bool }
+            E = enum { A { value: i32 }, B };
+            derive(Eq)
+            One = enum { Only { value: i32 } };
+            P = struct { x: bool, y: bool };
+            Q = struct { x: bool };
             """)
         failures = {
             # An arm the arms before it leave nothing for.
-            "show(match true with | _ -> 1 | true -> 2)": "unreachable-arm",
-            "show(match true with | true -> 1 | false -> 2 | _ -> 3)": "unreachable-arm",
-            "show(match 5 with | 1 -> 1 | 1 -> 2 | _ -> 3)": "unreachable-arm",
-            'show(match "a" with | "a" -> 1 | "a" -> 2 | _ -> 3)': "unreachable-arm",
-            "show(match E::B with | E::A { value = _ } -> 1 | E::B -> 2 | E::A { value = 3 } -> 3)": "unreachable-arm",
-            "show(match P { x = true, y = true } with | P { x = true } -> 1 | P { x = false } -> 2 | P { y = true } -> 3)": "unreachable-arm",
-            'show(match "a" with | "a" -> 1)': "non-exhaustive-match",
+            "show(match (true) { _ => 1, true => 2 })": "unreachable-arm",
+            "show(match (true) { true => 1, false => 2, _ => 3 })": "unreachable-arm",
+            "show(match (5) { 1 => 1, 1 => 2, _ => 3 })": "unreachable-arm",
+            'show(match ("a") { "a" => 1, "a" => 2, _ => 3 })': "unreachable-arm",
+            "show(match (E.B) { E.A { value = _ } => 1, E.B => 2, E.A { value = 3 } => 3 })": (
+                "unreachable-arm"
+            ),
+            "show(match (P { x = true, y = true }) { P { x = true } => 1, "
+            "P { x = false } => 2, P { y = true } => 3 })": "unreachable-arm",
+            'show(match ("a") { "a" => 1 })': "non-exhaustive-match",
             # A case is built from exactly its fields, and tested by their names.
-            "let e = E::A in ()": "field-mismatch",
-            "let e = E::A { other = 1 } in ()": "field-mismatch",
-            "let e = E::A { value = 1, value = 2 } in ()": "duplicate-name",
-            "show(match E::B with | E::A { other } -> 1 | _ -> 2)": "missing-field",
-            "show(match E::B with | E::A { value, value } -> 1 | _ -> 2)": "duplicate-name",
+            "(e = E.A; ())": "missing-field",
+            "(e = E.A { other = 1 }; ())": "missing-field",
+            "(e = E.A { value = 1, value = 2 }; ())": "duplicate-name",
+            "show(match (E.B) { E.A { other } => 1, _ => 2 })": "field-mismatch",
+            "show(match (E.B) { E.A { value, value } => 1, _ => 2 })": "duplicate-name",
             # A pattern names its type as an expression does: through the scope.
-            "show(match E::B with | F::B -> 1 | _ -> 2)": "missing-symbol",
-            "show(match E::B with | One::Only { value = _ } -> 1 | _ -> 2)": "pattern-mismatch",
-            "show(match P { x = true, y = true } with | E { x } -> 1)": "pattern-mismatch",
+            "show(match (E.B) { F.B => 1, _ => 2 })": "missing-symbol",
+            "show(match (E.B) { One.Only { value = _ } => 1, _ => 2 })": (
+                "pattern-mismatch"
+            ),
+            "show(match (P { x = true, y = true }) { Q { x } => 1 })": "pattern-mismatch",
+            "show(match (P { x = true, y = true }) { E { x } => 1 })": "not-a-struct",
         }
         for body, id_ in failures.items():
             with self.subTest(body=body), self.assertRaises(UserError) as raised:
                 compile_text(main_program(body, declarations))
             self.assertEqual(raised.exception.id, id_)
 
-    def test_a_trait_names_its_method(self) -> None:
+    def test_two_typeclasses_may_share_a_field_name(self) -> None:
         declarations = textwrap.dedent("""\
-            trait A =
-              def name(self) -> Text
-              def twice<T>(self, value: T) -> T = value
-            trait B =
-              def name(self) -> Text
-            struct S
-            impl S: A =
-              def name(self) -> Text = "a"
-            impl S: B =
-              def name(self) -> Text = "b"
-            struct G
-              def both<T: A + B>(value: T) -> Text = A::name(value).concat(B::name(value))
+            A = λ (T: Type) => struct { name: Π (it: T) Text };
+            B = λ (T: Type) => struct { name: Π (it: T) Text };
+            S = struct {};
+            impl _ = A(S) { name = λ (_) => "a" };
+            impl _ = B(S) { name = λ (_) => "b" };
+            name_a = λ [T: Type, impl a: A(T)] (it: T) Text => a.name(it);
+            name_b = λ [T: Type, impl b: B(T)] (it: T) Text => b.name(it);
+            both = λ [T: Type, impl a: A(T), impl b: B(T)] (value: T) Text =>
+              text.concat(a.name(value), b.name(value));
+            twice = λ [T: Type, V: Type, impl a: A(T)] (it: T, value: V) V => value;
             """)
-        body = 'show(fmt("{}{}{}", A::name(S {}), B::name(S {}), G::both(S {}))); show(A::twice<Int32>(S {}, 7)); show(A::twice(S {}, 8))'
+        body = (
+            '(show(fmt("{}{}{}", name_a(S {}), name_b(S {}), both(S {})));'
+            " show(twice(S {}, 7)); show(twice(S {}, 8)))"
+        )
+        names = [
+            fn.name for fn in compile_text(main_program(body, declarations)).functions
+        ]
+        self.assertIn("A(S).name", names)
+        self.assertIn("B(S).name", names)
         failures = {
-            "show(S {}.name())": "ambiguous-method",
-            "show(A::name())": "receiver-mismatch",
-            "show(A::name(1))": "unsatisfied-bound",
-            "show(A::missing(S {}))": "missing-method",
+            # A field is read from an instance, not from a value.
+            "show(S {}.name())": "missing-field",
+            "show(name_a())": "argument-count",
+            "show(name_a(1))": "missing-implementation",
+            "show(name_c(S {}))": "missing-symbol",
         }
         for body, id_ in failures.items():
             with self.subTest(body=body), self.assertRaises(UserError) as raised:
                 compile_text(main_program(body, declarations))
             self.assertEqual(raised.exception.id, id_)
+        # Two instances at the same distance are not told apart.
+        with self.assertRaises(UserError) as raised:
+            compile_text(
+                main_program(
+                    "show(name_a(S {}))",
+                    declarations + 'impl _ = A(S) { name = λ (_) => "again" };\n',
+                )
+            )
+        self.assertEqual(raised.exception.id, "overlapping-impls")
 
-    def test_methods_are_checked_where_they_are_declared(self) -> None:
+    def test_functions_are_checked_where_they_are_written(self) -> None:
         # Nothing here is called by `main`, which only prints.
+        shape = (
+            "Shape = λ (T: Type) => struct { area: Π (it: T) i32 };\nSq = struct {};\n"
+        )
+        tr = "Tr = λ (T: Type) => struct { f: Π (it: T) i32 };\nS = struct {};\n"
+        pick = "Tr = λ (T: Type) => struct { pick: Π [U: Type] (it: T, x: U) U };\nS = struct {};\n"
         failures = {
-            'struct Dead\n  def broken() -> Int32 = "text"': "type-mismatch",
-            "struct Dead\n  def show<T>(x: T) -> Text = x.name()": "missing-method",
-            "struct Dead\n  def one<T>() -> T = 1": "type-mismatch",
-            "trait Tr =\n  def f(self) -> Int32 = self.missing()": "missing-method",
-            "trait Shape =\n  def area(self) -> Int32\nstruct Sq\nimpl Sq: Shape =\n  def area(self, extra: Bool) -> Int32 = 1": "signature-mismatch",
-            "trait Shape =\n  def area(self) -> Int32\nstruct Sq\nimpl Sq: Shape =\n  def area(self) -> Int64 = 1": "signature-mismatch",
-            # A method's type parameter needs the bounds the trait gives it.
-            "trait Tr =\n  def f<T>(self, x: T) -> T\nstruct S\nimpl S: Tr =\n  def f<T: Eq>(self, x: T) -> T = x": "signature-mismatch",
-            'trait Show =\n  def show(self) -> Text\nimpl Int32: Show =\n  def show(self) -> Text = "int"\nfor<T>\nimpl T: Show =\n  def show(self) -> Text = "any"': "overlapping-impls",
-            "struct P\n  def f() -> Int32 = 1\n  def f() -> Int32 = 2": "duplicate-name",
-            "trait Tr =\n  def f(self) -> Int32\nstruct B<T> { x: T }\nfor<T>\nimpl B<T>: Tr =\n  def f(self) -> Int32 = 1\nimpl B<Int32>: Tr =\n  def f(self) -> Int32 = 2": "overlapping-impls",
-            "struct NoEq\nderive(PartialEq)\nstruct F { f: NoEq }": "unsatisfied-bound",
-            "trait SubTrait: PartialEq\nstruct B<T> { x: T }\nfor<T>\nimpl B<T>: SubTrait": "unsatisfied-bound",
+            'broken = λ () i32 => "text";': "type-mismatch",
+            "name_of = λ [T: Type] (x: T) Text => x.name();": "missing-field",
+            "one = λ [T: Type] () T => 1;": "type-mismatch",
+            tr + "g = λ [T: Type, impl t: Tr(T)] (it: T) i32 => t.missing(it);": (
+                "missing-field"
+            ),
+            # An instance is held to its typeclass's signature.
+            shape + "impl _ = Shape(Sq) { area = λ (it, extra: bool) => 1 };": (
+                "type-mismatch"
+            ),
+            shape + "impl _ = Shape(Sq) { area = λ (it) i64 => 1 };": "type-mismatch",
+            # A function's type parameter needs the instances the typeclass gives it.
+            pick
+            + "impl _ = Tr(S) { pick = λ [U: Type, impl e: Eq(U)] (it: S, x: U) U => x };": (
+                "type-mismatch"
+            ),
+            pick + "impl _ = Tr(S) { pick = λ [V: Type] (it: S, x: V) V => 1 };": (
+                "type-mismatch"
+            ),
+            # Instances that fit one type overlap, once something asks for it.
+            "Show = λ (T: Type) => struct { show: Π (it: T) Text };\n"
+            'impl _ = Show(i32) { show = λ (it) => "int" };\n'
+            'impl _ = λ [T: Type] => Show(T) { show = λ (it) => "any" };\n'
+            "use = λ [T: Type, impl s: Show(T)] (x: T) Text => s.show(x);\n"
+            "using = λ () => use(1);": "overlapping-impls",
+            "p = λ () i32 => 1;\np = λ () i32 => 2;": "duplicate-name",
+            tr
+            + "B = λ (T: Type) => struct { x: T };\n"
+            + "impl _ = λ [T: Type] => Tr(B(T)) { f = λ (it) => 1 };\n"
+            + "impl _ = Tr(B(i32)) { f = λ (it) => 2 };\n"
+            + "use = λ [T: Type, impl s: Tr(T)] (x: T) i32 => s.f(x);\n"
+            + "using = λ () => use(B(i32) { x = 1 });": "overlapping-impls",
+            "NoEq = struct {};\nderive(Eq)\nF = struct { f: NoEq };": (
+                "missing-implementation"
+            ),
         }
         for declarations, id_ in failures.items():
             with self.subTest(declarations=declarations):
                 with self.assertRaises(UserError) as raised:
-                    compile_text(main_program('Print::print("x")', declarations))
+                    compile_text(main_program('print("x")', declarations))
                 self.assertEqual(raised.exception.id, id_)
-        # One check of a generic body holds for every type: bounds give their
-        # traits' methods and their supertraits', and a trait's own method
-        # sees what `Self` must implement.
-        declarations = textwrap.dedent("""\
-            trait Named =
-              def name(self) -> Text
-            trait Loud: Named =
-              def shout(self) -> Text = fmt("{}!", self.name())
-            trait Pick =
-              def pick<U>(self, value: U) -> U
-            struct S { n: Int32 }
-            impl S: Named =
-              def name(self) -> Text = "s"
-            impl S: Loud
-            impl S: Pick =
-              def pick<V>(self, value: V) -> V = value
-            struct G
-              def twice<T: Loud>(x: T) -> Text = fmt("{}{}", x.shout(), x.name())
-            """)
-
-    def test_noa(self) -> None:
-        # `noa` functions can call `noa` methods and inspect text without allocating.
-        declarations = textwrap.dedent("""\
-            trait Metric =
-              def weight(self) noa -> Int32
-            trait Open =
-              def score(self) -> Int32
-            struct Pt { x: Int32, y: Int32 }
-              def add(self, n: Int32) noa -> Int32 = self.x + self.y + n
-              def scan(t: Text) noa -> Int32 =
-                let same = if t == "hi" then 1 else 0 in
-                Int32(t.len()) + Int32(t.byte(0)) + same
-            impl Pt: Metric =
-              def weight(self) noa -> Int32 = self.x + self.y
-            impl Pt: Open =
-              # A `noa` impl satisfies a non-`noa` trait method.
-              def score(self) noa -> Int32 = self.x * self.y
-            struct Alloc
-              def format_num(n: Int32) -> Text = fmt("{}", n)
-            """)
-        # 8 + (2 + 104 + 1) + 7 + 12 = 134
-        # `noa` rejects allocating calls, `fmt`, and non-`noa` impls of `noa` trait methods.
-        failures = {
-            "struct Bad def f() noa -> Text = Alloc::format_num(1)": "noa-violation",
-            'struct Bad def f() noa -> Text = fmt("x={}", 1)': "noa-violation",
-            "struct Bad def f(self) -> Int32 = 1 impl Bad: Metric = def weight(self) -> Int32 = 1": "signature-mismatch",
+        # A field that an instance leaves out is not filled from that
+        # instance: the one it builds on is missing, wherever it is written.
+        missing = {
+            "impl _ = Ord(Score) { lt = λ (a, b) => a.v < b.v };": "Eq(Score)",
+            "impl by_value = Ord(Score) { lt = λ (a, b) => a.v < b.v };": "Eq(Score)",
+            "Box = λ (T: Type) => struct { v: T };\n"
+            "impl _ = λ [T: Type, impl o: Ord(T)] =>"
+            " Ord(Box(T)) { lt = λ (a, b) => a.v < b.v };": "Eq(Box(T))",
+            "Both = λ (T: Type) => struct { impl ord: Ord(T) };\n"
+            "impl _ = Ord(Score) { lt = λ (a, b) => a.v < b.v };\n"
+            "impl _ = Both(Score) {};": "Eq(Score)",
         }
-        for bad, id_ in failures.items():
-            with self.subTest(bad=bad), self.assertRaises(UserError) as raised:
-                compile_text(main_program("()", declarations + "\n" + bad))
-            self.assertEqual(raised.exception.id, id_)
+        for declarations, goal in missing.items():
+            with self.subTest(declarations=declarations):
+                with self.assertRaises(UserError) as raised:
+                    compile_text(
+                        main_program(
+                            'print("x")', "Score = struct { v: i32 };\n" + declarations
+                        )
+                    )
+                self.assertEqual(raised.exception.id, "missing-implementation")
+                self.assertIn(f"no instance of {goal}", raised.exception.message)
+        # One check of a generic body holds for every type: an instance
+        # parameter gives its typeclass's functions and those of the
+        # instances it holds.
+        declarations = textwrap.dedent("""\
+            Named = λ (T: Type) => struct { name: Π (it: T) Text };
+            Loud = λ (T: Type) => struct { impl named: Named(T), shout: Π (it: T) Text };
+            S = struct { n: i32 };
+            impl _ = Named(S) { name = λ (_) => "s" };
+            impl _ = Loud(S) { shout = λ (it) => fmt("{}!", name(it)) };
+            name = λ [T: Type, impl n: Named(T)] (it: T) Text => n.name(it);
+            shout = λ [T: Type, impl l: Loud(T)] (it: T) Text => l.shout(it);
+            twice = λ [T: Type, impl l: Loud(T)] (x: T) Text =>
+              fmt("{}{}", shout(x), name(x));
+            """)
+        compile_text(main_program("show(twice(S { n = 1 }))", declarations))
 
     def test_operator_overloading(self) -> None:
         declarations = textwrap.dedent("""\
-            derive(PartialEq, Eq)
-            struct Vec2 { x: Int32, y: Int32 }
-            impl Vec2: Display =
-              def display(self) -> Text = fmt("({}, {})", self.x, self.y)
-            impl Vec2: Add =
-              def add(self, other: Vec2) noa -> Vec2 =
-                Vec2 { x = self.x + other.x, y = self.y + other.y }
-            impl Vec2: Sub =
-              def sub(self, other: Vec2) noa -> Vec2 =
-                Vec2 { x = self.x - other.x, y = self.y - other.y }
-            impl Vec2: Mul =
-              def mul(self, other: Vec2) noa -> Vec2 =
-                Vec2 { x = self.x * other.x, y = self.y * other.y }
-            impl Vec2: Div =
-              def div(self, other: Vec2) noa -> Vec2 =
-                Vec2 { x = self.x / other.x, y = self.y / other.y }
-            impl Vec2: Rem =
-              def rem(self, other: Vec2) noa -> Vec2 =
-                Vec2 { x = self.x % other.x, y = self.y % other.y }
-            impl Vec2: Neg =
-              def neg(self) noa -> Vec2 =
-                Vec2 { x = -self.x, y = -self.y }
-            derive(PartialEq, Eq)
-            struct Bits { raw: UInt32 }
-            impl Bits: BitAnd =
-              def bit_and(self, other: Bits) noa -> Bits = Bits { raw = self.raw & other.raw }
-            impl Bits: BitOr =
-              def bit_or(self, other: Bits) noa -> Bits = Bits { raw = self.raw | other.raw }
-            impl Bits: BitXor =
-              def bit_xor(self, other: Bits) noa -> Bits = Bits { raw = self.raw ^ other.raw }
-            impl Bits: BitNot =
-              def bit_not(self) noa -> Bits = Bits { raw = ~self.raw }
-            impl Bits: Shl =
-              def shl(self, other: Bits) noa -> Bits = Bits { raw = self.raw << other.raw }
-            impl Bits: Shr =
-              def shr(self, other: Bits) noa -> Bits = Bits { raw = self.raw >> other.raw }
-            struct Flag { on: Bool }
-            impl Flag: Not =
-              def not(self) noa -> Flag = Flag { on = !self.on }
-            derive(PartialEq, Eq)
-            struct Score { value: Int32 }
-            impl Score: PartialOrd =
-              def lt(self, other: Score) noa -> Bool = self.value < other.value
-            impl Score: Ord
-            struct Ops
-              def add_twice<T: Add>(a: T, b: T) -> T = a + b + b
-              def clamp<T: PartialOrd>(x: T, lo: T, hi: T) -> T =
-                if x < lo then lo else if x > hi then hi else x
-              def sum_noa(a: Vec2, b: Vec2) noa -> Vec2 = a + -b
+            derive(Eq)
+            Vec2 = struct { x: i32, y: i32 };
+            impl _ = Display(Vec2) { display = λ (it) => fmt("({}, {})", it.x, it.y) };
+            impl _ = Add(Vec2, Vec2, Vec2) {
+              add = λ (a, b) => Vec2 { x = a.x + b.x, y = a.y + b.y },
+            };
+            impl _ = Sub(Vec2, Vec2, Vec2) {
+              sub = λ (a, b) => Vec2 { x = a.x - b.x, y = a.y - b.y },
+            };
+            impl _ = Mul(Vec2, Vec2, Vec2) {
+              mul = λ (a, b) => Vec2 { x = a.x * b.x, y = a.y * b.y },
+            };
+            impl _ = Div(Vec2, Vec2, Vec2) {
+              div = λ (a, b) => Vec2 { x = a.x / b.x, y = a.y / b.y },
+            };
+            impl _ = Rem(Vec2, Vec2, Vec2) {
+              rem = λ (a, b) => Vec2 { x = a.x % b.x, y = a.y % b.y },
+            };
+            impl _ = Neg(Vec2, Vec2) { neg = λ (a) => Vec2 { x = -a.x, y = -a.y } };
+            derive(Eq)
+            Bits = struct { raw: u32 };
+            impl _ = BitAnd(Bits, Bits, Bits) {
+              bit_and = λ (a, b) => Bits { raw = a.raw & b.raw },
+            };
+            impl _ = BitOr(Bits, Bits, Bits) {
+              bit_or = λ (a, b) => Bits { raw = a.raw | b.raw },
+            };
+            impl _ = BitXor(Bits, Bits, Bits) {
+              bit_xor = λ (a, b) => Bits { raw = a.raw ^ b.raw },
+            };
+            impl _ = BitNot(Bits, Bits) { bit_not = λ (a) => Bits { raw = ~a.raw } };
+            impl _ = Shl(Bits, Bits, Bits) {
+              shl = λ (a, b) => Bits { raw = a.raw << b.raw },
+            };
+            impl _ = Shr(Bits, Bits, Bits) {
+              shr = λ (a, b) => Bits { raw = a.raw >> b.raw },
+            };
+            Flag = struct { on: bool };
+            impl _ = Not(Flag, Flag) { not = λ (a) => Flag { on = !a.on } };
+            derive(Eq)
+            Score = struct { value: i32 };
+            impl _ = Ord(Score) { lt = λ (a, b) => a.value < b.value };
+            add_twice = λ [T: Type, impl plus: Add(T, T, T)] (a: T, b: T) T => a + b + b;
+            clamp = λ [T: Type, impl o: Ord(T)] (x: T, lo: T, hi: T) T =>
+              if (x < lo) lo else if (x > hi) hi else x;
+            sum_neg = λ (a: Vec2, b: Vec2) Vec2 => a + -b;
             """)
-        # Missing operator trait reports `unsatisfied-bound`, and mismatched RHS reports `type-mismatch`.
+        body = textwrap.dedent("""\
+            (
+              a = Vec2 { x = 7, y = 9 };
+              b = Vec2 { x = 2, y = 3 };
+              bits = Bits { raw = 12 };
+              show(a + b); show(a - b); show(a * b); show(a / b); show(a % b); show(-a);
+              show(add_twice(a, b)); show(sum_neg(a, b)); show(a == b); show(a != b);
+              show((bits & bits | bits ^ bits).raw); show((~bits).raw);
+              show((bits << bits).raw); show((bits >> bits).raw);
+              show((!Flag { on = true }).on);
+              show(clamp(Score { value = 5 }, Score { value = 1 }, Score { value = 3 }).value);
+              show(Score { value = 1 } <= Score { value = 2 })
+            )""")
+        names = [
+            fn.name for fn in compile_text(main_program(body, declarations)).functions
+        ]
+        for operator in ("Add", "Sub", "Mul", "Div", "Rem"):
+            self.assertIn(
+                f"{operator}(Vec2, Vec2, Vec2).{operator.lower()}", names, operator
+            )
+        for instance in ("Neg(Vec2, Vec2).neg", "Not(Flag, Flag).not", "Eq(Vec2).eq"):
+            self.assertIn(instance, names)
+        # A missing instance is `missing-implementation`, whatever the operands.
         failures = {
-            "let f = Flag { on = true } in let _ = f + f in ()": "unsatisfied-bound",
-            "let f = Flag { on = true } in let _ = -f in ()": "unsatisfied-bound",
-            "let a = Vec2 { x = 1, y = 2 } in let _ = a + 1 in ()": "type-mismatch",
-            "let a = Vec2 { x = 1, y = 2 } in let _ = a < a in ()": "unsatisfied-bound",
+            "(f = Flag { on = true }; _ = f + f; ())": "missing-implementation",
+            "(f = Flag { on = true }; _ = -f; ())": "missing-implementation",
+            "(a = Vec2 { x = 1, y = 2 }; _ = a + 1; ())": "missing-implementation",
+            "(a = Vec2 { x = 1, y = 2 }; _ = a < a; ())": "missing-implementation",
         }
         for body, id_ in failures.items():
             with self.subTest(body=body), self.assertRaises(UserError) as raised:
@@ -857,7 +897,7 @@ class BackendTests(unittest.TestCase):
 
     def test_mir_verifier(self) -> None:
         span_layout = mir.Layout(24, 8, None, rc=mir.RcSpan(0, 0))
-        bool_layout = mir.Layout(1, 1, "i32", prim="Bool")
+        bool_layout = mir.Layout(1, 1, "i32", prim="bool")
         owned_slot = mir.LocalDecl(0, "s", "slot", span_layout)
         flag = mir.LocalDecl(1, "cond", "scalar", bool_layout)
         make_zero = (mir.ConstBytes(0, b""),)
@@ -983,180 +1023,178 @@ class BackendTests(unittest.TestCase):
                 perceus.verify(mir.Program((callee, caller), ()))
             self.assertIn("use/drop of unowned local", str(raised.exception))
 
-    def test_ufcs_inherent_impls_and_turbofish(self) -> None:
-        # Duplicate inherent method across inline def and standalone impl is rejected.
-        with self.assertRaises(UserError) as raised:
-            compile_text(
-                "struct S def f() = () impl S = def f() = () struct Main def main() = ()"
-            )
-        self.assertEqual(raised.exception.id, "duplicate-name")
-
     def test_static_calls_infer_type_arguments(self) -> None:
-        # `Box::make(41)`: a generic type named without its arguments has them
-        # inferred, as `Arc::new(v)` does.
+        # `make_box(41)`: the square arguments of a function are inferred from
+        # the arguments it is given, and from where its result goes.
         declarations = textwrap.dedent("""\
-            struct Box<T> { value: T }
-              def make(value: T) -> Box<T> = Box { value = value }
-              def get(self) -> T = self.value
-
-            enum Tree<T>
-              | Leaf
-              | Node { value: T }
-
-              def leaf() -> Tree<T> = Tree::Leaf
-              def node(value: T) -> Tree<T> = Tree::Node { value = value }
-              def value_or(self, other: T) -> T =
-                match self with
-                  | Tree::Leaf -> other
-                  | Tree::Node { value } -> value
-
-            struct Shown<T: Display> { value: T }
-              def make(value: T) -> Shown<T> = Shown { value = value }
-
-            struct Pair<A, B> { a: A, b: B }
-              def swap(self) -> Pair<B, A> = Pair { a = self.b, b = self.a }
-
-            impl Pair<Int32, Int32> =
-              def zero() -> Pair<Int32, Int32> = Pair { a = 0, b = 0 }
-
-            impl Pair<Bool, Bool> =
-              def zero() -> Pair<Bool, Bool> = Pair { a = false, b = false }
-
-            struct Plain
+            Box = λ (T: Type) => struct { value: T };
+            make_box = λ [T: Type] (value: T) Box(T) => Box(T) { value = value };
+            get = λ [T: Type] (it: Box(T)) T => it.value;
+            Tree = λ (T: Type) => enum { Leaf, Node { value: T } };
+            leaf = λ [T: Type] () Tree(T) => Tree(T).Leaf;
+            node = λ [T: Type] (value: T) Tree(T) => Tree(T).Node { value = value };
+            value_or = λ [T: Type] (it: Tree(T), other: T) T =>
+              match (it) {
+                Tree(T).Leaf => other,
+                Tree(T).Node { value } => value,
+              };
+            Shown = λ (T: Type) => struct { value: T };
+            shown = λ [T: Type, impl d: Display(T)] (value: T) Shown(T) =>
+              Shown(T) { value = value };
+            Pair = λ (A: Type, B: Type) => struct { a: A, b: B };
+            swap = λ [A: Type, B: Type] (it: Pair(A, B)) Pair(B, A) =>
+              Pair(B, A) { a = it.b, b = it.a };
+            zero = λ [A: Type, B: Type] (a: A, b: B) Pair(A, B) => Pair(A, B) { a = a, b = b };
+            Plain = struct {};
             """)
+        body = (
+            "(a = get(make_box(41)); b = value_or(node(1), 2); c = value_or(leaf(), 3);"
+            " d = the(Tree(i32), leaf()); e = swap(zero(1, true)); f = shown(5); ())"
+        )
+        names = [
+            fn.name for fn in compile_text(main_program(body, declarations)).functions
+        ]
+        for copy in (
+            "make_box(i32)",
+            "get(i32)",
+            "node(i32)",
+            "value_or(i32)",
+            "leaf(i32)",
+            "zero(i32, bool)",
+            "swap(i32, bool)",
+        ):
+            self.assertIn(copy, names)
         failures = {
-            "let _ = Tree::leaf() in ()": "cannot-infer",
-            "let _ = Shown::make(Plain {}) in ()": "unsatisfied-bound",
-            "let _ = Box::nope(1) in ()": "missing-method",
-            "let _ = Box::get(1) in ()": "type-mismatch",
-            "let _ = Box::get() in ()": "receiver-mismatch",
-            "let _ = Pair::zero() in ()": "ambiguous-method",
+            # Nothing says what `T` is.
+            "(_ = leaf(); ())": "cannot-infer",
+            "(_ = shown(Plain {}); ())": "missing-implementation",
+            "(_ = nope(1); ())": "missing-symbol",
+            "(_ = get(1); ())": "type-mismatch",
+            "(_ = get(); ())": "argument-count",
+            "(_ = zero(1); ())": "argument-count",
         }
         for body, id_ in failures.items():
             with self.subTest(body=body), self.assertRaises(UserError) as raised:
                 compile_text(main_program(body, declarations))
             self.assertEqual(raised.exception.id, id_)
 
-    def test_parameterized_trait_diagnostics_and_orphan_rule(self) -> None:
+    def test_typeclasses_with_several_parameters_and_the_orphan_rule(self) -> None:
+        cls = (
+            "C = λ (S: Type, T: Type) => struct { get: Π (it: S) T };\n"
+            "get = λ [S: Type, T: Type, impl c: C(S, T)] (it: S) T => c.get(it);\n"
+        )
+        two = (
+            cls
+            + "impl _ = C(i32, i32) { get = λ (it) => 1 };\n"
+            + "impl _ = C(i32, bool) { get = λ (it) => true };\n"
+        )
         cases = (
+            # The result type picks the instance; without it, two fit.
+            (two + "main2 = λ () => (x = get(1); ());", "overlapping-impls"),
             (
-                "trait C<T> = def get(self) -> T\n"
-                "impl Int32: C<Int32> = def get(self) -> Int32 = 1\n"
-                "impl Int32: C<Bool> = def get(self) -> Bool = true\n"
-                "struct Main def main() = let x = (1).get() in ()",
-                "ambiguous-method",
-            ),
-            (
-                "trait C<T> = def get(self) -> T\n"
-                "for<T> impl Int32: C<T> = def get(self) -> T = Panic::trap()\n"
-                "impl Int32: C<Int32> = def get(self) -> Int32 = 1\n"
-                "struct Main def main() = ()",
+                cls
+                + "impl _ = λ [T: Type] => C(i32, T) { get = λ (it) => trap() };\n"
+                + "impl _ = C(i32, i32) { get = λ (it) => 1 };\n"
+                + "main2 = λ () => (x = the(i32, get(1)); ());",
                 "overlapping-impls",
             ),
             (
-                "trait T<A = Int32, B> struct Main def main() = ()",
-                "default-type-parameter",
+                cls + "impl _ = C(i32, i32, i32) { get = λ (it) => 1 };",
+                "argument-count",
             ),
-            (
-                "struct S<T = Int32> { x: T } struct Main def main() = ()",
-                "default-type-parameter",
-            ),
-            (
-                "struct Main def f<T = Int32>(x: T) = () def main() = ()",
-                "default-type-parameter",
-            ),
-            (
-                "struct Box<T> { x: T } for<T = Int32> impl Box<T> = def f(self) = () struct Main def main() = ()",
-                "default-type-parameter",
-            ),
-            (
-                "trait A<T>: B<T> trait B<T>: A<T> struct Main def main() = ()",
-                "bound-cycle",
-            ),
-            (
-                "trait A<T> trait B<T>: A<Option<T>> struct S impl S: B<Int32> struct Main def main() = ()",
-                "unsatisfied-bound",
-            ),
-            (
-                "trait C<T> = def get(self) -> T\n"
-                "impl Int32: C<Int32, Int32> = def get(self) -> Int32 = 1\n"
-                "struct Main def main() = ()",
-                "type-argument-count",
-            ),
-            (
-                "trait C<T> = def get(self) -> T\n"
-                "impl Int32: C<Int32> = def get(self) -> Bool = true\n"
-                "struct Main def main() = ()",
-                "signature-mismatch",
-            ),
-            # Explicit `Combine<Float32>::combine` fills `Out = Self` consistently with `T: Combine<Float32>`.
-            (
-                "trait Combine<Rhs = Self, Out = Self> = def combine(self, r: Rhs) -> Out\n"
-                "struct M impl M: Combine<Float32, Float64> = def combine(self, r: Float32) -> Float64 = 1.0\n"
-                "struct Main def main() = let _ = Combine<Float32>::combine(M {}, 2.0) in ()",
-                "unsatisfied-bound",
-            ),
+            (cls + "impl _ = C(i32) { get = λ (it) => 1 };", "argument-count"),
+            (cls + "impl _ = C(i32, i32) { get = λ (it) => true };", "type-mismatch"),
         )
         for text, expected_id in cases:
             with self.subTest(expected_id=expected_id, text=text):
                 with self.assertRaises(UserError) as raised:
-                    compile_text(text)
+                    compile_text(main_program("()", text))
                 self.assertEqual(raised.exception.id, expected_id)
-
-        # Depth-limit error reports depth limit rather than printing a huge nested type cycle.
+        # The result type does pick one.
+        names = [
+            fn.name
+            for fn in compile_text(
+                main_program("(x = the(bool, get(1)); ())", two)
+            ).functions
+        ]
+        self.assertIn("C(i32, bool).get", names)
+        self.assertNotIn("C(i32, i32).get", names)
+        # A search that keeps asking for a bigger instance is cut off, and says so
+        # rather than printing the ever larger type.
         with self.assertRaises(UserError) as depth_err:
             compile_text(
-                "trait R<T> struct W<T> { x: T } for<A, B: R<W<B>>> impl A: R<B> "
-                "struct Main def f<X: R<Int32>>(x: X) = () def main() = Main::f(1)"
+                main_program(
+                    "()",
+                    "R = λ (A: Type, B: Type) => struct {};\n"
+                    "W = λ (T: Type) => struct { x: T };\n"
+                    "impl _ = λ [A: Type, B: Type, impl r: R(A, W(B))] => R(A, B) {};\n"
+                    "need = λ [X: Type, impl r: R(X, i32)] (x: X) => ();\n"
+                    "main2 = λ () => need(1);",
+                )
             )
         self.assertEqual(depth_err.exception.id, "bound-cycle")
-        self.assertIn("depth limit", depth_err.exception.message)
+        self.assertIn("does not end", depth_err.exception.message)
 
-        # Orphan rule (RFC 1023): foreign trait with concrete foreign Self + local arg is allowed,
-        # while any type parameter before the local arg is rejected.
-        foreign_trait = (
-            "export { Foreign } trait Foreign<T> = def tag(self, x: T) -> Int32"
-        )
+        # An anonymous instance is written in the module of its typeclass or of
+        # a type it is for, so no two modules can offer the same one.
+        foreign = textwrap.dedent("""\
+            export { Foreign }
+            Foreign = λ (S: Type, T: Type) => struct { tag: Π (it: S, x: T) i32 };
+            """)
         ok_files = {
-            "src/ext.volute": foreign_trait,
-            "app/main.volute": """
+            "src/ext.volute": foreign,
+            "app/main.volute": """\
                 import { ext { Foreign } }
-                struct Local { n: Int32 }
-                impl Int32: Foreign<Local> =
-                  def tag(self, x: Local) -> Int32 = self + x.n
-                struct Main
-                  def main() = let _ = (1).tag(Local { n = 2 }) in ()
-            """,
+                Local = struct { n: i32 };
+                impl _ = Foreign(i32, Local) { tag = λ (it, x) => it + x.n };
+                tag = λ [S: Type, T: Type, impl f: Foreign(S, T)] (it: S, x: T) i32 =>
+                  f.tag(it, x);
+                main = λ () => (_ = tag(1, Local { n = 2 }); ());
+                """,
         }
         load_program(ok_files)
-
+        # A typeclass that only names a local type is offered by the local module too.
+        load_program(
+            {
+                "src/ext.volute": foreign,
+                "app/main.volute": """\
+                    import { ext { Foreign } }
+                    Local = struct {};
+                    impl _ = λ [T: Type] => Foreign(T, Local) { tag = λ (it, x) => 0 };
+                    main = λ () => ();
+                    """,
+            }
+        )
         bad_orphan_mains = (
             """
                 import { ext { Foreign } }
-                struct Local
-                for<T>
-                impl T: Foreign<Local> =
-                  def tag(self, x: Local) -> Int32 = 0
-                struct Main
-                  def main() = ()
+                impl _ = Foreign(i32, i32) { tag = λ (it, x) => 0 };
+                main = λ () => ();
             """,
             """
                 import { ext { Foreign } }
-                struct Local
-                for<T>
-                impl Option<T>: Foreign<Local> =
-                  def tag(self, x: Local) -> Int32 = 0
-                struct Main
-                  def main() = ()
+                impl _ = λ [T: Type] => Foreign(Option(T), Option(T)) {
+                  tag = λ (it, x) => 0,
+                };
+                main = λ () => ();
             """,
         )
         for bad_main in bad_orphan_mains:
             with self.subTest(bad_main=bad_main):
                 with self.assertRaises(UserError) as raised:
                     load_program(
-                        {"src/ext.volute": foreign_trait, "app/main.volute": bad_main}
+                        {"src/ext.volute": foreign, "app/main.volute": bad_main}
                     )
                 self.assertEqual(raised.exception.id, "orphan-impl")
+        # A named instance may be written anywhere, and is found where its name is in scope.
+        named = """
+            import { ext { Foreign } }
+            impl named = Foreign(i32, i32) { tag = λ (it, x) => 0 };
+            tag = λ [S: Type, T: Type, impl f: Foreign(S, T)] (it: S, x: T) i32 =>
+              f.tag(it, x);
+            main = λ () => (_ = tag(1, 2); ());
+        """
+        load_program({"src/ext.volute": foreign, "app/main.volute": named})
 
     def test_prefix_cfg_selection_and_validation(self) -> None:
         host_os = vocab.host_os()
@@ -1165,81 +1203,61 @@ class BackendTests(unittest.TestCase):
         other_arch = "aarch64" if host_arch != "aarch64" else "x86_64"
         declarations = textwrap.dedent(f"""\
             cfg(os = {host_os})
-            derive(PartialEq)
-            struct HostTag {{ code: Int32 }}
+            derive(Eq)
+            HostTag = struct {{ code: i32 }};
 
             cfg(os = {host_os}, arch = {host_arch})
-            impl HostTag =
-              def bits() -> Int32 = 64
+            bits = λ () i32 => 64;
 
             cfg(os = {host_os}, arch = {other_arch})
-            impl HostTag =
-              def bits() -> Int32 = 32
+            bits = λ () i32 => 32;
 
             cfg(os = {other_os})
-            struct HostTag {{ missing: NoSuchType }}
-              def absent() -> Text = include_str("does_not_exist.wgsl")
+            HostTag = struct {{ missing: NoSuchType }};
 
-            struct Clock
+            cfg(os = {other_os})
+            absent = λ () Text => include_str("does_not_exist.wgsl");
 
             cfg(os = {host_os}, arch = {host_arch})
-            impl Clock =
-              def kind() -> Text = "active64"
+            kind = λ () Text => "active64";
 
             cfg(os = {host_os}, arch = {other_arch})
-            impl Clock =
-              def kind() -> Text = "other_arch"
+            kind = λ () Text => "other_arch";
 
             cfg(os = {other_os})
-            impl Clock =
-              extern def kind() -> Text from "other_os_kind"
+            kind = extern Π () Text from "other_os_kind";
             """)
         prog = compile_text(
             main_program(
-                "let t = HostTag { code = 7 } in let _ = t == t in let _ = HostTag::bits() in let _ = Clock::kind() in ()",
+                "(t = HostTag { code = 7 }; _ = t == t; _ = bits(); _ = kind(); ())",
                 declarations,
             )
         )
         src = llvm.emit(prog).ir
         self.assertNotIn("other_os_kind", src)
+        self.assertNotIn("other_arch", src)
+        self.assertIn("active64", src)
 
         # Cross-target triple selects the matching OS extern link name.
         cross_src = main_program(
-            "let _ = Clock::kind() in ()",
+            "(_ = kind(); ())",
             textwrap.dedent("""\
-                struct Clock
                 cfg(os = linux)
-                impl Clock =
-                  extern def kind() -> Text from "linux_kind"
+                kind = extern Π () Text from "linux_kind";
                 cfg(os = macos)
-                impl Clock =
-                  extern def kind() -> Text from "macos_kind"
+                kind = extern Π () Text from "macos_kind";
                 cfg(os = windows)
-                impl Clock =
-                  extern def kind() -> Text from "windows_kind"
-            """),
+                kind = extern Π () Text from "windows_kind";
+                """),
         )
-        parsed = parser.Parser().program_from_file("main", parse(cross_src))
         mac_ir = llvm.emit(
-            perceus.apply(
-                mir.lower(
-                    tir.elaborate(
-                        parsed, "Main", vocab.build_config("aarch64-apple-darwin")
-                    )
-                )
-            )
+            compile_text(cross_src, vocab.build_config("aarch64-apple-darwin"))
         ).ir
         self.assertIn('target triple = "aarch64-apple-darwin"', mac_ir)
         self.assertIn("macos_kind", mac_ir)
         self.assertNotIn("linux_kind", mac_ir)
         win_ir = llvm.emit(
-            perceus.apply(
-                mir.lower(
-                    tir.elaborate(
-                        parsed, "Main", vocab.build_config("x86_64-w64-windows-gnu")
-                    )
-                )
-            )
+            compile_text(cross_src, vocab.build_config("x86_64-w64-windows-gnu"))
         ).ir
         self.assertIn('target triple = "x86_64-w64-windows-gnu"', win_ir)
         self.assertIn("windows_kind", win_ir)
@@ -1253,8 +1271,7 @@ class BackendTests(unittest.TestCase):
                       cfg(os = {other_os})
                       platform.only {{ Handle }}
                     }}
-                    struct Main
-                      def main() = ()
+                    main = λ () => ();
                 """
             }
         )
@@ -1262,26 +1279,25 @@ class BackendTests(unittest.TestCase):
             {
                 "src/platform/only.volute": """
                     export { Handle }
-                    struct Handle { bad: DoesNotExist }
+                    Handle = struct { bad: DoesNotExist };
                 """,
                 "app/main.volute": f"""
                     import {{
                       cfg(os = {other_os})
                       platform.only {{ Handle }}
                     }}
-                    struct Main
-                      def main() = ()
+                    main = λ () => ();
                 """,
             }
         )
 
         # Invalid cfg predicates are rejected on declarations and imports.
         invalid_cases = (
-            "cfg(host = native) struct S struct Main def main() = ()",
-            "cfg(os = browser) struct S struct Main def main() = ()",
-            "cfg(arch = wasm32) struct S struct Main def main() = ()",
-            "cfg(os = linux) cfg(arch = bad) impl Int32 = def f(self) = () struct Main def main() = ()",
-            "import { cfg(os = bad) foo { Bar } } struct Main def main() = ()",
+            "cfg(host = native) S = struct {};\nmain = λ () => ();",
+            "cfg(os = browser) S = struct {};\nmain = λ () => ();",
+            "cfg(arch = wasm32) S = struct {};\nmain = λ () => ();",
+            "cfg(os = linux) cfg(arch = bad) f = λ () => ();\nmain = λ () => ();",
+            "import { cfg(os = bad) foo { Bar } }\nmain = λ () => ();",
         )
         for bad in invalid_cases:
             with self.subTest(bad=bad):
@@ -1299,72 +1315,87 @@ class BackendTests(unittest.TestCase):
             with self.subTest(bad_triple=bad_triple), self.assertRaises(ValueError):
                 vocab.build_config(bad_triple)
 
-    def test_comptime_values_and_value_parameters(self) -> None:
-        # 1. Checked integer overflow in comptime arithmetic and conversions.
-        overflow_cases = (
-            "struct Small<n: UInt8> struct Main def main() = let s: Small<255 + 1> = Small {} in ()",
-            "struct Small<n: USize> struct Main def main() = let s: Small<0 - 1> = Small {} in ()",
-            "struct Small<n: Int8> struct Main def main() = let s: Small<-(0 - 128)> = Small {} in ()",
-            "struct Small<n: Int8> struct Main def main() = let s: Small<((0 - 128) / (0 - 1))> = Small {} in ()",
-            "struct Small<n: UInt8> struct Main def main() = let s: Small<UInt8(256)> = Small {} in ()",
-            "struct Small<n: UInt8> struct Main def main() = let s: Small<(1 << 8)> = Small {} in ()",
-        )
-        for bad in overflow_cases:
-            with self.subTest(overflow=bad):
-                with self.assertRaises(UserError) as raised:
-                    compile_text(bad)
-                self.assertEqual(raised.exception.id, "literal-out-of-range")
-
-        # 2. Rejected non-comptime constructs (open param arithmetic, aggregates, floats,
-        #    non-noa calls, intrinsics, division by zero, bad value param type).
+    def test_static_values_and_value_parameters(self) -> None:
+        # 1. Arithmetic on static values wraps at its width, as it does when the
+        #    program runs, and a conversion drops the high bits.
+        wrapped = {
+            "255 + 1": "zero_len(0)",
+            "u8(256)": "zero_len(0)",
+            "the(u8, 0) - 1": "zero_len(255)",
+            "200 + 100": "zero_len(44)",
+            "1 << 8": "zero_len(1)",
+        }
+        for argument, copy in wrapped.items():
+            with self.subTest(argument=argument):
+                program = compile_text(
+                    "zero_len = λ (n: u8) Arr(unit, usize(n)) => array.fill(usize(n), ());\n"
+                    f"main = λ () => (s = zero_len({argument}); ());"
+                )
+                self.assertEqual([fn.name for fn in program.functions], ["main", copy])
+        # 2. What cannot run while compiling is `not-comptime`: a trap, a
+        #    division that traps, and the heap.
         not_comptime_cases = (
-            "struct S<n: USize> { a: [n + 1]Int32 } struct Main def main() = ()",
-            "struct Box { x: USize } struct K def f() noa -> USize = let b = Box { x = 4 } in b.x struct Main def main() = let a: [K::f()]Int32 = [1, 2, 3, 4] in ()",
-            "struct K def f() -> USize = 3 struct Main def main() = let a: [K::f()]Int32 = [1, 2, 3] in ()",
-            "struct K def f() noa -> USize = Panic::trap() struct Main def main() = let a: [K::f()]UInt8 = [] in ()",
-            "struct Main def main() = let a: [4 / 0]Int32 = [] in ()",
-            "struct Bad<x: Float32> struct Main def main() = ()",
-            "struct K def f() noa -> USize = let x: Float64 = 1.0 + 2.0 in 2 struct Main def main() = let a: [K::f()]Int32 = [1, 2] in ()",
+            "f = λ () usize => trap();\n"
+            "main = λ () => (a = the(Arr(u8, f()), []); ());",
+            "main = λ () => (a = the(Arr(i32, 4 / 0), []); ());",
+            "f = λ (n: i8) Arr(unit, usize(n)) => [];\n"
+            "main = λ () => (s = f(the(i8, -128) / -1); ());",
+            "f = λ () usize => span.len(array.span([1, 2]));\n"
+            "main = λ () => (a = the(Arr(i32, f()), []); ());",
         )
         for bad in not_comptime_cases:
             with self.subTest(not_comptime=bad):
                 with self.assertRaises(UserError) as raised:
                     compile_text(bad)
                 self.assertEqual(raised.exception.id, "not-comptime")
-
+        # A call that works out a count, with a block, a struct and a float inside.
+        four = textwrap.dedent("""\
+            Box = struct { x: usize };
+            f = λ () usize => (b = Box { x = 4 }; _ = the(f64, 1.0 + 2.0); b.x);
+            main = λ () => (a = the(Arr(i32, f()), [1, 2, 3, 4]); ());
+            """)
+        compile_text(four)
         # 3. Comptime cycles are detected cleanly.
         cycle_cases = (
-            "struct K def f(x: USize) noa -> USize = K::f(x) struct Main def main() = let a: [K::f(1)]Int32 = [] in ()",
-            "struct A<n: Int32> struct B<n: Int32> impl A<B<1>::g()> = def f() noa -> Int32 = 1 impl B<A<1>::f()> = def g() noa -> Int32 = 1 struct Main def main() = ()",
-            "struct A { xs: [A::n()]Int32 } impl A = def n() noa -> USize = let a = A { xs = [] } in 0 struct Main def main() = ()",
+            "f = λ (x: usize) usize => f(x);\n"
+            "main = λ () => (a = the(Arr(i32, f(1)), []); ());",
+            "a = λ (n: usize) usize => b(n);\n"
+            "b = λ (n: usize) usize => a(n);\n"
+            "main = λ () => (x = the(Arr(i32, a(1)), []); ());",
+            "A = struct { xs: Arr(i32, n()) };\n"
+            "n = λ () usize => (a = A { xs = [] }; 0);\n"
+            "main = λ () => ();",
         )
         for bad in cycle_cases:
             with self.subTest(cycle=bad):
                 with self.assertRaises(UserError) as raised:
                     compile_text(bad)
                 self.assertEqual(raised.exception.id, "comptime-cycle")
-
         # 4. Type vs value argument mismatches and unconstrained value parameters.
+        buf = "Buf = λ (T: Type, n: usize) => struct { data: Arr(T, n) };\n"
         kind_cases = (
             (
                 "type-mismatch",
-                "struct Buf<T, n: USize> { data: [n]T } struct Main def main() = let b: Buf<Int32, Int32> = Buf { data = [] } in ()",
+                buf + "main = λ () => (b = Buf(i32, i32) { data = [] }; ());",
             ),
             (
                 "type-mismatch",
-                "struct Buf<T, n: USize> { data: [n]T } struct Main def main() = let b: Buf<3, 4> = Buf { data = [] } in ()",
+                buf + "main = λ () => (b = Buf(3, 4) { data = [] }; ());",
             ),
             (
                 "type-mismatch",
-                "struct S<n: Int32> { a: [n]Int32 } struct Main def main() = ()",
+                "S = λ (n: i32) => struct { a: Arr(i32, n) };\nmain = λ () => ();",
             ),
             (
-                "unconstrained-type-parameter",
-                "struct S for<n: USize> impl S = def f(self) = () struct Main def main() = ()",
+                "cannot-infer",
+                "S = struct {};\nf = λ [n: usize] (x: S) S => x;\n"
+                "main = λ () => (_ = f(S {}); ());",
             ),
             (
-                "default-type-parameter",
-                "trait Bad<T = Int32, n: USize> struct Main def main() = ()",
+                "missing-implementation",
+                "S = struct {};\n"
+                "impl _ = λ [n: usize] => Eq(S) { eq = λ (a, b) => true };\n"
+                "main = λ () => (_ = S {} == S {}; ());",
             ),
         )
         for err_id, bad in kind_cases:
@@ -1372,232 +1403,168 @@ class BackendTests(unittest.TestCase):
                 with self.assertRaises(UserError) as raised:
                     compile_text(bad)
                 self.assertEqual(raised.exception.id, err_id)
+        # A type may hold a count that follows from another: `n + 1`.
+        program = compile_text(
+            buf
+            + "size = λ [T: Type, n: usize] (buf: Buf(T, n)) usize => n;\n"
+            + "main = λ () => (_ = size(Buf(i32, 2) { data = [1, 2] }); ());"
+        )
+        self.assertEqual(
+            [fn.name for fn in program.functions], ["main", "size(i32, 2)"]
+        )
 
-    def test_index_trait(self) -> None:
+    def test_index_operator(self) -> None:
         declarations = textwrap.dedent("""\
-            struct PairMap { k0: Text, v0: Int32, has0: Bool }
-              def empty() -> PairMap = PairMap { k0 = "", v0 = 0, has0 = false }
-              def set(self, key: Text, value: Int32) -> PairMap =
-                PairMap { k0 = key, v0 = value, has0 = true }
+            PairMap = struct { k0: Text, v0: i32, has0: bool };
+            empty = λ () PairMap => PairMap { k0 = "", v0 = 0, has0 = false };
+            put = λ (it: PairMap, key: Text, value: i32) PairMap =>
+              PairMap { k0 = key, v0 = value, has0 = true };
 
-            impl PairMap: Index<Text, Option<Int32>> =
-              def index(self, key: Text) -> Option<Int32> =
-                if self.has0 and self.k0 == key then Option::Some { value = self.v0 } else Option::None
+            impl _ = Index(PairMap, Text, Option(i32)) {
+              index = λ (it, key) =>
+                if (it.has0 and it.k0 == key)
+                  Option(i32).Some { value = it.v0 }
+                else
+                  Option(i32).None,
+            };
 
-            struct Util
-              def read<C: Index<Text, Option<Int32>>>(m: C, key: Text) -> Int32 =
-                match m[key] with
-                  | Option::Some { value } -> value
-                  | Option::None -> -1
+            read = λ [C: Type, impl i: Index(C, Text, Option(i32))] (m: C, key: Text) i32 =>
+              match (m[key]) {
+                Option(i32).Some { value } => value,
+                Option(i32).None => -1,
+              };
             """)
-
+        body = 'show(read(put(empty(), "a", 5), "a"))'
+        names = [
+            fn.name for fn in compile_text(main_program(body, declarations)).functions
+        ]
+        self.assertIn("Index(PairMap, Text, Option(i32)).index", names)
         with self.assertRaises(UserError) as raised:
-            compile_text(main_program('let x = "a"[0] in ()', declarations))
-        self.assertEqual(raised.exception.id, "unsatisfied-bound")
+            compile_text(main_program('(x = "a"[0]; ())', declarations))
+        self.assertEqual(raised.exception.id, "missing-implementation")
 
-    def test_builtin_generics_arc_span_ptr_and_noa(self) -> None:
-        prog = elaborate_text(
+    def test_builtin_generics_arc_span_and_ptr(self) -> None:
+        program = compile_text(
             textwrap.dedent("""\
-                struct Ffi
-                  extern def pass_ptr(p: Ptr<Float32>) noa -> Ptr<Float32> from "ffi_pass_ptr"
+                pass_ptr = extern Π (p: Ptr(f32)) Ptr(f32) from "ffi_pass_ptr";
 
-                struct Main
-                  def inspect(a: Arc<Int64>, s: Span<Float32>) noa -> Ptr<Float32> =
-                    let _: Int64 = a.get() in
-                    let _: Int64 = Arc::get(a) in
-                    let _: USize = s.len() in
-                    let _: USize = Span::len(s) in
-                    let sub = s.subspan(0, 1) in
-                    let _: Float32 = sub[0] in
-                    Ffi::pass_ptr(sub.raw())
+                inspect = λ (a: Arc(i64), s: Span(f32)) Ptr(f32) => (
+                  _ = the(i64, arc.get(a));
+                  _ = the(usize, span.len(s));
+                  sub = span.subspan(s, 0, 1);
+                  _ = the(f32, sub[0]);
+                  pass_ptr(span.raw(sub))
+                );
 
-                  def main() =
-                    let a1 = Arc::new(42) in
-                    let a2 = Arc::new<Int64>(42) in
-                    let a3 = Arc<Int64>::new(42) in
-                    let a4: Arc<Int64> = Arc::new(42) in
-                    let _: Bool = a2 == a3 and a3 == a4 in
-                    let _: Bool = Arc::eq(a2, a3) in
-                    let _: Text = Arc::display(a1) in
-                    let _: Text = fmt("{}", a1) in
-                    let s1 = Span::alloc(4, 1.0) in
-                    let s2 = Span::alloc<Float32>(4, 1.0) in
-                    let s3 = Span<Float32>::alloc(4, 1.0) in
-                    let s4: Span<Float32> = Span::alloc(4, 1.0) in
-                    let s5 = s2.set(0, 2.0) in
-                    let _: Bool = s3 == s4 and s4 == s5 in
-                    let _: Bool = Span::eq(s3, s4) in
-                    let arr: [2]Float32 = [1.0, 2.0] in
-                    let s6: Span<Float32> = arr.span() in
-                    let _: Ptr<Float32> = Main::inspect(a2, s6) in
-                    let _ = s1 in
-                    ()
+                main = λ () => (
+                  a1 = arc.new(42);
+                  a2 = arc.new(the(i64, 42));
+                  a3 = the(Arc(i64), arc.new(42));
+                  _ = the(bool, a2 == a3 and a3 == a3);
+                  _ = the(Text, fmt("{}", a1));
+                  s1 = span.alloc(4, the(f32, 1.0));
+                  s2 = the(Span(f32), span.alloc(4, 1.0));
+                  s5 = span.set(s2, 0, 2.0);
+                  _ = the(bool, s1 == s2 and s2 == s5);
+                  arr = the(Arr(f32, 2), [1.0, 2.0]);
+                  s6 = the(Span(f32), array.span(arr));
+                  _ = the(Ptr(f32), inspect(a2, s6));
+                  _ = s1;
+                  ()
+                );
                 """)
         )
-        # Verify `arr.span()` elaborated to `tir.ArrayToSpan` with `Span<Float32>`.
-        body = prog.entry.body
-        assert not isinstance(
-            body,
-            type(None)
-            | tir.ExternLink
-            | tir.IntrinsicLink
-            | tir.PrimUnary
-            | tir.PrimBinary
-            | tir.PrimConst,
+        # `array.span(arr)` of an `Arr(f32, 2)` made a `Span(f32)`.
+        main = next(fn for fn in program.functions if fn.name == "main")
+        to_span = next(
+            s for s in perceus.iter_stmts(main.body) if isinstance(s, mir.ArrayToSpan)
         )
-        found_array_to_span = False
-        cur: tir.Expr = body
-        while isinstance(cur, tir.Var | tir.Seq):
-            init = cur.init if isinstance(cur, tir.Var) else cur.first
-            if isinstance(init, tir.ArrayToSpan):
-                found_array_to_span = True
-                self.assertEqual(tir.describe(init.type), "Span<Float32>")
-            cur = cur.rest
-        self.assertTrue(found_array_to_span)
-        self.assertEqual(tir.describe(tir.BuiltinType("Arc", tir.INT32)), "Arc<Int32>")
-        self.assertEqual(
-            tir.describe(tir.BuiltinType("Span", tir.UINT8)), "Span<UInt8>"
-        )
-        self.assertEqual(
-            tir.describe(tir.BuiltinType("Ptr", tir.FLOAT32)), "Ptr<Float32>"
-        )
-
-        # `noa` rejects allocating built-in generic operations.
-        noa_failures = (
-            "struct Main def f() noa -> Arc<Int32> = Arc::new(1) def main() = ()",
-            "struct Main def f() noa -> Span<Int32> = [1, 2].span() def main() = ()",
-            "struct Main def f() noa -> Span<Int32> = Span::alloc(2, 0) def main() = ()",
-            "struct Main def f(s: Span<Int32>) noa -> Span<Int32> = s.set(0, 1) def main() = ()",
-        )
-        for bad in noa_failures:
-            with self.subTest(noa=bad), self.assertRaises(UserError) as raised:
-                elaborate_text(bad)
-            self.assertEqual(raised.exception.id, "noa-violation")
-
-        # Built-in generic arity, kind, opacity, UFCS, orphan, and reserved-name checks.
+        self.assertIsInstance(main.locals[to_span.dst].layout.rc, mir.RcSpan)
+        # Built-in generic arity, kind, opacity, reserved-name and orphan checks.
         other_failures = (
-            ("struct S { a: Arc } struct Main def main() = ()", "type-argument-count"),
+            ("S = struct { a: Arc };", "type-mismatch"),
+            ("S = struct { a: Arc(i32, bool) };", "argument-count"),
+            ("S = struct { s: Span(3) };", "type-mismatch"),
+            ("S = struct { p: Ptr };", "type-mismatch"),
+            ("Arc = struct { x: i32 };", "duplicate-name"),
+            ("Span = struct { x: i32 };", "duplicate-name"),
+            ("Ptr = struct { x: i32 };", "duplicate-name"),
+            ("f = λ (p: Ptr(i32)) => p.x;", "missing-field"),
+            ("f = λ () => (_ = arc.bogus(1); ());", "missing-symbol"),
+            ("f = λ () => (_ = arc.get(123); ());", "type-mismatch"),
+            ("f = λ () => (_ = arc.get(); ());", "argument-count"),
+            ("f = λ () => (_ = arc.eq(1, 2); ());", "missing-symbol"),
             (
-                "struct S { a: Arc<Int32, Bool> } struct Main def main() = ()",
-                "type-argument-count",
-            ),
-            ("struct S { s: Span<3> } struct Main def main() = ()", "type-mismatch"),
-            ("struct S { p: Ptr } struct Main def main() = ()", "type-argument-count"),
-            ("struct Arc { x: Int32 } struct Main def main() = ()", "duplicate-name"),
-            ("struct Span { x: Int32 } struct Main def main() = ()", "duplicate-name"),
-            ("struct Ptr { x: Int32 } struct Main def main() = ()", "duplicate-name"),
-            (
-                "struct Main def f<Arc>(x: Arc) = () def main() = ()",
-                "duplicate-name",
-            ),
-            (
-                "struct Main def f(p: Ptr<Int32>) = let _ = p.x in () def main() = ()",
-                "missing-field",
-            ),
-            (
-                "struct Main def main() = let _ = Arc::bogus(1) in ()",
-                "missing-method",
+                "Tag = λ (T: Type) => struct { tag: Π (it: T) i32 };\n"
+                "impl _ = λ [T: Type] => Tag(Ptr(T)) { tag = λ (it) => 1 };\n"
+                "tag = λ [T: Type, impl t: Tag(T)] (it: T) i32 => t.tag(it);\n"
+                "f = λ () => (_ = tag(); ());",
+                "argument-count",
             ),
             (
-                "struct Main def main() = let _ = Arc::get(123) in ()",
-                "type-mismatch",
+                "Tag = λ (T: Type) => struct { tag: Π (it: T) i32 };\n"
+                "impl _ = λ [T: Type] => Tag(Ptr(T)) { tag = λ (it) => 1 };\n"
+                "tag = λ [T: Type, impl t: Tag(T)] (it: T) i32 => t.tag(it);\n"
+                "f = λ () => (_ = tag(123); ());",
+                "missing-implementation",
             ),
             (
-                "struct Main def main() = let _ = Arc::get() in ()",
-                "receiver-mismatch",
-            ),
-            (
-                "struct Main def main() = let _ = Arc::eq() in ()",
-                "receiver-mismatch",
-            ),
-            (
-                "struct Main def main() = let _ = Arc::eq(123, 456) in ()",
-                "type-mismatch",
-            ),
-            (
-                "trait Tag = def tag(self) -> Int32 for<T> impl Ptr<T>: Tag = def tag(self) -> Int32 = 1 struct Main def main() = let _ = Ptr::tag() in ()",
-                "receiver-mismatch",
-            ),
-            (
-                "trait Tag = def tag(self) -> Int32 for<T> impl Ptr<T>: Tag = def tag(self) -> Int32 = 1 struct Main def main() = let _ = Ptr::tag(123) in ()",
-                "type-mismatch",
-            ),
-            (
-                "struct Main def f(a: Arc<Int32>) = match a with | Arc { x } -> () def main() = ()",
+                "f = λ (a: Arc(i32)) => match (a) { Arc { x } => () };",
                 "pattern-mismatch",
             ),
             (
-                "struct Main def f(a: Arc<Int32>) = match a with | Arc::Some -> () def main() = ()",
+                "f = λ (a: Arc(i32)) => match (a) { Arc.Some => () };",
                 "pattern-mismatch",
             ),
+            ("S = struct {};\nimpl _ = Arc(S) {};", "not-a-struct"),
+            ("f = λ () => (_ = Arc { x = 1 }; ());", "type-mismatch"),
+            ("f = λ () => (_ = Arc.Some; ());", "missing-field"),
             (
-                "struct S impl S: Arc struct Main def main() = ()",
-                "not-a-trait",
-            ),
-            (
-                "struct Main def main() = let _ = Arc { x = 1 } in ()",
-                "not-a-struct",
-            ),
-            (
-                "struct Main def main() = let _ = Arc::Some in ()",
-                "not-an-enum",
-            ),
-            (
-                "impl Arc<Int32> = def f(self) = () struct Main def main() = ()",
+                "impl _ = Eq(Arc(i32)) { eq = λ (a, b) => true };",
                 "orphan-impl",
             ),
             (
-                "impl Span<Int32> = def f(self) = () struct Main def main() = ()",
+                "impl _ = Eq(Span(i32)) { eq = λ (a, b) => true };",
                 "orphan-impl",
             ),
             (
-                "impl Ptr<Int32> = def f(self) = () struct Main def main() = ()",
+                "impl _ = Eq(Ptr(i32)) { eq = λ (a, b) => true };",
                 "orphan-impl",
             ),
+            # Only what is known while compiling is a count: the heap is not.
             (
-                "struct Local impl Arc<Local>: Index<Int32, Int32> = def index(self, key: Int32) -> Int32 = 0 struct Main def main() = ()",
-                "orphan-impl",
-            ),
-            (
-                "struct K def f() noa -> USize = [1, 2].span().len() struct Main def main() = let a: [K::f()]Int32 = [] in ()",
-                "noa-violation",
-            ),
-            (
-                "struct K def f() -> USize = Arc::new(USize(1)).get() struct Main def main() = let a: [K::f()]Int32 = [] in ()",
+                "f = λ () usize => span.len(array.span([1, 2]));\n"
+                "g = λ () => (a = the(Arr(i32, f()), []); ());",
                 "not-comptime",
             ),
         )
         for bad, err_id in other_failures:
             with self.subTest(bad=bad), self.assertRaises(UserError) as raised:
-                elaborate_text(bad)
+                elaborate_text(bad + "\nmain = λ () => ();")
             self.assertEqual(raised.exception.id, err_id)
-
-        # User trait impls on `Arc<T>` / `Ptr<T>` resolve via bare UFCS too,
-        # and `Ptr<T>` inside structs / `Option<Ptr<T>>` lowers cleanly through MIR and C.
+        # An instance of a local typeclass for `Ptr(T)`, and `Ptr(T)` inside structs
+        # and `Option(Ptr(T))`, lower cleanly through MIR and C.
         ptr_prog = compile_text(
             textwrap.dedent("""\
-                trait Tag =
-                  def tag(self) noa -> Int32
+                Tag = λ (T: Type) => struct { tag: Π (it: T) i32 };
+                impl _ = λ [T: Type] => Tag(Ptr(T)) { tag = λ (it) => 7 };
+                tag = λ [T: Type, impl t: Tag(T)] (it: T) i32 => t.tag(it);
 
-                for<T>
-                impl Ptr<T>: Tag =
-                  def tag(self) noa -> Int32 = 7
+                Wrap = struct { p: Ptr(f32), opt: Option(Ptr(f32)) };
 
-                struct Wrap { p: Ptr<Float32>, opt: Option<Ptr<Float32>> }
+                make_ptr = extern Π () Ptr(f32) from "ffi_make_ptr";
+                take_ptr = extern Π (p: Ptr(f32)) unit from "ffi_take_ptr";
 
-                struct Ffi
-                  extern def make_ptr() noa -> Ptr<Float32> from "ffi_make_ptr"
-                  extern def take_ptr(p: Ptr<Float32>) noa from "ffi_take_ptr"
-
-                struct Main
-                  def main() =
-                    let p = Ffi::make_ptr() in
-                    let _ = Ptr::tag(p) in
-                    let w = Wrap { p = p, opt = Option::Some { value = p } } in
-                    Ffi::take_ptr(w.p);
-                    match w.opt with
-                      | Option::Some { value } -> Ffi::take_ptr(value)
-                      | Option::None -> ()
+                main = λ () => (
+                  p = make_ptr();
+                  _ = tag(p);
+                  w = Wrap { p = p, opt = Option(Ptr(f32)).Some { value = p } };
+                  take_ptr(w.p);
+                  match (w.opt) {
+                    Option(Ptr(f32)).Some { value } => take_ptr(value),
+                    Option(Ptr(f32)).None => (),
+                  }
+                );
                 """)
         )
         ptr_ir = llvm.emit(ptr_prog).ir
@@ -1607,56 +1574,51 @@ class BackendTests(unittest.TestCase):
         self.assertIn("load ptr", ptr_ir)
 
     def test_natural_c_alignment_layouts(self) -> None:
-        prog = elaborate_text(
-            textwrap.dedent("""\
-                struct Empty
-                struct Padded { a: UInt8, b: Int64 }
-                struct Trailing { a: Int64, b: UInt8 }
-                struct Mixed { a: UInt8, b: Int16, c: UInt8 }
-                struct Inner { x: Int32, y: UInt8 }
-                struct Nested { a: UInt8, inner: Inner }
-                enum Single
-                  | Only { a: UInt8, b: Int64 }
-                enum Dir
-                  | North
-                  | South
-                enum Tagged
-                  | Small { a: UInt8 }
-                  | Big { b: Int64 }
-                enum MixedEnum
-                  | Wide { a: UInt8, b: Int64 }
-                  | Narrow { c: Int32 }
-                enum List<T>
-                  | Nil
-                  | Cons { head: T, tail: Arc<List<T>> }
+        program = tir.specialize(
+            elaborate_text(
+                textwrap.dedent("""\
+                    Empty = struct {};
+                    Padded = struct { a: u8, b: i64 };
+                    Trailing = struct { a: i64, b: u8 };
+                    Mixed = struct { a: u8, b: i16, c: u8 };
+                    Inner = struct { x: i32, y: u8 };
+                    Nested = struct { a: u8, inner: Inner };
+                    Single = enum { Only { a: u8, b: i64 } };
+                    Dir = enum { North, South };
+                    Tagged = enum { Small { a: u8 }, Big { b: i64 } };
+                    MixedEnum = enum { Wide { a: u8, b: i64 }, Narrow { c: i32 } };
+                    List = λ (T: Type) => enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
 
-                struct Main
-                  def probe(
-                    e: Empty,
-                    p: Padded,
-                    t: Trailing,
-                    m: Mixed,
-                    i: Inner,
-                    n: Nested,
-                    sg: Single,
-                    dr: Dir,
-                    tg: Tagged,
-                    me: MixedEnum,
-                    arr: [3]Trailing,
-                    empty_arr: [0]Int64,
-                    unit_arr: [3]Unit,
-                    arc: Arc<Int64>,
-                    sp: Span<Int64>,
-                    ptr: Ptr<Int64>,
-                    lst: List<Int32>,
-                  ) = ()
-                  def main() = ()
-                """)
+                    probe = λ (
+                      e: Empty,
+                      p: Padded,
+                      t: Trailing,
+                      m: Mixed,
+                      i: Inner,
+                      n: Nested,
+                      sg: Single,
+                      dr: Dir,
+                      tg: Tagged,
+                      me: MixedEnum,
+                      arr: Arr(Trailing, 3),
+                      empty_arr: Arr(i64, 0),
+                      unit_arr: Arr(unit, 3),
+                      arc: Arc(i64),
+                      sp: Span(i64),
+                      ptr: Ptr(i64),
+                      lst: List(i32),
+                    ) => ();
+
+                    main = λ () => probe(
+                      trap(), trap(), trap(), trap(), trap(), trap(), trap(), trap(), trap(),
+                      trap(), trap(), trap(), trap(), trap(), trap(), trap(), trap(),
+                    );
+                    """)
+            )
         )
-        lowerer = mir.Lowerer(prog)
-        main_impl = prog.entry.owner
-        assert isinstance(main_impl, tir.ImplDecl)
-        tys = dict(main_impl.methods["probe"].params)
+        lowerer = mir.Lowerer(program)
+        probe = next(fn for fn in program.functions if fn.name == "probe")
+        tys = {param.name: param.type for param in probe.params}
 
         empty = lowerer.layout_of(tys["e"])
         self.assertEqual((empty.size, empty.align, empty.zero_size), (0, 1, True))
@@ -1748,19 +1710,19 @@ class BackendTests(unittest.TestCase):
 
         with self.assertRaises(UserError) as raised:
             compile_text(
-                "struct Cycle { next: Cycle } struct Main def f(c: Cycle) = () def main() = Main::f(Panic::trap())"
+                "Cycle = struct { next: Cycle };\n"
+                "f = λ (c: Cycle) => ();\n"
+                "main = λ () => f(trap());"
             )
         self.assertEqual(raised.exception.id, "infinite-size")
-        self.assertIn("Arc<Cycle>", raised.exception.message)
+        self.assertIn("Arc(Cycle)", raised.exception.message)
 
     def test_llvm_tailcc_and_host_ref_ffi(self) -> None:
-        # Internal functions use `tailcc`; exported `volute_main` and `extern def` use `ccc`.
+        # Internal functions use `tailcc`; exported `volute_main` and an extern use `ccc`.
         prog = compile_text(
             textwrap.dedent("""\
-                struct Math
-                  def add1(x: Int32) noa -> Int32 = x + 1
-                struct Main
-                  def main() -> Int32 = Math::add1(41)
+                add1 = λ (x: i32) i32 => x + 1;
+                main = λ () i32 => add1(41);
                 """)
         )
         unit = llvm.emit(prog)
@@ -1773,19 +1735,15 @@ class BackendTests(unittest.TestCase):
         tail_ir = llvm.emit(
             compile_text(
                 textwrap.dedent("""\
-                    enum Chain
-                      | End
-                      | Link { rest: Arc<Chain> }
+                    Chain = enum { End, Link { rest: Arc(Chain) } };
 
-                    struct Count
-                      def down(n: Int32, chain: Arc<Chain>) -> Int32 =
-                        if n == 0 then
-                          0
-                        else
-                          Count::down(n - 1, Arc::new(Chain::Link { rest = chain }))
+                    down = λ (n: i32, chain: Arc(Chain)) i32 =>
+                      if (n == 0)
+                        0
+                      else
+                        down(n - 1, arc.new(Chain.Link { rest = chain }));
 
-                    struct Main
-                      def main() -> Int32 = Count::down(3, Arc::new(Chain::End))
+                    main = λ () i32 => down(3, arc.new(Chain.End));
                     """)
             )
         ).ir
@@ -1793,21 +1751,21 @@ class BackendTests(unittest.TestCase):
         self.assertIn("musttail call tailcc void", tail_ir)
         self.assertNotIn(" tail call ", tail_ir)
 
-        # `struct extern` (`VoluteHostRef`) and `Option<ExternStruct>` round-trip via `_ffi.c`.
+        # `extern struct` (`VoluteHostRef`) and `Option(ExternStruct)` round-trip via `_ffi.c`.
         ffi_prog = compile_text(
             textwrap.dedent("""\
-                struct extern Handle
-                  extern def open(id: Int32) -> Handle from "host_open"
-                  extern def maybe_open(id: Int32) -> Option<Handle> from "host_maybe_open"
-                  extern def read(self) noa -> Int32 from "host_read"
-                  extern def probe(h: Option<Handle>) noa -> Int32 from "host_probe"
+                Handle = extern struct;
+                open = extern Π (id: i32) Handle from "host_open";
+                maybe_open = extern Π (id: i32) Option(Handle) from "host_maybe_open";
+                read = extern Π (it: Handle) i32 from "host_read";
+                probe = extern Π (h: Option(Handle)) i32 from "host_probe";
 
-                struct Main
-                  def main() -> Int32 =
-                    let h = Handle::open(10) in
-                    let a = Handle::maybe_open(20) in
-                    let b = Handle::maybe_open(0) in
-                    h.read() + Handle::probe(a) + Handle::probe(b)
+                main = λ () i32 => (
+                  h = open(10);
+                  a = maybe_open(20);
+                  b = maybe_open(0);
+                  read(h) + probe(a) + probe(b)
+                );
                 """)
         )
         ffi_unit = llvm.emit(ffi_prog)
@@ -1815,18 +1773,18 @@ class BackendTests(unittest.TestCase):
         self.assertIn("host_open(", ffi_unit.ffi)
         self.assertIn("host_maybe_open(", ffi_unit.ffi)
         # Duplicate/colliding/reserved extern link names are `extern-signature` errors at the extern,
-        # while compatible `Handle` + `Option<Handle>` share one `_ffi.c` wrapper.
+        # while compatible `Handle` + `Option(Handle)` share one `_ffi.c` wrapper.
         dedup_unit = llvm.emit(
             compile_text(
                 textwrap.dedent("""\
-                    struct extern Handle
-                      extern def open(id: Int32) -> Handle from "same_open"
-                      extern def try_open(id: Int32) -> Option<Handle> from "same_open"
-                    struct Main
-                      def main() =
-                        let _ = Handle::open(1) in
-                        let _ = Handle::try_open(2) in
-                        ()
+                    Handle = extern struct;
+                    open = extern Π (id: i32) Handle from "same_open";
+                    try_open = extern Π (id: i32) Option(Handle) from "same_open";
+                    main = λ () => (
+                      _ = open(1);
+                      _ = try_open(2);
+                      ()
+                    );
                     """)
             )
         )
@@ -1834,12 +1792,20 @@ class BackendTests(unittest.TestCase):
         self.assertNotIn("volute_ffi_1", dedup_unit.ffi)
 
         bad_externs = (
-            'struct A extern def f(x: Int32) from "dup" extern def g(x: Int64) from "dup" struct Main def main() = A::f(1); A::g(1)',
-            'struct extern H extern def f() -> H from "dup" struct A extern def g() -> Int32 from "dup" struct Main def main() = let _ = H::f() in let _ = A::g() in ()',
-            'struct extern H extern def f(x: Int32) -> H from "dup" extern def g(x: Int64) -> H from "dup" struct Main def main() = let _ = H::f(1) in let _ = H::g(1) in ()',
-            'struct A extern def f() from "return" struct Main def main() = A::f()',
-            'struct A extern def f() from "volute_main" struct Main def main() = A::f()',
-            'struct A extern def f() from "volute_ffi_0" struct Main def main() = A::f()',
+            'f = extern Π (x: i32) unit from "dup";\n'
+            'g = extern Π (x: i64) unit from "dup";\n'
+            "main = λ () => (f(1); g(1));",
+            "H = extern struct;\n"
+            'f = extern Π () H from "dup";\n'
+            'g = extern Π () i32 from "dup";\n'
+            "main = λ () => (_ = f(); _ = g(); ());",
+            "H = extern struct;\n"
+            'f = extern Π (x: i32) H from "dup";\n'
+            'g = extern Π (x: i64) H from "dup";\n'
+            "main = λ () => (_ = f(1); _ = g(1); ());",
+            'f = extern Π () unit from "return";\nmain = λ () => f();',
+            'f = extern Π () unit from "volute_main";\nmain = λ () => f();',
+            'f = extern Π () unit from "volute_ffi_0";\nmain = λ () => f();',
         )
         for bad in bad_externs:
             with self.subTest(bad_extern=bad), self.assertRaises(UserError) as raised:
@@ -1851,31 +1817,24 @@ class BackendTests(unittest.TestCase):
         collide_unit = llvm.emit(
             compile_text(
                 textwrap.dedent("""\
-                    struct Ext
-                      extern def call() from "volute_main_Foo_bar"
-                    struct Foo
-                      def bar() = Ext::call()
-                    struct Main
-                      def main() = Foo::bar()
+                    call = extern Π () unit from "volute_bar";
+                    bar = λ () => call();
+                    main = λ () => bar();
                     """)
             )
         )
-        self.assertIn('declare void @"volute_main_Foo_bar"()', collide_unit.ir)
-        self.assertIn(
-            'define internal tailcc void @"volute_main_Foo_bar_1"()', collide_unit.ir
-        )
+        self.assertIn('declare void @"volute_bar"()', collide_unit.ir)
+        self.assertIn('define internal tailcc void @"volute_bar_1"()', collide_unit.ir)
 
         # `returns_never` functions and calls terminate blocks with `unreachable` (no `ret void`).
         never_unit = llvm.emit(
             compile_text(
                 textwrap.dedent("""\
-                    struct Die
-                      extern def die() -> Never from "host_die"
-                    struct S { x: Int32 }
-                    struct Main
-                      def wrap() -> Never = Die::die()
-                      def pick(c: Bool) -> S = if c then Main::wrap() else S { x = 1 }
-                      def main() -> S = Main::pick(false)
+                    die = extern Π () never from "host_die";
+                    S = struct { x: i32 };
+                    wrap = λ () never => die();
+                    pick = λ (c: bool) S => if (c) wrap() else S { x = 1 };
+                    main = λ () S => pick(false);
                     """)
             )
         )
@@ -1883,27 +1842,29 @@ class BackendTests(unittest.TestCase):
         self.assertIn("volute_main_result", never_unit.header)
 
     def test_perceus_arc_span_cow_and_drop(self) -> None:
-        # `Span::raw()` keeps its backing `Span<T>` alive across `Ptr<T>` uses
+        # `span.raw` keeps its backing `Span(T)` alive across `Ptr(T)` uses
         # (both straight-line and merged across `if` branches, and when `s` is
-        # simultaneously passed by value alongside `s.raw()`).
+        # simultaneously passed by value alongside `span.raw(s)`).
         raw_lifetime = textwrap.dedent("""\
-            struct Sum
-              def make(n: Int32) -> Span<Int32> =
-                Span::alloc<Int32>(3, n).set(1, n + 10).set(2, n + 20)
-              def both(p: Ptr<Int32>, s: Span<Int32>) -> Int32 =
-                let _ = p in
-                s[0] + s[1] + s[2]
-              def use_ptr(p: Ptr<Text>) =
-                let _ = p in
-                Print::print("used\\n")
-              def branch_raw(cond: Bool) =
-                let s1 = [fmt("a{}", 1)].span() in
-                let s2 = [fmt("b{}", 2)].span() in
-                let p = if cond then s1.raw() else s2.raw() in
-                Sum::use_ptr(p)
+            make = λ (n: i32) Span(i32) =>
+              span.set(span.set(span.alloc(3, n), 1, n + 10), 2, n + 20);
+            both = λ (p: Ptr(i32), s: Span(i32)) i32 => (
+              _ = p;
+              s[0] + s[1] + s[2]
+            );
+            use_ptr = λ (p: Ptr(Text)) => (
+              _ = p;
+              print("used\\n")
+            );
+            branch_raw = λ (cond: bool) => (
+              s1 = array.span([fmt("a{}", 1)]);
+              s2 = array.span([fmt("b{}", 2)]);
+              p = if (cond) span.raw(s1) else span.raw(s2);
+              use_ptr(p)
+            );
             """)
         raw_program = main_program(
-            "let s = Sum::make(5) in show(Sum::both(s.raw(), s)); Sum::branch_raw(true)",
+            "(s = make(5); show(both(span.raw(s), s)); branch_raw(true))",
             raw_lifetime,
         )
         # Both spans are still owned when the pointer is used, and die after it.
@@ -1924,51 +1885,67 @@ class BackendTests(unittest.TestCase):
         )
 
     def test_phase5_optimizations(self) -> None:
-        # 1. Nullable-pointer optimization (`Option<Arc<T>>`, `Option<Cont<T>>`,
+        # 1. Nullable-pointer optimization (`Option(Arc(T))`, `Option(Cont(T))`,
         #    and custom non-empty-first 2-case enum = 8-byte scalar `"ptr"`).
         nullable_decls = textwrap.dedent("""\
-            enum Maybe
-              | Just { value: Arc<Int64> }
-              | Empty
+            Maybe = enum { Just { value: Arc(i64) }, Empty };
 
-            struct PairOpt { opt: Option<Arc<Int64>>, n: Int64 }
-            struct PairMaybe { m: Maybe, n: Int64 }
+            PairOpt = struct { opt: Option(Arc(i64)), n: i64 };
+            PairMaybe = struct { m: Maybe, n: i64 };
 
-            struct OptOps
-              def touch(
-                a: Option<Arc<Int64>>,
-                b: PairOpt,
-                c: PairMaybe,
-                d: Option<Cont<Int32>>,
-              ) -> Int64 =
-                let x: Int64 = match a with | Option::None -> 0 | Option::Some { value } -> value.get() in
-                let y: Int64 = match b.opt with | Option::None -> 0 | Option::Some { value } -> value.get() in
-                let z: Int64 = match c.m with | Maybe::Empty -> 0 | Maybe::Just { value } -> value.get() in
-                let _ = d in
-                x + y + z + b.n + c.n
+            touch = λ (
+              a: Option(Arc(i64)),
+              b: PairOpt,
+              c: PairMaybe,
+              d: Option(Cont(i32)),
+            ) i64 => (
+              x = the(
+                i64,
+                match (a) {
+                  Option(Arc(i64)).None => 0,
+                  Option(Arc(i64)).Some { value } => arc.get(value),
+                },
+              );
+              y = the(
+                i64,
+                match (b.opt) {
+                  Option(Arc(i64)).None => 0,
+                  Option(Arc(i64)).Some { value } => arc.get(value),
+                },
+              );
+              z = the(
+                i64,
+                match (c.m) {
+                  Maybe.Empty => 0,
+                  Maybe.Just { value } => arc.get(value),
+                },
+              );
+              _ = d;
+              x + y + z + b.n + c.n
+            );
             """)
         nullable_prog = compile_text(
             main_program(
-                "let a: Option<Arc<Int64>> = Option::Some { value = Arc::new(10) } in "
-                "let b = PairOpt { opt = a, n = 2 } in "
-                "let c = PairMaybe { m = Maybe::Just { value = Arc::new(30) }, n = 3 } in "
-                "let d: Option<Cont<Int32>> = Option::None in "
-                "show(OptOps::touch(a, b, c, d))",
+                "(a = the(Option(Arc(i64)), Option(Arc(i64)).Some { value = arc.new(10) });"
+                " b = PairOpt { opt = a, n = 2 };"
+                " c = PairMaybe { m = Maybe.Just { value = arc.new(30) }, n = 3 };"
+                " d = the(Option(Cont(i32)), Option(Cont(i32)).None);"
+                " show(touch(a, b, c, d)))",
                 nullable_decls,
             )
         )
-        touch_fn = next(f for f in nullable_prog.functions if f.name.endswith(".touch"))
+        touch_fn = next(f for f in nullable_prog.functions if f.name == "touch")
         p_layouts = [touch_fn.locals[pid].layout for pid in touch_fn.param_locals]
-        # `Option<Arc<Int64>>` is 8-byte scalar ptr with null_tag=0.
+        # `Option(Arc(i64))` is 8-byte scalar ptr with null_tag=0.
         self.assertEqual(
             (p_layouts[0].size, p_layouts[0].align, p_layouts[0].scalar), (8, 8, "ptr")
         )
         self.assertEqual(p_layouts[0].nullable_null_tag, 0)
-        # `{ opt: Option<Arc<Int64>>, n: Int64 }` is 16 bytes (not 24!).
+        # `{ opt: Option(Arc(i64)), n: i64 }` is 16 bytes (not 24!).
         self.assertEqual((p_layouts[1].size, p_layouts[1].align), (16, 8))
-        # `{ m: Maybe, n: Int64 }` is 16 bytes (non-empty-first enum also 8 bytes!).
+        # `{ m: Maybe, n: i64 }` is 16 bytes (non-empty-first enum also 8 bytes!).
         self.assertEqual((p_layouts[2].size, p_layouts[2].align), (16, 8))
-        # `Option<Cont<Int32>>` is 8-byte scalar ptr.
+        # `Option(Cont(i32))` is 8-byte scalar ptr.
         self.assertEqual(
             (p_layouts[3].size, p_layouts[3].align, p_layouts[3].scalar), (8, 8, "ptr")
         )
@@ -1976,109 +1953,117 @@ class BackendTests(unittest.TestCase):
         # 2. Static immortal `ConstArc`, `DropReuse` in-place reuse (unique & shared),
         #    and O(1)-stack box-last-field TRMC (`lmap`, `lfilter`, `lappend`, mutual TRMC) at `-O0`.
         trmc_decls = textwrap.dedent("""\
-            enum List
-              | Nil
-              | Cons { head: Int64, tail: Arc<List> }
+            List = enum { Nil, Cons { head: i64, tail: Arc(List) } };
 
-            enum Tree
-              | Leaf { v: Int64 }
-              | Node { left: Arc<Tree>, right: Arc<Tree> }
+            Tree = enum { Leaf { v: i64 }, Node { left: Arc(Tree), right: Arc(Tree) } };
 
-            struct Ops
-              def build(n: Int64, acc: Arc<List>) -> Arc<List> =
-                if n <= 0 then acc
-                else Ops::build(n - 1, Arc::new(List::Cons { head = n, tail = acc }))
+            build = λ (n: i64, acc: Arc(List)) Arc(List) =>
+              if (n <= 0)
+                acc
+              else
+                build(n - 1, arc.new(List.Cons { head = n, tail = acc }));
 
-              def lmap(xs: Arc<List>) -> Arc<List> =
-                match xs.get() with
-                  | List::Nil -> Arc::new(List::Nil)
-                  | List::Cons { head, tail } ->
-                    Arc::new(List::Cons { head = head + 1, tail = Ops::lmap(tail) })
+            lmap = λ (xs: Arc(List)) Arc(List) =>
+              match (arc.get(xs)) {
+                List.Nil => arc.new(List.Nil),
+                List.Cons { head, tail } =>
+                  arc.new(List.Cons { head = head + 1, tail = lmap(tail) }),
+              };
 
-              def lfilter(xs: Arc<List>) -> Arc<List> =
-                match xs.get() with
-                  | List::Nil -> Arc::new(List::Nil)
-                  | List::Cons { head, tail } ->
-                    if head % 2 == 0 then
-                      Arc::new(List::Cons { head = head, tail = Ops::lfilter(tail) })
-                    else
-                      Ops::lfilter(tail)
+            lfilter = λ (xs: Arc(List)) Arc(List) =>
+              match (arc.get(xs)) {
+                List.Nil => arc.new(List.Nil),
+                List.Cons { head, tail } =>
+                  if (head % 2 == 0)
+                    arc.new(List.Cons { head = head, tail = lfilter(tail) })
+                  else
+                    lfilter(tail),
+              };
 
-              def lappend(xs: Arc<List>, ys: Arc<List>) -> Arc<List> =
-                match xs.get() with
-                  | List::Nil -> ys
-                  | List::Cons { head, tail } ->
-                    Arc::new(List::Cons { head = head, tail = Ops::lappend(tail, ys) })
+            lappend = λ (xs: Arc(List), ys: Arc(List)) Arc(List) =>
+              match (arc.get(xs)) {
+                List.Nil => ys,
+                List.Cons { head, tail } =>
+                  arc.new(List.Cons { head = head, tail = lappend(tail, ys) }),
+              };
 
-              def even_map(xs: Arc<List>) -> Arc<List> =
-                match xs.get() with
-                  | List::Nil -> Arc::new(List::Nil)
-                  | List::Cons { head, tail } ->
-                    Arc::new(List::Cons { head = head + 1, tail = Ops::odd_map(tail) })
+            even_map = λ (xs: Arc(List)) Arc(List) =>
+              match (arc.get(xs)) {
+                List.Nil => arc.new(List.Nil),
+                List.Cons { head, tail } =>
+                  arc.new(List.Cons { head = head + 1, tail = odd_map(tail) }),
+              };
 
-              def odd_map(xs: Arc<List>) -> Arc<List> =
-                match xs.get() with
-                  | List::Nil -> Arc::new(List::Nil)
-                  | List::Cons { head, tail } ->
-                    Arc::new(List::Cons { head = head + 2, tail = Ops::even_map(tail) })
+            odd_map = λ (xs: Arc(List)) Arc(List) =>
+              match (arc.get(xs)) {
+                List.Nil => arc.new(List.Nil),
+                List.Cons { head, tail } =>
+                  arc.new(List.Cons { head = head + 2, tail = even_map(tail) }),
+              };
 
-              def lsum(xs: Arc<List>, acc: Int64) -> Int64 =
-                match xs.get() with
-                  | List::Nil -> acc
-                  | List::Cons { head, tail } -> Ops::lsum(tail, acc + head)
+            lsum = λ (xs: Arc(List), acc: i64) i64 =>
+              match (arc.get(xs)) {
+                List.Nil => acc,
+                List.Cons { head, tail } => lsum(tail, acc + head),
+              };
 
-              def inc_tree(t: Arc<Tree>) -> Arc<Tree> =
-                match t.get() with
-                  | Tree::Leaf { v } -> Arc::new(Tree::Leaf { v = v + 1 })
-                  | Tree::Node { left, right } ->
-                    Arc::new(Tree::Node { left = Ops::inc_tree(left), right = Ops::inc_tree(right) })
+            inc_tree = λ (t: Arc(Tree)) Arc(Tree) =>
+              match (arc.get(t)) {
+                Tree.Leaf { v } => arc.new(Tree.Leaf { v = v + 1 }),
+                Tree.Node { left, right } =>
+                  arc.new(Tree.Node { left = inc_tree(left), right = inc_tree(right) }),
+              };
 
-              def sum_tree(t: Arc<Tree>) -> Int64 =
-                match t.get() with
-                  | Tree::Leaf { v } -> v
-                  | Tree::Node { left, right } -> Ops::sum_tree(left) + Ops::sum_tree(right)
+            sum_tree = λ (t: Arc(Tree)) i64 =>
+              match (arc.get(t)) {
+                Tree.Leaf { v } => v,
+                Tree.Node { left, right } => sum_tree(left) + sum_tree(right),
+              };
             """)
         trmc_body = textwrap.dedent("""\
-            let nil = Arc::new(List::Nil) in
-            let _ = nil.get() in
-            let xs = Ops::build(1000000, nil) in
-            let mapped = Ops::lmap(xs) in
-            let filtered = Ops::lfilter(mapped) in
-            let s1 = Ops::lsum(filtered, 0) in
-            let a = Ops::build(250000, Arc::new(List::Nil)) in
-            let b = Ops::build(250000, Arc::new(List::Nil)) in
-            let s2 = Ops::lsum(Ops::even_map(Ops::lappend(a, b)), 0) in
-            let sh = Ops::build(10, Arc::new(List::Nil)) in
-            let sh2 = Ops::lmap(sh) in
-            let s3 = Ops::lsum(sh, 0) + Ops::lsum(sh2, 0) in
-            let t = Arc::new(Tree::Node {
-              left = Arc::new(Tree::Leaf { v = 3 }),
-              right = Arc::new(Tree::Leaf { v = 4 }),
-            }) in
-            let t_shared = Ops::inc_tree(t) in
-            let t_uniq = Ops::inc_tree(t_shared) in
-            let s4 = Ops::sum_tree(t) + Ops::sum_tree(t_uniq) in
-            Print::print(fmt("{} {} {} {}\\n", s1, s2, s3, s4))
-            """)
+            (
+              nil = arc.new(List.Nil);
+              _ = arc.get(nil);
+              xs = build(1000000, nil);
+              mapped = lmap(xs);
+              filtered = lfilter(mapped);
+              s1 = lsum(filtered, 0);
+              a = build(250000, arc.new(List.Nil));
+              b = build(250000, arc.new(List.Nil));
+              s2 = lsum(even_map(lappend(a, b)), 0);
+              sh = build(10, arc.new(List.Nil));
+              sh2 = lmap(sh);
+              s3 = lsum(sh, 0) + lsum(sh2, 0);
+              t = arc.new(
+                Tree.Node {
+                  left = arc.new(Tree.Leaf { v = 3 }),
+                  right = arc.new(Tree.Leaf { v = 4 }),
+                },
+              );
+              t_shared = inc_tree(t);
+              t_uniq = inc_tree(t_shared);
+              s4 = sum_tree(t) + sum_tree(t_uniq);
+              print(fmt("{} {} {} {}\\n", s1, s2, s3, s4))
+            )""")
         trmc_prog = compile_text(main_program(trmc_body, trmc_decls))
         by_name = {f.name: f for f in trmc_prog.functions}
-        # Immortal `ConstArc` emitted for `Arc::new(List::Nil)`.
+        # Immortal `ConstArc` emitted for `arc.new(List.Nil)`.
         self.assertTrue(
             any(
                 isinstance(s, mir.ConstArc)
-                for s in perceus.iter_stmts(by_name["main.Main.main"].body)
+                for s in perceus.iter_stmts(by_name["main"].body)
             )
         )
         # TRMC `$into` variants generated with `WriteArcHole(..., reuse=...)` + `TailCall`.
         for fn_name in (
-            "main.Ops.lmap$into",
-            "main.Ops.lfilter$into",
-            "main.Ops.lappend$into",
-            "main.Ops.even_map$into",
-            "main.Ops.odd_map$into",
+            "lmap$into",
+            "lfilter$into",
+            "lappend$into",
+            "even_map$into",
+            "odd_map$into",
         ):
             self.assertIn(fn_name, by_name)
-            stmts = perceus.iter_stmts(by_name[fn_name].body)
+            stmts = list(perceus.iter_stmts(by_name[fn_name].body))
             self.assertTrue(any(isinstance(s, mir.DropReuse) for s in stmts))
             self.assertTrue(
                 any(
@@ -2089,7 +2074,7 @@ class BackendTests(unittest.TestCase):
             self.assertTrue(any(isinstance(s, mir.TailCall) for s in stmts))
         # `inc_tree` also TRMC-specializes its right spine (`inc_tree$into`), reusing
         # `DropReuse` tokens via BOTH `AllocArc(reuse=...)` (Leaf) and `WriteArcHole(reuse=...)` (Node)!
-        inc_stmts = perceus.iter_stmts(by_name["main.Ops.inc_tree$into"].body)
+        inc_stmts = list(perceus.iter_stmts(by_name["inc_tree$into"].body))
         self.assertTrue(any(isinstance(s, mir.DropReuse) for s in inc_stmts))
         self.assertTrue(
             any(isinstance(s, mir.AllocArc) and s.reuse is not None for s in inc_stmts)
@@ -2101,32 +2086,31 @@ class BackendTests(unittest.TestCase):
             )
         )
         # `lmap` keeps `xs` owned (for reuse) and `lsum` keeps `xs` owned (for TCO).
-        self.assertEqual(by_name["main.Ops.lmap"].borrowed_params, ())
-        self.assertEqual(by_name["main.Ops.lsum"].borrowed_params, ())
+        self.assertEqual(by_name["lmap"].borrowed_params, ())
+        self.assertEqual(by_name["lsum"].borrowed_params, ())
 
         # 3. TCO-preserving borrowed parameters: zero `Retain` at call sites & `TailCall` preserved,
         #    plus mixed borrowed + owned same-variable call.
         borrow_decls = textwrap.dedent("""\
-            struct ReadOps
-              def sum_at(s: Span<Int64>, i: USize, acc: Int64) -> Int64 =
-                if i >= s.len() then acc
-                else ReadOps::sum_at(s, i + 1, acc + s[i])
+            sum_at = λ (s: Span(i64), i: usize, acc: i64) i64 =>
+              if (i >= span.len(s)) acc else sum_at(s, i + 1, acc + s[i]);
 
-              def mix(borrowed: Span<Int64>, owned: Span<Int64>) -> Int64 =
-                let updated = owned.set(0, 99) in
-                borrowed[0] + updated[0]
+            mix = λ (borrowed: Span(i64), owned: Span(i64)) i64 => (
+              updated = span.set(owned, 0, 99);
+              borrowed[0] + updated[0]
+            );
             """)
         borrow_body = (
-            "let arr: [4]Int64 = [1, 2, 3, 4] in "
-            "let s = arr.span() in "
-            "let r = ReadOps::sum_at(s, 0, 0) + ReadOps::sum_at(s, 0, 0) in "
-            "let m = ReadOps::mix(s, s) in "
-            "show(r + m)"
+            "(arr = the(Arr(i64, 4), [1, 2, 3, 4]);"
+            " s = array.span(arr);"
+            " r = sum_at(s, 0, 0) + sum_at(s, 0, 0);"
+            " m = mix(s, s);"
+            " show(r + m))"
         )
         borrow_prog = compile_text(main_program(borrow_body, borrow_decls))
         b_fns = {f.name: f for f in borrow_prog.functions}
-        sum_fn = b_fns["main.ReadOps.sum_at"]
-        mix_fn = b_fns["main.ReadOps.mix"]
+        sum_fn = b_fns["sum_at"]
+        mix_fn = b_fns["mix"]
         self.assertEqual(sum_fn.borrowed_params, (sum_fn.param_locals[0],))
         self.assertTrue(
             any(isinstance(s, mir.TailCall) for s in perceus.iter_stmts(sum_fn.body))
@@ -2135,7 +2119,7 @@ class BackendTests(unittest.TestCase):
         # Calling `sum_at(s, ...)` twice retains nothing; only `mix(s, s)` retains, once.
         main_retains = [
             s
-            for s in perceus.iter_stmts(b_fns["main.Main.main"].body)
+            for s in perceus.iter_stmts(b_fns["main"].body)
             if isinstance(s, mir.Retain)
         ]
         self.assertEqual(len(main_retains), 1)
@@ -2157,7 +2141,7 @@ def run_cli(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
         mock.patch("sys.argv", ["volute", *args]),
     ):
         try:
-            cli.main()
+            cli.run()
         except SystemExit as exit_:
             code = exit_.code
     returncode = code if isinstance(code, int) else 0 if code is None else 1
@@ -2171,26 +2155,25 @@ def main_program(body: str, declarations: str = "") -> str:
     return "\n".join(
         (
             declarations,
-            'struct Print extern def print(text: Text) from "volute_runtime__print_utf8"',
-            "struct Main",
-            '  def show<T: Display>(value: T) = Print::print(fmt("{}\\n", value))',
-            "  def main() =",
-            textwrap.indent(body.replace("show(", "Main::show("), "    "),
+            'print = extern Π (text: Text) unit from "volute_runtime__print_utf8";',
+            "show = λ [T: Type, impl d: Display(T)] (value: T) =>"
+            ' print(fmt("{}\\n", value));',
+            f"main = λ () => {body};",
         )
     )
 
 
 def elaborate_text(
     text: str, config: vocab.BuildConfig = vocab.DEFAULT_CONFIG
-) -> tir.Program:
+) -> core.Program:
     parsed = parser.Parser().program_from_file("main", parse(text))
-    return tir.elaborate(parsed, "Main", config)
+    return elaborator.elaborate(parsed, "main", config)
 
 
 def compile_text(
     text: str, config: vocab.BuildConfig = vocab.DEFAULT_CONFIG
 ) -> mir.Program:
-    return perceus.apply(mir.lower(elaborate_text(text, config)))
+    return perceus.apply(mir.lower(tir.specialize(elaborate_text(text, config))))
 
 
 def load_program(files: dict[str, str], entry: str = "app/main.volute") -> mir.Program:
@@ -2201,7 +2184,8 @@ def load_program(files: dict[str, str], entry: str = "app/main.volute") -> mir.P
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             (root / name).write_text(textwrap.dedent(text))
         parsed = parser.Parser().parse_program(root / entry, root / "src")
-        return perceus.apply(mir.lower(tir.elaborate(parsed, "Main")))
+        checked = elaborator.elaborate(parsed, "main", vocab.DEFAULT_CONFIG)
+        return perceus.apply(mir.lower(tir.specialize(checked)))
 
 
 def parse(text: str) -> ast.File:

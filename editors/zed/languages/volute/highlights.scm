@@ -1,8 +1,48 @@
 ; Of the patterns that capture a node, the last one colors it.
 
-(tid) @type
+(param
+  name: (name) @variable.parameter)
 
-(primitive_type) @type.builtin
+(field_decl
+  name: (name) @property)
+
+(field_init
+  name: (name) @property)
+
+(field_pattern
+  name: (name) @property)
+
+(field_expr
+  member: (name) @property)
+
+(binding
+  name: (name) @function
+  value: (lambda_expr))
+
+(local_binding
+  name: (name) @function
+  value: (lambda_expr))
+
+(call_expr
+  function: (name_expr
+    name: (name) @function))
+
+(call_expr
+  function: (field_expr
+    member: (name) @function))
+
+(colon_call_expr
+  function: (name) @function.method)
+
+; A type is a value like any other, so only its name tells it apart: the
+; builtin ones are known, and the rest begin with a capital by convention.
+((name) @type
+  (#match? @type "^[A-Z]"))
+
+((name) @type.builtin
+  (#any-of? @type.builtin
+    "i8" "i16" "i32" "i64" "u8" "u16" "u32" "u64" "usize" "f32" "f64" "bool" "unit"
+    "never" "Type" "Arr" "Arc" "Span" "Ptr" "Cont"))
 
 (comment) @comment
 
@@ -18,18 +58,11 @@
   "false"
 ] @boolean
 
-; The grammar's reserved words but the booleans.
+; The grammar's reserved words but the booleans, and the two glyphs.
 [
   "struct"
   "enum"
-  "self"
-  "trait"
   "impl"
-  "for"
-  "def"
-  "noa"
-  "let"
-  "in"
   "export"
   "import"
   "derive"
@@ -37,16 +70,16 @@
   "fmt"
   "include_str"
   "match"
-  "with"
   "and"
   "or"
+  "await"
   "if"
-  "then"
   "else"
   "extern"
   "intrinsic"
   "from"
-  "await"
+  "λ"
+  "Π"
 ] @keyword
 
 [
@@ -69,7 +102,7 @@
   "!"
   "~"
   "="
-  "->"
+  "=>"
 ] @operator
 
 [
@@ -85,52 +118,5 @@
   ","
   "."
   ":"
-  "::"
   ";"
 ] @punctuation.delimiter
-
-(formal_list
-  [
-    "<"
-    ">"
-  ] @punctuation.bracket)
-
-(type_argument_list
-  [
-    "<"
-    ">"
-  ] @punctuation.bracket)
-
-(param
-  name: (lid) @variable.parameter)
-
-(field_decl
-  declaration: (param
-    name: (lid) @property))
-
-(record_field
-  name: (lid) @property)
-
-(field_pattern
-  name: (lid) @property)
-
-(dot_expr
-  member: (lid) @property)
-
-(def
-  name: (lid) @function)
-
-(abstract_def
-  name: (lid) @function)
-
-(extern_def
-  name: (lid) @function)
-
-(intrinsic_def
-  name: (lid) @function)
-
-(method_call_expr
-  method: (lid) @function.method)
-
-(static_method_call_expr
-  method: (lid) @function.method)

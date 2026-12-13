@@ -1,36 +1,32 @@
-trait Convert<To> =
-  def convert(self) -> To
+Convert = λ (T: Type, To: Type) => struct { convert: Π (it: T) To };
 
-impl Int32: Convert<Float32> =
-  def convert(self) -> Float32 = Float32(self)
+impl _ = Convert(i32, f32) { convert = λ (it) => f32(it) };
 
-impl Int32: Convert<Text> =
-  def convert(self) -> Text = fmt("int({})", self)
+impl _ = Convert(i32, Text) { convert = λ (it) => fmt("int({})", it) };
 
-impl Int32: Convert<Int64> =
-  def convert(self) -> Int64 = Int64(self)
+impl _ = Convert(i32, i64) { convert = λ (it) => i64(it) };
 
-struct Helpers
-  def convert_via<A, B: Convert<A>>(b: B) -> A = b.convert()
+convert = λ [T: Type, To: Type, impl c: Convert(T, To)] (it: T) To => c.convert(it);
 
-trait Feed<T> =
-  def feed(self, item: T) -> Int64
+Feed = λ (S: Type, T: Type) => struct { feed: Π (it: S, item: T) i64 };
 
-struct Holder<A> { acc: A }
+Holder = λ (A: Type) => struct { acc: A };
 
-for<A: Add, B: Convert<A>>
-impl Holder<A>: Feed<B> =
-  def feed(self, item: B) -> Int64 =
-    let _ = self.acc + item.convert() in
+impl _ = λ [A: Type, B: Type, impl a: Add(A, A, A), impl c: Convert(B, A)] => Feed(Holder(A), B) {
+  feed = λ (it, item) => (
+    _ = it.acc + c.convert(item);
     42
+  ),
+};
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+feed = λ [S: Type, T: Type, impl f: Feed(S, T)] (it: S, item: T) i64 => f.feed(it, item);
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-  def main() =
-    let h = Holder<Int64> { acc = 10 } in
-    let n: Int32 = 5 in
-    Main::show(h.feed(n))
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+
+main = λ () => (
+  h = Holder(i64) { acc = 10 };
+  n = the(i32, 5);
+  show(feed(h, n))
+);

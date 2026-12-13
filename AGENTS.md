@@ -96,47 +96,46 @@ All advice applies to both Python and Volute unless explicitly specified or inap
         per-line.
     -   Use `bazelisk run //bazel:format` to enforce formatting.
 
--   (Volute) Indent by two spaces. Use ML-style `let ... in` bindings and `;` for sequencing:
+-   (Volute) Indent by two spaces. A block is in parentheses: each binding or expression in it ends with `;`, and
+    its last expression is its value:
 
     ```volute
-    let big_value =
-      let x = 42 in
-      let y = 44 in
+    big_value = (
+      x = 42;
+      y = 44;
       x + y
-    in
-    big_value
+    );
     ```
 
--   (Volute) Write inherent methods directly under `struct` or `enum` (no `=`), indented by two spaces, and indent
-    `|` arms by two spaces under both `enum` and `match`:
+-   (Volute) A function on a type is a plain function that takes it first, bound near the type. A `match` opens
+    on the line of its `=>`, with one arm on each line:
 
     ```volute
-    enum Shape
-      | Circle { radius: Float64 }
-      | Rect { width: Float64, height: Float64 }
+    Shape = enum { Circle { radius: f64 }, Rect { width: f64, height: f64 } };
 
-      def area(self) noa -> Float64 =
-        match self with
-          | Shape::Circle { radius } -> 3.14159 * radius * radius
-          | Shape::Rect { width, height } -> width * height
+    area = λ (shape: Shape) f64 => match (shape) {
+      Shape.Circle { radius } => 3.14159 * radius * radius,
+      Shape.Rect { width, height } => width * height,
+    };
     ```
 
--   (Volute) Put an impl's `for<...>` clause on its own line, just before the `impl` line:
+-   (Volute) Write an instance as `impl _ =` and its typeclass applied. An instance for many types is a function
+    with only a square pack:
 
     ```volute
-    for<T: Named>
-    impl T: Shout =
-      def shout(self) -> Text = self.greeting()
+    impl _ = λ [T: Type, impl n: Named(T)] => Shout(T) { shout = λ (it) => n.name(it) };
     ```
 
--   (Volute) Write a struct on one line when it fits: `struct Vec3f { x: Float32, y: Float32, z: Float32 }`,
-    and `struct Marker` with no fields. When it does not fit, put one field per line, commas first:
+-   (Volute) Write a struct on one line when it fits: `Vec3f = struct { x: f32, y: f32, z: f32 };`, and
+    `Marker = struct {};` with no fields. When it does not fit, end its last field with a comma, which puts one
+    field on each line:
 
     ```volute
-    struct Vec3f
-    { x: Float32
-    , y: Float32
-    , z: Float32 }
+    Vec3f = struct {
+      x: f32,
+      y: f32,
+      z: f32,
+    };
     ```
 
 -   (Python) Target Python 3.14, don't worry about backward compatibility:

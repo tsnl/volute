@@ -1,48 +1,46 @@
-enum Maybe
-  | Just { value: Arc<Int64> }
-  | Empty
+Maybe = enum { Just { value: Arc(i64) }, Empty };
 
-struct PairOpt { opt: Option<Arc<Int64>>, n: Int64 }
+PairOpt = struct { opt: Option(Arc(i64)), n: i64 };
 
-struct PairMaybe { m: Maybe, n: Int64 }
+PairMaybe = struct { m: Maybe, n: i64 };
 
-struct OptOps
-  def touch(
-    a: Option<Arc<Int64>>,
-    b: PairOpt,
-    c: PairMaybe,
-    d: Option<Cont<Int32>>,
-  ) -> Int64 =
-    let x: Int64 =
-      match a with
-        | Option::None -> 0
-        | Option::Some { value } -> value.get()
-    in
-    let y: Int64 =
-      match b.opt with
-        | Option::None -> 0
-        | Option::Some { value } -> value.get()
-    in
-    let z: Int64 =
-      match c.m with
-        | Maybe::Empty -> 0
-        | Maybe::Just { value } -> value.get()
-    in
-    let _ = d in
-    x + y + z + b.n + c.n
+touch = λ (a: Option(Arc(i64)), b: PairOpt, c: PairMaybe, d: Option(Cont(i32))) i64 => (
+  x = the(
+    i64,
+    match (a) {
+      Option(Arc(i64)).None => 0,
+      Option(Arc(i64)).Some { value } => arc.get(value),
+    },
+  );
+  y = the(
+    i64,
+    match (b.opt) {
+      Option(Arc(i64)).None => 0,
+      Option(Arc(i64)).Some { value } => arc.get(value),
+    },
+  );
+  z = the(
+    i64,
+    match (c.m) {
+      Maybe.Empty => 0,
+      Maybe.Just { value } => arc.get(value),
+    },
+  );
+  _ = d;
+  x + y + z + b.n + c.n
+);
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-  def main() =
-    let a: Option<Arc<Int64>> = Option::Some { value = Arc::new(10) } in
-    let b = PairOpt { opt = a, n = 2 } in
-    let c = PairMaybe { m = Maybe::Just { value = Arc::new(30) }, n = 3 } in
-    let d: Option<Cont<Int32>> = Option::None in
-    let e: Option<Arc<Int64>> = Option::None in
-    let f = PairOpt { opt = e, n = 1 } in
-    let g = PairMaybe { m = Maybe::Empty, n = 4 } in
-    Main::show(OptOps::touch(a, b, c, d) + OptOps::touch(e, f, g, d))
+main = λ () => (
+  a = Option(Arc(i64)).Some { value = arc.new(10) };
+  b = PairOpt { opt = a, n = 2 };
+  c = PairMaybe { m = Maybe.Just { value = arc.new(30) }, n = 3 };
+  d = Option(Cont(i32)).None;
+  e = Option(Arc(i64)).None;
+  f = PairOpt { opt = e, n = 1 };
+  g = PairMaybe { m = Maybe.Empty, n = 4 };
+  show(touch(a, b, c, d) + touch(e, f, g, d))
+);

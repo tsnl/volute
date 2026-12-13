@@ -1,22 +1,21 @@
-# Polymorphic structs, methods, and named construction.
+# Types and functions that take types.
 
-struct Main
-  def main() =
-    let box = Box<Int32> { value = 42 } in
-    let nested: Box<Box<Int32>> = Box { value = box } in
-    let number = Identity::apply<Int32>(nested.get().get()) in
-    let text = Identity::apply("hello\n") in
-    Print::print(fmt("{} {}", number, box.keep::<Text>(text)))
+main = λ () => (
+  box = Box(i32) { value = 42 };
+  nested = Box(Box(i32)) { value = box };
+  number = identity(nested:get():get());
+  text = identity("hello\n");
+  print(fmt("{} {}", number, box:keep(text)))
+);
 
 # A value with its type preserved.
-struct Box<T> { value: T }
-  def get(self) noa -> T = self.value
+Box = λ (T: Type) => struct { value: T };
 
-  # A method with its own type parameter.
-  def keep<U>(self, other: U) noa -> U = other
+get = λ [T: Type] (box: Box(T)) T => box.value;
 
-struct Identity
-  def apply<T>(value: T) noa -> T = value
+# A function may name a type it does not use.
+keep = λ [T: Type, U: Type] (box: Box(T), other: U) U => other;
 
-struct Print
-  extern def print(text: Text) noa from "volute_runtime__print_utf8"
+identity = λ [T: Type] (value: T) T => value;
+
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";

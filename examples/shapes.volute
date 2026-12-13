@@ -1,28 +1,27 @@
 # Enums and pattern matching.
 
-struct Main
-  def main() =
-    let shapes = [
-      Shape::Circle { radius = 2 },
-      Shape::Rect { width = 3, height = 4 },
-      Shape::Empty,
-    ] in
-    Print::print(fmt("total area {}\n", ShapeDemo::total(shapes, 0, 0)))
+main = λ () => (
+  shapes = [
+    Shape.Circle { radius = 2 },
+    Shape.Rect { width = 3, height = 4 },
+    Shape.Empty,
+  ];
+  print(fmt("total area {}\n", total(shapes, 0, 0)))
+);
 
-struct ShapeDemo
-  def total(shapes: [3]Shape, index: USize, sum: Int32) noa -> Int32 = if index >= shapes.len() then sum else ShapeDemo::total(shapes, index + 1, sum + shapes[index].area())
+total = λ (shapes: Arr(Shape, 3), index: usize, sum: i32) i32 => if (index >= array.len(shapes)) sum else total(shapes, index + 1, sum + area(shapes[index]));
 
-enum Shape
-  | Circle { radius: Int32 }
-  | Rect { width: Int32, height: Int32 }
-  | Empty
+Shape = enum {
+  Circle { radius: i32 },
+  Rect { width: i32, height: i32 },
+  Empty,
+};
 
-  # Areas in whole units, with pi taken as 3.
-  def area(self) noa -> Int32 =
-    match self with
-      | Shape::Circle { radius } -> 3 * radius * radius
-      | Shape::Rect { width, height } -> width * height
-      | Shape::Empty -> 0
+# Areas in whole units, with pi taken as 3.
+area = λ (shape: Shape) i32 => match (shape) {
+  Shape.Circle { radius } => 3 * radius * radius,
+  Shape.Rect { width, height } => width * height,
+  Shape.Empty => 0,
+};
 
-struct Print
-  extern def print(text: Text) noa from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";

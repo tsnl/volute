@@ -1,28 +1,22 @@
-enum Color
-  | Red
-  | Green
-  | Rgb { r: Int32, g: Int32, b: Int32 }
+Color = enum { Red, Green, Rgb { r: i32, g: i32, b: i32 } };
 
-  def score(self) -> Int32 =
-    match self with
-      | Color::Red -> 1
-      | Color::Green -> (2 | 8)
-      | Color::Rgb { r, g = 0, b } -> r + b
-      | Color::Rgb { r, g } -> r * g
+score = λ (it: Color) i32 => match (it) {
+  Color.Red => 1,
+  Color.Green => (2 | 8),
+  Color.Rgb { r, g = 0, b } => r + b,
+  Color.Rgb { r, g } => r * g,
+};
 
-struct Point { x: Int32, y: Int32 }
+Point = struct { x: i32, y: i32 };
 
-struct Main
-  def at(p: Point) -> Int32 =
-    match p with
-      | Point { x = 0, y } -> y
-      | Point { x, y = 1 } -> x * 10
-      | _ -> -1
+at = λ (p: Point) i32 => match (p) {
+  Point { x = 0, y } => y,
+  Point { x, y = 1 } => x * 10,
+  _ => -1,
+};
 
-  def value() -> Int32 = Color::Red.score()
+value = λ () i32 => score(Color.Red);
 
-impl Main =
-  def main() = ValuePrint::print(fmt("{}\n", Main::value()))
+main = λ () => print(fmt("{}\n", value()));
 
-struct ValuePrint
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";

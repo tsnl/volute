@@ -1,59 +1,55 @@
-struct extern Guard
-  extern def make(id: Int32) -> Guard from "test_guard"
+Guard = extern struct;
 
-  extern def id(self) -> Int32 from "test_guard_id"
+make = extern Π (id: i32) Guard from "test_guard";
 
-enum List
-  | Nil
-  | Cons { g: Guard, label: Text, n: Int64, tail: Arc<List> }
+guard_id = extern Π (it: Guard) i32 from "test_guard_id";
 
-struct Ops
-  def step(n: Int64, k: Cont<Int64>) =
-    if n == 3 then
-      let _ = k in
-      Print::print("abort_at_3\n")
-    else
-      k.resume(n * 10)
+List = enum { Nil, Cons { g: Guard, label: Text, n: i64, tail: Arc(List) } };
 
-  def build(n: Int64, acc: Arc<List>) -> Arc<List> =
-    if n <= 0 then
-      acc
-    else
-      Ops::build(
-        n - 1,
-        Arc::new(List::Cons {
-          g = Guard::make(Int32(n)),
-          label = fmt("in{}", n),
-          n = n,
-          tail = acc,
-        }),
-      )
+step = λ (n: i64, k: Cont(i64)) =>
+  if (n == 3) (
+    _ = k;
+    print("abort_at_3\n")
+  ) else
+    cont.resume(k, n * 10);
 
-  def trmc_map(xs: Arc<List>) -> Arc<List> =
-    match xs.get() with
-      | List::Nil -> Arc::new(List::Nil)
-      | List::Cons { g, label, n, tail } ->
-        let v = await Ops::step(n) in
-        let _ = g in
-        Arc::new(List::Cons {
-          g = Guard::make(Int32(v)),
-          label = label.concat("!"),
-          n = v,
-          tail = Ops::trmc_map(tail),
-        })
+build = λ (n: i64, acc: Arc(List)) Arc(List) =>
+  if (n <= 0)
+    acc
+  else build(
+    n - 1,
+    arc.new(
+      List.Cons {
+        g = make(i32(n)),
+        label = fmt("in{}", n),
+        n = n,
+        tail = acc,
+      },
+    ),
+  );
 
-struct Driver
+trmc_map = λ (xs: Arc(List)) Arc(List) => match (arc.get(xs)) {
+  List.Nil => arc.new(List.Nil),
+  List.Cons { g, label, n, tail } => (
+    v = await step(n);
+    _ = g;
+    arc.new(
+      List.Cons {
+        g = make(i32(v)),
+        label = text.concat(label, "!"),
+        n = v,
+        tail = trmc_map(tail),
+      },
+    )
+  ),
+};
 
-impl Driver: TaskFn =
-  def run(self) =
-    let xs = Ops::build(4, Arc::new(List::Nil)) in
-    let _ = Ops::trmc_map(xs) in
-    Print::print("UNREACHABLE\n")
+driver = λ () => (
+  xs = build(4, arc.new(List.Nil));
+  _ = trmc_map(xs);
+  print("UNREACHABLE\n")
+);
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
-
-  def main() = Task::start(Driver {}, Task::default_stack_size()).run()
+main = λ () => task.run(task.start(driver, task.default_stack_size));

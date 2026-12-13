@@ -1,0 +1,33 @@
+# `Arr(T, n)`: `n` values of `T` held inline.
+
+export { len, span, fill }
+
+import {
+  prelude.core { Index, Eq }
+}
+
+# How many values the array holds, which its type says.
+len = intrinsic Π [T: Type, n: usize] (it: Arr(T, n)) usize from "array_len";
+
+# The array's values, moved to the heap.
+span = intrinsic Π [T: Type, n: usize] (it: Arr(T, n)) Span(T) from "array_span";
+
+# An array of `n` copies of `value`.
+fill = intrinsic Π [T: Type] (n: usize, value: T) Arr(T, n) from "array_fill";
+
+at = intrinsic Π [T: Type, n: usize] (it: Arr(T, n), index: usize) T from "array_index";
+
+impl _ = λ [T: Type, n: usize] => Index(Arr(T, n), usize, T) { index = at };
+
+eq_from = λ [T: Type, n: usize, impl e: Eq(T)] (a: Arr(T, n), b: Arr(T, n), index: usize) bool =>
+  if (index >= n)
+    true
+  else if (a[index] != b[index])
+    false
+  else
+    eq_from(a, b, index + 1);
+
+# Arrays of one length are equal when their elements are, in order.
+impl _ = λ [T: Type, n: usize, impl e: Eq(T)] => Eq(Arr(T, n)) {
+  eq = λ (a, b) => eq_from(a, b, 0),
+};

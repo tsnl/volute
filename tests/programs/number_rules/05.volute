@@ -1,10 +1,9 @@
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+main = λ () => (
+  n = the(i64, 5);
+  show(n == -1);
+  show(-1 + n)
+);
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-  def main() =
-    let n: Int64 = 5 in
-    Main::show(n == -1);
-    Main::show(-1 + n)
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";

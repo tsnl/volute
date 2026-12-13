@@ -15,15 +15,15 @@ load("@rules_python//python:defs.bzl", "py_test")
 # Public API
 #
 
-def volute_binary(name, src, entry = "Main", deps = [], **kwargs):
-    """An executable that runs `entry`'s `main`, in the program that `src` begins.
+def volute_binary(name, src, entry = "main", deps = [], **kwargs):
+    """An executable that runs `entry`, in the program that `src` begins.
 
     `deps` are the `volute_library` targets `src` imports, and the
-    `cc_library` targets that define its `extern def`s.
+    `cc_library` targets that define its externs.
     """
     _volute_program(name, src, entry, deps, kwargs)
 
-def volute_test(name, src, out = None, entry = "Main", deps = [], **kwargs):
+def volute_test(name, src, out = None, entry = "main", deps = [], **kwargs):
     """A test that runs a program like `volute_binary`'s and checks how it ends.
 
     Args:
@@ -32,7 +32,7 @@ def volute_test(name, src, out = None, entry = "Main", deps = [], **kwargs):
       out: a file holding exactly what the program must print, with nothing on
         stderr (where the runtime reports a leak) and exit status 0. Without
         it, the program must fail: trap or exit non-zero.
-      entry: the struct whose `main` the program runs.
+      entry: the function the program runs.
       deps: as `volute_binary`'s.
       **kwargs: what every test takes, such as `tags`.
     """
@@ -75,7 +75,7 @@ volute_library = rule(
         ),
         "deps": attr.label_list(
             providers = [[VoluteInfo], [CcInfo]],
-            doc = "The `volute_library` targets these modules import, and the `cc_library` targets that define their `extern def`s.",
+            doc = "The `volute_library` targets these modules import, and the `cc_library` targets that define their externs.",
         ),
     },
     provides = [VoluteInfo, CcInfo],
@@ -144,6 +144,13 @@ def _compile_llvm_ir(ctx, ll):
         user_compile_flags = ctx.fragments.cpp.copts + [
             "-Wno-override-module",
             "-Wno-unused-command-line-argument",
+            # The register allocator of an optimized build, at every level.
+            # The fast one that -O0 would use reloads a spilled value between
+            # a call and the stack adjustment after it. On aarch64 it reads
+            # that value from a stack pointer the `tailcc` callee has just
+            # moved, by popping the arguments it was passed on the stack.
+            "-mllvm",
+            "-optimize-regalloc",
         ],
         source_file = ll.path,
         output_file = obj.path,
@@ -189,7 +196,7 @@ _volute_compile = rule(
     implementation = _volute_compile_impl,
     attrs = {
         "src": attr.label(mandatory = True, allow_single_file = [".volute"]),
-        "entry": attr.string(default = "Main"),
+        "entry": attr.string(default = "main"),
         "deps": attr.label_list(providers = [[VoluteInfo], [CcInfo]]),
         "_compiler": attr.label(
             default = Label("//volute:volutec"),

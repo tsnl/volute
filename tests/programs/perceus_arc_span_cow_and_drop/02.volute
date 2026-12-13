@@ -1,10 +1,5 @@
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
-
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
-
-  def main() =
-    let s = [1, 2, 3].span() in
-    let _ = s.subspan(2, 2) in
-    ()
+main = λ () => (
+  s = array.span([1, 2, 3]);
+  _ = span.subspan(s, 2, 2);
+  ()
+);

@@ -1,26 +1,21 @@
-struct extern Guard
-  extern def make(id: Int32) -> Guard from "test_guard"
+Guard = extern struct;
 
-  extern def id(self) -> Int32 from "test_guard_id"
+make = extern Π (id: i32) Guard from "test_guard";
 
-struct Abort
-  def stop(k: Cont<Never>) =
-    let _ = k in
-    Print::print("stopped\n")
+guard_id = extern Π (it: Guard) i32 from "test_guard_id";
 
-struct NeverBody
+stop = λ (k: Cont(never)) => (
+  _ = k;
+  print("stopped\n")
+);
 
-impl NeverBody: TaskFn =
-  def run(self) =
-    let g = Guard::make(1) in
-    let label = fmt("n{}", 1) in
-    let x: Int32 = if false then 1 else await Abort::stop() in
-    Print::print(fmt("UNREACHABLE {} {} {}\n", x, g.id(), label))
+never_body = λ () => (
+  g = make(1);
+  label = fmt("n{}", 1);
+  x = the(i32, if (false) 1 else await stop());
+  print(fmt("UNREACHABLE {} {} {}\n", x, guard_id(g), label))
+);
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
-
-  def main() = Task::start(NeverBody {}, Task::default_stack_size()).run()
+main = λ () => task.run(task.start(never_body, task.default_stack_size));

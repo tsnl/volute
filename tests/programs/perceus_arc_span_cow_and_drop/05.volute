@@ -1,29 +1,32 @@
-struct Guard { id: Int32, label: Text }
+Guard = struct { id: i32, label: Text };
 
-struct Guards
-  def touch(a: Arc<Guard>, b: Arc<Guard>) -> Int32 = a.get().id + b.get().id
+touch = λ (a: Arc(Guard), b: Arc(Guard)) i32 => arc.get(a).id + arc.get(b).id;
 
-  def keep_one(a: Arc<Guard>, b: Arc<Guard>) -> Text =
-    let _ = a in
-    b.get().label
+keep_one = λ (a: Arc(Guard), b: Arc(Guard)) Text => (
+  _ = a;
+  arc.get(b).label
+);
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-  def main() =
-    let shared = Arc::new(Guard { id = 1, label = fmt("s{}", 1) }) in
-    let gs = [
+main = λ () => (
+  shared = arc.new(Guard { id = 1, label = fmt("s{}", 1) });
+  gs = array.span(
+    [
       Guard { id = 2, label = fmt("a{}", 2) },
       Guard { id = 3, label = fmt("b{}", 3) },
-    ].span() in
-    let gs = gs.set(0, Guard { id = 4, label = fmt("c{}", 4) }) in
-    Main::show(fmt(
+    ],
+  );
+  gs = span.set(gs, 0, Guard { id = 4, label = fmt("c{}", 4) });
+  show(
+    fmt(
       "{} {} {} {}",
-      Guards::touch(shared, shared),
-      Guards::keep_one(shared, shared),
+      touch(shared, shared),
+      keep_one(shared, shared),
       gs[0].label,
-      gs.len(),
-    ))
+      span.len(gs),
+    ),
+  )
+);

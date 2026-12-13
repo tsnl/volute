@@ -1,26 +1,25 @@
-derive(PartialEq, Eq)
-struct Point { x: Int32, y: Int32 }
+derive(Eq)
+Point = struct { x: i32, y: i32 };
 
-derive(PartialEq)
-enum Shape
-  | Circle { center: Point, radius: Float64 }
-  | Square { corner: Point, side: Int32 }
-  | Empty
+derive(Eq)
+Shape = enum {
+  Circle { center: Point, radius: f64 },
+  Square { corner: Point, side: i32 },
+  Empty,
+};
 
-derive(PartialEq, Eq)
-struct Pair<A, B> { left: A, right: B }
+derive(Eq)
+Pair = λ (A: Type, B: Type) => struct { left: A, right: B };
 
-struct Main
-  def same<T: PartialEq>(a: T, b: T) -> Bool = a == b
+same = λ [T: Type, impl e: Eq(T)] (a: T, b: T) bool => a == b;
 
-  def bit(b: Bool, place: Int32) -> Int32 = if b then place else 0
+bit = λ (b: bool, place: i32) i32 => if (b) place else 0;
 
-  def value() -> Int32 =
-    let p = Point { x = 1, y = 2 } in
-    Main::bit(p == Point { y = 2, x = 1 }, 1) + Main::bit(p != Point { x = 1, y = 3 }, 2) + Main::bit(Shape::Circle { center = p, radius = 1.5 } == Shape::Circle { radius = 1.5, center = p }, 4) + Main::bit(Shape::Circle { center = p, radius = 1.5 } == Shape::Square { corner = p, side = 1 }, 8) + Main::bit("héllo" == "héllo", 64) + Main::bit("a" != "b", 128) + Main::bit(Main::same(Pair { left = p, right = "x" }, Pair { left = p, right = "x" }), 512) + Main::bit(() == (), 1024) + Main::bit(Shape::Empty == Shape::Empty, 2048)
+value = λ () i32 => (
+  p = Point { x = 1, y = 2 };
+  bit(p == Point { y = 2, x = 1 }, 1) + bit(p != Point { x = 1, y = 3 }, 2) + bit(Shape.Circle { center = p, radius = 1.5 } == Shape.Circle { radius = 1.5, center = p }, 4) + bit(Shape.Circle { center = p, radius = 1.5 } == Shape.Square { corner = p, side = 1 }, 8) + bit("héllo" == "héllo", 64) + bit("a" != "b", 128) + bit(same(Pair(Point, Text) { left = p, right = "x" }, Pair(Point, Text) { left = p, right = "x" }), 512) + bit(() == (), 1024) + bit(Shape.Empty == Shape.Empty, 2048)
+);
 
-impl Main =
-  def main() = ValuePrint::print(fmt("{}\n", Main::value()))
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-struct ValuePrint
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+main = λ () => print(fmt("{}\n", value()));

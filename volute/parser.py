@@ -1,17 +1,16 @@
-"""Parse Volute source files and module graphs into desugared core ASTs."""
+"""Parse Volute source files and module graphs into syntax trees."""
 
 import re
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
-from typing import cast
 
 import tree_sitter
 import tree_sitter_volute
 
-from . import ast, source, vocab
+from . import ast, source
 from .excepts import InternalError, UserError
 
 __all__ = [
@@ -42,7 +41,7 @@ class Parser:
     tree_sitter_parser: tree_sitter.Parser = field(default_factory=make_ts_parser)
 
     def parse(self, file: source.File) -> ast.File:
-        """Parse one supplied source file into a desugared core `ast.File`."""
+        """Parse one supplied source file into an `ast.File`."""
         data = file.text.encode("utf-8")
         root = self.tree_sitter_parser.parse(data).root_node
         check_syntax(root, file)
@@ -210,7 +209,7 @@ def resolve_module_path(name: str, src_root: Path) -> Path:
 
 
 #
-# CST -> Core AST builder with aggressive desugaring
+# CST -> syntax tree
 #
 
 
@@ -232,170 +231,53 @@ class Builder:
             ast.Import(
                 loc=self.loc(g),
                 module=self._field_text(g, "module"),
-                names=self._names(g),
+                names=(
+                    self._names(names)
+                    if (names := g.child_by_field_name("names")) is not None
+                    else None
+                ),
                 cfgs=self._cfgs(g.child_by_field_name("cfg")),
             )
             for n in root.children_by_field_name("import")
             for g in n.children_by_field_name("group")
         )
-        definitions: list[ast.Definition] = []
-        for node in root.children_by_field_name("definition"):
-            definitions.extend(self.build_definitions(node))
+        bindings: list[ast.Binding] = []
+        for node in root.children_by_field_name("item"):
+            bindings.extend(self.build_bindings(node))
         return ast.File(
             loc=self.loc(root),
             export=export,
             imports=imports,
-            definitions=tuple(definitions),
+            bindings=tuple(bindings),
         )
 
-    def build_definitions(self, node: tree_sitter.Node) -> list[ast.Definition]:
+    def build_bindings(self, node: tree_sitter.Node) -> list[ast.Binding]:
+        """The binding `node` writes, then one instance for each class it derives."""
         loc = self.loc(node)
         cfgs = self._cfgs(node.child_by_field_name("cfg"))
-        match node.type:
-            case "struct":
-                name = self._field_text(node, "name")
-                decl: ast.DataDef
-                if node.child_by_field_name("extern") is not None:
-                    decl = ast.ExternStruct(loc=loc, name=name, cfgs=cfgs)
-                else:
-                    decl = ast.Struct(
-                        loc=loc,
-                        name=name,
-                        formals=self._formals(node.child_by_field_name("formals")),
-                        fields=tuple(
-                            self._field_param(f)
-                            for f in node.children_by_field_name("field")
-                        ),
-                        cfgs=cfgs,
-                    )
-                return self._data_bundle(node, decl)
-            case "enum":
-                name = self._field_text(node, "name")
-                formals = self._formals(node.child_by_field_name("formals"))
-                cases = tuple(
-                    ast.EnumCase(
-                        loc=self.loc(c),
-                        name=self._field_text(c, "name"),
-                        fields=tuple(
-                            self._field_param(f)
-                            for f in c.children_by_field_name("field")
-                        ),
-                    )
-                    for c in node.children_by_field_name("case")
-                )
-                decl = ast.Enum(
-                    loc=loc, name=name, formals=formals, cases=cases, cfgs=cfgs
-                )
-                return self._data_bundle(node, decl)
-            case "trait":
-                return [
-                    ast.Trait(
-                        loc=loc,
-                        name=self._field_text(node, "name"),
-                        formals=self._formals(node.child_by_field_name("formals")),
-                        supers=tuple(
-                            self.build_type(s)
-                            for s in node.children_by_field_name("super")
-                        ),
-                        body=tuple(
-                            self.build_def(d)
-                            for d in node.children_by_field_name("body")
-                        ),
-                        cfgs=cfgs,
-                    )
-                ]
-            case "impl":
-                trait_node = node.child_by_field_name("trait")
-                return [
-                    ast.Impl(
-                        loc=loc,
-                        formals=self._formals(node.child_by_field_name("formals")),
-                        type=self.build_type(self._required(node, "type")),
-                        trait=(
-                            self.build_type(trait_node)
-                            if trait_node is not None
-                            else None
-                        ),
-                        defs=tuple(
-                            self.build_def(d)
-                            for d in node.children_by_field_name("def_list")
-                        ),
-                        cfgs=cfgs,
-                    )
-                ]
-            case _:
-                raise InternalError(f"unexpected definition node {node.type!r}", loc)
-
-    def _data_bundle(
-        self, node: tree_sitter.Node, decl: ast.DataDef
-    ) -> list[ast.Definition]:
-        out: list[ast.Definition] = [decl]
-        formals = () if isinstance(decl, ast.ExternStruct) else decl.formals
-        defs = tuple(self.build_def(d) for d in node.children_by_field_name("def_list"))
-        if defs:
-            target = ast.IdType(
-                loc=decl.loc,
-                name=decl.name,
-                arguments=tuple(
-                    ast.LidExpr(loc=f.loc, name=f.name)
-                    if f.value_type is not None
-                    else ast.IdType(loc=f.loc, name=f.name)
-                    for f in formals
-                ),
-            )
-            out.append(
-                ast.Impl(
-                    loc=decl.loc,
-                    formals=formals,
-                    type=target,
-                    trait=None,
-                    defs=defs,
-                    cfgs=decl.cfgs,
-                )
-            )
-        derives = tuple(
-            (self.loc(t), node_text(t))
-            for a in node.children_by_field_name("derive")
-            for t in a.children_by_field_name("trait")
-        )
-        if isinstance(decl, ast.ExternStruct):
-            if derives:
-                raise UserError(
-                    derives[0][0],
-                    "not-derivable",
-                    f"extern struct {decl.name} cannot derive traits",
-                )
-            return out
-        for trait_loc, trait_name in derives:
-            out.append(desugar_derive(decl, trait_name, trait_loc))
-        return out
-
-    def build_def(self, node: tree_sitter.Node) -> ast.Def:
-        loc = self.loc(node)
-        kind = node.type
-        params_node = self._required(node, "params")
-        ret_node = node.child_by_field_name("return_type")
-        body_node = node.child_by_field_name("body")
-        return ast.Def(
+        name_node = self._required(node, "name")
+        value = self.build_expr(self._required(node, "value"))
+        binding = ast.Binding(
             loc=loc,
-            name=self._field_text(node, "name"),
-            formals=self._formals(node.child_by_field_name("formals")),
-            has_self=params_node.child_by_field_name("self") is not None,
-            params=tuple(
-                self._param(child)
-                for child in params_node.named_children
-                if not child.is_extra
-            ),
-            return_type=self.build_type(ret_node) if ret_node is not None else None,
-            noa=node.child_by_field_name("noa") is not None,
-            body=self.build_expr(body_node) if body_node is not None else None,
-            link_name=(
-                decode_string(self._field_text(node, "link_name"), loc)
-                if kind in ("extern_def", "intrinsic_def")
-                else None
-            ),
-            is_intrinsic=kind == "intrinsic_def",
+            name=node_text(name_node) if name_node.type == "name" else None,
+            value=value,
+            is_impl=node.type == "impl_binding",
+            cfgs=cfgs,
         )
+        derived = [
+            ast.Binding(
+                loc=self.loc(class_node),
+                name=None,
+                value=derive_instance(
+                    self.loc(class_node), node_text(class_node), binding
+                ),
+                is_impl=True,
+                cfgs=cfgs,
+            )
+            for attribute in node.children_by_field_name("derive")
+            for class_node in attribute.children_by_field_name("class")
+        ]
+        return [binding, *derived]
 
     def _cfgs(self, node: tree_sitter.Node | None) -> tuple[ast.CfgPredicate, ...]:
         if node is None:
@@ -431,42 +313,60 @@ class Builder:
                 return ast.LiteralExpr(
                     loc=loc, value=self._field_text(node, "value") == "true"
                 )
-            case "lid_expr":
-                return ast.LidExpr(loc=loc, name=self._field_text(node, "name"))
-            case "paren_expr":
-                inner = node.child_by_field_name("value")
-                if inner is None:
-                    return ast.LiteralExpr(loc=loc, value=None)
-                return self.build_expr(inner)
-            case "let_expr":
-                ty_node = node.child_by_field_name("type")
-                return ast.LetExpr(
+            case "name_expr":
+                return ast.NameExpr(loc=loc, name=self._field_text(node, "name"))
+            case "block_expr":
+                return self._block(node)
+            case "lambda_expr":
+                result = node.child_by_field_name("result")
+                return ast.LambdaExpr(
                     loc=loc,
-                    pattern=self.build_pattern(self._required(node, "pattern")),
-                    type=self.build_type(ty_node) if ty_node is not None else None,
-                    init=self.build_expr(self._required(node, "init")),
+                    params=self._params(node),
+                    has_round_pack=node.child_by_field_name("round") is not None,
+                    result=self.build_expr(result) if result is not None else None,
                     body=self.build_expr(self._required(node, "body")),
                 )
-            case "sequence_expr":
-                first = self.build_expr(self._required(node, "left"))
-                rest = self.build_expr(self._required(node, "right"))
-                return ast.LetExpr(
+            case "pi_expr":
+                return ast.PiExpr(
                     loc=loc,
-                    pattern=ast.WildcardPattern(loc=first.loc),
-                    init=first,
-                    body=rest,
+                    params=self._params(node),
+                    has_round_pack=node.child_by_field_name("round") is not None,
+                    result=self.build_expr(self._required(node, "result")),
                 )
             case "if_expr":
-                return desugar_if(
-                    loc,
-                    self.build_expr(self._required(node, "condition")),
-                    self.build_expr(self._required(node, "consequence")),
-                    self.build_expr(self._required(node, "alternative")),
+                return ast.IfExpr(
+                    loc=loc,
+                    condition=self.build_expr(self._required(node, "condition")),
+                    consequence=self.build_expr(self._required(node, "consequence")),
+                    alternative=self.build_expr(self._required(node, "alternative")),
+                )
+            case "extern_expr" | "intrinsic_expr":
+                return ast.ExternExpr(
+                    loc=loc,
+                    type=self.build_expr(self._required(node, "type")),
+                    link_name=decode_string(self._field_text(node, "link_name"), loc),
+                    is_intrinsic=node.type == "intrinsic_expr",
+                )
+            case "extern_struct_expr":
+                return ast.ExternStructExpr(loc=loc)
+            case "struct_expr":
+                return ast.StructExpr(loc=loc, fields=self._field_decls(node))
+            case "enum_expr":
+                return ast.EnumExpr(
+                    loc=loc,
+                    cases=tuple(
+                        ast.CaseDecl(
+                            loc=self.loc(case),
+                            name=self._field_text(case, "name"),
+                            fields=self._field_decls(case),
+                        )
+                        for case in node.children_by_field_name("case")
+                    ),
                 )
             case "match_expr":
                 return ast.MatchExpr(
                     loc=loc,
-                    value=self.build_expr(self._required(node, "value")),
+                    subject=self.build_expr(self._required(node, "subject")),
                     arms=tuple(
                         ast.MatchArm(
                             loc=self.loc(arm),
@@ -485,36 +385,32 @@ class Builder:
                     ),
                 )
             case "construction_expr":
-                return ast.StructExpr(
+                return ast.ConstructionExpr(
                     loc=loc,
-                    type=self._id_type(self._required(node, "type")),
-                    fields=self._field_inits(node),
-                )
-            case "case_expr":
-                return ast.EnumExpr(
-                    loc=loc,
-                    type=self._id_type(self._required(node, "type")),
-                    case=self._field_text(node, "case"),
-                    fields=self._field_inits(node),
-                )
-            case "conversion_expr":
-                ty_node = self._required(node, "type")
-                prim = ast.PrimitiveType(
-                    loc=self.loc(ty_node),
-                    name=cast(vocab.PrimitiveType, node_text(ty_node)),
-                )
-                return ast.ConversionExpr(
-                    loc=loc,
-                    type=prim,
-                    value=self.build_expr(self._required(node, "value")),
+                    type=self.build_expr(self._required(node, "type")),
+                    fields=tuple(
+                        ast.FieldInit(
+                            loc=self.loc(f),
+                            name=self._field_text(f, "name"),
+                            value=self.build_expr(self._required(f, "value")),
+                        )
+                        for f in node.children_by_field_name("field")
+                    ),
                 )
             case "fmt_expr":
                 fmt_node = self._required(node, "format")
                 pieces = decode_format(node_text(fmt_node), self.loc(fmt_node))
-                args = tuple(
+                arguments = tuple(
                     self.build_expr(a) for a in node.children_by_field_name("argument")
                 )
-                return desugar_fmt(loc, pieces, args)
+                if len(arguments) != len(pieces) - 1:
+                    raise UserError(
+                        loc,
+                        "argument-count",
+                        f"this format holds {len(pieces) - 1} values,"
+                        f" but {len(arguments)} follow",
+                    )
+                return ast.FmtExpr(loc=loc, pieces=pieces, arguments=arguments)
             case "include_str_expr":
                 path_str = decode_string(self._field_text(node, "path"), loc)
                 return ast.IncludeStrExpr(loc=loc, path=path_str)
@@ -524,117 +420,97 @@ class Builder:
                     receiver=self.build_expr(self._required(node, "receiver")),
                     index=self.build_expr(self._required(node, "index")),
                 )
-            case "dot_expr":
-                return ast.DotExpr(
+            case "field_expr":
+                return ast.FieldExpr(
                     loc=loc,
                     receiver=self.build_expr(self._required(node, "receiver")),
                     member=self._field_text(node, "member"),
                 )
-            case "method_call_expr":
-                return ast.MethodCallExpr(
+            case "call_expr":
+                return ast.CallExpr(
                     loc=loc,
-                    receiver=self.build_expr(self._required(node, "receiver")),
-                    method=self._field_text(node, "method"),
-                    type_arguments=self._type_list(
-                        node.child_by_field_name("type_arguments")
-                    ),
-                    arguments=self._expr_list(node.child_by_field_name("arguments")),
+                    function=self.build_expr(self._required(node, "function")),
+                    arguments=self._arguments(node),
                 )
-            case "static_method_call_expr":
-                return ast.StaticMethodCallExpr(
+            case "colon_call_expr":
+                function = self._required(node, "function")
+                return ast.CallExpr(
                     loc=loc,
-                    receiver=self._id_type(self._required(node, "receiver")),
-                    method=self._field_text(node, "method"),
-                    type_arguments=self._type_list(
-                        node.child_by_field_name("type_arguments")
+                    function=ast.NameExpr(
+                        loc=self.loc(function), name=node_text(function)
                     ),
-                    arguments=self._expr_list(node.child_by_field_name("arguments")),
+                    arguments=(
+                        self.build_expr(self._required(node, "receiver")),
+                        *self._arguments(node),
+                    ),
                 )
             case "await_expr":
                 call = self.build_expr(self._required(node, "call"))
-                assert isinstance(call, (ast.MethodCallExpr, ast.StaticMethodCallExpr))
+                assert isinstance(call, ast.CallExpr)
                 return ast.AwaitExpr(loc=loc, call=call)
             case "unary_expr":
-                op = self._field_text(node, "operator")
+                operator = self._field_text(node, "operator")
                 operand_node = self._required(node, "operand")
-                if op == "-" and operand_node.type == "int_expr":
+                if operator == "-" and operand_node.type == "int_expr":
                     return ast.LiteralExpr(
                         loc=loc, value=-int(self._field_text(operand_node, "value"))
                     )
-                if op == "-" and operand_node.type == "float_expr":
+                if operator == "-" and operand_node.type == "float_expr":
                     return ast.LiteralExpr(
                         loc=loc, value=-float(self._field_text(operand_node, "value"))
                     )
-                trait_name, method_name = vocab.UNARY_TRAITS[
-                    cast(vocab.UnaryOperator, op)
-                ]
-                return ast.StaticMethodCallExpr(
-                    loc=loc,
-                    receiver=ast.IdType(loc=loc, name=trait_name),
-                    method=method_name,
-                    arguments=(self.build_expr(operand_node),),
+                return ast.UnaryExpr(
+                    loc=loc, operator=operator, operand=self.build_expr(operand_node)
                 )
             case "binary_expr":
-                op = self._field_text(node, "operator")
-                left = self.build_expr(self._required(node, "left"))
-                right = self.build_expr(self._required(node, "right"))
-                if op == "and":
-                    return desugar_and(loc, left, right)
-                if op == "or":
-                    return desugar_or(loc, left, right)
-                trait_name, method_name = vocab.BINARY_TRAITS[
-                    cast(vocab.BinaryOperator, op)
-                ]
-                return ast.StaticMethodCallExpr(
+                return ast.BinaryExpr(
                     loc=loc,
-                    receiver=ast.IdType(loc=loc, name=trait_name),
-                    method=method_name,
-                    arguments=(left, right),
+                    operator=self._field_text(node, "operator"),
+                    left=self.build_expr(self._required(node, "left")),
+                    right=self.build_expr(self._required(node, "right")),
                 )
             case _:
                 raise InternalError(f"unexpected expression node {node.type!r}", loc)
 
-    def build_type(self, node: tree_sitter.Node) -> ast.TypeNode:
-        loc = self.loc(node)
-        match node.type:
-            case "id_type" | "tid":
-                return self._id_type(node)
-            case "primitive_type":
-                return ast.PrimitiveType(
-                    loc=loc, name=cast(vocab.PrimitiveType, node_text(node))
-                )
-            case "array_type":
-                return ast.ArrayType(
-                    loc=loc,
-                    element=self.build_type(self._required(node, "element")),
-                    length=self.build_expr(self._required(node, "length")),
-                )
-            case _:
-                raise InternalError(f"unexpected type node {node.type!r}", loc)
+    def _block(self, node: tree_sitter.Node) -> ast.ExprNode:
+        """`(a = e; f(a); g(a))` as nested lets. A block with no last
+        expression is the unit value."""
+        result = node.child_by_field_name("result")
+        body: ast.ExprNode = (
+            self.build_expr(result)
+            if result is not None
+            else ast.LiteralExpr(loc=self.loc(node), value=None)
+        )
+        for statement in reversed(node.children_by_field_name("statement")):
+            name_node = statement.child_by_field_name("name")
+            body = ast.LetExpr(
+                loc=self.loc(statement),
+                name=(
+                    node_text(name_node)
+                    if name_node is not None and name_node.type == "name"
+                    else None
+                ),
+                value=self.build_expr(self._required(statement, "value")),
+                body=body,
+                is_impl=statement.type == "local_impl_binding",
+            )
+        return body
 
     def build_pattern(self, node: tree_sitter.Node) -> ast.PatternNode:
-        if node.type == "pattern":
-            return self.build_pattern(node.named_children[0])
         loc = self.loc(node)
         match node.type:
             case "hole":
                 return ast.WildcardPattern(loc=loc)
-            case "lid":
-                return ast.BindPattern(loc=loc, name=node_text(node))
+            case "bind_pattern":
+                return ast.BindPattern(loc=loc, name=self._field_text(node, "name"))
             case "literal_pattern":
                 return ast.LiteralPattern(loc=loc, value=self._literal_value(node, loc))
-            case "case_pattern":
-                return ast.EnumPattern(
+            case "path_pattern":
+                has_braces = any(child.type == "{" for child in node.children)
+                return ast.DataPattern(
                     loc=loc,
-                    type=self._field_text(node, "type"),
-                    case=self._field_text(node, "case"),
-                    fields=self._field_patterns(node),
-                )
-            case "struct_pattern":
-                return ast.StructPattern(
-                    loc=loc,
-                    type=self._field_text(node, "type"),
-                    fields=self._field_patterns(node),
+                    type=self.build_expr(self._required(node, "type")),
+                    fields=self._field_patterns(node) if has_braces else None,
                 )
             case _:
                 raise InternalError(f"unexpected pattern node {node.type!r}", loc)
@@ -657,334 +533,247 @@ class Builder:
             case _:
                 return text == "true"
 
-    def _id_type(self, node: tree_sitter.Node) -> ast.IdType:
-        loc = self.loc(node)
-        if node.type == "tid":
-            return ast.IdType(loc=loc, name=node_text(node))
-        return ast.IdType(
-            loc=loc,
-            name=self._field_text(node, "name"),
-            arguments=self._type_list(node.child_by_field_name("arguments")),
-        )
-
-    def _formals(self, node: tree_sitter.Node | None) -> tuple[ast.Formal, ...]:
-        if node is None:
-            return ()
+    def _params(self, node: tree_sitter.Node) -> tuple[ast.Param, ...]:
+        """The square pack's parameters, then the round pack's."""
         return tuple(
-            ast.Formal(
-                loc=self.loc(f),
-                name=self._field_text(f, "name"),
-                bounds=tuple(
-                    self.build_type(b) for b in f.children_by_field_name("bound")
-                ),
-                default=(
-                    self.build_type(default_node)
-                    if (default_node := f.child_by_field_name("default")) is not None
-                    else None
-                ),
-                value_type=(
-                    self.build_type(vt_node)
-                    if (vt_node := f.child_by_field_name("value_type")) is not None
-                    else None
-                ),
-            )
-            for f in node.children_by_field_name("formal")
+            self._param(param, is_square=pack_name == "square")
+            for pack_name in ("square", "round")
+            for pack in node.children_by_field_name(pack_name)
+            for param in pack.children_by_field_name("param")
         )
 
-    def _field_param(self, node: tree_sitter.Node) -> ast.Param:
-        return self._param(self._required(node, "declaration"))
-
-    def _param(self, node: tree_sitter.Node) -> ast.Param:
+    def _param(self, node: tree_sitter.Node, *, is_square: bool) -> ast.Param:
+        name_node = self._required(node, "name")
+        type_node = node.child_by_field_name("type")
         return ast.Param(
             loc=self.loc(node),
-            name=self._field_text(node, "name"),
-            type=self.build_type(self._required(node, "type")),
+            name=node_text(name_node) if name_node.type == "name" else None,
+            type=self.build_expr(type_node) if type_node is not None else None,
+            is_square=is_square,
+            is_impl=node.child_by_field_name("impl") is not None,
         )
 
-    def _field_inits(self, node: tree_sitter.Node) -> tuple[ast.FieldInit, ...]:
+    def _field_decls(self, node: tree_sitter.Node) -> tuple[ast.FieldDecl, ...]:
         return tuple(
-            ast.FieldInit(
+            ast.FieldDecl(
                 loc=self.loc(f),
                 name=self._field_text(f, "name"),
-                value=self.build_expr(self._required(f, "value")),
+                type=self.build_expr(self._required(f, "type")),
+                is_impl=f.child_by_field_name("impl") is not None,
             )
             for f in node.children_by_field_name("field")
         )
 
     def _field_patterns(self, node: tree_sitter.Node) -> tuple[ast.FieldPattern, ...]:
-        out: list[ast.FieldPattern] = []
+        fields: list[ast.FieldPattern] = []
         for f in node.children_by_field_name("field"):
-            f_loc = self.loc(f)
             name = self._field_text(f, "name")
-            inner = f.child_by_field_name("pattern")
-            pat: ast.PatternNode = (
-                self.build_pattern(inner)
-                if inner is not None
-                else ast.BindPattern(loc=f_loc, name=name)
+            pattern_node = f.child_by_field_name("pattern")
+            pattern = (
+                self.build_pattern(pattern_node)
+                if pattern_node is not None
+                else ast.BindPattern(loc=self.loc(f), name=name)
             )
-            out.append(ast.FieldPattern(loc=f_loc, name=name, pattern=pat))
-        return tuple(out)
+            fields.append(ast.FieldPattern(loc=self.loc(f), name=name, pattern=pattern))
+        return tuple(fields)
 
-    def _type_list(self, node: tree_sitter.Node | None) -> tuple[ast.GenericArg, ...]:
-        if node is None:
-            return ()
-        out: list[ast.GenericArg] = []
-        for idx, child in enumerate(node.children):
-            if not child.is_named or child.is_extra:
-                continue
-            if node.field_name_for_child(idx) == "value":
-                out.append(self.build_expr(child))
-            else:
-                out.append(self.build_type(child))
-        return tuple(out)
-
-    def _expr_list(self, node: tree_sitter.Node | None) -> tuple[ast.ExprNode, ...]:
-        if node is None:
-            return ()
-        return tuple(self.build_expr(c) for c in node.named_children if not c.is_extra)
+    def _arguments(self, node: tree_sitter.Node) -> tuple[ast.ExprNode, ...]:
+        arguments = self._required(node, "arguments")
+        return tuple(
+            self.build_expr(a) for a in arguments.children_by_field_name("argument")
+        )
 
     def _names(self, node: tree_sitter.Node) -> tuple[str, ...]:
         return tuple(node_text(n) for n in node.children_by_field_name("name"))
 
     def _required(self, node: tree_sitter.Node, name: str) -> tree_sitter.Node:
-        found = node.child_by_field_name(name)
-        assert found is not None, f"missing field {name!r} on {node.type!r}"
-        return found
+        child = node.child_by_field_name(name)
+        assert child is not None, f"{node.type} missing required field {name!r}"
+        return child
 
     def _field_text(self, node: tree_sitter.Node, name: str) -> str:
         return node_text(self._required(node, name))
 
 
 #
-# Desugaring helpers
+# Derived instances
 #
 
 
-def desugar_if(
-    loc: source.Loc,
-    cond: ast.ExprNode,
-    consequence: ast.ExprNode,
-    alternative: ast.ExprNode,
-) -> ast.LetExpr:
-    return ast.LetExpr(
-        loc=loc,
-        pattern=ast.BindPattern(loc=cond.loc, name="$cond"),
-        type=ast.PrimitiveType(loc=cond.loc, name="Bool"),
-        init=cond,
-        body=ast.MatchExpr(
+def derive_instance(
+    loc: source.Loc, class_name: str, binding: ast.Binding
+) -> ast.ExprNode:
+    """`class_name`'s instance for the struct or enum that `binding` names,
+    written from its fields or cases. A type parameter of the binding needs
+    an instance of its own."""
+    if class_name != "Eq":
+        raise UserError(loc, "not-derivable", f"{class_name} cannot be derived")
+    assert binding.name is not None
+    target: ast.ExprNode = ast.NameExpr(loc=loc, name=binding.name)
+    params: list[ast.Param] = []
+    data = binding.value
+    while isinstance(data, ast.LambdaExpr):
+        target = ast.CallExpr(
             loc=loc,
-            value=ast.LidExpr(loc=cond.loc, name="$cond"),
-            arms=(
-                ast.MatchArm(
-                    loc=consequence.loc,
-                    pattern=ast.LiteralPattern(loc=cond.loc, value=True),
-                    body=consequence,
-                ),
-                ast.MatchArm(
-                    loc=alternative.loc,
-                    pattern=ast.LiteralPattern(loc=cond.loc, value=False),
-                    body=alternative,
+            function=target,
+            arguments=tuple(
+                ast.NameExpr(loc=loc, name=require_name(p)) for p in data.params
+            ),
+        )
+        for p in data.params:
+            params.append(ast.Param(loc=loc, name=p.name, type=p.type, is_square=True))
+            if isinstance(p.type, ast.NameExpr) and p.type.name == "Type":
+                params.append(
+                    ast.Param(
+                        loc=loc,
+                        name=f"$eq_{p.name}",
+                        type=class_of(loc, class_name, require_name(p)),
+                        is_square=True,
+                        is_impl=True,
+                    )
+                )
+        data = data.body
+    match data:
+        case ast.StructExpr(fields=fields):
+            body = derive_struct_eq(loc, fields)
+        case ast.EnumExpr(cases=cases):
+            body = derive_enum_eq(loc, target, cases)
+        case _:
+            raise UserError(
+                loc,
+                "not-derivable",
+                f"{class_name} is derived for a struct or an enum,"
+                f" which {binding.name} is not",
+            )
+    instance = ast.ConstructionExpr(
+        loc=loc,
+        type=ast.CallExpr(
+            loc=loc,
+            function=ast.NameExpr(loc=loc, name=class_name),
+            arguments=(target,),
+        ),
+        fields=(
+            ast.FieldInit(
+                loc=loc,
+                name="eq",
+                value=ast.LambdaExpr(
+                    loc=loc,
+                    params=(
+                        ast.Param(loc=loc, name="$a"),
+                        ast.Param(loc=loc, name="$b"),
+                    ),
+                    body=body,
                 ),
             ),
         ),
     )
-
-
-def require_bool(expr: ast.ExprNode) -> ast.LetExpr:
-    return ast.LetExpr(
-        loc=expr.loc,
-        pattern=ast.BindPattern(loc=expr.loc, name="$bool"),
-        type=ast.PrimitiveType(loc=expr.loc, name="Bool"),
-        init=expr,
-        body=ast.LidExpr(loc=expr.loc, name="$bool"),
+    if not params:
+        return instance
+    return ast.LambdaExpr(
+        loc=loc, params=tuple(params), has_round_pack=False, body=instance
     )
 
 
-def desugar_and(
-    loc: source.Loc, left: ast.ExprNode, right: ast.ExprNode
-) -> ast.LetExpr:
-    return desugar_if(
-        loc, left, require_bool(right), ast.LiteralExpr(loc=loc, value=False)
-    )
-
-
-def desugar_or(loc: source.Loc, left: ast.ExprNode, right: ast.ExprNode) -> ast.LetExpr:
-    return desugar_if(
-        loc, left, ast.LiteralExpr(loc=loc, value=True), require_bool(right)
-    )
-
-
-def desugar_fmt(
-    loc: source.Loc,
-    pieces: tuple[str, ...],
-    arguments: tuple[ast.ExprNode, ...],
-) -> ast.ExprNode:
-    holes = len(pieces) - 1
-    if len(arguments) != holes:
+def require_name(param: ast.Param) -> str:
+    if param.name is None:
         raise UserError(
-            loc,
-            "argument-count",
-            f"this format holds {holes} values, but {len(arguments)} follow",
+            param.loc, "not-derivable", "a derived type names every parameter"
         )
-    parts: list[ast.ExprNode] = []
-    for i, arg in enumerate(arguments):
-        if pieces[i]:
-            parts.append(ast.LiteralExpr(loc=loc, value=pieces[i]))
-        parts.append(
-            ast.StaticMethodCallExpr(
-                loc=arg.loc,
-                receiver=ast.IdType(loc=arg.loc, name="Display"),
-                method="display",
-                arguments=(arg,),
+    return param.name
+
+
+def class_of(loc: source.Loc, class_name: str, param_name: str) -> ast.ExprNode:
+    return ast.CallExpr(
+        loc=loc,
+        function=ast.NameExpr(loc=loc, name=class_name),
+        arguments=(ast.NameExpr(loc=loc, name=param_name),),
+    )
+
+
+def derive_struct_eq(loc: source.Loc, fields: Iterable[ast.FieldDecl]) -> ast.ExprNode:
+    return all_equal(
+        loc,
+        [
+            (
+                ast.FieldExpr(
+                    loc=loc, receiver=ast.NameExpr(loc=loc, name="$a"), member=f.name
+                ),
+                ast.FieldExpr(
+                    loc=loc, receiver=ast.NameExpr(loc=loc, name="$b"), member=f.name
+                ),
             )
-        )
-    if pieces[-1]:
-        parts.append(ast.LiteralExpr(loc=loc, value=pieces[-1]))
-    if not parts:
-        return ast.LiteralExpr(loc=loc, value="")
-    if len(parts) == 1:
-        return parts[0]
-    return ast.StaticMethodCallExpr(
-        loc=loc,
-        receiver=ast.IdType(loc=loc, name="Text"),
-        method="join",
-        arguments=(ast.ArrayExpr(loc=loc, elements=tuple(parts)),),
+            for f in fields
+        ],
     )
 
 
-def desugar_derive(
-    decl: ast.Struct | ast.Enum, trait_name: str, loc: source.Loc
-) -> ast.Impl:
-    if trait_name not in ("PartialEq", "Eq"):
-        raise UserError(loc, "not-derivable", f"{trait_name} cannot be derived")
-    trait_type = ast.IdType(loc=loc, name=trait_name)
-    formals = tuple(
-        f
-        if f.value_type is not None
-        else ast.Formal(
-            loc=f.loc,
-            name=f.name,
-            bounds=(*f.bounds, ast.IdType(loc=loc, name=trait_name)),
-        )
-        for f in decl.formals
-    )
-    target = ast.IdType(
-        loc=loc,
-        name=decl.name,
-        arguments=tuple(
-            ast.LidExpr(loc=f.loc, name=f.name)
-            if f.value_type is not None
-            else ast.IdType(loc=f.loc, name=f.name)
-            for f in formals
-        ),
-    )
-    if trait_name == "Eq":
-        return ast.Impl(
-            loc=loc, formals=formals, type=target, trait=trait_type, cfgs=decl.cfgs
-        )
-
-    def eq_expr(left: ast.ExprNode, right: ast.ExprNode) -> ast.ExprNode:
-        return ast.StaticMethodCallExpr(
+def derive_enum_eq(
+    loc: source.Loc, target: ast.ExprNode, cases: tuple[ast.CaseDecl, ...]
+) -> ast.ExprNode:
+    def case_pattern(case: ast.CaseDecl, prefix: str) -> ast.DataPattern:
+        return ast.DataPattern(
             loc=loc,
-            receiver=ast.IdType(loc=loc, name="PartialEq"),
-            method="eq",
-            arguments=(left, right),
-        )
-
-    def eq_all(pairs: list[tuple[ast.ExprNode, ast.ExprNode]]) -> ast.ExprNode:
-        if not pairs:
-            return ast.LiteralExpr(loc=loc, value=True)
-        expr = eq_expr(pairs[-1][0], pairs[-1][1])
-        for left, right in reversed(pairs[:-1]):
-            expr = desugar_if(
-                loc, eq_expr(left, right), expr, ast.LiteralExpr(loc=loc, value=False)
-            )
-        return expr
-
-    def bind_fields(
-        fields: tuple[ast.Param, ...], prefix: str
-    ) -> tuple[ast.FieldPattern, ...]:
-        return tuple(
-            ast.FieldPattern(
-                loc=loc,
-                name=f.name,
-                pattern=ast.BindPattern(loc=loc, name=f"{prefix}{i}"),
-            )
-            for i, f in enumerate(fields)
-        )
-
-    def make_pattern(
-        case_name: str | None, fields: tuple[ast.Param, ...], prefix: str
-    ) -> ast.StructPattern | ast.EnumPattern:
-        bound = bind_fields(fields, prefix)
-        if case_name is None:
-            return ast.StructPattern(loc=loc, type=decl.name, fields=bound)
-        return ast.EnumPattern(loc=loc, type=decl.name, case=case_name, fields=bound)
-
-    cases: tuple[tuple[str | None, tuple[ast.Param, ...]], ...] = (
-        ((None, decl.fields),)
-        if isinstance(decl, ast.Struct)
-        else tuple((c.name, c.fields) for c in decl.cases)
-    )
-    arms: list[ast.MatchArm] = []
-    for case_name, case_fields in cases:
-        inner_body = eq_all(
-            [
-                (
-                    ast.LidExpr(loc=loc, name=f"$l{i}"),
-                    ast.LidExpr(loc=loc, name=f"$r{i}"),
-                )
-                for i in range(len(case_fields))
-            ]
-        )
-        inner_arms: list[ast.MatchArm] = [
-            ast.MatchArm(
-                loc=loc,
-                pattern=make_pattern(case_name, case_fields, "$r"),
-                body=inner_body,
-            )
-        ]
-        if len(cases) > 1:
-            inner_arms.append(
-                ast.MatchArm(
+            type=ast.FieldExpr(loc=loc, receiver=target, member=case.name),
+            fields=tuple(
+                ast.FieldPattern(
                     loc=loc,
-                    pattern=ast.WildcardPattern(loc=loc),
-                    body=ast.LiteralExpr(loc=loc, value=False),
+                    name=f.name,
+                    pattern=ast.BindPattern(loc=loc, name=f"{prefix}{i}"),
                 )
-            )
+                for i, f in enumerate(case.fields)
+            ),
+        )
+
+    arms: list[ast.MatchArm] = []
+    for case in cases:
+        same_case = ast.MatchArm(
+            loc=loc,
+            pattern=case_pattern(case, "$r"),
+            body=all_equal(
+                loc,
+                [
+                    (
+                        ast.NameExpr(loc=loc, name=f"$l{i}"),
+                        ast.NameExpr(loc=loc, name=f"$r{i}"),
+                    )
+                    for i in range(len(case.fields))
+                ],
+            ),
+        )
+        other_case = ast.MatchArm(
+            loc=loc,
+            pattern=ast.WildcardPattern(loc=loc),
+            body=ast.LiteralExpr(loc=loc, value=False),
+        )
         arms.append(
             ast.MatchArm(
                 loc=loc,
-                pattern=make_pattern(case_name, case_fields, "$l"),
+                pattern=case_pattern(case, "$l"),
                 body=ast.MatchExpr(
                     loc=loc,
-                    value=ast.LidExpr(loc=loc, name="other"),
-                    arms=tuple(inner_arms),
+                    subject=ast.NameExpr(loc=loc, name="$b"),
+                    arms=(same_case, other_case) if len(cases) > 1 else (same_case,),
                 ),
             )
         )
-    body = ast.MatchExpr(
-        loc=loc, value=ast.LidExpr(loc=loc, name="self"), arms=tuple(arms)
+    return ast.MatchExpr(
+        loc=loc, subject=ast.NameExpr(loc=loc, name="$a"), arms=tuple(arms)
     )
 
-    eq_def = ast.Def(
-        loc=loc,
-        name="eq",
-        has_self=True,
-        params=(
-            ast.Param(loc=loc, name="other", type=ast.IdType(loc=loc, name="Self")),
-        ),
-        return_type=ast.PrimitiveType(loc=loc, name="Bool"),
-        body=body,
-    )
-    return ast.Impl(
-        loc=loc,
-        formals=formals,
-        type=target,
-        trait=trait_type,
-        defs=(eq_def,),
-        cfgs=decl.cfgs,
-    )
+
+def all_equal(
+    loc: source.Loc, pairs: list[tuple[ast.ExprNode, ast.ExprNode]]
+) -> ast.ExprNode:
+    if not pairs:
+        return ast.LiteralExpr(loc=loc, value=True)
+    tests: list[ast.ExprNode] = [
+        ast.BinaryExpr(loc=loc, operator="==", left=left, right=right)
+        for left, right in pairs
+    ]
+    expr = tests[-1]
+    for test in reversed(tests[:-1]):
+        expr = ast.BinaryExpr(loc=loc, operator="and", left=test, right=expr)
+    return expr
 
 
 #

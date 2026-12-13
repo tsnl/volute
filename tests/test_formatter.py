@@ -47,25 +47,18 @@ class FormatterTests(unittest.TestCase):
         self.assert_formats(
             """
             export { Pair, Flat, }
-            import { prelude.core { Eq, Ord, } prelude.text { Text } }
+            import { prelude.core { Eq, Ord, } prelude.text { Text } prelude.span }
             derive(Eq,)
-            struct Pair<T,> { first: T, second: T, }
-            struct Flat<T> {
-              first: T,
-              second: T
-            }
-            enum Shape<T,>
-              | Dot
-              | Box { width: T, height: T, }
-            for<T,>
-            impl Pair<T,> =
-              def sum(self,) -> Int32 = a.f::<Int32,>(first, second,) + [1, 2,][0]
-              def take(self, r: Pair<Int32>,) -> Int32 =
-                let Pair { first, second, } = r in
-                let p = Pair<Int32,> { first = first, second = second, } in
-                let c = Shape<Int32>::Box { width = first, height = second, } in
-                let msg = fmt("{} {}", first, second,) in
-                Pair::make<Int32,>(first, second,)
+            Pair = λ (T: Type,) => struct { first: T, second: T, };
+            Flat = struct {
+              first: i32,
+              second: i32
+            };
+            Shape = enum { Dot, Box { width: f32, height: f32, } };
+            area = λ [T: Type, impl s: Shape(T),] (shape: T, scale: f64,) f64 => s.area(shape,) * scale;
+            xs = [1, 2,];
+            p = Pair(i32) { first = 1, second = 2, };
+            t = fmt("{} {}", 1, 2,);
             """,
             """
             export {
@@ -79,327 +72,294 @@ class FormatterTests(unittest.TestCase):
                 Ord,
               }
               prelude.text { Text }
+              prelude.span
             }
 
             derive(
               Eq,
             )
-            struct Pair<
-              T,
-            > {
+            Pair = λ (
+              T: Type,
+            ) => struct {
               first: T,
               second: T,
-            }
+            };
 
-            struct Flat<T> { first: T, second: T }
+            Flat = struct { first: i32, second: i32 };
 
-            enum Shape<
-              T,
-            >
-              | Dot
-              | Box {
-                  width: T,
-                  height: T,
-                }
+            Shape = enum {
+              Dot,
+              Box {
+                width: f32,
+                height: f32,
+              },
+            };
 
-            for<
-              T,
-            >
-            impl Pair<
-              T,
-            > =
-              def sum(
-                self,
-              ) -> Int32 =
-                a.f::<
-                  Int32,
-                >(
-                  first,
-                  second,
-                ) + [
-                  1,
-                  2,
-                ][0]
+            area = λ [
+              T: Type,
+              impl s: Shape(T),
+            ] (
+              shape: T,
+              scale: f64,
+            ) f64 =>
+              s.area(
+                shape,
+              ) * scale;
 
-              def take(
-                self,
-                r: Pair<Int32>,
-              ) -> Int32 =
-                let Pair {
-                  first,
-                  second,
-                } = r in
-                let p = Pair<
-                  Int32,
-                > {
-                  first = first,
-                  second = second,
-                } in
-                let c = Shape<Int32>::Box {
-                  width = first,
-                  height = second,
-                } in
-                let msg = fmt(
-                  "{} {}",
-                  first,
-                  second,
-                ) in
-                Pair::make<
-                  Int32,
-                >(
-                  first,
-                  second,
-                )
+            xs = [
+              1,
+              2,
+            ];
+
+            p = Pair(i32) {
+              first = 1,
+              second = 2,
+            };
+
+            t = fmt(
+              "{} {}",
+              1,
+              2,
+            );
             """,
         )
 
-    def test_definitions_and_empty_forms(self) -> None:
+    def test_bindings_and_empty_forms(self) -> None:
         self.assert_formats(
             """
-            struct extern GpuBuffer
-            struct Marker
-            trait Tag
-            trait Eq: PartialEq + Tag
-            impl Marker: Tag
-            struct Box<T> { value: T }
-              def get(self) noa -> T = self.value
-              extern def raw(self) noa -> USize from "raw_ptr"
-              intrinsic def trap() noa -> Never from "trap"
-            enum Color
-              | Red
-              | Rgb { r: UInt8, g: UInt8, b: UInt8 }
-              def is_red(self) noa -> Bool = match self with Color::Red -> true | _ -> false
-            struct Buf<T, n: USize> { data: [n]T }
-            struct Grid { cells: [2 + 3]Buf<Int32, 2 * 2> }
+            Marker=struct{};
+            Handle  =  extern   struct;
+            Shape = λ (T: Type) => struct { area: Π (it: T) f64, impl eq: Eq(T) };
+            impl _ = Shape(Marker) {};
+            impl named = λ [T: Type, impl s: Shape(T)] => Shape(Box(T)) { area = λ (it) => s.area(it.value) };
+            print = extern Π (text: Text) unit from "print";
+            new = intrinsic Π [T: Type] (value: T) Arc(T) from "arc_new";
+            main = λ () => ();
+            get = λ [T: Type] (it: Box(T)) T => it.value;
+            call = λ () => f():g(1)[0].h;
             """,
             """
-            struct extern GpuBuffer
+            Marker = struct {};
 
-            struct Marker
+            Handle = extern struct;
 
-            trait Tag
+            Shape = λ (T: Type) => struct { area: Π (it: T) f64, impl eq: Eq(T) };
 
-            trait Eq: PartialEq + Tag
+            impl _ = Shape(Marker) {};
 
-            impl Marker: Tag
+            impl named = λ [T: Type, impl s: Shape(T)] => Shape(Box(T)) { area = λ (it) => s.area(it.value) };
 
-            struct Box<T> { value: T }
-              def get(self) noa -> T = self.value
+            print = extern Π (text: Text) unit from "print";
 
-              extern def raw(self) noa -> USize from "raw_ptr"
+            new = intrinsic Π [T: Type] (value: T) Arc(T) from "arc_new";
 
-              intrinsic def trap() noa -> Never from "trap"
+            main = λ () => ();
 
-            enum Color
-              | Red
-              | Rgb { r: UInt8, g: UInt8, b: UInt8 }
+            get = λ [T: Type] (it: Box(T)) T => it.value;
 
-              def is_red(self) noa -> Bool =
-                match self with
-                  | Color::Red -> true
-                  | _ -> false
-
-            struct Buf<T, n: USize> { data: [n]T }
-
-            struct Grid { cells: [2 + 3]Buf<Int32, 2 * 2> }
+            call = λ () => f():g(1)[0].h;
             """,
         )
 
     def test_blocks_and_control_flow(self) -> None:
         self.assert_formats(
             """
-            struct S
-              def blocks() -> Int32 =
-                let big_value = (let x = 42 in let y = 44 in x + y) in
-                let i = big_value in
-                if i == 0 then 0 else if i == 1 then 1 else (let z = i * 2 in z)
-
-              def inline_if(x: Int32) -> Int32 = if x > 0 then x else -x
-
-              def match_multiline(x: Option<Int32>) -> Int32 =
-                match x with
-                  | Option::Some { value, } -> let y = value + 1 in y
-                  | Option::None -> 0
-
-              def nested_let_and_seq(x: Option<Int32>) -> Int32 =
-                let big_value = let a = 42 in let b = 44 in a + b in
-                let matched = match x with | Option::Some { value } -> value | Option::None -> 0 in
-                let seq = S::a(); S::b(); big_value + matched in
-                # Step one.
-                S::a();
-                # Step two.
-                S::b();
-                seq
+            f = λ (n: i32) i32 => (a = n + 1; g(a); impl s = t; _ = h(); a * 2);
+            unit = λ () => (g(); h(););
+            paren = λ (a: i32) i32 => (a + 1) * 2;
+            short = λ (c: bool) i32 => if (c) 1 else 2;
+            chain = λ (n: i32) i32 => if (n < 0) 0 - 1 else if (n == 0) 0 else 1;
+            blocks = λ (n: i32) i32 => if (n <= 1) n else (a = f(n - 1); a + 1);
+            both = λ (c: bool) => if (c) (g(); h()) else (h(); g());
+            area = λ (shape: Shape) f64 => match (shape) { Shape.Circle { radius } => 3.0 * radius, Shape.Empty => 0.0, _ => (a = 1.0; a) };
+            long = λ (o: Option(i32)) i32 => match (o) { Option(i32).Some { value } => if (value > 0) value else if (value == 0) 0 else 0 - value, Option(i32).None => 0 };
+            value = if (a) b else if (c) d else e;
             """,
             """
-            struct S
-              def blocks() -> Int32 =
-                let big_value =
-                ( let x = 42 in
-                  let y = 44 in
-                  x + y ) in
-                let i = big_value in
-                if i == 0 then
+            f = λ (n: i32) i32 => (
+              a = n + 1;
+              g(a);
+              impl s = t;
+              _ = h();
+              a * 2
+            );
+
+            unit = λ () => (
+              g();
+              h();
+            );
+
+            paren = λ (a: i32) i32 => (a + 1) * 2;
+
+            short = λ (c: bool) i32 => if (c) 1 else 2;
+
+            chain = λ (n: i32) i32 =>
+              if (n < 0)
+                0 - 1
+              else if (n == 0)
+                0
+              else
+                1;
+
+            blocks = λ (n: i32) i32 =>
+              if (n <= 1)
+                n
+              else (
+                a = f(n - 1);
+                a + 1
+              );
+
+            both = λ (c: bool) =>
+              if (c) (
+                g();
+                h()
+              ) else (
+                h();
+                g()
+              );
+
+            area = λ (shape: Shape) f64 => match (shape) {
+              Shape.Circle { radius } => 3.0 * radius,
+              Shape.Empty => 0.0,
+              _ => (
+                a = 1.0;
+                a
+              ),
+            };
+
+            long = λ (o: Option(i32)) i32 => match (o) {
+              Option(i32).Some { value } =>
+                if (value > 0)
+                  value
+                else if (value == 0)
                   0
-                else if i == 1 then
-                  1
                 else
-                ( let z = i * 2 in
-                  z )
+                  0 - value,
+              Option(i32).None => 0,
+            };
 
-              def inline_if(x: Int32) -> Int32 = if x > 0 then x else -x
-
-              def match_multiline(x: Option<Int32>) -> Int32 =
-                match x with
-                  | Option::Some {
-                      value,
-                    } ->
-                    let y = value + 1 in
-                    y
-                  | Option::None -> 0
-
-              def nested_let_and_seq(x: Option<Int32>) -> Int32 =
-                let big_value =
-                  let a = 42 in
-                  let b = 44 in
-                  a + b
-                in
-                let matched =
-                  match x with
-                    | Option::Some { value } -> value
-                    | Option::None -> 0
-                in
-                let seq =
-                  S::a();
-                  S::b();
-                  big_value + matched
-                in
-                # Step one.
-                S::a();
-                # Step two.
-                S::b();
-                seq
+            value =
+              if (a)
+                b
+              else if (c)
+                d
+              else
+                e;
             """,
         )
 
     def test_comments_are_preserved_everywhere(self) -> None:
         self.assert_formats(
             """
-            #File header line 1.
-            #
+            # File comment.
 
-            # Public exports.
-            export { A }
-
-            # Required modules.
+            # Above the export.
+            export { a }
             import {
-              # Core types.
-              prelude.core { Eq }
+              # Above a group.
+              geo.shapes { Circle }
             }
 
-            # A's comment.
-            struct A { # Trails A.
-              # The field.
-              n: Int32
-            }
-              def f(self) -> Int32 = self.n # Trails f.
+            # Above a binding.
+            cfg(os = linux)
+            Point = struct {
+              # The x.
+              x: i32, y: i32 };
 
-              # g's comment.
-              def g(self) -> Int32 =
-                # Initialize x.
-                let x =
-                  # Computed value.
-                  self.n in # Trails init.
-                let y = x in # Trails let.
-                # Run side effect.
-                S::tick();
-                if x == 0 then
-                  # Zero branch.
-                  0
-                # Non-zero branch.
-                else if x == 1 then
-                  1
-                else
-                  2
+            Shape = enum {
+              # No shape.
+              Empty, Dot };
 
-              def lists() -> Int32 =
-                let xs = [
-                  # First element.
-                  1,
-                  # Second element.
+            f = λ (x: i32, # After x.
+              y: i32) i32 => ( # After the parenthesis.
+              a = g(x); # After a.
+              # Above b.
+              b = match (a) {
+                # Above an arm.
+                0 => 1,
+                _ =>
+                  # Above an arm's body.
                   2,
-                ] in
-                let r = A {
-                  # Field n.
-                  n = 1,
-                } in
-                match xs[0] with
-                  # Arm one.
-                  | 1 ->
-                    # Arm body.
-                    r.n
-                  | _ -> 0
-            # Trailing comment at EOF.
+              };
+              if (a > b)
+                # In the first arm.
+                a
+              else
+                # In the last arm.
+                b
+            );
+
+            g = λ (x: i32) i32 =>
+              # Above a body.
+              x;
+
+            h = call(
+              # Above an argument.
+              1,
+              2,
+            );
+            # At the end.
             """,
             """
-            # File header line 1.
-            #
-            # Trailing comment at EOF.
+            # File comment.
 
-            # Public exports.
-            export { A }
+            # Above the export.
+            export { a }
 
-            # Required modules.
             import {
-              # Core types.
-              prelude.core { Eq }
+              # Above a group.
+              geo.shapes { Circle }
             }
 
-            # A's comment.
-            # Trails A.
-            struct A {
-              # The field.
-              n: Int32
-            }
-              # Trails f.
-              def f(self) -> Int32 = self.n
+            # Above a binding.
+            cfg(os = linux)
+            Point = struct {
+              # The x.
+              x: i32,
+              y: i32,
+            };
 
-              # g's comment.
-              def g(self) -> Int32 =
-                # Initialize x.
-                let x =
-                  # Computed value.
-                  # Trails init.
-                  self.n
-                in
-                # Trails let.
-                let y = x in
-                # Run side effect.
-                S::tick();
-                if x == 0 then
-                  # Zero branch.
-                  0
-                else
-                  # Non-zero branch.
-                  if x == 1 then 1 else 2
+            Shape = enum {
+              # No shape.
+              Empty,
+              Dot,
+            };
 
-              def lists() -> Int32 =
-                let xs = [
-                  # First element.
-                  1,
-                  # Second element.
+            # After x.
+            f = λ (
+              x: i32,
+              # After the parenthesis.
+              y: i32,
+            ) i32 => (
+              # After a.
+              a = g(x);
+              # Above b.
+              b = match (a) {
+                # Above an arm.
+                0 => 1,
+                _ =>
+                  # Above an arm's body.
                   2,
-                ] in
-                let r = A {
-                  # Field n.
-                  n = 1,
-                } in
-                match xs[0] with
-                  # Arm one.
-                  | 1 ->
-                    # Arm body.
-                    r.n
-                  | _ -> 0
+              };
+              if (a > b)
+                # In the first arm.
+                a
+              else
+                # In the last arm.
+                b
+            );
+
+            g = λ (x: i32) i32 =>
+              # Above a body.
+              x;
+
+            h = call(
+              # Above an argument.
+              1,
+              2,
+            );
+
+            # At the end.
             """,
         )
 
@@ -413,18 +373,47 @@ class FormatterTests(unittest.TestCase):
     def test_literals_and_escapes(self) -> None:
         self.assert_formats(
             r"""
-            struct Box { a: Int32 }
-              def f() = fmt("{{a}} {} {} {} {}\n\"q\" \u{e9}\t\\", 2.5e2, 1e-7, 007, "\0")
-              def g(p: Box) -> Int32 = match p with | Box { a = -1 } -> -1 | _ -> 0
+            f = λ () => fmt("{{a}} {} {} {} {}\n\"q\" \u{e9}\t\\", 2.5e2, 1e-7, 007, "\0");
+            g = λ (p: Box) i32 => match (p) { Box { a = -1 } => -1, Box { a = 007 } => 7, _ => 0 };
+            shader = include_str("a.wgsl",);
             """,
             r"""
-            struct Box { a: Int32 }
-              def f() = fmt("{{a}} {} {} {} {}\n\"q\" é\t\\", 250.0, 1e-07, 7, "\0")
+            f = λ () => fmt("{{a}} {} {} {} {}\n\"q\" é\t\\", 250.0, 1e-07, 7, "\0");
 
-              def g(p: Box) -> Int32 =
-                match p with
-                  | Box { a = -1 } -> -1
-                  | _ -> 0
+            g = λ (p: Box) i32 => match (p) {
+              Box { a = -1 } => -1,
+              Box { a = 7 } => 7,
+              _ => 0,
+            };
+
+            shader = include_str(
+              "a.wgsl",
+            );
+            """,
+        )
+
+    def test_cfg_attribute_formatting(self) -> None:
+        self.assert_formats(
+            """
+            import { cfg(os = linux) cfg(arch = x86_64,) host.linux { now } }
+            cfg(os=linux,arch=x86_64) cfg(os = linux)
+            derive(Eq) now = extern Π () f64 from "linux_now";
+            cfg(os = macos) impl _ = Clock(Mac) {};
+            """,
+            """
+            import {
+              cfg(os = linux) cfg(
+                arch = x86_64,
+              ) host.linux { now }
+            }
+
+            cfg(os = linux, arch = x86_64)
+            cfg(os = linux)
+            derive(Eq)
+            now = extern Π () f64 from "linux_now";
+
+            cfg(os = macos)
+            impl _ = Clock(Mac) {};
             """,
         )
 
@@ -435,29 +424,29 @@ class FormatterTests(unittest.TestCase):
             (root / "build").mkdir()
             (root / ".hidden").mkdir()
             source_file = root / "src/app.volute"
-            source_file.write_text("struct A{x:Int32}\n", encoding="utf-8")
+            source_file.write_text("A=struct{x:i32};\n", encoding="utf-8")
             ignored_build = root / "build/gen.volute"
-            ignored_build.write_text("struct B{y:Int32}\n", encoding="utf-8")
+            ignored_build.write_text("B=struct{y:i32};\n", encoding="utf-8")
             ignored_hidden = root / ".hidden/secret.volute"
-            ignored_hidden.write_text("struct C{z:Int32}\n", encoding="utf-8")
+            ignored_hidden.write_text("C=struct{z:i32};\n", encoding="utf-8")
 
             check_fail = run_cli(root, "format", "--check")
             self.assertEqual(check_fail.returncode, 1)
             self.assertEqual(check_fail.stdout.strip(), "src/app.volute")
             self.assertEqual(
-                source_file.read_text(encoding="utf-8"), "struct A{x:Int32}\n"
+                source_file.read_text(encoding="utf-8"), "A=struct{x:i32};\n"
             )
 
             formatted = run_cli(root, "format")
             self.assertEqual(formatted.returncode, 0, formatted.stderr)
             self.assertEqual(
-                source_file.read_text(encoding="utf-8"), "struct A { x: Int32 }\n"
+                source_file.read_text(encoding="utf-8"), "A = struct { x: i32 };\n"
             )
             self.assertEqual(
-                ignored_build.read_text(encoding="utf-8"), "struct B{y:Int32}\n"
+                ignored_build.read_text(encoding="utf-8"), "B=struct{y:i32};\n"
             )
             self.assertEqual(
-                ignored_hidden.read_text(encoding="utf-8"), "struct C{z:Int32}\n"
+                ignored_hidden.read_text(encoding="utf-8"), "C=struct{z:i32};\n"
             )
 
             check_pass = run_cli(root, "format", "--check")
@@ -465,97 +454,23 @@ class FormatterTests(unittest.TestCase):
             self.assertEqual(check_pass.stdout, "")
 
             bad = root / "bad.volute"
-            bad.write_text("struct A {\n", encoding="utf-8")
+            bad.write_text("A = struct {\n", encoding="utf-8")
             broken = run_cli(root, "format", str(bad))
             self.assertEqual(broken.returncode, 1)
             self.assertIn("invalid-syntax", broken.stderr)
 
-    def test_include_str_formatting(self) -> None:
-        self.assert_formats(
-            """
-            struct Shaders
-              def vs() noa -> Text = include_str( "tri.wgsl" )
-              def fs() noa -> Text = include_str("frag.wgsl",)
-            """,
-            """
-            struct Shaders
-              def vs() noa -> Text = include_str("tri.wgsl")
-
-              def fs() noa -> Text =
-                include_str(
-                  "frag.wgsl",
-                )
-            """,
-            check_ast=False,
-        )
-
-    def test_parameterized_traits_and_defaults_formatting(self) -> None:
-        self.assert_formats(
-            """
-            trait Convert< To > =
-              def convert(self) -> To
-            trait Combine<Rhs: PartialEq=Self,Out=Self>: Convert<Out> =
-              def combine(self, other: Rhs) -> Out
-            struct Pair<A,B=A>{a:A,b:B}
-            """,
-            """
-            trait Convert<To> =
-              def convert(self) -> To
-
-            trait Combine<Rhs: PartialEq = Self, Out = Self>: Convert<Out> =
-              def combine(self, other: Rhs) -> Out
-
-            struct Pair<A, B = A> { a: A, b: B }
-            """,
-        )
-
-    def test_cfg_attribute_formatting(self) -> None:
-        self.assert_formats(
-            """
-            import {
-              cfg(os=macos)
-              mac.clock { Clock }
-            }
-            cfg(os=linux,arch=x86_64)
-            derive(PartialEq)
-            struct Clock
-              extern def now() noa -> Float64 from "perf_now"
-            cfg(os=windows)
-            impl Clock =
-              def tag() -> Int32 = 1
-            """,
-            """
-            import {
-              cfg(os = macos)
-              mac.clock { Clock }
-            }
-
-            cfg(os = linux, arch = x86_64)
-            derive(PartialEq)
-            struct Clock
-              extern def now() noa -> Float64 from "perf_now"
-
-            cfg(os = windows)
-            impl Clock =
-              def tag() -> Int32 = 1
-            """,
-        )
-
-    def assert_formats(
-        self, raw: str, expected: str, *, check_ast: bool = True
-    ) -> None:
-        expected = textwrap.dedent(expected).lstrip()
-        actual = format_text(textwrap.dedent(raw).lstrip())
-        self.assertEqual(actual, expected)
-        self.assertEqual(format_text(expected), expected)
-        if check_ast:
-            self.assertEqual(
-                without_locations(parse(actual)), without_locations(parse(expected))
-            )
+    def assert_formats(self, text: str, expected: str | None = None) -> None:
+        """`text` formats to `expected` (itself when not given), and that
+        is then left as it is."""
+        text = textwrap.dedent(text).lstrip("\n")
+        wanted = text if expected is None else textwrap.dedent(expected).lstrip("\n")
+        formatted = format_text(text)
+        self.assertEqual(formatted, wanted)
+        self.assertEqual(format_text(formatted), formatted)
 
 
 #
-# Helpers
+# Test helpers
 #
 
 

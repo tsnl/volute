@@ -1,325 +1,386 @@
-export { Cpu, CpuTensor }
+export { Cpu, CpuTensor, contiguous, to_span, item, at, allclose }
 
 import {
   tensor { Tensor, TensorContext }
-  tensor.shape { Shape }
+  tensor.shape { shape_numel, contiguous_strides, is_contiguous, broadcast, broadcast_strides, matmul_shape, swap_axes, swap_strides, replace_axis }
 }
 
 #
 # Public API
 #
 # Zero-sized factory for immediate CPU tensors.
-struct Cpu
+Cpu = struct {};
 
-impl Cpu: TensorContext<CpuTensor> =
-  def from_span(self, data: Span<Float32>, shape: Span<USize>) -> CpuTensor = if data.len() != Shape::numel(shape) then Panic::trap() else CpuTensor::dense(data, shape)
+impl _ = TensorContext(Cpu, CpuTensor) {
+  from_span = λ (_, data, shape) => if (span.len(data) != shape_numel(shape)) trap() else dense(data, shape),
+  full = λ (_, shape, value) => cpu_full(shape, value),
+};
 
-  def full(self, shape: Span<USize>, value: Float32) -> CpuTensor = CpuTensor::dense(Span::alloc<Float32>(Shape::numel(shape), value), shape)
+# Immediate strided f32 tensor backed by a Perceus-managed Span.
+CpuTensor = struct { data: Span(f32), shape: Span(usize), strides: Span(i64), offset: usize };
 
-# Immediate strided Float32 tensor backed by a Perceus-managed Span.
-struct CpuTensor { data: Span<Float32>, shape: Span<USize>, strides: Span<Int64>, offset: USize }
-  def dense(data: Span<Float32>, shape: Span<USize>) -> CpuTensor = CpuTensor { data = data, shape = shape, strides = Shape::contiguous_strides(shape), offset = 0 }
+dense = λ (data: Span(f32), shape: Span(usize)) CpuTensor => CpuTensor { data = data, shape = shape, strides = contiguous_strides(shape), offset = 0 };
 
-  def contiguous(self) -> CpuTensor =
-    let n = Shape::numel(self.shape) in
-    if self.offset == 0 and self.data.len() == n and Shape::is_contiguous(self.shape, self.strides) then self else CpuTensor::dense(self.to_span(), self.shape)
+cpu_full = λ (shape: Span(usize), value: f32) CpuTensor => dense(span.alloc(shape_numel(shape), value), shape);
 
-  def to_span(self) -> Span<Float32> =
-    let n = Shape::numel(self.shape) in
-    CpuKernel::copy_strided(self, Span::alloc<Float32>(n, 0.0), n, 0)
+contiguous = λ (it: CpuTensor) CpuTensor => (
+  n = shape_numel(it.shape);
+  if (it.offset == 0 and span.len(it.data) == n and is_contiguous(it.shape, it.strides)) it else dense(to_span(it), it.shape)
+);
 
-  def item(self) noa -> Float32 = if Shape::numel(self.shape) != 1 then Panic::trap() else self.data[self.offset]
+to_span = λ (it: CpuTensor) Span(f32) => (
+  n = shape_numel(it.shape);
+  copy_strided(it, span.alloc(n, the(f32, 0.0)), n, 0)
+);
 
-  def at(self, idx: Span<USize>) noa -> Float32 = if idx.len() != self.shape.len() then Panic::trap() else self.data[CpuKernel::index_offset(self, idx, 0, Int64(self.offset))]
+item = λ (it: CpuTensor) f32 => if (shape_numel(it.shape) != 1) trap() else it.data[it.offset];
 
-  def allclose(self, other: CpuTensor, atol: Float32) -> Bool = if self.shape != other.shape then false else CpuKernel::allclose_loop(self, other, atol, Shape::numel(self.shape), 0)
+at = λ (it: CpuTensor, idx: Span(usize)) f32 => if (span.len(idx) != span.len(it.shape)) trap() else it.data[index_offset(it, idx, 0, i64(it.offset))];
+
+allclose = λ (it: CpuTensor, other: CpuTensor, atol: f32) bool => if (it.shape != other.shape) false else allclose_loop(it, other, atol, shape_numel(it.shape), 0);
 
 #
 # Tensor Algebra Implementations
 #
-impl CpuTensor: Add =
-  def add(self, other: CpuTensor) -> CpuTensor = CpuKernel::binary(self, other, BinaryOp::Add)
+impl _ = Add(CpuTensor, CpuTensor, CpuTensor) {
+  add = λ (a, b) => cpu_binary(a, b, BinaryOp.Add),
+};
 
-impl CpuTensor: Add<Float32> =
-  def add(self, other: Float32) -> CpuTensor = CpuKernel::binary_scalar(self, other, BinaryOp::Add)
+impl _ = Add(CpuTensor, f32, CpuTensor) {
+  add = λ (a, b) => cpu_binary_scalar(a, b, BinaryOp.Add),
+};
 
-impl CpuTensor: Sub =
-  def sub(self, other: CpuTensor) -> CpuTensor = CpuKernel::binary(self, other, BinaryOp::Sub)
+impl _ = Sub(CpuTensor, CpuTensor, CpuTensor) {
+  sub = λ (a, b) => cpu_binary(a, b, BinaryOp.Sub),
+};
 
-impl CpuTensor: Sub<Float32> =
-  def sub(self, other: Float32) -> CpuTensor = CpuKernel::binary_scalar(self, other, BinaryOp::Sub)
+impl _ = Sub(CpuTensor, f32, CpuTensor) {
+  sub = λ (a, b) => cpu_binary_scalar(a, b, BinaryOp.Sub),
+};
 
-impl CpuTensor: Mul =
-  def mul(self, other: CpuTensor) -> CpuTensor = CpuKernel::binary(self, other, BinaryOp::Mul)
+impl _ = Mul(CpuTensor, CpuTensor, CpuTensor) {
+  mul = λ (a, b) => cpu_binary(a, b, BinaryOp.Mul),
+};
 
-impl CpuTensor: Mul<Float32> =
-  def mul(self, other: Float32) -> CpuTensor = CpuKernel::binary_scalar(self, other, BinaryOp::Mul)
+impl _ = Mul(CpuTensor, f32, CpuTensor) {
+  mul = λ (a, b) => cpu_binary_scalar(a, b, BinaryOp.Mul),
+};
 
-impl CpuTensor: Div =
-  def div(self, other: CpuTensor) -> CpuTensor = CpuKernel::binary(self, other, BinaryOp::Div)
+impl _ = Div(CpuTensor, CpuTensor, CpuTensor) {
+  div = λ (a, b) => cpu_binary(a, b, BinaryOp.Div),
+};
 
-impl CpuTensor: Div<Float32> =
-  def div(self, other: Float32) -> CpuTensor = CpuKernel::binary_scalar(self, other, BinaryOp::Div)
+impl _ = Div(CpuTensor, f32, CpuTensor) {
+  div = λ (a, b) => cpu_binary_scalar(a, b, BinaryOp.Div),
+};
 
-impl CpuTensor: Neg =
-  def neg(self) -> CpuTensor = CpuKernel::unary(self, UnaryOp::Neg)
+impl _ = Neg(CpuTensor, CpuTensor) {
+  neg = λ (a) => cpu_unary(a, UnaryOp.Neg),
+};
 
-impl CpuTensor: PartialEq =
-  def eq(self, other: CpuTensor) -> Bool = if self.shape != other.shape then false else CpuKernel::eq_loop(self, other, Shape::numel(self.shape), 0)
+impl _ = Eq(CpuTensor) {
+  eq = λ (a, b) => if (a.shape != b.shape) false else eq_loop(a, b, shape_numel(a.shape), 0),
+};
 
-impl CpuTensor: Display =
-  def display(self) -> Text = CpuFormat::format_dim(self, 0, Int64(self.offset))
+impl _ = Display(CpuTensor) {
+  display = λ (it) => format_dim(it, 0, i64(it.offset)),
+};
 
-impl CpuTensor: Tensor =
-  def shape(self) -> Span<USize> = self.shape
+impl _ = Tensor(CpuTensor) {
+  shape = λ (it) => it.shape,
+  exp = λ (it) => cpu_unary(it, UnaryOp.Exp),
+  log = λ (it) => cpu_unary(it, UnaryOp.Log),
+  sqrt = λ (it) => cpu_unary(it, UnaryOp.Sqrt),
+  tanh = λ (it) => cpu_unary(it, UnaryOp.Tanh),
+  relu = λ (it) => cpu_unary(it, UnaryOp.Relu),
+  gt_mask = λ (it, other) => cpu_binary(it, other, BinaryOp.GtMask),
+  eq_mask = λ (it, other) => cpu_binary(it, other, BinaryOp.EqMask),
+  reshape = cpu_reshape,
+  transpose = λ (it, dim0, dim1) => CpuTensor {
+    data = it.data,
+    shape = swap_axes(it.shape, dim0, dim1),
+    strides = swap_strides(it.strides, dim0, dim1),
+    offset = it.offset,
+  },
+  broadcast_to = λ (it, shape) => (
+    strides = broadcast_strides(it.shape, it.strides, shape);
+    CpuTensor { data = it.data, shape = shape, strides = strides, offset = it.offset }
+  ),
+  sum_keepdim = λ (it, axis) => reduce_axis(it, axis, ReduceOp.Sum),
+  sum_all = λ (it) => (
+    acc = sum_all_loop(it, shape_numel(it.shape), 0, 0.0);
+    dense(span.alloc(1, acc), span.alloc(0, the(usize, 0)))
+  ),
+  max_keepdim = λ (it, axis) => reduce_axis(it, axis, ReduceOp.Max),
+  matmul = cpu_matmul,
+  full_like = λ (it, value) => cpu_full(it.shape, value),
+};
 
-  def exp(self) -> CpuTensor = CpuKernel::unary(self, UnaryOp::Exp)
-
-  def log(self) -> CpuTensor = CpuKernel::unary(self, UnaryOp::Log)
-
-  def sqrt(self) -> CpuTensor = CpuKernel::unary(self, UnaryOp::Sqrt)
-
-  def tanh(self) -> CpuTensor = CpuKernel::unary(self, UnaryOp::Tanh)
-
-  def relu(self) -> CpuTensor = CpuKernel::unary(self, UnaryOp::Relu)
-
-  def gt_mask(self, other: CpuTensor) -> CpuTensor = CpuKernel::binary(self, other, BinaryOp::GtMask)
-
-  def eq_mask(self, other: CpuTensor) -> CpuTensor = CpuKernel::binary(self, other, BinaryOp::EqMask)
-
-  def reshape(self, shape: Span<USize>) -> CpuTensor =
-    if Shape::numel(shape) != Shape::numel(self.shape) then
-      Panic::trap()
-    else
-      let base = if Shape::is_contiguous(self.shape, self.strides) then self else self.contiguous() in
-      CpuTensor {
-        data = base.data,
-        shape = shape,
-        strides = Shape::contiguous_strides(shape),
-        offset = base.offset,
-      }
-
-  def transpose(self, dim0: USize, dim1: USize) -> CpuTensor =
+cpu_reshape = λ (it: CpuTensor, shape: Span(usize)) CpuTensor =>
+  if (shape_numel(shape) != shape_numel(it.shape))
+    trap()
+  else (
+    base = if (is_contiguous(it.shape, it.strides)) it else contiguous(it);
     CpuTensor {
-      data = self.data,
-      shape = Shape::swap_axes(self.shape, dim0, dim1),
-      strides = Shape::swap_strides(self.strides, dim0, dim1),
-      offset = self.offset,
+      data = base.data,
+      shape = shape,
+      strides = contiguous_strides(shape),
+      offset = base.offset,
     }
-
-  def broadcast_to(self, shape: Span<USize>) -> CpuTensor =
-    let strides = Shape::broadcast_strides(self.shape, self.strides, shape) in
-    CpuTensor { data = self.data, shape = shape, strides = strides, offset = self.offset }
-
-  def sum_keepdim(self, axis: USize) -> CpuTensor = CpuKernel::reduce_axis(self, axis, ReduceOp::Sum)
-
-  def sum_all(self) -> CpuTensor =
-    let acc = CpuKernel::sum_all_loop(self, Shape::numel(self.shape), 0, 0.0) in
-    CpuTensor::dense(Span::alloc<Float32>(1, acc), Span::alloc<USize>(0, 0))
-
-  def max_keepdim(self, axis: USize) -> CpuTensor = CpuKernel::reduce_axis(self, axis, ReduceOp::Max)
-
-  def matmul(self, other: CpuTensor) -> CpuTensor = CpuKernel::matmul(self, other)
-
-  def full_like(self, value: Float32) -> CpuTensor = Cpu {}.full(self.shape, value)
+  );
 
 #
 # Kernels
 #
-enum UnaryOp
-  | Neg
-  | Exp
-  | Log
-  | Sqrt
-  | Tanh
-  | Relu
+UnaryOp = enum { Neg, Exp, Log, Sqrt, Tanh, Relu };
 
-enum BinaryOp
-  | Add
-  | Sub
-  | Mul
-  | Div
-  | GtMask
-  | EqMask
+BinaryOp = enum { Add, Sub, Mul, Div, GtMask, EqMask };
 
-enum ReduceOp
-  | Sum
-  | Max
+ReduceOp = enum { Sum, Max };
 
-struct CpuKernel
-  def copy_strided(x: CpuTensor, out: Span<Float32>, n: USize, i: USize) -> Span<Float32> =
-    if i >= n then
-      out
-    else
-      let v = x.data[CpuKernel::flat_offset(i, x.shape, x.strides, x.offset)] in
-      CpuKernel::copy_strided(x, out.set(i, v), n, i + 1)
+copy_strided = λ (x: CpuTensor, out: Span(f32), n: usize, i: usize) Span(f32) =>
+  if (i >= n)
+    out
+  else (
+    v = x.data[flat_offset(i, x.shape, x.strides, x.offset)];
+    copy_strided(x, span.set(out, i, v), n, i + 1)
+  );
 
-  def index_offset(x: CpuTensor, idx: Span<USize>, i: USize, pos: Int64) noa -> USize =
-    if i >= idx.len() then
-      USize(pos)
-    else if idx[i] >= x.shape[i] then
-      Panic::trap()
-    else
-      CpuKernel::index_offset(x, idx, i + 1, pos + Int64(idx[i]) * x.strides[i])
+index_offset = λ (x: CpuTensor, idx: Span(usize), i: usize, pos: i64) usize =>
+  if (i >= span.len(idx))
+    usize(pos)
+  else if (idx[i] >= x.shape[i])
+    trap()
+  else
+    index_offset(x, idx, i + 1, pos + i64(idx[i]) * x.strides[i]);
 
-  def allclose_loop(a: CpuTensor, b: CpuTensor, atol: Float32, n: USize, i: USize) -> Bool =
-    if i >= n then
-      true
-    else
-      let va = a.data[CpuKernel::flat_offset(i, a.shape, a.strides, a.offset)] in
-      let vb = b.data[CpuKernel::flat_offset(i, b.shape, b.strides, b.offset)] in
-      let diff = va - vb in
-      let abs_diff = if diff < 0.0 then -diff else diff in
-      if abs_diff <= atol then CpuKernel::allclose_loop(a, b, atol, n, i + 1) else false
+allclose_loop = λ (a: CpuTensor, b: CpuTensor, atol: f32, n: usize, i: usize) bool =>
+  if (i >= n)
+    true
+  else (
+    va = a.data[flat_offset(i, a.shape, a.strides, a.offset)];
+    vb = b.data[flat_offset(i, b.shape, b.strides, b.offset)];
+    diff = va - vb;
+    abs_diff = if (diff < 0.0) -diff else diff;
+    if (abs_diff <= atol) allclose_loop(a, b, atol, n, i + 1) else false
+  );
 
-  def eq_loop(a: CpuTensor, b: CpuTensor, n: USize, i: USize) -> Bool =
-    if i >= n then
-      true
-    else
-      let va = a.data[CpuKernel::flat_offset(i, a.shape, a.strides, a.offset)] in
-      let vb = b.data[CpuKernel::flat_offset(i, b.shape, b.strides, b.offset)] in
-      if va == vb then CpuKernel::eq_loop(a, b, n, i + 1) else false
+eq_loop = λ (a: CpuTensor, b: CpuTensor, n: usize, i: usize) bool =>
+  if (i >= n)
+    true
+  else (
+    va = a.data[flat_offset(i, a.shape, a.strides, a.offset)];
+    vb = b.data[flat_offset(i, b.shape, b.strides, b.offset)];
+    if (va == vb) eq_loop(a, b, n, i + 1) else false
+  );
 
-  def sum_all_loop(x: CpuTensor, n: USize, i: USize, acc: Float32) noa -> Float32 =
-    if i >= n then
-      acc
-    else
-      let v = x.data[CpuKernel::flat_offset(i, x.shape, x.strides, x.offset)] in
-      CpuKernel::sum_all_loop(x, n, i + 1, acc + v)
+sum_all_loop = λ (x: CpuTensor, n: usize, i: usize, acc: f32) f32 =>
+  if (i >= n)
+    acc
+  else (
+    v = x.data[flat_offset(i, x.shape, x.strides, x.offset)];
+    sum_all_loop(x, n, i + 1, acc + v)
+  );
 
-  def unary(x: CpuTensor, op: UnaryOp) -> CpuTensor =
-    let n = Shape::numel(x.shape) in
-    let out = CpuKernel::unary_loop(x, op, Span::alloc<Float32>(n, 0.0), n, 0) in
-    CpuTensor::dense(out, x.shape)
+cpu_unary = λ (x: CpuTensor, op: UnaryOp) CpuTensor => (
+  n = shape_numel(x.shape);
+  out = unary_loop(x, op, span.alloc(n, the(f32, 0.0)), n, 0);
+  dense(out, x.shape)
+);
 
-  def unary_loop(x: CpuTensor, op: UnaryOp, out: Span<Float32>, n: USize, i: USize) -> Span<Float32> =
-    if i >= n then
-      out
-    else
-      let v = x.data[CpuKernel::flat_offset(i, x.shape, x.strides, x.offset)] in
-      CpuKernel::unary_loop(x, op, out.set(i, CpuKernel::apply_unary(v, op)), n, i + 1)
+unary_loop = λ (x: CpuTensor, op: UnaryOp, out: Span(f32), n: usize, i: usize) Span(f32) =>
+  if (i >= n)
+    out
+  else (
+    v = x.data[flat_offset(i, x.shape, x.strides, x.offset)];
+    unary_loop(x, op, span.set(out, i, apply_unary(v, op)), n, i + 1)
+  );
 
-  def binary(a: CpuTensor, b: CpuTensor, op: BinaryOp) -> CpuTensor =
-    let out_shape = Shape::broadcast(a.shape, b.shape) in
-    let sa = Shape::broadcast_strides(a.shape, a.strides, out_shape) in
-    let sb = Shape::broadcast_strides(b.shape, b.strides, out_shape) in
-    let n = Shape::numel(out_shape) in
-    let out = CpuKernel::binary_loop(a, b, out_shape, sa, sb, op, Span::alloc<Float32>(n, 0.0), n, 0) in
-    CpuTensor::dense(out, out_shape)
+cpu_binary = λ (a: CpuTensor, b: CpuTensor, op: BinaryOp) CpuTensor => (
+  out_shape = broadcast(a.shape, b.shape);
+  sa = broadcast_strides(a.shape, a.strides, out_shape);
+  sb = broadcast_strides(b.shape, b.strides, out_shape);
+  n = shape_numel(out_shape);
+  out = binary_loop(a, b, out_shape, sa, sb, op, span.alloc(n, the(f32, 0.0)), n, 0);
+  dense(out, out_shape)
+);
 
-  def binary_loop(
-    a: CpuTensor,
-    b: CpuTensor,
-    out_shape: Span<USize>,
-    sa: Span<Int64>,
-    sb: Span<Int64>,
-    op: BinaryOp,
-    out: Span<Float32>,
-    n: USize,
-    i: USize,
-  ) -> Span<Float32> =
-    if i >= n then
-      out
-    else
-      let va = a.data[CpuKernel::flat_offset(i, out_shape, sa, a.offset)] in
-      let vb = b.data[CpuKernel::flat_offset(i, out_shape, sb, b.offset)] in
-      CpuKernel::binary_loop(a, b, out_shape, sa, sb, op, out.set(i, CpuKernel::apply_binary(va, vb, op)), n, i + 1)
+binary_loop = λ (
+  a: CpuTensor,
+  b: CpuTensor,
+  out_shape: Span(usize),
+  sa: Span(i64),
+  sb: Span(i64),
+  op: BinaryOp,
+  out: Span(f32),
+  n: usize,
+  i: usize,
+) Span(f32) =>
+  if (i >= n)
+    out
+  else (
+    va = a.data[flat_offset(i, out_shape, sa, a.offset)];
+    vb = b.data[flat_offset(i, out_shape, sb, b.offset)];
+    binary_loop(a, b, out_shape, sa, sb, op, span.set(out, i, apply_binary(va, vb, op)), n, i + 1)
+  );
 
-  def binary_scalar(a: CpuTensor, s: Float32, op: BinaryOp) -> CpuTensor =
-    let n = Shape::numel(a.shape) in
-    let out = CpuKernel::binary_scalar_loop(a, s, op, Span::alloc<Float32>(n, 0.0), n, 0) in
-    CpuTensor::dense(out, a.shape)
+cpu_binary_scalar = λ (a: CpuTensor, s: f32, op: BinaryOp) CpuTensor => (
+  n = shape_numel(a.shape);
+  out = binary_scalar_loop(a, s, op, span.alloc(n, the(f32, 0.0)), n, 0);
+  dense(out, a.shape)
+);
 
-  def binary_scalar_loop(
-    a: CpuTensor,
-    s: Float32,
-    op: BinaryOp,
-    out: Span<Float32>,
-    n: USize,
-    i: USize,
-  ) -> Span<Float32> =
-    if i >= n then
-      out
-    else
-      let va = a.data[CpuKernel::flat_offset(i, a.shape, a.strides, a.offset)] in
-      CpuKernel::binary_scalar_loop(a, s, op, out.set(i, CpuKernel::apply_binary(va, s, op)), n, i + 1)
+binary_scalar_loop = λ (
+  a: CpuTensor,
+  s: f32,
+  op: BinaryOp,
+  out: Span(f32),
+  n: usize,
+  i: usize,
+) Span(f32) =>
+  if (i >= n)
+    out
+  else (
+    va = a.data[flat_offset(i, a.shape, a.strides, a.offset)];
+    binary_scalar_loop(a, s, op, span.set(out, i, apply_binary(va, s, op)), n, i + 1)
+  );
 
-  def reduce_axis(x: CpuTensor, axis: USize, op: ReduceOp) -> CpuTensor =
-    if axis >= x.shape.len() then
-      Panic::trap()
-    else
-      let axis_len = x.shape[axis] in
-      if axis_len == 0 then
-        Panic::trap()
-      else
-        let out_shape = Shape::replace_axis(x.shape, axis, 1) in
-        let out_n = Shape::numel(out_shape) in
-        let out = CpuKernel::reduce_outer(
-          x,
-          out_shape,
-          axis_len,
-          x.strides[axis],
-          op,
-          Span::alloc<Float32>(out_n, 0.0),
-          out_n,
-          0,
-        ) in
-        CpuTensor::dense(out, out_shape)
+reduce_axis = λ (x: CpuTensor, axis: usize, op: ReduceOp) CpuTensor =>
+  if (axis >= span.len(x.shape))
+    trap()
+  else (
+    axis_len = x.shape[axis];
+    if (axis_len == 0)
+      trap()
+    else (
+      out_shape = replace_axis(x.shape, axis, 1);
+      out_n = shape_numel(out_shape);
+      out = reduce_outer(
+        x,
+        out_shape,
+        axis_len,
+        x.strides[axis],
+        op,
+        span.alloc(out_n, the(f32, 0.0)),
+        out_n,
+        0,
+      );
+      dense(out, out_shape)
+    )
+  );
 
-  def reduce_outer(
-    x: CpuTensor,
-    out_shape: Span<USize>,
-    axis_len: USize,
-    axis_stride: Int64,
-    op: ReduceOp,
-    out: Span<Float32>,
-    out_n: USize,
-    i: USize,
-  ) -> Span<Float32> =
-    if i >= out_n then
-      out
-    else
-      let base = Int64(CpuKernel::flat_offset(i, out_shape, x.strides, x.offset)) in
-      let acc =
-        match op with
-          | ReduceOp::Sum -> CpuKernel::reduce_inner(x.data, base, axis_stride, axis_len, op, 0, 0.0)
-          | ReduceOp::Max -> CpuKernel::reduce_inner(x.data, base, axis_stride, axis_len, op, 1, x.data[USize(base)])
-      in
-      CpuKernel::reduce_outer(x, out_shape, axis_len, axis_stride, op, out.set(i, acc), out_n, i + 1)
+reduce_outer = λ (
+  x: CpuTensor,
+  out_shape: Span(usize),
+  axis_len: usize,
+  axis_stride: i64,
+  op: ReduceOp,
+  out: Span(f32),
+  out_n: usize,
+  i: usize,
+) Span(f32) =>
+  if (i >= out_n)
+    out
+  else (
+    base = i64(flat_offset(i, out_shape, x.strides, x.offset));
+    acc = match (op) {
+      ReduceOp.Sum => reduce_inner(x.data, base, axis_stride, axis_len, op, 0, 0.0),
+      ReduceOp.Max => reduce_inner(x.data, base, axis_stride, axis_len, op, 1, x.data[usize(base)]),
+    };
+    reduce_outer(x, out_shape, axis_len, axis_stride, op, span.set(out, i, acc), out_n, i + 1)
+  );
 
-  def reduce_inner(
-    data: Span<Float32>,
-    base: Int64,
-    axis_stride: Int64,
-    axis_len: USize,
-    op: ReduceOp,
-    k: USize,
-    acc: Float32,
-  ) noa -> Float32 =
-    if k >= axis_len then
-      acc
-    else
-      let v = data[USize(base + Int64(k) * axis_stride)] in
-      let next =
-        match op with
-          | ReduceOp::Sum -> acc + v
-          | ReduceOp::Max -> if v > acc then v else acc
-      in
-      CpuKernel::reduce_inner(data, base, axis_stride, axis_len, op, k + 1, next)
+reduce_inner = λ (
+  data: Span(f32),
+  base: i64,
+  axis_stride: i64,
+  axis_len: usize,
+  op: ReduceOp,
+  k: usize,
+  acc: f32,
+) f32 =>
+  if (k >= axis_len)
+    acc
+  else (
+    v = data[usize(base + i64(k) * axis_stride)];
+    next = match (op) {
+      ReduceOp.Sum => acc + v,
+      ReduceOp.Max => if (v > acc) v else acc,
+    };
+    reduce_inner(data, base, axis_stride, axis_len, op, k + 1, next)
+  );
 
-  def matmul(a: CpuTensor, b: CpuTensor) -> CpuTensor =
-    let out_shape = Shape::matmul(a.shape, b.shape) in
-    let na = a.shape.len() in
-    let nb = b.shape.len() in
-    let batch_dims = out_shape.len() - 2 in
-    let batch_shape = out_shape.subspan(0, batch_dims) in
-    let batch_n = Shape::numel(batch_shape) in
-    let sa_batch = Shape::broadcast_strides(a.shape.subspan(0, na - 2), a.strides.subspan(0, na - 2), batch_shape) in
-    let sb_batch = Shape::broadcast_strides(b.shape.subspan(0, nb - 2), b.strides.subspan(0, nb - 2), batch_shape) in
-    let m = a.shape[na - 2] in
-    let k_len = a.shape[na - 1] in
-    let n = b.shape[nb - 1] in
-    let out = CpuKernel::matmul_batches(
+cpu_matmul = λ (a: CpuTensor, b: CpuTensor) CpuTensor => (
+  out_shape = matmul_shape(a.shape, b.shape);
+  na = span.len(a.shape);
+  nb = span.len(b.shape);
+  batch_dims = span.len(out_shape) - 2;
+  batch_shape = span.subspan(out_shape, 0, batch_dims);
+  batch_n = shape_numel(batch_shape);
+  sa_batch = broadcast_strides(span.subspan(a.shape, 0, na - 2), span.subspan(a.strides, 0, na - 2), batch_shape);
+  sb_batch = broadcast_strides(span.subspan(b.shape, 0, nb - 2), span.subspan(b.strides, 0, nb - 2), batch_shape);
+  m = a.shape[na - 2];
+  k_len = a.shape[na - 1];
+  n = b.shape[nb - 1];
+  out = matmul_batches(
+    a,
+    b,
+    batch_shape,
+    sa_batch,
+    sb_batch,
+    batch_n,
+    m,
+    k_len,
+    n,
+    a.strides[na - 2],
+    a.strides[na - 1],
+    b.strides[nb - 2],
+    b.strides[nb - 1],
+    span.alloc(batch_n * m * n, the(f32, 0.0)),
+    0,
+  );
+  dense(out, out_shape)
+);
+
+matmul_batches = λ (
+  a: CpuTensor,
+  b: CpuTensor,
+  batch_shape: Span(usize),
+  sa_batch: Span(i64),
+  sb_batch: Span(i64),
+  batch_n: usize,
+  m: usize,
+  k_len: usize,
+  n: usize,
+  sa_m: i64,
+  sa_k: i64,
+  sb_k: i64,
+  sb_n: i64,
+  out: Span(f32),
+  batch: usize,
+) Span(f32) =>
+  if (batch >= batch_n)
+    out
+  else (
+    base_a = i64(flat_offset(batch, batch_shape, sa_batch, a.offset));
+    base_b = i64(flat_offset(batch, batch_shape, sb_batch, b.offset));
+    next_out = matmul_rows(
+      a.data,
+      b.data,
+      base_a,
+      base_b,
+      batch * m * n,
+      m,
+      k_len,
+      n,
+      sa_m,
+      sa_k,
+      sb_k,
+      sb_n,
+      out,
+      0,
+    );
+    matmul_batches(
       a,
       b,
       batch_shape,
@@ -329,206 +390,154 @@ struct CpuKernel
       m,
       k_len,
       n,
-      a.strides[na - 2],
-      a.strides[na - 1],
-      b.strides[nb - 2],
-      b.strides[nb - 1],
-      Span::alloc<Float32>(batch_n * m * n, 0.0),
+      sa_m,
+      sa_k,
+      sb_k,
+      sb_n,
+      next_out,
+      batch + 1,
+    )
+  );
+
+matmul_rows = λ (
+  a: Span(f32),
+  b: Span(f32),
+  base_a: i64,
+  base_b: i64,
+  base_o: usize,
+  m: usize,
+  k_len: usize,
+  n: usize,
+  sa_m: i64,
+  sa_k: i64,
+  sb_k: i64,
+  sb_n: i64,
+  out: Span(f32),
+  row: usize,
+) Span(f32) =>
+  if (row >= m)
+    out
+  else (
+    next_out = matmul_cols(
+      a,
+      b,
+      base_a + i64(row) * sa_m,
+      base_b,
+      base_o + row * n,
+      k_len,
+      n,
+      sa_k,
+      sb_k,
+      sb_n,
+      out,
       0,
-    ) in
-    CpuTensor::dense(out, out_shape)
+    );
+    matmul_rows(a, b, base_a, base_b, base_o, m, k_len, n, sa_m, sa_k, sb_k, sb_n, next_out, row + 1)
+  );
 
-  def matmul_batches(
-    a: CpuTensor,
-    b: CpuTensor,
-    batch_shape: Span<USize>,
-    sa_batch: Span<Int64>,
-    sb_batch: Span<Int64>,
-    batch_n: USize,
-    m: USize,
-    k_len: USize,
-    n: USize,
-    sa_m: Int64,
-    sa_k: Int64,
-    sb_k: Int64,
-    sb_n: Int64,
-    out: Span<Float32>,
-    batch: USize,
-  ) -> Span<Float32> =
-    if batch >= batch_n then
-      out
-    else
-      let base_a = Int64(CpuKernel::flat_offset(batch, batch_shape, sa_batch, a.offset)) in
-      let base_b = Int64(CpuKernel::flat_offset(batch, batch_shape, sb_batch, b.offset)) in
-      let next_out = CpuKernel::matmul_rows(
-        a.data,
-        b.data,
-        base_a,
-        base_b,
-        batch * m * n,
-        m,
-        k_len,
-        n,
-        sa_m,
-        sa_k,
-        sb_k,
-        sb_n,
-        out,
-        0,
-      ) in
-      CpuKernel::matmul_batches(
-        a,
-        b,
-        batch_shape,
-        sa_batch,
-        sb_batch,
-        batch_n,
-        m,
-        k_len,
-        n,
-        sa_m,
-        sa_k,
-        sb_k,
-        sb_n,
-        next_out,
-        batch + 1,
-      )
+matmul_cols = λ (
+  a: Span(f32),
+  b: Span(f32),
+  row_a: i64,
+  base_b: i64,
+  row_o: usize,
+  k_len: usize,
+  n: usize,
+  sa_k: i64,
+  sb_k: i64,
+  sb_n: i64,
+  out: Span(f32),
+  col: usize,
+) Span(f32) =>
+  if (col >= n)
+    out
+  else (
+    dot = matmul_dot(a, b, row_a, base_b + i64(col) * sb_n, k_len, sa_k, sb_k, 0, 0.0);
+    matmul_cols(a, b, row_a, base_b, row_o, k_len, n, sa_k, sb_k, sb_n, span.set(out, row_o + col, dot), col + 1)
+  );
 
-  def matmul_rows(
-    a: Span<Float32>,
-    b: Span<Float32>,
-    base_a: Int64,
-    base_b: Int64,
-    base_o: USize,
-    m: USize,
-    k_len: USize,
-    n: USize,
-    sa_m: Int64,
-    sa_k: Int64,
-    sb_k: Int64,
-    sb_n: Int64,
-    out: Span<Float32>,
-    row: USize,
-  ) -> Span<Float32> =
-    if row >= m then
-      out
-    else
-      let next_out = CpuKernel::matmul_cols(
-        a,
-        b,
-        base_a + Int64(row) * sa_m,
-        base_b,
-        base_o + row * n,
-        k_len,
-        n,
-        sa_k,
-        sb_k,
-        sb_n,
-        out,
-        0,
-      ) in
-      CpuKernel::matmul_rows(a, b, base_a, base_b, base_o, m, k_len, n, sa_m, sa_k, sb_k, sb_n, next_out, row + 1)
+matmul_dot = λ (
+  a: Span(f32),
+  b: Span(f32),
+  row_a: i64,
+  col_b: i64,
+  k_len: usize,
+  sa_k: i64,
+  sb_k: i64,
+  k: usize,
+  acc: f32,
+) f32 =>
+  if (k >= k_len)
+    acc
+  else (
+    va = a[usize(row_a + i64(k) * sa_k)];
+    vb = b[usize(col_b + i64(k) * sb_k)];
+    matmul_dot(a, b, row_a, col_b, k_len, sa_k, sb_k, k + 1, acc + va * vb)
+  );
 
-  def matmul_cols(
-    a: Span<Float32>,
-    b: Span<Float32>,
-    row_a: Int64,
-    base_b: Int64,
-    row_o: USize,
-    k_len: USize,
-    n: USize,
-    sa_k: Int64,
-    sb_k: Int64,
-    sb_n: Int64,
-    out: Span<Float32>,
-    col: USize,
-  ) -> Span<Float32> =
-    if col >= n then
-      out
-    else
-      let dot = CpuKernel::matmul_dot(a, b, row_a, base_b + Int64(col) * sb_n, k_len, sa_k, sb_k, 0, 0.0) in
-      CpuKernel::matmul_cols(a, b, row_a, base_b, row_o, k_len, n, sa_k, sb_k, sb_n, out.set(row_o + col, dot), col + 1)
+flat_offset = λ (flat: usize, shape: Span(usize), strides: Span(i64), offset: usize) usize => flat_offset_loop(flat, shape, strides, span.len(shape), i64(offset));
 
-  def matmul_dot(
-    a: Span<Float32>,
-    b: Span<Float32>,
-    row_a: Int64,
-    col_b: Int64,
-    k_len: USize,
-    sa_k: Int64,
-    sb_k: Int64,
-    k: USize,
-    acc: Float32,
-  ) noa -> Float32 =
-    if k >= k_len then
-      acc
-    else
-      let va = a[USize(row_a + Int64(k) * sa_k)] in
-      let vb = b[USize(col_b + Int64(k) * sb_k)] in
-      CpuKernel::matmul_dot(a, b, row_a, col_b, k_len, sa_k, sb_k, k + 1, acc + va * vb)
+flat_offset_loop = λ (rem: usize, shape: Span(usize), strides: Span(i64), i: usize, pos: i64) usize =>
+  if (i == 0)
+    usize(pos)
+  else (
+    idx = i - 1;
+    dim = shape[idx];
+    coord = rem % dim;
+    flat_offset_loop(rem / dim, shape, strides, idx, pos + i64(coord) * strides[idx])
+  );
 
-  def flat_offset(flat: USize, shape: Span<USize>, strides: Span<Int64>, offset: USize) noa -> USize = CpuKernel::flat_offset_loop(flat, shape, strides, shape.len(), Int64(offset))
+apply_unary = λ (x: f32, op: UnaryOp) f32 => match (op) {
+  UnaryOp.Neg => -x,
+  UnaryOp.Exp => math_exp(x),
+  UnaryOp.Log => math_log(x),
+  UnaryOp.Sqrt => math_sqrt(x),
+  UnaryOp.Tanh => math_tanh(x),
+  UnaryOp.Relu => if (x > 0.0) x else 0.0,
+};
 
-  def flat_offset_loop(
-    rem: USize,
-    shape: Span<USize>,
-    strides: Span<Int64>,
-    i: USize,
-    pos: Int64,
-  ) noa -> USize =
-    if i == 0 then
-      USize(pos)
-    else
-      let idx = i - 1 in
-      let dim = shape[idx] in
-      let coord = rem % dim in
-      CpuKernel::flat_offset_loop(rem / dim, shape, strides, idx, pos + Int64(coord) * strides[idx])
+apply_binary = λ (a: f32, b: f32, op: BinaryOp) f32 => match (op) {
+  BinaryOp.Add => a + b,
+  BinaryOp.Sub => a - b,
+  BinaryOp.Mul => a * b,
+  BinaryOp.Div => a / b,
+  BinaryOp.GtMask => if (a > b) 1.0 else 0.0,
+  BinaryOp.EqMask => if (a == b) 1.0 else 0.0,
+};
 
-  def apply_unary(x: Float32, op: UnaryOp) noa -> Float32 =
-    match op with
-      | UnaryOp::Neg -> -x
-      | UnaryOp::Exp -> MathF32::exp(x)
-      | UnaryOp::Log -> MathF32::log(x)
-      | UnaryOp::Sqrt -> MathF32::sqrt(x)
-      | UnaryOp::Tanh -> MathF32::tanh(x)
-      | UnaryOp::Relu -> if x > 0.0 then x else 0.0
+#
+# Formatting
+#
+format_dim = λ (t: CpuTensor, dim: usize, pos: i64) Text =>
+  if (dim == span.len(t.shape))
+    fmt("{}", t.data[usize(pos)])
+  else (
+    count = t.shape[dim];
+    if (count == 0) "[]" else format_items(t, dim, pos, t.strides[dim], count, 0, "[")
+  );
 
-  def apply_binary(a: Float32, b: Float32, op: BinaryOp) noa -> Float32 =
-    match op with
-      | BinaryOp::Add -> a + b
-      | BinaryOp::Sub -> a - b
-      | BinaryOp::Mul -> a * b
-      | BinaryOp::Div -> a / b
-      | BinaryOp::GtMask -> if a > b then 1.0 else 0.0
-      | BinaryOp::EqMask -> if a == b then 1.0 else 0.0
+format_items = λ (
+  t: CpuTensor,
+  dim: usize,
+  pos: i64,
+  stride: i64,
+  count: usize,
+  i: usize,
+  acc: Text,
+) Text => (
+  item_text = format_dim(t, dim + 1, pos + i64(i) * stride);
+  sep = if (i + 1 < count) ", " else "]";
+  next = text.concat(text.concat(acc, item_text), sep);
+  if (i + 1 >= count) next else format_items(t, dim, pos, stride, count, i + 1, next)
+);
 
-struct CpuFormat
-  def format_dim(t: CpuTensor, dim: USize, pos: Int64) -> Text =
-    if dim == t.shape.len() then
-      t.data[USize(pos)].display()
-    else
-      let count = t.shape[dim] in
-      if count == 0 then "[]" else CpuFormat::format_items(t, dim, pos, t.strides[dim], count, 0, "[")
+#
+# libm
+#
+math_exp = extern Π (x: f32) f32 from "expf";
 
-  def format_items(
-    t: CpuTensor,
-    dim: USize,
-    pos: Int64,
-    stride: Int64,
-    count: USize,
-    i: USize,
-    acc: Text,
-  ) -> Text =
-    let item = CpuFormat::format_dim(t, dim + 1, pos + Int64(i) * stride) in
-    let sep = if i + 1 < count then ", " else "]" in
-    let next = acc.concat(item).concat(sep) in
-    if i + 1 >= count then next else CpuFormat::format_items(t, dim, pos, stride, count, i + 1, next)
+math_log = extern Π (x: f32) f32 from "logf";
 
-struct MathF32
-  extern def exp(x: Float32) noa -> Float32 from "expf"
+math_sqrt = extern Π (x: f32) f32 from "sqrtf";
 
-  extern def log(x: Float32) noa -> Float32 from "logf"
-
-  extern def sqrt(x: Float32) noa -> Float32 from "sqrtf"
-
-  extern def tanh(x: Float32) noa -> Float32 from "tanhf"
+math_tanh = extern Π (x: f32) f32 from "tanhf";

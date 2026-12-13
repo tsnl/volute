@@ -7,59 +7,65 @@ into 64-bit native executables (`x86_64` and `aarch64` on Linux and Windows,
 `aarch64` on macOS).
 
 ```volute
-struct Vec2 { x: Float32, y: Float32 }
-  def scale(self, k: Float32) noa -> Vec2 =
-    Vec2 { x = self.x * k, y = self.y * k }
+Vec2 = struct { x: f32, y: f32 };
 
-impl Vec2: Display =
-  def display(self) -> Text = fmt("({}, {})", self.x, self.y)
+scale = λ (v: Vec2, k: f32) Vec2 => Vec2 { x = v.x * k, y = v.y * k };
 
-trait Area =
-  def area(self) noa -> Float32
+impl _ = Display(Vec2) { display = λ (it) => fmt("({}, {})", it.x, it.y) };
 
-enum Shape
-  | Circle { radius: Float32 }
-  | Rect { size: Vec2 }
+# A typeclass is a function from a type to a struct of functions.
+Area = λ (T: Type) => struct { area: Π (it: T) f32 };
 
-impl Shape: Area =
-  def area(self) noa -> Float32 =
-    match self with
-      | Shape::Circle { radius } -> 3.14159 * radius * radius
-      | Shape::Rect { size } -> size.x * size.y
+Shape = enum { Circle { radius: f32 }, Rect { size: Vec2 } };
 
-enum List<T>
-  | Nil
-  | Cons { head: T, tail: Arc<List<T>> }
+impl _ = Area(Shape) {
+  area = λ (it) => match (it) {
+    Shape.Circle { radius } => 3.14159 * radius * radius,
+    Shape.Rect { size } => size.x * size.y,
+  },
+};
 
-struct Demo
-  def total<T: Area>(items: Arc<List<T>>, acc: Float32) noa -> Float32 =
-    match items.get() with
-      | List::Nil -> acc
-      | List::Cons { head, tail } -> Demo::total(tail, acc + head.area())
+List = λ (T: Type) => enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
 
-  def main() =
-    let size = Vec2 { x = 3.0, y = 4.0 }.scale(2.0) in
-    let rest = Arc::new(List::Cons { head = Shape::Rect { size = size }, tail = Arc::new(List::Nil) }) in
-    let shapes = Arc::new(List::Cons { head = Shape::Circle { radius = 2.0 }, tail = rest }) in
-    Print::print(fmt("size={} total={}\n", size, Demo::total(shapes, 0.0)))
+total = λ [T: Type, impl a: Area(T)] (items: Arc(List(T)), acc: f32) f32 => match (arc.get(items)) {
+  List(T).Nil => acc,
+  List(T).Cons { head, tail } => total(tail, acc + a.area(head)),
+};
 
-struct Print
-  extern def print(text: Text) noa from "volute_runtime__print_utf8"
+main = λ () => (
+  size = Vec2 { x = 3.0, y = 4.0 }:scale(2.0);
+  rest = arc.new(List(Shape).Cons { head = Shape.Rect { size = size }, tail = arc.new(List(Shape).Nil) });
+  shapes = arc.new(List(Shape).Cons { head = Shape.Circle { radius = 2.0 }, tail = rest });
+  print(fmt("size={} total={}\n", size, total(shapes, 0.0)))
+);
+
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 ```
 
-- **Pure immutable values & Perceus RC**: `struct`, `enum`, and `[N]T` arrays
-  use natural C11 alignment. `Arc<T>` is a single-word stb-style reference-counted
-  pointer (`rc` at `ptr - 8`); `Span<T>` is a 3-word `{ data, len, box }`
-  bounds-checked slice with O(1) zero-copy `subspan` and Perceus copy-on-write
-  `set`; `Ptr<T>` is an opaque raw FFI pointer. Recursive types drop in O(1)
-  stack, dying boxes are reused in place, and recursion that ends in a
-  constructor, such as `map` over a list, runs in O(1) stack.
-- **Static guarantees**: `noa` statically verifies that a function's body
-  never heap-allocates; traits and bounded generics check once at declaration
-  and monomorphize; `match` is exhaustive; `perceus.verify` statically checks
-  ownership balance on every path; the grammar is conflict-free LR(1).
+- **Everything is a value**: a function, a type and a typeclass are all bound
+  with `name = value;`. `Box = λ (T: Type) => struct { value: T };` is a
+  function from a type to a type, and `Box(i32)` is a type, written as the
+  call it is. A typeclass is a function from a type to a struct of functions,
+  an instance is a value offered with `impl`, and a parameter marked `impl` is
+  found by search.
+- **Static values**: a type may mention a value, as `Arr(f32, n)` does, and
+  what a type mentions is known while compiling. A function is compiled once
+  for each combination of static arguments, and checked once, where it is
+  written: a comparison of types that waits on a static value is asked again
+  in each copy.
+- **Pure immutable values & Perceus RC**: `struct`, `enum`, and `Arr(T, n)`
+  arrays use natural C11 alignment. `Arc(T)` is a single-word stb-style
+  reference-counted pointer (`rc` at `ptr - 8`); `Span(T)` is a 3-word
+  `{ data, len, box }` bounds-checked slice with O(1) zero-copy `subspan` and
+  Perceus copy-on-write `set`; `Ptr(T)` is an opaque raw FFI pointer.
+  Recursive types drop in O(1) stack, dying boxes are reused in place, and
+  recursion that ends in a constructor, such as `map` over a list, runs in
+  O(1) stack. A function is a value too, holding what it mentions.
+- **Static guarantees**: generic code is held to what its `impl` parameters
+  give it; `match` is exhaustive; `perceus.verify` statically checks ownership
+  balance on every path; the grammar is conflict-free LR(1).
 - **Stackful coroutines**: `await f(args)` suspends the running `Task` from any
-  depth of calls and hands `f` its continuation, a one-shot `Cont<T>`; dropping
+  depth of calls and hands `f` its continuation, a one-shot `Cont(T)`; dropping
   a continuation that was never resumed cancels the task and unwinds its stack,
   dropping what it owns.
 - **LLVM (`llvmlite`) backend & guaranteed TCO**: emits LLVM 18+ IR with
@@ -87,9 +93,9 @@ bazelisk build -c opt //examples:fibonacci
 bazelisk test //...
 ```
 
-A program is a `volute_binary`, which runs `Main`'s `main` (or pass
-`entry = "<Struct>"`). Its `deps` are the `volute_library` targets it imports,
-and the `cc_library` targets that define its `extern def`s:
+A program is a `volute_binary`, which runs its `main` (or pass
+`entry = "<function>"`). Its `deps` are the `volute_library` targets it
+imports, and the `cc_library` targets that define its externs:
 
 ```starlark
 load("//bazel:defs.bzl", "volute_binary")

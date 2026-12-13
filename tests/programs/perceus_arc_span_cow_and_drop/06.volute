@@ -1,27 +1,28 @@
-struct Sum
-  def make(n: Int32) -> Span<Int32> = Span::alloc<Int32>(3, n).set(1, n + 10).set(2, n + 20)
+make = λ (n: i32) Span(i32) => span.set(span.set(span.alloc(3, n), 1, n + 10), 2, n + 20);
 
-  def both(p: Ptr<Int32>, s: Span<Int32>) -> Int32 =
-    let _ = p in
-    s[0] + s[1] + s[2]
+both = λ (p: Ptr(i32), s: Span(i32)) i32 => (
+  _ = p;
+  s[0] + s[1] + s[2]
+);
 
-  def use_ptr(p: Ptr<Text>) =
-    let _ = p in
-    Print::print("used\n")
+use_ptr = λ (p: Ptr(Text)) => (
+  _ = p;
+  print("used\n")
+);
 
-  def branch_raw(cond: Bool) =
-    let s1 = [fmt("a{}", 1)].span() in
-    let s2 = [fmt("b{}", 2)].span() in
-    let p = if cond then s1.raw() else s2.raw() in
-    Sum::use_ptr(p)
+branch_raw = λ (cond: bool) => (
+  s1 = array.span([fmt("a{}", 1)]);
+  s2 = array.span([fmt("b{}", 2)]);
+  p = if (cond) span.raw(s1) else span.raw(s2);
+  use_ptr(p)
+);
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-  def main() =
-    let s = Sum::make(5) in
-    Main::show(Sum::both(s.raw(), s));
-    Sum::branch_raw(true)
+main = λ () => (
+  s = make(5);
+  show(both(span.raw(s), s));
+  branch_raw(true)
+);

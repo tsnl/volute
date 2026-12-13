@@ -46,10 +46,10 @@ def cases(seed: int, count: int) -> list[Made[str]]:
 
 
 def program_of(made: list[Made[str]]) -> tuple[str, str, str]:
-    defs = "\n".join(f"  def c{i}() = {source}" for i, (source, _) in enumerate(made))
-    body = ";\n".join(f"Cases::c{i}()" for i in range(len(made)))
+    defs = "\n".join(f"c{i} = λ () => {source};" for i, (source, _) in enumerate(made))
+    calls = ";\n".join(f"c{i}()" for i in range(len(made)))
     expected = "".join(f"{text}\n" for _, text in made)
-    return f"{DECLARATIONS}\nstruct Cases\n{defs}\n", body, expected
+    return f"{DECLARATIONS}\n{defs}\n", f"(\n{calls}\n)", expected
 
 
 # An expression's source, and its value.
@@ -59,73 +59,72 @@ type Struct = tuple[Span, str]
 
 
 DECLARATIONS = """\
-enum List
-  | Nil
-  | Cons { head: Text, tail: Arc<List> }
+List = enum { Nil, Cons { head: Text, tail: Arc(List) } };
 
-struct W { n: Int32, v: Span<Text>, t: Text }
+W = struct { n: i32, v: Span(Text), t: Text };
 
-struct M
-  def mk_fill(buf: Span<Text>, i: USize, tag: Int32) -> Span<Text> =
-    if i >= buf.len() then
-      buf
-    else
-      M::mk_fill(buf.set(i, fmt("{}s{}", tag, i)), i + 1, tag)
+mk_fill = λ (buf: Span(Text), i: usize, tag: i32) Span(Text) =>
+  if (i >= span.len(buf))
+    buf
+  else
+    mk_fill(span.set(buf, i, fmt("{}s{}", tag, i)), i + 1, tag);
 
-  def mk(n: USize, tag: Int32) -> Span<Text> =
-    M::mk_fill(Span::alloc<Text>(n, ""), 0, tag)
+mk = λ (n: usize, tag: i32) Span(Text) => mk_fill(span.alloc(n, ""), 0, tag);
 
-  def all(xs: Span<Text>, i: USize, acc: Text) -> Text =
-    if i == xs.len() then acc else M::all(xs, i + 1, acc.concat(xs[i]))
+all = λ (xs: Span(Text), i: usize, acc: Text) Text =>
+  if (i == span.len(xs)) acc else all(xs, i + 1, text.concat(acc, xs[i]));
 
-  def cat(a: Text, b: Text) -> Text = a.concat(b)
+cat = λ (a: Text, b: Text) Text => text.concat(a, b);
 
-  def idt(a: Text) -> Text = a
+idt = λ (a: Text) Text => a;
 
-  def ids(a: Span<Text>) -> Span<Text> = a
+ids = λ (a: Span(Text)) Span(Text) => a;
 
-  def pick(c: Bool, a: Span<Text>, b: Span<Text>) -> Span<Text> = if c then a else b
+pick = λ (c: bool, a: Span(Text), b: Span(Text)) Span(Text) => if (c) a else b;
 
-  def pickt(c: Bool, a: Text, b: Text) -> Text = if c then b else a
+pickt = λ (c: bool, a: Text, b: Text) Text => if (c) b else a;
 
-  def first(a: Span<Text>) -> Text = a[0]
+first = λ (a: Span(Text)) Text => a[0];
 
-  def eqt(a: Text, b: Text) -> Bool = a.len() == b.len()
+eqt = λ (a: Text, b: Text) bool => text.len(a) == text.len(b);
 
-  def w(v: Span<Text>, t: Text) -> W = W { n = 1, v = v, t = t }
+w = λ (v: Span(Text), t: Text) W => W { n = 1, v = v, t = t };
 
-  def wv(w: W) -> Span<Text> = w.v
+wv = λ (it: W) Span(Text) => it.v;
 
-  def wt(w: W) -> Text = w.t
+wt = λ (it: W) Text => it.t;
 
-  def sets(a: Span<Text>, x: Text) -> Span<Text> = a.set(0, x)
+sets = λ (a: Span(Text), x: Text) Span(Text) => span.set(a, 0, x);
 
-  def cons(h: Text, t: Arc<List>) -> Arc<List> =
-    Arc::new(List::Cons { head = h, tail = t })
+cons = λ (h: Text, t: Arc(List)) Arc(List) =>
+  arc.new(List.Cons { head = h, tail = t });
 
-  def lcat(xs: Arc<List>, acc: Text) -> Text =
-    match xs.get() with
-      | List::Nil -> acc
-      | List::Cons { head, tail } -> M::lcat(tail, acc.concat(head))
+lcat = λ (xs: Arc(List), acc: Text) Text =>
+  match (arc.get(xs)) {
+    List.Nil => acc,
+    List.Cons { head, tail } => lcat(tail, text.concat(acc, head)),
+  };
 
-  def lmap(xs: Arc<List>, x: Text) -> Arc<List> =
-    match xs.get() with
-      | List::Nil -> Arc::new(List::Nil)
-      | List::Cons { head, tail } ->
-        Arc::new(List::Cons { head = head.concat(x), tail = M::lmap(tail, x) })
+lmap = λ (xs: Arc(List), x: Text) Arc(List) =>
+  match (arc.get(xs)) {
+    List.Nil => arc.new(List.Nil),
+    List.Cons { head, tail } =>
+      arc.new(List.Cons { head = text.concat(head, x), tail = lmap(tail, x) }),
+  };
 
-  def ltail(xs: Arc<List>) -> Arc<List> =
-    match xs.get() with
-      | List::Nil -> Arc::new(List::Nil)
-      | List::Cons { head = _, tail } -> tail
+ltail = λ (xs: Arc(List)) Arc(List) =>
+  match (arc.get(xs)) {
+    List.Nil => arc.new(List.Nil),
+    List.Cons { head = _, tail } => tail,
+  };
 """
 
 # The variables every expression starts with.
 BOUND = (
-    'let t1 = fmt("a{}", 1) in let t2 = fmt("b{}", 2) in '
-    "let s1 = M::mk(3, 1) in let s2 = M::mk(2, 2) in "
-    'let l1 = M::cons(fmt("c{}", 3), M::cons(fmt("d{}", 4), Arc::new(List::Nil))) in '
-    'let w1 = M::w(M::mk(2, 3), fmt("w{}", 5)) in '
+    't1 = fmt("a{}", 1); t2 = fmt("b{}", 2); '
+    "s1 = mk(3, 1); s2 = mk(2, 2); "
+    'l1 = cons(fmt("c{}", 3), cons(fmt("d{}", 4), arc.new(List.Nil))); '
+    'w1 = w(mk(2, 3), fmt("w{}", 5)); '
 )
 
 
@@ -142,14 +141,14 @@ def case(rng: random.Random) -> Made[str]:
         case "T":
             source, text = scope.text(depth)
         case "S":
-            source, text = shown('M::all({}, 0, "")', scope.span(depth))
+            source, text = shown('all({}, 0, "")', scope.span(depth))
         case _:
-            source, text = shown('M::lcat({}, "")', scope.cells(depth))
-    return f"{BOUND}Main::show({source})", text
+            source, text = shown('lcat({}, "")', scope.cells(depth))
+    return f"({BOUND}show({source}))", text
 
 
 def numbered(count: int, tag: int) -> Span:
-    """What `M::mk(count, tag)` is."""
+    """What `mk(count, tag)` is."""
     return tuple(f"{tag}s{i}" for i in range(count))
 
 
@@ -178,18 +177,18 @@ class Scope:
             return '"k"', "k"
         d = depth - 1
         forms: tuple[Callable[[], Made[str]], ...] = (
-            lambda: joined("M::cat({}, {})", self.text(d), self.text(d)),
-            lambda: wrapped("M::idt({})", self.text(d)),
-            lambda: joined("({}).concat({})", self.text(d), self.text(d)),
+            lambda: joined("cat({}, {})", self.text(d), self.text(d)),
+            lambda: wrapped("idt({})", self.text(d)),
+            lambda: joined("text.concat({}, {})", self.text(d), self.text(d)),
             lambda: joined('fmt("{{}}{{}}", {}, {})', self.text(d), self.text(d)),
-            lambda: element("M::first({})", self.span(d), 0),
+            lambda: element("first({})", self.span(d), 0),
             lambda: self.indexed(d),
-            lambda: shown('M::all({}, 0, "")', self.span(d)),
+            lambda: shown('all({}, 0, "")', self.span(d)),
             lambda: chosen(self.truth(d), self.text(d), self.text(d)),
             lambda: self.let("T", lambda inner: inner.text(d), d),
             lambda: self.let("S", lambda inner: inner.text(d), d),
             lambda: self.let("L", lambda inner: inner.text(d), d),
-            lambda: text_of("M::wt({})", self.struct(d)),
+            lambda: text_of("wt({})", self.struct(d)),
             lambda: text_of("({}).t", self.struct(d)),
             lambda: self.list_joined(d),
             lambda: self.picked_text(d),
@@ -203,21 +202,21 @@ class Scope:
         if found is not None:
             return found
         if depth <= 0:
-            return "M::mk(2, 9)", numbered(2, 9)
+            return "mk(2, 9)", numbered(2, 9)
         d = depth - 1
         forms: tuple[Callable[[], Made[Span]], ...] = (
-            lambda: wrapped("M::ids({})", self.span(d)),
+            lambda: wrapped("ids({})", self.span(d)),
             lambda: self.picked_span(d),
             lambda: chosen(self.truth(d), self.span(d), self.span(d)),
             lambda: self.let("S", lambda inner: inner.span(d), d),
             lambda: self.let("T", lambda inner: inner.span(d), d),
             lambda: first_two(self.span(d)),
-            lambda: span_of("M::wv({})", self.struct(d)),
+            lambda: span_of("wv({})", self.struct(d)),
             lambda: span_of("({}).v", self.struct(d)),
             lambda: repeated(self.text(d)),
             lambda: array_span(self.text(d), self.text(d)),
             lambda: self.set_one(d),
-            lambda: replaced("M::sets({}, {})", self.span(d), 0, self.text(d)),
+            lambda: replaced("sets({}, {})", self.span(d), 0, self.text(d)),
             lambda: self.set_one(d),
         )
         return self.rng.choice(forms)()
@@ -227,14 +226,14 @@ class Scope:
         if found is not None:
             return found
         if depth <= 0:
-            return "Arc::new(List::Nil)", ()
+            return "arc.new(List.Nil)", ()
         d = depth - 1
-        cell = "Arc::new(List::Cons {{ head = {}, tail = {} }})"
+        cell = "arc.new(List.Cons {{ head = {}, tail = {} }})"
         forms: tuple[Callable[[], Made[Span]], ...] = (
-            lambda: consed("M::cons({}, {})", self.text(d), self.cells(d)),
+            lambda: consed("cons({}, {})", self.text(d), self.cells(d)),
             lambda: consed(cell, self.text(d), self.cells(d)),
             lambda: each_joined(self.cells(d), self.text(d)),
-            lambda: rest("M::ltail({})", self.cells(d)),
+            lambda: rest("ltail({})", self.cells(d)),
             lambda: chosen(self.truth(d), self.cells(d), self.cells(d)),
             lambda: self.match(lambda inner: inner.cells(d), d),
             lambda: self.let("L", lambda inner: inner.cells(d), d),
@@ -246,10 +245,10 @@ class Scope:
         if found is not None:
             return found
         if depth <= 0:
-            return 'M::w(M::mk(2, 8), "q")', (numbered(2, 8), "q")
+            return 'w(mk(2, 8), "q")', (numbered(2, 8), "q")
         d = depth - 1
         forms: tuple[Callable[[], Made[Struct]], ...] = (
-            lambda: paired("M::w({}, {})", self.span(d), self.text(d)),
+            lambda: paired("w({}, {})", self.span(d), self.text(d)),
             lambda: paired("W {{ n = 1, v = {}, t = {} }}", self.span(d), self.text(d)),
             lambda: arc_struct(self.struct(d)),
             lambda: self.let("T", lambda inner: inner.struct(d), d),
@@ -285,25 +284,25 @@ class Scope:
 
     def set_one(self, depth: int) -> Made[Span]:
         index = self.rng.choice((0, 1))
-        form = "({}).set(" + str(index) + ", {})"
+        form = "span.set({}, " + str(index) + ", {})"
         return replaced(form, self.span(depth), index, self.text(depth))
 
     def list_joined(self, depth: int) -> Made[str]:
         (cells, values), (start, text) = self.cells(depth), self.text(depth)
-        return f"M::lcat({cells}, {start})", text + "".join(values)
+        return f"lcat({cells}, {start})", text + "".join(values)
 
     def picked_text(self, depth: int) -> Made[str]:
         truth, a, b = self.truth(depth), self.text(depth), self.text(depth)
-        return f"M::pickt({truth[0]}, {a[0]}, {b[0]})", b[1] if truth[1] else a[1]
+        return f"pickt({truth[0]}, {a[0]}, {b[0]})", b[1] if truth[1] else a[1]
 
     def picked_span(self, depth: int) -> Made[Span]:
         truth, a, b = self.truth(depth), self.span(depth), self.span(depth)
-        return f"M::pick({truth[0]}, {a[0]}, {b[0]})", a[1] if truth[1] else b[1]
+        return f"pick({truth[0]}, {a[0]}, {b[0]})", a[1] if truth[1] else b[1]
 
     def let[R](
         self, bound: str, result: Callable[[Scope], Made[R]], depth: int
     ) -> Made[R]:
-        """`let x = e in body`, where `e` is a text, a span or a list."""
+        """`(x = e; body)`, where `e` is a text, a span or a list."""
         name = self.fresh("x")
         match bound:
             case "T":
@@ -316,7 +315,7 @@ class Scope:
                 source, cells = self.cells(depth)
                 inner = replace(self, lists={**self.lists, name: cells})
         body, answer = result(inner)
-        return f"(let {name} = {source} in {body})", answer
+        return f"({name} = {source}; {body})", answer
 
     def match[R](self, result: Callable[[Scope], Made[R]], depth: int) -> Made[R]:
         """A match on a list, whose arm for a cell names its head and tail."""
@@ -326,15 +325,15 @@ class Scope:
         texts = {**self.texts, head: cells[0] if cells else ""}
         inner = replace(self, texts=texts, lists={**self.lists, tail: cells[1:]})
         cons, full = result(inner)
-        arm = f"List::Cons {{ head = {head}, tail = {tail} }} -> {cons}"
-        source = f"(match ({subject}).get() with | List::Nil -> {nil} | {arm})"
+        arm = f"List.Cons {{ head = {head}, tail = {tail} }} => {cons}"
+        source = f"match (arc.get({subject})) {{ List.Nil => {nil}, {arm} }}"
         return source, full if cells else empty
 
     def dup_self(self, depth: int) -> Made[str]:
         """Duplicate-operand call on the same freshly bound text local."""
         name = self.fresh("d")
         source, text = self.text(depth)
-        return f"(let {name} = {source} in M::cat({name}, {name}))", text + text
+        return f"({name} = {source}; cat({name}, {name}))", text + text
 
 
 def joined(form: str, a: Made[str], b: Made[str]) -> Made[str]:
@@ -362,24 +361,24 @@ def text_of(form: str, struct: Made[Struct]) -> Made[str]:
 
 
 def chosen[V](truth: Made[bool], then: Made[V], other: Made[V]) -> Made[V]:
-    source = f"(if {truth[0]} then {then[0]} else {other[0]})"
+    source = f"(if ({truth[0]}) {then[0]} else {other[0]})"
     return source, then[1] if truth[1] else other[1]
 
 
 def first_two(span: Made[Span]) -> Made[Span]:
-    return f"({span[0]}).subspan(0, 2)", span[1][:2]
+    return f"span.subspan({span[0]}, 0, 2)", span[1][:2]
 
 
 def repeated(text: Made[str]) -> Made[Span]:
-    return f"Span::alloc<Text>(2, {text[0]})", (text[1], text[1])
+    return f"span.alloc(2, {text[0]})", (text[1], text[1])
 
 
 def array_span(a: Made[str], b: Made[str]) -> Made[Span]:
-    return f"[{a[0]}, {b[0]}].span()", (a[1], b[1])
+    return f"array.span([{a[0]}, {b[0]}])", (a[1], b[1])
 
 
 def arc_struct(struct: Made[Struct]) -> Made[Struct]:
-    return f"Arc::new({struct[0]}).get()", struct[1]
+    return f"arc.get(arc.new({struct[0]}))", struct[1]
 
 
 def replaced(form: str, span: Made[Span], index: int, text: Made[str]) -> Made[Span]:
@@ -393,7 +392,7 @@ def consed(form: str, head: Made[str], tail: Made[Span]) -> Made[Span]:
 
 
 def each_joined(cells: Made[Span], text: Made[str]) -> Made[Span]:
-    source = f"M::lmap({cells[0]}, {text[0]})"
+    source = f"lmap({cells[0]}, {text[0]})"
     return source, tuple(head + text[1] for head in cells[1])
 
 
@@ -406,7 +405,7 @@ def paired(form: str, span: Made[Span], text: Made[str]) -> Made[Struct]:
 
 
 def same_length(a: Made[str], b: Made[str]) -> Made[bool]:
-    return f"M::eqt({a[0]}, {b[0]})", len(a[1]) == len(b[1])
+    return f"eqt({a[0]}, {b[0]})", len(a[1]) == len(b[1])
 
 
 def both(a: Made[bool], b: Made[bool]) -> Made[bool]:
@@ -418,7 +417,7 @@ def either(a: Made[bool], b: Made[bool]) -> Made[bool]:
 
 
 def longer_than_two(span: Made[Span]) -> Made[bool]:
-    return f"(({span[0]}).len() > 2)", len(span[1]) > 2
+    return f"(span.len({span[0]}) > 2)", len(span[1]) > 2
 
 
 #

@@ -474,7 +474,7 @@ void volute_task_run(void *task_host_ref) {
     VoluteHostRef *ref = (VoluteHostRef *)task_host_ref;
     VoluteTask *task = (VoluteTask *)ref->value;
     if (task == NULL || task->consumed) {
-        fprintf(stderr, "volute: Task::run called on an already-consumed Task\n");
+        fprintf(stderr, "volute: task.run called on an already-consumed Task\n");
         abort();
     }
     task->consumed = 1;
@@ -517,7 +517,7 @@ void volute_cont_resume(
     size_t value_size,
     VoluteDropFn drop_fn
 ) {
-    VoluteFiber *fiber = volute_cont_take((VoluteCont *)cont_ptr, "Cont::resume");
+    VoluteFiber *fiber = volute_cont_take((VoluteCont *)cont_ptr, "cont.resume");
     if (value_size > 0 && fiber->resume_slot != NULL && value_ptr != NULL) {
         memcpy(fiber->resume_slot, value_ptr, value_size);
         fiber->resume_drop_fn = drop_fn;
@@ -533,7 +533,7 @@ void *volute_cont_bind(
     size_t value_align,
     VoluteDropFn drop_fn
 ) {
-    VoluteFiber *fiber = volute_cont_take((VoluteCont *)cont_ptr, "Cont::bind");
+    VoluteFiber *fiber = volute_cont_take((VoluteCont *)cont_ptr, "cont.bind");
     VoluteTask *task = volute_alloc_task(value_ptr, value_size, value_align);
     task->kind = VOLUTE_TASK_RESUME;
     task->fiber = fiber;

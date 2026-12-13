@@ -1,46 +1,43 @@
-trait Base<T> =
-  def base(self) -> T
+Base = λ (S: Type, T: Type) => struct { base: Π (it: S) T };
 
-trait Child<U>: Base<Option<U>> =
-  def peek(self) -> Option<U> = self.base()
+Child = λ (S: Type, U: Type) => struct { impl base: Base(S, Option(U)) };
 
-struct Holder<T> { value: T }
+Holder = λ (T: Type) => struct { value: T };
 
-for<T>
-impl Holder<T>: Base<Option<T>> =
-  def base(self) -> Option<T> = Option::Some { value = self.value }
+impl _ = λ [T: Type] => Base(Holder(T), Option(T)) {
+  base = λ (it) => Option(T).Some { value = it.value },
+};
 
-for<T>
-impl Holder<T>: Child<T>
+impl _ = λ [T: Type] => Child(Holder(T), T) {};
 
-struct Helpers
-  def via_child<U, S: Child<U>>(s: S) -> Option<U> = s.peek()
+base = λ [S: Type, T: Type, impl b: Base(S, T)] (it: S) T => b.base(it);
 
-  def via_base<U, S: Child<U>>(s: S) -> Option<U> = s.base()
+# The default method of `Child`.
+peek = λ [S: Type, U: Type, impl c: Child(S, U)] (it: S) Option(U) => base(it);
 
-  def forward_child<V, R: Child<V>>(r: R) -> Option<V> = Helpers::via_child(r)
+via_child = λ [U: Type, S: Type, impl c: Child(S, U)] (s: S) Option(U) => peek(s);
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+via_base = λ [U: Type, S: Type, impl c: Child(S, U)] (s: S) Option(U) => base(s);
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+forward_child = λ [V: Type, R: Type, impl c: Child(R, V)] (r: R) Option(V) => via_child(r);
 
-  def main() =
-    let h = Holder { value = 99 } in
-    let r1 =
-      match Helpers::via_child(h) with
-        | Option::Some { value } -> value
-        | Option::None -> 0
-    in
-    let r2 =
-      match Helpers::forward_child(h) with
-        | Option::Some { value } -> value
-        | Option::None -> 0
-    in
-    let r3 =
-      match Helpers::via_base(h) with
-        | Option::Some { value } -> value
-        | Option::None -> 0
-    in
-    Main::show(fmt("{} {} {}", r1, r2, r3))
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+
+main = λ () => (
+  h = Holder(i32) { value = 99 };
+  r1 = match (via_child(h)) {
+    Option(i32).Some { value } => value,
+    Option(i32).None => 0,
+  };
+  r2 = match (forward_child(h)) {
+    Option(i32).Some { value } => value,
+    Option(i32).None => 0,
+  };
+  r3 = match (via_base(h)) {
+    Option(i32).Some { value } => value,
+    Option(i32).None => 0,
+  };
+  show(fmt("{} {} {}", r1, r2, r3))
+);

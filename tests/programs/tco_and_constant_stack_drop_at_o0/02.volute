@@ -1,14 +1,12 @@
-struct Mutual
-  def even(n: Int64, buf: Span<Int64>) -> Int64 = if n == 0 then buf[0] else Mutual::odd(n - 1, buf, 1, 2)
+even = λ (n: i64, buf: Span(i64)) i64 => if (n == 0) buf[0] else odd(n - 1, buf, 1, 2);
 
-  def odd(n: Int64, buf: Span<Int64>, a: Int64, b: Int64) -> Int64 = if n == 0 then a + b else Mutual::even(n - 1, buf.set(0, buf[0] + a))
+odd = λ (n: i64, buf: Span(i64), a: i64, b: i64) i64 => if (n == 0) a + b else even(n - 1, span.set(buf, 0, buf[0] + a));
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-  def main() =
-    let b = Span::alloc<Int64>(1, 10) in
-    Main::show(Mutual::even(1000000, b))
+main = λ () => (
+  b = span.alloc(1, the(i64, 10));
+  show(even(1000000, b))
+);

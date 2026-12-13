@@ -1,46 +1,42 @@
-trait Shape =
-  def area(self) -> Int32
+Shape = λ (T: Type) => struct { area: Π (it: T) i32 };
 
-  def twice(self) -> Int32 = self.area() * 2
+area = λ [T: Type, impl s: Shape(T)] (it: T) i32 => s.area(it);
 
-trait Describe =
-  def size(self) -> Int32
+# The default method of the trait.
+twice = λ [T: Type, impl s: Shape(T)] (it: T) i32 => s.area(it) * 2;
 
-struct Square { side: Int32 }
+Describe = λ (T: Type) => struct { size: Π (it: T) i32 };
 
-struct Rect { w: Int32, h: Int32 }
-  def square(side: Int32) -> Rect = Rect { w = side, h = side }
+size = λ [T: Type, impl d: Describe(T)] (it: T) i32 => d.size(it);
 
-  # The type's own method wins over the trait's.
-  def twice(self) -> Int32 = 7
+Square = struct { side: i32 };
 
-struct Box<T: Shape> { value: T }
-  def area(self) -> Int32 = self.value.area()
+Rect = struct { w: i32, h: i32 };
 
-impl Square: Shape =
-  def area(self) -> Int32 = self.side * self.side
+square_rect = λ (side: i32) Rect => Rect { w = side, h = side };
 
-impl Rect: Shape =
-  def area(self) -> Int32 = self.w * self.h
+# The type's own function is a different one from the typeclass's.
+rect_twice = λ (it: Rect) i32 => 7;
+
+Box = λ (T: Type) => struct { value: T };
+
+box_area = λ [T: Type, impl s: Shape(T)] (it: Box(T)) i32 => s.area(it.value);
+
+impl _ = Shape(Square) { area = λ (it) => it.side * it.side };
+
+impl _ = Shape(Rect) { area = λ (it) => it.w * it.h };
 
 # A blanket impl: every Shape describes itself.
-for<T: Shape>
-impl T: Describe =
-  def size(self) -> Int32 = self.area() + 1
+impl _ = λ [T: Type, impl s: Shape(T)] => Describe(T) { size = λ (it) => s.area(it) + 1 };
 
-trait Sized: Shape
+Sized = λ (T: Type) => struct { impl shape: Shape(T) };
 
-impl Square: Sized
+impl _ = Sized(Square) {};
 
-struct Main
-  def total<S: Shape>(shape: S) -> Int32 = shape.twice()
+total = λ [S: Type, impl s: Shape(S)] (shape: S) i32 => twice(shape);
 
-  def sized<S: Sized>(shape: S) -> Int32 = shape.area() + 1
+sized = λ [S: Type, impl z: Sized(S)] (shape: S) i32 => area(shape) + 1;
 
-  def value() -> Int32 = Main::total(Square { side = 3 })
+main = λ () => print(fmt("{}\n", total(Square { side = 3 })));
 
-impl Main =
-  def main() = ValuePrint::print(fmt("{}\n", Main::value()))
-
-struct ValuePrint
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";

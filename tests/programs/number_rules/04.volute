@@ -1,11 +1,10 @@
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+main = λ () => (
+  a = the(i64, -9223372036854775808);
+  b = the(i64, 0);
+  c = the(u64, 18446744073709551615);
+  show(fmt("{} {} {}", a, b, c))
+);
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-  def main() =
-    let a: Int64 = -9223372036854775808 in
-    let b: Int64 = 0 in
-    let c: UInt64 = 18446744073709551615 in
-    Main::show(fmt("{} {} {}", a, b, c))
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";

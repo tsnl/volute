@@ -1,20 +1,19 @@
-struct Loop
-  def sum_and_cow(n: Int64, acc: Int64, buf: Span<Int64>) -> Int64 =
-    if n == 0 then
-      acc + buf[0]
-    else
-      let a =
-        let b = Loop::sum_and_cow(n - 1, acc + n, buf.set(0, n)) in
-        b
-      in
-      a
+sum_and_cow = λ (n: i64, acc: i64, buf: Span(i64)) i64 =>
+  if (n == 0)
+    acc + buf[0]
+  else (
+    a = (
+      b = sum_and_cow(n - 1, acc + n, span.set(buf, 0, n));
+      b
+    );
+    a
+  );
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-  def main() =
-    let b = Span::alloc<Int64>(1, 0) in
-    Main::show(Loop::sum_and_cow(1000000, 0, b))
+main = λ () => (
+  b = span.alloc(1, the(i64, 0));
+  show(sum_and_cow(1000000, 0, b))
+);

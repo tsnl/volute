@@ -1,92 +1,94 @@
-struct Buf<T, n: USize> { data: [n]T }
-  def size(self) noa -> USize = n
+Buf = λ (T: Type, n: usize) => struct { data: Arr(T, n) };
 
-  def data_len(self) noa -> USize = self.data.len()
+size = λ [T: Type, n: usize] (it: Buf(T, n)) usize => n;
 
-  def first(self) noa -> T = self.data[0]
+data_len = λ [T: Type, n: usize] (it: Buf(T, n)) usize => array.len(it.data);
 
-derive(PartialEq, Eq)
-struct Tagged<T, k: Int32> { value: T }
-  def tag(self) noa -> Int32 = k
+first = λ [T: Type, n: usize] (it: Buf(T, n)) T => it.data[0];
 
-enum MaybeArr<n: USize>
-  | Full { data: [n]Int32 }
-  | Empty
+# A type differs by `k` when a field's type mentions it. An array of `k`
+# units mentions it and takes no room.
+derive(Eq)
+Tagged = λ (T: Type, k: i32) => struct { value: T, tag: Arr(unit, usize(k)) };
 
-  def total(self) noa -> Int32 =
-    match self with
-      | MaybeArr::Empty -> 0
-      | MaybeArr::Full { data } -> Math::sum(data)
+tagged = λ (T: Type, k: i32, value: T) Tagged(T, k) => Tagged(T, k) { value = value, tag = array.fill(usize(k), ()) };
 
-trait Scale<factor: Int32> =
-  def scaled(self) noa -> Int32
+tag = λ [T: Type, k: i32] (it: Tagged(T, k)) i32 => k;
 
-trait AddBias<bias: Int32, Out = Self> =
-  def biased(self) noa -> Out
+MaybeArr = λ (n: usize) => enum { Full { data: Arr(i32, n) }, Empty };
 
-for<k: Int32>
-impl Int32: Scale<k> =
-  def scaled(self) noa -> Int32 = self * k
+total = λ [n: usize] (it: MaybeArr(n)) i32 => match (it) {
+  MaybeArr(n).Empty => 0,
+  MaybeArr(n).Full { data } => sum(data),
+};
 
-for<b: Int32>
-impl Int32: AddBias<b> =
-  def biased(self) noa -> Int32 = self + b
+# A typeclass for each factor, and one for each bias.
+Scale = λ (T: Type, factor: i32) => struct { scaled: Π (it: T) i32, tag: Arr(unit, usize(factor)) };
 
-struct Flag<on: Bool>
-  def is_on() noa -> Bool = on
+AddBias = λ (T: Type, bias: i32, Out: Type) => struct { biased: Π (it: T) Out, tag: Arr(unit, usize(bias)) };
 
-  def add_const<k: Int32>(self) noa -> Int32 = k
+impl _ = λ [k: i32] => Scale(i32, k) { scaled = λ (it) => it * k, tag = array.fill(usize(k), ()) };
 
-  def static_const<k: Int32>() noa -> Int32 = k
+impl _ = λ [b: i32] => AddBias(i32, b, i32) { biased = λ (it) => it + b, tag = array.fill(usize(b), ()) };
 
-struct Math
-  def sum_from<n: USize>(xs: [n]Int32, i: USize, total: Int32) noa -> Int32 = if i >= n then total else Math::sum_from(xs, i + 1, total + xs[i])
+# The factor is given first, and the instance for it is then found.
+scaled = λ (k: i32) => λ [T: Type, impl s: Scale(T, k)] => λ (it: T) i32 => s.scaled(it);
 
-  def sum<n: USize>(xs: [n]Int32) noa -> Int32 = Math::sum_from(xs, 0, 0)
+biased = λ (b: i32) => λ [T: Type, Out: Type, impl s: AddBias(T, b, Out)] => λ (it: T) Out => s.biased(it);
 
-  def dot_from<n: USize>(
-    a: Buf<Int32, n>,
-    b: Buf<Int32, n>,
-    i: USize,
-    total: Int32,
-  ) noa -> Int32 = if i >= n then total else Math::dot_from(a, b, i + 1, total + a.data[i] * b.data[i])
+Flag = λ (on: bool) => struct {};
 
-  def dot<n: USize>(a: Buf<Int32, n>, b: Buf<Int32, n>) noa -> Int32 = Math::dot_from(a, b, 0, 0)
+is_on = λ (on: bool) bool => on;
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+add_const = λ (it: Flag(true), k: i32) i32 => k;
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+static_const = λ (k: i32) i32 => k;
 
-  def main() =
-    let a = Buf { data = [1, 2, 3] } in
-    let b: Buf<Int32, 1 + 2> = Buf { data = [4, 5, 6] } in
-    let t1: Tagged<Int32, 9> = Tagged { value = 5 } in
-    let t2: Tagged<Int32, 4 + 5> = Tagged { value = 5 } in
-    let t3: Tagged<Int32, 9> = Tagged { value = 6 } in
-    let empty_buf: Buf<Int32, 0> = Buf { data = [] } in
-    let m1: MaybeArr<3> = MaybeArr::Full { data = [7, 8, 9] } in
-    let m2: MaybeArr<3> = MaybeArr::Empty in
-    Main::show(fmt(
+sum_from = λ [n: usize] (xs: Arr(i32, n), i: usize, total: i32) i32 => if (i >= n) total else sum_from(xs, i + 1, total + xs[i]);
+
+sum = λ [n: usize] (xs: Arr(i32, n)) i32 => sum_from(xs, 0, 0);
+
+dot_from = λ [n: usize] (a: Buf(i32, n), b: Buf(i32, n), i: usize, total: i32) i32 => if (i >= n) total else dot_from(a, b, i + 1, total + a.data[i] * b.data[i]);
+
+dot = λ [n: usize] (a: Buf(i32, n), b: Buf(i32, n)) i32 => dot_from(a, b, 0, 0);
+
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+
+main = λ () => (
+  a = Buf(i32, 3) { data = [1, 2, 3] };
+  b = Buf(i32, 1 + 2) { data = [4, 5, 6] };
+  t1 = tagged(i32, 9, 5);
+  t2 = tagged(i32, 4 + 5, 5);
+  t3 = tagged(i32, 9, 6);
+  empty_buf = Buf(i32, 0) { data = [] };
+  m1 = MaybeArr(3).Full { data = [7, 8, 9] };
+  m2 = MaybeArr(3).Empty;
+  show(
+    fmt(
       "{} {} {} {} {} {} {} {} {} {} {} {}",
-      a.size(),
-      a.data_len(),
-      a.first(),
+      size(a),
+      data_len(a),
+      first(a),
       t1 == t2,
       t1 == t3,
-      t1.tag(),
-      empty_buf.size(),
-      m1.total(),
-      m2.total(),
-      Math::sum([10, 20, 30, 40]),
-      Math::dot(a, b),
-      Scale<3 + 4>::scaled(6),
-    ));
-    Main::show(fmt(
+      tag(t1),
+      size(empty_buf),
+      total(m1),
+      total(m2),
+      sum([10, 20, 30, 40]),
+      dot(a, b),
+      scaled(3 + 4)(6),
+    ),
+  );
+  show(
+    fmt(
       "{} {} {} {}",
-      Flag<true>::is_on(),
-      Flag<true>::static_const<17>(),
-      (Flag<true> {}).add_const::<25>(),
-      AddBias<10>::biased(32),
-    ))
+      is_on(true),
+      static_const(17),
+      add_const(Flag(true) {}, 25),
+      biased(10)(32),
+    ),
+  )
+);

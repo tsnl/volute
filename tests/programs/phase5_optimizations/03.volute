@@ -1,19 +1,18 @@
-struct ReadOps
-  def sum_at(s: Span<Int64>, i: USize, acc: Int64) -> Int64 = if i >= s.len() then acc else ReadOps::sum_at(s, i + 1, acc + s[i])
+sum_at = λ (s: Span(i64), i: usize, acc: i64) i64 => if (i >= span.len(s)) acc else sum_at(s, i + 1, acc + s[i]);
 
-  def mix(borrowed: Span<Int64>, owned: Span<Int64>) -> Int64 =
-    let updated = owned.set(0, 99) in
-    borrowed[0] + updated[0]
+mix = λ (borrowed: Span(i64), owned: Span(i64)) i64 => (
+  updated = span.set(owned, 0, 99);
+  borrowed[0] + updated[0]
+);
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-  def main() =
-    let arr: [4]Int64 = [1, 2, 3, 4] in
-    let s = arr.span() in
-    let r = ReadOps::sum_at(s, 0, 0) + ReadOps::sum_at(s, 0, 0) in
-    let m = ReadOps::mix(s, s) in
-    Main::show(r + m)
+main = λ () => (
+  arr = the(Arr(i64, 4), [1, 2, 3, 4]);
+  s = array.span(arr);
+  r = sum_at(s, 0, 0) + sum_at(s, 0, 0);
+  m = mix(s, s);
+  show(r + m)
+);

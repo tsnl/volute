@@ -40,7 +40,7 @@ volute_library(
     ],
 )
 
-# The `extern def`s of gpu.volute, over wgpu-native.
+# The externs of gpu.volute, over wgpu-native.
 cc_library(
     name = "wgpu_bridge",
     srcs = ["wgpu_native.c"],

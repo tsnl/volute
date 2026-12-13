@@ -2,8 +2,8 @@
 
 Emits opaque-pointer LLVM IR (`.ll`) with `tailcc` for internal Volute
 functions, `musttail call tailcc` for guaranteed arbitrary-signature TCO and
-constant-stack drops, stb-style Perceus `Arc<T>` / `Span<T>` / `VoluteHostRef`
-layouts, COW `Span::set`, and `ccc` + `<entry>_ffi.c` for C FFI.
+constant-stack drops, stb-style Perceus `Arc(T)` / `Span(T)` / `VoluteHostRef`
+layouts, COW `span.set`, and `ccc` + `<entry>_ffi.c` for C FFI.
 """
 
 import re
@@ -64,18 +64,18 @@ SCALAR_LAYOUT: Mapping[mir.ValType, tuple[ir.Type, int]] = {
 }
 
 MEM_TYPES: Mapping[vocab.PrimitiveType, tuple[ir.Type, int]] = {
-    "Bool": (I8, 1),
-    "Int8": (I8, 1),
-    "UInt8": (I8, 1),
-    "Int16": (I16, 2),
-    "UInt16": (I16, 2),
-    "Int32": (I32, 4),
-    "UInt32": (I32, 4),
-    "Int64": (I64, 8),
-    "UInt64": (I64, 8),
-    "USize": (I64, 8),
-    "Float32": (F32, 4),
-    "Float64": (F64, 8),
+    "bool": (I8, 1),
+    "i8": (I8, 1),
+    "u8": (I8, 1),
+    "i16": (I16, 2),
+    "u16": (I16, 2),
+    "i32": (I32, 4),
+    "u32": (I32, 4),
+    "i64": (I64, 8),
+    "u64": (I64, 8),
+    "usize": (I64, 8),
+    "f32": (F32, 4),
+    "f64": (F64, 8),
 }
 
 C_SCALAR_TYPES: Mapping[mir.ValType | None, str] = {
@@ -223,7 +223,7 @@ class Emitter:
     aggregate_results: set[str] = field(default_factory=set)
     extern_names: set[str] = field(default_factory=set)
     never_callees: set[str] = field(default_factory=set)
-    noa_callees: set[str] = field(default_factory=set)
+    calm_callees: set[str] = field(default_factory=set)
 
     def __post_init__(self) -> None:
         self.module = ir.Module(name="volute")
@@ -234,8 +234,8 @@ class Emitter:
                 self.aggregate_results.add(fn.name)
             if fn.returns_never:
                 self.never_callees.add(fn.name)
-            if fn.noa:
-                self.noa_callees.add(fn.name)
+            if fn.never_suspends:
+                self.calm_callees.add(fn.name)
         for ext in self.program.externs:
             self.extern_names.add(ext.name)
             if ext.returns_aggregate:
@@ -403,7 +403,7 @@ class Emitter:
         return self.constant(text.encode("utf-8") + b"\x00", 1)
 
     def const_arc(self, b: ir.IRBuilder, content: bytes, box_id: int) -> ir.Value:
-        """Return pointer to a static immortal `Arc<T>` payload (`rc = -1` in rodata)."""
+        """Return pointer to a static immortal `Arc(T)` payload (`rc = -1` in rodata)."""
         desc = self.program.boxes[box_id]
         pad = b"\x00" * (desc.header - mir.PTR_SIZE)
         raw = pad + struct.pack("<q", -1) + content
@@ -484,7 +484,7 @@ class Emitter:
         plan: mir.RcPlan | None,
         base: ir.Value,
     ) -> None:
-        """Drop `slot` and free `base`, tail-calling the drop of a trailing `Arc<U>`."""
+        """Drop `slot` and free `base`, tail-calling the drop of a trailing `Arc(U)`."""
         match plan:
             case None:
                 b.call(self.volute_free_fn(), [base])
@@ -863,7 +863,7 @@ class Emitter:
                 c_param_types.append(PTR)
                 c_args.append(val)
             else:
-                # `Option<ExternStruct>` is a nullable `ptr` (`null` = `None`, non-null = `VoluteHostRef *`).
+                # `Option(ExternStruct)` is a nullable `ptr` (`null` = `None`, non-null = `VoluteHostRef *`).
                 is_some = b.icmp_unsigned("!=", arg, NULL_PTR)
                 some_bb = wrapper.append_basic_block("opt_some")
                 merge_bb = wrapper.append_basic_block("opt_merge")
@@ -1325,7 +1325,7 @@ class FunctionEmitter:
         return byte_gep(self.b, base, desc.header)
 
     def _emit_alloc_arc_ptr(self, box_id: int, reuse: int | None) -> ir.Value:
-        """Obtain a fresh or reused `Arc<T>` payload pointer with `rc = 1`."""
+        """Obtain a fresh or reused `Arc(T)` payload pointer with `rc = 1`."""
         b = self.b
         desc = self.emitter.program.boxes[box_id]
         if reuse is None:
@@ -1683,7 +1683,7 @@ class FunctionEmitter:
             else:
                 b.ret_void()
             return
-        if not is_extern and callee not in self.emitter.noa_callees and live_rc:
+        if not is_extern and callee not in self.emitter.calm_callees and live_rc:
             res = self._emit_unwindable_call(target, values, cconv, live_rc)
         else:
             res = b.call(target, values, cconv=cconv)
@@ -1703,7 +1703,7 @@ class FunctionEmitter:
         values = [self.allocas[dst], *self._marshal_call_args(args, is_extern=False)]
         target = self.emitter.funcs[callee]
         cconv = target.calling_convention or None
-        if callee in self.emitter.noa_callees:
+        if callee in self.emitter.calm_callees:
             self.b.call(target, values, cconv=cconv)
         else:
             self._emit_unwindable_call(target, values, cconv, (*live_rc, dst))
@@ -1967,7 +1967,7 @@ class FunctionEmitter:
             return val
         b = self.b
         if src in vocab.FLOATS and dst in vocab.FLOATS:
-            return b.fpext(val, F64) if dst == "Float64" else b.fptrunc(val, F32)
+            return b.fpext(val, F64) if dst == "f64" else b.fptrunc(val, F32)
         if src in vocab.FLOATS:
             dst_w = int_width(dst)
             sat_fn = self.emitter.fptoint_sat_fn(dst in vocab.SIGNED, dst_w, val.type)
@@ -1975,7 +1975,7 @@ class FunctionEmitter:
         src_w = int_width(src)
         native = to_native_int(b, val, src_w)
         if dst in vocab.FLOATS:
-            dst_ty = F32 if dst == "Float32" else F64
+            dst_ty = F32 if dst == "f32" else F64
             return (
                 b.sitofp(native, dst_ty)
                 if src in vocab.SIGNED
@@ -2140,7 +2140,7 @@ def primitive(local: mir.LocalDecl) -> vocab.PrimitiveType:
 
 
 def int_width(prim: vocab.PrimitiveType) -> int:
-    return 1 if prim == "Bool" else vocab.INT_BITS[prim]
+    return 1 if prim == "bool" else vocab.INT_BITS[prim]
 
 
 def scalar_constant(value: int | float | bool, vt: mir.ValType | None) -> ir.Value:
@@ -2205,7 +2205,7 @@ def normalize_extern_result(
 ) -> ir.Value:
     if prim is None or prim in vocab.FLOATS:
         return raw
-    if prim == "Bool":
+    if prim == "bool":
         return b.zext(b.icmp_unsigned("!=", raw, I32(0)), I32)
     w = int_width(prim)
     if w >= 32:

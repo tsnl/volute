@@ -1,79 +1,64 @@
-# Immutable UTF-8 text and Display trait.
+# Immutable UTF-8 text, and the typeclass `fmt` shows values with.
 
-export { Text, Display }
+export { Text, Display, len, byte, concat, join }
 
 import {
-  prelude.core { PartialEq, Eq }
+  prelude.core { Eq }
+  prelude.span
 }
 
 # Immutable UTF-8 text.
-struct Text { bytes: Span<UInt8> }
-  def len(self) noa -> USize = self.bytes.len()
+Text = struct { bytes: Span(u8) };
 
-  def byte(self, index: USize) noa -> UInt8 = self.bytes[index]
+len = λ (it: Text) usize => span.len(it.bytes);
 
-  def concat(self, other: Text) -> Text = Text::join([self, other])
+byte = λ (it: Text, index: usize) u8 => it.bytes[index];
 
-  # The texts of `parts`, one after another. `fmt` is written with it.
-  intrinsic def join<n: USize>(parts: [n]Text) -> Text from "text_join"
+# The texts of `parts`, one after another. `fmt` is written with it.
+join = intrinsic Π [n: usize] (parts: Arr(Text, n)) Text from "text_join";
 
-impl Text: PartialEq =
-  extern def eq(self, other: Text) noa -> Bool from "volute_text_eq"
+concat = λ (a: Text, b: Text) Text => join([a, b]);
 
-impl Text: Eq
+impl _ = Eq(Text) {
+  eq = extern Π (a: Text, b: Text) bool from "volute_text_eq",
+};
 
-# What `fmt` can hold: `fmt("n = {}\n", n)` puts `n.display()` where the `{}`
-# is. A type displays itself through its parts:
-# `def display(self) -> Text = fmt("({}, {})", x, y)`.
-trait Display =
-  # This value as text.
-  def display(self) -> Text
+# What `fmt` can hold: `fmt("n = {}\n", n)` puts `n`'s `display` where the
+# `{}` is. A type displays itself through its parts:
+# `display = λ (it) => fmt("({}, {})", it.x, it.y)`.
+Display = λ (T: Type) => struct { display: Π (it: T) Text };
 
-impl Text: Display =
-  def display(self) noa -> Text = self
+impl _ = Display(Text) { display = λ (it) => it };
 
-impl Bool: Display =
-  def display(self) noa -> Text = if self then "true" else "false"
+impl _ = Display(bool) { display = λ (it) => if (it) "true" else "false" };
 
-impl Int8: Display =
-  def display(self) -> Text = Format::int64(Int64(self))
+impl _ = Display(i8) { display = λ (it) => format_i64(i64(it)) };
 
-impl Int16: Display =
-  def display(self) -> Text = Format::int64(Int64(self))
+impl _ = Display(i16) { display = λ (it) => format_i64(i64(it)) };
 
-impl Int32: Display =
-  def display(self) -> Text = Format::int64(Int64(self))
+impl _ = Display(i32) { display = λ (it) => format_i64(i64(it)) };
 
-impl Int64: Display =
-  def display(self) -> Text = Format::int64(self)
+impl _ = Display(i64) { display = format_i64 };
 
-impl UInt8: Display =
-  def display(self) -> Text = Format::uint64(UInt64(self))
+impl _ = Display(u8) { display = λ (it) => format_u64(u64(it)) };
 
-impl UInt16: Display =
-  def display(self) -> Text = Format::uint64(UInt64(self))
+impl _ = Display(u16) { display = λ (it) => format_u64(u64(it)) };
 
-impl UInt32: Display =
-  def display(self) -> Text = Format::uint64(UInt64(self))
+impl _ = Display(u32) { display = λ (it) => format_u64(u64(it)) };
 
-impl UInt64: Display =
-  def display(self) -> Text = Format::uint64(self)
+impl _ = Display(u64) { display = format_u64 };
 
-impl USize: Display =
-  def display(self) -> Text = Format::uint64(UInt64(self))
+impl _ = Display(usize) { display = λ (it) => format_u64(u64(it)) };
 
-impl Float32: Display =
-  def display(self) -> Text = Format::float32(self)
+impl _ = Display(f32) { display = format_f32 };
 
-impl Float64: Display =
-  def display(self) -> Text = Format::float64(self)
+impl _ = Display(f64) { display = format_f64 };
 
-# Private runtime formatting helpers backed by C11 `snprintf`.
-struct Format
-  extern def int64(value: Int64) -> Text from "volute_format_i64"
+# The runtime's formatting, with C11's `snprintf`.
+format_i64 = extern Π (value: i64) Text from "volute_format_i64";
 
-  extern def uint64(value: UInt64) -> Text from "volute_format_u64"
+format_u64 = extern Π (value: u64) Text from "volute_format_u64";
 
-  extern def float32(value: Float32) -> Text from "volute_format_f32"
+format_f32 = extern Π (value: f32) Text from "volute_format_f32";
 
-  extern def float64(value: Float64) -> Text from "volute_format_f64"
+format_f64 = extern Π (value: f64) Text from "volute_format_f64";

@@ -1,33 +1,33 @@
-trait Combine<Rhs = Self, Out = Self> =
-  def combine(self, other: Rhs) -> Out
+Combine = λ (T: Type, Rhs: Type, Out: Type) => struct { combine: Π (it: T, other: Rhs) Out };
 
-struct Vec2 { x: Float32, y: Float32 }
+Vec2 = struct { x: f32, y: f32 };
 
-impl Int32: Combine =
-  def combine(self, other: Int32) -> Int32 = self + other
+impl _ = Combine(i32, i32, i32) { combine = λ (a, b) => a + b };
 
-impl Vec2: Combine<Float32> =
-  def combine(self, other: Float32) -> Vec2 = Vec2 { x = self.x * other, y = self.y * other }
+impl _ = Combine(Vec2, f32, Vec2) {
+  combine = λ (a, b) => Vec2 { x = a.x * b, y = a.y * b },
+};
 
-impl Vec2: Combine<Vec2, Float32> =
-  def combine(self, other: Vec2) -> Float32 = self.x * other.x + self.y * other.y
+impl _ = Combine(Vec2, Vec2, f32) {
+  combine = λ (a, b) => a.x * b.x + a.y * b.y,
+};
 
-struct Helpers
-  def double_combine<T: Combine>(x: T) -> T = x.combine(x)
+combine = λ [T: Type, Rhs: Type, Out: Type, impl c: Combine(T, Rhs, Out)] (it: T, other: Rhs) Out => c.combine(it, other);
 
-  def scale<T: Combine<Float32>>(x: T, s: Float32) -> T = x.combine(s)
+double_combine = λ [T: Type, impl c: Combine(T, T, T)] (x: T) T => combine(x, x);
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+scale = λ [T: Type, impl c: Combine(T, f32, T)] (x: T, s: f32) T => combine(x, s);
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
-  def main() =
-    let v = Vec2 { x = 2.0, y = 3.0 } in
-    let scaled = v.combine(4.0) in
-    let ufcs = Combine<Float32>::combine(v, 3.0) in
-    let dot = Combine<Vec2, Float32>::combine(v, Vec2 { x = 5.0, y = 6.0 }) in
-    let dc = Helpers::double_combine(21) in
-    let sc = Helpers::scale(v, 2.0) in
-    Main::show(fmt("{} {} {} {} {} {} {} {}", scaled.x, scaled.y, ufcs.x, ufcs.y, dot, dc, sc.x, sc.y))
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+
+main = λ () => (
+  v = Vec2 { x = 2.0, y = 3.0 };
+  scaled = combine(v, 4.0);
+  ufcs = combine(v, 3.0);
+  dot = combine(v, Vec2 { x = 5.0, y = 6.0 });
+  dc = double_combine(21);
+  sc = scale(v, 2.0);
+  show(fmt("{} {} {} {} {} {} {} {}", scaled.x, scaled.y, ufcs.x, ufcs.y, dot, dc, sc.x, sc.y))
+);

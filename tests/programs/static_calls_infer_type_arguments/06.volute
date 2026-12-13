@@ -1,39 +1,36 @@
-struct Box<T> { value: T }
-  def make(value: T) -> Box<T> = Box { value = value }
+Box = λ (T: Type) => struct { value: T };
 
-  def get(self) -> T = self.value
+make_box = λ [T: Type] (value: T) Box(T) => Box(T) { value = value };
 
-enum Tree<T>
-  | Leaf
-  | Node { value: T }
+box_get = λ [T: Type] (it: Box(T)) T => it.value;
 
-  def leaf() -> Tree<T> = Tree::Leaf
+Tree = λ (T: Type) => enum { Leaf, Node { value: T } };
 
-  def node(value: T) -> Tree<T> = Tree::Node { value = value }
+tree_leaf = λ (T: Type) Tree(T) => Tree(T).Leaf;
 
-  def value_or(self, other: T) -> T =
-    match self with
-      | Tree::Leaf -> other
-      | Tree::Node { value } -> value
+tree_node = λ [T: Type] (value: T) Tree(T) => Tree(T).Node { value = value };
 
-struct Shown<T: Display> { value: T }
-  def make(value: T) -> Shown<T> = Shown { value = value }
+value_or = λ [T: Type] (it: Tree(T), other: T) T => match (it) {
+  Tree(T).Leaf => other,
+  Tree(T).Node { value } => value,
+};
 
-struct Pair<A, B> { a: A, b: B }
-  def swap(self) -> Pair<B, A> = Pair { a = self.b, b = self.a }
+Shown = λ (T: Type) => struct { value: T };
 
-impl Pair<Int32, Int32> =
-  def zero() -> Pair<Int32, Int32> = Pair { a = 0, b = 0 }
+make_shown = λ [T: Type, impl d: Display(T)] (value: T) Shown(T) => Shown(T) { value = value };
 
-impl Pair<Bool, Bool> =
-  def zero() -> Pair<Bool, Bool> = Pair { a = false, b = false }
+Pair = λ (A: Type, B: Type) => struct { a: A, b: B };
 
-struct Plain
+swap = λ [A: Type, B: Type] (it: Pair(A, B)) Pair(B, A) => Pair(B, A) { a = it.b, b = it.a };
 
-struct Print
-  extern def print(text: Text) from "volute_runtime__print_utf8"
+zero_ints = λ () Pair(i32, i32) => Pair(i32, i32) { a = 0, b = 0 };
 
-struct Main
-  def show<T: Display>(value: T) = Print::print(fmt("{}\n", value))
+zero_bools = λ () Pair(bool, bool) => Pair(bool, bool) { a = false, b = false };
 
-  def main() = Main::show(Shown::make(3).value)
+Plain = struct {};
+
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+
+show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+
+main = λ () => show(make_shown(3).value);

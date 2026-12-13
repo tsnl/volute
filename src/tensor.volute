@@ -1,88 +1,168 @@
-export { Tensor, TensorContext }
+export {
+  Tensor,
+  TensorContext,
+  shape,
+  exp,
+  log,
+  sqrt,
+  tanh,
+  relu,
+  gt_mask,
+  eq_mask,
+  reshape,
+  transpose,
+  broadcast_to,
+  sum_keepdim,
+  sum_all,
+  max_keepdim,
+  matmul,
+  full_like,
+  ndim,
+  numel,
+  zeros_like,
+  ones_like,
+  square,
+  sum,
+  max,
+  mean_keepdim,
+  mean,
+  mean_all,
+  t,
+  sigmoid,
+  softmax,
+  from_span,
+  full,
+  zeros,
+  ones,
+  scalar,
+}
 
 import {
-  tensor.shape { Shape }
+  tensor.shape { shape_numel, remove_axis }
 }
 
 #
 # Public API
 #
-# Polymorphic Float32 tensor algebra implemented by eager CPU, eager GPU, and
+# Polymorphic f32 tensor algebra implemented by eager CPU, eager GPU, and
 # symbolic traced backends.
-trait Tensor: Add + Add<Float32> + Sub + Sub<Float32> + Mul + Mul<Float32> + Div + Div<Float32> + Neg =
-  def shape(self) -> Span<USize>
-
-  def exp(self) -> Self
-
-  def log(self) -> Self
-
-  def sqrt(self) -> Self
-
-  def tanh(self) -> Self
-
-  def relu(self) -> Self
-
-  def gt_mask(self, other: Self) -> Self
-
-  def eq_mask(self, other: Self) -> Self
-
-  def reshape(self, shape: Span<USize>) -> Self
-
-  def transpose(self, dim0: USize, dim1: USize) -> Self
-
-  def broadcast_to(self, shape: Span<USize>) -> Self
-
-  def sum_keepdim(self, axis: USize) -> Self
-
-  def sum_all(self) -> Self
-
-  def max_keepdim(self, axis: USize) -> Self
-
-  def matmul(self, other: Self) -> Self
-
-  def full_like(self, value: Float32) -> Self
-
-  def ndim(self) -> USize = self.shape().len()
-
-  def numel(self) -> USize = Shape::numel(self.shape())
-
-  def zeros_like(self) -> Self = self.full_like(0.0)
-
-  def ones_like(self) -> Self = self.full_like(1.0)
-
-  def square(self) -> Self = self * self
-
-  def sum(self, axis: USize) -> Self = self.sum_keepdim(axis).reshape(Shape::remove_axis(self.shape(), axis))
-
-  def max(self, axis: USize) -> Self = self.max_keepdim(axis).reshape(Shape::remove_axis(self.shape(), axis))
-
-  def mean_keepdim(self, axis: USize) -> Self = self.sum_keepdim(axis) / Float32(self.shape()[axis])
-
-  def mean(self, axis: USize) -> Self = self.sum(axis) / Float32(self.shape()[axis])
-
-  def mean_all(self) -> Self = self.sum_all() / Float32(self.numel())
-
-  def t(self) -> Self =
-    let n = self.ndim() in
-    self.transpose(n - 2, n - 1)
-
-  def sigmoid(self) -> Self =
-    let one = self.ones_like() in
-    one / (one + (-self).exp())
-
-  def softmax(self, axis: USize) -> Self =
-    let shifted = self - self.max_keepdim(axis) in
-    let exps = shifted.exp() in
-    exps / exps.sum_keepdim(axis)
+Tensor = λ (T: Type) => struct {
+  impl add: Add(T, T, T),
+  impl add_scalar: Add(T, f32, T),
+  impl sub: Sub(T, T, T),
+  impl sub_scalar: Sub(T, f32, T),
+  impl mul: Mul(T, T, T),
+  impl mul_scalar: Mul(T, f32, T),
+  impl div: Div(T, T, T),
+  impl div_scalar: Div(T, f32, T),
+  impl neg: Neg(T, T),
+  shape: Π (it: T) Span(usize),
+  exp: Π (it: T) T,
+  log: Π (it: T) T,
+  sqrt: Π (it: T) T,
+  tanh: Π (it: T) T,
+  relu: Π (it: T) T,
+  gt_mask: Π (it: T, other: T) T,
+  eq_mask: Π (it: T, other: T) T,
+  reshape: Π (it: T, dims: Span(usize)) T,
+  transpose: Π (it: T, dim0: usize, dim1: usize) T,
+  broadcast_to: Π (it: T, dims: Span(usize)) T,
+  sum_keepdim: Π (it: T, axis: usize) T,
+  sum_all: Π (it: T) T,
+  max_keepdim: Π (it: T, axis: usize) T,
+  matmul: Π (it: T, other: T) T,
+  full_like: Π (it: T, value: f32) T,
+};
 
 # Backend factory for creating root tensors from host data or constants.
-trait TensorContext<T: Tensor> =
-  def from_span(self, data: Span<Float32>, shape: Span<USize>) -> T
+TensorContext = λ (C: Type, T: Type) => struct {
+  from_span: Π (ctx: C, data: Span(f32), dims: Span(usize)) T,
+  full: Π (ctx: C, dims: Span(usize), value: f32) T,
+};
 
-  def full(self, shape: Span<USize>, value: Float32) -> T
+#
+# Required operations
+#
+shape = λ [T: Type, impl t: Tensor(T)] (it: T) Span(usize) => t.shape(it);
 
-  def zeros(self, shape: Span<USize>) -> T = self.full(shape, 0.0)
+exp = λ [T: Type, impl t: Tensor(T)] (it: T) T => t.exp(it);
 
-  def ones(self, shape: Span<USize>) -> T = self.full(shape, 1.0)
+log = λ [T: Type, impl t: Tensor(T)] (it: T) T => t.log(it);
 
-  def scalar(self, value: Float32) -> T = self.full(Span::alloc<USize>(0, 0), value)
+sqrt = λ [T: Type, impl t: Tensor(T)] (it: T) T => t.sqrt(it);
+
+tanh = λ [T: Type, impl t: Tensor(T)] (it: T) T => t.tanh(it);
+
+relu = λ [T: Type, impl t: Tensor(T)] (it: T) T => t.relu(it);
+
+gt_mask = λ [T: Type, impl t: Tensor(T)] (it: T, other: T) T => t.gt_mask(it, other);
+
+eq_mask = λ [T: Type, impl t: Tensor(T)] (it: T, other: T) T => t.eq_mask(it, other);
+
+reshape = λ [T: Type, impl t: Tensor(T)] (it: T, dims: Span(usize)) T => t.reshape(it, dims);
+
+transpose = λ [T: Type, impl t: Tensor(T)] (it: T, dim0: usize, dim1: usize) T => t.transpose(it, dim0, dim1);
+
+broadcast_to = λ [T: Type, impl t: Tensor(T)] (it: T, dims: Span(usize)) T => t.broadcast_to(it, dims);
+
+sum_keepdim = λ [T: Type, impl t: Tensor(T)] (it: T, axis: usize) T => t.sum_keepdim(it, axis);
+
+sum_all = λ [T: Type, impl t: Tensor(T)] (it: T) T => t.sum_all(it);
+
+max_keepdim = λ [T: Type, impl t: Tensor(T)] (it: T, axis: usize) T => t.max_keepdim(it, axis);
+
+matmul = λ [T: Type, impl t: Tensor(T)] (it: T, other: T) T => t.matmul(it, other);
+
+full_like = λ [T: Type, impl t: Tensor(T)] (it: T, value: f32) T => t.full_like(it, value);
+
+#
+# Derived operations
+#
+ndim = λ [T: Type, impl t: Tensor(T)] (it: T) usize => span.len(t.shape(it));
+
+numel = λ [T: Type, impl t: Tensor(T)] (it: T) usize => shape_numel(t.shape(it));
+
+zeros_like = λ [T: Type, impl t: Tensor(T)] (it: T) T => t.full_like(it, 0.0);
+
+ones_like = λ [T: Type, impl t: Tensor(T)] (it: T) T => t.full_like(it, 1.0);
+
+square = λ [T: Type, impl t: Tensor(T)] (it: T) T => it * it;
+
+sum = λ [T: Type, impl t: Tensor(T)] (it: T, axis: usize) T => t.reshape(t.sum_keepdim(it, axis), remove_axis(t.shape(it), axis));
+
+max = λ [T: Type, impl t: Tensor(T)] (it: T, axis: usize) T => t.reshape(t.max_keepdim(it, axis), remove_axis(t.shape(it), axis));
+
+mean_keepdim = λ [T: Type, impl t: Tensor(T)] (it: T, axis: usize) T => t.sum_keepdim(it, axis) / f32(t.shape(it)[axis]);
+
+mean = λ [T: Type, impl t: Tensor(T)] (it: T, axis: usize) T => sum(it, axis) / f32(t.shape(it)[axis]);
+
+mean_all = λ [T: Type, impl t: Tensor(T)] (it: T) T => t.sum_all(it) / f32(numel(it));
+
+t = λ [T: Type, impl k: Tensor(T)] (it: T) T => (
+  n = ndim(it);
+  k.transpose(it, n - 2, n - 1)
+);
+
+sigmoid = λ [T: Type, impl t: Tensor(T)] (it: T) T => (
+  one = ones_like(it);
+  one / (one + t.exp(-it))
+);
+
+softmax = λ [T: Type, impl t: Tensor(T)] (it: T, axis: usize) T => (
+  shifted = it - t.max_keepdim(it, axis);
+  exps = t.exp(shifted);
+  exps / t.sum_keepdim(exps, axis)
+);
+
+#
+# Context operations
+#
+from_span = λ [C: Type, T: Type, impl c: TensorContext(C, T)] (ctx: C, data: Span(f32), dims: Span(usize)) T => c.from_span(ctx, data, dims);
+
+full = λ [C: Type, T: Type, impl c: TensorContext(C, T)] (ctx: C, dims: Span(usize), value: f32) T => c.full(ctx, dims, value);
+
+zeros = λ [C: Type, T: Type, impl c: TensorContext(C, T)] (ctx: C, dims: Span(usize)) T => c.full(ctx, dims, 0.0);
+
+ones = λ [C: Type, T: Type, impl c: TensorContext(C, T)] (ctx: C, dims: Span(usize)) T => c.full(ctx, dims, 1.0);
+
+scalar = λ [C: Type, T: Type, impl c: TensorContext(C, T)] (ctx: C, value: f32) T => c.full(ctx, span.alloc(0, the(usize, 0)), value);
