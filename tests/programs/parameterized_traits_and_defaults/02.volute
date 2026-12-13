@@ -25,8 +25,8 @@ show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
 main = λ () => (
   v = Vec2 { x = 2.0, y = 3.0 };
-  scaled = combine(v, the(f32, 4.0));
-  ufcs = combine(v, the(f32, 3.0));
+  scaled = combine(v, 4.0);
+  ufcs = combine(v, 3.0);
   dot = combine(v, Vec2 { x = 5.0, y = 6.0 });
   dc = double_combine(21);
   sc = scale(v, 2.0);

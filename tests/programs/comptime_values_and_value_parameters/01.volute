@@ -6,16 +6,13 @@ data_len = λ [T: Type, n: usize] (it: Buf(T, n)) usize => array.len(it.data);
 
 first = λ [T: Type, n: usize] (it: Buf(T, n)) T => it.data[0];
 
-# The marker field is what makes `Tagged(T, 9)` a different type from
-# `Tagged(T, 4)`.
-Tagged = λ (T: Type, k: i32) => struct { value: T, marker: Arr(unit, usize(k)) };
-
-impl _ = λ [T: Type, k: i32, impl e: Eq(T)] => Eq(Tagged(T, k)) {
-  eq = λ (a, b) => a.value == b.value,
-};
+# A type differs by `k` when a field's type mentions it. An array of `k`
+# units mentions it and takes no room.
+derive(Eq)
+Tagged = λ (T: Type, k: i32) => struct { value: T, tag: Arr(unit, usize(k)) };
 
 tagged = λ (T: Type, k: i32, value: T) Tagged(T, k) =>
-  Tagged(T, k) { value = value, marker = array.fill(usize(k), ()) };
+  Tagged(T, k) { value = value, tag = array.fill(usize(k), ()) };
 
 tag = λ [T: Type, k: i32] (it: Tagged(T, k)) i32 => k;
 
@@ -27,23 +24,19 @@ total = λ [n: usize] (it: MaybeArr(n)) i32 =>
     MaybeArr(n).Full { data } => sum(data),
   };
 
-# The marker fields make each factor and bias its own typeclass.
-Scale = λ (T: Type, factor: i32) => struct { marker: Π (it: Arr(unit, usize(factor))) unit, scaled: Π (it: T) i32 };
+# A typeclass for each factor, and one for each bias.
+Scale = λ (T: Type, factor: i32) => struct { scaled: Π (it: T) i32, tag: Arr(unit, usize(factor)) };
 
-AddBias = λ (T: Type, bias: i32, Out: Type) => struct { marker: Π (it: Arr(unit, usize(bias))) unit, biased: Π (it: T) Out };
+AddBias = λ (T: Type, bias: i32, Out: Type) => struct { biased: Π (it: T) Out, tag: Arr(unit, usize(bias)) };
 
-impl _ = λ [k: i32] => Scale(i32, k) { marker = λ (_) => (), scaled = λ (it) => it * k };
+impl _ = λ [k: i32] => Scale(i32, k) { scaled = λ (it) => it * k, tag = array.fill(usize(k), ()) };
 
-impl _ = λ [b: i32] => AddBias(i32, b, i32) { marker = λ (_) => (), biased = λ (it) => it + b };
+impl _ = λ [b: i32] => AddBias(i32, b, i32) { biased = λ (it) => it + b, tag = array.fill(usize(b), ()) };
 
-# A call names its factor by a value whose type mentions it.
-Static = λ (k: i32) => struct { marker: Arr(unit, usize(k)) };
+# The factor is given first, and the instance for it is then found.
+scaled = λ (k: i32) => λ [T: Type, impl s: Scale(T, k)] => λ (it: T) i32 => s.scaled(it);
 
-static = λ (k: i32) Static(k) => Static(k) { marker = array.fill(usize(k), ()) };
-
-scaled = λ [T: Type, k: i32, impl s: Scale(T, k)] (_: Static(k), it: T) i32 => s.scaled(it);
-
-biased = λ [T: Type, b: i32, Out: Type, impl s: AddBias(T, b, Out)] (_: Static(b), it: T) Out => s.biased(it);
+biased = λ (b: i32) => λ [T: Type, Out: Type, impl s: AddBias(T, b, Out)] => λ (it: T) Out => s.biased(it);
 
 Flag = λ (on: bool) => struct {};
 
@@ -89,13 +82,13 @@ main = λ () => (
     total(m2),
     sum([10, 20, 30, 40]),
     dot(a, b),
-    scaled(static(3 + 4), 6),
+    scaled(3 + 4)(6),
   ));
   show(fmt(
     "{} {} {} {}",
     is_on(true),
     static_const(17),
     add_const(Flag(true) {}, 25),
-    biased(static(10), 32),
+    biased(10)(32),
   ))
 );

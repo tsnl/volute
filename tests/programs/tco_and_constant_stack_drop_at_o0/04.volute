@@ -1,22 +1,22 @@
-# The two kinds of node refer to each other, so they are one type that takes
-# which kind it is: `Node(true)` is the even kind.
-Node = λ (even: bool) Type => enum { End, More { a: i32, b: i32, next: Arc(Node(!even)) } };
+EvenNode = enum { End, More { v: i32, next: Arc(OddNode) } };
 
-build_even = λ (n: i32, acc: Arc(Node(true))) Arc(Node(true)) =>
-  if (n == 0) acc else build_odd(n - 1, arc.new(Node(false).More { a = n, b = n, next = acc }));
+OddNode = enum { Stop, Next { a: i32, b: i32, next: Arc(EvenNode) } };
 
-build_odd = λ (n: i32, acc: Arc(Node(false))) Arc(Node(true)) =>
+build_even = λ (n: i32, acc: Arc(EvenNode)) Arc(EvenNode) =>
+  if (n == 0) acc else build_odd(n - 1, arc.new(OddNode.Next { a = n, b = n, next = acc }));
+
+build_odd = λ (n: i32, acc: Arc(OddNode)) Arc(EvenNode) =>
   if (n == 0)
-    arc.new(Node(true).More { a = 0, b = 0, next = acc })
+    arc.new(EvenNode.More { v = 0, next = acc })
   else
-    build_even(n - 1, arc.new(Node(true).More { a = n, b = n, next = acc }));
+    build_even(n - 1, arc.new(EvenNode.More { v = n, next = acc }));
 
 print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
 show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
 main = λ () => (
-  c = build_even(500000, arc.new(Node(true).End));
+  c = build_even(500000, arc.new(EvenNode.End));
   _ = c;
   show(1)
 );

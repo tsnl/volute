@@ -11,8 +11,6 @@ Shape = enum {
 derive(Eq)
 Pair = λ (A: Type, B: Type) => struct { left: A, right: B };
 
-impl unit_eq = Eq(unit) { eq = λ (a, b) => true };
-
 same = λ [T: Type, impl e: Eq(T)] (a: T, b: T) bool => a == b;
 
 bit = λ (b: bool, place: i32) i32 => if (b) place else 0;

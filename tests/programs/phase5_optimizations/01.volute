@@ -26,9 +26,9 @@ print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
 main = λ () => (
-  a = Option(Arc(i64)).Some { value = arc.new(the(i64, 10)) };
+  a = Option(Arc(i64)).Some { value = arc.new(10) };
   b = PairOpt { opt = a, n = 2 };
-  c = PairMaybe { m = Maybe.Just { value = arc.new(the(i64, 30)) }, n = 3 };
+  c = PairMaybe { m = Maybe.Just { value = arc.new(30) }, n = 3 };
   d = Option(Cont(i32)).None;
   e = Option(Arc(i64)).None;
   f = PairOpt { opt = e, n = 1 };
