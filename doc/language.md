@@ -550,7 +550,7 @@ set of impls. Method calls only consider impls in scope at the call site.
   runs `volute compile` with the Python in `.venv`, compiles the `.ll` with
   the C toolchain's clang and its flags (`-c opt` gives `-O2`), and links it
   with `_ffi.c`, the runtime (`//volute/runtime`) and the C libraries in
-  `deps`. `bazel build //examples:hello_world_volute --output_groups=ast,ll`
+  `deps`. `bazelisk build //examples:hello_world_volute --output_groups=ast,ll`
   shows a program's syntax tree and IR.
 
 ### C runtime

@@ -12,7 +12,7 @@ let
 in
 # What `make`, the tests and Bazel run: uv with Python for the compiler,
 # tree-sitter to generate the parser, clang + lld to compile LLVM IR & C11, and
-# Bazel, as `bazel`, to build programs.
+# bazelisk, which runs the Bazel in .bazelversion, to build programs.
 # `editors/zed/pin-grammar.sh` runs toml-cli and moreutils' sponge.
 # CI enters this same shell.
 pkgs.mkShell (
@@ -27,7 +27,7 @@ pkgs.mkShell (
         nixfmt
         clang
         lld
-        (writeShellScriptBin "bazel" ''exec ${bazelisk}/bin/bazelisk "$@"'')
+        bazelisk
         python3
         uv
         tree-sitter
@@ -38,7 +38,7 @@ pkgs.mkShell (
         chromium
         blender
       ];
-    # Bazel runs `bazel run` through a Bash it expects at /bin/bash, which
+    # Bazel runs `bazelisk run` through a Bash it expects at /bin/bash, which
     # NixOS does not have.
     BAZEL_SH = "${pkgs.bash}/bin/bash";
   }

@@ -73,15 +73,16 @@ runtime reference, and [examples/](examples/) for runnable programs.
 
 ## Build and run
 
-Bazel builds Volute programs. The compiler writes each program's LLVM IR, its C
-wrappers and its C header, and Bazel's C toolchain, which must be clang, builds
-them and links them with the runtime. In the Nix shell (`shell.nix`), after
+Bazel builds Volute programs, run through `bazelisk`, which fetches the version
+in `.bazelversion`. The compiler writes each program's LLVM IR, its C wrappers
+and its C header, and Bazel's C toolchain, which must be clang, builds them and
+links them with the runtime. In the Nix shell (`shell.nix`), after
 `make sync`:
 
 ```sh
-bazel run //examples:hello_world
-bazel build -c opt //examples:fibonacci
-bazel test //...
+bazelisk run //examples:hello_world
+bazelisk build -c opt //examples:fibonacci
+bazelisk test //...
 ```
 
 A program is a `volute_binary`, which runs `Main`'s `main` (or pass
@@ -104,7 +105,7 @@ volute_binary(
 ```
 
 `src/tensor/BUILD.bazel` gives the GPU tensors a `cc_library` of their C over
-wgpu-native, which Bazel downloads, so `bazel run //app:tensor_demo` trains a
+wgpu-native, which Bazel downloads, so `bazelisk run //app:tensor_demo` trains a
 small network on the GPU (on Linux, given a Vulkan driver).
 
 Bazel's platform sets the `cfg(os = ..., arch = ...)` a program is compiled
@@ -112,7 +113,7 @@ for, and `select()` picks a C library for a platform. Building for another
 platform needs a C toolchain for it registered with Bazel; `shell.nix` provides
 the host's alone. CI builds and runs programs on x86-64 Linux, aarch64 Linux
 and aarch64 macOS. The Windows targets and x86-64 macOS are not tested. On
-NixOS, `bazel test` fails: its test wrapper needs `/bin/bash`.
+NixOS, `bazelisk test` fails: Bazel's test wrapper needs `/bin/bash`.
 
 `uv run volute compile FILE.volute -o OUT` writes `OUT.ast`, `OUT.ll`,
 `OUT_ffi.c` and `OUT.h` without Bazel; `--target <triple>` picks the platform.
