@@ -1,6 +1,9 @@
 # Volute generated
 build/
 
+# Bazel output links
+/bazel-*
+
 # Tree-sitter generated
 *.so
 

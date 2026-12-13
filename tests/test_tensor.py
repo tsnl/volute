@@ -1,24 +1,16 @@
-import shutil
 import subprocess
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
 
-from volute import dist, llvm, mir, parser, perceus, tir, vocab
+from tests import native
+from volute import mir, parser, perceus, tir, vocab
 
 __all__ = ["TensorTests"]
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-SRC_ROOT = REPO_ROOT / "src"
-WGPU_ROOT = REPO_ROOT / "build" / "wgpu-native"
-CLANG = shutil.which("clang")
-HAS_TOOLS = CLANG is not None
-HAS_WGPU = (
-    HAS_TOOLS
-    and (WGPU_ROOT / "include" / "webgpu" / "webgpu.h").is_file()
-    and (WGPU_ROOT / "lib" / "libwgpu_native.so").is_file()
-)
+SRC_ROOT = Path(__file__).resolve().parent.parent / "src"
+HAS_TOOLS = native.CLANG is not None
 
 
 #
@@ -26,7 +18,7 @@ HAS_WGPU = (
 #
 
 
-@unittest.skipUnless(HAS_TOOLS, "clang and ninja are required")
+@unittest.skipUnless(HAS_TOOLS, "clang is required")
 class TensorTests(unittest.TestCase):
     def test_cpu_ops_views_broadcast_and_batched_matmul(self) -> None:
         output = run_volute(
@@ -184,15 +176,6 @@ class TensorTests(unittest.TestCase):
         )
         self.assertEqual(output, "ok\n")
 
-    @unittest.skipUnless(
-        HAS_WGPU, "wgpu-native library not installed in build/wgpu-native"
-    )
-    def test_wgpu_demo_end_to_end(self) -> None:
-        demo = REPO_ROOT / "app" / "tensor_demo.volute"
-        output = run_wgpu_file(demo)
-        self.assertIn("wgpu-native ready", output)
-        self.assertIn("after 1 GPU SGD step:", output)
-
 
 #
 # Helpers
@@ -213,61 +196,13 @@ def run_volute_file(entry_path: Path) -> str:
     lowered = perceus.apply(mir.lower(checked))
     with tempfile.TemporaryDirectory() as directory:
         out = Path(directory) / "Main"
-        entry_bin = dist.build(lowered, out, opt_level="1")
+        entry_bin = native.build(lowered, out, opt_level="1")
         proc = subprocess.run(
             (str(entry_bin.resolve()),),
             capture_output=True,
             text=True,
             check=False,
         )
-        if proc.returncode != 0 or proc.stderr:
-            raise AssertionError(
-                f"exit={proc.returncode}\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
-            )
-        return proc.stdout
-
-
-def run_wgpu_file(entry_path: Path) -> str:
-    assert CLANG is not None
-    parsed = parser.Parser().parse_program(entry_path, SRC_ROOT)
-    config = vocab.build_config()
-    checked = tir.elaborate(parsed, "Main", config)
-    lowered = perceus.apply(mir.lower(checked))
-    unit = llvm.emit(lowered)
-    rt = REPO_ROOT / "volute" / "runtime"
-    wgpu_c = SRC_ROOT / "tensor" / "wgpu_native.c"
-    wgpu_inc = WGPU_ROOT / "include"
-    wgpu_lib = WGPU_ROOT / "lib"
-    with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
-        ll_path = root / "Main.ll"
-        ffi_path = root / "Main_ffi.c"
-        exe = root / "Main"
-        ll_path.write_text(unit.ir, encoding="utf-8")
-        ffi_path.write_text(unit.ffi, encoding="utf-8")
-        subprocess.run(
-            (
-                CLANG,
-                "-O1",
-                "-Wno-override-module",
-                f"-I{rt}",
-                f"-I{wgpu_inc}",
-                str(ll_path),
-                str(ffi_path),
-                str(rt / "volute_runtime.c"),
-                str(wgpu_c),
-                f"-L{wgpu_lib}",
-                f"-Wl,-rpath,{wgpu_lib}",
-                "-lwgpu_native",
-                "-lm",
-                "-o",
-                str(exe),
-            ),
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        proc = subprocess.run((str(exe),), capture_output=True, text=True, check=False)
         if proc.returncode != 0 or proc.stderr:
             raise AssertionError(
                 f"exit={proc.returncode}\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"

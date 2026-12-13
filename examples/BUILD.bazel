@@ -1,0 +1,16 @@
+load("//bazel:defs.bzl", "volute_binary")
+
+[
+    volute_binary(
+        name = example,
+        src = example + ".volute",
+    )
+    for example in [
+        "arrays_records",
+        "fibonacci",
+        "generics",
+        "hello_world",
+        "shapes",
+        "traits",
+    ]
+]

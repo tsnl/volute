@@ -1,9 +1,9 @@
 # `volute`
 
 A small, pure functional, value-oriented programming language with Perceus
-reference counting, guaranteed `tailcc` tail-call optimization,
-stackful coroutines, and an LLVM IR backend (`llvmlite` + `clang` + `ninja`)
-targeting 64-bit native executables (`x86_64` / `aarch64` on Linux, macOS, and
+reference counting, guaranteed `tailcc` tail-call optimization, stackful
+coroutines, and an LLVM IR backend (`llvmlite`), built by Bazel with `clang`
+into 64-bit native executables (`x86_64` / `aarch64` on Linux, macOS, and
 Windows).
 
 ```volute
@@ -65,34 +65,57 @@ struct Print
 - **LLVM (`llvmlite`) backend & guaranteed TCO**: emits LLVM 18+ IR with
   `tailcc` (`musttail call tailcc` gives arbitrary-signature O(1)-stack tail
   calls even at `-O0`), thin C FFI wrappers, a C ABI header, and a single
-  native C11 runtime (`volute/runtime/`) compiled and linked with `clang` and
-  bundled `ninja`.
+  native C11 runtime (`volute/runtime/`), built and linked by Bazel with
+  `clang`.
 
 See [doc/language.md](doc/language.md) for the full language, compiler, and
 runtime reference, and [examples/](examples/) for runnable programs.
 
 ## Build and run
 
-Requires `clang` (`ninja` is bundled via PyPI in the project venv; `shell.nix`
-provides the full toolchain). Pass a source file containing a `Main` struct
-with a zero-argument static `main` method (or pass `--entry <Struct>` to
-override):
+Bazel builds Volute programs. The compiler writes each program's LLVM IR, its C
+wrappers and its C header, and Bazel's C toolchain, which must be clang, builds
+them and links them with the runtime. In the Nix shell (`shell.nix`), after
+`make sync`:
 
 ```sh
-uv run volute build examples/hello_world.volute
-uv run volute run examples/hello_world.volute
-uv run volute build examples/hello_world.volute -O2
-uv run volute build examples/hello_world.volute --target aarch64-unknown-linux-gnu
+bazel run //examples:hello_world
+bazel build -c opt //examples:fibonacci
+bazel test //...
 ```
 
-Outputs are written under `build/volute/` (`.ast`, `.ll`, `_ffi.c`, `.h`,
-`build.ninja`, and the linked native executable). Pass `--target <triple>`
-for 64-bit `{linux, macos, windows}` × `{x86_64, aarch64}`, and `-O0`..`-O3`,
-`-Os`, or `-Oz` to set the optimization level (enabling `-flto` at `-O1`+).
-A target other than the host needs a `clang` that can compile and link for it,
-with that target's C library; `shell.nix` provides the host's alone. CI builds
-and runs programs on x86-64 Linux, aarch64 Linux and aarch64 macOS. The Windows
-targets and x86-64 macOS are not tested.
+A program is a `volute_binary`, which runs `Main`'s `main` (or pass
+`entry = "<Struct>"`). Its `deps` are the `volute_library` targets it imports,
+and the `cc_library` targets that define its `extern def`s:
+
+```starlark
+load("//bazel:defs.bzl", "volute_binary")
+
+volute_binary(
+    name = "tensor_demo",
+    src = "tensor_demo.volute",
+    deps = [
+        "//src:tensor",
+        "//src/tensor:cpu",
+        "//src/tensor:gpu",
+        "//src/tensor:sym",
+    ],
+)
+```
+
+`src/tensor/BUILD.bazel` gives the GPU tensors a `cc_library` of their C over
+wgpu-native, which Bazel downloads, so `bazel run //app:tensor_demo` trains a
+small network on the GPU (on Linux, given a Vulkan driver).
+
+Bazel's platform sets the `cfg(os = ..., arch = ...)` a program is compiled
+for, and `select()` picks a C library for a platform. Building for another
+platform needs a C toolchain for it registered with Bazel; `shell.nix` provides
+the host's alone. CI builds and runs programs on x86-64 Linux, aarch64 Linux
+and aarch64 macOS. The Windows targets and x86-64 macOS are not tested. On
+NixOS, `bazel test` fails: its test wrapper needs `/bin/bash`.
+
+`uv run volute compile FILE.volute -o OUT` writes `OUT.ast`, `OUT.ll`,
+`OUT_ffi.c` and `OUT.h` without Bazel; `--target <triple>` picks the platform.
 
 ## Development
 

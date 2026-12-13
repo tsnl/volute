@@ -1,4 +1,3 @@
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -6,17 +5,15 @@ import textwrap
 import unittest
 from pathlib import Path
 
-from volute import ast, dist, llvm, mir, parser, perceus, source, tir, vocab
+from tests import native
+from volute import ast, llvm, mir, parser, perceus, source, tir, vocab
 from volute.excepts import InternalError, UserError
 
 __all__ = ["BackendTests"]
 
 
-CLANG = shutil.which("clang")
-HAS_TOOLS = CLANG is not None and (
-    Path(dist.resolve_ninja()).is_file()
-    or shutil.which(dist.resolve_ninja()) is not None
-)
+CLANG = native.CLANG
+HAS_TOOLS = CLANG is not None
 
 #
 # Compiler and integration tests
@@ -1247,7 +1244,7 @@ class BackendTests(unittest.TestCase):
                     parsed = parser.Parser().parse_program(path, examples)
                     program = perceus.apply(mir.lower(tir.elaborate(parsed, "Main")))
                     output = Path(directory) / path.stem
-                    entry_bin = dist.build(program, output)
+                    entry_bin = native.build(program, output)
                     result = subprocess.run(
                         (str(entry_bin),),
                         capture_output=True,
@@ -1262,7 +1259,7 @@ class BackendTests(unittest.TestCase):
         text = 'struct Main def main() = Print::print_utf8("héllo 🌍\\n"); Print::print_utf8("done") struct Print extern def print_utf8(text: Text) from "volute_runtime__print_utf8"'
         program = compile_text(text)
         with tempfile.TemporaryDirectory() as directory:
-            entry_bin = dist.build(program, Path(directory) / "native")
+            entry_bin = native.build(program, Path(directory) / "native")
             result = subprocess.run(
                 (str(entry_bin),), capture_output=True, text=True, check=True
             )
@@ -1270,42 +1267,18 @@ class BackendTests(unittest.TestCase):
             self.assertEqual(result.stderr, "")
             path = Path(directory) / "hello.volute"
             path.write_text(text)
-            cli_native = subprocess.run(
-                (
-                    sys.executable,
-                    "-m",
-                    "volute.cli",
-                    "build",
-                    str(path),
-                ),
+            output = Path(directory) / "out" / "hello"
+            cli = subprocess.run(
+                (sys.executable, "-m", "volute.cli", "compile", path, "-o", output),
                 capture_output=True,
                 text=True,
             )
-            self.assertEqual(cli_native.returncode, 0, cli_native.stderr)
-            native_bin = Path(cli_native.stdout.strip())
-            self.assertTrue(native_bin.is_file())
-            self.assertTrue(native_bin.with_name("Main.ll").is_file())
-            self.assertTrue(native_bin.with_name("Main_ffi.c").is_file())
-            self.assertTrue(native_bin.with_name("Main.h").is_file())
-
-    @unittest.skipUnless(HAS_TOOLS, "C compiler is required")
-    def test_run_command(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "hello.volute"
-            path.write_text(
-                'struct Main def main() = Print::print_utf8("hello") struct Print extern def print_utf8(text: Text) from "volute_runtime__print_utf8"'
+            self.assertEqual(cli.returncode, 0, cli.stderr)
+            self.assertIn(
+                "volute_runtime__print_utf8", Path(f"{output}.ll").read_text()
             )
-            command = [sys.executable, "-m", "volute.cli", "run", str(path)]
-            result = subprocess.run(
-                command, cwd=directory, capture_output=True, text=True
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stdout, "hello")
-            path.write_text("struct Main def main() = let x = 1 / 0 in ()")
-            result = subprocess.run(
-                command, cwd=directory, capture_output=True, text=True
-            )
-            self.assertNotEqual(result.returncode, 0)
+            self.assertTrue(Path(f"{output}_ffi.c").is_file())
+            self.assertTrue(Path(f"{output}.h").is_file())
 
     @unittest.skipUnless(HAS_TOOLS, "C compiler is required")
     def test_noa(self) -> None:
@@ -2072,7 +2045,6 @@ class BackendTests(unittest.TestCase):
                     compile_text(bad)
                 self.assertEqual(raised.exception.id, "invalid-cfg")
 
-        # Cross-target triple parsing & Ninja `--target=` flag handling.
         for bad_triple in (
             "x86_64-linux-foo-bar",
             "x86_64--linux",
@@ -2081,36 +2053,6 @@ class BackendTests(unittest.TestCase):
         ):
             with self.subTest(bad_triple=bad_triple), self.assertRaises(ValueError):
                 vocab.build_config(bad_triple)
-        cross_triple = (
-            "aarch64-w64-windows-gnu"
-            if vocab.host_arch() == "x86_64"
-            else "x86_64-w64-windows-gnu"
-        )
-        win_cfg = vocab.build_config(cross_triple)
-        loc = parse("struct Main def main() = ()").loc
-        ninja_text, entry = dist.render_ninja(
-            Path("Main.ll"),
-            Path("Main_ffi.c"),
-            Path("Main"),
-            win_cfg,
-            "2",
-            "clang",
-            loc,
-        )
-        self.assertEqual(entry, Path("Main.exe"))
-        self.assertIn(f"--target={cross_triple}", ninja_text)
-        self.assertIn("-flto", ninja_text)
-        with self.assertRaises(UserError) as raised:
-            dist.render_ninja(
-                Path("Main.ll"),
-                Path("Main_ffi.c"),
-                Path("Main"),
-                win_cfg,
-                "0",
-                "gcc",
-                loc,
-            )
-        self.assertEqual(raised.exception.id, "tool-failed")
 
     @unittest.skipUnless(HAS_TOOLS, "C compiler is required")
     def test_comptime_values_and_value_parameters(self) -> None:
@@ -2757,7 +2699,7 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(raised.exception.id, "infinite-size")
         self.assertIn("Arc<Cycle>", raised.exception.message)
 
-    @unittest.skipUnless(HAS_TOOLS, "clang and ninja are required")
+    @unittest.skipUnless(HAS_TOOLS, "clang is required")
     def test_llvm_tailcc_lto_and_host_ref_ffi(self) -> None:
         assert CLANG is not None
         # Internal functions use `tailcc`; exported `volute_main` and `extern def` use `ccc`.
@@ -2798,19 +2740,6 @@ class BackendTests(unittest.TestCase):
         self.assertIn("musttail call tailcc i32", tail_ir)
         self.assertIn("musttail call tailcc void", tail_ir)
         self.assertNotIn(" tail call ", tail_ir)
-
-        # `-O2` builds cleanly with `-flto` across `.ll`, `_ffi.c`, and `volute_runtime.c`.
-        with tempfile.TemporaryDirectory() as directory:
-            entry_bin = dist.build(
-                compile_text(main_program('show(fmt("lto={}", 21 + 21))')),
-                Path(directory) / "lto_bin",
-                opt_level="2",
-            )
-            res = subprocess.run(
-                (str(entry_bin),), capture_output=True, text=True, check=True
-            )
-            self.assertEqual(res.stdout, "lto=42\n")
-            self.assertEqual(res.stderr, "")
 
         # `struct extern` (`VoluteHostRef`) and `Option<ExternStruct>` round-trip via `_ffi.c`.
         ffi_prog = compile_text(
@@ -2883,7 +2812,7 @@ class BackendTests(unittest.TestCase):
                 encoding="utf-8",
             )
             exe = d / "ffi_exe"
-            rt = dist.runtime_dir()
+            rt = native.RUNTIME_DIR
             subprocess.run(
                 (
                     CLANG,
@@ -3001,7 +2930,7 @@ class BackendTests(unittest.TestCase):
                 encoding="utf-8",
             )
             exe = d / "narrow_exe"
-            rt = dist.runtime_dir()
+            rt = native.RUNTIME_DIR
             subprocess.run(
                 (
                     CLANG,
@@ -3140,7 +3069,7 @@ class BackendTests(unittest.TestCase):
                 )
             )
 
-    @unittest.skipUnless(HAS_TOOLS, "clang and ninja are required")
+    @unittest.skipUnless(HAS_TOOLS, "clang is required")
     def test_perceus_arc_span_cow_and_drop(self) -> None:
         # 1. `Arc<T>`, `Span<T>`, `arr.span()`, `subspan`, unique & shared COW `set`,
         #    duplicate operands, RC-bearing spans, and zero leaks.
@@ -3289,7 +3218,7 @@ class BackendTests(unittest.TestCase):
             "ok1\n",
         )
 
-    @unittest.skipUnless(HAS_TOOLS, "clang and ninja are required")
+    @unittest.skipUnless(HAS_TOOLS, "clang is required")
     def test_tco_and_constant_stack_drop_at_o0(self) -> None:
         # 1. 1,000,000-deep self-TCO + unique COW `Span::set` + nested `let` Move chain at `-O0`.
         self_tco = textwrap.dedent("""\
@@ -3400,7 +3329,7 @@ class BackendTests(unittest.TestCase):
             "1\n",
         )
 
-    @unittest.skipUnless(HAS_TOOLS, "clang and ninja are required")
+    @unittest.skipUnless(HAS_TOOLS, "clang is required")
     def test_phase5_optimizations(self) -> None:
         # 1. Nullable-pointer optimization (`Option<Arc<T>>`, `Option<Cont<T>>`,
         #    and custom non-empty-first 2-case enum = 8-byte scalar `"ptr"`).
@@ -3644,7 +3573,7 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(len(main_retains), 1)
         self.assertEqual(run(main_program(borrow_body, borrow_decls)), "120\n")
 
-    @unittest.skipUnless(HAS_TOOLS, "clang and ninja are required")
+    @unittest.skipUnless(HAS_TOOLS, "clang is required")
     def test_perceus_fuzzer(self) -> None:
         from tests import fuzz
 
@@ -3694,7 +3623,7 @@ def execute(program: mir.Program) -> str:
             encoding="utf-8",
         )
         exe = Path(directory) / "input_exe"
-        rt = dist.runtime_dir()
+        rt = native.RUNTIME_DIR
         subprocess.run(
             (
                 CLANG,
@@ -3721,7 +3650,7 @@ def execute(program: mir.Program) -> str:
 def run_program(program: mir.Program) -> tuple[str, str]:
     """Compile a lowered program to a native binary, run it, and answer `(stdout, stderr)`."""
     with tempfile.TemporaryDirectory() as directory:
-        entry_bin = dist.build(program, Path(directory) / "main")
+        entry_bin = native.build(program, Path(directory) / "main")
         result = subprocess.run(
             (str(entry_bin),), capture_output=True, text=True, check=True
         )

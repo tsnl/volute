@@ -1,0 +1,14 @@
+load("@rules_cc//cc:defs.bzl", "cc_library")
+load("//bazel:defs.bzl", "volute_test")
+
+# The program calls into `counter.c` and traps unless the answer is right.
+cc_library(
+    name = "counter",
+    srcs = ["counter.c"],
+)
+
+volute_test(
+    name = "c_dependency_test",
+    src = "c_dependency.volute",
+    deps = [":counter"],
+)

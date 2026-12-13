@@ -1,0 +1,8 @@
+filegroup(
+    name = "compiler_srcs",
+    srcs = glob([
+        "*.py",
+        "lib/**/*.volute",
+    ]),
+    visibility = ["//visibility:public"],
+)

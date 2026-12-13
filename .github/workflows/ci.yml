@@ -57,10 +57,15 @@ jobs:
       # generated again.
       - name: Check the committed parser matches the grammar
         run: git diff --exit-code tree-sitter-volute/src
-      # The tests compile each program to LLVM IR + C11 + build.ninja and run the native binary.
+      # The tests compile each program to LLVM IR and C, and build and run it with clang.
       - name: Run the tests
         shell: nix-shell --arg withGraphics false --run "bash -euo pipefail {0}"
         run: uv run --locked python -m unittest discover -s tests
-      - name: Run native hello_world example
+      # Bazel runs the compiler that make synced into .venv. Its tests run only
+      # here: on NixOS its test wrapper finds no /bin/bash.
+      - name: Build, test and run with Bazel
         shell: nix-shell --arg withGraphics false --run "bash -euo pipefail {0}"
-        run: uv run --locked volute run examples/hello_world.volute
+        run: |
+          bazel build //...
+          bazel test //...
+          bazel run //examples:hello_world

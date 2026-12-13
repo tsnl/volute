@@ -1,0 +1,14 @@
+package(default_visibility = ["//visibility:public"])
+
+# A setting for each operating system and processor that Volute builds for.
+[
+    config_setting(
+        name = os + "_" + cpu,
+        constraint_values = [
+            "@platforms//os:" + os,
+            "@platforms//cpu:" + cpu,
+        ],
+    )
+    for os in ("linux", "macos", "windows")
+    for cpu in ("x86_64", "aarch64")
+]

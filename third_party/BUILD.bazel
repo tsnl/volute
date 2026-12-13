@@ -1,0 +1,20 @@
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+package(default_visibility = ["//visibility:public"])
+
+# wgpu-native's release build for the target platform; MODULE.bazel fetches each.
+alias(
+    name = "wgpu_native",
+    actual = select({
+        "//bazel:linux_x86_64": "@wgpu_native_linux_x86_64//:wgpu_native",
+        "//bazel:linux_aarch64": "@wgpu_native_linux_aarch64//:wgpu_native",
+        "//bazel:macos_x86_64": "@wgpu_native_macos_x86_64//:wgpu_native",
+        "//bazel:macos_aarch64": "@wgpu_native_macos_aarch64//:wgpu_native",
+        "//conditions:default": ":no_wgpu_native",
+    }),
+)
+
+cc_library(
+    name = "no_wgpu_native",
+    target_compatible_with = ["@platforms//:incompatible"],
+)

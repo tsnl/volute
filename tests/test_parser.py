@@ -4,7 +4,6 @@ import sys
 import tempfile
 import textwrap
 import unittest
-from hashlib import sha256
 from pathlib import Path
 
 import tree_sitter
@@ -676,68 +675,42 @@ class ParserTests(unittest.TestCase):
             self.assertEqual(file.loc.source.text.encode(), path.read_bytes())
             self.assertEqual(parser.parse(source.File(path, "")).definitions, ())
 
-    def test_cli_entry_default_and_writes_all_stages(self) -> None:
+    def test_cli_compile_writes_every_stage(self) -> None:
         path = Path(__file__).resolve().parents[1] / "examples/fibonacci.volute"
-        command = [sys.executable, "-m", "volute.cli", "build", str(path)]
-        for bad_args in (
-            [*command, "Fibonacci"],
-            [*command, "--target", "wasm32-unknown-unknown"],
-            [*command, "--target", "x86_64--linux"],
-            [*command, "--target", "x86_64-linux-windows"],
-            [*command, "--arch", "x86_64"],
-            [*command, "--emit-c"],
-            [*command, "--link", "foo.c"],
-            [*command, "--cflag", "-Wall"],
-            [*command, "--ldflag", "-lm"],
-            [*command, "--emit", "ast"],
-            [sys.executable, "-m", "volute.cli", str(path)],
-            [*command, "-O9"],
-        ):
-            res = subprocess.run(bad_args, capture_output=True, text=True)
-            self.assertEqual(res.returncode, 2)
-        result = subprocess.run(
-            [*command, "-O0"],
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        entry_path = Path(result.stdout.strip())
-        self.assertTrue(entry_path.is_file())
-        self.assertIn("File(", entry_path.with_name("Main.ast").read_text())
-        self.assertIn("volute_run", entry_path.with_name("Main.ll").read_text())
-        self.assertIn(
-            "volute_runtime.h", entry_path.with_name("Main_ffi.c").read_text()
-        )
-        self.assertIn("volute_run", entry_path.with_name("Main.h").read_text())
-
-    def test_cli_output_directories(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for parent in ("one", "two"):
-                path = root / parent / "example.part.volute"
-                path.parent.mkdir()
-                path.write_text(
-                    "struct Main def main() = () struct Other def main() = ()"
-                )
-                digest = sha256(str(path.resolve()).encode("utf-8")).hexdigest()[:8]
-                for entry, extra in (("Main", ()), ("Other", ("--entry", "Other"))):
-                    command = [
-                        sys.executable,
-                        "-m",
-                        "volute.cli",
-                        "build",
-                        str(path),
-                        *extra,
-                    ]
-                    result = subprocess.run(
-                        command, cwd=root, capture_output=True, text=True
-                    )
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    out_dir = Path("build/volute") / f"example.part-{digest}-{entry}"
-                    self.assertEqual(result.stdout.strip(), str(out_dir / entry))
-                    for suffix in (".ast", ".ll", "_ffi.c", ".h"):
-                        self.assertTrue((root / out_dir / f"{entry}{suffix}").is_file())
-                    self.assertTrue((root / out_dir / "build.ninja").is_file())
+            output = Path(directory) / "out" / "fib.part"
+            command = [sys.executable, "-m", "volute.cli", "compile", str(path)]
+            for bad_args in (
+                command,
+                [*command, "-o", str(output), "Fibonacci"],
+                [*command, "-o", str(output), "--target", "wasm32-unknown-unknown"],
+                [*command, "-o", str(output), "--target", "x86_64--linux"],
+                [*command, "-o", str(output), "--target", "x86_64-linux-windows"],
+                [*command, "-o", str(output), "--arch", "x86_64"],
+                [*command, "-o", str(output), "-O2"],
+                [*command, "-o", str(output), "--emit", "ast"],
+                [sys.executable, "-m", "volute.cli", "build", str(path)],
+                [sys.executable, "-m", "volute.cli", "run", str(path)],
+                [sys.executable, "-m", "volute.cli", str(path)],
+            ):
+                with self.subTest(bad_args=bad_args[3:]):
+                    res = subprocess.run(bad_args, capture_output=True, text=True)
+                    self.assertEqual(res.returncode, 2)
+            result = subprocess.run(
+                [*command, "-o", str(output), "--target", "aarch64-apple-darwin"],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "")
+            stage = output.with_name
+            self.assertIn("File(", stage("fib.part.ast").read_text())
+            self.assertIn(
+                'target triple = "aarch64-apple-darwin"',
+                stage("fib.part.ll").read_text(),
+            )
+            self.assertIn("volute_runtime.h", stage("fib.part_ffi.c").read_text())
+            self.assertIn("volute_run", stage("fib.part.h").read_text())
 
     def test_cli_resolves_cwd_src(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -753,21 +726,26 @@ class ParserTests(unittest.TestCase):
             entry = root / "app/math.volute"
             entry.write_text(
                 "import { math { Adder } } struct Main def main() -> Int32 = Adder::one(41)\n"
+                "struct Other def main() -> Int32 = 0\n"
             )
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "volute.cli",
-                    "build",
-                    "app/math.volute",
-                ],
-                cwd=root,
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertTrue((root / result.stdout.strip()).is_file())
+            for extra in ((), ("--entry", "Other")):
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        "-m",
+                        "volute.cli",
+                        "compile",
+                        "app/math.volute",
+                        "-o",
+                        "out/math",
+                        *extra,
+                    ],
+                    cwd=root,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue((root / "out/math.ll").is_file())
 
     def test_example_and_cli(self) -> None:
         path = Path(__file__).resolve().parents[1] / "examples/fibonacci.volute"
@@ -780,20 +758,6 @@ class ParserTests(unittest.TestCase):
             ),
             6,
         )
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "volute.cli",
-                "build",
-                str(path),
-            ],
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        entry_path = Path(result.stdout.strip())
-        self.assertIn("File(", entry_path.with_name("Main.ast").read_text())
         with tempfile.TemporaryDirectory() as directory:
             bad = Path(directory) / "bad.volute"
             bad.write_text("struct A impl A = def f() = [")
@@ -802,8 +766,10 @@ class ParserTests(unittest.TestCase):
                     sys.executable,
                     "-m",
                     "volute.cli",
-                    "build",
+                    "compile",
                     str(bad),
+                    "-o",
+                    str(Path(directory) / "bad"),
                     "--entry",
                     "A",
                 ],

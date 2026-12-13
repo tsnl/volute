@@ -1,0 +1,194 @@
+"""Bazel rules for Volute.
+
+The compiler writes a program's LLVM IR, its C wrappers and its C header; the C
+toolchain builds them. That toolchain must be LLVM-based: it compiles the IR.
+"""
+
+load("@rules_cc//cc:action_names.bzl", "ACTION_NAMES")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_test")
+load("@rules_cc//cc:find_cc_toolchain.bzl", "find_cc_toolchain", "use_cc_toolchain")
+load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
+load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
+
+#
+# Public API
+#
+
+def volute_binary(name, src, entry = "Main", deps = [], **kwargs):
+    """An executable that runs `entry`'s `main`, in the program that `src` begins.
+
+    `deps` are the `volute_library` targets `src` imports, and the
+    `cc_library` targets that define its `extern def`s.
+    """
+    _volute_program(cc_binary, name, src, entry, deps, kwargs)
+
+def volute_test(name, src, entry = "Main", deps = [], **kwargs):
+    """A test that passes when the program exits 0: it did not trap or leak."""
+    _volute_program(cc_test, name, src, entry, deps, kwargs)
+
+#
+# Libraries
+#
+
+VoluteInfo = provider(
+    doc = "The modules a library needs, its own and those it imports, with the files they include.",
+    fields = {"srcs": "depset of `.volute` modules and `include_str` files"},
+)
+
+def _volute_library_impl(ctx):
+    return [
+        DefaultInfo(files = depset(ctx.files.srcs)),
+        VoluteInfo(srcs = depset(ctx.files.srcs, transitive = [_volute_srcs(ctx.attr.deps)])),
+        cc_common.merge_cc_infos(cc_infos = [dep[CcInfo] for dep in ctx.attr.deps if CcInfo in dep]),
+    ]
+
+volute_library = rule(
+    implementation = _volute_library_impl,
+    doc = "Volute modules under `src/`, with the libraries they need.",
+    attrs = {
+        "srcs": attr.label_list(
+            allow_files = True,
+            doc = "`.volute` modules, and the files they read with `include_str`.",
+        ),
+        "deps": attr.label_list(
+            providers = [[VoluteInfo], [CcInfo]],
+            doc = "The `volute_library` targets these modules import, and the `cc_library` targets that define their `extern def`s.",
+        ),
+    },
+    provides = [VoluteInfo, CcInfo],
+)
+
+def _volute_srcs(deps):
+    return depset(transitive = [dep[VoluteInfo].srcs for dep in deps if VoluteInfo in dep])
+
+#
+# Programs
+#
+
+def _volute_program(cc_rule, name, src, entry, deps, kwargs):
+    _volute_compile(
+        name = name + "_volute",
+        src = src,
+        entry = entry,
+        deps = deps,
+        visibility = ["//visibility:private"],
+    )
+    cc_rule(
+        name = name,
+        srcs = [":" + name + "_volute"],
+        copts = ["-std=c11", "-fexceptions"],
+        deps = deps + [Label("//volute/runtime")],
+        **kwargs
+    )
+
+def _volute_compile_impl(ctx):
+    outputs = {
+        suffix: ctx.actions.declare_file(ctx.label.name + suffix)
+        for suffix in (".ast", ".ll", "_ffi.c", ".h")
+    }
+    args = ctx.actions.args()
+    args.add("compile", ctx.file.src)
+    args.add("-o", outputs[".ll"].path.removesuffix(".ll"))
+    args.add("--entry", ctx.attr.entry)
+    args.add("--target", _target_triple(ctx))
+    ctx.actions.run(
+        executable = ctx.executable._compiler,
+        arguments = [args],
+        inputs = depset(
+            [ctx.file.src],
+            transitive = [_volute_srcs(ctx.attr.deps), ctx.attr._compiler_srcs[DefaultInfo].files],
+        ),
+        outputs = outputs.values(),
+        env = {"PYTHONPATH": "."},
+        mnemonic = "VoluteCompile",
+        progress_message = "Compiling Volute %{label}",
+    )
+    obj = _compile_llvm_ir(ctx, outputs[".ll"])
+    return [
+        DefaultInfo(files = depset([obj, outputs["_ffi.c"], outputs[".h"]])),
+        OutputGroupInfo(ast = depset([outputs[".ast"]]), ll = depset([outputs[".ll"]])),
+    ]
+
+def _compile_llvm_ir(ctx, ll):
+    """Compile LLVM IR as the C toolchain compiles C, with the same flags."""
+    obj = ctx.actions.declare_file(ctx.label.name + ".o")
+    cc_toolchain = find_cc_toolchain(ctx)
+    features = cc_common.configure_features(
+        ctx = ctx,
+        cc_toolchain = cc_toolchain,
+        requested_features = ctx.features,
+        unsupported_features = ctx.disabled_features,
+    )
+    variables = cc_common.create_compile_variables(
+        feature_configuration = features,
+        cc_toolchain = cc_toolchain,
+        user_compile_flags = ctx.fragments.cpp.copts + [
+            "-Wno-override-module",
+            "-Wno-unused-command-line-argument",
+        ],
+        source_file = ll.path,
+        output_file = obj.path,
+    )
+    ctx.actions.run(
+        executable = cc_common.get_tool_for_action(
+            feature_configuration = features,
+            action_name = ACTION_NAMES.c_compile,
+        ),
+        arguments = cc_common.get_memory_inefficient_command_line(
+            feature_configuration = features,
+            action_name = ACTION_NAMES.c_compile,
+            variables = variables,
+        ),
+        env = cc_common.get_environment_variables(
+            feature_configuration = features,
+            action_name = ACTION_NAMES.c_compile,
+            variables = variables,
+        ),
+        inputs = depset([ll], transitive = [cc_toolchain.all_files]),
+        outputs = [obj],
+        mnemonic = "VoluteLlvmIr",
+        progress_message = "Compiling the LLVM IR of %{label}",
+    )
+    return obj
+
+def _target_triple(ctx):
+    return _TRIPLES[_platform_value(ctx, ctx.attr._os)].format(cpu = _platform_value(ctx, ctx.attr._cpu))
+
+def _platform_value(ctx, constraints):
+    for constraint, value in constraints.items():
+        if ctx.target_platform_has_constraint(constraint[platform_common.ConstraintValueInfo]):
+            return value
+    fail("Volute builds for Linux, macOS and Windows, on x86_64 and aarch64")
+
+_TRIPLES = {
+    "linux": "{cpu}-unknown-linux-gnu",
+    "macos": "{cpu}-apple-darwin",
+    "windows": "{cpu}-w64-windows-gnu",
+}
+
+_volute_compile = rule(
+    implementation = _volute_compile_impl,
+    attrs = {
+        "src": attr.label(mandatory = True, allow_single_file = [".volute"]),
+        "entry": attr.string(default = "Main"),
+        "deps": attr.label_list(providers = [[VoluteInfo], [CcInfo]]),
+        "_compiler": attr.label(
+            default = Label("@volute_python//:volutec"),
+            allow_single_file = True,
+            executable = True,
+            cfg = "exec",
+        ),
+        "_compiler_srcs": attr.label(default = Label("//volute:compiler_srcs")),
+        "_os": attr.label_keyed_string_dict(default = {
+            "@platforms//os:linux": "linux",
+            "@platforms//os:macos": "macos",
+            "@platforms//os:windows": "windows",
+        }),
+        "_cpu": attr.label_keyed_string_dict(default = {
+            "@platforms//cpu:x86_64": "x86_64",
+            "@platforms//cpu:aarch64": "aarch64",
+        }),
+    },
+    toolchains = use_cc_toolchain(),
+    fragments = ["cpp"],
+)

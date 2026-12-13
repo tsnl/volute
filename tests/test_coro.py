@@ -1,17 +1,17 @@
-import shutil
 import subprocess
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
 
+from tests import native
 from tests.test_backend import compile_text, elaborate_text, main_program, run
-from volute import dist, formatter, llvm, parser, source, vocab
+from volute import formatter, llvm, parser, source, vocab
 from volute.excepts import UserError
 
 __all__ = ["CoroutineTests"]
 
-CLANG = shutil.which("clang")
+CLANG = native.CLANG
 HAS_TOOLS = CLANG is not None
 
 
@@ -102,7 +102,7 @@ class CoroutineTests(unittest.TestCase):
     @unittest.skipUnless(HAS_TOOLS, "clang is required")
     def test_fcontext_assembly_all_six_targets(self) -> None:
         assert CLANG is not None
-        rt = dist.runtime_dir().resolve()
+        rt = native.RUNTIME_DIR
         cases = (
             ("x86_64-unknown-linux-gnu", "fcontext_x86_64_sysv.S"),
             ("x86_64-apple-darwin", "fcontext_x86_64_sysv.S"),
@@ -364,7 +364,7 @@ class CoroutineTests(unittest.TestCase):
         )
         self.assertEqual(run_with_guards(main_program(body, decls)), expected)
         # `-O2` force-unwinds as cleanly, with zero leaks.
-        self.assertEqual(run_with_guards(main_program(body, decls), "-O2"), expected)
+        self.assertEqual(run_with_guards(main_program(body, decls), "2"), expected)
 
     @unittest.skipUnless(HAS_TOOLS, "clang is required")
     def test_nested_forced_unwind_fiber_holding_another_cont(self) -> None:
@@ -715,40 +715,13 @@ GUARD_C = textwrap.dedent("""\
     """)
 
 
-def run_with_guards(text: str, opt: str = "-O0") -> str:
+def run_with_guards(text: str, opt_level: str = "0") -> str:
     """Build a program that uses `GUARD`, run it, and assert zero leaks."""
-    assert CLANG is not None
-    program = compile_text(text)
-    unit = llvm.emit(program)
-    rt = dist.runtime_dir().resolve()
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
-        (root / "main.ll").write_text(unit.ir, encoding="utf-8")
-        (root / "main_ffi.c").write_text(unit.ffi, encoding="utf-8")
-        (root / "guard.c").write_text(GUARD_C, encoding="utf-8")
-        subprocess.run(
-            (
-                CLANG,
-                opt,
-                "-fexceptions",
-                "-Wno-override-module",
-                f"-I{rt}",
-                str(root / "main.ll"),
-                str(root / "main_ffi.c"),
-                str(root / "guard.c"),
-                str(rt / "volute_runtime.c"),
-                str(rt / "volute_fiber.c"),
-                str(rt / dist.fcontext_filename(program.config)),
-                "-lm",
-                "-o",
-                str(root / "main"),
-            ),
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        result = subprocess.run(
-            (str(root / "main"),), capture_output=True, text=True, check=True
-        )
+        guard_c = root / "guard.c"
+        guard_c.write_text(GUARD_C, encoding="utf-8")
+        exe = native.build(compile_text(text), root / "main", opt_level, (guard_c,))
+        result = subprocess.run((str(exe),), capture_output=True, text=True, check=True)
     assert result.stderr == "", f"unexpected stderr (memory leak?):\n{result.stderr}"
     return result.stdout
