@@ -16,10 +16,10 @@ load("@rules_python//python:defs.bzl", "py_test")
 #
 
 def volute_binary(name, src, entry = "main", deps = [], **kwargs):
-    """An executable that runs `entry`'s `main`, in the program that `src` begins.
+    """An executable that runs `entry`, in the program that `src` begins.
 
     `deps` are the `volute_library` targets `src` imports, and the
-    `cc_library` targets that define its `extern def`s.
+    `cc_library` targets that define its externs.
     """
     _volute_program(name, src, entry, deps, kwargs)
 
@@ -32,7 +32,7 @@ def volute_test(name, src, out = None, entry = "main", deps = [], **kwargs):
       out: a file holding exactly what the program must print, with nothing on
         stderr (where the runtime reports a leak) and exit status 0. Without
         it, the program must fail: trap or exit non-zero.
-      entry: the struct whose `main` the program runs.
+      entry: the function the program runs.
       deps: as `volute_binary`'s.
       **kwargs: what every test takes, such as `tags`.
     """
@@ -75,7 +75,7 @@ volute_library = rule(
         ),
         "deps": attr.label_list(
             providers = [[VoluteInfo], [CcInfo]],
-            doc = "The `volute_library` targets these modules import, and the `cc_library` targets that define their `extern def`s.",
+            doc = "The `volute_library` targets these modules import, and the `cc_library` targets that define their externs.",
         ),
     },
     provides = [VoluteInfo, CcInfo],

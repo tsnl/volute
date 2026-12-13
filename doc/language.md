@@ -42,7 +42,8 @@ states it: `the(usize, 0)`.
 
 A name has one binding in its module, and bindings may come in any order. A
 top-level binding is worked out while compiling, so it cannot call the host.
-The program starts in the entry file's `main`, a function of no arguments.
+The program starts in the entry file's `main`, a function of no arguments,
+whose result, if it gives one, is dropped.
 
 ## Functions and function types
 
@@ -67,9 +68,20 @@ identity = λ [T: Type] (value: T) T => value;
 show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 ```
 
-`identity(3)` passes `i32` for `T`. A function with only a square pack is
-applied wherever it is named. After a square pack, a parenthesis opens the
-round pack.
+`identity(3)` passes `i32` for `T`. After a square pack, a parenthesis opens
+the round pack.
+
+A function with only a square pack is a value for each choice of its
+arguments: it is applied wherever it is named, and worked out while compiling.
+Where it gives a function, a call's arguments are what its square pack is
+inferred from, so a value can be given before the types and instances that
+depend on it:
+
+```volute
+scaled = λ (k: i32) => λ [T: Type, impl s: Scale(T, k)] => λ (it: T) i32 => s.scaled(it);
+
+six = scaled(3)(2);
+```
 
 A function is a value like any other. It can be passed, returned, and stored,
 and it holds the names it mentions:
@@ -83,8 +95,9 @@ compose = λ [A: Type, B: Type, C: Type] (f: Π (a: A) B, g: Π (b: B) C) Π (a:
 Where the expected type gives a parameter's type, a function may leave it out:
 `sum_with(λ (x) => x * x, 4)`.
 
-`x:f(a)` is `f(x, a)`, where `f` is any function in scope: `box:get()`,
-`text:len()`. There are no methods, and no two functions share a name.
+`x:f(a)` is `f(x, a)`, where `f` is the name of any function in scope:
+`box:get()`, `shape:area()`. There are no methods, and no two functions share
+a name.
 
 A parameter named `_` is not bound.
 
@@ -92,7 +105,8 @@ A parameter named `_` is not bound.
 
 Structs, enums, and fixed arrays are value types laid out with natural C11
 alignment. A type that contains itself directly has infinite size and is
-rejected (use `Arc(T)` for recursive types). Zero-sized types—`unit`, empty
+rejected: a type holds itself, or two types each other, through an `Arc(T)`.
+Zero-sized types—`unit`, empty
 structs, or arrays of zero-sized elements—are erased from storage and ABI
 signatures, though expressions that produce them still run.
 
@@ -130,8 +144,11 @@ that: `Maybe = Option(i32);`.
 evaluated with the same values for the outer names it mentions, so `Box(i32)`
 is one type wherever it is written. A parameter that the type never mentions
 makes no new type: `Id = λ (T: Type) => struct { raw: u64 }` gives one type for
-every `T`. A field that mentions it tells them apart, and a zero-length array
-costs nothing: `tag: Arr(T, 0)`.
+every `T`. A field that mentions it tells them apart, and one that takes no
+room costs nothing: `tag: Arr(T, 0)` for a type, or for a number `k` an array
+of `k` units, `tag: Arr(unit, k)`, which `array.fill(k, ())` makes. The same
+holds for a typeclass, which is a struct: `Scale(T, 3)` and `Scale(T, 7)` are
+two typeclasses only if a field of `Scale` mentions the number.
 
 ## Pattern matching, blocks, and control flow
 
@@ -272,7 +289,13 @@ typeclass, for the instance that the operand types select:
 - `c[key]` is `Index.index`, for an instance of `Index(C, K, O)`.
 
 The compiler supplies these instances for the number types and `bool`, so
-generic code can ask for them: `λ [T: Type, impl a: Add(T, T, T)] …`.
+generic code can ask for them: `λ [T: Type, impl a: Add(T, T, T)] …`. The
+prelude adds `Eq` for `unit`, `Text`, and arrays, spans and `Arc`s of what has
+an `Eq`.
+
+An instance may settle a type that no argument does. With only
+`Mul(Vec2, f32, Vec2)` and `Mul(Vec2, Vec2, f32)` for a `Vec2` on the left,
+`v * 2.0` takes the first, which makes `2.0` an `f32`, and the result a `Vec2`.
 
 `derive(Eq)` in front of a binding of a struct or enum writes its `Eq`
 instance from the fields, or the case and then its fields. For a type that
@@ -462,8 +485,9 @@ cooperative and run on the thread that resumes them.
 Literals default to `i32` and `f64` unless standing where a type is expected—a
 return expression, an argument, a field, the other operand of a binary
 operator, or inside a unary or binary expression that stands in such a place
-(`the(f32, 1.0 / 3.0)` makes both literals `f32`). A leading sign is part of
-the literal, so `-128` fits `i8`.
+(`the(f32, 1.0 / 3.0)` makes both literals `f32`). The type a call must have
+counts too: in `Option(Arc(i64)).Some { value = arc.new(10) }` the `10` is an
+`i64`. A leading sign is part of the literal, so `-128` fits `i8`.
 
 Integer `+`, `-`, and `*` wrap modulo bit width. `/` and `%` round toward zero
 and trap on a zero divisor or `MIN / -1`. Shift counts (`<<`, `>>`) are taken
@@ -632,8 +656,9 @@ The prelude gives every module:
   (`Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Not`, `BitNot`, `BitAnd`,
   `BitOr`, `BitXor`, `Shl`, `Shr`);
 - the modules `arc`, `array`, `cont`, `span`, `task` and `text`, whose
-  functions are written `arc.new(v)`, `span.len(s)`, `task.run(t)`. To write
-  `s:len()`, import the name: `import { prelude.span { len } }`.
+  functions are written `arc.new(v)`, `span.len(s)`, `task.run(t)`. `x:f(a)`
+  takes a plain name, so to write `s:len()` or chain `s:set(0, a):set(1, b)`,
+  import the names: `import { prelude.span { len, set } }`.
 
 `bool`, the number types, `unit`, `never`, `Type`, `Arr`, `Arc`, `Span`, `Ptr`
 and `Cont` are built in, and their names cannot be bound again.

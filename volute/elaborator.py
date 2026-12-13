@@ -2427,9 +2427,7 @@ def effect_in(term: core.Term) -> str | None:
     """What in `term` can only happen while the program runs, if anything.
     A function's body runs only when it is called."""
     match term:
-        case core.App(
-            function=core.Prim(primitive=core.Supplied(name=name, is_intrinsic=False))
-        ):
+        case core.App(function=function) if (name := extern_name(function)) is not None:
             return name
         case core.Await():
             return "`await`"
@@ -2451,6 +2449,17 @@ def effect_in(term: core.Term) -> str | None:
             return effect_in(body)
         case core.With(bindings=bindings, body=body):
             return first_effect((*(value for _, value in bindings), body))
+        case _:
+            return None
+
+
+def extern_name(function: core.Term) -> str | None:
+    """The link name of the extern that `function` is, or is bound to."""
+    if isinstance(function, core.Def):
+        function = function.definition.term or function
+    match function:
+        case core.Prim(primitive=core.Supplied(name=name, is_intrinsic=False)):
+            return name
         case _:
             return None
 
