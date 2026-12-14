@@ -119,11 +119,13 @@ volute_binary(
 step down its gradient.
 
 `//src:vulkan` is Vulkan itself, a function for each command
-([doc/vulkan.md](doc/vulkan.md)). `src/vulkan/BUILD.bazel` gives it a
-`cc_library` of its C, over headers that Bazel downloads, and it finds the
-system's Vulkan when a program first makes an instance: `bazelisk run
-//app:vulkan_compute` squares numbers on the GPU wherever there is a driver,
-and `bazelisk test //app:vulkan_compute_test` checks what it prints.
+([doc/vulkan.md](doc/vulkan.md)), written from the registry that Vulkan is
+specified in by a Volute program: `src/vulkan/generate.volute`, over the XML
+parser in `src/xml.volute`. `src/vulkan/BUILD.bazel` gives it a `cc_library`
+of its C, over headers that Bazel downloads, and it finds the system's Vulkan
+when a program first makes an instance: `bazelisk run //app:vulkan_compute`
+squares numbers on the GPU wherever there is a driver, and `bazelisk test
+//app:vulkan_compute_test` checks what it prints.
 
 Bazel's platform sets the `cfg(os = ..., arch = ...)` a program is compiled
 for, and `select()` picks a C library for a platform. The toolchain
@@ -150,6 +152,8 @@ Targets Python 3.14 and C11, with `bazelisk` and `uv`:
 - `bazelisk run //bazel:format` — format Python and Volute files.
 - `bazelisk run //tree-sitter-volute:generate` — generate the parser from
   `grammar.js`, after changing it.
+- `bazelisk run //src/vulkan:generate` — write `vulkan` from `vk.xml`, after
+  changing its generator or the Vulkan headers that `MODULE.bazel` pins.
 - `bazelisk run //tests:fuzz -- tests/programs/fuzz SEED ROUNDS` — write random
   programs with what they must print, for `bazelisk test` to run.
 

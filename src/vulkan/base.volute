@@ -1,0 +1,84 @@
+export { Flags, flags, none, has, absent, only, words, make_api_version, Result, Outcome, check, Raw, made, given, done }
+
+#
+# Public API
+#
+# What `vulkan` has that is not written from the registry: a typed set of
+# bits, a version number, and what a command that can fail gives.
+# A set of the bits of `Bit`, as a `VkFlags` is: `a | b` has the bits of both.
+Flags = λ (Bit: Type) => struct { bits: u32, of: Arr(Bit, 0) };
+
+flags = λ (Bit: Type, bits: u32) Flags(Bit) => Flags(Bit) { bits = bits, of = [] };
+
+# No bit, of the flags that are wanted where it is written.
+none = λ [Bit: Type] () Flags(Bit) => flags(Bit, 0);
+
+impl _ = λ [Bit: Type] => BitOr(Flags(Bit), Flags(Bit), Flags(Bit)) {
+  bit_or = λ (a, b) => flags(Bit, a.bits | b.bits),
+};
+
+impl _ = λ [Bit: Type] => Eq(Flags(Bit)) { eq = λ (a, b) => a.bits == b.bits };
+
+# Whether `set` has every bit of `wanted`.
+has = λ [Bit: Type] (set: Flags(Bit), wanted: Flags(Bit)) bool => set.bits & wanted.bits == wanted.bits;
+
+# Where Vulkan takes a pointer that may be null, or an array, `vulkan` takes a
+# span: `absent()` is none, and `only(it)` is one.
+absent = λ [T: Type] () Span(T) => array.span(the(Arr(T, 0), []));
+
+only = λ [T: Type] (it: T) Span(T) => array.span([it]);
+
+# The 32-bit words that `bytes` are, the low byte of each first, as Vulkan
+# takes a SPIR-V module.
+words = λ (bytes: Span(u8)) Span(u32) => words_from(bytes, span.alloc(span.len(bytes) / 4, 0), 0);
+
+# `VK_MAKE_API_VERSION`, of variant 0.
+make_api_version = λ (major: u32, minor: u32, patch: u32) u32 => major << 22 | minor << 12 | patch;
+
+words_from = λ (bytes: Span(u8), found: Span(u32), index: usize) Span(u32) =>
+  if (index >= span.len(found))
+    found
+  else words_from(
+    bytes,
+    span.set(
+      found,
+      index,
+      u32(bytes[4 * index]) | u32(bytes[4 * index + 1]) << 8 | u32(bytes[4 * index + 2]) << 16 | u32(bytes[4 * index + 3]) << 24,
+    ),
+    index + 1,
+  );
+
+# A `VkResult`. The registry names its values: `success`, `error_device_lost`.
+derive(Eq)
+Result = struct { raw: i32 };
+
+# What a command that can fail gives: what it made, or the `Result` it failed
+# with, an error, under the name of the command.
+Outcome = λ (T: Type) => enum { Success { value: T }, Failure { command: Text, result: Result } };
+
+# What a command made. A failure ends the program, naming the command and its
+# `Result`.
+check = λ [T: Type] (outcome: Outcome(T)) T => match (outcome) {
+  Outcome(T).Success { value } => value,
+  Outcome(T).Failure { command, result } => fail(command, result),
+};
+
+#
+# What the C gives
+#
+# An extern gives no enum with fields, so the C of a command that can fail
+# gives its `VkResult` beside what it made, and one of these makes the
+# `Outcome`: `made` of a handle, which is there or is not, `given` of any other
+# value, and `done` of none.
+Raw = λ (T: Type) => struct { result: Result, value: T };
+
+made = λ [T: Type] (command: Text, raw: Raw(Option(T))) Outcome(T) => match (raw.value) {
+  Option(T).Some { value } => Outcome(T).Success { value = value },
+  Option(T).None => Outcome(T).Failure { command = command, result = raw.result },
+};
+
+given = λ [T: Type] (command: Text, raw: Raw(T)) Outcome(T) => if (raw.result.raw < 0) Outcome(T).Failure { command = command, result = raw.result } else Outcome(T).Success { value = raw.value };
+
+done = λ (command: Text, result: Result) Outcome(unit) => if (result.raw < 0) Outcome(unit).Failure { command = command, result = result } else Outcome(unit).Success { value = () };
+
+fail = extern Π (command: Text, result: Result) never from "volute_vk__fail";

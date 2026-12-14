@@ -723,6 +723,9 @@ fields in order); `Ptr(T)` passes as `void *`; `VoluteHostRef` returns are
 bridged via thin generated C wrappers in `<entry>_ffi.c`. An aggregate result
 is written through a pointer that C takes first: a span in it is one that
 `volute_alloc_span` made, and a handle in it one that `volute_host_ref` made.
+An enum with fields does not cross, since C does not know how one is laid out:
+C gives a struct of its parts, and a Volute function makes the enum, as
+`vulkan` makes an `Outcome` of a `VkResult` and what a command made.
 
 The C that defines an extern is not named in Volute. Bazel builds it: a
 `cc_library` in the `deps` of the program's `volute_binary`, or of a

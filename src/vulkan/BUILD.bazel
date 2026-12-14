@@ -1,14 +1,74 @@
 load("@rules_cc//cc:defs.bzl", "cc_library")
+load("@rules_python//python:defs.bzl", "py_binary", "py_test")
+load("//bazel:defs.bzl", "volute_binary", "volute_library")
+
+package(default_visibility = ["//src:__pkg__"])
+
+# What `vulkan` has that the registry does not write.
+volute_library(
+    name = "base",
+    srcs = ["base.volute"],
+)
 
 # The externs of vulkan.volute, over the system's Vulkan, which volk finds
 # when a program first makes an instance.
 cc_library(
     name = "bridge",
-    srcs = ["bridge.c"],
+    srcs = [
+        "bridge.c",
+        "bridge.h",
+        "commands.c",
+    ],
     copts = ["-std=c11"],
-    visibility = ["//src:__pkg__"],
     deps = [
         "//volute/runtime",
         "@volk",
     ],
+)
+
+# Each prints one of the files that `vulkan` is, from the vk.xml on its
+# standard input.
+[
+    volute_binary(
+        name = "write_" + entry,
+        src = "generate.volute",
+        entry = entry,
+        deps = [
+            "//src:vec",
+            "//src:xml",
+        ],
+    )
+    for entry in [
+        "module",
+        "bridge",
+    ]
+]
+
+WRITERS = [
+    "@vulkan_headers//:registry/vk.xml",
+    ":write_module",
+    ":write_bridge",
+]
+
+# `bazelisk run //src/vulkan:generate` writes src/vulkan.volute and commands.c
+# from the registry.
+py_binary(
+    name = "generate",
+    srcs = ["generate.py"],
+    args = ["$(rootpath %s)" % writer for writer in WRITERS],
+    data = WRITERS,
+    deps = ["//volute"],
+)
+
+py_test(
+    name = "generated_test",
+    size = "small",
+    srcs = ["generate.py"],
+    args = ["$(rootpath %s)" % writer for writer in WRITERS] + ["--check"],
+    data = WRITERS + [
+        "commands.c",
+        "//src:vulkan.volute",
+    ],
+    main = "generate.py",
+    deps = ["//volute"],
 )
