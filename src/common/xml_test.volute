@@ -1,0 +1,40 @@
+import {
+  common.xml
+}
+
+Parsed = Result(xml.Element, xml.Error);
+
+main = λ () => (
+  rejects("");
+  rejects("<a>\n</b>");
+  rejects("<!DOCTYPE a><a/>");
+  rejects("<a x='1' x='2'/>");
+  match (xml.parse("<n:a xmlns:n='urn:test' n:x=''/>")) {
+    Parsed.Err { error } => trap(),
+    Parsed.Ok { value } => (
+      check(value.name == "n:a");
+      check(xml.attribute(value, "n:x") == Option(Text).Some { value = "" })
+    ),
+  };
+  match (xml.parse("<?xml version='1.0'?><a x='&amp;&#65;'>before<b/>α<!-- ignored --><c><![CDATA[<]]></c>after</a>")) {
+    Parsed.Err { error } => trap(),
+    Parsed.Ok { value } => (
+      check(value.name == "a");
+      check(xml.content(value) == "beforeα<after");
+      check(xml.attribute(value, "x") == Option(Text).Some { value = "&A" });
+      check(xml.attribute(value, "missing") == Option(Text).None);
+      check(xml.fold(value, "", λ (names, element) => text.concat(names, element.name)) == "bc");
+      match (xml.child(value, "c")) {
+        Option(xml.Element).None => trap(),
+        Option(xml.Element).Some { value } => check(xml.content(value) == "<"),
+      }
+    ),
+  }
+);
+
+rejects = λ (source: Text) unit => match (xml.parse(source)) {
+  Parsed.Ok { value } => trap(),
+  Parsed.Err { error } => check(error.line > 0 and text.len(error.message) > 0),
+};
+
+check = λ (valid: bool) unit => if (valid) () else trap();

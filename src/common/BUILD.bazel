@@ -1,0 +1,26 @@
+load("@rules_cc//cc:defs.bzl", "cc_library")
+load("//bazel:defs.bzl", "volute_library", "volute_test")
+
+volute_library(
+    name = "xml",
+    srcs = ["xml.volute"],
+    visibility = ["//visibility:public"],
+    deps = [":parser"],
+)
+
+cc_library(
+    name = "parser",
+    srcs = ["xml.c"],
+    copts = ["-std=c11"],
+    deps = [
+        "//volute/runtime",
+        "@libxml2",
+    ],
+)
+
+volute_test(
+    name = "xml_test",
+    src = "xml_test.volute",
+    out = "xml_test.out",
+    deps = [":xml"],
+)
