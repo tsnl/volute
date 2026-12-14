@@ -1730,6 +1730,49 @@ class BackendTests(unittest.TestCase):
         self.assertIn("store ptr", ptr_ir)
         self.assertIn("load ptr", ptr_ir)
 
+    def test_option_and_result_are_what_the_runtime_header_says(self) -> None:
+        # `VOLUTE_OPTION` and `VOLUTE_RESULT` in volute_runtime.h are these
+        # layouts: a tag of four bytes, and then each case's fields where a C
+        # struct that began with that tag would have them.
+        program = tir.specialize(
+            elaborate_text(
+                textwrap.dedent("""\
+                    H = extern struct;
+                    probe = λ (
+                      narrow: Option(i32),
+                      wide: Option(u64),
+                      text: Option(Text),
+                      mixed: Result(i32, Text),
+                      handle: Result(H, i32),
+                      nothing: Result(unit, i32),
+                      pointer: Option(H),
+                    ) => ();
+                    main = λ () => probe(trap(), trap(), trap(), trap(), trap(), trap(), trap());
+                    """)
+            )
+        )
+        lowerer = mir.Lowerer(program)
+        probe = next(fn for fn in program.functions if fn.name == "probe")
+        layouts = {param.name: lowerer.layout_of(param.type) for param in probe.params}
+        described = {
+            name: (layout.size, layout.align, layout.tag_size, layout.case_offsets)
+            for name, layout in layouts.items()
+        }
+        self.assertEqual(
+            described,
+            {
+                "narrow": (8, 4, 4, ((), (4,))),
+                "wide": (16, 8, 4, ((), (8,))),
+                "text": (32, 8, 4, ((), (8,))),
+                "mixed": (32, 8, 4, ((4,), (8,))),
+                "handle": (16, 8, 4, ((8,), (4,))),
+                "nothing": (8, 4, 4, ((4,), (4,))),
+                # An `Option` of one counted pointer is that pointer.
+                "pointer": (8, 8, 0, ((), (0,))),
+            },
+        )
+        self.assertEqual(layouts["pointer"].scalar, "ptr")
+
     def test_natural_c_alignment_layouts(self) -> None:
         program = tir.specialize(
             elaborate_text(

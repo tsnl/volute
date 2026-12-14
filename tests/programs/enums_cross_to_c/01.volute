@@ -1,0 +1,87 @@
+# An enum goes to C and comes back as C lays out a union of structs, each
+# beginning with the case's place: `VOLUTE_OPTION` and `VOLUTE_RESULT` there.
+Handle = extern struct;
+
+Shape = enum { Circle { radius: f32 }, Rect { width: f64, height: f64 }, Empty };
+
+half = extern Π (n: i32) Option(i32) from "abi_half";
+
+wide = extern Π (n: u64) Option(u64) from "abi_wide";
+
+named = extern Π (id: i32) Option(Text) from "abi_named";
+
+divided = extern Π (a: i32, b: i32) Result(i32, Text) from "abi_divided";
+
+counted = extern Π (count: i32) Result(Span(i32), i32) from "abi_counted";
+
+opened = extern Π (id: i32) Result(Handle, i32) from "abi_opened";
+
+read = extern Π (it: Handle) i32 from "abi_read";
+
+checked = extern Π (n: i32) Result(unit, i32) from "abi_checked";
+
+area = extern Π (shape: Shape) f64 from "abi_area";
+
+grown = extern Π (shape: Shape) Shape from "abi_grown";
+
+sum = extern Π (maybe: Option(i32), result: Result(i32, Text)) i32 from "abi_sum";
+
+main = λ! () => (
+  print(fmt("{} {} {}\n", number(half(10)), number(half(7)), wide(3) == Option(u64).Some { value = 3298534883328 }));
+  print(fmt("{} {}\n", named(1) == Option(Text).Some { value = "one" }, named(2) == Option(Text).None));
+  print(fmt("{} {}\n", quotient(divided(7, 2)), quotient(divided(7, 0))));
+  print(fmt("{} {}\n", squares(counted(4)), squares(counted(5))));
+  print(fmt("{} {}\n", slot(opened(3)), slot(opened(8))));
+  print(
+    fmt(
+      "{} {}\n",
+      checked(1) == Result(unit, i32).Ok { value = () },
+      checked(12) == Result(unit, i32).Err { error = 12 },
+    ),
+  );
+  print(
+    fmt(
+      "{} {} {}\n",
+      area(Shape.Circle { radius = 2.0 }),
+      area(Shape.Rect { width = 1.5, height = 4.0 }),
+      area(Shape.Empty),
+    ),
+  );
+  print(
+    fmt(
+      "{} {} {}\n",
+      shape(grown(Shape.Circle { radius = 5.0 })),
+      shape(grown(Shape.Rect { width = 1.0, height = 2.0 })),
+      shape(grown(Shape.Empty)),
+    ),
+  );
+  print(fmt("{} {}\n", sum(Option(i32).Some { value = 1 }, divided(8, 2)), sum(Option(i32).None, divided(8, 0))))
+);
+
+number = λ (maybe: Option(i32)) Text => match (maybe) {
+  Option(i32).Some { value } => fmt("some {}", value),
+  Option(i32).None => "none",
+};
+
+quotient = λ (result: Result(i32, Text)) Text => match (result) {
+  Result(i32, Text).Ok { value } => fmt("ok {}", value),
+  Result(i32, Text).Err { error } => fmt("err \"{}\"", error),
+};
+
+squares = λ (result: Result(Span(i32), i32)) Text => match (result) {
+  Result(Span(i32), i32).Ok { value } => fmt("ok {} ending in {}", span.len(value), value[span.len(value) - 1]),
+  Result(Span(i32), i32).Err { error } => fmt("err {}", error),
+};
+
+slot = λ (result: Result(Handle, i32)) Text => match (result) {
+  Result(Handle, i32).Ok { value } => fmt("ok {}", read(value)),
+  Result(Handle, i32).Err { error } => fmt("err {}", error),
+};
+
+shape = λ (it: Shape) Text => match (it) {
+  Shape.Circle { radius } => fmt("circle {}", radius),
+  Shape.Rect { width, height } => fmt("rect {} by {}", width, height),
+  Shape.Empty => "empty",
+};
+
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
