@@ -2046,11 +2046,12 @@ class BackendTests(unittest.TestCase):
         self.assertIn("unreachable", never_unit.ir)
         self.assertIn("volute_main_result", never_unit.header)
 
-    def test_stack_arguments_end_at_a_multiple_of_16_bytes(self) -> None:
-        # A `tailcc` function pops its stack arguments rounded up to 16 bytes
-        # and may write all of that, and on AArch64 an ordinary call reserves
-        # only what they take. Arguments that do not fit eight registers
-        # therefore end with an `i128`, which the stack has at a multiple of 16.
+    def test_arguments_are_in_registers_or_in_the_block(self) -> None:
+        # No `tailcc` function is passed an argument on the stack, where what
+        # a callee may write is for LLVM to get right for each target. What
+        # fits the six integer registers that every target has is in them.
+        # Where a function's parameters do not all fit, the rest are in one
+        # block of memory, which it is handed a pointer to last.
         unit = llvm.emit(
             compile_text(
                 textwrap.dedent("""\
@@ -2058,24 +2059,53 @@ class BackendTests(unittest.TestCase):
                     seed = extern Π! () u64 from "host_seed";
                     ends = λ! (it: Wide) u64 => it.a + it.i + seed();
                     both = λ! (a: u64, b: u64) u64 => a + b + seed();
+                    mixed = λ! (a: u64, it: Wide, name: Text, b: u64) u64 => a + it.a + u64(text.len(name)) + b + seed();
+                    seven = λ! (a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64) u64 => a + b + c + d + e + f + g + seed();
+                    again = λ! (it: Wide, left: u64) u64 => if (left == 0) it.a else again(it, left - 1 + seed());
                     main = λ! () u64 => (
                       n = seed();
-                      both(ends(Wide { a = n, b = n, c = n, d = n, e = n, f = n, g = n, h = n, i = n }), n)
+                      wide = Wide { a = n, b = n, c = n, d = n, e = n, f = n, g = n, h = n, i = n };
+                      both(ends(wide), mixed(n, wide, "name", n)) + seven(n, n, n, n, n, n, n) + again(wide, n)
                     );
                     """)
             )
         )
         defined: dict[str, str] = dict(
             re.findall(
-                r'define internal tailcc i64 @"volute_(ends|both)"\(([^)]*)\)', unit.ir
+                r'define internal tailcc i64 @"volute_(\w+)"\(([^)]*)\)', unit.ir
             )
         )
-        self.assertRegex(defined["ends"], r'^\[9 x i64\] %"[^"]+", i128 %"[^"]+"$')
-        self.assertNotIn("i128", defined["both"])
+        types = {
+            name: re.sub(r' %"[^"]+"', "", params) for name, params in defined.items()
+        }
+        self.assertEqual(types["both"], "i64, i64")
+        self.assertEqual(types["ends"], "ptr")
+        # The first that fit are in registers, with one kept for the block.
+        self.assertEqual(types["mixed"], "i64, [3 x i64], i64, ptr")
+        self.assertEqual(types["seven"], "i64, i64, i64, i64, i64, ptr")
+        # The block is as long as the most that any function has in it.
+        self.assertIn(
+            '@"volute_args" = internal global [72 x i8] zeroinitializer, align 16',
+            unit.ir,
+        )
+        # A call writes there, and a function reads there first.
         self.assertRegex(
             unit.ir,
-            r'call tailcc i64 @"volute_ends"\(\[9 x i64\] %"[^"]+", i128 undef\)',
+            r'store \[9 x i64\] %"[^"]+", ptr @"volute_args", align 8\n'
+            r'\s+%"[^"]+" = call tailcc i64 @"volute_ends"\(ptr @"volute_args"\)',
         )
+        self.assertRegex(
+            unit.ir,
+            r'@"volute_ends"\(ptr %"\.1"\)[^{]*\{\nentry:\n'
+            r'\s+%"[^"]+" = load \[9 x i64\], ptr %"\.1", align 8\n',
+        )
+        # A tail call hands over the same way: nothing it passes is in the
+        # frame that it leaves.
+        self.assertRegex(
+            unit.ir,
+            r'musttail call tailcc i64 @"volute_again"\(i64 %"[^"]+", ptr @"volute_args"\)',
+        )
+        self.assertNotIn("i128", unit.ir)
 
     def test_entry_result_has_a_drop_for_its_c_caller(self) -> None:
         def unit_of(result: str, value: str) -> llvm.Unit:

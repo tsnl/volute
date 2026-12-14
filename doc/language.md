@@ -890,7 +890,12 @@ parameter or a local binding may take one, as it may take any outer name.
 - `volute/llvm.py` — emits LLVM 18+ opaque-pointer IR (`<entry>.ll`) via
   `llvmlite.ir` using `tailcc` for internal functions and `ccc` for exports and
   externs, plus thin C FFI wrappers (`<entry>_ffi.c`) and a C ABI header
-  (`<entry>.h`). A call that can suspend with owned locals live across it is an
+  (`<entry>.h`). An internal function takes its arguments in registers, the
+  six for integers and the eight for floats that x86-64 and AArch64 both have.
+  Where they do not all fit, the rest go through `volute_args`, one block of
+  memory that the caller writes and the callee reads before anything else, so
+  that no argument is on the stack, which `tailcc` has the callee pop.
+  A call that can suspend with owned locals live across it is an
   `invoke` whose landing pad drops them, which is what cancelling a task runs;
   calls to externs and to functions that never `await` need none.
 - `volute/cli.py` — `volute compile` writes the program's syntax tree
@@ -899,9 +904,7 @@ parameter or a local binding may take one, as it may take any outer name.
   runs `volute compile` with its own Python, compiles the `.ll` with
   the C toolchain's clang and its flags (`-c opt` gives `-O2`), and links it
   with `_ffi.c`, the runtime (`//volute/runtime`) and the C libraries in
-  `deps`. The `.ll` is always compiled with `-mllvm -optimize-regalloc`: the
-  register allocator that LLVM uses at `-O0` miscompiles, on aarch64, a
-  `tailcc` call that passes arguments on the stack. The C toolchain is the
+  `deps`. The C toolchain is the
   hermetic clang of the `llvm` module, which
   brings each target's C library headers and runtimes and cross-compiles.
   `bazelisk build //examples:hello_world_volute --output_groups=ast,ll` shows

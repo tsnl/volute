@@ -3,6 +3,7 @@ from collections.abc import Sequence
 class Type: ...
 
 class IntType(Type):
+    width: int
     def __init__(self, bits: int) -> None: ...
     def __call__(self, constant: int | bool) -> Constant: ...
 
@@ -21,6 +22,7 @@ class PointerType(Type):
     def __init__(self, pointee: Type | None = None, addrspace: int = 0) -> None: ...
 
 class ArrayType(Type):
+    element: Type
     count: int
     def __init__(self, element: Type, count: int) -> None: ...
 
@@ -28,7 +30,6 @@ class LiteralStructType(Type):
     def __init__(self, elems: Sequence[Type], packed: bool = False) -> None: ...
 
 class FunctionType(Type):
-    args: tuple[Type, ...]
     def __init__(
         self, return_type: Type, args: Sequence[Type], var_arg: bool = False
     ) -> None: ...
@@ -38,15 +39,10 @@ class Value:
     type: Type
 
 class NamedValue(Value): ...
-class UndefinedType: ...
-
-Undefined: UndefinedType
 
 class Constant(Value):
     def __init__(
-        self,
-        typ: Type,
-        constant: int | float | bool | bytearray | UndefinedType | None,
+        self, typ: Type, constant: int | float | bool | bytearray | None
     ) -> None: ...
 
 class GlobalValue(NamedValue):

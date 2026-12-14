@@ -2,8 +2,9 @@
 
 Emits opaque-pointer LLVM IR (`.ll`) with `tailcc` for internal Volute
 functions, `musttail call tailcc` for guaranteed arbitrary-signature TCO and
-constant-stack drops, stb-style Perceus `Arc(T)` / `Span(T)` / `VoluteHostRef`
-layouts, COW `span.set`, and `ccc` + `<entry>_ffi.c` for C FFI.
+constant-stack drops, arguments in registers or in a block of memory and
+never on the stack (`Passing`), stb-style Perceus `Arc(T)` / `Span(T)` /
+`VoluteHostRef` layouts, COW `span.set`, and `ccc` + `<entry>_ffi.c` for C FFI.
 """
 
 import re
@@ -49,7 +50,6 @@ I8 = ir.IntType(8)
 I16 = ir.IntType(16)
 I32 = ir.IntType(32)
 I64 = ir.IntType(64)
-I128 = ir.IntType(128)
 F32 = ir.FloatType()
 F64 = ir.DoubleType()
 VOID = ir.VoidType()
@@ -144,6 +144,7 @@ RESERVED_LINK_NAMES: frozenset[str] = frozenset(
         "main",
         "volute_main",
         "volute_main_result_drop",
+        "volute_args",
         "volute_run",
         "volute_alloc",
         "volute_free",
@@ -204,6 +205,8 @@ class Emitter:
     module: ir.Module = field(init=False)
     names: dict[str, str] = field(init=False)
     funcs: dict[str, ir.Function] = field(default_factory=dict)
+    passing: dict[str, Passing] = field(default_factory=dict)
+    args_block: ir.Value = NULL_PTR
     extern_decls: dict[str, ir.Function] = field(default_factory=dict)
     host_sigs: dict[str, tuple[str, tuple[str, ...]]] = field(default_factory=dict)
     ffi_by_sym: dict[str, str] = field(default_factory=dict)
@@ -273,10 +276,10 @@ class Emitter:
                     else agg_param_type(decl.layout)
                 )
             ret = llvm_return(fn.result_scalar)
-            if fn.export is None:
-                params += stack_padding(params)
+            passing = passing_of(params) if fn.export is None else as_c_passes(params)
+            self.passing[fn.name] = passing
             ir_fn = PersonalityFunction(
-                self.module, ir.FunctionType(ret, params), self.names[fn.name]
+                self.module, ir.FunctionType(ret, passing.types), self.names[fn.name]
             )
             ir_fn.attributes.add("uwtable")
             if fn.export is None:
@@ -299,14 +302,32 @@ class Emitter:
                 if isinstance(ext.result, mir.ExternRef | mir.ExternOptionRef)
                 else VOID
             )
+            self.passing[ext.name] = passing_of(params)
             ir_fn = ir.Function(
                 self.module,
-                ir.FunctionType(ret, params + stack_padding(params)),
+                ir.FunctionType(ret, self.passing[ext.name].types),
                 self.names[ext.name],
             )
             ir_fn.linkage = "internal"
             ir_fn.calling_convention = "tailcc"
             self.funcs[ext.name] = ir_fn
+
+        size = max(passing.block_size for passing in self.passing.values())
+        if size:
+            block = ir.GlobalVariable(
+                self.module, ir.ArrayType(I8, size), "volute_args"
+            )
+            block.linkage = "internal"
+            block.align = 16
+            block.initializer = ir.Constant(ir.ArrayType(I8, size), None)
+            block.type = PTR
+            self.args_block = block
+
+    def arguments(
+        self, b: ir.IRBuilder, callee: str, values: list[ir.Value]
+    ) -> list[ir.Value]:
+        """What `callee` is called with to hand it `values`."""
+        return self.passing[callee].handed(b, values, self.args_block)
 
     def declare_external(
         self, name: str, ret: ir.Type, params: list[ir.Type], loc: Loc | None = None
@@ -701,7 +722,7 @@ class Emitter:
         args: list[ir.Value] = []
         if not body_layout.zero_size:
             args.append(load_packed_value(b, fn.args[0], body_layout))
-        b.call(target, padded(target, args), cconv=cconv)
+        b.call(target, self.arguments(b, entry_fn, args), cconv=cconv)
         b.ret_void()
         return fn
 
@@ -725,7 +746,7 @@ class Emitter:
         target = self.funcs[callee]
         b.call(
             target,
-            padded(target, call_args),
+            self.arguments(b, callee, call_args),
             cconv=target.calling_convention or None,
         )
         b.ret_void()
@@ -847,9 +868,9 @@ class Emitter:
         wrapper = self.funcs[ext.name]
         b = ir.IRBuilder(wrapper.append_basic_block("entry"))
         ref_result = isinstance(ext.result, mir.ExternRef | mir.ExternOptionRef)
-        out_arg: ir.Value | None = wrapper.args[0] if ext.returns_aggregate else None
-        first = 1 if ext.returns_aggregate else 0
-        raw_params = wrapper.args[first : first + len(ext.params)]
+        received = self.passing[ext.name].received(b, wrapper.args)
+        out_arg: ir.Value | None = received[0] if ext.returns_aggregate else None
+        raw_params = received[1:] if ext.returns_aggregate else received
 
         # Allocate host-ref return buffer in entry block for clean SROA.
         tmp = (
@@ -1069,14 +1090,15 @@ class FunctionEmitter:
     def emit(self) -> None:
         entry = self.ir_fn.append_basic_block("entry")
         self.b = ir.IRBuilder(entry)
+        received = self.emitter.passing[self.fn.name].received(self.b, self.ir_fn.args)
         arg_idx = 0
         if self.fn.ret_slot is not None:
-            self.param_vals[self.fn.ret_slot] = self.ir_fn.args[arg_idx]
+            self.param_vals[self.fn.ret_slot] = received[arg_idx]
             arg_idx += 1
         slot_params: list[tuple[int, ir.Value]] = []
         for pid in self.fn.param_locals:
             decl = self.fn.locals[pid]
-            ir_arg = self.ir_fn.args[arg_idx]
+            ir_arg = received[arg_idx]
             arg_idx += 1
             if decl.storage == "scalar":
                 self.param_vals[pid] = ir_arg
@@ -1699,7 +1721,7 @@ class FunctionEmitter:
             assert dst is not None
             values.insert(0, self._slot(dst))
         target = self.emitter.funcs[callee]
-        values = padded(target, values)
+        values = self.emitter.arguments(b, callee, values)
         cconv = target.calling_convention or None
         if tail:
             res = b.call(target, values, cconv=cconv, tail=MUST_TAIL)
@@ -1726,8 +1748,9 @@ class FunctionEmitter:
     ) -> None:
         self.b.store(NULL_PTR, self.allocas[dst], align=mir.PTR_SIZE)
         target = self.emitter.funcs[callee]
-        values = padded(
-            target,
+        values = self.emitter.arguments(
+            self.b,
+            callee,
             [self.allocas[dst], *self._marshal_call_args(args, is_extern=False)],
         )
         cconv = target.calling_convention or None
@@ -2045,37 +2068,119 @@ def has_result_drop(main_fn: mir.Function) -> bool:
     )
 
 
-def stack_padding(params: list[ir.Type]) -> list[ir.Type]:
-    """What ends a `tailcc` function's parameters, for those that go on the stack.
+#
+# How a `tailcc` function takes its parameters
+#
 
-    The function pops its stack arguments rounded up to 16 bytes, and may write
-    all of that when it tail-calls another. On AArch64, LLVM has an ordinary
-    call reserve only what the arguments take, so where that is an odd number
-    of words, the last word the callee writes is the caller's nearest local.
+# The registers that x86-64 and AArch64 both pass arguments in: the six that
+# the first has for integers and pointers, and the eight that either has for
+# floats.
+INT_REGISTERS = 6
+FLOAT_REGISTERS = 8
 
-    An `i128` goes on the stack at a multiple of 16 bytes, so one that comes
-    last leaves no such word. Parameters that fit AArch64's eight registers of
-    either kind use no stack and need none. Where it is the floats that do not
-    fit, nine words that no register takes send the `i128` to the stack too.
+
+@dataclass(frozen=True)
+class Passing:
+    """Where each parameter of a function is: in a register, or in the block.
+
+    `tailcc` has a function pop the arguments it was passed on the stack, so
+    that a tail call can pass more of them than its caller was passed. What a
+    function may then write of its caller's frame is for LLVM to get right
+    for each target, and on AArch64 it does not. So no Volute function is
+    passed an argument on the stack. Those that fit the registers every target
+    has are in them, and the rest are in one block of memory, at the offsets
+    here, that the function is handed a pointer to last.
+
+    The block is the same memory for every call. A function reads what it was
+    handed there before it does anything else, so the block is free again
+    before the function makes a call of its own, and what a tail call hands
+    over need not outlive the frame it came from.
     """
-    floats = sum(isinstance(param, ir.FloatType | ir.DoubleType) for param in params)
-    words = sum(
-        param.count if isinstance(param, ir.ArrayType) else 1 for param in params
-    )
-    if floats > 8:
-        return [ir.ArrayType(I64, 9), I128]
-    return [I128] if words - floats > 8 else []
+
+    params: tuple[ir.Type, ...]
+    # Where each is in the block, and none for one that is in a register.
+    offsets: tuple[int | None, ...]
+    block_size: int
+
+    @property
+    def types(self) -> list[ir.Type]:
+        """The parameters that LLVM has: those in registers, and the block."""
+        in_registers = [
+            param
+            for param, offset in zip(self.params, self.offsets, strict=True)
+            if offset is None
+        ]
+        return [*in_registers, PTR] if self.block_size else in_registers
+
+    def handed(
+        self, b: ir.IRBuilder, values: list[ir.Value], block: ir.Value
+    ) -> list[ir.Value]:
+        """The arguments that hand `values` over: what is not among them is written to `block`."""
+        in_registers: list[ir.Value] = []
+        for value, param, offset in zip(values, self.params, self.offsets, strict=True):
+            if offset is None:
+                in_registers.append(value)
+            else:
+                b.store(value, byte_gep(b, block, offset), align=extent(param)[1])
+        return [*in_registers, block] if self.block_size else in_registers
+
+    def received(self, b: ir.IRBuilder, args: tuple[ir.Value, ...]) -> list[ir.Value]:
+        """A value for each parameter, of a function that was called with `args`."""
+        in_registers = iter(args)
+        return [
+            next(in_registers)
+            if offset is None
+            else b.load(
+                byte_gep(b, args[-1], offset), typ=param, align=extent(param)[1]
+            )
+            for param, offset in zip(self.params, self.offsets, strict=True)
+        ]
 
 
-def padded(target: ir.Function, values: list[ir.Value]) -> list[ir.Value]:
-    """`values`, and nothing in particular for the padding `target` takes after them."""
-    return [
-        *values,
-        *(
-            ir.Constant(param, ir.Undefined)
-            for param in target.ftype.args[len(values) :]
-        ),
-    ]
+def passing_of(params: list[ir.Type]) -> Passing:
+    """How a `tailcc` function takes `params`.
+
+    All in registers where they fit. Otherwise one register is for the pointer
+    to the block, and a parameter is in the others if it fits what is left of
+    them when it is come to.
+    """
+    whole = placed(params, INT_REGISTERS)
+    return placed(params, INT_REGISTERS - 1) if whole.block_size else whole
+
+
+def as_c_passes(params: list[ir.Type]) -> Passing:
+    """How a function that C calls takes `params`: each as an argument."""
+    return Passing(tuple(params), (None,) * len(params), 0)
+
+
+def placed(params: list[ir.Type], ints: int) -> Passing:
+    floats = FLOAT_REGISTERS
+    offsets: list[int | None] = []
+    end = 0
+    for param in params:
+        is_float = isinstance(param, ir.FloatType | ir.DoubleType)
+        wanted = param.count if isinstance(param, ir.ArrayType) else 1
+        if is_float and wanted <= floats:
+            floats -= wanted
+            offsets.append(None)
+        elif not is_float and wanted <= ints:
+            ints -= wanted
+            offsets.append(None)
+        else:
+            size, align = extent(param)
+            offsets.append(-(-end // align) * align)
+            end = -(-end // align) * align + size
+    return Passing(tuple(params), tuple(offsets), end)
+
+
+def extent(param: ir.Type) -> tuple[int, int]:
+    """How many bytes a parameter is in memory, and what it is aligned to."""
+    if isinstance(param, ir.ArrayType):
+        size, align = extent(param.element)
+        return size * param.count, align
+    if isinstance(param, ir.IntType):
+        return param.width // 8, param.width // 8
+    return (4, 4) if isinstance(param, ir.FloatType) else (8, 8)
 
 
 def agg_param_type(layout: mir.Layout) -> ir.Type:
