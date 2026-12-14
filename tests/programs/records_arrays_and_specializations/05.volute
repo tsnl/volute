@@ -2,7 +2,7 @@ Box = λ (T: Type) => struct { value: T };
 
 get = λ [T: Type] (it: Box(T)) T => it.value;
 
-copy = λ [T: Type] (it: Box(T), value: T) Box(T) => Box(T) { value = value };
+copy = λ [T: Type] (_: Box(T), value: T) Box(T) => Box(T) { value = value };
 
 value = λ () i32 => Box(i32) { value = 1 }:copy(2):get();
 

@@ -11,6 +11,6 @@ holder = λ () => (
   unreachable(fmt("{} {}", held, resumed))
 );
 
-unreachable = λ (text: Text) unit => trap();
+unreachable = λ (_: Text) unit => trap();
 
 main = λ () => task.run(task.start(holder, task.default_stack_size));

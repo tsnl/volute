@@ -16,7 +16,7 @@ Rect = struct { w: i32, h: i32 };
 square_rect = λ (side: i32) Rect => Rect { w = side, h = side };
 
 # The type's own function is a different one from the typeclass's.
-rect_twice = λ (it: Rect) i32 => 7;
+rect_twice = λ (_: Rect) i32 => 7;
 
 Box = λ (T: Type) => struct { value: T };
 

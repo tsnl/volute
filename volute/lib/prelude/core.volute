@@ -1,11 +1,14 @@
 # Option, trapping, and the typeclasses that the operators go through. The
 # compiler supplies their instances for the number types and `bool`.
 
-export { Option, trap, the, Index, Eq, Ord, Add, Sub, Mul, Div, Rem, Neg, Not, BitNot, BitAnd, BitOr, BitXor, Shl, Shr }
+export { Option, phantom, trap, the, Index, Eq, Ord, Add, Sub, Mul, Div, Rem, Neg, Not, BitNot, BitAnd, BitOr, BitXor, Shl, Shr }
 
 # A value, or none.
 derive(Eq)
 Option = λ (T: Type) => enum { None, Some { value: T } };
+
+# Zero-sized witness of a static type or value (`Phantom(T)` / `Phantom(n)`).
+phantom = intrinsic Π [A: Type, value: A] Phantom(value) from "phantom";
 
 # Abort the program.
 trap = intrinsic Π () never from "trap";
@@ -20,6 +23,8 @@ Index = λ (C: Type, K: Type, O: Type) => struct { index: Π (c: C, key: K) O };
 Eq = λ (T: Type) => struct { eq: Π (a: T, b: T) bool };
 
 impl _ = Eq(unit) { eq = λ (_, _) => true };
+
+impl _ = λ [A: Type, value: A] => Eq(Phantom(value)) { eq = λ (_, _) => true };
 
 # `<`. `a > b` is `b < a`, and `<=` and `>=` also hold where `==` does.
 Ord = λ (T: Type) => struct { impl eq: Eq(T), lt: Π (a: T, b: T) bool };

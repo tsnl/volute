@@ -210,15 +210,16 @@ class Elaborator:
         for module in self.modules.values():
             if not is_stdlib_module(module.name):
                 module.visible.update(self.exports(prelude))
+            imported_names: set[str] = set()
             for group in module.file.imports:
                 imported = self.modules[group.module]
                 if group.names is None:
                     self.declare_import(
-                        module, group, last_name(group.module), imported
+                        module, group, last_name(group.module), imported, imported_names
                     )
                 for name in group.names or ():
                     found = self.exported(imported, name, group.loc, 0)
-                    self.declare_import(module, group, name, found)
+                    self.declare_import(module, group, name, found, imported_names)
             module.visible.update(module.own)
             module.named_instances = [
                 definition
@@ -251,11 +252,21 @@ class Elaborator:
         group: ast.Import,
         name: str,
         found: core.Definition | Module,
+        imported_names: set[str],
     ) -> None:
         if name in module.own:
             raise UserError(
                 group.loc, "duplicate-name", f"{name} is bound here and imported"
             )
+        if name in core.TYPE_PRIMITIVES:
+            raise UserError(
+                group.loc, "duplicate-name", f"{name} is a builtin type name"
+            )
+        if name in imported_names:
+            raise UserError(
+                group.loc, "duplicate-name", f"{name} is imported more than once"
+            )
+        imported_names.add(name)
         module.visible[name] = found
 
     def exports(self, module: Module) -> dict[str, core.Definition | Module]:
@@ -307,11 +318,24 @@ class Elaborator:
                 module.file.loc, "invalid-entry", f"the program has no `{name}`"
             )
         type_ = core.force(self.type_of(definition, definition.loc))
-        if not isinstance(type_, core.PiValue) or type_.node.params:
+        if (
+            not isinstance(type_, core.PiValue)
+            or type_.node.params
+            or not isinstance(definition.term, core.Lam)
+        ):
             raise UserError(
                 definition.loc,
                 "invalid-entry",
-                f"`{name}` is a function of no arguments",
+                f"`{name}` must be a function of no arguments",
+            )
+        result = self.run(
+            lambda: core.evaluate(type_.node.result, type_.env), definition.loc
+        )
+        if self.run(lambda: core.is_static_only(result), definition.loc):
+            raise UserError(
+                definition.loc,
+                "invalid-entry",
+                f"`{name}` cannot return a compile-time-only type ({core.describe(result)})",
             )
         return definition
 
@@ -356,6 +380,18 @@ class Elaborator:
 
         term, type_ = self.run(checked, value.loc)
         self.require_static(term, value.loc)
+        if (
+            item.observed
+            and definition.type is not None
+            and self.unify(type_, definition.type, value.loc) is Verdict.DIFFERENT
+        ):
+            raise UserError(
+                value.loc,
+                "signature-mismatch",
+                f"{definition.name} was used recursively as"
+                f" {core.describe(definition.type)}, but its definition has"
+                f" type {core.describe(type_)}",
+            )
         definition.term, definition.type = term, type_
         item.state = "done"
 
@@ -407,23 +443,30 @@ class Elaborator:
 
     def check_orphan(self, item: Item) -> None:
         """An anonymous instance is written with its typeclass or with a
-        type it is for, so that no two modules can offer the same one."""
+        type it is for, so that no two modules can offer the same one.
+        Every directly and indirectly offered instance (via `impl` fields)
+        must satisfy the orphan rule."""
         if item.syntax is None or is_stdlib_module(item.module.name):
             return
         type_ = self.type_of(item.definition, item.definition.loc)
         local = item.module.name
-        for head, path, made in self.offered(type_, None, item.definition.loc):
-            if path:
-                continue
-            arguments = (
-                [core.lookup(made.env, p.name) for p in head.maker.signature.params]
-                if head.maker is not None
-                else []
+        offered = self.offered(type_, item.syntax, item.definition.loc)
+        if not offered:
+            raise UserError(
+                item.definition.loc,
+                "orphan-impl",
+                f"an anonymous `impl` must be a struct instance, not {core.describe(type_)}",
             )
+        for head, _path, made in offered:
+            arguments = [
+                found
+                for p in (head.maker.signature.params if head.maker is not None else ())
+                if (found := core.lookup_opt(made.env, p.name)) is not None
+            ]
             if head.module == local or any(
                 node.module == local for a in arguments for node in data_nodes(a)
             ):
-                return
+                continue
             raise UserError(
                 item.definition.loc,
                 "orphan-impl",
@@ -492,6 +535,7 @@ class Elaborator:
             term, actual = self.as_value(expr, term, actual, expected, ctx)
         else:
             term, actual = self.infer(expr, ctx, Expected(expected, True))
+            term, actual = self.as_value(expr, term, actual, expected, ctx)
         return self.expect(term, actual, expected, expr.loc)
 
     def as_value(
@@ -502,46 +546,42 @@ class Elaborator:
         expected: core.Value,
         ctx: Context,
     ) -> tuple[core.Term, core.Value]:
-        """A named function where a value is expected. One with only a
-        square pack is applied. One with both packs has its square pack
-        inferred from the function type expected: an intrinsic then waits for
-        its round pack, and any other is wrapped in a function that calls it."""
+        """A function where a value is expected. One with only a square pack
+        is applied. One with both packs has its square pack inferred from the
+        function type expected (unless `expected` itself has a square pack)."""
         actual, expected = core.force(actual), core.force(expected)
+        while isinstance(actual, core.PiValue) and not actual.node.has_round_pack:
+            if isinstance(expected, core.PiValue) and not expected.node.has_round_pack:
+                return term, actual
+            required = Expected(expected, True)
+            term, actual = self.apply_function(
+                term, actual, (), ctx, expr.loc, required
+            )
+            actual = core.force(actual)
         if not isinstance(actual, core.PiValue) or not any(
             p.is_square for p in actual.node.params
         ):
             return term, actual
-        if not actual.node.has_round_pack:
-            required = Expected(expected, True)
-            return self.apply_function(term, actual, (), ctx, expr.loc, required)
-        if not isinstance(expected, core.PiValue):
+        if not isinstance(expected, core.PiValue) or any(
+            p.is_square for p in expected.node.params
+        ):
             return term, actual
-        if not is_builtin(term):
-            names = [f"$e{index}" for index in range(len(expected.node.params))]
-            wrapped = ast.LambdaExpr(
-                loc=expr.loc,
-                round=tuple(ast.Param(loc=expr.loc, name=name) for name in names),
-                body=ast.CallExpr(
-                    loc=expr.loc,
-                    function=expr,
-                    arguments=tuple(
-                        ast.NameExpr(loc=expr.loc, name=name) for name in names
-                    ),
-                ),
-            )
-            return self.infer(wrapped, ctx, Expected(expected, True))
         env = actual.env
         holes: list[core.Meta] = []
         goals: list[Goal] = []
         for param in actual.node.params:
             if not param.is_square:
                 break
-            meta = core.Meta(param.name.text)
+            param_type = self.run(
+                lambda param=param, env=env: core.evaluate(param.type, env), expr.loc
+            )
+            meta = core.Meta(param.name.text, param_type)
             holes.append(meta)
             if param.is_impl:
-                goals.append(Goal(meta, core.evaluate(param.type, env)))
+                goals.append(Goal(meta, param_type))
             env = core.bind(env, param.name, core.MetaValue(meta))
-        rest = core.Pi(actual.node.params[len(holes) :], actual.node.result)
+        rest_params = actual.node.params[len(holes) :]
+        rest = core.Pi(rest_params, actual.node.result)
         waiting = core.PiValue(rest, env)
         self.unify(waiting, expected, expr.loc)
         self.solve_goals(goals, ctx, expr.loc, [], final=True)
@@ -550,7 +590,42 @@ class Elaborator:
                 raise UserError(
                     expr.loc, "cannot-infer", f"nothing here says what {hole.text} is"
                 )
-        return core.App(term, tuple(core.MetaTerm(h) for h in holes)), waiting
+        square_terms = tuple(core.MetaTerm(h) for h in holes)
+        if is_builtin(term):
+            return core.App(term, square_terms, expr.loc), waiting
+        # Evaluate `term` once outside the eta-wrapper so receiver side effects
+        # (e.g. `get_dict().poly_method`) do not re-run on every call.
+        fn_name = core.Name("$fn")
+        self.binders[fn_name] = LetBinder(term)
+        inner_env = env
+        round_names: list[core.Name] = []
+        lam_params: list[core.Param] = []
+        for index, param in enumerate(rest_params):
+            pt = self.run(
+                lambda param=param, inner_env=inner_env: core.evaluate(
+                    param.type, inner_env
+                ),
+                expr.loc,
+            )
+            rname = core.Name(f"$e{index}", is_static=param.name.is_static)
+            round_names.append(rname)
+            lam_params.append(core.Param(rname, core.quote(pt)))
+            inner_env = core.bind(
+                inner_env,
+                param.name,
+                core.NVar(rname, pending=not core.is_type_former(pt)),
+            )
+        res_type = self.run(
+            lambda: core.evaluate(actual.node.result, inner_env), expr.loc
+        )
+        sig = core.Pi(tuple(lam_params), core.quote(res_type))
+        call_args = (*square_terms, *(core.Var(n) for n in round_names))
+        if isinstance(term, core.Var | core.Def):
+            direct_body = core.App(term, call_args, expr.loc)
+            return core.Lam(sig, direct_body, f"{ctx.name}.λ", expr.loc), waiting
+        body = core.App(core.Var(fn_name), call_args, expr.loc)
+        eta = core.Lam(sig, body, f"{ctx.name}.λ", expr.loc)
+        return core.Let(fn_name, term, eta), waiting
 
     def infer(
         self, expr: ast.ExprNode, ctx: Context, expected: Expected | None = None
@@ -570,7 +645,7 @@ class Elaborator:
             case ast.CallExpr():
                 return self.call(expr, ctx, expected)
             case ast.FieldExpr():
-                return self.field(expr, ctx)
+                return self.field(expr, ctx, expected)
             case ast.IndexExpr():
                 return self.index(expr, ctx)
             case ast.ConstructionExpr():
@@ -633,7 +708,8 @@ class Elaborator:
                         "literal-out-of-range",
                         f"this literal is too large for a {float_type}",
                     )
-                return core.Lit(value, float_type), core.builtin_type(float_type)
+                rounded = core.round_float(value, float_type)
+                return core.Lit(rounded, float_type), core.builtin_type(float_type)
             case int():
                 int_type = (
                     scalar if scalar is not None and scalar in vocab.INTEGERS else "i32"
@@ -691,8 +767,9 @@ class Elaborator:
     ) -> tuple[core.Term, core.Value]:
         """A function with only a square pack is applied where it is named."""
         type_ = core.force(type_)
-        if isinstance(type_, core.PiValue) and not type_.node.has_round_pack:
-            return self.apply_function(term, type_, (), ctx, loc, expected)
+        while isinstance(type_, core.PiValue) and not type_.node.has_round_pack:
+            term, type_ = self.apply_function(term, type_, (), ctx, loc, expected)
+            type_ = core.force(type_)
         return term, type_
 
     def value_of(self, definition: core.Definition, loc: Loc) -> core.Value:
@@ -716,7 +793,10 @@ class Elaborator:
         params, inner, expected_env, wrap = self.header(
             expr.square, expr.round, ctx, expected, owner
         )
-        if not isinstance(expr.body, ast.LambdaExpr | ast.StructExpr | ast.EnumExpr):
+        if not isinstance(
+            expr.body,
+            ast.LambdaExpr | ast.StructExpr | ast.EnumExpr | ast.ExternStructExpr,
+        ):
             # A function written inside this one's body is named after it.
             inner = replace(inner, name=f"{ctx.name}.λ")
         has_round_pack = expr.round is not None
@@ -734,15 +814,27 @@ class Elaborator:
             signature = core.Pi(params, result_term, has_round_pack)
             if owner is not None:
                 owner.definition.type = core.PiValue(signature, ctx.env)
-            body = self.check(expr.body, result, inner)
+            if isinstance(expr.body, ast.LambdaExpr):
+                body_term, body_type = self.function(expr.body, inner, result, owner)
+                body = self.expect(body_term, body_type, result, expr.body.loc)
+            else:
+                body = self.check(expr.body, result, inner)
         else:
-            body, result = self.infer(expr.body, inner)
+            if isinstance(expr.body, ast.LambdaExpr):
+                body, result = self.function(expr.body, inner, None, owner)
+            else:
+                body, result = self.infer(expr.body, inner)
             self.static_if_result_is(params, result, expr.loc)
             signature = core.Pi(params, core.quote(result), has_round_pack)
-        if not has_round_pack:
-            # With only a square pack it is applied where it is named, while
-            # compiling: it is a value for each choice of its arguments.
+        if not has_round_pack or self.run(
+            lambda: core.is_static_only(result), expr.body.loc
+        ):
+            # Square-only functions and functions returning static-only types
+            # run while compiling, so their bodies must be static.
             self.require_static(body, expr.body.loc)
+        check_used_params(
+            (*expr.square, *(expr.round or ())), params, signature.result, body
+        )
         function = core.Lam(signature, wrap(body), ctx.name, expr.loc)
         if isinstance(body, core.Lam | core.Data) and body.maker is None:
             body.maker = function
@@ -827,7 +919,7 @@ class Elaborator:
                 or (hinted is not None and hinted.name.is_static),
             )
             self.binders[name] = ParamBinder(owner)
-            variable = core.NVar(name, pending=not is_static_only)
+            variable = core.NVar(name, pending=not core.is_type_former(type_))
             ctx = ctx.bind(Local(text, name, type_, param.is_impl), variable)
             if hinted is not None:
                 expected_env = core.bind(expected_env, hinted.name, variable)
@@ -854,7 +946,7 @@ class Elaborator:
         function, type_ = self.callee(callee, ctx)
         type_ = core.force(type_)
         pending = Pending(ctx, expr.loc)
-        if isinstance(type_, core.PiValue) and not type_.node.has_round_pack:
+        while isinstance(type_, core.PiValue) and not type_.node.has_round_pack:
             terms, type_, _ = self.open_pack(type_, (), pending, False)
             function = core.App(function, as_terms(terms), callee.loc)
             type_ = core.force(type_)
@@ -955,7 +1047,7 @@ class Elaborator:
                 lambda param=param, env=env: core.evaluate(param.type, env), loc
             )
             if param.is_square:
-                meta = core.Meta(param.name.text)
+                meta = core.Meta(param.name.text, param_type)
                 terms.append(core.MetaTerm(meta))
                 if param.is_impl:
                     pending.goals.append(Goal(meta, param_type))
@@ -1001,7 +1093,9 @@ class Elaborator:
         for late in sorted(pending.deferred, key=lambda d: d.rank):
             late.terms[late.slot] = self.check(late.argument, late.type, ctx)
         if expected is not None and not expected.is_required:
-            self.unify(result, expected.type, loc)
+            mark = len(self.trail)
+            if self.unify(result, expected.type, loc) is Verdict.DIFFERENT:
+                self.undo(mark)
         self.solve_goals(pending.goals, ctx, loc, [], final=True)
         for hole in pending.holes:
             if hole.term is None:
@@ -1014,6 +1108,11 @@ class Elaborator:
         callee = call.function
         function, type_ = self.callee(callee, ctx)
         type_ = core.force(type_)
+        pending = Pending(ctx, expr.loc)
+        while isinstance(type_, core.PiValue) and not type_.node.has_round_pack:
+            terms, type_, _ = self.open_pack(type_, (), pending, False)
+            function = core.App(function, as_terms(terms), callee.loc)
+            type_ = core.force(type_)
         if not isinstance(type_, core.PiValue) or not any(
             not p.is_square for p in type_.node.params
         ):
@@ -1022,7 +1121,6 @@ class Elaborator:
                 "type-mismatch",
                 "`await` calls a function whose last parameter is a `Cont(T)`",
             )
-        pending = Pending(ctx, expr.loc)
         opened, result, continuation = self.open_pack(
             type_, call.arguments, pending, True
         )
@@ -1111,8 +1209,7 @@ class Elaborator:
                 # An instance that is found inside its own definition.
                 return core.NVar(core.Name(meta.text))
 
-        meta.term = term
-        meta.solution = self.run(value, loc)
+        meta.assign(self.run(value, loc), term)
         self.trail.append(meta)
 
     def instances_for(
@@ -1136,22 +1233,40 @@ class Elaborator:
         if is_open_goal(goal):
             return []
         for tier, first_wins in self.candidate_tiers(goal, ctx, loc):
-            fits: list[Candidate] = []
+            fits: list[
+                tuple[
+                    Candidate,
+                    core.Term,
+                    list[tuple[core.Meta, core.Value | None, core.Term | None]],
+                ]
+            ] = []
             for candidate in tier:
                 mark = len(self.trail)
                 found = self.try_candidate(candidate, goal, ctx, loc, depth, accept)
                 if found is not None:
-                    fits.append(candidate)
+                    snapshot = [(m, m.solution, m.term) for m in self.trail[mark:]]
+                    fits.append((candidate, found, snapshot))
                 self.undo(mark)
             if fits:
-                nearest = min(len(candidate.path) for candidate in fits)
-                fits = [c for c in fits if len(c.path) == nearest]
+                nearest = min(len(candidate.path) for candidate, _, _ in fits)
+                fits = [entry for entry in fits if len(entry[0].path) == nearest]
+                chosen = fits[:1] if first_wins else fits
+
+                def replay(
+                    term: core.Term,
+                    snapshot: list[
+                        tuple[core.Meta, core.Value | None, core.Term | None]
+                    ],
+                ) -> core.Term:
+                    for meta, solution, meta_term in snapshot:
+                        assert solution is not None and meta_term is not None
+                        meta.assign(solution, meta_term)
+                        self.trail.append(meta)
+                    return term
+
                 return [
-                    lambda candidate=candidate: cast(
-                        core.Term,
-                        self.try_candidate(candidate, goal, ctx, loc, depth, accept),
-                    )
-                    for candidate in (fits[:1] if first_wins else fits)
+                    lambda term=term, snapshot=snapshot: replay(term, snapshot)
+                    for _, term, snapshot in chosen
                 ]
         return []
 
@@ -1184,17 +1299,18 @@ class Elaborator:
             (self.offers.get(head, []), False),
         ]
 
-    def index_instances(self, loc: Loc) -> None:
+    def index_instances(self, _loc: Loc) -> None:
         """Enter each anonymous instance under its typeclass. One is taken
         off the list before its type is asked for, since that may search."""
         waiting: list[Item] = []
         while self.unindexed:
             item = self.unindexed.pop()
-            type_ = self.instance_type(item, loc)
+            item_loc = item.definition.loc
+            type_ = self.instance_type(item, item_loc)
             if type_ is None:
                 waiting.append(item)
                 continue
-            for head, path, _ in self.offered(type_, item.syntax, loc):
+            for head, path, _ in self.offered(type_, item.syntax, item_loc):
                 self.offers.setdefault(head, []).append(
                     Candidate(core.Def(item.definition), type_, path)
                 )
@@ -1208,7 +1324,10 @@ class Elaborator:
         syntax = item.syntax
         if definition.type is None and syntax is not None:
             ctx = Context(item.module, definition.name)
-            definition.type = self.settled(lambda: self.predict(syntax.value, ctx))
+            predicted = self.settled(lambda: self.predict(syntax.value, ctx))
+            if predicted is not None:
+                item.observed = True
+                definition.type = predicted
         if definition.type is None:
             if item.state == "running":
                 return None
@@ -1229,7 +1348,7 @@ class Elaborator:
         self, type_: core.Value, made: ast.ExprNode | None
     ) -> list[tuple[core.Data, tuple[int, ...], core.DataValue]]:
         type_ = core.force(type_)
-        if isinstance(type_, core.PiValue) and not type_.node.has_round_pack:
+        while isinstance(type_, core.PiValue) and not type_.node.has_round_pack:
             inner, _, _ = core.open_params(type_.node.params, type_.env)
             type_ = core.force(core.evaluate(type_.node.result, inner))
         found: list[tuple[core.Data, tuple[int, ...], core.DataValue]] = []
@@ -1282,12 +1401,12 @@ class Elaborator:
         term, type_ = candidate.term, core.force(candidate.type)
         holes: list[core.Meta] = []
         goals: list[Goal] = []
-        if isinstance(type_, core.PiValue) and not type_.node.has_round_pack:
+        while isinstance(type_, core.PiValue) and not type_.node.has_round_pack:
             env = type_.env
             arguments: list[core.Term] = []
             for param in type_.node.params:
                 param_type = core.evaluate(param.type, env)
-                meta = core.Meta(param.name.text)
+                meta = core.Meta(param.name.text, param_type)
                 arguments.append(core.MetaTerm(meta))
                 if param.is_impl:
                     goals.append(Goal(meta, param_type))
@@ -1302,22 +1421,29 @@ class Elaborator:
             term, type_ = core.Project(term, index), core.force(field_type)
         if self.unify(type_, goal, loc) is not Verdict.EQUAL or not accept():
             return None
-        if isinstance(candidate.term, core.Def):
-            self.type_of(candidate.term.definition, loc)
-        for subgoal in goals:
-            fits = self.instances_for(subgoal.type, ctx, loc, depth + 1, lambda: True)
-            if len(fits) != 1:
-                return None
-            self.fill(subgoal.meta, fits[0](), ctx, loc)
+        progress = True
+        while progress:
+            progress = False
+            for subgoal in goals:
+                if subgoal.meta.term is not None:
+                    continue
+                fits = self.instances_for(
+                    subgoal.type, ctx, loc, depth + 1, lambda: True
+                )
+                if len(fits) == 1:
+                    self.fill(subgoal.meta, fits[0](), ctx, loc)
+                    progress = True
+        if any(subgoal.meta.term is None for subgoal in goals):
+            return None
         if any(hole.term is None for hole in holes):
             return None
+        if isinstance(candidate.term, core.Def):
+            self.type_of(candidate.term.definition, loc)
         return term
 
     def undo(self, mark: int) -> None:
         while len(self.trail) > mark:
-            meta = self.trail.pop()
-            meta.solution = None
-            meta.term = None
+            self.trail.pop().clear()
 
     def class_method(
         self,
@@ -1326,6 +1452,7 @@ class Elaborator:
         operands: list[tuple[core.Term, core.Value] | ast.ExprNode],
         ctx: Context,
         loc: Loc,
+        hint: Expected | None = None,
     ) -> tuple[core.Term, core.Value]:
         """A call of the function that a prelude typeclass holds in
         `field_name`, for the instance that the operands' types select. An
@@ -1334,9 +1461,16 @@ class Elaborator:
         definition = self.prelude_definition(class_name)
         maker = core.force(self.value_of(definition, loc))
         assert isinstance(maker, core.LamValue)
-        metas = tuple(
-            core.MetaValue(core.Meta(p.name.text)) for p in maker.node.signature.params
-        )
+        maker_env = maker.env
+        metas_list: list[core.MetaValue] = []
+        for p in maker.node.signature.params:
+            pt = self.run(
+                lambda p=p, maker_env=maker_env: core.evaluate(p.type, maker_env), loc
+            )
+            mv = core.MetaValue(core.Meta(p.name.text, pt))
+            metas_list.append(mv)
+            maker_env = core.bind(maker_env, p.name, mv)
+        metas = tuple(metas_list)
         goal = self.run(lambda: core.apply(maker, metas), loc)
         assert isinstance(goal, core.DataValue)
         index, method = next(
@@ -1353,7 +1487,9 @@ class Elaborator:
         for slot, (param, operand) in enumerate(
             zip(method.node.params, operands, strict=True)
         ):
-            param_type = core.evaluate(param.type, env)
+            param_type = self.run(
+                lambda param=param, env=env: core.evaluate(param.type, env), loc
+            )
             if isinstance(operand, tuple):
                 if self.unify(operand[1], param_type, loc) is Verdict.DIFFERENT:
                     raise self.no_instance(goal, 0, loc)
@@ -1363,6 +1499,19 @@ class Elaborator:
         fits = self.instances_for(
             goal, ctx, loc, 0, lambda: all(map(number_may_fit, numbers))
         )
+        if len(fits) > 1 and hint is not None:
+            expected_res = self.run(lambda: core.evaluate(method.node.result, env), loc)
+            mark = len(self.trail)
+            if self.unify(expected_res, hint.type, loc) is Verdict.EQUAL:
+                narrowed = self.instances_for(
+                    goal, ctx, loc, 0, lambda: all(map(number_may_fit, numbers))
+                )
+                if len(narrowed) == 1:
+                    fits = narrowed
+                else:
+                    self.undo(mark)
+            else:
+                self.undo(mark)
         if len(fits) != 1:
             raise self.no_instance(goal, len(fits), loc)
         instance = self.found(fits[0](), loc)
@@ -1393,14 +1542,20 @@ class Elaborator:
         for decl in fields:
             type_term = self.check(decl.type, core.TYPE, ctx)
             self.require_static(type_term, decl.type.loc)
-            name = core.Name(decl.name)
+
+            def eval_field_type(
+                t: core.Term = type_term, env: core.Env = ctx.env, n: str = decl.name
+            ) -> core.Value:
+                try:
+                    return core.evaluate(t, env)
+                except core.Incomplete:
+                    # The type is part of the one being defined.
+                    return core.NVar(core.Name(n))
+
+            type_ = self.run(eval_field_type, decl.type.loc)
+            name = core.Name(decl.name, is_static=core.is_static_only(type_))
             self.binders[name] = ParamBinder(None)
-            try:
-                type_ = core.evaluate(type_term, ctx.env)
-            except core.Incomplete:
-                # The type is part of the one being defined.
-                type_ = core.NVar(core.Name(decl.name))
-            variable = core.NVar(name, pending=not core.is_static_only(type_))
+            variable = core.NVar(name, pending=not core.is_type_former(type_))
             ctx = ctx.bind(Local(decl.name, name, type_), variable)
             built.append(core.FieldDecl(decl.name, name, type_term, decl.is_impl))
         return tuple(built)
@@ -1515,7 +1670,11 @@ class Elaborator:
         fields: list[core.Term],
     ) -> core.Term:
         position = {decl.text: index for index, decl in enumerate(shape.fields)}
-        names = {init.name: core.Name(init.name) for init in inits}
+        decls = {decl.text: decl for decl in shape.fields}
+        names = {
+            init.name: core.Name(init.name, is_static=decls[init.name].name.is_static)
+            for init in inits
+        }
         made: core.Term = core.Make(
             type_term,
             case,
@@ -1530,7 +1689,12 @@ class Elaborator:
             made = core.Let(names[init.name], value, made)
         return made
 
-    def field(self, expr: ast.FieldExpr, ctx: Context) -> tuple[core.Term, core.Value]:
+    def field(
+        self,
+        expr: ast.FieldExpr,
+        ctx: Context,
+        expected: Expected | None = None,
+    ) -> tuple[core.Term, core.Value]:
         module = self.module_named(expr.receiver, ctx)
         if module is not None:
             found = self.exported(module, expr.member, expr.loc, 0)
@@ -1539,7 +1703,7 @@ class Elaborator:
                     expr.loc, "missing-symbol", f"{expr.member} is a module"
                 )
             return self.apply_square(
-                core.Def(found), self.type_of(found, expr.loc), ctx, expr.loc, None
+                core.Def(found), self.type_of(found, expr.loc), ctx, expr.loc, expected
             )
         receiver, type_ = self.infer(expr.receiver, ctx)
         type_ = core.force(type_)
@@ -1547,14 +1711,19 @@ class Elaborator:
             return self.case_value(receiver, expr, ctx)
         if isinstance(type_, core.DataValue) and type_.node.kind == "struct":
             env = type_.env
+            earlier_terms: dict[core.Name, core.Term] = {}
             for index, decl in enumerate(type_.node.cases[0].fields):
                 if decl.text == expr.member:
+                    for needed in core.free_names(decl.type):
+                        if needed in earlier_terms:
+                            self.require_static(earlier_terms[needed], expr.loc)
                     field_type = self.run(
                         lambda decl=decl, env=env: core.evaluate(decl.type, env),
                         expr.loc,
                     )
                     return core.Project(receiver, index), field_type
                 earlier = core.Project(receiver, index)
+                earlier_terms[decl.name] = earlier
                 env = core.bind(
                     env,
                     decl.name,
@@ -1627,15 +1796,29 @@ class Elaborator:
             raise UserError(
                 expr.type.loc, "extern-signature", "an extern has no square pack"
             )
-        inner, _, params = core.open_params(type_.node.params, type_.env)
-        result = core.evaluate(type_.node.result, inner)
-        if not expr.is_intrinsic and any(map(is_continuation, (*params, result))):
-            raise UserError(
-                expr.type.loc,
-                "extern-signature",
-                "an extern cannot take or return a `Cont(T)`: only Volute code"
-                " resumes a task",
-            )
+        inner, _, params = self.run(
+            lambda: core.open_params(type_.node.params, type_.env), expr.type.loc
+        )
+        result = self.run(
+            lambda: core.evaluate(type_.node.result, inner), expr.type.loc
+        )
+        if not expr.is_intrinsic:
+            if any(map(is_continuation, (*params, result))):
+                raise UserError(
+                    expr.type.loc,
+                    "extern-signature",
+                    "an extern cannot take or return a `Cont(T)`: only Volute code"
+                    " resumes a task",
+                )
+            if any(
+                self.run(lambda t=t: core.is_static_only(t), expr.type.loc)
+                for t in (*params, result)
+            ):
+                raise UserError(
+                    expr.type.loc,
+                    "extern-signature",
+                    "an extern cannot take or return a compile-time-only type",
+                )
         supplied = core.Supplied(expr.link_name, expr.is_intrinsic, type_, expr.loc)
         return core.Prim(supplied), type_
 
@@ -1686,22 +1869,30 @@ class Elaborator:
         element_type = array_element(hint)
         terms: list[core.Term | None] = [None] * len(expr.elements)
         if element_type is None:
-            # A number takes its type from an element that has one.
-            typed = next(
-                (
-                    i
-                    for i, e in enumerate(expr.elements)
-                    if not is_numeric_literal_expr(e)
-                ),
-                0,
-            )
             if not expr.elements:
                 raise UserError(
                     expr.loc,
                     "cannot-infer",
                     "nothing here says what an empty array holds",
                 )
-            terms[typed], element_type = self.infer(expr.elements[typed], ctx)
+            # A number takes its type from an element that has one, skipping
+            # diverging (`never`) elements so `[trap(), 1]` infers `i32`.
+            non_literals = [
+                i for i, e in enumerate(expr.elements) if not is_numeric_literal_expr(e)
+            ]
+            for idx in non_literals:
+                inferred_term, inferred_type = self.infer(expr.elements[idx], ctx)
+                terms[idx] = inferred_term
+                if not is_never(inferred_type):
+                    element_type = inferred_type
+                    break
+            if element_type is None:
+                for idx in range(len(expr.elements)):
+                    if terms[idx] is None:
+                        terms[idx], element_type = self.infer(expr.elements[idx], ctx)
+                        break
+            if element_type is None:
+                element_type = core.NEVER
         for index, element in enumerate(expr.elements):
             if terms[index] is None:
                 terms[index] = self.check(element, element_type, ctx)
@@ -1746,7 +1937,7 @@ class Elaborator:
             return left
         if isinstance(right, tuple) and is_never(right[1]):
             if not isinstance(left, tuple):
-                return right
+                left = self.infer(left, ctx, operand_hint)
             return core.Let(core.Name("_"), left[0], right[0]), core.NEVER
         if isinstance(left, tuple) and isinstance(right, tuple):
             scalar = core.scalar_name(left[1])
@@ -1761,7 +1952,7 @@ class Elaborator:
         if operator in vocab.BINARY_CLASSES:
             class_name, field_name = vocab.BINARY_CLASSES[operator]
             return self.class_method(
-                class_name, field_name, [left, right], ctx, expr.loc
+                class_name, field_name, [left, right], ctx, expr.loc, operand_hint
             )
         return self.comparison(operator, left, right, ctx, expr.loc)
 
@@ -1817,6 +2008,34 @@ class Elaborator:
         ) -> core.Term:
             return self.class_method("Ord", "lt", [x, y], ctx, loc)[0]
 
+        def less_or_equal(
+            x: tuple[core.Term, core.Value], y: tuple[core.Term, core.Value]
+        ) -> core.Term:
+            """Use `Ord`'s own `eq` field so `<=`/`>=` stay consistent with `<`."""
+            ord_def = self.prelude_definition("Ord")
+            maker = core.force(self.value_of(ord_def, loc))
+            assert isinstance(maker, core.LamValue)
+            goal = self.run(lambda: core.apply(maker, (x[1],)), loc)
+            assert isinstance(goal, core.DataValue)
+            if self.unify(x[1], y[1], loc) is Verdict.DIFFERENT:
+                raise self.no_instance(goal, 0, loc)
+            ord_inst = self.find_instance(goal, ctx, loc)
+            eq_idx = next(
+                i
+                for i, (d, _, _) in enumerate(core.field_types(goal, 0))
+                if d.text == "eq"
+            )
+            lt_idx = next(
+                i
+                for i, (d, _, _) in enumerate(core.field_types(goal, 0))
+                if d.text == "lt"
+            )
+            lt_call = core.App(core.Project(ord_inst, lt_idx), (x[0], y[0]), loc)
+            eq_call = core.App(
+                core.Project(core.Project(ord_inst, eq_idx), 0), (x[0], y[0]), loc
+            )
+            return core.If(lt_call, true, eq_call)
+
         true = core.Lit(True, "bool")
         match operator:
             case "==":
@@ -1829,9 +2048,9 @@ class Elaborator:
             case ">":
                 test = less(second, first)
             case "<=":
-                test = core.If(less(first, second), true, equal())
+                test = less_or_equal(first, second)
             case ">=":
-                test = core.If(less(second, first), true, equal())
+                test = less_or_equal(second, first)
             case _:
                 raise InternalError(f"no comparison {operator}", loc)
         return core.Let(a, left[0], core.Let(b, right[0], test)), core.BOOL
@@ -1965,6 +2184,7 @@ class Elaborator:
                 name.is_static = True
                 self.require_static(value, loc)
             case ArmBinder(scrutinee=scrutinee):
+                name.is_static = True
                 self.require_static(scrutinee, loc)
             case None:
                 pass
@@ -2012,7 +2232,16 @@ class Matcher:
             Row([(name, arm.pattern)], [], index)
             for index, arm in enumerate(self.expr.arms)
         ]
-        tree = self.rows(rows, inner, "some value")
+        forced_subject = core.force(subject_type)
+        if (
+            not rows
+            and isinstance(forced_subject, core.DataValue)
+            and forced_subject.node.kind == "enum"
+            and not forced_subject.node.cases
+        ):
+            tree: core.Term = core.Match(core.Var(name), ())
+        else:
+            tree = self.rows(rows, inner, "some value")
         for index, arm in enumerate(self.expr.arms):
             if index not in self.reached:
                 raise UserError(
@@ -2049,10 +2278,30 @@ class Matcher:
         subject_type = core.force(self.types[occurrence])
         match pattern:
             case ast.LiteralPattern(value=None):
+                if (
+                    self.elaborator.unify(subject_type, core.UNIT, pattern.loc)
+                    is not Verdict.EQUAL
+                ):
+                    raise UserError(
+                        pattern.loc,
+                        "pattern-mismatch",
+                        f"this pattern is of unit, and the value is a"
+                        f" {core.describe(subject_type)}",
+                    )
                 return self.rows(
                     [self.without_test(row, occurrence) for row in rows], ctx, uncovered
                 )
             case ast.LiteralPattern(value=bool()):
+                if (
+                    self.elaborator.unify(subject_type, core.BOOL, pattern.loc)
+                    is not Verdict.EQUAL
+                ):
+                    raise UserError(
+                        pattern.loc,
+                        "pattern-mismatch",
+                        f"this pattern is of bool, and the value is a"
+                        f" {core.describe(subject_type)}",
+                    )
                 return core.If(
                     core.Var(occurrence),
                     self.rows(self.literal_rows(rows, occurrence, True), ctx, "true"),
@@ -2103,11 +2352,19 @@ class Matcher:
         for case, shape in enumerate(data.node.cases):
             inner = ctx
             names: list[core.Name] = []
-            for decl, field_type, _ in core.field_types(data, case):
-                name = core.Name(decl.text)
+            field_env = data.env
+            for decl in shape.fields:
+                field_type = self.elaborator.run(
+                    lambda decl=decl, field_env=field_env: core.evaluate(
+                        decl.type, field_env
+                    ),
+                    self.expr.loc,
+                )
+                name = core.Name(decl.text, is_static=decl.name.is_static)
                 self.types[name] = field_type
                 self.elaborator.binders[name] = ArmBinder(scrutinee)
-                variable = core.NVar(name, pending=not core.is_static_only(field_type))
+                variable = core.NVar(name, pending=not core.is_type_former(field_type))
+                field_env = core.bind(field_env, decl.name, variable)
                 inner = inner.bind(
                     Local(occurrence_text(name), name, field_type), variable
                 )
@@ -2152,6 +2409,9 @@ class Matcher:
                 return None
             shape = data.node.cases[case]
             position = {decl.text: index for index, decl in enumerate(shape.fields)}
+            require_distinct(
+                ((fp.name, fp.loc) for fp in pattern.fields or ()), "field"
+            )
             for field_pattern in pattern.fields or ():
                 if field_pattern.name not in position:
                     raise UserError(
@@ -2202,11 +2462,12 @@ class Matcher:
                         "this pattern is not of the value's type",
                     )
                 elif isinstance(value, Other):
-                    stands = not same_pattern_value(pattern.value, value.value)
-                    if stands:
+                    matches = not same_pattern_value(pattern.value, value.value)
+                    stands = stands and matches
+                    if matches:
                         tests.append((tested, pattern))
                 else:
-                    stands = same_pattern_value(pattern.value, value)
+                    stands = stands and same_pattern_value(pattern.value, value)
             if stands:
                 kept.append(Row(tests, list(row.bound), row.arm))
         return kept
@@ -2314,10 +2575,14 @@ def is_open_goal(goal: core.Value) -> bool:
     goal = core.force(goal)
     if not isinstance(goal, core.DataValue) or goal.node.maker is None:
         return False
-    arguments = [
-        core.force(core.lookup(goal.env, param.name))
-        for param in goal.node.maker.signature.params
-    ]
+    arguments: list[core.Value] = []
+    maker: core.Lam | None = goal.node.maker
+    while maker is not None:
+        for param in maker.signature.params:
+            found = core.lookup_opt(goal.env, param.name)
+            if found is not None:
+                arguments.append(core.force(found))
+        maker = maker.maker
     return bool(arguments) and all(
         isinstance(argument, core.MetaValue) for argument in arguments
     )
@@ -2470,18 +2735,58 @@ def require_distinct(names: Iterable[tuple[str, Loc]], what: str) -> None:
         seen.add(name)
 
 
+def check_used_params(
+    syntax_params: tuple[ast.Param, ...],
+    core_params: tuple[core.Param, ...],
+    result: core.Term,
+    body: core.Term,
+) -> None:
+    """Every named parameter must be referenced in a later parameter type, the
+    result type, or the body (including `_ = p;` or `Phantom(p)`)."""
+    used: set[core.Name] = set(core.free_names(body)) | set(core.free_names(result))
+    for ast_param, core_param in reversed(
+        list(zip(syntax_params, core_params, strict=True))
+    ):
+        if (
+            ast_param.name is not None
+            and not ast_param.name.startswith("$")
+            and core_param.name not in used
+        ):
+            raise UserError(
+                ast_param.loc,
+                "unused-parameter",
+                f"parameter `{ast_param.name}` is never used; name it `_`,"
+                f" consume it with `_ = {ast_param.name};`, or carry it in"
+                f" `Phantom({ast_param.name})`",
+            )
+        used.update(core.free_names(core_param.type))
+
+
 def data_nodes(value: core.Value) -> Iterator[core.Data]:
     """The nominal types that `value` is made of."""
     value = core.force(value)
     match value:
         case core.DataValue(node=node, env=env):
             yield node
-            if node.maker is not None:
-                for param in node.maker.signature.params:
-                    yield from data_nodes(core.lookup(env, param.name))
+            maker = node.maker
+            while maker is not None:
+                for param in maker.signature.params:
+                    found = core.lookup_opt(env, param.name)
+                    if found is not None:
+                        yield from data_nodes(found)
+                maker = maker.maker
         case core.PrimValue(arguments=arguments):
             for argument in arguments:
                 yield from data_nodes(argument)
+        case core.PiValue(node=node, env=env):
+            inner, _, param_types = core.open_params(node.params, env)
+            for pt in param_types:
+                yield from data_nodes(pt)
+            yield from data_nodes(core.evaluate(node.result, inner))
+        case core.MakeValue(type=type_, fields=fields):
+            yield from data_nodes(type_)
+            for item in fields:
+                yield from data_nodes(item)
         case _:
             pass
 
@@ -2512,6 +2817,8 @@ def effect_in(term: core.Term) -> str | None:
             return effect_in(body)
         case core.With(bindings=bindings, body=body):
             return first_effect((*(value for _, value in bindings), body))
+        case core.MetaTerm(meta=meta) if meta.term is not None:
+            return effect_in(meta.term)
         case _:
             return None
 

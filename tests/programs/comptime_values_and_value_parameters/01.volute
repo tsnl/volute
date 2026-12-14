@@ -1,6 +1,6 @@
 Buf = λ (T: Type, n: usize) => struct { data: Arr(T, n) };
 
-size = λ [T: Type, n: usize] (it: Buf(T, n)) usize => n;
+size = λ [T: Type, n: usize] (_: Buf(T, n)) usize => n;
 
 data_len = λ [T: Type, n: usize] (it: Buf(T, n)) usize => array.len(it.data);
 
@@ -13,7 +13,7 @@ Tagged = λ (T: Type, k: i32) => struct { value: T, tag: Arr(unit, usize(k)) };
 
 tagged = λ (T: Type, k: i32, value: T) Tagged(T, k) => Tagged(T, k) { value = value, tag = array.fill(usize(k), ()) };
 
-tag = λ [T: Type, k: i32] (it: Tagged(T, k)) i32 => k;
+tag = λ [T: Type, k: i32] (_: Tagged(T, k)) i32 => k;
 
 MaybeArr = λ (n: usize) => enum { Full { data: Arr(i32, n) }, Empty };
 
@@ -36,11 +36,11 @@ scaled = λ (k: i32) => λ [T: Type, impl s: Scale(T, k)] => λ (it: T) i32 => s
 
 biased = λ (b: i32) => λ [T: Type, Out: Type, impl s: AddBias(T, b, Out)] => λ (it: T) Out => s.biased(it);
 
-Flag = λ (on: bool) => struct {};
+Flag = λ (on: bool) => struct { tag: Phantom(on) };
 
 is_on = λ (on: bool) bool => on;
 
-add_const = λ (it: Flag(true), k: i32) i32 => k;
+add_const = λ (_: Flag(true), k: i32) i32 => k;
 
 static_const = λ (k: i32) i32 => k;
 
@@ -87,7 +87,7 @@ main = λ () => (
       "{} {} {} {}",
       is_on(true),
       static_const(17),
-      add_const(Flag(true) {}, 25),
+      add_const(Flag(true) { tag = phantom }, 25),
       biased(10)(32),
     ),
   )

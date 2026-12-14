@@ -62,7 +62,7 @@ class BackendTests(unittest.TestCase):
         point = "P = struct { a: i32 };\n"
         cases = {
             # The entry is a function of no arguments.
-            "main = λ (x: i32) => ();": "invalid-entry",
+            "main = λ (_: i32) => ();": "invalid-entry",
             "main = 3;": "invalid-entry",
             "other = λ () => ();": "invalid-entry",
             # An operator on other than two scalars of one type is an instance.
@@ -87,7 +87,7 @@ class BackendTests(unittest.TestCase):
             ),
             "id = λ [T: Type] (x: T) i32 => x;\nmain = λ () => ();": "type-mismatch",
             typeclass
-            + "g = λ [T: Type, impl i: I(T)] (x: T) => ();\nmain = λ () => g(S {});": (
+            + "g = λ [T: Type, impl _: I(T)] (_: T) => ();\nmain = λ () => g(S {});": (
                 "missing-implementation"
             ),
             # Numbers and conversions.
@@ -100,15 +100,15 @@ class BackendTests(unittest.TestCase):
             # Instances.
             typeclass + "impl _ = I(S) {};\nmain = λ () => ();": "missing-field",
             typeclass
-            + "impl _ = I(S) { f = λ (it) => 1, h = λ (it) => 2 };\nmain = λ () => ();": (
+            + "impl _ = I(S) { f = λ (_) => 1, h = λ (_) => 2 };\nmain = λ () => ();": (
                 "field-mismatch"
             ),
-            typeclass + "impl _ = I(S) { f = λ (it) => () };\nmain = λ () => ();": (
+            typeclass + "impl _ = I(S) { f = λ (_) => () };\nmain = λ () => ();": (
                 "type-mismatch"
             ),
             typeclass
-            + "impl _ = I(S) { f = λ (it) => 1 };\n"
-            + "impl _ = λ [T: Type] => I(T) { f = λ (it) => 2 };\n"
+            + "impl _ = I(S) { f = λ (_) => 1 };\n"
+            + "impl _ = λ [T: Type] => I(T) { f = λ (_) => 2 };\n"
             + "f = λ [T: Type, impl i: I(T)] (it: T) i32 => i.f(it);\n"
             + "main = λ () => (x = f(S {}); ());": "overlapping-impls",
             "f = λ (impl x: i32) => ();\nmain = λ () => ();": "signature-mismatch",
@@ -165,7 +165,7 @@ class BackendTests(unittest.TestCase):
             ),
             "main = λ () => (x = 1; x(2));": "type-mismatch",
             "main = λ () => (xs = [1, 2]; ys = xs.len; ());": "missing-field",
-            "make = λ [U: Type] () i32 => 1;\nmain = λ () => (b = make(); ());": (
+            "make = λ [_: Type] () i32 => 1;\nmain = λ () => (b = make(); ());": (
                 "cannot-infer"
             ),
             # What a function's first line must say.
@@ -210,8 +210,8 @@ class BackendTests(unittest.TestCase):
             "wrong = λ [n: usize] (xs: Arr(i32, n)) Span(i32) => xs;\n"
             "main = λ () => ();": "type-mismatch",
             # A function type says which of its parameters are static.
-            "f = λ (g: Π (n: usize) Arr(i32, n)) i32 => 0;\n"
-            "h = λ (k: usize) Arr(i32, 2) => [1, 2];\n"
+            "f = λ (_: Π (n: usize) Arr(i32, n)) i32 => 0;\n"
+            "h = λ (_: usize) Arr(i32, 2) => [1, 2];\n"
             "main = λ () => (x = f(h); ());": "type-mismatch",
         }
         for text, id_ in cases.items():
@@ -535,9 +535,9 @@ class BackendTests(unittest.TestCase):
             "import { nowhere { Thing } }": "missing-module",
             "import { geo.points { Point } }\nPoint = struct {};": "duplicate-name",
             "import { geo.points { Point } }\n"
-            "impl _ = Eq(Point) { eq = λ (a, b) => true };": "orphan-impl",
+            "impl _ = Eq(Point) { eq = λ (_, _) => true };": "orphan-impl",
             # A builtin type belongs to no module.
-            "impl _ = Eq(Text) { eq = λ (a, b) => true };": "orphan-impl",
+            "impl _ = Eq(Text) { eq = λ (_, _) => true };": "orphan-impl",
             # A function is in scope only where it is imported.
             "import { geo.points { Point } }\n"
             "main2 = λ () => (p = Point { x = 1, y = 2 }; _ = area_of(p); ());": (
@@ -696,7 +696,7 @@ class BackendTests(unittest.TestCase):
             name_b = λ [T: Type, impl b: B(T)] (it: T) Text => b.name(it);
             both = λ [T: Type, impl a: A(T), impl b: B(T)] (value: T) Text =>
               text.concat(a.name(value), b.name(value));
-            twice = λ [T: Type, V: Type, impl a: A(T)] (it: T, value: V) V => value;
+            twice = λ [T: Type, V: Type, impl _: A(T)] (_: T, value: V) V => value;
             """)
         body = (
             '(show(fmt("{}{}{}", name_a(S {}), name_b(S {}), both(S {})));'
@@ -746,26 +746,26 @@ class BackendTests(unittest.TestCase):
             shape + "impl _ = Shape(Sq) { area = λ (it, extra: bool) => 1 };": (
                 "type-mismatch"
             ),
-            shape + "impl _ = Shape(Sq) { area = λ (it) i64 => 1 };": "type-mismatch",
+            shape + "impl _ = Shape(Sq) { area = λ (_) i64 => 1 };": "type-mismatch",
             # A function's type parameter needs the instances the typeclass gives it.
             pick
-            + "impl _ = Tr(S) { pick = λ [U: Type, impl e: Eq(U)] (it: S, x: U) U => x };": (
+            + "impl _ = Tr(S) { pick = λ [U: Type, impl _: Eq(U)] (_: S, x: U) U => x };": (
                 "type-mismatch"
             ),
-            pick + "impl _ = Tr(S) { pick = λ [V: Type] (it: S, x: V) V => 1 };": (
+            pick + "impl _ = Tr(S) { pick = λ [V: Type] (_: S, _: V) V => 1 };": (
                 "type-mismatch"
             ),
             # Instances that fit one type overlap, once something asks for it.
             "Show = λ (T: Type) => struct { show: Π (it: T) Text };\n"
-            'impl _ = Show(i32) { show = λ (it) => "int" };\n'
-            'impl _ = λ [T: Type] => Show(T) { show = λ (it) => "any" };\n'
+            'impl _ = Show(i32) { show = λ (_) => "int" };\n'
+            'impl _ = λ [T: Type] => Show(T) { show = λ (_) => "any" };\n'
             "use = λ [T: Type, impl s: Show(T)] (x: T) Text => s.show(x);\n"
             "using = λ () => use(1);": "overlapping-impls",
             "p = λ () i32 => 1;\np = λ () i32 => 2;": "duplicate-name",
             tr
             + "B = λ (T: Type) => struct { x: T };\n"
-            + "impl _ = λ [T: Type] => Tr(B(T)) { f = λ (it) => 1 };\n"
-            + "impl _ = Tr(B(i32)) { f = λ (it) => 2 };\n"
+            + "impl _ = λ [T: Type] => Tr(B(T)) { f = λ (_) => 1 };\n"
+            + "impl _ = Tr(B(i32)) { f = λ (_) => 2 };\n"
             + "use = λ [T: Type, impl s: Tr(T)] (x: T) i32 => s.f(x);\n"
             + "using = λ () => use(B(i32) { x = 1 });": "overlapping-impls",
             "NoEq = struct {};\nderive(Eq)\nF = struct { f: NoEq };": (
@@ -1042,7 +1042,7 @@ class BackendTests(unittest.TestCase):
                 Tree(T).Node { value } => value,
               };
             Shown = λ (T: Type) => struct { value: T };
-            shown = λ [T: Type, impl d: Display(T)] (value: T) Shown(T) =>
+            shown = λ [T: Type, impl _: Display(T)] (value: T) Shown(T) =>
               Shown(T) { value = value };
             Pair = λ (A: Type, B: Type) => struct { a: A, b: B };
             swap = λ [A: Type, B: Type] (it: Pair(A, B)) Pair(B, A) =>
@@ -1088,25 +1088,25 @@ class BackendTests(unittest.TestCase):
         )
         two = (
             cls
-            + "impl _ = C(i32, i32) { get = λ (it) => 1 };\n"
-            + "impl _ = C(i32, bool) { get = λ (it) => true };\n"
+            + "impl _ = C(i32, i32) { get = λ (_) => 1 };\n"
+            + "impl _ = C(i32, bool) { get = λ (_) => true };\n"
         )
         cases = (
             # The result type picks the instance; without it, two fit.
             (two + "main2 = λ () => (x = get(1); ());", "overlapping-impls"),
             (
                 cls
-                + "impl _ = λ [T: Type] => C(i32, T) { get = λ (it) => trap() };\n"
-                + "impl _ = C(i32, i32) { get = λ (it) => 1 };\n"
+                + "impl _ = λ [T: Type] => C(i32, T) { get = λ (_) => trap() };\n"
+                + "impl _ = C(i32, i32) { get = λ (_) => 1 };\n"
                 + "main2 = λ () => (x = the(i32, get(1)); ());",
                 "overlapping-impls",
             ),
             (
-                cls + "impl _ = C(i32, i32, i32) { get = λ (it) => 1 };",
+                cls + "impl _ = C(i32, i32, i32) { get = λ (_) => 1 };",
                 "argument-count",
             ),
-            (cls + "impl _ = C(i32) { get = λ (it) => 1 };", "argument-count"),
-            (cls + "impl _ = C(i32, i32) { get = λ (it) => true };", "type-mismatch"),
+            (cls + "impl _ = C(i32) { get = λ (_) => 1 };", "argument-count"),
+            (cls + "impl _ = C(i32, i32) { get = λ (_) => true };", "type-mismatch"),
         )
         for text, expected_id in cases:
             with self.subTest(expected_id=expected_id, text=text):
@@ -1128,10 +1128,10 @@ class BackendTests(unittest.TestCase):
             compile_text(
                 main_program(
                     "()",
-                    "R = λ (A: Type, B: Type) => struct {};\n"
+                    "R = λ (A: Type, B: Type) => struct { a: Phantom(A), b: Phantom(B) };\n"
                     "W = λ (T: Type) => struct { x: T };\n"
-                    "impl _ = λ [A: Type, B: Type, impl r: R(A, W(B))] => R(A, B) {};\n"
-                    "need = λ [X: Type, impl r: R(X, i32)] (x: X) => ();\n"
+                    "impl _ = λ [A: Type, B: Type, impl _: R(A, W(B))] => R(A, B) { a = phantom, b = phantom };\n"
+                    "need = λ [X: Type, impl _: R(X, i32)] (_: X) => ();\n"
                     "main2 = λ () => need(1);",
                 )
             )
@@ -1163,7 +1163,7 @@ class BackendTests(unittest.TestCase):
                 "app/main.volute": """\
                     import { ext { Foreign } }
                     Local = struct {};
-                    impl _ = λ [T: Type] => Foreign(T, Local) { tag = λ (it, x) => 0 };
+                    impl _ = λ [T: Type] => Foreign(T, Local) { tag = λ (_, _) => 0 };
                     main = λ () => ();
                     """,
             }
@@ -1171,13 +1171,13 @@ class BackendTests(unittest.TestCase):
         bad_orphan_mains = (
             """
                 import { ext { Foreign } }
-                impl _ = Foreign(i32, i32) { tag = λ (it, x) => 0 };
+                impl _ = Foreign(i32, i32) { tag = λ (_, _) => 0 };
                 main = λ () => ();
             """,
             """
                 import { ext { Foreign } }
                 impl _ = λ [T: Type] => Foreign(Option(T), Option(T)) {
-                  tag = λ (it, x) => 0,
+                  tag = λ (_, _) => 0,
                 };
                 main = λ () => ();
             """,
@@ -1192,7 +1192,7 @@ class BackendTests(unittest.TestCase):
         # A named instance may be written anywhere, and is found where its name is in scope.
         named = """
             import { ext { Foreign } }
-            impl named = Foreign(i32, i32) { tag = λ (it, x) => 0 };
+            impl named = Foreign(i32, i32) { tag = λ (_, _) => 0 };
             tag = λ [S: Type, T: Type, impl f: Foreign(S, T)] (it: S, x: T) i32 =>
               f.tag(it, x);
             main = λ () => (_ = tag(1, 2); ());
@@ -1391,13 +1391,13 @@ class BackendTests(unittest.TestCase):
             ),
             (
                 "cannot-infer",
-                "S = struct {};\nf = λ [n: usize] (x: S) S => x;\n"
+                "S = struct {};\nf = λ [_: usize] (x: S) S => x;\n"
                 "main = λ () => (_ = f(S {}); ());",
             ),
             (
                 "missing-implementation",
                 "S = struct {};\n"
-                "impl _ = λ [n: usize] => Eq(S) { eq = λ (a, b) => true };\n"
+                "impl _ = λ [_: usize] => Eq(S) { eq = λ (_, _) => true };\n"
                 "main = λ () => (_ = S {} == S {}; ());",
             ),
         )
@@ -1409,7 +1409,7 @@ class BackendTests(unittest.TestCase):
         # A type may hold a count that follows from another: `n + 1`.
         program = compile_text(
             buf
-            + "size = λ [T: Type, n: usize] (buf: Buf(T, n)) usize => n;\n"
+            + "size = λ [T: Type, n: usize] (_: Buf(T, n)) usize => n;\n"
             + "main = λ () => (_ = size(Buf(i32, 2) { data = [1, 2] }); ());"
         )
         self.assertEqual(
@@ -1420,7 +1420,7 @@ class BackendTests(unittest.TestCase):
         declarations = textwrap.dedent("""\
             PairMap = struct { k0: Text, v0: i32, has0: bool };
             empty = λ () PairMap => PairMap { k0 = "", v0 = 0, has0 = false };
-            put = λ (it: PairMap, key: Text, value: i32) PairMap =>
+            put = λ (_: PairMap, key: Text, value: i32) PairMap =>
               PairMap { k0 = key, v0 = value, has0 = true };
 
             impl _ = Index(PairMap, Text, Option(i32)) {
@@ -1499,14 +1499,14 @@ class BackendTests(unittest.TestCase):
             ("f = λ () => (_ = arc.eq(1, 2); ());", "missing-symbol"),
             (
                 "Tag = λ (T: Type) => struct { tag: Π (it: T) i32 };\n"
-                "impl _ = λ [T: Type] => Tag(Ptr(T)) { tag = λ (it) => 1 };\n"
+                "impl _ = λ [T: Type] => Tag(Ptr(T)) { tag = λ (_) => 1 };\n"
                 "tag = λ [T: Type, impl t: Tag(T)] (it: T) i32 => t.tag(it);\n"
                 "f = λ () => (_ = tag(); ());",
                 "argument-count",
             ),
             (
                 "Tag = λ (T: Type) => struct { tag: Π (it: T) i32 };\n"
-                "impl _ = λ [T: Type] => Tag(Ptr(T)) { tag = λ (it) => 1 };\n"
+                "impl _ = λ [T: Type] => Tag(Ptr(T)) { tag = λ (_) => 1 };\n"
                 "tag = λ [T: Type, impl t: Tag(T)] (it: T) i32 => t.tag(it);\n"
                 "f = λ () => (_ = tag(123); ());",
                 "missing-implementation",
@@ -1523,15 +1523,15 @@ class BackendTests(unittest.TestCase):
             ("f = λ () => (_ = Arc { x = 1 }; ());", "type-mismatch"),
             ("f = λ () => (_ = Arc.Some; ());", "missing-field"),
             (
-                "impl _ = Eq(Arc(i32)) { eq = λ (a, b) => true };",
+                "impl _ = Eq(Arc(i32)) { eq = λ (_, _) => true };",
                 "orphan-impl",
             ),
             (
-                "impl _ = Eq(Span(i32)) { eq = λ (a, b) => true };",
+                "impl _ = Eq(Span(i32)) { eq = λ (_, _) => true };",
                 "orphan-impl",
             ),
             (
-                "impl _ = Eq(Ptr(i32)) { eq = λ (a, b) => true };",
+                "impl _ = Eq(Ptr(i32)) { eq = λ (_, _) => true };",
                 "orphan-impl",
             ),
             # Only what is known while compiling is a count: the heap is not.
@@ -1550,7 +1550,7 @@ class BackendTests(unittest.TestCase):
         ptr_prog = compile_text(
             textwrap.dedent("""\
                 Tag = λ (T: Type) => struct { tag: Π (it: T) i32 };
-                impl _ = λ [T: Type] => Tag(Ptr(T)) { tag = λ (it) => 7 };
+                impl _ = λ [T: Type] => Tag(Ptr(T)) { tag = λ (_) => 7 };
                 tag = λ [T: Type, impl t: Tag(T)] (it: T) i32 => t.tag(it);
 
                 Wrap = struct { p: Ptr(f32), opt: Option(Ptr(f32)) };
@@ -1610,7 +1610,11 @@ class BackendTests(unittest.TestCase):
                       sp: Span(i64),
                       ptr: Ptr(i64),
                       lst: List(i32),
-                    ) => ();
+                    ) => (
+                      _ = e; _ = p; _ = t; _ = m; _ = i; _ = n; _ = sg; _ = dr;
+                      _ = tg; _ = me; _ = arr; _ = empty_arr; _ = unit_arr;
+                      _ = arc; _ = sp; _ = ptr; _ = lst;
+                    );
 
                     main = λ () => probe(
                       trap(), trap(), trap(), trap(), trap(), trap(), trap(), trap(), trap(),
@@ -1714,7 +1718,7 @@ class BackendTests(unittest.TestCase):
         with self.assertRaises(UserError) as raised:
             compile_text(
                 "Cycle = struct { next: Cycle };\n"
-                "f = λ (c: Cycle) => ();\n"
+                "f = λ (_: Cycle) => ();\n"
                 "main = λ () => f(trap());"
             )
         self.assertEqual(raised.exception.id, "infinite-size")

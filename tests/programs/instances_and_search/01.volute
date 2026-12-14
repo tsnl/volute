@@ -4,16 +4,16 @@ Named = λ (T: Type) => struct { name: Π (it: T) Text };
 
 Dog = struct { age: i32 };
 
-impl _ = Named(Dog) { name = λ (it) => "dog" };
+impl _ = Named(Dog) { name = λ (_) => "dog" };
 
 # A named instance is found where its name is in scope, before an anonymous one.
-impl loud = Named(Dog) { name = λ (it) => "DOG" };
+impl loud = Named(Dog) { name = λ (_) => "DOG" };
 
 name_of = λ [T: Type, impl n: Named(T)] (it: T) Text => n.name(it);
 
 # A local instance is nearer still.
 whisper = λ (it: Dog) Text => (
-  impl quiet = Named(Dog) { name = λ (it) => "(dog)" };
+  impl quiet = Named(Dog) { name = λ (_) => "(dog)" };
   name_of(it)
 );
 
@@ -26,7 +26,7 @@ Pet = λ (T: Type) => struct { impl named: Named(T), impl rank: Rank(T), toy: Π
 
 impl _ = Rank(Dog) { rank = λ (it) => it.age };
 
-impl _ = Pet(Dog) { toy = λ (it) => "ball" };
+impl _ = Pet(Dog) { toy = λ (_) => "ball" };
 
 describe = λ [T: Type, impl p: Pet(T)] (it: T) Text => fmt("{} {} {}", name_of(it), rank_of(it), p.toy(it));
 
@@ -50,7 +50,7 @@ impl _ = λ [A: Type, B: Type, impl a: Named(A), impl b: Named(B)] => Named(Pair
 
 Cat = struct {};
 
-impl _ = Named(Cat) { name = λ (it) => "cat" };
+impl _ = Named(Cat) { name = λ (_) => "cat" };
 
 main = λ () => (
   dog = Dog { age = 3 };

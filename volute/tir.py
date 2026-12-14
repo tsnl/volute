@@ -27,7 +27,6 @@ from .source import Loc
 __all__ = [
     "BOOL",
     "BYTES",
-    "INT32",
     "NEVER",
     "UNIT",
     "USIZE",
@@ -63,7 +62,6 @@ __all__ = [
     "cases_of",
     "closure_apply",
     "describe",
-    "is_extern_struct",
     "specialize",
 ]
 
@@ -78,7 +76,9 @@ def specialize(program: core.Program) -> Program:
     specializer = Specializer(program.entry.loc)
     entry = core.force(core.definition_value(program.entry))
     assert isinstance(entry, core.LamValue)
-    specializer.copy(entry, (), (), export="main")
+    Body(specializer, program.entry.loc).located(
+        lambda: specializer.copy(entry, (), (), export="main"), program.entry.loc
+    )
     while specializer.unwritten:
         specializer.unwritten.pop()()
     for closure in specializer.closures.values():
@@ -103,10 +103,6 @@ def cases_of(type_: DataType) -> tuple[CaseDecl, ...]:
 
 def case_fields_of(type_: DataType, tag: int) -> tuple[FieldDecl, ...]:
     return type_.decl.cases[tag].fields
-
-
-def is_extern_struct(type_: Type) -> bool:
-    return isinstance(type_, DataType) and type_.decl.kind == "extern"
 
 
 def describe(type_: Type) -> str:
@@ -431,7 +427,6 @@ class Specializer:
     copies: dict[object, Function] = field(default_factory=dict)
     functions: list[Function] = field(default_factory=list)
     unwritten: list[Callable[[], None]] = field(default_factory=list)
-    counts: dict[core.Lam, int] = field(default_factory=dict)
     data: dict[object, DataType] = field(default_factory=dict)
     closures: dict[tuple[tuple[Type, ...], Type], Closure] = field(default_factory=dict)
     externs: dict[object, Extern] = field(default_factory=dict)
@@ -444,6 +439,7 @@ class Specializer:
         static: tuple[core.Value, ...],
         captured: tuple[Captured, ...],
         export: str | None = None,
+        depths: dict[core.Lam, int] | None = None,
     ) -> Function:
         """The copy of `function` for these static arguments. `captured`
         are the run-time names its body mentions, which the copy takes as
@@ -463,17 +459,21 @@ class Specializer:
         found = self.copies.get(key)
         if found is not None:
             return found
-        self.counts[node] = self.counts.get(node, 0) + 1
-        if self.counts[node] > SPECIALIZATION_LIMIT:
+        next_depths = dict(depths) if depths is not None else {}
+        next_depths[node] = next_depths.get(node, 0) + 1
+        if next_depths[node] > SPECIALIZATION_LIMIT:
             raise UserError(
                 node.loc or self.origin,
                 "specialization-limit",
-                f"more than {SPECIALIZATION_LIMIT} copies of {node.name}; does it"
+                f"more than {SPECIALIZATION_LIMIT} nested copies of {node.name}; does it"
                 " call itself with a type or a static value that keeps growing?",
             )
-        body = Body(self, node.loc or self.origin)
+        body = Body(self, node.loc or self.origin, depths=next_depths)
         env = function.env
-        params = [body.bind(name, type_) for name, type_ in captured]
+        params: list[Local] = []
+        for name, type_ in captured:
+            params.append(body.bind(name, type_))
+            env = core.bind(env, name, runtime(name))
         remaining = iter(static)
         for param in node.signature.params:
             param_type = core.evaluate(param.type, env)
@@ -484,6 +484,8 @@ class Specializer:
                 env = core.bind(env, param.name, runtime(param.name))
         result = self.type_of(core.evaluate(node.signature.result, env))
         described = ", ".join(core.describe(value) for value in static)
+        if len(described) > 80:
+            described = described[:77] + "..."
         name = self.unique(export or node.name + (f"({described})" if static else ""))
         made = Function(name, tuple(params), result, body.loc, export=export)
         self.copies[key] = made
@@ -526,6 +528,8 @@ class Specializer:
                 return ArrayType(self.type_of(element), length)
             case "Arc" | "Span" | "Ptr" | "Cont", (target,):
                 return BuiltinType(name, self.type_of(target))
+            case "Phantom", (_, _):
+                return UNIT
             case _, () if name in RUNTIME_TYPES:
                 return PrimitiveType(RUNTIME_TYPES[name])
             case _:
@@ -569,6 +573,7 @@ class Specializer:
         function: core.LamValue,
         captured: tuple[Captured, ...],
         fields: tuple[Expr, ...],
+        depths: dict[core.Lam, int] | None = None,
     ) -> Expr:
         """`function` as a run-time value: the case that names its copy,
         holding what it captured."""
@@ -588,7 +593,9 @@ class Specializer:
             env = core.bind(env, param.name, runtime(param.name))
         result = self.type_of(core.evaluate(node.signature.result, env))
         closure = self.closure(tuple(params), result)
-        tag = closure.case_of(self.copy(function, (), captured), captured)
+        tag = closure.case_of(
+            self.copy(function, (), captured, depths=depths), captured
+        )
         built = Build(tag, tuple(enumerate(fields)), DataType(closure.decl))
         return Intrinsic("arc_new", (built,), closure.type)
 
@@ -617,11 +624,15 @@ class Specializer:
             for param, value in zip(signature.node.params, before, strict=False):
                 env = core.bind(env, param.name, value)
             rest = signature.node.params[len(before) :]
-            names = tuple(core.Name(p.name.text) for p in rest)
+            names = tuple(
+                core.Name(p.name.text, is_static=p.name.is_static) for p in rest
+            )
             params: list[core.Param] = []
             for param, name in zip(rest, names, strict=True):
                 type_ = core.evaluate(param.type, env)
-                params.append(core.Param(name, core.quote(type_)))
+                params.append(
+                    core.Param(name, core.quote(type_), param.is_square, param.is_impl)
+                )
                 env = core.bind(env, param.name, core.NVar(name))
             call = core.App(
                 core.Prim(primitive),
@@ -640,6 +651,7 @@ class Body:
 
     specializer: Specializer
     loc: Loc
+    depths: dict[core.Lam, int] = field(default_factory=dict)
     locals: dict[core.Name, Local] = field(default_factory=dict)
     count: int = 0
 
@@ -663,6 +675,11 @@ class Body:
                 return value
             case core.Lam():
                 return self.function(term, env)
+            case core.App(function=core.Lam() as lam, arguments=arguments, loc=loc):
+                return self.located(
+                    lambda: self.direct_call(lam, env, arguments),
+                    loc or self.loc,
+                )
             case core.App(function=function, arguments=arguments, loc=loc):
                 return self.located(
                     lambda: self.call(self.residual(function, env), arguments, env),
@@ -687,6 +704,8 @@ class Body:
                 condition=condition, consequence=consequence, alternative=alternative
             ):
                 test = self.residual(condition, env)
+                if not isinstance(test, EXPRS):
+                    test = core.force(test)
                 if isinstance(test, core.Lit):
                     return self.residual(
                         consequence if test.value else alternative, env
@@ -739,19 +758,48 @@ class Body:
         other is a value made where the program reaches it, holding the
         run-time names it mentions."""
         function = core.LamValue(term, env)
-        captured = tuple(
-            (name, self.locals[name].type)
-            for name in core.free_names(term)
-            if self.is_runtime(env, name)
-        )
+        captured, fields = self.captures_of(term, env)
         if not captured:
             return function
-        fields = tuple(self.locals[name] for name, _ in captured)
-        return self.specializer.closure_value(function, captured, fields)
+        return self.specializer.closure_value(
+            function, captured, fields, depths=self.depths
+        )
 
-    def is_runtime(self, env: core.Env, name: core.Name) -> bool:
+    def captures_of(
+        self, term: core.Lam, env: core.Env
+    ) -> tuple[tuple[Captured, ...], tuple[Expr, ...]]:
+        captured: list[Captured] = []
+        fields: list[Expr] = []
+        for name in core.free_names(term):
+            local = self.runtime_local(env, name)
+            if local is not None:
+                captured.append((name, local.type))
+                fields.append(local)
+        return tuple(captured), tuple(fields)
+
+    def runtime_local(self, env: core.Env, name: core.Name) -> Local | None:
         value = core.lookup(env, name)
-        return isinstance(value, core.NVar) and value.name in self.locals
+        if isinstance(value, core.NVar) and value.name in self.locals:
+            return self.locals[value.name]
+        return None
+
+    def direct_call(
+        self, lam: core.Lam, env: core.Env, arguments: tuple[core.Term, ...]
+    ) -> Residual:
+        """An immediately-called local lambda can specialize directly with
+        captured locals instead of allocating a closure."""
+        function = core.LamValue(lam, env)
+        captured, fields = self.captures_of(lam, env)
+        operands_, result = self.arguments(lam.signature, env, (), arguments, env)
+        static = tuple(o.value for o in operands_ if isinstance(o, Static))
+        if not captured and runs_while_compiling(lam.signature, len(static), result):
+            return core.apply(function, static)
+        copy = self.specializer.copy(function, static, captured, depths=self.depths)
+        passed = (
+            *fields,
+            *(self.lift(o) for o in operands_ if not isinstance(o, Static)),
+        )
+        return Call(copy.name, passed, copy.result)
 
     def made(self, type_: core.Value, case: int, items: tuple[Expr, ...]) -> Expr:
         if isinstance(type_, core.DataValue):
@@ -774,20 +822,28 @@ class Body:
             case core.Lit(value=literal, type=type_) if type_ != core.BYTES:
                 return Const(literal, PrimitiveType(type_))
             case core.MakeValue(type=type_, case=case, fields=fields):
+                forced = core.force(type_)
+                if (
+                    isinstance(forced, core.PrimValue)
+                    and forced.primitive is core.TYPE_PRIMITIVES["Phantom"]
+                ):
+                    return Const(None, UNIT)
                 items = tuple(self.lift(item) for item in fields)
-                return self.made(core.force(type_), case, items)
+                return self.made(forced, case, items)
             case core.PrimValue(
                 primitive=core.Supplied(name="arc_new"), arguments=(target, held)
             ):
                 boxed = BuiltinType("Arc", self.specializer.type_of(target))
                 return Intrinsic("arc_new", (self.lift(held),), boxed)
             case core.LamValue():
-                return self.specializer.closure_value(value, (), ())
+                return self.specializer.closure_value(value, (), (), depths=self.depths)
             case core.PrimValue(primitive=primitive, arguments=before) if (
                 not isinstance(primitive, core.TypeFormer)
             ):
                 wrapped = self.specializer.wrapper(primitive, before)
-                return self.specializer.closure_value(wrapped, (), ())
+                return self.specializer.closure_value(
+                    wrapped, (), (), depths=self.depths
+                )
             case _:
                 raise UserError(
                     self.loc,
@@ -806,7 +862,19 @@ class Body:
         else:
             bound = self.residual(value, env)
         if not isinstance(bound, EXPRS):
-            return self.residual(body, core.bind(env, name, bound))
+            forced = core.force(bound)
+            # Share a non-static `arc_new` binding through one local so repeated
+            # uses increment its refcount instead of re-allocating on every use.
+            if (
+                not name.is_static
+                and name.text != "_"
+                and isinstance(forced, core.PrimValue)
+                and isinstance(forced.primitive, core.Supplied)
+                and forced.primitive.name == "arc_new"
+            ):
+                bound = self.lift(forced)
+            else:
+                return self.residual(body, core.bind(env, name, bound))
         if name.text == "_":
             rest = self.expr(body, env)
             return Seq(bound, rest, rest.type)
@@ -872,7 +940,7 @@ class Body:
                 static = tuple(o.value for o in operands_ if isinstance(o, Static))
                 if runs_while_compiling(node.signature, len(static), result):
                     return core.apply(function, static)
-                copy = self.specializer.copy(function, static, ())
+                copy = self.specializer.copy(function, static, (), depths=self.depths)
                 passed = tuple(
                     self.lift(o) for o in operands_ if not isinstance(o, Static)
                 )
@@ -959,10 +1027,18 @@ class Body:
         """An intrinsic on run-time operands. The two that only a static
         length shapes are written out here."""
         match name, operands, type_:
+            case "phantom", (), _:
+                return Const(None, UNIT)
             case "array_len", (array,), _:
                 assert isinstance(array.type, ArrayType)
                 return Seq(array, Const(array.type.length, USIZE), USIZE)
             case "array_fill", (value,), ArrayType(length=length):
+                if length > vocab.MAX_ARRAY_LENGTH:
+                    raise UserError(
+                        self.loc,
+                        "array-too-long",
+                        f"array length {length} exceeds maximum {vocab.MAX_ARRAY_LENGTH}",
+                    )
                 held = self.local("$fill", value.type)
                 return Var(held, value, Array((held,) * length, type_), type_)
             case _:
@@ -976,12 +1052,18 @@ class Body:
             passed = (function, *(self.expr(argument, env) for argument in arguments))
         else:
             function = core.force(function)
+            if isinstance(function, core.PrimValue) and not isinstance(
+                function.primitive, core.TypeFormer
+            ):
+                function = self.specializer.wrapper(
+                    function.primitive, function.arguments
+                )
             assert isinstance(function, core.LamValue)
             operands, _ = self.arguments(
                 function.node.signature, function.env, (), arguments, env
             )
             static = tuple(o.value for o in operands if isinstance(o, Static))
-            callee = self.specializer.copy(function, static, ())
+            callee = self.specializer.copy(function, static, (), depths=self.depths)
             passed = tuple(self.lift(o) for o in operands if not isinstance(o, Static))
         continuation = callee.params[-1].type
         assert isinstance(continuation, BuiltinType)

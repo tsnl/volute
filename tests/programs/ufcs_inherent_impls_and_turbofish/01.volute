@@ -6,13 +6,13 @@ bump = λ (it: Counter, delta: i32) Counter => Counter { n = it.n + delta };
 
 scale = λ (it: Counter, factor: i32) Counter => Counter { n = it.n * factor };
 
-pick = λ [T: Type] (it: Counter, x: T) T => x;
+pick = λ [T: Type] (_: Counter, x: T) T => x;
 
 Box = λ (T: Type) => struct { inner: T };
 
 unwrap = λ [T: Type] (it: Box(T)) T => it.inner;
 
-pair = λ [T: Type, U: Type] (it: Box(T), other: U) U => other;
+pair = λ [T: Type, U: Type] (_: Box(T), other: U) U => other;
 
 print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 

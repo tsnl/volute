@@ -19,7 +19,7 @@ class CoroutineTests(unittest.TestCase):
         src = textwrap.dedent("""\
             Ops = struct {};
 
-            step = λ (ops: Ops, x: i32, k: Cont(i32)) => cont.resume(k, x + 1);
+            step = λ (_: Ops, x: i32, k: Cont(i32)) => cont.resume(k, x + 1);
 
             work = λ (ops: Ops) i32 => (
               a = await step(ops, 10);
@@ -44,13 +44,13 @@ class CoroutineTests(unittest.TestCase):
         # `await` calls a function whose last parameter is a `Cont(T)` and
         # whose result is unit.
         failures = {
-            "step = λ (x: i32) => ();\nbad = λ () => await step();": "type-mismatch",
+            "step = λ (_: i32) => ();\nbad = λ () => await step();": "type-mismatch",
             "step = λ () => ();\nbad = λ () => await step();": "type-mismatch",
-            "step = λ (x: i32) => ();\nbad = λ () => await step(1);": "argument-count",
-            "step = λ (x: i32, y: i32) => ();\nbad = λ () => await step(1);": (
+            "step = λ (_: i32) => ();\nbad = λ () => await step(1);": "argument-count",
+            "step = λ (_: i32, _: i32) => ();\nbad = λ () => await step(1);": (
                 "type-mismatch"
             ),
-            "step = λ (k: Cont(i32)) i32 => 0;\nbad = λ () i32 => await step();": (
+            "step = λ (_: Cont(i32)) i32 => 0;\nbad = λ () i32 => await step();": (
                 "type-mismatch"
             ),
         }
