@@ -11,3 +11,10 @@ py_binary(
     name = "pin_grammar",
     srcs = ["pin_grammar.py"],
 )
+
+# `bazelisk run //editors/zed:write_snippets` writes snippets/volute.json from
+# Lean's abbreviations.
+py_binary(
+    name = "write_snippets",
+    srcs = ["write_snippets.py"],
+)
