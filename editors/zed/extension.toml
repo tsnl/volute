@@ -9,5 +9,5 @@ description = "Syntax highlighting for Volute"
 # changed the parser.
 [grammars.volute]
 repository = "https://github.com/tsnl/volute"
-rev = "f0eba7b20d14225ef5280b6048b12394da704885"
+rev = "92a00b43d411d1f21ac5fd45c4c06069b7f56f49"
 path = "tree-sitter-volute"
