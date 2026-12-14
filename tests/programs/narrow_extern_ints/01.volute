@@ -10,7 +10,7 @@ dirty_i16 = extern Π () i16 from "host_dirty_i16";
 
 echo_i8 = extern Π (x: i8) i32 from "host_echo_i8";
 
-main = λ () => (
+main = λ! () => (
   b = if (dirty_bool()) 1000 else 0;
   small = dirty_i8();
   byte = dirty_u8();
@@ -18,4 +18,4 @@ main = λ () => (
   print(fmt("{}\n", b + echo_i8(small) + i32(byte) + i32(wide)))
 );
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";

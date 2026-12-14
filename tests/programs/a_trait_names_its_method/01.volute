@@ -17,11 +17,11 @@ impl _ = B(S) { name = λ (it) => "b" };
 
 both = λ [T: Type, impl a: A(T), impl b: B(T)] (value: T) Text => text.concat(a.name(value), b.name(value));
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
 
-show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-main = λ () => (
+main = λ! () => (
   show(fmt("{}{}{}", name_a(S {}), name_b(S {}), both(S {})));
   show(twice(S {}, 7));
   show(twice(S {}, 8))

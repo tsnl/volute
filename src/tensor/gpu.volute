@@ -13,7 +13,11 @@ import {
 # and cached compute pipelines, enabling f16 and cooperative matrices when present).
 GpuContext = struct { device: WgpuDevice };
 
-new_gpu_context = λ () GpuContext => (
+# Finding a device has an effect: which one there is depends on the machine.
+# What is computed on it does not. An operation fills a buffer that nothing
+# else has seen and gives it as a tensor, which is never written again, so
+# each `trust` below holds.
+new_gpu_context = λ! () GpuContext => (
   source = include_str("shaders/kernels.wgsl");
   GpuContext { device = device_create(source) }
 );
@@ -30,7 +34,7 @@ impl _ = TensorContext(GpuContext, GpuTensor) {
     if (span.len(data) != n)
       trap()
     else (
-      buf = buffer_upload(ctx.device, span.raw(data), n);
+      buf = trust(λ! () => buffer_upload(ctx.device, span.raw(data), n));
       gpu_dense(ctx, buf, dims)
     )
   ),
@@ -39,8 +43,13 @@ impl _ = TensorContext(GpuContext, GpuTensor) {
 
 gpu_full = λ (ctx: GpuContext, dims: Span(usize), value: f32) GpuTensor => (
   n = shape_numel(dims);
-  buf = buffer_alloc(ctx.device, n);
-  dispatch_fill(ctx.device, u32(n), value, buf);
+  buf = trust(
+    λ! () => (
+      buf = buffer_alloc(ctx.device, n);
+      dispatch_fill(ctx.device, u32(n), value, buf);
+      buf
+    ),
+  );
   gpu_dense(ctx, buf, dims)
 );
 
@@ -54,8 +63,13 @@ gpu_contiguous = λ (it: GpuTensor) GpuTensor => if (it.offset == 0 and is_conti
 to_cpu = λ (it: GpuTensor) CpuTensor => (
   dense = gpu_contiguous(it);
   n = shape_numel(dense.shape);
-  host = span.alloc(n, the(f32, 0.0));
-  readback(dense.ctx.device, dense.buf, span.raw(host), n);
+  host = trust(
+    λ! () => (
+      host = span.alloc(n, the(f32, 0.0));
+      readback(dense.ctx.device, dense.buf, span.raw(host), n);
+      host
+    ),
+  );
   from_span(Cpu {}, host, dense.shape)
 );
 
@@ -193,29 +207,34 @@ gpu_unary = λ (x: GpuTensor, op: GpuUnaryOp) GpuTensor => (
     trap()
   else (
     n = shape_numel(x.shape);
-    out_buf = buffer_alloc(x.ctx.device, n);
-    (
-      if (n > 0) (
-        p = span.alloc(20, the(i32, 0));
-        p = span.set(p, 0, i32(n));
-        p = span.set(p, 1, unary_code(op));
-        p = span.set(p, 2, i32(rank));
-        p = span.set(p, 3, i32(x.offset));
-        p = pack_shape(p, 4, x.shape, 0);
-        p = pack_strides(p, 12, x.strides, 0);
-        dispatch2(
-          x.ctx.device,
-          pipeline_code(GpuPipeline.Unary),
-          span.raw(p),
-          20,
-          x.buf,
-          out_buf,
-          groups(n, 64),
-          1,
-          1,
-        )
-      ) else
-        ()
+    out_buf = trust(
+      λ! () => (
+        out_buf = buffer_alloc(x.ctx.device, n);
+        (
+          if (n > 0) (
+            p = span.alloc(20, the(i32, 0));
+            p = span.set(p, 0, i32(n));
+            p = span.set(p, 1, unary_code(op));
+            p = span.set(p, 2, i32(rank));
+            p = span.set(p, 3, i32(x.offset));
+            p = pack_shape(p, 4, x.shape, 0);
+            p = pack_strides(p, 12, x.strides, 0);
+            dispatch2(
+              x.ctx.device,
+              pipeline_code(GpuPipeline.Unary),
+              span.raw(p),
+              20,
+              x.buf,
+              out_buf,
+              groups(n, 64),
+              1,
+              1,
+            )
+          ) else
+            ()
+        );
+        out_buf
+      ),
     );
     gpu_dense(x.ctx, out_buf, x.shape)
   )
@@ -233,32 +252,37 @@ gpu_binary = λ (a: GpuTensor, b: GpuTensor, op: GpuBinaryOp) GpuTensor =>
       sa = broadcast_strides(a.shape, a.strides, out_shape);
       sb = broadcast_strides(b.shape, b.strides, out_shape);
       n = shape_numel(out_shape);
-      out_buf = buffer_alloc(a.ctx.device, n);
-      (
-        if (n > 0) (
-          p = span.alloc(29, the(i32, 0));
-          p = span.set(p, 0, i32(n));
-          p = span.set(p, 1, binary_code(op));
-          p = span.set(p, 2, i32(rank));
-          p = span.set(p, 3, i32(a.offset));
-          p = span.set(p, 4, i32(b.offset));
-          p = pack_shape(p, 5, out_shape, 0);
-          p = pack_strides(p, 13, sa, 0);
-          p = pack_strides(p, 21, sb, 0);
-          dispatch3(
-            a.ctx.device,
-            pipeline_code(GpuPipeline.Binary),
-            span.raw(p),
-            29,
-            a.buf,
-            b.buf,
-            out_buf,
-            groups(n, 64),
-            1,
-            1,
-          )
-        ) else
-          ()
+      out_buf = trust(
+        λ! () => (
+          out_buf = buffer_alloc(a.ctx.device, n);
+          (
+            if (n > 0) (
+              p = span.alloc(29, the(i32, 0));
+              p = span.set(p, 0, i32(n));
+              p = span.set(p, 1, binary_code(op));
+              p = span.set(p, 2, i32(rank));
+              p = span.set(p, 3, i32(a.offset));
+              p = span.set(p, 4, i32(b.offset));
+              p = pack_shape(p, 5, out_shape, 0);
+              p = pack_strides(p, 13, sa, 0);
+              p = pack_strides(p, 21, sb, 0);
+              dispatch3(
+                a.ctx.device,
+                pipeline_code(GpuPipeline.Binary),
+                span.raw(p),
+                29,
+                a.buf,
+                b.buf,
+                out_buf,
+                groups(n, 64),
+                1,
+                1,
+              )
+            ) else
+              ()
+          );
+          out_buf
+        ),
       );
       gpu_dense(a.ctx, out_buf, out_shape)
     )
@@ -270,19 +294,24 @@ gpu_binary_scalar = λ (a: GpuTensor, s: f32, op: GpuBinaryOp) GpuTensor => (
     trap()
   else (
     n = shape_numel(a.shape);
-    out_buf = buffer_alloc(a.ctx.device, n);
-    (
-      if (n > 0) (
-        p = span.alloc(21, the(i32, 0));
-        p = span.set(p, 0, i32(n));
-        p = span.set(p, 1, binary_code(op));
-        p = span.set(p, 2, i32(rank));
-        p = span.set(p, 3, i32(a.offset));
-        p = pack_shape(p, 5, a.shape, 0);
-        p = pack_strides(p, 13, a.strides, 0);
-        dispatch_scalar(a.ctx.device, span.raw(p), 21, s, a.buf, out_buf, groups(n, 64))
-      ) else
-        ()
+    out_buf = trust(
+      λ! () => (
+        out_buf = buffer_alloc(a.ctx.device, n);
+        (
+          if (n > 0) (
+            p = span.alloc(21, the(i32, 0));
+            p = span.set(p, 0, i32(n));
+            p = span.set(p, 1, binary_code(op));
+            p = span.set(p, 2, i32(rank));
+            p = span.set(p, 3, i32(a.offset));
+            p = pack_shape(p, 5, a.shape, 0);
+            p = pack_strides(p, 13, a.strides, 0);
+            dispatch_scalar(a.ctx.device, span.raw(p), 21, s, a.buf, out_buf, groups(n, 64))
+          ) else
+            ()
+        );
+        out_buf
+      ),
     );
     gpu_dense(a.ctx, out_buf, a.shape)
   )
@@ -295,31 +324,36 @@ gpu_reduce_axis = λ (x: GpuTensor, axis: usize, op: GpuReduceOp) GpuTensor => (
   else (
     out_shape = replace_axis(x.shape, axis, 1);
     out_n = shape_numel(out_shape);
-    out_buf = buffer_alloc(x.ctx.device, out_n);
-    (
-      if (out_n > 0) (
-        p = span.alloc(22, the(i32, 0));
-        p = span.set(p, 0, i32(out_n));
-        p = span.set(p, 1, reduce_code(op));
-        p = span.set(p, 2, i32(rank));
-        p = span.set(p, 3, i32(x.offset));
-        p = span.set(p, 4, i32(x.shape[axis]));
-        p = span.set(p, 5, i32(x.strides[axis]));
-        p = pack_shape(p, 6, out_shape, 0);
-        p = pack_strides(p, 14, x.strides, 0);
-        dispatch2(
-          x.ctx.device,
-          pipeline_code(GpuPipeline.ReduceAxis),
-          span.raw(p),
-          22,
-          x.buf,
-          out_buf,
-          groups(out_n, 64),
-          1,
-          1,
-        )
-      ) else
-        ()
+    out_buf = trust(
+      λ! () => (
+        out_buf = buffer_alloc(x.ctx.device, out_n);
+        (
+          if (out_n > 0) (
+            p = span.alloc(22, the(i32, 0));
+            p = span.set(p, 0, i32(out_n));
+            p = span.set(p, 1, reduce_code(op));
+            p = span.set(p, 2, i32(rank));
+            p = span.set(p, 3, i32(x.offset));
+            p = span.set(p, 4, i32(x.shape[axis]));
+            p = span.set(p, 5, i32(x.strides[axis]));
+            p = pack_shape(p, 6, out_shape, 0);
+            p = pack_strides(p, 14, x.strides, 0);
+            dispatch2(
+              x.ctx.device,
+              pipeline_code(GpuPipeline.ReduceAxis),
+              span.raw(p),
+              22,
+              x.buf,
+              out_buf,
+              groups(out_n, 64),
+              1,
+              1,
+            )
+          ) else
+            ()
+        );
+        out_buf
+      ),
     );
     gpu_dense(x.ctx, out_buf, out_shape)
   )
@@ -331,14 +365,19 @@ gpu_sum_all = λ (x: GpuTensor) GpuTensor => (
     trap()
   else (
     n = shape_numel(x.shape);
-    out_buf = buffer_alloc(x.ctx.device, 1);
     p = span.alloc(19, the(i32, 0));
     p = span.set(p, 0, i32(n));
     p = span.set(p, 1, i32(rank));
     p = span.set(p, 2, i32(x.offset));
     p = pack_shape(p, 3, x.shape, 0);
     p = pack_strides(p, 11, x.strides, 0);
-    dispatch2(x.ctx.device, pipeline_code(GpuPipeline.SumAll), span.raw(p), 19, x.buf, out_buf, 1, 1, 1);
+    out_buf = trust(
+      λ! () => (
+        out_buf = buffer_alloc(x.ctx.device, 1);
+        dispatch2(x.ctx.device, pipeline_code(GpuPipeline.SumAll), span.raw(p), 19, x.buf, out_buf, 1, 1, 1);
+        out_buf
+      ),
+    );
     gpu_dense(x.ctx, out_buf, span.alloc(0, the(usize, 0)))
   )
 );
@@ -362,38 +401,43 @@ gpu_matmul = λ (a: GpuTensor, b: GpuTensor) GpuTensor =>
       k_len = a.shape[na - 1];
       n = b.shape[nb - 1];
       out_n = batch_n * m * n;
-      out_buf = buffer_alloc(a.ctx.device, out_n);
-      (
-        if (out_n > 0) (
-          p = span.alloc(29, the(i32, 0));
-          p = span.set(p, 0, i32(batch_n));
-          p = span.set(p, 1, i32(m));
-          p = span.set(p, 2, i32(k_len));
-          p = span.set(p, 3, i32(n));
-          p = span.set(p, 4, i32(a.offset));
-          p = span.set(p, 5, i32(b.offset));
-          p = span.set(p, 6, i32(a.strides[na - 2]));
-          p = span.set(p, 7, i32(a.strides[na - 1]));
-          p = span.set(p, 8, i32(b.strides[nb - 2]));
-          p = span.set(p, 9, i32(b.strides[nb - 1]));
-          p = span.set(p, 10, i32(batch_dims));
-          p = pack_shape(p, 11, batch_shape, 0);
-          p = pack_strides(p, 17, sa_batch, 0);
-          p = pack_strides(p, 23, sb_batch, 0);
-          dispatch3(
-            a.ctx.device,
-            pipeline_code(GpuPipeline.MatMul),
-            span.raw(p),
-            29,
-            a.buf,
-            b.buf,
-            out_buf,
-            groups(n, 16),
-            groups(m, 16),
-            u32(batch_n),
-          )
-        ) else
-          ()
+      out_buf = trust(
+        λ! () => (
+          out_buf = buffer_alloc(a.ctx.device, out_n);
+          (
+            if (out_n > 0) (
+              p = span.alloc(29, the(i32, 0));
+              p = span.set(p, 0, i32(batch_n));
+              p = span.set(p, 1, i32(m));
+              p = span.set(p, 2, i32(k_len));
+              p = span.set(p, 3, i32(n));
+              p = span.set(p, 4, i32(a.offset));
+              p = span.set(p, 5, i32(b.offset));
+              p = span.set(p, 6, i32(a.strides[na - 2]));
+              p = span.set(p, 7, i32(a.strides[na - 1]));
+              p = span.set(p, 8, i32(b.strides[nb - 2]));
+              p = span.set(p, 9, i32(b.strides[nb - 1]));
+              p = span.set(p, 10, i32(batch_dims));
+              p = pack_shape(p, 11, batch_shape, 0);
+              p = pack_strides(p, 17, sa_batch, 0);
+              p = pack_strides(p, 23, sb_batch, 0);
+              dispatch3(
+                a.ctx.device,
+                pipeline_code(GpuPipeline.MatMul),
+                span.raw(p),
+                29,
+                a.buf,
+                b.buf,
+                out_buf,
+                groups(n, 16),
+                groups(m, 16),
+                u32(batch_n),
+              )
+            ) else
+              ()
+          );
+          out_buf
+        ),
       );
       gpu_dense(a.ctx, out_buf, out_shape)
     )
@@ -410,7 +454,7 @@ groups = λ (n: usize, wg: usize) u32 => u32((n + wg - 1) / wg);
 #
 WgpuDevice = extern struct;
 
-device_create = extern Π (wgsl: Text) WgpuDevice from "volute_wgpu__device_create";
+device_create = extern Π! (wgsl: Text) WgpuDevice from "volute_wgpu__device_create";
 
 device_same = extern Π (a: WgpuDevice, b: WgpuDevice) bool from "volute_wgpu__device_same";
 
@@ -420,16 +464,16 @@ device_has_coop_matrix = extern Π (it: WgpuDevice) bool from "volute_wgpu__devi
 
 WgpuBuffer = extern struct;
 
-buffer_alloc = extern Π (dev: WgpuDevice, count: usize) WgpuBuffer from "volute_wgpu__buffer_alloc";
+buffer_alloc = extern Π! (dev: WgpuDevice, count: usize) WgpuBuffer from "volute_wgpu__buffer_alloc";
 
-buffer_upload = extern Π (dev: WgpuDevice, data: Ptr(f32), count: usize) WgpuBuffer from "volute_wgpu__buffer_upload";
+buffer_upload = extern Π! (dev: WgpuDevice, data: Ptr(f32), count: usize) WgpuBuffer from "volute_wgpu__buffer_upload";
 
-readback = extern Π (dev: WgpuDevice, buf: WgpuBuffer, dst: Ptr(f32), count: usize) unit from "volute_wgpu__buffer_readback";
+readback = extern Π! (dev: WgpuDevice, buf: WgpuBuffer, dst: Ptr(f32), count: usize) unit from "volute_wgpu__buffer_readback";
 
-dispatch_fill = extern Π (dev: WgpuDevice, count: u32, value: f32, out: WgpuBuffer) unit from "volute_wgpu__dispatch_fill";
+dispatch_fill = extern Π! (dev: WgpuDevice, count: u32, value: f32, out: WgpuBuffer) unit from "volute_wgpu__dispatch_fill";
 
 dispatch2 =
-  extern Π (
+  extern Π! (
     dev: WgpuDevice,
     pipeline_id: u32,
     params: Ptr(i32),
@@ -442,7 +486,7 @@ dispatch2 =
   ) unit from "volute_wgpu__dispatch2";
 
 dispatch_scalar =
-  extern Π (
+  extern Π! (
     dev: WgpuDevice,
     params: Ptr(i32),
     params_len: usize,
@@ -453,7 +497,7 @@ dispatch_scalar =
   ) unit from "volute_wgpu__dispatch_scalar";
 
 dispatch3 =
-  extern Π (
+  extern Π! (
     dev: WgpuDevice,
     pipeline_id: u32,
     params: Ptr(i32),

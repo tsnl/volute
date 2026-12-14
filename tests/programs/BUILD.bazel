@@ -52,6 +52,11 @@ DEPS = {
     "trmc_forced_unwind_drops_partial_chain_zero_leaks/01": [":guard"],
 }
 
+# The files a program includes.
+DATA = {
+    "included_bytes/01": ["included_bytes/bytes.bin"],
+}
+
 # A program prints exactly its .out file and leaks nothing, or, without one,
 # fails.
 [
@@ -62,6 +67,10 @@ DEPS = {
             [src.removesuffix(".volute") + ".out"],
             allow_empty = True,
         ) or [None])[0],
+        data = DATA.get(
+            src.removesuffix(".volute"),
+            [],
+        ),
         deps = DEPS.get(
             src.removesuffix(".volute"),
             [],

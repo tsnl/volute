@@ -37,6 +37,6 @@ total = λ [S: Type, impl s: Shape(S)] (shape: S) i32 => twice(shape);
 
 sized = λ [S: Type, impl z: Sized(S)] (shape: S) i32 => area(shape) + 1;
 
-main = λ () => print(fmt("{}\n", box_area(Box(Rect) { value = Rect { w = 2, h = 5 } })));
+main = λ! () => print(fmt("{}\n", box_area(Box(Rect) { value = Rect { w = 2, h = 5 } })));
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";

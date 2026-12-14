@@ -11,7 +11,7 @@ import {
 #
 # Entry Point
 #
-main = λ () => (
+main = λ! () => (
   cpu = Cpu {};
   gpu = new_gpu_context();
   print(fmt("wgpu-native ready (f16={}, cooperative_matrix={})\n", has_f16(gpu), has_cooperative_matrix(gpu)));
@@ -150,4 +150,4 @@ fd_loop = λ (
     fd_loop(cpu, x, y, dims, base, b1, w2, b2, eps, span.set(grad, i, (lp - lm) / (2.0 * eps)), i + 1)
   );
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";

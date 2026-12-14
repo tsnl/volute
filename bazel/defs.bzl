@@ -15,15 +15,16 @@ load("@rules_python//python:defs.bzl", "py_test")
 # Public API
 #
 
-def volute_binary(name, src, entry = "main", deps = [], **kwargs):
+def volute_binary(name, src, entry = "main", deps = [], data = [], **kwargs):
     """An executable that runs `entry`, in the program that `src` begins.
 
     `deps` are the `volute_library` targets `src` imports, and the
-    `cc_library` targets that define its externs.
+    `cc_library` targets that define its externs. `data` are the files `src`
+    reads with `include_str` and `include_bytes`.
     """
-    _volute_program(name, src, entry, deps, kwargs)
+    _volute_program(name, src, entry, deps, data, kwargs)
 
-def volute_test(name, src, out = None, entry = "main", deps = [], **kwargs):
+def volute_test(name, src, out = None, entry = "main", deps = [], data = [], **kwargs):
     """A test that runs a program like `volute_binary`'s and checks how it ends.
 
     Args:
@@ -34,10 +35,11 @@ def volute_test(name, src, out = None, entry = "main", deps = [], **kwargs):
         it, the program must fail: trap or exit non-zero.
       entry: the function the program runs.
       deps: as `volute_binary`'s.
+      data: as `volute_binary`'s.
       **kwargs: what every test takes, such as `tags`.
     """
     program = name + "_program"
-    _volute_program(program, src, entry, deps, {"testonly": True})
+    _volute_program(program, src, entry, deps, data, {"testonly": True, "tags": kwargs.get("tags", [])})
     runner = Label("//bazel:run_program.py")
     py_test(
         name = name,
@@ -71,7 +73,7 @@ volute_library = rule(
     attrs = {
         "srcs": attr.label_list(
             allow_files = True,
-            doc = "`.volute` modules, and the files they read with `include_str`.",
+            doc = "`.volute` modules, and the files they read with `include_str` and `include_bytes`.",
         ),
         "deps": attr.label_list(
             providers = [[VoluteInfo], [CcInfo]],
@@ -88,12 +90,14 @@ def _volute_srcs(deps):
 # Programs
 #
 
-def _volute_program(name, src, entry, deps, kwargs):
+def _volute_program(name, src, entry, deps, data, kwargs):
     _volute_compile(
         name = name + "_volute",
         src = src,
         entry = entry,
         deps = deps,
+        data = data,
+        tags = kwargs.get("tags", []),
         visibility = ["//visibility:private"],
     )
     cc_binary(
@@ -117,7 +121,7 @@ def _volute_compile_impl(ctx):
     ctx.actions.run(
         executable = ctx.executable._compiler,
         arguments = [args],
-        inputs = depset([ctx.file.src], transitive = [_volute_srcs(ctx.attr.deps)]),
+        inputs = depset([ctx.file.src] + ctx.files.data, transitive = [_volute_srcs(ctx.attr.deps)]),
         outputs = outputs.values(),
         mnemonic = "VoluteCompile",
         progress_message = "Compiling Volute %{label}",
@@ -198,6 +202,7 @@ _volute_compile = rule(
         "src": attr.label(mandatory = True, allow_single_file = [".volute"]),
         "entry": attr.string(default = "main"),
         "deps": attr.label_list(providers = [[VoluteInfo], [CcInfo]]),
+        "data": attr.label_list(allow_files = True),
         "_compiler": attr.label(
             default = Label("//volute:volutec"),
             executable = True,

@@ -19,9 +19,9 @@ class CoroutineTests(unittest.TestCase):
         src = textwrap.dedent("""\
             Ops = struct {};
 
-            step = λ (ops: Ops, x: i32, k: Cont(i32)) => cont.resume(k, x + 1);
+            step = λ! (ops: Ops, x: i32, k: Cont(i32)) => cont.resume(k, x + 1);
 
-            work = λ (ops: Ops) i32 => (
+            work = λ! (ops: Ops) i32 => (
               a = await step(ops, 10);
               b = await ops:step(a);
               b
@@ -44,15 +44,18 @@ class CoroutineTests(unittest.TestCase):
         # `await` calls a function whose last parameter is a `Cont(T)` and
         # whose result is unit.
         failures = {
-            "step = λ (x: i32) => ();\nbad = λ () => await step();": "type-mismatch",
-            "step = λ () => ();\nbad = λ () => await step();": "type-mismatch",
-            "step = λ (x: i32) => ();\nbad = λ () => await step(1);": "argument-count",
-            "step = λ (x: i32, y: i32) => ();\nbad = λ () => await step(1);": (
+            "step = λ (x: i32) => ();\nbad = λ! () => await step();": "type-mismatch",
+            "step = λ () => ();\nbad = λ! () => await step();": "type-mismatch",
+            "step = λ (x: i32) => ();\nbad = λ! () => await step(1);": "argument-count",
+            "step = λ (x: i32, y: i32) => ();\nbad = λ! () => await step(1);": (
                 "type-mismatch"
             ),
-            "step = λ (k: Cont(i32)) i32 => 0;\nbad = λ () i32 => await step();": (
+            "step = λ (k: Cont(i32)) i32 => 0;\nbad = λ! () i32 => await step();": (
                 "type-mismatch"
             ),
+            # A task is suspended only by a function that says it has an effect.
+            "step = λ (x: i32, k: Cont(i32)) => ();\n"
+            "bad = λ (x: i32) i32 => await step(x);": "effect-in-pure",
         }
         for text, id_ in failures.items():
             with self.subTest(text=text), self.assertRaises(UserError) as raised:
@@ -80,11 +83,11 @@ class CoroutineTests(unittest.TestCase):
         # A call that may suspend with a counted local live across it is an
         # `invoke`, whose landing pad drops the local when the task is cancelled.
         suspending = main_program(
-            "task.run(task.start(λ () => show(held(41)), task.default_stack_size))",
+            "task.run(task.start(λ! () => show(held(41)), task.default_stack_size))",
             textwrap.dedent("""\
-                step = λ (x: i32, k: Cont(i32)) => cont.resume(k, x + 1);
-                wait = λ (x: i32) i32 => await step(x);
-                held = λ (n: i32) i32 => (
+                step = λ! (x: i32, k: Cont(i32)) => cont.resume(k, x + 1);
+                wait = λ! (x: i32) i32 => await step(x);
+                held = λ! (n: i32) i32 => (
                   box = arc.new(n);
                   wait(1) + arc.get(box)
                 );
@@ -100,7 +103,7 @@ class CoroutineTests(unittest.TestCase):
 
         # Windows targets emit SEH personality (`__gcc_personality_seh0`).
         win_src = main_program(
-            "task.run(task.start(λ () => (), task.default_stack_size))"
+            "task.run(task.start(λ! () => (), task.default_stack_size))"
         )
         win_ir = llvm.emit(
             compile_text(
@@ -130,7 +133,7 @@ class CoroutineTests(unittest.TestCase):
         decls = GUARD + textwrap.dedent("""\
             List = enum { Nil, Cons { g: Guard, label: Text, n: i64, tail: Arc(List) } };
 
-            step = λ (n: i64, k: Cont(i64)) =>
+            step = λ! (n: i64, k: Cont(i64)) =>
               if (n == 3) (
                 _ = k;
                 print("abort_at_3\\n")
@@ -151,7 +154,7 @@ class CoroutineTests(unittest.TestCase):
                   }),
                 );
 
-            trmc_map = λ (xs: Arc(List)) Arc(List) =>
+            trmc_map = λ! (xs: Arc(List)) Arc(List) =>
               match (arc.get(xs)) {
                 List.Nil => arc.new(List.Nil),
                 List.Cons { g, label, n, tail } => (
@@ -166,7 +169,7 @@ class CoroutineTests(unittest.TestCase):
                 ),
               };
 
-            drive = λ () => (
+            drive = λ! () => (
               xs = build(4, arc.new(List.Nil));
               _ = trmc_map(xs);
               print("UNREACHABLE\\n")

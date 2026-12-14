@@ -877,6 +877,10 @@ class Body:
                     self.lift(o) for o in operands_ if not isinstance(o, Static)
                 )
                 return Call(copy.name, passed, copy.result)
+            case core.PrimValue(
+                primitive=core.Supplied(name="trust", is_intrinsic=True)
+            ):
+                return self.trusted(arguments[-1], env)
             case core.PrimValue(primitive=primitive, arguments=before) if (
                 not isinstance(primitive, core.TypeFormer)
             ):
@@ -884,6 +888,13 @@ class Body:
             case _:
                 values = tuple(core.evaluate(a, env) for a in arguments)
                 return core.apply(function, values)
+
+    def trusted(self, action: core.Term, env: core.Env) -> Residual:
+        """`trust(action)` is a call of `action`. One written there as a
+        function is its body, with no function value made for it."""
+        if isinstance(action, core.Lam):
+            return self.residual(action.body, env)
+        return self.call(self.residual(action, env), (), env)
 
     def arguments(
         self,

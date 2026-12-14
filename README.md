@@ -32,14 +32,14 @@ total = λ [T: Type, impl a: Area(T)] (items: Arc(List(T)), acc: f32) f32 => mat
   List(T).Cons { head, tail } => total(tail, acc + a.area(head)),
 };
 
-main = λ () => (
+main = λ! () => (
   size = Vec2 { x = 3.0, y = 4.0 }:scale(2.0);
   rest = arc.new(List(Shape).Cons { head = Shape.Rect { size = size }, tail = arc.new(List(Shape).Nil) });
   shapes = arc.new(List(Shape).Cons { head = Shape.Circle { radius = 2.0 }, tail = rest });
   print(fmt("size={} total={}\n", size, total(shapes, 0.0)))
 );
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
 ```
 
 - **Everything is a value**: a function, a type and a typeclass are all bound
@@ -61,6 +61,10 @@ print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
   Recursive types drop in O(1) stack, dying boxes are reused in place, and
   recursion that ends in a constructor, such as `map` over a list, runs in
   O(1) stack. A function is a value too, holding what it mentions.
+- **Effects in the type**: a function that prints, reads the clock or drives
+  a device is a `λ!`, of type `Π!`, and a `λ` calls none: what it gives
+  depends on its arguments alone, so it may run while compiling. `trust`
+  takes a function on its word where its effects cannot be seen from outside.
 - **Static guarantees**: generic code is held to what its `impl` parameters
   give it; `match` is exhaustive; `perceus.verify` statically checks ownership
   balance on every path; the grammar is conflict-free LR(1).

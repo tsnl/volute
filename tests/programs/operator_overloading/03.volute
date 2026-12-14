@@ -51,11 +51,11 @@ clamp = λ [T: Type, impl o: Ord(T)] (x: T, lo: T, hi: T) T =>
 
 sum_negated = λ (a: Vec2, b: Vec2) Vec2 => a + -b;
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
 
-show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-main = λ () => (
+main = λ! () => (
   f = Flag { on = true };
   show((!f).on)
 );

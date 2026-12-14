@@ -52,7 +52,7 @@ Cat = struct {};
 
 impl _ = Named(Cat) { name = λ (it) => "cat" };
 
-main = λ () => (
+main = λ! () => (
   dog = Dog { age = 3 };
   print(fmt("{}\n", name_of(dog)));
   print(fmt("{}\n", whisper(dog)));
@@ -63,4 +63,4 @@ main = λ () => (
   print(fmt("{}\n", name_of(Pair(Dog, Cat) { first = dog, second = Cat {} })))
 );
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";

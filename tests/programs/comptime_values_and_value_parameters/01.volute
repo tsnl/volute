@@ -52,11 +52,11 @@ dot_from = λ [n: usize] (a: Buf(i32, n), b: Buf(i32, n), i: usize, total: i32) 
 
 dot = λ [n: usize] (a: Buf(i32, n), b: Buf(i32, n)) i32 => dot_from(a, b, 0, 0);
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
 
-show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-main = λ () => (
+main = λ! () => (
   a = Buf(i32, 3) { data = [1, 2, 3] };
   b = Buf(i32, 1 + 2) { data = [4, 5, 6] };
   t1 = tagged(i32, 9, 5);

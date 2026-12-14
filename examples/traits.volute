@@ -1,6 +1,6 @@
 # Typeclasses, instances, and an instance made from another.
 
-main = λ () => (
+main = λ! () => (
   point = Point { x = 2, y = 3 };
   labelled = LabelledPoint { point = point, label = "origin-ish" };
   print(fmt("{} {}\n", greet(labelled), labelled.point))
@@ -25,4 +25,4 @@ Point = struct { x: i32, y: i32 };
 # A type displays itself through its parts.
 impl _ = Display(Point) { display = λ (it) => fmt("({}, {})", it.x, it.y) };
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";

@@ -4,6 +4,7 @@ A reference for Volute's syntax, type system, memory model, and toolchain.
 
 - [Bindings and values](#bindings-and-values)
 - [Functions and function types](#functions-and-function-types)
+- [Effects](#effects)
 - [Structs and enums](#structs-and-enums)
 - [Pattern matching, blocks, and control flow](#pattern-matching-blocks-and-control-flow)
 - [Typeclasses and instances](#typeclasses-and-instances)
@@ -41,9 +42,9 @@ type it names. Where a literal alone leaves its type open, the prelude's `the`
 states it: `the(usize, 0)`.
 
 A name has one binding in its module, and bindings may come in any order. A
-top-level binding is worked out while compiling, so it cannot call the host.
-The program starts in the entry file's `main`, a function of no arguments,
-whose result, if it gives one, is dropped.
+top-level binding is worked out while compiling, so nothing in it has an
+[effect](#effects). The program starts in the entry file's `main`, a function
+of no arguments, whose result, if it gives one, is dropped.
 
 ## Functions and function types
 
@@ -65,11 +66,12 @@ marked `impl`, found by [instance search](#typeclasses-and-instances):
 
 ```volute
 identity = λ [T: Type] (value: T) T => value;
-show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 ```
 
 `identity(3)` passes `i32` for `T`. After a square pack, a parenthesis opens
-the round pack.
+the round pack. `show` prints, so it is a `λ!`: a function with an
+[effect](#effects).
 
 A function with only a square pack is a value for each choice of its
 arguments: it is applied wherever it is named, and worked out while compiling.
@@ -102,6 +104,78 @@ Where the expected type gives a parameter's type, a function may leave it out:
 a name.
 
 A parameter named `_` is not bound.
+
+## Effects
+
+A function has an **effect** when a call of it does what its result does not
+show: it prints, reads a clock, or changes something the host holds. Such a
+function says so on its first line. `λ!` is a function with an effect, and
+`Π!` is the type of one:
+
+```volute
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+
+greet = λ! (name: Text) => print(fmt("hello, {}\n", name));
+
+each = λ! (names: Span(Text), index: usize, f: Π! (name: Text) unit) unit =>
+  if (index >= span.len(names))
+    ()
+  else (
+    f(names[index]);
+    each(names, index + 1, f)
+  );
+```
+
+A `λ` has none. What it gives depends on its arguments alone, so a call of it
+may run while compiling, or be made twice or not at all, and nothing but time
+tells.
+
+- A `λ` calls no function that has an effect: not an extern, not a function
+  it is handed, as `f` above, and not a function of an instance. It does not
+  `await`. A call that breaks this is an error where it is written, which
+  says to write the function `λ!`.
+- The effect is in the type, not in the name: `Π (x: i32) i32` and
+  `Π! (x: i32) i32` are two types, and neither stands for the other. A
+  typeclass says which its functions are, for every instance. To hand a
+  function with no effect to one that takes a `Π!`, write
+  `λ! (x) => f(x)`.
+- An effect happens while the program runs. Nothing that is worked out while
+  compiling has one: a top-level binding, what a type mentions, a function
+  with only a square pack, and a function that gives a type.
+- Making a function is not calling it. A `λ` may make a `λ!`, hold one in a
+  struct, and pass one on:
+
+  ```volute
+  logger = λ (prefix: Text) Π! (line: Text) unit => λ! (line: Text) => print(fmt("{}: {}\n", prefix, line));
+  ```
+
+- A `λ!` need not have an effect, and a program's `main` may be either.
+- An extern is what its type says, and the compiler trusts that as it trusts
+  the rest of the type: `extern Π` is a promise that the host's function has
+  no effect.
+
+### `trust`
+
+Some functions have no effect that their caller could see, and are written
+with ones that do: a sum worked out on the GPU, a table filled in place.
+`trust(action)` calls `action`, a `Π! () T`, where no effect is allowed, and
+gives its `T`:
+
+```volute
+squares = λ (gpu: Gpu, values: Span(f32)) Span(f32) => trust(
+  λ! () => (
+    target = buffer(gpu, span.len(values));
+    run(gpu, square_kernel, upload(gpu, values), target);
+    download(gpu, target)
+  ),
+);
+```
+
+It is a promise the compiler does not check: only the result tells a run of
+`action` from no run, or from two. Here the buffers are made inside and never
+seen outside, and the same values always give the same squares. An `action`
+that is written at the call, as this one is, costs nothing: its body is the
+call. What is taken on trust does not run while compiling.
 
 ## Structs and enums
 
@@ -178,7 +252,7 @@ Parentheses make a block. Bindings and expressions run in order, each ended by
 like the empty pair `()`, is the unit value:
 
 ```volute
-main = λ () => (
+main = λ! () => (
   point = Point { x = 2, y = 3 };
   print(fmt("{}\n", point.x + point.y));
   point.x * point.y
@@ -471,15 +545,19 @@ from a function of no arguments, and `task.run(t)` runs it until it finishes or
 suspends:
 
 ```volute
-add_one = λ (x: i32, k: Cont(i32)) => cont.resume(k, x + 1);
+add_one = λ! (x: i32, k: Cont(i32)) => cont.resume(k, x + 1);
 
-work = λ (seed: i32) => (
+work = λ! (seed: i32) => (
   v = await add_one(seed);
   print(fmt("{}\n", v))
 );
 
-main = λ () => task.run(task.start(λ () => work(5), task.default_stack_size));
+main = λ! () => task.run(task.start(λ! () => work(5), task.default_stack_size));
 ```
+
+Starting, running and resuming a task each have an [effect](#effects), as
+`await` does, since a task is used once: `task.start`, `task.run`,
+`cont.resume` and `cont.bind` are `Π!`, and a function that awaits is a `λ!`.
 
 `await f(args...)` suspends the running task and calls `f(args..., k)`, where
 `k: Cont(T)` is the task's continuation. `f` is a function whose last parameter
@@ -574,7 +652,8 @@ with `text.join`.
 
 `include_str("shader.wgsl")` reads a UTF-8 file relative to the including source
 file at compile time and embeds its contents as a static `Text` value with zero
-heap allocation.
+heap allocation. `include_bytes("kernel.spv")` embeds any file, as it is, as a
+static `Span(u8)`.
 
 ## Grammar and operator precedence
 
@@ -615,10 +694,10 @@ may be bound once for each build:
 
 ```volute
 cfg(os = linux)
-now = extern Π () f64 from "linux_now";
+now = extern Π! () f64 from "linux_now";
 
 cfg(os = macos)
-now = extern Π () f64 from "macos_now";
+now = extern Π! () f64 from "macos_now";
 ```
 
 The parser parses every alternative, and elaboration validates every
@@ -628,14 +707,20 @@ active imports.
 `extern <function type> from "<symbol>"` is a function that the host supplies:
 
 ```volute
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+sqrt = extern Π (x: f32) f32 from "sqrtf";
 ```
 
-An extern has no square pack, and the compiler trusts its type. It runs only
-in the program, never while compiling. Aggregate parameters are passed to C as
-`const` pointers (`const VoluteSpan *` for `Span(T)`/`Text`); `Ptr(T)` passes as
-`void *`; `VoluteHostRef` returns are bridged via thin generated C wrappers in
-`<entry>_ffi.c`.
+An extern has no square pack, and the compiler trusts its type, with what it
+says of the function's [effect](#effects): `print` has one, and `sqrt` is
+promised to have none. Either runs only in the program, never while compiling.
+
+Aggregate parameters are passed to C as `const` pointers (`const VoluteSpan *`
+for `Span(T)`/`Text`, and for a struct a pointer to a C struct of the same
+fields in order); `Ptr(T)` passes as `void *`; `VoluteHostRef` returns are
+bridged via thin generated C wrappers in `<entry>_ffi.c`. An aggregate result
+is written through a pointer that C takes first, and a span in it is one that
+`volute_alloc_span` made.
 
 The C that defines an extern is not named in Volute. Bazel builds it: a
 `cc_library` in the `deps` of the program's `volute_binary`, or of a
@@ -651,7 +736,8 @@ rather than a host import.
 Opaque host handles—represented in the C ABI as `VoluteHostRef` (`{ void *value; void (*release)(void *); }`) with stb-style Perceus lifetime tracking—are
 made by `extern struct`: `GpuBuffer = extern struct;`. They have no fields,
 cannot be constructed in Volute, and pass their `void *` handle directly
-across extern calls. An enum of one empty case and one case holding a handle,
+across extern calls. A handle held in a struct or a span that C is passed is
+the address of its `VoluteHostRef`. An enum of one empty case and one case holding a handle,
 such as `Option(GpuBuffer)`, bridges to a nullable `void *` in parameters and
 a nullable `VoluteHostRef` in results.
 
@@ -690,7 +776,7 @@ prelude's names, so a module may bind a name that the prelude also has.
 The prelude gives every module:
 
 - the types `Option`, `Text` and `Task`;
-- `the` and `trap`;
+- `the`, `trap` and `trust`;
 - the typeclasses `Eq`, `Ord`, `Display`, `Index`, and those of the operators
   (`Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Not`, `BitNot`, `BitAnd`,
   `BitOr`, `BitXor`, `Shl`, `Shr`);
@@ -720,12 +806,15 @@ parameter or a local binding may take one, as it may take any outer name.
 - `volute/elaborator.py` — elaborates `ast.Program -> core.Program`: resolves
   names, infers square arguments, searches for instances, compiles patterns to
   decision trees, and checks each binding once, evaluating types as it goes.
-  It marks what is static and leaves each stuck comparison in the term.
+  It marks what is static, marks each call that has an effect and holds a
+  function to the effect it states, and leaves each stuck comparison in the
+  term.
 - `volute/tir.py` — writes one closed function for each copy
   (`core.Program -> tir.Program`): static code runs, and the rest is written
   down as a typed expression with every type closed. A function passed as a
   value becomes a case of an enum, one enum for each function type, and a call
-  of such a value a match on the case.
+  of such a value a match on the case. An effect leaves nothing here: `Π` and
+  `Π!` of the same parameters and result are one enum, and `trust` is a call.
 - `volute/mir.py` — computes natural C11-aligned layouts, structural
   `RcPlan`s, and resolved extern ABIs, and lowers function bodies to raw
   value-level ANF MIR (`mir.Program`, no RC ops).
@@ -762,7 +851,8 @@ parameter or a local binding may take one, as it may take any outer name.
 A single native C11 runtime lives under `volute/runtime/`:
 
 - `volute_runtime.h` and `volute_runtime.c` provide tracked aligned heap
-  allocation (`volute_alloc`, `volute_free`, `volute_report_leaks`),
+  allocation (`volute_alloc`, `volute_free`, `volute_report_leaks`), spans
+  for a host function to return (`volute_alloc_span`),
   `VoluteHostRef` release, `snprintf`-backed number formatting, UTF-8 text
   concatenation and stdout output, and the standalone `main()` entry point.
 - `volute_fiber.h` and `volute_fiber.c` provide tasks and continuations: a pool

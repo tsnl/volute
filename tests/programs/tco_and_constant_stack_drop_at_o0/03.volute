@@ -7,11 +7,11 @@ head_or_zero = λ (xs: Arc(List(i64))) i64 => match (arc.get(xs)) {
   List(i64).Cons { head, tail = _ } => head,
 };
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
 
-show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-main = λ () => (
+main = λ! () => (
   xs = build(1000000, arc.new(List(i64).Nil));
   show(head_or_zero(xs))
 );

@@ -323,6 +323,7 @@ class Builder:
                     loc=loc,
                     params=self._params(node),
                     has_round_pack=node.child_by_field_name("round") is not None,
+                    is_effectful=node.child_by_field_name("effect") is not None,
                     result=self.build_expr(result) if result is not None else None,
                     body=self.build_expr(self._required(node, "body")),
                 )
@@ -331,6 +332,7 @@ class Builder:
                     loc=loc,
                     params=self._params(node),
                     has_round_pack=node.child_by_field_name("round") is not None,
+                    is_effectful=node.child_by_field_name("effect") is not None,
                     result=self.build_expr(self._required(node, "result")),
                 )
             case "if_expr":
@@ -414,6 +416,9 @@ class Builder:
             case "include_str_expr":
                 path_str = decode_string(self._field_text(node, "path"), loc)
                 return ast.IncludeStrExpr(loc=loc, path=path_str)
+            case "include_bytes_expr":
+                path_str = decode_string(self._field_text(node, "path"), loc)
+                return ast.IncludeBytesExpr(loc=loc, path=path_str)
             case "index_expr":
                 return ast.IndexExpr(
                     loc=loc,

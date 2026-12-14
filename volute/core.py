@@ -511,11 +511,15 @@ class Param:
 @dataclass(frozen=True, eq=False, slots=True)
 class Pi:
     """A function type over one list of parameters: the square pack's, whose
-    arguments a call never writes, then the round pack's."""
+    arguments a call never writes, then the round pack's. A call of an
+    effectful function may do what its result does not show, so it happens
+    only while the program runs, and only where another effectful function
+    calls it."""
 
     params: tuple[Param, ...]
     result: Term
     has_round_pack: bool = True
+    is_effectful: bool = False
 
 
 @dataclass(eq=False, slots=True)
@@ -530,9 +534,12 @@ class Lam:
 
 @dataclass(frozen=True, eq=False, slots=True)
 class App:
+    """A call. `is_effectful` is what the type of `function` says of it."""
+
     function: Term
     arguments: tuple[Term, ...]
     loc: Loc | None = None
+    is_effectful: bool = False
 
 
 @dataclass(frozen=True, eq=False, slots=True)
@@ -616,6 +623,7 @@ class Await:
 
     function: Term
     arguments: tuple[Term, ...]
+    loc: Loc | None = None
 
 
 @dataclass(frozen=True, eq=False, slots=True)
@@ -1094,7 +1102,11 @@ def unify_function_types(
     left: PiValue, right: PiValue, trail: list[Meta] | None
 ) -> Verdict:
     a, b = left.node, right.node
-    if len(a.params) != len(b.params) or a.has_round_pack != b.has_round_pack:
+    if (len(a.params), a.has_round_pack, a.is_effectful) != (
+        len(b.params),
+        b.has_round_pack,
+        b.is_effectful,
+    ):
         return Verdict.DIFFERENT
     verdict = Verdict.EQUAL
     left_env, right_env = left.env, right.env
@@ -1239,7 +1251,8 @@ def describe_function_type(node: Pi, env: Env) -> str:
     packs = (f"[{', '.join(square)}] " if square else "") + (
         f"({', '.join(round_)}) " if node.has_round_pack else ""
     )
-    return f"Π {packs}{describe(evaluate(node.result, inner))}"
+    binder = "Π!" if node.is_effectful else "Π"
+    return f"{binder} {packs}{describe(evaluate(node.result, inner))}"
 
 
 def describe_made(type_: Value, case: int, fields: tuple[Value, ...]) -> str:

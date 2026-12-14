@@ -240,6 +240,102 @@ class BackendTests(unittest.TestCase):
         ]
         self.assertEqual(names, ["main", "twice(1)", "twice(3)"])
 
+    def test_a_function_says_whether_it_has_an_effect(self) -> None:
+        declarations = textwrap.dedent("""\
+            print = extern Π! (text: Text) unit from "print";
+            read = extern Π! () usize from "read";
+            Sink = λ (T: Type) => struct { put: Π (it: T) unit };
+            S = struct {};
+            """)
+        cases = {
+            # A function written without `!` calls nothing that has an
+            # effect: not an extern, not a function it is handed, and not
+            # where a typeclass says that its function has none.
+            'f = λ (x: i32) i32 => (print("x"); x);': "effect-in-pure",
+            "f = λ (g: Π! () unit) unit => g();": "effect-in-pure",
+            'f = λ (x: i32) i32 => if (x == 0) 0 else (print("x"); f(x - 1));': (
+                "effect-in-pure"
+            ),
+            'impl _ = Sink(S) { put = λ (it) => print("x") };': "effect-in-pure",
+            # Whether a function has an effect is part of its type, either way.
+            "apply = λ (f: Π (x: i32) i32) i32 => f(1);\n"
+            'noisy = λ! (x: i32) i32 => (print("x"); x);\n'
+            "y = λ! () i32 => apply(noisy);": "type-mismatch",
+            "each = λ! (f: Π! (x: i32) unit) unit => f(1);\n"
+            "quiet = λ (x: i32) unit => ();\n"
+            "y = λ! () => each(quiet);": "type-mismatch",
+            'impl _ = Sink(S) { put = λ! (it) => print("x") };': "type-mismatch",
+            # Nothing has an effect while compiling: not a top-level binding,
+            # not what a type mentions, and not a function that runs then.
+            'x = print("x");': "not-comptime",
+            "f = λ! () => (n = read(); xs = array.fill(n, 0); ());": "not-comptime",
+            "f = λ! [T: Type] => 1;": "signature-mismatch",
+            "F = λ! (T: Type) Type => T;": "signature-mismatch",
+            "F = Π! [T: Type] T;": "signature-mismatch",
+            # Nor does what is taken on trust run then.
+            "n = trust(λ! () => read());\n"
+            "f = λ () => (xs = array.fill(n, 0); ());": "not-comptime",
+        }
+        for text, id_ in cases.items():
+            with self.subTest(text=text):
+                with self.assertRaises(UserError) as raised:
+                    compile_text(f"{declarations}{text}\nmain = λ () => ();")
+                self.assertEqual(raised.exception.id, id_)
+        # The error is at the call, and names what was called.
+        with self.assertRaises(UserError) as raised:
+            elaborate_text(declarations + 'main = λ () => (\n  print("x")\n);')
+        self.assertEqual(
+            raised.exception.message,
+            "print has an effect, and this function has none: write it `λ!`",
+        )
+        self.assertEqual(raised.exception.loc.span.beg.line, 5)
+        with self.assertRaises(UserError) as raised:
+            elaborate_text(
+                "f = λ! (x: i32) i32 => x;\n"
+                "g = λ (h: Π (x: i32) i32) i32 => h(1);\n"
+                "main = λ () => (y = g(f); ());"
+            )
+        self.assertEqual(
+            raised.exception.message,
+            "expected Π (x: i32) i32, found Π! (x: i32) i32",
+        )
+        # A function with an effect is a value like any other: a function
+        # with none may make one, pass one on, and hold one. A function need
+        # not have the effect it is allowed.
+        program = compile_text(
+            declarations
+            + textwrap.dedent("""\
+            logger = λ (prefix: Text) Π! (line: Text) unit =>
+              λ! (line: Text) => print(text.concat(prefix, line));
+            each = λ! (f: Π! (x: i32) unit, n: i32) unit =>
+              if (n == 0) () else (f(n); each(f, n - 1));
+            Pair = struct { first: Π! (line: Text) unit, second: Π! () usize };
+            idle = λ! () => ();
+            traced = λ (x: i32) i32 => trust(λ! () => (print("traced"); x + 1));
+            main = λ! () => (
+              pair = Pair { first = logger("a"), second = read };
+              pair.first("b");
+              each(λ! (x) => print("x"), i32(pair.second()));
+              idle();
+              y = traced(1);
+            );
+            """)
+        )
+        names = [function.name for function in program.functions]
+        # What `trust` is given there is its body: no function value is made.
+        self.assertEqual([n for n in names if "traced" in n], ["traced"])
+        # An effect leaves nothing in the program: with and without it, a
+        # function is the same code.
+        marked, plain = (
+            llvm.emit(
+                compile_text(
+                    f"f = {binder} (x: i32) i32 => x + 1;\nmain = λ! () => f(1);"
+                )
+            ).ir
+            for binder in ("λ!", "λ")
+        )
+        self.assertEqual(marked, plain)
+
     def test_only_reachable_copies_are_lowered(self) -> None:
         program = compile_text(
             textwrap.dedent("""\
@@ -256,8 +352,8 @@ class BackendTests(unittest.TestCase):
 
     def test_static_calls_and_extern_signatures(self) -> None:
         file = parse(
-            'print = extern Π (text: Text) unit from "print";\n'
-            'main = λ () => print("hello");'
+            'print = extern Π! (text: Text) unit from "print";\n'
+            'main = λ! () => print("hello");'
         )
         print_binding, main_binding = file.bindings
         assert isinstance(print_binding.value, ast.ExternExpr)
@@ -267,8 +363,8 @@ class BackendTests(unittest.TestCase):
         self.assertIsInstance(main_binding.value.body, ast.CallExpr)
         src = llvm.emit(
             compile_text(
-                'print = extern Π (text: Text) unit from "print";\n'
-                'main = λ () => print("hello");'
+                'print = extern Π! (text: Text) unit from "print";\n'
+                'main = λ! () => print("hello");'
             )
         ).ir
         self.assertIn('declare void @"print"(ptr', src)
@@ -310,18 +406,18 @@ class BackendTests(unittest.TestCase):
         # It may take `it`, satisfy a typeclass, and be called through a
         # function that asks for the instance.
         declarations = textwrap.dedent("""\
-            Sink = λ (T: Type) => struct { write: Π (it: T, text: Text) unit };
-            line = λ [T: Type, impl s: Sink(T)] (it: T, text: Text) =>
+            Sink = λ (T: Type) => struct { write: Π! (it: T, text: Text) unit };
+            line = λ! [T: Type, impl s: Sink(T)] (it: T, text: Text) =>
               s.write(it, fmt("{}\\n", text));
             Console = struct { tag: i32 };
             impl _ = Sink(Console) {
-              write = extern Π (it: Console, text: Text) unit from "volute_runtime__write_to",
+              write = extern Π! (it: Console, text: Text) unit from "volute_runtime__write_to",
             };
             Null = struct {};
             impl _ = Sink(Null) {
-              write = extern Π (it: Null, text: Text) unit from "volute_runtime__print_utf8",
+              write = extern Π! (it: Null, text: Text) unit from "volute_runtime__print_utf8",
             };
-            twice = λ [S: Type, impl s: Sink(S)] (sink: S, text: Text) => (
+            twice = λ! [S: Type, impl s: Sink(S)] (sink: S, text: Text) => (
               line(sink, text);
               line(sink, text)
             );
@@ -620,6 +716,22 @@ class BackendTests(unittest.TestCase):
         }
         # Each file is found next to the source that includes it.
         ir = llvm.emit(load_program(files)).ir
+        # `include_bytes` takes a file as it is, text or not.
+        blob = bytes(range(256))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "blob.bin").write_bytes(blob)
+            main_path = root / "main.volute"
+            main_path.write_text(
+                'main = λ () usize => span.len(include_bytes("blob.bin",));'
+            )
+            parsed = parser.Parser().parse_program(main_path, root / "src")
+            checked = elaborator.elaborate(parsed, "main", vocab.DEFAULT_CONFIG)
+            lowered = perceus.apply(mir.lower(tir.specialize(checked)))
+            self.assertIn(
+                "".join(f"\\{byte:02x}" for byte in blob[128:136]),
+                llvm.emit(lowered).ir.lower(),
+            )
         for included in ("fn vs() -> @builtin", "// shared ", "fn fs() -> @location"):
             self.assertIn(included, ir)
         for bad_path in ("missing.wgsl", "", "/shader.wgsl", "."):
@@ -1852,11 +1964,11 @@ class BackendTests(unittest.TestCase):
               _ = p;
               s[0] + s[1] + s[2]
             );
-            use_ptr = λ (p: Ptr(Text)) => (
+            use_ptr = λ! (p: Ptr(Text)) => (
               _ = p;
               print("used\\n")
             );
-            branch_raw = λ (cond: bool) => (
+            branch_raw = λ! (cond: bool) => (
               s1 = array.span([fmt("a{}", 1)]);
               s2 = array.span([fmt("b{}", 2)]);
               p = if (cond) span.raw(s1) else span.raw(s2);
@@ -2155,10 +2267,10 @@ def main_program(body: str, declarations: str = "") -> str:
     return "\n".join(
         (
             declarations,
-            'print = extern Π (text: Text) unit from "volute_runtime__print_utf8";',
-            "show = λ [T: Type, impl d: Display(T)] (value: T) =>"
+            'print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";',
+            "show = λ! [T: Type, impl d: Display(T)] (value: T) =>"
             ' print(fmt("{}\\n", value));',
-            f"main = λ () => {body};",
+            f"main = λ! () => {body};",
         )
     )
 

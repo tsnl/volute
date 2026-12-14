@@ -193,13 +193,13 @@ class Formatter:
                 text = self.format_block(node)
             case "lambda_expr":
                 result = node.child_by_field_name("result")
-                head = f"λ {self.format_packs(node)}" + (
+                head = f"{binder('λ', node)} {self.format_packs(node)}" + (
                     f" {self.format_expr(result)}" if result is not None else ""
                 )
                 text = self.after(f"{head} =>", self.required(node, "body"))
             case "pi_expr":
                 result = self.format_expr(self.required(node, "result"))
-                text = f"Π {self.format_packs(node)} {result}"
+                text = f"{binder('Π', node)} {self.format_packs(node)} {result}"
             case "if_expr":
                 text = self.format_if(node)
             case "extern_expr" | "intrinsic_expr":
@@ -255,11 +255,11 @@ class Formatter:
                     ),
                 ]
                 text = "fmt" + listed("(", items, ")", has_trailing(node))
-            case "include_str_expr":
+            case "include_str_expr" | "include_bytes_expr":
                 path_str = decode_string(
                     self.field_text(node, "path"), node_loc(self.file, node)
                 )
-                text = "include_str" + listed(
+                text = node.type.removesuffix("_expr") + listed(
                     "(", [string_literal(path_str)], ")", has_trailing(node)
                 )
             case "index_expr":
@@ -446,6 +446,7 @@ HUGGING = frozenset(
         "construction_expr",
         "enum_expr",
         "fmt_expr",
+        "include_bytes_expr",
         "include_str_expr",
         "lambda_expr",
         "match_expr",
@@ -640,6 +641,11 @@ def comment_line_text(comment: tree_sitter.Node) -> str:
 #
 # List and literal helpers
 #
+
+
+def binder(letter: str, node: tree_sitter.Node) -> str:
+    """`λ` or `Π`, with the `!` of a function whose calls may have an effect."""
+    return letter + ("!" if node.child_by_field_name("effect") is not None else "")
 
 
 def has_trailing(node: tree_sitter.Node | None) -> bool:

@@ -36,6 +36,7 @@ __all__ = [
     "FmtExpr",
     "IfExpr",
     "Import",
+    "IncludeBytesExpr",
     "IncludeStrExpr",
     "IndexExpr",
     "LambdaExpr",
@@ -151,18 +152,24 @@ class Param:
 
 @dataclass(frozen=True, kw_only=True)
 class LambdaExpr:
+    """`λ`, or `λ!` when `is_effectful`: a call of it may have an effect."""
+
     loc: Loc
     params: tuple[Param, ...] = ()
     has_round_pack: bool = True
+    is_effectful: bool = False
     result: ExprNode | None = None
     body: ExprNode
 
 
 @dataclass(frozen=True, kw_only=True)
 class PiExpr:
+    """`Π`, or `Π!` when `is_effectful`."""
+
     loc: Loc
     params: tuple[Param, ...] = ()
     has_round_pack: bool = True
+    is_effectful: bool = False
     result: ExprNode
 
 
@@ -320,6 +327,12 @@ class IncludeStrExpr:
     path: str
 
 
+@dataclass(frozen=True, kw_only=True)
+class IncludeBytesExpr:
+    loc: Loc
+    path: str
+
+
 type ExprNode = (
     LiteralExpr
     | NameExpr
@@ -342,6 +355,7 @@ type ExprNode = (
     | AwaitExpr
     | FmtExpr
     | IncludeStrExpr
+    | IncludeBytesExpr
 )
 
 

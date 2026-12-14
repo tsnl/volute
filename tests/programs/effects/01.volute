@@ -1,0 +1,59 @@
+# A function says whether it has an effect: a `λ!` may print, and a `λ` may not.
+
+main = λ! () => (
+  each(array.span([1, 2, 3]), 0, show);
+  each(array.span([4, 5]), 0, λ! (x) => show(x * 10));
+  log = logger("log");
+  log("from a function that has no effect");
+  show(traced(6));
+  say(Loud {}, "through an instance");
+  say(Quiet {}, "never printed");
+  show(
+    twice(
+      λ! () => (
+        print("asked\n");
+        20
+      ),
+    ),
+  )
+);
+
+# A function that is handed one with an effect, and calls it, has an effect.
+each = λ! (values: Span(i32), index: usize, f: Π! (x: i32) unit) unit =>
+  if (index >= span.len(values))
+    ()
+  else (
+    f(values[index]);
+    each(values, index + 1, f)
+  );
+
+# Making a function that has an effect is not one: nothing is printed until
+# what `logger` gives is called.
+logger = λ (prefix: Text) Π! (line: Text) unit => λ! (line: Text) => print(fmt("{}: {}\n", prefix, line));
+
+# What a function does on trust is not in its type.
+traced = λ (x: i32) i32 => trust(
+  λ! () => (
+    print("tracing\n");
+    x + 1
+  ),
+);
+
+# A typeclass says whether its functions have an effect, for every instance.
+Voice = λ (T: Type) => struct { speak: Π! (it: T, line: Text) unit };
+
+Loud = struct {};
+
+impl _ = Voice(Loud) { speak = λ! (_, line) => print(fmt("{}!\n", line)) };
+
+Quiet = struct {};
+
+impl _ = Voice(Quiet) { speak = λ! (_, _) => () };
+
+say = λ! [T: Type, impl v: Voice(T)] (it: T, line: Text) => v.speak(it, line);
+
+twice = λ! (ask: Π! () i32) i32 => ask() + ask();
+
+show = λ! (value: i32) => print(fmt("{}\n", value));
+
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";

@@ -75,27 +75,27 @@ size_t volute_report_leaks(void) {
     return count;
 }
 
-static uint8_t *volute_alloc_byte_span(size_t len, VoluteSpan *out) {
-    if (len == 0) {
+void *volute_alloc_span(VoluteSpan *out, size_t count, size_t size, const char *type_name) {
+    if (count == 0 || size == 0) {
         out->data = NULL;
-        out->len = 0;
+        out->len = count;
         out->box = NULL;
         return NULL;
     }
-    if (len > SIZE_MAX - 16) abort();
-    uint8_t *base = volute_alloc(16 + len, 16, "Span(u8)");
+    if (count > (SIZE_MAX - 16) / size) abort();
+    uint8_t *base = volute_alloc(16 + count * size, 16, type_name);
     uint64_t *meta = (uint64_t *)base;
-    meta[0] = (uint64_t)len;
+    meta[0] = (uint64_t)count;
     meta[1] = 1;
     uint8_t *box = base + 16;
     out->data = box;
-    out->len = len;
+    out->len = count;
     out->box = box;
     return box;
 }
 
 static void volute_write_text_span(VoluteSpan *out, const char *src, size_t len) {
-    uint8_t *buf = volute_alloc_byte_span(len, out);
+    uint8_t *buf = volute_alloc_span(out, len, 1, "Span(u8)");
     if (buf) memcpy(buf, src, len);
 }
 
@@ -111,7 +111,7 @@ void volute_text_join(VoluteSpan *out, const VoluteSpan *parts, size_t count) {
         if (parts[i].len > SIZE_MAX - total) abort();
         total += parts[i].len;
     }
-    uint8_t *buf = volute_alloc_byte_span(total, out);
+    uint8_t *buf = volute_alloc_span(out, total, 1, "Span(u8)");
     if (!buf) return;
     for (size_t i = 0; i < count; ++i) {
         if (parts[i].len) memcpy(buf, parts[i].data, parts[i].len);

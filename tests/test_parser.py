@@ -81,6 +81,8 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(name_of(formatted.arguments[0]), "x")
         included = expect(parse_expr('include_str("a.wgsl")'), ast.IncludeStrExpr)
         self.assertEqual(included.path, "a.wgsl")
+        bytes_ = expect(parse_expr('include_bytes("a.spv")'), ast.IncludeBytesExpr)
+        self.assertEqual(bytes_.path, "a.spv")
         failures = {
             'fmt("{}")': "argument-count",
             'fmt("{}", 1, 2)': "argument-count",
@@ -129,6 +131,19 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(name_of(expect(pi.result, ast.PiExpr).result), "bool")
         curried = expect(parse_expr("λ (E: Type) => λ (A: Type) => E"), ast.LambdaExpr)
         self.assertIsInstance(curried.body, ast.LambdaExpr)
+        # `!` after the letter says that a call may have an effect.
+        self.assertFalse(function.is_effectful or pi.is_effectful)
+        effectful = expect(
+            parse_expr("λ! [T: Type] (f: Π! (x: T) unit, x: T) => f(x)"), ast.LambdaExpr
+        )
+        self.assertTrue(effectful.is_effectful)
+        self.assertEqual([p.name for p in effectful.params], ["T", "f", "x"])
+        handed = expect(effectful.params[1].type, ast.PiExpr)
+        self.assertTrue(handed.is_effectful)
+        # It is the function's, not its body's: `!x` is still `not`.
+        negated = expect(parse_expr("λ (x: bool) => !x"), ast.LambdaExpr)
+        self.assertFalse(negated.is_effectful)
+        self.assertIsInstance(negated.body, ast.UnaryExpr)
 
     def test_structs_enums_and_externs(self) -> None:
         struct = expect(

@@ -21,11 +21,11 @@ via_base = λ [U: Type, S: Type, impl c: Child(S, U)] (s: S) Option(U) => base(s
 
 forward_child = λ [V: Type, R: Type, impl c: Child(R, V)] (r: R) Option(V) => via_child(r);
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
 
-show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-main = λ () => (
+main = λ! () => (
   h = Holder(i32) { value = 99 };
   r1 = match (via_child(h)) {
     Option(i32).Some { value } => value,

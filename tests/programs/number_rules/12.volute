@@ -1,9 +1,9 @@
-main = λ () => (
+main = λ! () => (
   u = the(u16, 1);
   show(u << 17);
   show(1 << 33)
 );
 
-show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";

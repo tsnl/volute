@@ -1,6 +1,6 @@
 # A function is a value: passed, returned, and holding what it mentions.
 
-main = λ () => (
+main = λ! () => (
   k = offset();
   add_k = λ (x: i32) i32 => x + k;
   twice = compose(add_k, add_k);
@@ -24,6 +24,6 @@ make_adder = λ (n: i32) Π (x: i32) i32 => λ (x: i32) => x + n;
 # f(1) + ... + f(n).
 sum_with = λ (f: Π (x: i32) i32, n: i32, total: i32) i32 => if (n == 0) total else sum_with(f, n - 1, total + f(n));
 
-show = λ (value: i32) => print(fmt("{}\n", value));
+show = λ! (value: i32) => print(fmt("{}\n", value));
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";

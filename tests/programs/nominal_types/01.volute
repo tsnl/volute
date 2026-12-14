@@ -28,7 +28,7 @@ Pair = λ (A: Type, B: Type) => struct { first: A, second: B };
 
 swap = λ [A: Type, B: Type] (pair: Pair(A, B)) Pair(B, A) => Pair(B, A) { first = pair.second, second = pair.first };
 
-main = λ () => (
+main = λ! () => (
   print(fmt("{}\n", raw_of(Id(Order) { raw = 7 })));
   print(fmt("{}\n", user_key(Key(User) { raw = 8, of = [] })));
   print(fmt("{}\n", unbox(Alias { value = 9 })));
@@ -36,4 +36,4 @@ main = λ () => (
   print(fmt("{} {}\n", swapped.first, swapped.second))
 );
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
