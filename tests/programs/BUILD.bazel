@@ -59,7 +59,7 @@ DEPS = {
         "//src:tensor",
     ],
     "trmc_forced_unwind_drops_partial_chain_zero_leaks/01": [":guard"],
-    "vec/01": ["//src:vec"],
+    "list/01": ["//src:list"],
     "xml/01": ["//src:xml"],
 }
 

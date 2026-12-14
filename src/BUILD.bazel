@@ -7,16 +7,16 @@ exports_files(
 )
 
 volute_library(
+    name = "list",
+    srcs = ["list.volute"],
+    visibility = ["//visibility:public"],
+)
+
+volute_library(
     name = "tensor",
     srcs = ["tensor.volute"],
     visibility = ["//visibility:public"],
     deps = ["//src/tensor:shape"],
-)
-
-volute_library(
-    name = "vec",
-    srcs = ["vec.volute"],
-    visibility = ["//visibility:public"],
 )
 
 volute_library(
@@ -33,5 +33,5 @@ volute_library(
     name = "xml",
     srcs = ["xml.volute"],
     visibility = ["//visibility:public"],
-    deps = [":vec"],
+    deps = [":list"],
 )

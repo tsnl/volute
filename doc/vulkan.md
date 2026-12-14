@@ -174,8 +174,8 @@ machine, and, when there is a window, showing a frame in it.
 ## How it is written
 
 `src/vulkan/generate.volute` is a Volute program that reads `vk.xml` with
-`xml`, a parser in `src/xml.volute`, and prints the two files that `vulkan`
-is:
+`xml`, a parser in `src/xml.volute` that gives a tree of `list`s
+(`src/list.volute`), and prints the two files that `vulkan` is:
 
 - `src/vulkan.volute`: the handles, enumerations, flags, records and commands.
 - `src/vulkan/commands.c`: for each record, the C struct laid out as Volute
