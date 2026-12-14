@@ -110,21 +110,20 @@ volute_binary(
     deps = [
         "//src:tensor",
         "//src/tensor:cpu",
-        "//src/tensor:gpu",
         "//src/tensor:sym",
     ],
 )
 ```
 
-`src/tensor/BUILD.bazel` gives the GPU tensors a `cc_library` of their C over
-wgpu-native, which Bazel downloads, so `bazelisk run //app:tensor_demo` trains a
-small network on the GPU (on Linux, given a Vulkan driver).
+`bazelisk run //app:tensor_demo` differentiates a small network and takes a
+step down its gradient.
 
 `//src:vulkan` is Vulkan itself, a function for each command
-([doc/vulkan.md](doc/vulkan.md)). It finds the system's Vulkan when a program
-first makes an instance, so `bazelisk run //app:vulkan_compute` squares numbers
-on the GPU wherever there is a driver, and `bazelisk test
-//app:vulkan_compute_test` checks what it prints.
+([doc/vulkan.md](doc/vulkan.md)). `src/vulkan/BUILD.bazel` gives it a
+`cc_library` of its C, over headers that Bazel downloads, and it finds the
+system's Vulkan when a program first makes an instance: `bazelisk run
+//app:vulkan_compute` squares numbers on the GPU wherever there is a driver,
+and `bazelisk test //app:vulkan_compute_test` checks what it prints.
 
 Bazel's platform sets the `cfg(os = ..., arch = ...)` a program is compiled
 for, and `select()` picks a C library for a platform. The toolchain

@@ -6,7 +6,6 @@ volute_binary(
     deps = [
         "//src:tensor",
         "//src/tensor:cpu",
-        "//src/tensor:gpu",
         "//src/tensor:sym",
     ],
 )

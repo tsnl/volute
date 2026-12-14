@@ -147,6 +147,8 @@ A shader is SPIR-V: `ShaderModuleCreateInfo { code = include_bytes("square.spv")
 - Memory read and written as other than `f32`.
 - The rest of the commands. They follow from `vk.xml` by the table above,
   which is how the whole module should come to be written: generated.
+- Tensors. `tensor` runs on the CPU until it has a backend written with this
+  module.
 
 ## Building and running
 
