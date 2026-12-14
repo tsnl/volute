@@ -1,0 +1,91 @@
+"""Shared test helpers for parsing, elaborating, lowering, and invoking the CLI."""
+
+import contextlib
+import io
+import os
+import subprocess
+import tempfile
+import textwrap
+from pathlib import Path
+from unittest import mock
+
+from volute import ast, cli, core, elaborator, mir, parser, perceus, source, tir, vocab
+
+__all__ = [
+    "compile_text",
+    "elaborate_text",
+    "load_program",
+    "main_program",
+    "parse",
+    "run_cli",
+]
+
+
+#
+# Public API
+#
+
+
+def run_cli(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """Run `volute ARGS` in this process, in `cwd`, as its own command would."""
+    stdout, stderr = io.StringIO(), io.StringIO()
+    code: object = 0
+    env = {k: v for k, v in os.environ.items() if k != "BUILD_WORKING_DIRECTORY"}
+    with (
+        mock.patch.dict("os.environ", env, clear=True),
+        contextlib.chdir(cwd),
+        contextlib.redirect_stdout(stdout),
+        contextlib.redirect_stderr(stderr),
+        mock.patch("sys.argv", ["volute", *args]),
+    ):
+        try:
+            cli.run()
+        except SystemExit as exit_:
+            code = exit_.code
+    returncode = code if isinstance(code, int) else 0 if code is None else 1
+    return subprocess.CompletedProcess(
+        args, returncode, stdout.getvalue(), stderr.getvalue()
+    )
+
+
+def main_program(body: str, declarations: str = "") -> str:
+    """A program whose `main` is the body; `show(x)` prints x and a newline."""
+    return "\n".join(
+        (
+            declarations,
+            "show = λ [T: Type, impl d: Display(T)] (value: T) =>"
+            ' print(fmt("{}\\n", value));',
+            f"main = λ () => {body};",
+        )
+    )
+
+
+def elaborate_text(text: str, config: vocab.BuildConfig | None = None) -> core.Program:
+    cfg = vocab.build_config() if config is None else config
+    parsed = parser.Parser().program_from_file("main", parse(text), cfg)
+    return elaborator.elaborate(parsed, "main")
+
+
+def compile_text(text: str, config: vocab.BuildConfig | None = None) -> mir.Program:
+    return perceus.apply(mir.lower(tir.specialize(elaborate_text(text, config))))
+
+
+def load_program(
+    files: dict[str, str],
+    entry: str = "app/main.volute",
+    config: vocab.BuildConfig | None = None,
+) -> mir.Program:
+    """Write the files to a workspace (`src/` + entry), then lower to MIR."""
+    cfg = vocab.build_config() if config is None else config
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        for name, text in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(textwrap.dedent(text))
+        parsed = parser.Parser().parse_program(root / entry, root / "src", cfg)
+        checked = elaborator.elaborate(parsed, "main")
+        return perceus.apply(mir.lower(tir.specialize(checked)))
+
+
+def parse(text: str) -> ast.File:
+    return parser.Parser().parse(source.File(Path("backend.volute"), text))

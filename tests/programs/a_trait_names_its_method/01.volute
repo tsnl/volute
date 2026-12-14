@@ -7,13 +7,13 @@ name_a = λ [T: Type, impl a: A(T)] (it: T) Text => a.name(it);
 name_b = λ [T: Type, impl b: B(T)] (it: T) Text => b.name(it);
 
 # A's default method, with a type parameter of its own.
-twice = λ [T: Type, U: Type, impl a: A(T)] (it: T, value: U) U => value;
+twice = λ [T: Type, U: Type, impl _: A(T)] (_: T, value: U) U => value;
 
 S = struct {};
 
-impl _ = A(S) { name = λ (it) => "a" };
+impl _ = A(S) { name = λ (_) => "a" };
 
-impl _ = B(S) { name = λ (it) => "b" };
+impl _ = B(S) { name = λ (_) => "b" };
 
 both = λ [T: Type, impl a: A(T), impl b: B(T)] (value: T) Text => text.concat(a.name(value), b.name(value));
 

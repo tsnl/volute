@@ -30,6 +30,9 @@ class UserError(CompilerError):
     id: DiagnosticId
     message: str
 
+    def __str__(self) -> str:
+        return f"{self.loc.as_link()}: error[{self.id}]: {self.message}"
+
 
 @dataclass
 class InternalError(CompilerError):
@@ -37,6 +40,10 @@ class InternalError(CompilerError):
 
     message: str
     loc: Loc | None = None
+
+    def __str__(self) -> str:
+        where = f"{self.loc.as_link()}: " if self.loc is not None else ""
+        return f"{where}internal compiler error: {self.message}"
 
 
 #
@@ -82,4 +89,5 @@ type DiagnosticId = Literal[
     "specialization-limit",
     "type-mismatch",
     "unreachable-arm",
+    "unused-parameter",
 ]

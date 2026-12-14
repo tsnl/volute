@@ -20,6 +20,8 @@ typedef void (*VoluteDropFn)(void *value_ptr);
 typedef void (*VoluteAwaitThunkFn)(void *args_ptr, void *cont_ptr);
 
 VoluteTransfer volute_fcontext_jump(VoluteFcontext to, void *vp);
+/* Transfers to `to` and tail-calls `fn(transfer)` on `to`'s stack; `fn` must
+ * not return normally (it jumps back to `transfer.fctx` or aborts). */
 VoluteTransfer volute_fcontext_ontop(
     VoluteFcontext to,
     void *vp,
@@ -27,7 +29,8 @@ VoluteTransfer volute_fcontext_ontop(
 );
 VoluteFcontext volute_fcontext_make(
     void *sp,
-    size_t size,
+    size_t usable_size,
+    size_t total_size,
     void (*fn)(VoluteTransfer)
 );
 

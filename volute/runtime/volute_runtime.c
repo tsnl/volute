@@ -4,16 +4,25 @@
 #include <inttypes.h>
 #include <limits.h>
 #include <math.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
 
 _Static_assert(CHAR_BIT == 8 && sizeof(float) == 4 && sizeof(double) == 8 &&
                FLT_RADIX == 2 && FLT_MANT_DIG == 24 && DBL_MANT_DIG == 53,
                "Volute requires 8-bit bytes and IEEE binary32 and binary64");
 _Static_assert(sizeof(void *) == 8 && sizeof(size_t) == 8 &&
                sizeof(uintptr_t) == 8 && sizeof(VoluteHostRef) == 16 &&
-               sizeof(VoluteSpan) == 24,
+               sizeof(VoluteSpan) == 24 &&
+               sizeof(_Atomic int64_t) == VOLUTE_RC_HEADER_BYTES &&
+               sizeof(uint64_t) * 2 == VOLUTE_SPAN_HEADER_BYTES,
                "Volute requires 64-bit pointers and matching C/LLVM ABI layouts");
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
 #error Volute data uses little-endian byte order
@@ -29,6 +38,15 @@ typedef struct VoluteBlock {
 } VoluteBlock;
 
 static VoluteBlock *volute_blocks = NULL;
+#if defined(_WIN32)
+static SRWLOCK volute_blocks_lock = SRWLOCK_INIT;
+static void volute_blocks_acquire(void) { AcquireSRWLockExclusive(&volute_blocks_lock); }
+static void volute_blocks_release(void) { ReleaseSRWLockExclusive(&volute_blocks_lock); }
+#else
+static pthread_mutex_t volute_blocks_lock = PTHREAD_MUTEX_INITIALIZER;
+static void volute_blocks_acquire(void) { pthread_mutex_lock(&volute_blocks_lock); }
+static void volute_blocks_release(void) { pthread_mutex_unlock(&volute_blocks_lock); }
+#endif
 
 void *volute_alloc(size_t size, size_t align, const char *type_name) {
     if (align != 0 && (align & (align - 1)) != 0) abort();
@@ -40,26 +58,31 @@ void *volute_alloc(size_t size, size_t align, const char *type_name) {
     uintptr_t aligned = ((uintptr_t)raw + sizeof(VoluteBlock) + (eff - 1)) & ~(uintptr_t)(eff - 1);
     VoluteBlock *block = (VoluteBlock *)(aligned - sizeof(VoluteBlock));
     block->prev = NULL;
-    block->next = volute_blocks;
     block->raw = raw;
     block->data = (void *)aligned;
     block->size = size;
     block->type_name = type_name ? type_name : "unknown";
+    volute_blocks_acquire();
+    block->next = volute_blocks;
     if (volute_blocks) volute_blocks->prev = block;
     volute_blocks = block;
+    volute_blocks_release();
     return (void *)aligned;
 }
 
 void volute_free(void *ptr) {
     if (!ptr) return;
     VoluteBlock *block = (VoluteBlock *)((uintptr_t)ptr - sizeof(VoluteBlock));
+    void *raw = block->raw;
+    volute_blocks_acquire();
     if (block->prev) {
         block->prev->next = block->next;
     } else {
         volute_blocks = block->next;
     }
     if (block->next) block->next->prev = block->prev;
-    free(block->raw);
+    volute_blocks_release();
+    free(raw);
 }
 
 void volute_release_host_ref(const VoluteHostRef *ref) {
@@ -68,10 +91,12 @@ void volute_release_host_ref(const VoluteHostRef *ref) {
 
 size_t volute_report_leaks(void) {
     size_t count = 0;
+    volute_blocks_acquire();
     for (VoluteBlock *b = volute_blocks; b; b = b->next) {
         fprintf(stderr, "leak: %zu bytes at %p (%s)\n", b->size, b->data, b->type_name);
         ++count;
     }
+    volute_blocks_release();
     return count;
 }
 
@@ -82,12 +107,15 @@ static uint8_t *volute_alloc_byte_span(size_t len, VoluteSpan *out) {
         out->box = NULL;
         return NULL;
     }
-    if (len > SIZE_MAX - 16) abort();
-    uint8_t *base = volute_alloc(16 + len, 16, "Span(u8)");
-    uint64_t *meta = (uint64_t *)base;
-    meta[0] = (uint64_t)len;
-    meta[1] = 1;
-    uint8_t *box = base + 16;
+    if (len > SIZE_MAX - VOLUTE_SPAN_HEADER_BYTES) abort();
+    uint8_t *base = volute_alloc(
+        VOLUTE_SPAN_HEADER_BYTES + len, VOLUTE_SPAN_HEADER_BYTES, "Span(u8)"
+    );
+    uint64_t *len_slot = (uint64_t *)base;
+    *len_slot = (uint64_t)len;
+    _Atomic int64_t *rc_slot = (_Atomic int64_t *)(base + VOLUTE_RC_HEADER_BYTES);
+    atomic_init(rc_slot, 1);
+    uint8_t *box = base + VOLUTE_SPAN_HEADER_BYTES;
     out->data = box;
     out->len = len;
     out->box = box;
@@ -99,10 +127,19 @@ static void volute_write_text_span(VoluteSpan *out, const char *src, size_t len)
     if (buf) memcpy(buf, src, len);
 }
 
-uint32_t volute_text_eq(const VoluteSpan *a, const VoluteSpan *b) {
-    if (a->len != b->len) return 0;
-    if (a->len == 0) return 1;
-    return memcmp(a->data, b->data, a->len) == 0 ? 1u : 0u;
+bool volute_text_eq(const VoluteSpan *a, const VoluteSpan *b) {
+    if (a->len != b->len) return false;
+    if (a->len == 0) return true;
+    return memcmp(a->data, b->data, a->len) == 0;
+}
+
+bool volute_text_lt(const VoluteSpan *a, const VoluteSpan *b) {
+    size_t n = a->len < b->len ? a->len : b->len;
+    if (n > 0) {
+        int cmp = memcmp(a->data, b->data, n);
+        if (cmp != 0) return cmp < 0;
+    }
+    return a->len < b->len;
 }
 
 void volute_text_join(VoluteSpan *out, const VoluteSpan *parts, size_t count) {
@@ -153,6 +190,9 @@ static void volute_format_float(VoluteSpan *out, double value, int precision) {
     char buf[64];
     int n = snprintf(buf, sizeof buf, "%.*g", precision, value);
     if (n < 0 || (size_t)n >= sizeof buf) abort();
+    for (int i = 0; i < n; ++i) {
+        if (buf[i] == ',') buf[i] = '.';
+    }
     volute_write_text_span(out, buf, (size_t)n);
 }
 

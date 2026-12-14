@@ -5,8 +5,8 @@ from pathlib import Path
 import tree_sitter
 import tree_sitter_volute
 
-from tests.test_backend import run_cli
-from volute import ast, source
+from tests.helpers import run_cli
+from volute import ast, source, vocab
 from volute.excepts import UserError
 from volute.parser import Parser
 
@@ -55,11 +55,13 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(made.fields[0].name, "area")
         # A parameter's type may be left to the type expected of the function,
         # and `_` binds nothing.
-        self.assertEqual((area.params[0].name, area.params[0].type), ("it", None))
+        assert area.round is not None
+        self.assertEqual((area.round[0].name, area.round[0].type), ("it", None))
         ignored = expect(
             expect(named.value, ast.ConstructionExpr).fields[0].value, ast.LambdaExpr
         )
-        self.assertIsNone(ignored.params[0].name)
+        assert ignored.round is not None
+        self.assertIsNone(ignored.round[0].name)
 
     def test_literal_values_fmt_and_include_str(self) -> None:
         values = {
@@ -98,34 +100,30 @@ class ParserTests(unittest.TestCase):
             parse_expr("λ [T: Type, impl s: Shape(T)] (shape: T, _: i32) Text => s"),
             ast.LambdaExpr,
         )
-        described = [
-            (p.name, p.is_square, p.is_impl, p.type is not None)
-            for p in function.params
-        ]
         self.assertEqual(
-            described,
-            [
-                ("T", True, False, True),
-                ("s", True, True, True),
-                ("shape", False, False, True),
-                (None, False, False, True),
-            ],
+            [(p.name, p.is_impl, p.type is not None) for p in function.square],
+            [("T", False, True), ("s", True, True)],
         )
-        self.assertTrue(function.has_round_pack)
+        assert function.round is not None
+        self.assertEqual(
+            [(p.name, p.is_impl, p.type is not None) for p in function.round],
+            [("shape", False, True), (None, False, True)],
+        )
         self.assertEqual(name_of(function.result), "Text")
         # A function with only a square pack is a value for each choice of
         # its arguments.
         square_only = expect(parse_expr("λ [T: Type] => Box(T)"), ast.LambdaExpr)
-        self.assertFalse(square_only.has_round_pack)
+        self.assertIsNone(square_only.round)
         self.assertIsNone(square_only.result)
         # After a square pack, a parenthesis opens the round pack.
         nullary = expect(parse_expr("λ [T: Type] () => 1"), ast.LambdaExpr)
-        self.assertTrue(nullary.has_round_pack)
-        self.assertEqual(len(nullary.params), 1)
+        self.assertEqual(nullary.round, ())
+        self.assertEqual(len(nullary.square), 1)
         # A function type's result follows its packs, with no colon, and
         # runs as far right as it can.
         pi = expect(parse_expr("Π (a: T, b: T) Π (c: T) bool"), ast.PiExpr)
-        self.assertEqual([p.name for p in pi.params], ["a", "b"])
+        assert pi.round is not None
+        self.assertEqual([p.name for p in pi.round], ["a", "b"])
         self.assertEqual(name_of(expect(pi.result, ast.PiExpr).result), "bool")
         curried = expect(parse_expr("λ (E: Type) => λ (A: Type) => E"), ast.LambdaExpr)
         self.assertIsInstance(curried.body, ast.LambdaExpr)
@@ -270,9 +268,9 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(made.fields[0].name, "eq")
         # A type that takes arguments needs an instance for each `Type` one.
         generic = expect(pair_eq.value, ast.LambdaExpr)
-        self.assertFalse(generic.has_round_pack)
+        self.assertIsNone(generic.round)
         self.assertEqual(
-            [(p.name, p.is_impl) for p in generic.params],
+            [(p.name, p.is_impl) for p in generic.square],
             [("A", False), ("$eq_A", True), ("n", False)],
         )
         compared = expect(shape_eq.value, ast.ConstructionExpr).fields[0].value
@@ -381,7 +379,8 @@ class ParserTests(unittest.TestCase):
             file = parser.parse(source.File(path, path.read_bytes().decode("utf-8")))
             value = expect(file.bindings[0].value, ast.LambdaExpr).body
             self.assertEqual(value.loc.span.beg.line, 1)
-            self.assertEqual(value.loc.span.beg.column, 11)
+            # Character column (0-based): `  λ () => 1;` puts `1` at char 10.
+            self.assertEqual(value.loc.span.beg.column, 10)
             self.assertEqual(file.loc.source.text.encode(), path.read_bytes())
             self.assertEqual(parser.parse(source.File(path, "")).bindings, ())
 
@@ -463,6 +462,85 @@ class ParserTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn(str(bad), result.stderr)
             self.assertNotIn("Traceback", result.stderr)
+            self.assertFalse((Path(directory) / "bad.ast").exists())
+
+    def test_frontend_regressions(self) -> None:
+        # Bare `_` is a hole; `_0` and `_foo` are valid identifiers.
+        f = parse_text("f = λ (_: i32, _0: i32) i32 => _0; _foo = 1;")
+        lam = expect(f.bindings[0].value, ast.LambdaExpr)
+        assert lam.round is not None
+        self.assertIsNone(lam.round[0].name)
+        self.assertEqual(lam.round[1].name, "_0")
+        self.assertEqual(f.bindings[1].name, "_foo")
+
+        # Empty `[]` square pack and empty `derive()` are syntax errors.
+        for bad in ("f = λ [] (x: i32) i32 => x;", "derive()\nA = struct {};"):
+            with self.subTest(bad=bad), self.assertRaises(UserError) as raised:
+                parse_text(bad)
+            self.assertEqual(raised.exception.id, "invalid-syntax")
+
+        # Duplicate `derive(Eq)` is rejected; `derive(Eq)` on a square-pack constructor
+        # parses cleanly without crashing.
+        with self.assertRaises(UserError) as raised:
+            parse_text("derive(Eq)\nderive(Eq)\nA = struct {};")
+        self.assertEqual(raised.exception.id, "duplicate-name")
+        sq_derived = parse_text("derive(Eq)\nBox = λ [T: Type] => struct { value: T };")
+        self.assertEqual(len(sq_derived.bindings), 2)
+
+        # `-0` stays a unary `-` so unsigned types reject it, and >4300-digit ints
+        # raise `literal-out-of-range` cleanly instead of `ValueError`.
+        neg_zero = parse_expr("-0")
+        self.assertIsInstance(neg_zero, ast.UnaryExpr)
+        with self.assertRaises(UserError) as raised:
+            parse_expr("9" * 5000)
+        self.assertEqual(raised.exception.id, "literal-out-of-range")
+
+        # Character columns (not UTF-8 byte columns) after multi-byte `λ` / `Π`.
+        utf_file = parse_text("f = λ (x: i32) i32 => x;")
+        lam = expect(utf_file.bindings[0].value, ast.LambdaExpr)
+        self.assertEqual(lam.loc.span.beg.column, 4)
+        assert lam.round is not None
+        self.assertEqual(lam.round[0].loc.span.beg.column, 7)
+
+        # Missing active `cfg`-guarded import raises `missing-module` (not `KeyError`),
+        # and CLI rejects empty output stems (`-o .` / `-o /`) and supports `--src-root`.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            entry = root / "app.volute"
+            entry.write_text(
+                "import {\n  cfg(os = linux) missing.mod { x }\n}\nmain = λ () => ();\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(UserError) as raised:
+                Parser().parse_program(
+                    entry, root / "src", vocab.build_config("x86_64-unknown-linux-gnu")
+                )
+            self.assertEqual(raised.exception.id, "missing-module")
+
+            ok_entry = root / "ok.volute"
+            (root / "alt_src/m").mkdir(parents=True)
+            (root / "alt_src/m/v.volute").write_text(
+                "export { n }\nn = 7;\n", encoding="utf-8"
+            )
+            ok_entry.write_text(
+                'import { m.v { n } }\nmain = λ () => print(fmt("{}\\n", n));\n',
+                encoding="utf-8",
+            )
+            bad_out = run_cli(root, "compile", str(ok_entry), "-o", ".")
+            self.assertEqual(bad_out.returncode, 2)
+            self.assertIn("output path", bad_out.stderr)
+            good_out = run_cli(
+                root,
+                "compile",
+                str(ok_entry),
+                "--src-root",
+                str(root / "alt_src"),
+                "-o",
+                str(root / "out/ok"),
+            )
+            self.assertEqual(good_out.returncode, 0, good_out.stderr)
+            self.assertTrue((root / "out/ok.ll").exists())
+            self.assertTrue((root / "out/ok.ast").exists())
 
 
 #

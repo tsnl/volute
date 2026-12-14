@@ -10,7 +10,7 @@ that every copy of the function will know.
 
 import math
 import struct
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from typing import Literal
@@ -56,6 +56,7 @@ __all__ = [
     "NField",
     "NIf",
     "NMatch",
+    "NSame",
     "NVar",
     "Name",
     "Param",
@@ -75,6 +76,7 @@ __all__ = [
     "TypeFormer",
     "UnaryOperation",
     "Value",
+    "Var",
     "Verdict",
     "With",
     "apply",
@@ -90,18 +92,18 @@ __all__ = [
     "field_types",
     "force",
     "free_names",
-    "fresh_variable",
     "function_type",
-    "is_pending",
     "is_static_only",
+    "is_type_former",
     "key_of",
     "lookup",
+    "lookup_opt",
     "open_params",
-    "primitive_arity",
     "primitive_name",
     "primitive_type",
     "project",
     "quote",
+    "round_float",
     "scalar_name",
     "unary_primitive",
     "unify",
@@ -165,8 +167,11 @@ def evaluate(term: Term, env: Env) -> Value:
                 return evaluate(arm.body, env)
             return NMatch(subject, term, env)
         case Same(left=left, right=right, body=body):
-            if unify(evaluate(left, env), evaluate(right, env)) is Verdict.DIFFERENT:
+            verdict = unify(evaluate(left, env), evaluate(right, env))
+            if verdict is Verdict.DIFFERENT:
                 raise SameFailed(term, env)
+            if verdict is Verdict.STUCK:
+                return NSame(term, env, evaluate(body, env))
             return evaluate(body, env)
         case With(bindings=bindings, body=body):
             inner = env
@@ -238,6 +243,10 @@ def quote(value: Value) -> Term:
                 ((subject, quote(scrutinee)), *captures(waiting, env, (subject,))),
                 waiting,
             )
+        case NSame(node=node, env=env, body=body):
+            waiting = Same(node.left, node.right, node.loc, quote(body))
+            captured = captures(waiting, env, ())
+            return With(captured, waiting) if captured else waiting
         case MetaValue(meta=meta):
             return MetaTerm(meta)
 
@@ -248,17 +257,26 @@ class Verdict(Enum):
     STUCK = "stuck"
 
 
-def unify(left: Value, right: Value, trail: list[Meta] | None = None) -> Verdict:
+def unify(
+    left: Value,
+    right: Value,
+    trail: list[Meta] | None = None,
+    forbidden: frozenset[Name] = frozenset(),
+) -> Verdict:
     """Whether two values are the same. A hole on either side is solved to
     the other when `trail` is given, which then lists it. `STUCK` means that
     the answer waits for a value that each copy of the function knows."""
     left, right = force(left), force(right)
+    if isinstance(left, NSame):
+        left = force(left.body)
+    if isinstance(right, NSame):
+        right = force(right.body)
     if left is right:
         return Verdict.EQUAL
     if isinstance(left, MetaValue):
-        return solve(left.meta, right, trail)
+        return solve(left.meta, right, trail, forbidden)
     if isinstance(right, MetaValue):
-        return solve(right.meta, left, trail)
+        return solve(right.meta, left, trail, forbidden)
     match left, right:
         case Lit(), Lit():
             same = left.type == right.type and same_literal(left.value, right.value)
@@ -268,57 +286,64 @@ def unify(left: Value, right: Value, trail: list[Meta] | None = None) -> Verdict
                 right.arguments
             ):
                 return Verdict.DIFFERENT
-            return unify_all(left.arguments, right.arguments, trail)
+            return unify_all(left.arguments, right.arguments, trail, forbidden)
         case DataValue(), DataValue():
             if left.node is not right.node:
                 return Verdict.DIFFERENT
-            return unify_captures(left.node, left.env, right.env, trail)
+            return unify_captures(left.node, left.env, right.env, trail, forbidden)
         case MakeValue(), MakeValue():
             if left.case != right.case or len(left.fields) != len(right.fields):
                 return Verdict.DIFFERENT
-            return unify_all(left.fields, right.fields, trail)
+            return unify_all(
+                (left.type, *left.fields), (right.type, *right.fields), trail, forbidden
+            )
         case PiValue(), PiValue():
-            return unify_function_types(left, right, trail)
+            return unify_function_types(left, right, trail, forbidden)
         case LamValue(), LamValue() if left.node is right.node:
-            if unify_captures(left.node, left.env, right.env, None) is Verdict.EQUAL:
+            if (
+                unify_captures(left.node, left.env, right.env, None, forbidden)
+                is Verdict.EQUAL
+            ):
                 return Verdict.EQUAL
-            return unify_functions(left, right, trail)
+            return unify_functions(left, right, trail, forbidden)
         case (LamValue(), _) | (_, LamValue()) if is_function(left) and is_function(
             right
         ):
-            return unify_functions(left, right, trail)
+            return unify_functions(left, right, trail, forbidden)
         case NVar(), NVar() if left.name is right.name:
             return Verdict.EQUAL
         case NApp(), NApp():
             if len(left.arguments) == len(right.arguments):
-                head = unify(left.function, right.function, trail)
+                head = unify(left.function, right.function, trail, forbidden)
                 if head is Verdict.EQUAL:
-                    spine = unify_all(left.arguments, right.arguments, trail)
+                    spine = unify_all(left.arguments, right.arguments, trail, forbidden)
                     if spine is Verdict.EQUAL:
                         return Verdict.EQUAL
         case NField(), NField() if left.index == right.index:
-            if unify(left.receiver, right.receiver, trail) is Verdict.EQUAL:
+            if unify(left.receiver, right.receiver, trail, forbidden) is Verdict.EQUAL:
                 return Verdict.EQUAL
         case NIf(), NIf() if left.node is right.node:
             if (
-                unify(left.condition, right.condition, trail) is Verdict.EQUAL
-                and unify_captures(left.node, left.env, right.env, None)
+                unify(left.condition, right.condition, trail, forbidden)
+                is Verdict.EQUAL
+                and unify_captures(left.node, left.env, right.env, None, forbidden)
                 is Verdict.EQUAL
             ):
                 return Verdict.EQUAL
         case NMatch(), NMatch() if left.node is right.node:
             if (
-                unify(left.scrutinee, right.scrutinee, trail) is Verdict.EQUAL
-                and unify_captures(left.node, left.env, right.env, None)
+                unify(left.scrutinee, right.scrutinee, trail, forbidden)
+                is Verdict.EQUAL
+                and unify_captures(left.node, left.env, right.env, None, forbidden)
                 is Verdict.EQUAL
             ):
                 return Verdict.EQUAL
         case _:
             pass
     if isinstance(left, NApp) and isinstance(force(left.function), MetaValue):
-        return solve_application(left, right, trail)
+        return solve_application(left, right, trail, forbidden)
     if isinstance(right, NApp) and isinstance(force(right.function), MetaValue):
-        return solve_application(right, left, trail)
+        return solve_application(right, left, trail, forbidden)
     if is_pending(left) or is_pending(right):
         return Verdict.STUCK
     return Verdict.DIFFERENT
@@ -333,16 +358,15 @@ def is_pending(value: Value) -> bool:
         case NVar(pending=pending):
             return pending
         case NApp(function=function, arguments=arguments):
-            head = force(function)
-            if isinstance(head, PrimValue | LamValue):
-                return any(is_pending(a) for a in arguments)
-            return is_pending(head)
+            return is_pending(function) or any(is_pending(a) for a in arguments)
         case NField(receiver=receiver):
             return is_pending(receiver)
         case NIf(condition=condition):
             return is_pending(condition)
         case NMatch(scrutinee=scrutinee):
             return is_pending(scrutinee)
+        case NSame(body=body):
+            return is_pending(body)
         case MetaValue():
             return True
         case _:
@@ -352,24 +376,70 @@ def is_pending(value: Value) -> bool:
 def is_static_only(type_: Value) -> bool:
     """Whether values of `type_` exist only while compiling: a type, a
     function that needs an argument known then, or something that holds one."""
-    return static_only(type_, set())
+    return static_only(type_, [])
 
 
 def key_of(value: Value) -> object:
     """What two closed values share exactly when they are the same value.
-    A nominal type's is its node and the outer values that node mentions."""
+    Function types are keyed structurally (alpha-equivalently); nominal types
+    by their node and captured values."""
+    return key_of_at(value, 0, {})
+
+
+def key_of_at(value: Value, depth: int, bound: Mapping[Name, int]) -> object:
     value = force(value)
+    if isinstance(value, NSame):
+        value = force(value.body)
     match value:
         case Lit(value=literal, type=type_):
             return (type_, type(literal), literal_key(literal))
         case PrimValue(primitive=primitive, arguments=arguments):
-            return (primitive, *(key_of(a) for a in arguments))
-        case LamValue(node=node, env=env) | PiValue(node=node, env=env):
-            return (node, *(key_of(lookup(env, name)) for name in free_names(node)))
+            return (primitive, *(key_of_at(a, depth, bound) for a in arguments))
+        case PiValue(node=node, env=env):
+            param_keys: list[object] = []
+            inner = env
+            next_bound = dict(bound)
+            cur = depth
+            for param in node.params:
+                ptype = evaluate(param.type, inner)
+                param_keys.append(
+                    (
+                        param.is_square,
+                        param.is_impl,
+                        param.name.is_static,
+                        key_of_at(ptype, cur, next_bound),
+                    )
+                )
+                var = Name(param.name.text)
+                next_bound[var] = cur
+                inner = bind(inner, param.name, NVar(var))
+                cur += 1
+            res_key = key_of_at(evaluate(node.result, inner), cur, next_bound)
+            return ("pi", node.has_round_pack, tuple(param_keys), res_key)
+        case LamValue(node=node, env=env):
+            return (
+                node,
+                *(
+                    key_of_at(lookup(env, name), depth, bound)
+                    for name in free_names(node)
+                ),
+            )
         case DataValue(node=node, env=env):
-            return (node, *(key_of(lookup(env, name)) for name in free_names(node)))
+            return (
+                node,
+                *(
+                    key_of_at(lookup(env, name), depth, bound)
+                    for name in free_names(node)
+                ),
+            )
         case MakeValue(type=type_, case=case, fields=fields):
-            return (key_of(type_), case, *(key_of(f) for f in fields))
+            return (
+                key_of_at(type_, depth, bound),
+                case,
+                *(key_of_at(f, depth, bound) for f in fields),
+            )
+        case NVar(name=name) if name in bound:
+            return ("bvar", bound[name])
         case _:
             raise InternalError(f"no key for {describe(value)}")
 
@@ -384,6 +454,8 @@ def describe(value: Value) -> str:
             name = primitive_name(primitive)
             if not arguments:
                 return name
+            if primitive is TYPE_PRIMITIVES["Phantom"] and len(arguments) == 2:
+                return f"Phantom({describe(arguments[1])})"
             return f"{name}({', '.join(describe(a) for a in arguments)})"
         case DataValue(node=node, env=env):
             return node.name + describe_packs(node.maker, env)
@@ -403,6 +475,8 @@ def describe(value: Value) -> str:
             return f"if ({describe(condition)}) … else …"
         case NMatch(scrutinee=scrutinee):
             return f"match ({describe(scrutinee)}) {{ … }}"
+        case NSame(body=body):
+            return describe(body)
         case MetaValue():
             return "_"
 
@@ -445,12 +519,19 @@ def bind(env: Env, name: Name, value: Value | Thunk) -> Env:
 
 
 def lookup(env: Env, name: Name) -> Value:
+    found = lookup_opt(env, name)
+    if found is None:
+        raise InternalError(f"unbound name {name.text}")
+    return found
+
+
+def lookup_opt(env: Env, name: Name) -> Value | None:
     while env is not None:
         if env[0] is name:
             found = env[1]
             return thunk_value(found) if isinstance(found, Thunk) else found
         env = env[2]
-    raise InternalError(f"unbound name {name.text}")
+    return None
 
 
 def thunk_value(thunk: Thunk) -> Value:
@@ -668,12 +749,21 @@ type Term = (
 class Meta:
     """A hole for an argument that is not yet inferred."""
 
-    __slots__ = ("solution", "term", "text")
+    __slots__ = ("solution", "term", "text", "type")
 
-    def __init__(self, text: str) -> None:
+    def __init__(self, text: str, type_: Value | None = None) -> None:
         self.text = text
+        self.type: Value | None = type_
         self.solution: Value | None = None
         self.term: Term | None = None
+
+    def assign(self, value: Value, term: Term) -> None:
+        self.solution = value
+        self.term = term
+
+    def clear(self) -> None:
+        self.solution = None
+        self.term = None
 
 
 @dataclass(eq=False, slots=True)
@@ -809,6 +899,15 @@ class NMatch:
 
 
 @dataclass(frozen=True, eq=False, slots=True)
+class NSame:
+    """A stuck `Same` check carried forward so quoting does not drop it."""
+
+    node: Same
+    env: Env
+    body: Value
+
+
+@dataclass(frozen=True, eq=False, slots=True)
 class MetaValue:
     meta: Meta
 
@@ -825,6 +924,7 @@ type Value = (
     | NField
     | NIf
     | NMatch
+    | NSame
     | MetaValue
 )
 
@@ -885,13 +985,23 @@ def close(node: Lam | Pi | Data, env: Env) -> Term:
 def captures(
     node: Term, env: Env, bound: tuple[Name, ...]
 ) -> tuple[tuple[Name, Term], ...]:
-    """The names `node` mentions, with terms for what `env` holds for them.
-    An unknown under its own name needs no binding."""
+    """The names `node` mentions (plus any maker parameters present in `env`),
+    with terms for what `env` holds for them."""
+    names: dict[Name, None] = dict.fromkeys(free_names(node))
+    if isinstance(node, Data | Lam):
+        maker = node.maker
+        while maker is not None:
+            for p in maker.signature.params:
+                names.setdefault(p.name, None)
+            maker = maker.maker
     captured: list[tuple[Name, Term]] = []
-    for name in free_names(node):
+    for name in names:
         if name in bound:
             continue
-        value = force(lookup(env, name))
+        found = lookup_opt(env, name)
+        if found is None:
+            continue
+        value = force(found)
         if isinstance(value, NVar) and value.name is name:
             continue
         captured.append((name, quote(value)))
@@ -901,7 +1011,7 @@ def captures(
 def fresh_variable(name: Name, type_: Value) -> NVar:
     """A new unknown of `type_`, never the binder's own name: two instances
     of one function type would otherwise share an unknown."""
-    return NVar(Name(name.text), pending=not is_static_only(type_))
+    return NVar(Name(name.text), pending=not is_type_former(type_))
 
 
 def open_params(
@@ -1022,17 +1132,187 @@ def collect_free_params(
 #
 
 
-def solve(meta: Meta, value: Value, trail: list[Meta] | None) -> Verdict:
+def solve(
+    meta: Meta,
+    value: Value,
+    trail: list[Meta] | None,
+    forbidden: frozenset[Name] = frozenset(),
+) -> Verdict:
     if trail is None:
         return Verdict.STUCK
-    meta.solution = value
-    meta.term = quote(value)
+    if occurs_in(meta, value) or escapes_scope(value, forbidden):
+        return Verdict.DIFFERENT
+    if meta.type is not None and not value_fits_type(value, meta.type):
+        return Verdict.DIFFERENT
+    meta.assign(value, quote(value))
     trail.append(meta)
     return Verdict.EQUAL
 
 
+def occurs_in(meta: Meta, value: Value) -> bool:
+    """Whether `meta` appears anywhere inside `value`."""
+    value = force(value)
+    match value:
+        case MetaValue(meta=other):
+            return other is meta
+        case PrimValue(arguments=arguments):
+            return any(occurs_in(meta, a) for a in arguments)
+        case MakeValue(type=type_, fields=fields):
+            return occurs_in(meta, type_) or any(occurs_in(meta, f) for f in fields)
+        case (
+            DataValue(node=node, env=env)
+            | LamValue(node=node, env=env)
+            | PiValue(node=node, env=env)
+        ):
+            return any(
+                occurs_in(meta, found)
+                for name in free_names(node)
+                if (found := lookup_opt(env, name)) is not None
+            )
+        case NApp(function=function, arguments=arguments):
+            return occurs_in(meta, function) or any(
+                occurs_in(meta, a) for a in arguments
+            )
+        case NField(receiver=receiver):
+            return occurs_in(meta, receiver)
+        case NIf(condition=condition, node=node, env=env):
+            return occurs_in(meta, condition) or any(
+                occurs_in(meta, found)
+                for name in free_names(node)
+                if (found := lookup_opt(env, name)) is not None
+            )
+        case NMatch(scrutinee=scrutinee, node=node, env=env):
+            return occurs_in(meta, scrutinee) or any(
+                occurs_in(meta, found)
+                for name in free_names(node)
+                if (found := lookup_opt(env, name)) is not None
+            )
+        case NSame(body=body):
+            return occurs_in(meta, body)
+        case _:
+            return False
+
+
+def escapes_scope(value: Value, forbidden: frozenset[Name]) -> bool:
+    """Whether `value` mentions a binder unknown that does not exist outside."""
+    if not forbidden:
+        return False
+    value = force(value)
+    match value:
+        case NVar(name=name):
+            return name in forbidden
+        case PrimValue(arguments=arguments):
+            return any(escapes_scope(a, forbidden) for a in arguments)
+        case MakeValue(type=type_, fields=fields):
+            return escapes_scope(type_, forbidden) or any(
+                escapes_scope(f, forbidden) for f in fields
+            )
+        case (
+            DataValue(node=node, env=env)
+            | LamValue(node=node, env=env)
+            | PiValue(node=node, env=env)
+        ):
+            return any(
+                escapes_scope(found, forbidden)
+                for name in free_names(node)
+                if (found := lookup_opt(env, name)) is not None
+            )
+        case NApp(function=function, arguments=arguments):
+            return escapes_scope(function, forbidden) or any(
+                escapes_scope(a, forbidden) for a in arguments
+            )
+        case NField(receiver=receiver):
+            return escapes_scope(receiver, forbidden)
+        case NIf(condition=condition, node=node, env=env):
+            return escapes_scope(condition, forbidden) or any(
+                escapes_scope(found, forbidden)
+                for name in free_names(node)
+                if (found := lookup_opt(env, name)) is not None
+            )
+        case NMatch(scrutinee=scrutinee, node=node, env=env):
+            return escapes_scope(scrutinee, forbidden) or any(
+                escapes_scope(found, forbidden)
+                for name in free_names(node)
+                if (found := lookup_opt(env, name)) is not None
+            )
+        case NSame(body=body):
+            return escapes_scope(body, forbidden)
+        case _:
+            return False
+
+
+def value_fits_type(value: Value, expected: Value) -> bool:
+    """Conservative type compatibility check when solving a typed meta."""
+    value, expected = force(value), force(expected)
+    if isinstance(value, NVar | NApp | NField | NIf | NMatch | NSame | MetaValue):
+        return True
+    if isinstance(expected, NVar | NApp | NField | NIf | NMatch | NSame | MetaValue):
+        return True
+    match expected:
+        case PrimValue(primitive=TypeFormer(name="Type"), arguments=()):
+            if isinstance(value, DataValue | PiValue):
+                return True
+            return (
+                isinstance(value, PrimValue)
+                and isinstance(value.primitive, TypeFormer)
+                and len(value.arguments) == primitive_arity(value.primitive)
+            )
+        case PiValue():
+            if isinstance(value, LamValue):
+                return (
+                    unify(PiValue(value.node.signature, value.env), expected)
+                    is not Verdict.DIFFERENT
+                )
+            if isinstance(value, PrimValue):
+                rem = remaining_primitive_type(value.primitive, value.arguments)
+                return rem is not None and unify(rem, expected) is not Verdict.DIFFERENT
+            return False
+        case PrimValue(primitive=TypeFormer(name=name), arguments=()) if (
+            name in SCALARS or name == "unit"
+        ):
+            return isinstance(value, Lit) and value.type == name
+        case DataValue() | PrimValue(primitive=TypeFormer(name="Arr" | "Phantom")):
+            return (
+                isinstance(value, MakeValue)
+                and unify(value.type, expected) is not Verdict.DIFFERENT
+            )
+        case PrimValue(primitive=TypeFormer(name="Arc"), arguments=(target,)):
+            return (
+                isinstance(value, PrimValue)
+                and isinstance(value.primitive, Supplied)
+                and value.primitive.name == "arc_new"
+                and len(value.arguments) == 2
+                and unify(value.arguments[0], target) is not Verdict.DIFFERENT
+            )
+        case _:
+            return True
+
+
+def remaining_primitive_type(
+    primitive: Primitive, before: tuple[Value, ...]
+) -> PiValue | None:
+    sig = force(primitive_type(primitive))
+    if not isinstance(sig, PiValue) or len(before) >= len(sig.node.params):
+        return None
+    env = sig.env
+    for param, arg in zip(sig.node.params, before, strict=False):
+        env = bind(env, param.name, arg)
+    return PiValue(
+        Pi(sig.node.params[len(before) :], sig.node.result, sig.node.has_round_pack),
+        env,
+    )
+
+
+def rollback_trail(trail: list[Meta], mark: int) -> None:
+    while len(trail) > mark:
+        trail.pop().clear()
+
+
 def solve_application(
-    application: NApp, value: Value, trail: list[Meta] | None
+    application: NApp,
+    value: Value,
+    trail: list[Meta] | None,
+    forbidden: frozenset[Name] = frozenset(),
 ) -> Verdict:
     """`?F(A)` against `Box(i32)`: `F` is the function that made the type,
     and their arguments are the same. This is how a type constructor is
@@ -1047,8 +1327,10 @@ def solve_application(
             split = len(arguments) - count
             maker: Value = PrimValue(primitive, arguments[:split])
             made = arguments[split:]
-        case DataValue(node=Data(maker=Lam() as lam), env=env) if (
-            len(lam.signature.params) == count
+        case DataValue(node=Data(maker=Lam() as lam), env=env) if len(
+            lam.signature.params
+        ) == count and all(
+            lookup_opt(env, p.name) is not None for p in lam.signature.params
         ):
             maker = LamValue(lam, env)
             made = tuple(lookup(env, p.name) for p in lam.signature.params)
@@ -1056,18 +1338,31 @@ def solve_application(
             maker = function
             made = arguments
         case _:
-            return Verdict.STUCK if trail is None else Verdict.DIFFERENT
-    if solve(head.meta, maker, trail) is not Verdict.EQUAL:
+            if trail is None or is_pending(value):
+                return Verdict.STUCK
+            return Verdict.DIFFERENT
+    if trail is None:
         return Verdict.STUCK
-    return unify_all(application.arguments, made, trail)
+    mark = len(trail)
+    head_verdict = solve(head.meta, maker, trail, forbidden)
+    if head_verdict is not Verdict.EQUAL:
+        rollback_trail(trail, mark)
+        return head_verdict
+    args_verdict = unify_all(application.arguments, made, trail, forbidden)
+    if args_verdict is Verdict.DIFFERENT:
+        rollback_trail(trail, mark)
+    return args_verdict
 
 
 def unify_all(
-    left: Iterable[Value], right: Iterable[Value], trail: list[Meta] | None
+    left: Iterable[Value],
+    right: Iterable[Value],
+    trail: list[Meta] | None,
+    forbidden: frozenset[Name] = frozenset(),
 ) -> Verdict:
     verdict = Verdict.EQUAL
     for a, b in zip(left, right, strict=True):
-        match unify(a, b, trail):
+        match unify(a, b, trail, forbidden):
             case Verdict.DIFFERENT:
                 return Verdict.DIFFERENT
             case Verdict.STUCK:
@@ -1078,7 +1373,11 @@ def unify_all(
 
 
 def unify_captures(
-    node: Term, left: Env, right: Env, trail: list[Meta] | None
+    node: Term,
+    left: Env,
+    right: Env,
+    trail: list[Meta] | None,
+    forbidden: frozenset[Name] = frozenset(),
 ) -> Verdict:
     if left is right:
         return Verdict.EQUAL
@@ -1087,17 +1386,22 @@ def unify_captures(
         (lookup(left, name) for name in names),
         (lookup(right, name) for name in names),
         trail,
+        forbidden,
     )
 
 
 def unify_function_types(
-    left: PiValue, right: PiValue, trail: list[Meta] | None
+    left: PiValue,
+    right: PiValue,
+    trail: list[Meta] | None,
+    forbidden: frozenset[Name] = frozenset(),
 ) -> Verdict:
     a, b = left.node, right.node
     if len(a.params) != len(b.params) or a.has_round_pack != b.has_round_pack:
         return Verdict.DIFFERENT
     verdict = Verdict.EQUAL
     left_env, right_env = left.env, right.env
+    inner_forbidden = forbidden
     for p, q in zip(a.params, b.params, strict=True):
         if (p.is_square, p.is_impl, p.name.is_static) != (
             q.is_square,
@@ -1106,7 +1410,7 @@ def unify_function_types(
         ):
             return Verdict.DIFFERENT
         left_type = evaluate(p.type, left_env)
-        match unify(left_type, evaluate(q.type, right_env), trail):
+        match unify(left_type, evaluate(q.type, right_env), trail, inner_forbidden):
             case Verdict.DIFFERENT:
                 return Verdict.DIFFERENT
             case Verdict.STUCK:
@@ -1114,34 +1418,55 @@ def unify_function_types(
             case Verdict.EQUAL:
                 pass
         variable = fresh_variable(p.name, left_type)
+        inner_forbidden = inner_forbidden | {variable.name}
         left_env = bind(left_env, p.name, variable)
         right_env = bind(right_env, q.name, variable)
-    result = unify(evaluate(a.result, left_env), evaluate(b.result, right_env), trail)
+    result = unify(
+        evaluate(a.result, left_env),
+        evaluate(b.result, right_env),
+        trail,
+        inner_forbidden,
+    )
     if result is Verdict.EQUAL:
         return verdict
     return result
 
 
-def unify_functions(left: Value, right: Value, trail: list[Meta] | None) -> Verdict:
+def unify_functions(
+    left: Value,
+    right: Value,
+    trail: list[Meta] | None,
+    forbidden: frozenset[Name] = frozenset(),
+) -> Verdict:
     """Two functions are the same when they agree on unknown arguments."""
-    signature = function_signature(left) or function_signature(right)
+    left_sig = function_signature(left)
+    right_sig = function_signature(right)
+    signature = left_sig or right_sig
     if signature is None:
+        return Verdict.DIFFERENT
+    if (
+        left_sig is not None
+        and right_sig is not None
+        and len(left_sig[0].params) != len(right_sig[0].params)
+    ):
         return Verdict.DIFFERENT
     node, env = signature
     _, variables, _ = open_params(node.params, env)
-    return unify(apply(left, variables), apply(right, variables), trail)
+    inner_forbidden = forbidden | frozenset(v.name for v in variables)
+    return unify(
+        apply(left, variables), apply(right, variables), trail, inner_forbidden
+    )
 
 
 def function_signature(value: Value) -> tuple[Pi, Env] | None:
     match value:
         case LamValue(node=node, env=env):
             return node.signature, env
-        case PrimValue(primitive=primitive, arguments=()) if not isinstance(
-            primitive, TypeFormer
-        ):
-            signature = primitive_type(primitive)
-            assert isinstance(signature, PiValue)
-            return signature.node, signature.env
+        case PrimValue(primitive=primitive, arguments=before):
+            rem = remaining_primitive_type(primitive, before)
+            if rem is not None:
+                return rem.node, rem.env
+            return None
         case _:
             return None
 
@@ -1166,27 +1491,32 @@ def literal_key(literal: Literal_) -> object:
     return struct.pack("<d", literal) if isinstance(literal, float) else literal
 
 
-def static_only(type_: Value, seen: set[object]) -> bool:
+def static_only(type_: Value, active: list[tuple[Data, Env]]) -> bool:
     type_ = force(type_)
     match type_:
         case PrimValue(primitive=primitive, arguments=arguments):
             if primitive is TYPE.primitive:
                 return True
-            return any(static_only(a, seen) for a in arguments[:1])
+            if primitive is TYPE_PRIMITIVES["Phantom"]:
+                return False
+            return any(static_only(a, active) for a in arguments[:1])
         case PiValue(node=node, env=env):
             if any(p.is_square or p.name.is_static for p in node.params):
                 return True
             inner, _, types = open_params(node.params, env)
-            return any(static_only(t, seen) for t in types) or static_only(
-                evaluate(node.result, inner), seen
+            return any(static_only(t, active) for t in types) or static_only(
+                evaluate(node.result, inner), active
             )
         case DataValue(node=node, env=env):
-            if node in seen:
+            if len(active) >= 32 or any(
+                n is node and unify_captures(node, e, env, None) is Verdict.EQUAL
+                for n, e in active
+            ):
                 return False
-            seen.add(node)
+            active.append((node, env))
             try:
                 return any(
-                    decl.name.is_static or static_only(field_type, seen)
+                    decl.name.is_static or static_only(field_type, active)
                     for case in range(len(node.cases))
                     for decl, field_type, _ in field_types(DataValue(node, env), case)
                 )
@@ -1194,6 +1524,8 @@ def static_only(type_: Value, seen: set[object]) -> bool:
                 # A type that holds one still being defined, as two that
                 # hold each other do.
                 return False
+            finally:
+                active.pop()
         case _:
             return False
 
@@ -1220,7 +1552,8 @@ def describe_packs(maker: Lam | None, env: Env) -> str:
     packs: list[str] = []
     while maker is not None:
         arguments = ", ".join(
-            describe(lookup(env, p.name)) for p in maker.signature.params
+            describe(found) if (found := lookup_opt(env, p.name)) is not None else "_"
+            for p in maker.signature.params
         )
         packs.append(f"({arguments})")
         maker = maker.maker
@@ -1255,6 +1588,8 @@ def describe_made(type_: Value, case: int, fields: tuple[Value, ...]) -> str:
             for decl, value in zip(shape.fields, fields, strict=True)
         )
         return f"{name} {{ {written} }}" if written else f"{name} {{}}"
+    if isinstance(type_, PrimValue) and type_.primitive is TYPE_PRIMITIVES["Phantom"]:
+        return "phantom"
     return f"[{', '.join(describe(f) for f in fields)}]"
 
 
@@ -1378,6 +1713,7 @@ TYPE_ARITY = {
     "Span": 1,
     "Ptr": 1,
     "Cont": 1,
+    "Phantom": 2,
 }
 
 TYPE_PRIMITIVES = {name: TypeFormer(name) for name in TYPE_ARITY}
@@ -1410,12 +1746,27 @@ def type_former(*params: tuple[str, Value]) -> PiValue:
     )
 
 
+def phantom_former() -> PiValue:
+    a = Name("A", is_static=True)
+    return PiValue(
+        Pi(
+            (
+                Param(a, quote(TYPE), is_square=True),
+                Param(Name("value", is_static=True), Var(a)),
+            ),
+            quote(TYPE),
+        ),
+        None,
+    )
+
+
 TYPE_FORMERS = {
     "Arr": type_former(("T", TYPE), ("n", USIZE)),
     "Arc": type_former(("T", TYPE)),
     "Span": type_former(("T", TYPE)),
     "Ptr": type_former(("T", TYPE)),
     "Cont": type_former(("T", TYPE)),
+    "Phantom": phantom_former(),
 }
 
 BINARY_OPERATIONS = {
@@ -1467,13 +1818,26 @@ def apply_primitive(primitive: Primitive, arguments: tuple[Value, ...]) -> Value
 
 
 def is_neutral(value: Value) -> bool:
-    return isinstance(value, NVar | NApp | NField | NIf | NMatch | MetaValue)
+    value = force(value)
+    match value:
+        case NVar() | NApp() | NField() | NIf() | NMatch() | NSame() | MetaValue():
+            return True
+        case MakeValue(fields=fields):
+            return any(is_neutral(f) for f in fields)
+        case PrimValue(arguments=arguments):
+            return any(is_neutral(a) for a in arguments)
+        case _:
+            return False
 
 
 def fold_intrinsic(primitive: Supplied, arguments: tuple[Value, ...]) -> Value | None:
     """What an intrinsic gives when its arguments are known, for the few
     that can run while compiling."""
     match primitive.name, arguments:
+        case "phantom", (a_type, value):
+            return MakeValue(
+                PrimValue(TYPE_PRIMITIVES["Phantom"], (a_type, value)), 0, ()
+            )
         case "arc_new", (_, _):
             return PrimValue(primitive, arguments)
         case "arc_get", (
@@ -1484,6 +1848,10 @@ def fold_intrinsic(primitive: Supplied, arguments: tuple[Value, ...]) -> Value |
         case "array_len", (_, length, _):
             return length
         case "array_fill", (element, Lit(value=int() as count) as length, value):
+            if count > vocab.MAX_ARRAY_LENGTH:
+                raise StaticTrap(
+                    f"array length {count} exceeds maximum {vocab.MAX_ARRAY_LENGTH}"
+                )
             return MakeValue(array_type(element, length), 0, (value,) * count)
         case "array_index", (_, _, MakeValue(fields=items), Lit(value=int() as at)):
             if at >= len(items):

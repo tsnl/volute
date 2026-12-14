@@ -13,11 +13,11 @@ shout = λ [T: Type, impl l: Loud(T)] (it: T) Text => fmt("{}!", name(it));
 
 pick = λ [T: Type, U: Type, impl p: Pick(T)] (it: T, value: U) U => p.pick(it, value);
 
-impl _ = Named(S) { name = λ (it) => "s" };
+impl _ = Named(S) { name = λ (_) => "s" };
 
 impl _ = Loud(S) {};
 
-impl _ = Pick(S) { pick = λ [V: Type] (it, value) => value };
+impl _ = Pick(S) { pick = λ [V: Type] (_: S, value: V) => value };
 
 twice = λ [T: Type, impl l: Loud(T)] (x: T) Text => fmt("{}{}", shout(x), name(x));
 

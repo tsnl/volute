@@ -3,11 +3,11 @@
 
 Box = λ (T: Type) => struct { value: T };
 
-# `Id` mentions `T` in no field, so it is one type for every `T`.
-Id = λ (T: Type) => struct { raw: u64 };
+# `Id` explicitly ignores its type parameter, so it is one type for every type.
+Id = λ (_: Type) => struct { raw: u64 };
 
-# A field that takes no room makes each `T` its own type.
-Key = λ (T: Type) => struct { raw: u64, of: Arr(T, 0) };
+# A `Phantom(T)` field takes no room and makes each `T` its own type.
+Key = λ (T: Type) => struct { raw: u64, of: Phantom(T) };
 
 User = struct {};
 
@@ -30,7 +30,7 @@ swap = λ [A: Type, B: Type] (pair: Pair(A, B)) Pair(B, A) => Pair(B, A) { first
 
 main = λ () => (
   print(fmt("{}\n", raw_of(Id(Order) { raw = 7 })));
-  print(fmt("{}\n", user_key(Key(User) { raw = 8, of = [] })));
+  print(fmt("{}\n", user_key(Key(User) { raw = 8, of = phantom })));
   print(fmt("{}\n", unbox(Alias { value = 9 })));
   swapped = swap(Pair(i32, Text) { first = 1, second = "one" });
   print(fmt("{} {}\n", swapped.first, swapped.second))

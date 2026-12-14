@@ -11,7 +11,7 @@ give_generic = λ [T: Type] (val: T, k: Cont(T)) => cont.resume(k, val);
 
 Ops = struct {};
 
-instance_mul = λ (ops: Ops, x: i32, k: Cont(i32)) => cont.resume(k, x * 3);
+instance_mul = λ (_: Ops, x: i32, k: Cont(i32)) => cont.resume(k, x * 3);
 
 Worker = struct { seed: i32, label: Text };
 

@@ -2,7 +2,7 @@ First = λ (n: i32) => struct { marker: Arr(unit, usize(n)) };
 
 count = λ () i32 => 1 + 1 + 5;
 
-ok = λ (it: First(7)) i32 => 77;
+ok = λ (_: First(7)) i32 => 77;
 
 make = λ () First(count()) => First(count()) { marker = array.fill(usize(count()), ()) };
 

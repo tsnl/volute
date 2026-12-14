@@ -1,0 +1,22 @@
+# Deep non-tail recursion with a >4 KiB live stack frame must hit the fiber
+# guard page via stack probing at both `-O0` and `-O2`.
+blow_stack = λ (n: i64) i64 => (
+  big = array.fill(1024, n);
+  if (n <= 1)
+    big[0]
+  else (
+    a = blow_stack(n - 1);
+    b = blow_stack(n - 2);
+    big[usize((a + b) & 1023)] + a
+  )
+);
+
+main = λ () => task.run(
+  task.start(
+    λ () => (
+      _ = blow_stack(5000);
+      ()
+    ),
+    65536,
+  ),
+);

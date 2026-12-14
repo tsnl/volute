@@ -1,7 +1,7 @@
 export { Tracer, Sym, new_tracer, input, grad, grads, eval, eval_one, node_count }
 
 import {
-  tensor { Tensor, TensorContext, ones_like, zeros_like, ndim, sum, t, reshape, transpose, broadcast_to, sum_keepdim, gt_mask, eq_mask, matmul, scalar }
+  tensor { Tensor, TensorContext, ones_like, zeros_like, ndim, sum, t, reshape, transpose, broadcast_to, sum_keepdim, gt_mask, eq_mask, matmul }
   tensor.shape { shape_numel, broadcast, broadcast_strides, contiguous_strides, matmul_shape, swap_axes, replace_axis, format_shape }
 }
 
@@ -25,8 +25,12 @@ grads = λ (_: Tracer, loss: Sym, wrts: Span(Sym)) Span(Sym) =>
   if (shape_numel(sym_shape(loss)) != 1)
     trap()
   else (
-    max_slot = max_input_slot(loss, wrts);
-    adjoints = backward(loss, ones_like(loss), span.alloc(max_slot, Option(Sym).None));
+    nodes = topo_order_one(loss);
+    n = span.len(nodes);
+    seed = span.set(span.alloc(n, Option(Sym).None), n - 1, Option(Sym).Some { value = ones_like(loss) });
+    node_grads = backward_topo(nodes, seed, n);
+    max_slot = max_slot_nodes(nodes, 0, max_slot_wrts(wrts, 0, 0));
+    adjoints = collect_slot_adjoints(nodes, node_grads, span.alloc(max_slot, Option(Sym).None), 0);
     collect(wrts, adjoints, span.alloc(span.len(wrts), loss), 0)
   );
 
@@ -38,10 +42,12 @@ eval = λ [T: Type, C: Type, impl tn: Tensor(T), impl cx: TensorContext(C, T)] (
 ) Span(T) => (
   n_out = span.len(outputs);
   if (n_out == 0)
-    span.alloc(0, scalar(ctx, 0.0))
+    span.empty()
   else (
-    first = eval_node(ctx, outputs[0], inputs);
-    eval_rest(ctx, outputs, inputs, span.alloc(n_out, first), 1)
+    nodes = topo_order_many(outputs);
+    vals = eval_topo(ctx, nodes, inputs, span.alloc(span.len(nodes), Option(T).None), 0);
+    first = unwrap_val(vals[topo_index(nodes, outputs[0], 0)]);
+    collect_eval(nodes, vals, outputs, span.alloc(n_out, first), 1)
   )
 );
 
@@ -50,7 +56,11 @@ eval_one = λ [T: Type, C: Type, impl tn: Tensor(T), impl cx: TensorContext(C, T
   ctx: C,
   output: Sym,
   inputs: Span(T),
-) T => eval_node(ctx, output, inputs);
+) T => (
+  nodes = topo_order_one(output);
+  vals = eval_topo(ctx, nodes, inputs, span.alloc(span.len(nodes), Option(T).None), 0);
+  unwrap_val(vals[span.len(nodes) - 1])
+);
 
 impl _ = TensorContext(Tracer, Sym) {
   from_span = λ (_, data, dims) => if (span.len(data) != shape_numel(dims)) trap() else make_sym(Op.Const { data = data }, dims),
@@ -64,7 +74,7 @@ make_sym = λ (op: Op, dims: Span(usize)) Sym => Sym { node = arc.new(Node { op 
 
 sym_shape = λ (it: Sym) Span(usize) => arc.get(it.node).shape;
 
-node_count = λ (it: Sym) usize => count_nodes(it);
+node_count = λ (it: Sym) usize => span.len(topo_order_one(it));
 
 impl _ = Display(Sym) { display = λ (it) => format_sym(it) };
 
@@ -106,7 +116,7 @@ impl _ = Tensor(Sym) {
     make_sym(Op.BroadcastTo { a = it }, dims)
   ),
   sum_keepdim = λ (it, axis) => make_sym(Op.SumKeepdim { a = it, axis = axis }, replace_axis(sym_shape(it), axis, 1)),
-  sum_all = λ (it) => make_sym(Op.SumAll { a = it }, span.alloc(0, the(usize, 0))),
+  sum_all = λ (it) => make_sym(Op.SumAll { a = it }, span.empty()),
   max_keepdim = λ (it, axis) => (
     src_shape = sym_shape(it);
     if (axis >= span.len(src_shape) or src_shape[axis] == 0) trap() else make_sym(Op.MaxKeepdim { a = it, axis = axis }, replace_axis(src_shape, axis, 1))
@@ -165,13 +175,78 @@ sym_binary = λ (a: Sym, b: Sym, kind: SymBinOp) Sym => (
 );
 
 #
-# Reverse-Mode Autodiff
+# Topological DAG Ordering (deduplicated by `arc.ptr_eq`)
 #
-max_input_slot = λ (loss: Sym, wrts: Span(Sym)) usize => (
-  from_loss = max_slot_in(loss, 0);
-  max_slot_wrts(wrts, 0, from_loss)
+SymList = enum { Nil, Cons { head: Sym, tail: Arc(SymList) } };
+
+TopoState = struct { list: Arc(SymList), count: usize };
+
+sym_in_list = λ (list: Arc(SymList), target: Sym) bool => match (arc.get(list)) {
+  SymList.Nil => false,
+  SymList.Cons { head, tail } => if (arc.ptr_eq(head.node, target.node)) true else sym_in_list(tail, target),
+};
+
+topo_visit = λ (sym: Sym, state: TopoState) TopoState =>
+  if (sym_in_list(state.list, sym))
+    state
+  else (
+    after = match (arc.get(sym.node).op) {
+      Op.Input => state,
+      Op.Const => state,
+      Op.Full => state,
+      Op.Add { a, b } => topo_visit(b, topo_visit(a, state)),
+      Op.Sub { a, b } => topo_visit(b, topo_visit(a, state)),
+      Op.Mul { a, b } => topo_visit(b, topo_visit(a, state)),
+      Op.Div { a, b } => topo_visit(b, topo_visit(a, state)),
+      Op.GtMask { a, b } => topo_visit(b, topo_visit(a, state)),
+      Op.EqMask { a, b } => topo_visit(b, topo_visit(a, state)),
+      Op.MatMul { a, b } => topo_visit(b, topo_visit(a, state)),
+      Op.Neg { a } => topo_visit(a, state),
+      Op.Exp { a } => topo_visit(a, state),
+      Op.Log { a } => topo_visit(a, state),
+      Op.Sqrt { a } => topo_visit(a, state),
+      Op.Tanh { a } => topo_visit(a, state),
+      Op.Relu { a } => topo_visit(a, state),
+      Op.Reshape { a } => topo_visit(a, state),
+      Op.Transpose { a } => topo_visit(a, state),
+      Op.BroadcastTo { a } => topo_visit(a, state),
+      Op.SumKeepdim { a } => topo_visit(a, state),
+      Op.SumAll { a } => topo_visit(a, state),
+      Op.MaxKeepdim { a } => topo_visit(a, state),
+    };
+    TopoState { list = arc.new(SymList.Cons { head = sym, tail = after.list }), count = after.count + 1 }
+  );
+
+topo_visit_many = λ (roots: Span(Sym), i: usize, state: TopoState) TopoState => if (i >= span.len(roots)) state else topo_visit_many(roots, i + 1, topo_visit(roots[i], state));
+
+topo_fill = λ (list: Arc(SymList), out: Span(Sym), pos: usize) Span(Sym) => match (arc.get(list)) {
+  SymList.Nil => out,
+  SymList.Cons { head, tail } => topo_fill(tail, span.set(out, pos - 1, head), pos - 1),
+};
+
+topo_to_span = λ (state: TopoState, sample: Sym) Span(Sym) => topo_fill(state.list, span.alloc(state.count, sample), state.count);
+
+topo_order_one = λ (root: Sym) Span(Sym) => (
+  state = topo_visit(root, TopoState { list = arc.new(SymList.Nil), count = 0 });
+  topo_to_span(state, root)
 );
 
+topo_order_many = λ (roots: Span(Sym)) Span(Sym) => (
+  state = topo_visit_many(roots, 0, TopoState { list = arc.new(SymList.Nil), count = 0 });
+  topo_to_span(state, roots[0])
+);
+
+topo_index = λ (nodes: Span(Sym), target: Sym, i: usize) usize =>
+  if (i >= span.len(nodes))
+    trap()
+  else if (arc.ptr_eq(nodes[i].node, target.node))
+    i
+  else
+    topo_index(nodes, target, i + 1);
+
+#
+# Reverse-Mode Autodiff (memoized over topological DAG order)
+#
 max_slot_wrts = λ (wrts: Span(Sym), i: usize, acc: usize) usize =>
   if (i >= span.len(wrts))
     acc
@@ -181,94 +256,128 @@ max_slot_wrts = λ (wrts: Span(Sym), i: usize, acc: usize) usize =>
     max_slot_wrts(wrts, i + 1, next)
   );
 
-max_slot_in = λ (sym: Sym, acc: usize) usize => match (arc.get(sym.node).op) {
-  Op.Input { slot } => if (slot + 1 > acc) slot + 1 else acc,
-  Op.Const => acc,
-  Op.Full => acc,
-  Op.Add { a, b } => max_slot_in(b, max_slot_in(a, acc)),
-  Op.Sub { a, b } => max_slot_in(b, max_slot_in(a, acc)),
-  Op.Mul { a, b } => max_slot_in(b, max_slot_in(a, acc)),
-  Op.Div { a, b } => max_slot_in(b, max_slot_in(a, acc)),
-  Op.GtMask { a, b } => max_slot_in(b, max_slot_in(a, acc)),
-  Op.EqMask { a, b } => max_slot_in(b, max_slot_in(a, acc)),
-  Op.MatMul { a, b } => max_slot_in(b, max_slot_in(a, acc)),
-  Op.Neg { a } => max_slot_in(a, acc),
-  Op.Exp { a } => max_slot_in(a, acc),
-  Op.Log { a } => max_slot_in(a, acc),
-  Op.Sqrt { a } => max_slot_in(a, acc),
-  Op.Tanh { a } => max_slot_in(a, acc),
-  Op.Relu { a } => max_slot_in(a, acc),
-  Op.Reshape { a } => max_slot_in(a, acc),
-  Op.Transpose { a } => max_slot_in(a, acc),
-  Op.BroadcastTo { a } => max_slot_in(a, acc),
-  Op.SumKeepdim { a } => max_slot_in(a, acc),
-  Op.SumAll { a } => max_slot_in(a, acc),
-  Op.MaxKeepdim { a } => max_slot_in(a, acc),
-};
+max_slot_nodes = λ (nodes: Span(Sym), i: usize, acc: usize) usize =>
+  if (i >= span.len(nodes))
+    acc
+  else (
+    next = match (arc.get(nodes[i].node).op) {
+      Op.Input { slot } => if (slot + 1 > acc) slot + 1 else acc,
+      _ => acc,
+    };
+    max_slot_nodes(nodes, i + 1, next)
+  );
 
 input_slot = λ (sym: Sym) usize => match (arc.get(sym.node).op) {
   Op.Input { slot } => slot,
   _ => trap(),
 };
 
-backward = λ (sym: Sym, g: Sym, adjoints: Span(Option(Sym))) Span(Option(Sym)) => (
-  node = arc.get(sym.node);
-  match (node.op) {
-    Op.Input { slot } => (
-      reduced = unbroadcast(g, node.shape);
-      updated = match (adjoints[slot]) {
-        Option(Sym).None => Option(Sym).Some { value = reduced },
-        Option(Sym).Some { value } => Option(Sym).Some { value = value + reduced },
-      };
-      span.set(adjoints, slot, updated)
-    ),
-    Op.Const => adjoints,
-    Op.Full => adjoints,
-    Op.GtMask => adjoints,
-    Op.EqMask => adjoints,
-    Op.Add { a, b } => (
-      ga = unbroadcast(g, sym_shape(a));
-      gb = unbroadcast(g, sym_shape(b));
-      backward(b, gb, backward(a, ga, adjoints))
-    ),
-    Op.Sub { a, b } => (
-      ga = unbroadcast(g, sym_shape(a));
-      gb = unbroadcast(-g, sym_shape(b));
-      backward(b, gb, backward(a, ga, adjoints))
-    ),
-    Op.Mul { a, b } => (
-      ga = unbroadcast(g * b, sym_shape(a));
-      gb = unbroadcast(g * a, sym_shape(b));
-      backward(b, gb, backward(a, ga, adjoints))
-    ),
-    Op.Div { a, b } => (
-      ga = unbroadcast(g / b, sym_shape(a));
-      gb = unbroadcast(-(g * a) / (b * b), sym_shape(b));
-      backward(b, gb, backward(a, ga, adjoints))
-    ),
-    Op.Neg { a } => backward(a, -g, adjoints),
-    Op.Exp { a } => backward(a, g * sym, adjoints),
-    Op.Log { a } => backward(a, g / a, adjoints),
-    Op.Sqrt { a } => backward(a, g / (sym * 2.0), adjoints),
-    Op.Tanh { a } => backward(a, g * (ones_like(sym) - sym * sym), adjoints),
-    Op.Relu { a } => backward(a, g * gt_mask(a, zeros_like(a)), adjoints),
-    Op.Reshape { a } => backward(a, reshape(g, sym_shape(a)), adjoints),
-    Op.Transpose { a, dim0, dim1 } => backward(a, transpose(g, dim0, dim1), adjoints),
-    Op.BroadcastTo { a } => backward(a, unbroadcast(g, sym_shape(a)), adjoints),
-    Op.SumKeepdim { a } => backward(a, broadcast_to(g, sym_shape(a)), adjoints),
-    Op.SumAll { a } => backward(a, broadcast_to(g, sym_shape(a)), adjoints),
-    Op.MaxKeepdim { a, axis } => (
-      mask = eq_mask(a, sym);
-      norm = mask / sum_keepdim(mask, axis);
-      backward(a, g * norm, adjoints)
-    ),
-    Op.MatMul { a, b } => (
-      ga = unbroadcast(matmul(g, t(b)), sym_shape(a));
-      gb = unbroadcast(matmul(t(a), g), sym_shape(b));
-      backward(b, gb, backward(a, ga, adjoints))
-    ),
-  }
+accumulate_node = λ (
+  nodes: Span(Sym),
+  grads: Span(Option(Sym)),
+  target: Sym,
+  contrib: Sym,
+) Span(Option(Sym)) => (
+  idx = topo_index(nodes, target, 0);
+  updated = match (grads[idx]) {
+    Option(Sym).None => Option(Sym).Some { value = contrib },
+    Option(Sym).Some { value } => Option(Sym).Some { value = value + contrib },
+  };
+  span.set(grads, idx, updated)
 );
+
+backward_topo = λ (nodes: Span(Sym), grads: Span(Option(Sym)), remaining: usize) Span(Option(Sym)) =>
+  if (remaining == 0)
+    grads
+  else (
+    i = remaining - 1;
+    next = match (grads[i]) {
+      Option(Sym).None => grads,
+      Option(Sym).Some { value } => backward_step(nodes, nodes[i], value, grads),
+    };
+    backward_topo(nodes, next, i)
+  );
+
+backward_step = λ (
+  nodes: Span(Sym),
+  sym: Sym,
+  g: Sym,
+  grads: Span(Option(Sym)),
+) Span(Option(Sym)) => match (arc.get(sym.node).op) {
+  Op.Input => grads,
+  Op.Const => grads,
+  Op.Full => grads,
+  Op.GtMask => grads,
+  Op.EqMask => grads,
+  Op.Add { a, b } => (
+    ga = unbroadcast(g, sym_shape(a));
+    gb = unbroadcast(g, sym_shape(b));
+    accumulate_node(nodes, accumulate_node(nodes, grads, a, ga), b, gb)
+  ),
+  Op.Sub { a, b } => (
+    ga = unbroadcast(g, sym_shape(a));
+    gb = unbroadcast(-g, sym_shape(b));
+    accumulate_node(nodes, accumulate_node(nodes, grads, a, ga), b, gb)
+  ),
+  Op.Mul { a, b } => (
+    ga = unbroadcast(g * b, sym_shape(a));
+    gb = unbroadcast(g * a, sym_shape(b));
+    accumulate_node(nodes, accumulate_node(nodes, grads, a, ga), b, gb)
+  ),
+  Op.Div { a, b } => (
+    ga = unbroadcast(g / b, sym_shape(a));
+    gb = unbroadcast(-(g * a) / (b * b), sym_shape(b));
+    accumulate_node(nodes, accumulate_node(nodes, grads, a, ga), b, gb)
+  ),
+  Op.Neg { a } => accumulate_node(nodes, grads, a, -g),
+  Op.Exp { a } => accumulate_node(nodes, grads, a, g * sym),
+  Op.Log { a } => accumulate_node(nodes, grads, a, g / a),
+  Op.Sqrt { a } => accumulate_node(nodes, grads, a, g / (sym * 2.0)),
+  Op.Tanh { a } => accumulate_node(nodes, grads, a, g * (ones_like(sym) - sym * sym)),
+  Op.Relu { a } => accumulate_node(nodes, grads, a, g * gt_mask(a, zeros_like(a))),
+  Op.Reshape { a } => accumulate_node(nodes, grads, a, reshape(g, sym_shape(a))),
+  Op.Transpose { a, dim0, dim1 } => accumulate_node(nodes, grads, a, transpose(g, dim0, dim1)),
+  Op.BroadcastTo { a } => accumulate_node(nodes, grads, a, unbroadcast(g, sym_shape(a))),
+  Op.SumKeepdim { a } => accumulate_node(nodes, grads, a, broadcast_to(g, sym_shape(a))),
+  Op.SumAll { a } => accumulate_node(nodes, grads, a, broadcast_to(g, sym_shape(a))),
+  Op.MaxKeepdim { a, axis } => (
+    mask = eq_mask(a, sym);
+    norm = mask / sum_keepdim(mask, axis);
+    accumulate_node(nodes, grads, a, g * norm)
+  ),
+  Op.MatMul { a, b } => (
+    ga = unbroadcast(matmul(g, t(b)), sym_shape(a));
+    gb = unbroadcast(matmul(t(a), g), sym_shape(b));
+    accumulate_node(nodes, accumulate_node(nodes, grads, a, ga), b, gb)
+  ),
+};
+
+collect_slot_adjoints = λ (
+  nodes: Span(Sym),
+  node_grads: Span(Option(Sym)),
+  adjoints: Span(Option(Sym)),
+  i: usize,
+) Span(Option(Sym)) =>
+  if (i >= span.len(nodes))
+    adjoints
+  else (
+    node = arc.get(nodes[i].node);
+    next = match (node.op) {
+      Op.Input { slot } => match (node_grads[i]) {
+        Option(Sym).None => adjoints,
+        Option(Sym).Some { value } => (
+          reduced = unbroadcast(value, node.shape);
+          updated = match (adjoints[slot]) {
+            Option(Sym).None => Option(Sym).Some { value = reduced },
+            Option(Sym).Some { value = prev } => Option(Sym).Some { value = prev + reduced },
+          };
+          span.set(adjoints, slot, updated)
+        ),
+      },
+      _ => adjoints,
+    };
+    collect_slot_adjoints(nodes, node_grads, next, i + 1)
+  );
 
 collect = λ (wrts: Span(Sym), adjoints: Span(Option(Sym)), out: Span(Sym), i: usize) Span(Sym) =>
   if (i >= span.len(wrts))
@@ -294,119 +403,112 @@ reduce_broadcast_axes = λ (cur: Sym, target_shape: Span(usize), axis: usize) Sy
   if (axis >= span.len(target_shape))
     cur
   else (
-    next = if (target_shape[axis] == 1 and sym_shape(cur)[axis] > 1) sum_keepdim(cur, axis) else cur;
+    next = if (target_shape[axis] == 1 and sym_shape(cur)[axis] != 1) sum_keepdim(cur, axis) else cur;
     reduce_broadcast_axes(next, target_shape, axis + 1)
   );
 
 #
-# Polymorphic Graph Evaluator
+# Polymorphic Graph Evaluator (memoized over topological DAG order)
 #
-eval_rest = λ [T: Type, C: Type, impl tn: Tensor(T), impl cx: TensorContext(C, T)] (
-  ctx: C,
-  outputs: Span(Sym),
-  inputs: Span(T),
-  out: Span(T),
-  k: usize,
-) Span(T) =>
-  if (k >= span.len(outputs))
-    out
-  else (
-    v = eval_node(ctx, outputs[k], inputs);
-    eval_rest(ctx, outputs, inputs, span.set(out, k, v), k + 1)
-  );
-
-eval_node = λ [T: Type, C: Type, impl tn: Tensor(T), impl cx: TensorContext(C, T)] (
-  ctx: C,
-  sym: Sym,
-  inputs: Span(T),
-) T => (
-  node = arc.get(sym.node);
-  match (node.op) {
-    Op.Input { slot } =>
-      if (slot >= span.len(inputs))
-        trap()
-      else (
-        x = inputs[slot];
-        if (tn.shape(x) != node.shape) trap() else x
-      ),
-    Op.Const { data } => cx.from_span(ctx, data, node.shape),
-    Op.Full { value } => cx.full(ctx, node.shape, value),
-    Op.Add { a, b } => eval_node(ctx, a, inputs) + eval_node(ctx, b, inputs),
-    Op.Sub { a, b } => eval_node(ctx, a, inputs) - eval_node(ctx, b, inputs),
-    Op.Mul { a, b } => eval_node(ctx, a, inputs) * eval_node(ctx, b, inputs),
-    Op.Div { a, b } => eval_node(ctx, a, inputs) / eval_node(ctx, b, inputs),
-    Op.GtMask { a, b } => tn.gt_mask(eval_node(ctx, a, inputs), eval_node(ctx, b, inputs)),
-    Op.EqMask { a, b } => tn.eq_mask(eval_node(ctx, a, inputs), eval_node(ctx, b, inputs)),
-    Op.Neg { a } => -eval_node(ctx, a, inputs),
-    Op.Exp { a } => tn.exp(eval_node(ctx, a, inputs)),
-    Op.Log { a } => tn.log(eval_node(ctx, a, inputs)),
-    Op.Sqrt { a } => tn.sqrt(eval_node(ctx, a, inputs)),
-    Op.Tanh { a } => tn.tanh(eval_node(ctx, a, inputs)),
-    Op.Relu { a } => tn.relu(eval_node(ctx, a, inputs)),
-    Op.Reshape { a } => tn.reshape(eval_node(ctx, a, inputs), node.shape),
-    Op.Transpose { a, dim0, dim1 } => tn.transpose(eval_node(ctx, a, inputs), dim0, dim1),
-    Op.BroadcastTo { a } => tn.broadcast_to(eval_node(ctx, a, inputs), node.shape),
-    Op.SumKeepdim { a, axis } => tn.sum_keepdim(eval_node(ctx, a, inputs), axis),
-    Op.SumAll { a } => tn.sum_all(eval_node(ctx, a, inputs)),
-    Op.MaxKeepdim { a, axis } => tn.max_keepdim(eval_node(ctx, a, inputs), axis),
-    Op.MatMul { a, b } => tn.matmul(eval_node(ctx, a, inputs), eval_node(ctx, b, inputs)),
-  }
-);
-
-#
-# IR Formatting
-#
-count_nodes = λ (sym: Sym) usize => match (arc.get(sym.node).op) {
-  Op.Input => 1,
-  Op.Const => 1,
-  Op.Full => 1,
-  Op.Add { a, b } => 1 + count_nodes(a) + count_nodes(b),
-  Op.Sub { a, b } => 1 + count_nodes(a) + count_nodes(b),
-  Op.Mul { a, b } => 1 + count_nodes(a) + count_nodes(b),
-  Op.Div { a, b } => 1 + count_nodes(a) + count_nodes(b),
-  Op.GtMask { a, b } => 1 + count_nodes(a) + count_nodes(b),
-  Op.EqMask { a, b } => 1 + count_nodes(a) + count_nodes(b),
-  Op.MatMul { a, b } => 1 + count_nodes(a) + count_nodes(b),
-  Op.Neg { a } => 1 + count_nodes(a),
-  Op.Exp { a } => 1 + count_nodes(a),
-  Op.Log { a } => 1 + count_nodes(a),
-  Op.Sqrt { a } => 1 + count_nodes(a),
-  Op.Tanh { a } => 1 + count_nodes(a),
-  Op.Relu { a } => 1 + count_nodes(a),
-  Op.Reshape { a } => 1 + count_nodes(a),
-  Op.Transpose { a } => 1 + count_nodes(a),
-  Op.BroadcastTo { a } => 1 + count_nodes(a),
-  Op.SumKeepdim { a } => 1 + count_nodes(a),
-  Op.SumAll { a } => 1 + count_nodes(a),
-  Op.MaxKeepdim { a } => 1 + count_nodes(a),
+unwrap_val = λ [T: Type] (opt: Option(T)) T => match (opt) {
+  Option(T).Some { value } => value,
+  Option(T).None => trap(),
 };
 
+val_of = λ [T: Type] (nodes: Span(Sym), vals: Span(Option(T)), target: Sym) T => unwrap_val(vals[topo_index(nodes, target, 0)]);
+
+collect_eval = λ [T: Type] (
+  nodes: Span(Sym),
+  vals: Span(Option(T)),
+  outputs: Span(Sym),
+  out: Span(T),
+  k: usize,
+) Span(T) => if (k >= span.len(outputs)) out else collect_eval(nodes, vals, outputs, span.set(out, k, val_of(nodes, vals, outputs[k])), k + 1);
+
+eval_topo = λ [T: Type, C: Type, impl tn: Tensor(T), impl cx: TensorContext(C, T)] (
+  ctx: C,
+  nodes: Span(Sym),
+  inputs: Span(T),
+  vals: Span(Option(T)),
+  i: usize,
+) Span(Option(T)) =>
+  if (i >= span.len(nodes))
+    vals
+  else (
+    node = arc.get(nodes[i].node);
+    v = match (node.op) {
+      Op.Input { slot } =>
+        if (slot >= span.len(inputs))
+          trap()
+        else (
+          x = inputs[slot];
+          if (tn.shape(x) != node.shape) trap() else x
+        ),
+      Op.Const { data } => cx.from_span(ctx, data, node.shape),
+      Op.Full { value } => cx.full(ctx, node.shape, value),
+      Op.Add { a, b } => val_of(nodes, vals, a) + val_of(nodes, vals, b),
+      Op.Sub { a, b } => val_of(nodes, vals, a) - val_of(nodes, vals, b),
+      Op.Mul { a, b } => val_of(nodes, vals, a) * val_of(nodes, vals, b),
+      Op.Div { a, b } => val_of(nodes, vals, a) / val_of(nodes, vals, b),
+      Op.GtMask { a, b } => tn.gt_mask(val_of(nodes, vals, a), val_of(nodes, vals, b)),
+      Op.EqMask { a, b } => tn.eq_mask(val_of(nodes, vals, a), val_of(nodes, vals, b)),
+      Op.Neg { a } => -val_of(nodes, vals, a),
+      Op.Exp { a } => tn.exp(val_of(nodes, vals, a)),
+      Op.Log { a } => tn.log(val_of(nodes, vals, a)),
+      Op.Sqrt { a } => tn.sqrt(val_of(nodes, vals, a)),
+      Op.Tanh { a } => tn.tanh(val_of(nodes, vals, a)),
+      Op.Relu { a } => tn.relu(val_of(nodes, vals, a)),
+      Op.Reshape { a } => tn.reshape(val_of(nodes, vals, a), node.shape),
+      Op.Transpose { a, dim0, dim1 } => tn.transpose(val_of(nodes, vals, a), dim0, dim1),
+      Op.BroadcastTo { a } => tn.broadcast_to(val_of(nodes, vals, a), node.shape),
+      Op.SumKeepdim { a, axis } => tn.sum_keepdim(val_of(nodes, vals, a), axis),
+      Op.SumAll { a } => tn.sum_all(val_of(nodes, vals, a)),
+      Op.MaxKeepdim { a, axis } => tn.max_keepdim(val_of(nodes, vals, a), axis),
+      Op.MatMul { a, b } => tn.matmul(val_of(nodes, vals, a), val_of(nodes, vals, b)),
+    };
+    eval_topo(ctx, nodes, inputs, span.set(vals, i, Option(T).Some { value = v }), i + 1)
+  );
+
+#
+# IR Formatting (DAG order, linear in node count)
+#
 format_sym = λ (sym: Sym) Text => (
-  node = arc.get(sym.node);
-  shape_text = format_shape(node.shape);
-  body = match (node.op) {
-    Op.Input { slot, name } => fmt("input({}, \"{}\")", slot, name),
-    Op.Const => "const",
-    Op.Full { value } => fmt("full({})", value),
-    Op.Add { a, b } => fmt("add({}, {})", format_sym(a), format_sym(b)),
-    Op.Sub { a, b } => fmt("sub({}, {})", format_sym(a), format_sym(b)),
-    Op.Mul { a, b } => fmt("mul({}, {})", format_sym(a), format_sym(b)),
-    Op.Div { a, b } => fmt("div({}, {})", format_sym(a), format_sym(b)),
-    Op.GtMask { a, b } => fmt("gt_mask({}, {})", format_sym(a), format_sym(b)),
-    Op.EqMask { a, b } => fmt("eq_mask({}, {})", format_sym(a), format_sym(b)),
-    Op.Neg { a } => fmt("neg({})", format_sym(a)),
-    Op.Exp { a } => fmt("exp({})", format_sym(a)),
-    Op.Log { a } => fmt("log({})", format_sym(a)),
-    Op.Sqrt { a } => fmt("sqrt({})", format_sym(a)),
-    Op.Tanh { a } => fmt("tanh({})", format_sym(a)),
-    Op.Relu { a } => fmt("relu({})", format_sym(a)),
-    Op.Reshape { a } => fmt("reshape({}, {})", format_sym(a), shape_text),
-    Op.Transpose { a, dim0, dim1 } => fmt("transpose({}, {}, {})", format_sym(a), dim0, dim1),
-    Op.BroadcastTo { a } => fmt("broadcast_to({}, {})", format_sym(a), shape_text),
-    Op.SumKeepdim { a, axis } => fmt("sum_keepdim({}, {})", format_sym(a), axis),
-    Op.SumAll { a } => fmt("sum_all({})", format_sym(a)),
-    Op.MaxKeepdim { a, axis } => fmt("max_keepdim({}, {})", format_sym(a), axis),
-    Op.MatMul { a, b } => fmt("matmul({}, {})", format_sym(a), format_sym(b)),
-  };
-  fmt("{}:{}", body, shape_text)
+  nodes = topo_order_one(sym);
+  n = span.len(nodes);
+  text.join_span(format_topo_lines(nodes, span.alloc(n, ""), 0))
 );
+
+format_topo_lines = λ (nodes: Span(Sym), lines: Span(Text), i: usize) Span(Text) =>
+  if (i >= span.len(nodes))
+    lines
+  else (
+    node = arc.get(nodes[i].node);
+    shape_text = format_shape(node.shape);
+    body = match (node.op) {
+      Op.Input { slot, name } => fmt("input({}, \"{}\")", slot, name),
+      Op.Const => "const",
+      Op.Full { value } => fmt("full({})", value),
+      Op.Add { a, b } => fmt("add(%{}, %{})", topo_index(nodes, a, 0), topo_index(nodes, b, 0)),
+      Op.Sub { a, b } => fmt("sub(%{}, %{})", topo_index(nodes, a, 0), topo_index(nodes, b, 0)),
+      Op.Mul { a, b } => fmt("mul(%{}, %{})", topo_index(nodes, a, 0), topo_index(nodes, b, 0)),
+      Op.Div { a, b } => fmt("div(%{}, %{})", topo_index(nodes, a, 0), topo_index(nodes, b, 0)),
+      Op.GtMask { a, b } => fmt("gt_mask(%{}, %{})", topo_index(nodes, a, 0), topo_index(nodes, b, 0)),
+      Op.EqMask { a, b } => fmt("eq_mask(%{}, %{})", topo_index(nodes, a, 0), topo_index(nodes, b, 0)),
+      Op.Neg { a } => fmt("neg(%{})", topo_index(nodes, a, 0)),
+      Op.Exp { a } => fmt("exp(%{})", topo_index(nodes, a, 0)),
+      Op.Log { a } => fmt("log(%{})", topo_index(nodes, a, 0)),
+      Op.Sqrt { a } => fmt("sqrt(%{})", topo_index(nodes, a, 0)),
+      Op.Tanh { a } => fmt("tanh(%{})", topo_index(nodes, a, 0)),
+      Op.Relu { a } => fmt("relu(%{})", topo_index(nodes, a, 0)),
+      Op.Reshape { a } => fmt("reshape(%{}, {})", topo_index(nodes, a, 0), shape_text),
+      Op.Transpose { a, dim0, dim1 } => fmt("transpose(%{}, {}, {})", topo_index(nodes, a, 0), dim0, dim1),
+      Op.BroadcastTo { a } => fmt("broadcast_to(%{}, {})", topo_index(nodes, a, 0), shape_text),
+      Op.SumKeepdim { a, axis } => fmt("sum_keepdim(%{}, {})", topo_index(nodes, a, 0), axis),
+      Op.SumAll { a } => fmt("sum_all(%{})", topo_index(nodes, a, 0)),
+      Op.MaxKeepdim { a, axis } => fmt("max_keepdim(%{}, {})", topo_index(nodes, a, 0), axis),
+      Op.MatMul { a, b } => fmt("matmul(%{}, %{})", topo_index(nodes, a, 0), topo_index(nodes, b, 0)),
+    };
+    sep = if (i + 1 < span.len(nodes)) "\n" else "";
+    line = fmt("%{} = {}:{}{}", i, body, shape_text, sep);
+    format_topo_lines(nodes, span.set(lines, i, line), i + 1)
+  );

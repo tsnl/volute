@@ -101,7 +101,10 @@ Where the expected type gives a parameter's type, a function may leave it out:
 `box:get()`, `shape:area()`. There are no methods, and no two functions share
 a name.
 
-A parameter named `_` is not bound.
+A parameter named `_` is not bound. Every named parameter must be used in its
+function's type or body (`unused-parameter`); discard an intentionally unused
+runtime parameter with `_` or `_ = p;`, or carry an unused static parameter in
+a `Phantom(p)` field.
 
 ## Structs and enums
 
@@ -144,11 +147,11 @@ that: `Maybe = Option(i32);`.
 
 `struct` and `enum` are expressions. Each makes the same type whenever it is
 evaluated with the same values for the outer names it mentions, so `Box(i32)`
-is one type wherever it is written. A parameter that the type never mentions
-makes no new type: `Id = λ (T: Type) => struct { raw: u64 }` gives one type for
-every `T`. A field that mentions it tells them apart, and one that takes no
-room costs nothing: `tag: Arr(T, 0)` for a type, or for a number `k` an array
-of `k` units, `tag: Arr(unit, k)`, which `array.fill(k, ())` makes. The same
+is one type wherever it is written. A parameter that the type never mentions makes no new type:
+`Id = λ (T: Type) => struct { raw: u64 }` gives one type for every `T` (and
+rejects the unused `T` parameter). Carry a phantom type or static value in a
+zero-sized `Phantom(T)` / `Phantom(k)` field, constructed with the prelude's
+`phantom`: `Id = λ (T: Type) => struct { raw: u64, tag: Phantom(T) }`. The same
 holds for a typeclass, which is a struct: `Scale(T, 3)` and `Scale(T, 7)` are
 two typeclasses only if a field of `Scale` mentions the number.
 
@@ -324,8 +327,8 @@ typeclass, for the instance that the operand types select:
 
 The compiler supplies these instances for the number types and `bool`, so
 generic code can ask for them: `λ [T: Type, impl a: Add(T, T, T)] …`. The
-prelude adds `Eq` for `unit`, `Text`, and arrays, spans and `Arc`s of what has
-an `Eq`.
+prelude adds `Eq` for `unit`, `Phantom`, `Text`, and arrays, spans and `Arc`s
+of what has an `Eq`, plus `Ord` for `Text`.
 
 An instance may settle a type that no argument does. With only
 `Mul(Vec2, f32, Vec2)` and `Mul(Vec2, Vec2, f32)` for a `Vec2` on the left,
@@ -405,8 +408,8 @@ line shows it: by a later parameter's type or by the result type.
 
 | Type | Layout | Construction / operations |
 | --- | --- | --- |
-| `Arc(T)` | 1-word (8-byte) stb-style pointer directly to `T` (`rc` at `ptr - 8`, alloc base at `ptr - max(8, align_of(T))`) | `arc.new(v)` allocates; `arc.get(a)` reads `T` |
-| `Span(T)` | 3-word (24-byte) `{ data, len, box }` where `box` points to `ArrayBuf(T)` (`backing_len` at `box - 16`, `rc` at `box - 8`) or `null` for static literals | `array.span(xs)`, `span.alloc(len, fill)`, `s[i]`, `span.len(s)`, `span.subspan(s, start, len)`, `span.set(s, i, v)` (COW), `span.raw(s)` |
+| `Arc(T)` | 1-word (8-byte) stb-style pointer directly to `T` (`rc` at `ptr - 8`, alloc base at `ptr - max(8, align_of(T))`) | `arc.new(v)` allocates; `arc.get(a)` reads `T`; `arc.ptr_eq(a, b)` tests pointer identity |
+| `Span(T)` | 3-word (24-byte) `{ data, len, box }` where `box` points to `ArrayBuf(T)` (`backing_len` at `box - 16`, `rc` at `box - 8`) or `null` for static literals | `span.empty()`, `array.span(xs)`, `span.alloc(len, fill)`, `s[i]`, `span.len(s)`, `span.subspan(s, start, len)`, `span.set(s, i, v)` (COW), `span.raw(s)` |
 | `Ptr(T)` | 1-word (8-byte) opaque raw FFI pointer | Returned by `span.raw(s)`; passed directly to an extern (no dereference or pointer arithmetic in Volute) |
 
 A function value is an `Arc` of the names it holds, or static data when it
@@ -441,7 +444,10 @@ generation:
   any leaks on exit (returning exit code 2 from standalone executables if any
   blocks remain live).
 
-Reference counts are not atomic: a program runs on one thread.
+Reference counts use atomic operations (`atomicrmw` with `release` decrements
+and `acquire` fences before freeing or in-place reuse), and the native runtime's
+allocator tracking, fiber stack pool, and thread-local coroutine state are
+thread-safe.
 
 The compiler removes counting and allocation where the program cannot tell:
 
@@ -506,9 +512,10 @@ running a task a second time and an `await` outside any task. An extern cannot
 take or return a `Cont(T)`.
 
 A task's stack is `stack_size` bytes, at least 64 KiB and rounded up to whole
-pages, above a guard page, so running off its end faults. The size is fixed
-when the task starts; `task.default_stack_size` is 256 KiB. Tasks are
-cooperative and run on the thread that resumes them.
+pages, above a guard page, with inline stack probing so even large (>4 KiB)
+stack frames fault cleanly on overflow. The size is fixed when the task starts;
+`task.default_stack_size` is 256 KiB. Tasks are cooperative and run on the
+thread that resumes them.
 
 ## Primitives, arrays, spans, and text
 
@@ -543,13 +550,14 @@ traps past the end, `array.len(xs)` is `n`, and `array.fill(n, value)` is `n`
 copies of `value`.
 
 `Span(T)` is a bounds-checked 3-word slice over an array buffer
-(`array.span(xs)` copies the array into an `ArrayBuf(T)`, `span.alloc(count,
-fill)` allocates a runtime-sized buffer initialized from `fill`,
-`span.subspan(s, start, count)` creates an O(1) zero-copy sub-slice trapping on
-overflow or out-of-bounds, `span.set(s, index, value)` returns an updated span
-with O(1) in-place update when uniquely owned and COW when shared, and
-`span.len(s)` returns its `usize` length). Spans compare by element with `==`;
-compare arrays via `array.span(a) == array.span(b)`.
+(`span.empty()` creates an empty span without allocating, `array.span(xs)`
+copies the array into an `ArrayBuf(T)`, `span.alloc(count, fill)` allocates a
+runtime-sized buffer initialized from `fill`, `span.subspan(s, start, count)`
+creates an O(1) zero-copy sub-slice trapping on overflow or out-of-bounds,
+`span.set(s, index, value)` returns an updated span with O(1) in-place update
+when uniquely owned and COW when shared, and `span.len(s)` returns its `usize`
+length). Spans compare by element with `==`; compare arrays via
+`array.span(a) == array.span(b)`.
 
 An array is held inline, like a struct: binding, passing or returning one
 copies all of it, and a call passes it one machine word at a time, which slows
@@ -561,8 +569,9 @@ a build once an array holds thousands of elements. Data that large belongs in a
 `Text` (defined in `volute/lib/prelude/text.volute`) is an immutable UTF-8
 wrapper over `Span(u8)`. String literals live in static data with zero heap
 allocation (`box = null`). `text.len(t)` and `text.byte(t, i)` inspect bytes
-without copying, `text.concat(a, b)` joins two texts, and
-`text.join([a, b, c])` joins an array of them with one allocation. Valid
+without copying, `text.concat(a, b)` joins two texts, `text.join([a, b, c])`
+joins an array of them with one allocation, `text.join_span(parts)` joins a
+`Span(Text)` in one allocation, and `print(t)` writes UTF-8 to stdout. Valid
 escapes are `\n`, `\r`, `\t`, `\0`, `\\`, `\"`, and `\u{1F41A}` for Unicode
 scalar values.
 
@@ -578,8 +587,7 @@ heap allocation.
 
 ## Grammar and operator precedence
 
-Volute's grammar is conflict-free LR(1) structured as a precedence ladder (like
-ANSI C's yacc grammar; see `doc/c-grammar/`). Binary operators are
+Volute's grammar is conflict-free LR(1) structured as a precedence ladder. Binary operators are
 left-associative:
 
 | Tier | Operators | Notes |
@@ -600,8 +608,8 @@ left-associative:
 A function, a function type, an `if` and an extern run as far right as they
 can, so none is an operand of an operator without parentheses. The condition
 of an `if` and the subject of a `match` are in parentheses, since
-`match x { … }` would read as a construction of `x`. A name holds a letter;
-`_` alone is a hole. A comment runs from `#` to the end of its line.
+`match x { … }` would read as a construction of `x`. A name starts with a letter or `_` (followed by letters, digits, or `_`);
+bare `_` alone is a hole. A comment runs from `#` to the end of its line.
 
 ## Externs and host interop
 
@@ -621,8 +629,8 @@ cfg(os = macos)
 now = extern Π () f64 from "macos_now";
 ```
 
-The parser parses every alternative, and elaboration validates every
-`cfg(...)` predicate before filtering and dropping modules unreachable through
+The parser parses every alternative, validates every `cfg(...)` predicate,
+filters inactive bindings and imports, and loads only modules reachable through
 active imports.
 
 `extern <function type> from "<symbol>"` is a function that the host supplies:
@@ -690,7 +698,7 @@ prelude's names, so a module may bind a name that the prelude also has.
 The prelude gives every module:
 
 - the types `Option`, `Text` and `Task`;
-- `the` and `trap`;
+- `the`, `trap`, `phantom`, and `print`;
 - the typeclasses `Eq`, `Ord`, `Display`, `Index`, and those of the operators
   (`Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Not`, `BitNot`, `BitAnd`,
   `BitOr`, `BitXor`, `Shl`, `Shr`);
@@ -699,8 +707,8 @@ The prelude gives every module:
   takes a plain name, so to write `s:len()` or chain `s:set(0, a):set(1, b)`,
   import the names: `import { prelude.span { len, set } }`.
 
-`bool`, the number types, `unit`, `never`, `Type`, `Arr`, `Arc`, `Span`, `Ptr`
-and `Cont` are built in. A module does not bind one of their names; a
+`bool`, the number types, `unit`, `never`, `Type`, `Arr`, `Arc`, `Span`, `Ptr`,
+`Cont` and `Phantom` are built in. A module does not bind one of their names; a
 parameter or a local binding may take one, as it may take any outer name.
 
 ## Compiler passes and runtime

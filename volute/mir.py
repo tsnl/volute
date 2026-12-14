@@ -95,7 +95,7 @@ def lower(program: tir.Program) -> Program:
 #
 
 
-type ValType = Literal["i32", "i64", "f32", "f64", "ptr"]
+type ValType = Literal["i1", "i8", "i16", "i32", "i64", "f32", "f64", "ptr"]
 # A view is a pointer to a value of the local's layout, held elsewhere and
 # not owned by the local.
 type Storage = Literal["scalar", "slot", "view"]
@@ -281,9 +281,9 @@ class ExternFunc:
 class Program:
     functions: tuple[Function, ...]
     externs: tuple[ExternFunc, ...]
+    config: vocab.BuildConfig
     boxes: tuple[BoxDesc, ...] = ()
     span_bufs: tuple[SpanBufDesc, ...] = ()
-    config: vocab.BuildConfig = vocab.DEFAULT_CONFIG
 
 
 #
@@ -321,7 +321,6 @@ class InitBytes:
 
     dst: int
     content: bytes
-    align: int
 
 
 @dataclass(frozen=True)
@@ -661,7 +660,14 @@ class Lowerer:
 
     def lower(self) -> Program:
         for extern in self.program.externs:
-            self._declare_extern(extern)
+            try:
+                self._declare_extern(extern)
+            except ArrayTooLong as error:
+                raise UserError(
+                    extern.loc,
+                    "array-too-long",
+                    f"array {tir.describe(error.type)} exceeds 64-bit size limit",
+                ) from error
         functions: list[Function] = []
         for function in self.program.functions:
             try:
@@ -876,17 +882,45 @@ class Lowerer:
             tag_size=tag_size,
         )
 
-    def _extern_abi(self, ty: tir.Type) -> ExternAbi | None:
+    def _extern_abi(self, ty: tir.Type, loc: Loc) -> ExternAbi | None:
         lay = self.layout_of(ty)
         if lay.zero_size:
             return None
-        if isinstance(lay.rc, RcHostRef):
+        if lay.scalar == "ptr" and isinstance(lay.rc, RcHostRef):
             return ExternOptionRef() if lay.rc.nullable else ExternRef()
+        if self._has_forbidden_extern_rc(ty, lay.rc):
+            raise UserError(
+                loc,
+                "extern-signature",
+                f"extern cannot pass or return {tir.describe(ty)} across the C ABI",
+            )
         return ExternDirect(lay.scalar or "ptr", prim=lay.prim)
+
+    def _has_forbidden_extern_rc(self, ty: tir.Type, plan: RcPlan | None) -> bool:
+        if isinstance(ty, tir.BuiltinType) and ty.name == "Span":
+            return self._has_forbidden_extern_rc(
+                ty.target, self.layout_of(ty.target).rc
+            )
+        match plan:
+            case None | RcSpan():
+                return False
+            case RcArc() | RcCont() | RcHostRef() | RcReuse():
+                return True
+            case RcFields(fields=fields):
+                return any(
+                    self._has_forbidden_extern_rc(tir.UNIT, child)
+                    for _, child in fields
+                )
+            case RcArray(element=elem):
+                return self._has_forbidden_extern_rc(tir.UNIT, elem)
+            case RcCases(cases=cases):
+                return any(
+                    self._has_forbidden_extern_rc(tir.UNIT, child) for _, child in cases
+                )
 
     def _declare_extern(self, extern: tir.Extern) -> None:
         res_lay = self.layout_of(extern.result)
-        result = self._extern_abi(extern.result)
+        result = self._extern_abi(extern.result, extern.loc)
         if isinstance(result, ExternDirect) and res_lay.is_aggregate:
             result = None
         self.externs.append(
@@ -897,7 +931,7 @@ class Lowerer:
                 params=tuple(
                     abi
                     for p_ty in extern.params
-                    if (abi := self._extern_abi(p_ty)) is not None
+                    if (abi := self._extern_abi(p_ty, extern.loc)) is not None
                 ),
                 result=result,
                 returns_aggregate=res_lay.is_aggregate,
@@ -1018,6 +1052,9 @@ class FnLowerer:
 
     def _lower_discarded(self, node: tir.Expr) -> None:
         if isinstance(node, tir.Local):
+            if node.type == tir.NEVER:
+                self.emit(Unreachable())
+                raise Diverged
             src = self.tir_locals[node.id]
             if src is not None and self.locals[src].layout.has_rc:
                 src_decl = self.locals[src]
@@ -1032,6 +1069,9 @@ class FnLowerer:
         of an `Arc(T)`, that is a view of it in its box, so that reading a field
         copies and counts that field alone."""
         if isinstance(node, tir.Local):
+            if node.type == tir.NEVER:
+                self.emit(Unreachable())
+                raise Diverged
             return self.tir_locals[node.id]
         arc = arc_get_source(node)
         if arc is None or not self.layout_of(node.type).is_aggregate:
@@ -1045,6 +1085,9 @@ class FnLowerer:
 
     def _lower_val(self, node: tir.Expr, name: str = "$v") -> int | None:
         if isinstance(node, tir.Local):
+            if node.type == tir.NEVER:
+                self.emit(Unreachable())
+                raise Diverged
             src = self.tir_locals[node.id]
             if src is None or self.locals[src].storage != "view":
                 return src
@@ -1076,6 +1119,9 @@ class FnLowerer:
                 )
                 self.emit(ConstScalar(dst, value))
             case tir.Local(id=local_id):
+                if node.type == tir.NEVER:
+                    self.emit(Unreachable())
+                    raise Diverged
                 src = self.tir_locals[local_id]
                 if src is not None and dst is not None:
                     if self.locals[src].storage == "view":
@@ -1126,13 +1172,21 @@ class FnLowerer:
                 self._lower_intrinsic(node, dst)
             case tir.Call(callee=callee, arguments=arguments):
                 arg_ids = self._lower_arg_list(arguments)
-                self.emit(Call(dst, callee, arg_ids))
-                if node.type == tir.NEVER:
+                is_never = node.type == tir.NEVER
+                self.emit(Call(None if is_never else dst, callee, arg_ids))
+                if is_never:
                     raise Diverged
             case tir.Await(callee=callee, arguments=arguments):
                 arg_ids = self._lower_arg_list(arguments)
                 is_never = node.type == tir.NEVER
-                self.emit(Await(dst, callee, arg_ids, returns_never=is_never))
+                self.emit(
+                    Await(
+                        None if is_never else dst,
+                        callee,
+                        arg_ids,
+                        returns_never=is_never,
+                    )
+                )
                 if is_never:
                     raise Diverged
 
@@ -1157,6 +1211,9 @@ class FnLowerer:
             offset += recv_lay.case_offsets[cur.tag][cur.index]
             cur = cur.receiver
         src = self._lower_ref(cur, "$recv")
+        if node.type == tir.NEVER:
+            self.emit(Unreachable())
+            raise Diverged
         if src is None or dst is None:
             return
         self.emit(Project(dst, src, offset))
@@ -1171,12 +1228,21 @@ class FnLowerer:
             assert src is not None
             stride = self.layout_of(recv_ty.target).size
             self.emit(IndexLoad(dst, src, idx, stride))
+            if recv_ty.target == tir.NEVER:
+                self.emit(Unreachable())
+                raise Diverged
             return
         assert isinstance(recv_ty, tir.ArrayType)
+        if recv_ty.length == 0:
+            self.emit(Unreachable())
+            raise Diverged
         elem_lay = self.layout_of(recv_ty.element)
         if src is None:
-            # Zero-size array (e.g. `Arr(unit, 2)` or `Arr(i32, 0)`): still bounds-check!
+            # Zero-size array (e.g. `Arr(unit, 2)`): still bounds-check!
             self.emit(IndexLoad(None, None, idx, 0, recv_ty.length))
+            if recv_ty.element == tir.NEVER:
+                self.emit(Unreachable())
+                raise Diverged
             return
         self.emit(IndexLoad(dst, src, idx, elem_lay.size, recv_ty.length))
 
@@ -1221,7 +1287,7 @@ class FnLowerer:
         assert dst is not None
         raw = self._const_bytes(node)
         if raw is not None:
-            self.emit(InitBytes(dst, raw, lay.align))
+            self.emit(InitBytes(dst, raw))
             return
         self._lower_items(dst, tag, items)
 
@@ -1314,23 +1380,31 @@ class FnLowerer:
                 self.emit(AllocArc(dst, src, bid))
             case "arc_get":
                 src = self._lower_scalar(all_args[0])
+                if node.type == tir.NEVER:
+                    self.emit(Unreachable())
+                    raise Diverged
                 if dst is not None:
                     view = self._borrow_arc(src, node.type, "$payload")
                     self.emit(Project(dst, view, 0))
+            case "arc_ptr_eq":
+                assert dst is not None
+                lhs = self._lower_scalar(all_args[0])
+                rhs = self._lower_scalar(all_args[1])
+                self.emit(Binary(dst, "==", lhs, rhs))
             case "array_index" | "span_index":
                 self._lower_index(all_args[0], all_args[1], dst)
             case "array_span":
                 assert dst is not None
+                src = self._lower_val(all_args[0], "$arr")
                 arr_ty = all_args[0].type
                 assert isinstance(arr_ty, tir.ArrayType)
-                src = self._lower_val(all_args[0], "$arr")
                 sid = self.lowerer.span_id_of(arr_ty.element)
                 self.emit(ArrayToSpan(dst, src, arr_ty.length, sid))
             case "text_join":
                 assert dst is not None
+                parts = self._lower_val(all_args[0], "$parts")
                 parts_ty = all_args[0].type
                 assert isinstance(parts_ty, tir.ArrayType)
-                parts = self._lower_val(all_args[0], "$parts")
                 if parts is None:
                     self.emit(ConstBytes(dst, b""))
                     return
@@ -1338,6 +1412,23 @@ class FnLowerer:
                 self.emit(ConstScalar(count, parts_ty.length))
                 callee = self.lowerer.text_join(self.loc)
                 self.emit(Call(dst, callee, (parts, count)))
+            case "text_join_span":
+                assert dst is not None
+                parts = self._lower_val(all_args[0], "$parts")
+                assert parts is not None
+                data = self.new_local(
+                    "$parts_data", Layout(PTR_SIZE, PTR_SIZE, "ptr"), "scalar"
+                )
+                count = self.new_local(
+                    "$parts_len", self.layout_of(tir.USIZE), "scalar"
+                )
+                self.emit(SpanRaw(data, parts))
+                self.emit(SpanLen(count, parts))
+                callee = self.lowerer.text_join(self.loc)
+                self.emit(Call(dst, callee, (data, count)))
+            case "span_empty":
+                assert dst is not None
+                self.emit(ConstBytes(dst, b""))
             case "span_alloc":
                 assert dst is not None and isinstance(node.type, tir.BuiltinType)
                 count = self._lower_scalar(all_args[0])
@@ -1372,9 +1463,9 @@ class FnLowerer:
                 self.emit(SpanRaw(dst, src))
             case "task_start":
                 assert dst is not None
-                entry_fn = tir.closure_apply(all_args[0].type).name
                 body_lid = self._lower_val(all_args[0], "$body")
                 stack_lid = self._lower_scalar(all_args[1])
+                entry_fn = tir.closure_apply(all_args[0].type).name
                 self.emit(TaskStart(dst, body_lid, stack_lid, entry_fn))
             case "task_run":
                 task_lid = self._lower_scalar(all_args[0])
@@ -1414,7 +1505,7 @@ def suspending_functions(functions: Iterable[Function]) -> frozenset[str]:
     for fn in functions:
         for stmt in statements(fn.body):
             match stmt:
-                case Await():
+                case Await() | TaskRun() | ContResume():
                     suspending.add(fn.name)
                 case Call(callee=callee):
                     callers.setdefault(callee, set()).add(fn.name)
@@ -1440,11 +1531,11 @@ def statements(body: Iterable[Stmt]) -> Iterable[Stmt]:
 PTR_SIZE = 8
 
 PRIM_LAYOUT: Mapping[vocab.PrimitiveType, tuple[ValType, int]] = {
-    "bool": ("i32", 1),
-    "i8": ("i32", 1),
-    "u8": ("i32", 1),
-    "i16": ("i32", 2),
-    "u16": ("i32", 2),
+    "bool": ("i1", 1),
+    "i8": ("i8", 1),
+    "u8": ("i8", 1),
+    "i16": ("i16", 2),
+    "u16": ("i16", 2),
     "i32": ("i32", 4),
     "u32": ("i32", 4),
     "i64": ("i64", 8),

@@ -12,39 +12,51 @@
 @group(0) @binding(3) var<storage, read_write> out_buf: array<f32>;
 
 fn flat_offset(flat: u32, rank: i32, base_offset: i32, shape_base: i32, stride_base: i32) -> i32 {
-    var rem = i32(flat);
+    var rem = flat;
     var pos = base_offset;
     for (var i = rank - 1; i >= 0; i = i - 1) {
-        let dim = params[shape_base + i];
+        let dim = u32(params[shape_base + i]);
         let coord = rem % dim;
         rem = rem / dim;
-        pos = pos + coord * params[stride_base + i];
+        pos = pos + i32(coord) * params[stride_base + i];
     }
     return pos;
 }
 
+fn flat_gid(gid: vec3<u32>, nwg: vec3<u32>) -> u32 {
+    return gid.y * (nwg.x * 64u) + gid.x;
+}
+
 // params: [n, value_bits]
 @compute @workgroup_size(64)
-fn fill_kernel(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn fill_kernel(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) nwg: vec3<u32>,
+) {
     let n = u32(params[0]);
-    if (gid.x >= n) {
+    let idx = flat_gid(gid, nwg);
+    if (idx >= n) {
         return;
     }
-    out_buf[gid.x] = bitcast<f32>(params[1]);
+    out_buf[idx] = bitcast<f32>(params[1]);
 }
 
 // params: [n, op, rank, offset, shape[0..7], strides[0..7]]
 // op: 0=copy, 1=neg, 2=exp, 3=log, 4=sqrt, 5=tanh, 6=relu
 @compute @workgroup_size(64)
-fn unary_kernel(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn unary_kernel(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) nwg: vec3<u32>,
+) {
     let n = u32(params[0]);
-    if (gid.x >= n) {
+    let flat = flat_gid(gid, nwg);
+    if (flat >= n) {
         return;
     }
     let op = params[1];
     let rank = params[2];
     let offset = params[3];
-    let idx = flat_offset(gid.x, rank, offset, 4, 12);
+    let idx = flat_offset(flat, rank, offset, 4, 12);
     let x = in_a[idx];
     var y = x;
     if (op == 1) {
@@ -60,21 +72,25 @@ fn unary_kernel(@builtin(global_invocation_id) gid: vec3<u32>) {
     } else if (op == 6) {
         y = max(x, 0.0);
     }
-    out_buf[gid.x] = y;
+    out_buf[flat] = y;
 }
 
 // params: [n, op, rank, off_a, off_b, shape[0..7], sa[0..7], sb[0..7]]
 // op: 0=add, 1=sub, 2=mul, 3=div, 4=gt_mask, 5=eq_mask
 @compute @workgroup_size(64)
-fn binary_kernel(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn binary_kernel(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) nwg: vec3<u32>,
+) {
     let n = u32(params[0]);
-    if (gid.x >= n) {
+    let flat = flat_gid(gid, nwg);
+    if (flat >= n) {
         return;
     }
     let op = params[1];
     let rank = params[2];
-    let ia = flat_offset(gid.x, rank, params[3], 5, 13);
-    let ib = flat_offset(gid.x, rank, params[4], 5, 21);
+    let ia = flat_offset(flat, rank, params[3], 5, 13);
+    let ib = flat_offset(flat, rank, params[4], 5, 21);
     let a = in_a[ia];
     let b = in_b[ib];
     var y = 0.0;
@@ -91,20 +107,24 @@ fn binary_kernel(@builtin(global_invocation_id) gid: vec3<u32>) {
     } else if (op == 5) {
         y = select(0.0, 1.0, a == b);
     }
-    out_buf[gid.x] = y;
+    out_buf[flat] = y;
 }
 
 // params: [n, op, rank, off_a, scalar_bits, shape[0..7], sa[0..7]]
 // op: 0=add, 1=sub, 2=mul, 3=div
 @compute @workgroup_size(64)
-fn binary_scalar_kernel(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn binary_scalar_kernel(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) nwg: vec3<u32>,
+) {
     let n = u32(params[0]);
-    if (gid.x >= n) {
+    let flat = flat_gid(gid, nwg);
+    if (flat >= n) {
         return;
     }
     let op = params[1];
     let rank = params[2];
-    let ia = flat_offset(gid.x, rank, params[3], 5, 13);
+    let ia = flat_offset(flat, rank, params[3], 5, 13);
     let a = in_a[ia];
     let s = bitcast<f32>(params[4]);
     var y = 0.0;
@@ -117,15 +137,19 @@ fn binary_scalar_kernel(@builtin(global_invocation_id) gid: vec3<u32>) {
     } else if (op == 3) {
         y = a / s;
     }
-    out_buf[gid.x] = y;
+    out_buf[flat] = y;
 }
 
 // params: [out_n, op, rank, offset, axis_len, axis_stride, out_shape[0..7], strides[0..7]]
 // op: 0=sum, 1=max
 @compute @workgroup_size(64)
-fn reduce_axis_kernel(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn reduce_axis_kernel(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) nwg: vec3<u32>,
+) {
     let out_n = u32(params[0]);
-    if (gid.x >= out_n) {
+    let flat = flat_gid(gid, nwg);
+    if (flat >= out_n) {
         return;
     }
     let op = params[1];
@@ -133,7 +157,7 @@ fn reduce_axis_kernel(@builtin(global_invocation_id) gid: vec3<u32>) {
     let offset = params[3];
     let axis_len = params[4];
     let axis_stride = params[5];
-    let base = flat_offset(gid.x, rank, offset, 6, 14);
+    let base = flat_offset(flat, rank, offset, 6, 14);
     var acc = 0.0;
     var start_k = 0;
     if (op == 1) {
@@ -144,11 +168,11 @@ fn reduce_axis_kernel(@builtin(global_invocation_id) gid: vec3<u32>) {
         let v = in_a[base + k * axis_stride];
         if (op == 0) {
             acc = acc + v;
-        } else {
-            acc = max(acc, v);
+        } else if (v > acc || v != v) {
+            acc = v;
         }
     }
-    out_buf[gid.x] = acc;
+    out_buf[flat] = acc;
 }
 
 // params: [n, rank, offset, shape[0..7], strides[0..7]]

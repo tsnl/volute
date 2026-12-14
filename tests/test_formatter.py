@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from typing import cast
 
-from tests.test_backend import run_cli
+from tests.helpers import run_cli
 from volute import ast, source
 from volute.formatter import format_source
 from volute.parser import Parser
@@ -325,12 +325,12 @@ class FormatterTests(unittest.TestCase):
               Dot,
             };
 
-            # After x.
             f = λ (
+              # After x.
               x: i32,
-              # After the parenthesis.
               y: i32,
             ) i32 => (
+              # After the parenthesis.
               # After a.
               a = g(x);
               # Above b.
@@ -459,6 +459,40 @@ class FormatterTests(unittest.TestCase):
             self.assertEqual(broken.returncode, 1)
             self.assertIn("invalid-syntax", broken.stderr)
 
+    def test_formatter_regressions(self) -> None:
+        # Empty `import {}`, empty `match (x) {}`, end-of-block comments, huge int
+        # literals, `##` comment normalization, and invisible Unicode escaping.
+        self.assert_formats(
+            """
+            import {}
+
+            ## Heading
+            f = λ (e: Empty) never => (
+              # Inside block before end.
+              match (e) {}
+              # At end of block.
+            );
+
+            huge = 0009999999999999999999999999999999999999999999999999;
+
+            invis = "\\u{200b}\\u{7f}\\u{85}";
+            """,
+            """
+            import {}
+
+            ## Heading
+            f = λ (e: Empty) never => (
+              # Inside block before end.
+              match (e) {}
+              # At end of block.
+            );
+
+            huge = 9999999999999999999999999999999999999999999999999;
+
+            invis = "\\u{200b}\\u{7f}\\u{85}";
+            """,
+        )
+
     def assert_formats(self, text: str, expected: str | None = None) -> None:
         """`text` formats to `expected` (itself when not given), and that
         is then left as it is."""
@@ -476,7 +510,13 @@ class FormatterTests(unittest.TestCase):
 
 ROOT = Path(__file__).parents[1]
 SOURCES = sorted(
-    [*ROOT.glob("examples/*.volute"), *ROOT.glob("volute/lib/**/*.volute")]
+    [
+        *ROOT.glob("app/*.volute"),
+        *ROOT.glob("examples/*.volute"),
+        *ROOT.glob("src/**/*.volute"),
+        *ROOT.glob("tests/programs/*/*.volute"),
+        *ROOT.glob("volute/lib/**/*.volute"),
+    ]
 )
 parser = Parser()
 

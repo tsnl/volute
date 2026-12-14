@@ -2,7 +2,7 @@
 
 Buf = λ (T: Type, n: usize) => struct { data: Arr(T, n) };
 
-size = λ [T: Type, n: usize] (buf: Buf(T, n)) usize => n;
+size = λ [T: Type, n: usize] (_: Buf(T, n)) usize => n;
 
 first = λ [T: Type, n: usize] (buf: Buf(T, n)) T => buf.data[0];
 

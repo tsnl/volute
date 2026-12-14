@@ -26,9 +26,7 @@ def apply(program: mir.Program) -> mir.Program:
     """Insert Perceus `Retain`/`Drop`, promote `TailCall`, annotate `live_rc`, and verify."""
     extern_names, never_callees = call_facts(program)
     tailcc_shapes = {
-        f.name: ret_shape(f)
-        for f in program.functions
-        if f.export is None and not f.returns_never
+        f.name: ret_shape(f) for f in program.functions if f.export is None
     }
     borrowed = compute_borrowed_params(program, extern_names, tailcc_shapes)
     transformed = tuple(
@@ -129,7 +127,7 @@ class FnPerceus:
         self.owning = owning_locals(self.fn, frozenset(self.borrowed_lids))
 
     def run(self) -> mir.Function:
-        body, live_entry = self._transform_block(self.fn.body, frozenset(), {})
+        body, live_entry = self._transform_block(self.fn.body, frozenset(), EMPTY_RAW)
         # Unused owning parameters are dropped eagerly at function entry.
         entry_drops: list[mir.Stmt] = [
             mir.Drop(pid)
@@ -140,7 +138,9 @@ class FnPerceus:
         reused, _ = self._pair_reuse(full_body, [])
         reused, _ = self._finalize_reuse(reused, frozenset())
         promoted = (
-            self._promote_tail_calls(reused) if self.fn.export is None else reused
+            self._promote_tail_calls(reused, in_tail=self.fn.returns_never)
+            if self.fn.export is None
+            else reused
         )
         return replace(
             self.fn,
@@ -192,6 +192,9 @@ class FnPerceus:
                         ]
                         used.update(branch_used)
                     out.append(mir.If(cond, yes_out, no_out))
+                case mir.Await() | mir.TaskRun() | mir.ContResume():
+                    avail.clear()
+                    out.append(stmt)
                 case _:
                     out.append(stmt)
         return tuple(out), used
@@ -255,7 +258,7 @@ class FnPerceus:
         self,
         stmts: tuple[mir.Stmt, ...],
         live_out: frozenset[int],
-        outer_raw: dict[int, frozenset[int]],
+        outer_raw: RawOwners,
     ) -> tuple[tuple[mir.Stmt, ...], frozenset[int]]:
         raw_owners, _ = scan_raw_owners(stmts, outer_raw, self.owning)
 
@@ -291,7 +294,7 @@ class FnPerceus:
         stmt: mir.Stmt,
         live: set[int],
         rev: list[mir.Stmt],
-        raw_owners: dict[int, frozenset[int]],
+        raw_owners: RawOwners,
     ) -> None:
         eff = effect(stmt, self.extern_names, self.borrowed)
         diverges = stmt_diverges(stmt, self.never_callees)
@@ -307,7 +310,7 @@ class FnPerceus:
         # into, stays owned across it, and dies after it if nothing reads it later.
         borrows = [u for u in eff.borrowed if u in self.owning]
         for u in eff.uses:
-            borrows.extend(sorted(raw_owners.get(u, ())))
+            borrows.extend(sorted(raw_owners.of(u)))
         borrows = list(dict.fromkeys(borrows))
         if not diverges:
             rev.extend(mir.Drop(u) for u in reversed(borrows) if u not in live)
@@ -403,7 +406,9 @@ def compute_borrowed_params(
     for fn in program.functions:
         stmts = all_stmts_by_fn[fn.name]
         tail_calls_by_fn[fn.name] = (
-            tail_calls_in(fn.body, fn.ret_slot) if fn.export is None else []
+            tail_calls_in(fn.body, fn.ret_slot, in_tail=fn.returns_never)
+            if fn.export is None
+            else []
         )
         if fn.name in pinned:
             continue
@@ -532,7 +537,9 @@ def specialize_trmc(
     for name, bid in eligible.items():
         fn = by_name[name]
         owning = owning_locals(fn, frozenset(fn.borrowed_params))
-        hits = has_trmc_site(fn, fn.body, None, bid, eligible, owning, {}, in_tail=True)
+        hits = has_trmc_site(
+            fn, fn.body, None, bid, eligible, owning, EMPTY_RAW, in_tail=True
+        )
         if hits:
             trmc_edges[name] = hits
         tc_hits = {
@@ -623,7 +630,7 @@ def build_trmc_pair(
     def rewrite_tail(
         stmts: tuple[mir.Stmt, ...],
         target: int | None,
-        raw_owners: dict[int, frozenset[int]],
+        raw_owners: RawOwners,
         *,
         in_tail: bool,
         emit_store: bool,
@@ -695,7 +702,7 @@ def build_trmc_pair(
             return (*stmts, mir.StoreArc(out_ptr, target), mir.Return(None))
         return stmts
 
-    into_body = rewrite_tail(fn.body, None, {}, in_tail=True, emit_store=False)
+    into_body = rewrite_tail(fn.body, None, EMPTY_RAW, in_tail=True, emit_store=False)
     into_fn = mir.Function(
         name=into_name,
         locals=tuple(locals_list),
@@ -750,7 +757,7 @@ def has_trmc_site(
     box_id: int,
     eligible: dict[str, int],
     owning: set[int],
-    raw_owners: dict[int, frozenset[int]],
+    raw_owners: RawOwners,
     *,
     in_tail: bool = False,
 ) -> set[str]:
@@ -814,7 +821,7 @@ def match_trmc_site(
     box_id: int,
     eligible: dict[str, int],
     owning: set[int],
-    raw_owners: dict[int, frozenset[int]],
+    raw_owners: RawOwners,
 ) -> (
     tuple[
         mir.Call,
@@ -863,7 +870,7 @@ def match_trmc_site(
     if asm.dst in call.args or call.dst in call.args:
         return None
     for a in call.args:
-        if a in consumed or raw_owners.get(a, frozenset()) & consumed:
+        if a in consumed or raw_owners.of(a) & consumed:
             return None
     return call, asm.tag, other_fields, hole_off, alloc.reuse
 
@@ -885,34 +892,79 @@ def trmc_box_id(fn: mir.Function) -> int | None:
 #
 
 
+@dataclass(frozen=True)
+class RawOwners:
+    """Enclosing owning locals for `Ptr(T)` values (propagated) and `BorrowArc` views (non-propagated)."""
+
+    ptrs: Mapping[int, frozenset[int]]
+    views: Mapping[int, frozenset[int]]
+
+    def of(self, lid: int) -> frozenset[int]:
+        return self.ptrs.get(lid, frozenset()) | self.views.get(lid, frozenset())
+
+
+EMPTY_RAW = RawOwners({}, {})
+
+
 def scan_raw_owners(
     stmts: tuple[mir.Stmt, ...],
-    outer_raw: dict[int, frozenset[int]],
+    outer: RawOwners,
     owning: set[int],
-) -> tuple[dict[int, frozenset[int]], set[int]]:
-    """Map `Ptr(T)` locals to enclosing owning `Span(T)` locals across straight-line and `If` blocks."""
-    raw = dict(outer_raw)
+) -> tuple[RawOwners, set[int]]:
+    """Map `Ptr(T)` and `BorrowArc` view locals to their enclosing owning locals."""
+    ptrs = dict(outer.ptrs)
+    views = dict(outer.views)
     defined: set[int] = set()
     for stmt in stmts:
         defined.update(defs_of(stmt))
         match stmt:
-            case mir.SpanRaw(dst=d, src=s) | mir.BorrowArc(dst=d, src=s) if s in owning:
-                raw[d] = frozenset((s,))
-            case mir.Move(dst=d, src=s) if s in raw:
-                raw[d] = raw[s]
+            case mir.SpanRaw(dst=d, src=s):
+                owners = ptrs.get(s, frozenset[int]())
+                if s in owning:
+                    owners = owners | frozenset((s,))
+                if owners:
+                    ptrs[d] = owners
+            case mir.BorrowArc(dst=d, src=s):
+                if s in owning:
+                    views[d] = frozenset((s,))
+                if s in ptrs:
+                    ptrs[d] = ptrs[s]
+            case (
+                mir.Move(dst=d, src=s)
+                | mir.Project(dst=d, src=s)
+                | mir.IndexLoad(dst=d, src=s)
+                | mir.AllocArc(dst=d, src=s)
+                | mir.ArrayToSpan(dst=d, src=s)
+                | mir.SpanAlloc(dst=d, fill=s)
+                | mir.SpanSubspan(dst=d, src=s)
+            ) if d is not None and s is not None and s in ptrs:
+                ptrs[d] = ptrs[s]
+            case mir.Assemble(dst=d, fields=fields):
+                owners = frozenset[int]().union(
+                    *(ptrs.get(src, frozenset[int]()) for _, src in fields)
+                )
+                if owners:
+                    ptrs[d] = owners
+            case mir.SpanSet(dst=d, src=s, value=v):
+                owners = ptrs.get(s, frozenset[int]()) | (
+                    ptrs.get(v, frozenset[int]()) if v is not None else frozenset[int]()
+                )
+                if owners:
+                    ptrs[d] = owners
             case mir.If(then=yes, otherwise=no):
-                yes_raw, yes_def = scan_raw_owners(yes, raw, owning)
-                no_raw, no_def = scan_raw_owners(no, raw, owning)
+                cur = RawOwners(ptrs, views)
+                yes_raw, yes_def = scan_raw_owners(yes, cur, owning)
+                no_raw, no_def = scan_raw_owners(no, cur, owning)
                 for k in yes_def | no_def:
-                    ext = (yes_raw.get(k, frozenset()) - yes_def) | (
-                        no_raw.get(k, frozenset()) - no_def
+                    ext = (yes_raw.ptrs.get(k, frozenset()) - yes_def) | (
+                        no_raw.ptrs.get(k, frozenset()) - no_def
                     )
                     if ext:
-                        raw[k] = ext
+                        ptrs[k] = ext
                     defined.add(k)
             case _:
                 pass
-    return raw, defined
+    return RawOwners(ptrs, views), defined
 
 
 def join_branches(
@@ -974,10 +1026,11 @@ def effect(
             | mir.ConstArc(dst=d)
             | mir.InitBytes(dst=d)
             | mir.Unary(dst=d)
-            | mir.Binary(dst=d)
             | mir.Convert(dst=d)
         ):
             return Effect((d,))
+        case mir.Binary(dst=d, left=left, right=right):
+            return Effect((d,), borrowed=(left, right))
         case mir.Move(dst=d, src=s) | mir.SpanSubspan(dst=d, src=s):
             return Effect((d,), owned=(s,))
         case mir.Retain(local=s):
@@ -1090,16 +1143,13 @@ def verify_function(
     def walk(
         stmts: tuple[mir.Stmt, ...],
         owned: Counter[int],
-        outer_raw: dict[int, frozenset[int]],
+        outer_raw: RawOwners,
     ) -> Counter[int] | None:
         """The references held after `stmts`, or nothing if control does not get there."""
         raw_owners, _ = scan_raw_owners(stmts, outer_raw, owning)
         cur = Counter(owned)
         for stmt in stmts:
             eff = effect(stmt, extern_names, borrowed_by_fn)
-            for u in eff.uses:
-                for owner in raw_owners.get(u, ()):
-                    require_owned(cur, owner)
             # Owned operands go first, so that one local cannot be both handed
             # over and lent in the same statement.
             for u in eff.owned:
@@ -1107,6 +1157,9 @@ def verify_function(
             cur = +cur
             for u in eff.borrowed:
                 require_owned(cur, u)
+            for u in eff.uses:
+                for owner in raw_owners.of(u):
+                    require_owned(cur, owner)
             match stmt:
                 case mir.If(then=yes, otherwise=no):
                     yes_out = walk(yes, cur, raw_owners)
@@ -1136,7 +1189,9 @@ def verify_function(
                     return None
                 case mir.Drop(local=s) if s not in owning:
                     fail(f"Drop on non-owning local {s}")
-                case mir.Retain(local=s) if s in owning:
+                case mir.Retain(local=s):
+                    if s not in owning:
+                        fail(f"Retain on non-owning local {s}")
                     cur[s] += 1
                 case (
                     mir.Call(live_rc=live_rc)
@@ -1144,7 +1199,7 @@ def verify_function(
                     | mir.Await(live_rc=live_rc)
                     | mir.TaskRun(live_rc=live_rc)
                     | mir.ContResume(live_rc=live_rc)
-                ) if set(live_rc) != set(cur):
+                ) if Counter(live_rc) != cur:
                     fail(
                         f"{type(stmt).__name__} live_rc={live_rc} != live={sorted(cur)}"
                     )
@@ -1156,6 +1211,6 @@ def verify_function(
                 produce(cur, d)
         return cur
 
-    end = walk(fn.body, Counter(p for p in fn.param_locals if p in owning), {})
+    end = walk(fn.body, Counter(p for p in fn.param_locals if p in owning), EMPTY_RAW)
     if end:
         fail(f"leaked owned locals at fallthrough: {sorted(end)}")

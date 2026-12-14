@@ -1,10 +1,13 @@
 # `Span(T)`: a run of values on the heap, with its length.
 
-export { alloc, len, subspan, set, raw }
+export { empty, alloc, len, subspan, set, raw }
 
 import {
   prelude.core { Index, Eq }
 }
+
+# An empty span of `T`, with no fill value or allocation.
+empty = intrinsic Π [T: Type] () Span(T) from "span_empty";
 
 # A span of `len` copies of `fill`.
 alloc = intrinsic Π [T: Type] (len: usize, fill: T) Span(T) from "span_alloc";

@@ -4,19 +4,32 @@ load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 # out; the programs that are built and run are in tests/programs.
 py_library(
     name = "helpers",
-    srcs = ["test_backend.py"],
+    srcs = ["helpers.py"],
     imports = [".."],
     deps = ["//volute"],
 )
 
 # What each test reads besides the compiler and its standard library.
 DATA = {
-    "test_formatter": ["//examples:sources"],
+    "test_formatter": [
+        "//app:sources",
+        "//examples:sources",
+        "//src:sources",
+        "//src/tensor:sources",
+        "//tests/programs:sources",
+    ],
     "test_parser": [
         "//editors/zed:highlights",
         "//examples:sources",
     ],
 }
+
+py_library(
+    name = "fuzz_lib",
+    srcs = ["fuzz.py"],
+    imports = [".."],
+    deps = [":helpers"],
+)
 
 [
     py_test(
@@ -24,7 +37,7 @@ DATA = {
         size = "small",
         srcs = [name + ".py"],
         data = DATA.get(name, []),
-        deps = [":helpers"],
+        deps = [":helpers"] + ([":fuzz_lib"] if name == "test_backend" else []),
     )
     for name in [
         "test_backend",
@@ -38,5 +51,5 @@ DATA = {
 py_binary(
     name = "fuzz",
     srcs = ["fuzz.py"],
-    deps = [":helpers"],
+    deps = [":fuzz_lib"],
 )

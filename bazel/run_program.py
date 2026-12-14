@@ -25,7 +25,11 @@ def main(program: str, *expectation: str) -> str | None:
     """What went wrong, or nothing."""
     result = subprocess.run((program,), capture_output=True, text=True, check=False)
     if expectation == ("--fails",):
-        return None if result.returncode else f"{program} exited 0; it should fail"
+        if result.returncode == 0:
+            return f"{program} exited 0; it should fail"
+        if result.returncode == 2 or "leak:" in result.stderr:
+            return f"{program} reported a memory leak instead of trapping:\n{result.stderr}"
+        return None
     expected = Path(expectation[0]).read_text(encoding="utf-8") if expectation else ""
     return problems(result, expected) or None
 

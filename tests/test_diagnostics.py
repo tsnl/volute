@@ -42,7 +42,7 @@ class DiagnosticTests(unittest.TestCase):
             redirect_stderr(stderr),
             self.assertRaises(SystemExit) as raised,
         ):
-            cli.main()
+            cli.run()
         self.assertEqual(raised.exception.code, 1)
         self.assertEqual(
             stderr.getvalue(),
@@ -59,7 +59,7 @@ class DiagnosticTests(unittest.TestCase):
             redirect_stderr(stderr),
             self.assertRaises(SystemExit) as raised,
         ):
-            cli.main()
+            cli.run()
         self.assertEqual(raised.exception.code, 2)
         self.assertEqual(
             stderr.getvalue(),
