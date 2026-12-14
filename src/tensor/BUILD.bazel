@@ -3,6 +3,12 @@ load("//bazel:defs.bzl", "volute_library")
 
 package(default_visibility = ["//visibility:public"])
 
+filegroup(
+    name = "sources",
+    srcs = glob(["*.volute"]),
+    visibility = ["//tests:__pkg__"],
+)
+
 volute_library(
     name = "shape",
     srcs = ["shape.volute"],

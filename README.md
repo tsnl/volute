@@ -38,8 +38,6 @@ main = λ () => (
   shapes = arc.new(List(Shape).Cons { head = Shape.Circle { radius = 2.0 }, tail = rest });
   print(fmt("size={} total={}\n", size, total(shapes, 0.0)))
 );
-
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 ```
 
 - **Everything is a value**: a function, a type and a typeclass are all bound
@@ -53,13 +51,13 @@ print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
   for each combination of static arguments, and checked once, where it is
   written: a comparison of types that waits on a static value is asked again
   in each copy.
-- **Pure immutable values & Perceus RC**: `struct`, `enum`, and `Arr(T, n)`
-  arrays use natural C11 alignment. `Arc(T)` is a single-word stb-style
-  reference-counted pointer (`rc` at `ptr - 8`); `Span(T)` is a 3-word
-  `{ data, len, box }` bounds-checked slice with O(1) zero-copy `subspan` and
-  Perceus copy-on-write `set`; `Ptr(T)` is an opaque raw FFI pointer.
-  Recursive types drop in O(1) stack, dying boxes are reused in place, and
-  recursion that ends in a constructor, such as `map` over a list, runs in
+- **Pure immutable values & atomic Perceus RC**: `struct`, `enum`, and
+  `Arr(T, n)` arrays use natural C11 alignment. `Arc(T)` is a single-word
+  stb-style atomically reference-counted pointer (`rc` at `ptr - 8`); `Span(T)`
+  is a 3-word `{ data, len, box }` bounds-checked slice with O(1) zero-copy
+  `subspan` and Perceus copy-on-write `set`; `Ptr(T)` is an opaque raw FFI
+  pointer. Recursive types drop in O(1) stack, dying boxes are reused in place,
+  and recursion that ends in a constructor, such as `map` over a list, runs in
   O(1) stack. A function is a value too, holding what it mentions.
 - **Static guarantees**: generic code is held to what its `impl` parameters
   give it; `match` is exhaustive; `perceus.verify` statically checks ownership

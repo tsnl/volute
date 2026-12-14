@@ -22,7 +22,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from tests.test_backend import main_program
+from tests.helpers import main_program
 from volute import formatter, source
 
 __all__ = ["cases", "program", "program_of"]
@@ -211,13 +211,14 @@ class Scope:
             lambda: self.let("S", lambda inner: inner.span(d), d),
             lambda: self.let("T", lambda inner: inner.span(d), d),
             lambda: first_two(self.span(d)),
+            lambda: sliced_tail(self.span(d)),
             lambda: span_of("wv({})", self.struct(d)),
             lambda: span_of("({}).v", self.struct(d)),
             lambda: repeated(self.text(d)),
             lambda: array_span(self.text(d), self.text(d)),
             lambda: self.set_one(d),
             lambda: replaced("sets({}, {})", self.span(d), 0, self.text(d)),
-            lambda: self.set_one(d),
+            lambda: empty_then_joined(self.text(d)),
         )
         return self.rng.choice(forms)()
 
@@ -367,6 +368,21 @@ def chosen[V](truth: Made[bool], then: Made[V], other: Made[V]) -> Made[V]:
 
 def first_two(span: Made[Span]) -> Made[Span]:
     return f"span.subspan({span[0]}, 0, 2)", span[1][:2]
+
+
+def sliced_tail(span: Made[Span]) -> Made[Span]:
+    """Slice at a non-zero offset (always >= 1 element so `span` stays non-empty)."""
+    if len(span[1]) >= 2:
+        return f"span.subspan({span[0]}, 1, {len(span[1]) - 1})", span[1][1:]
+    return first_two(span)
+
+
+def empty_then_joined(text: Made[str]) -> Made[Span]:
+    """Exercise `span.empty()` and `text.join_span` while keeping span length >= 2."""
+    return (
+        f"array.span([text.join_span(span.empty()), {text[0]}])",
+        ("", text[1]),
+    )
 
 
 def repeated(text: Made[str]) -> Made[Span]:

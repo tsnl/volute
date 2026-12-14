@@ -1,6 +1,12 @@
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("//bazel:defs.bzl", "volute_test")
 
+filegroup(
+    name = "sources",
+    srcs = glob(["*/*.volute"]),
+    visibility = ["//tests:__pkg__"],
+)
+
 # A handle whose release prints `drop(id)`, for the coroutine programs.
 cc_library(
     name = "guard",
@@ -44,6 +50,13 @@ DEPS = {
     "nested_handler_await_cont_never_and_stack_overflow_guard/02": [":guard"],
     "nested_handler_await_cont_never_and_stack_overflow_guard/04": [":guard"],
     "symbolic_grad_and_second_derivative/01": [
+        "//src/tensor:cpu",
+        "//src/tensor:shape",
+        "//src/tensor:sym",
+        "//src:tensor",
+    ],
+    "review_regressions/01": [
+        ":guard",
         "//src/tensor:cpu",
         "//src/tensor:shape",
         "//src/tensor:sym",

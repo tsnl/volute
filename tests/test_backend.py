@@ -1,37 +1,20 @@
-import contextlib
-import io
-import os
-import subprocess
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
-from unittest import mock
 
-from volute import (
-    ast,
-    cli,
-    core,
-    elaborator,
-    llvm,
-    mir,
-    parser,
-    perceus,
-    source,
-    tir,
-    vocab,
+from tests import fuzz
+from tests.helpers import (
+    compile_text,
+    elaborate_text,
+    load_program,
+    main_program,
+    parse,
 )
+from volute import ast, elaborator, llvm, mir, parser, perceus, tir, vocab
 from volute.excepts import InternalError, UserError
 
-__all__ = [
-    "BackendTests",
-    "compile_text",
-    "elaborate_text",
-    "load_program",
-    "main_program",
-    "parse",
-    "run_cli",
-]
+__all__ = ["BackendTests"]
 
 
 #
@@ -2131,76 +2114,161 @@ class BackendTests(unittest.TestCase):
         ]
         self.assertEqual(len(main_retains), 1)
 
+    def test_codebase_review_regressions(self) -> None:
+        # 1. Unused named parameters raise `unused-parameter`; `_`, `_ = p;`, and
+        #    `Phantom(p)` satisfy the check.
+        with self.assertRaises(UserError) as raised:
+            elaborate_text("f = λ (x: i32, y: i32) i32 => x;\nmain = λ () => ();")
+        self.assertEqual(raised.exception.id, "unused-parameter")
 
-#
-# Test helpers
-#
-
-
-def run_cli(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    """Run `volute ARGS` in this process, in `cwd`, as its own command would."""
-    stdout, stderr = io.StringIO(), io.StringIO()
-    code: object = 0
-    env = {k: v for k, v in os.environ.items() if k != "BUILD_WORKING_DIRECTORY"}
-    with (
-        mock.patch.dict("os.environ", env, clear=True),
-        contextlib.chdir(cwd),
-        contextlib.redirect_stdout(stdout),
-        contextlib.redirect_stderr(stderr),
-        mock.patch("sys.argv", ["volute", *args]),
-    ):
-        try:
-            cli.run()
-        except SystemExit as exit_:
-            code = exit_.code
-    returncode = code if isinstance(code, int) else 0 if code is None else 1
-    return subprocess.CompletedProcess(
-        args, returncode, stdout.getvalue(), stderr.getvalue()
-    )
-
-
-def main_program(body: str, declarations: str = "") -> str:
-    """A program whose `main` is the body; `show(x)` prints x and a newline."""
-    return "\n".join(
-        (
-            declarations,
-            'print = extern Π (text: Text) unit from "volute_runtime__print_utf8";',
-            "show = λ [T: Type, impl d: Display(T)] (value: T) =>"
-            ' print(fmt("{}\\n", value));',
-            f"main = λ () => {body};",
+        compile_text(
+            textwrap.dedent("""\
+                Tagged = λ (T: Type) => struct { raw: i32, tag: Phantom(T) };
+                Sized = λ (n: usize) => struct { raw: i32, tag: Phantom(n) };
+                f = λ (_: i32, y: i32) i32 => (_ = y; 1);
+                main = λ () => (
+                  a = Tagged(i32) { raw = f(1, 2), tag = phantom };
+                  b = Sized(3) { raw = a.raw, tag = phantom };
+                  _ = b.tag == b.tag;
+                  ()
+                );
+                """)
         )
-    )
 
+        # 2. `Box(Box(Type))` is static-only; `Meta` occurs check and type-fit checks.
+        with self.assertRaises(UserError) as raised:
+            elaborate_text(
+                "Box = λ (T: Type) => struct { value: T };\n"
+                "main = λ () Box(Box(Type)) => Box(Box(Type)) { value = Box(Type) { value = i32 } };"
+            )
+        self.assertEqual(raised.exception.id, "invalid-entry")
 
-def elaborate_text(text: str, config: vocab.BuildConfig | None = None) -> core.Program:
-    cfg = vocab.build_config() if config is None else config
-    parsed = parser.Parser().program_from_file("main", parse(text), cfg)
-    return elaborator.elaborate(parsed, "main")
+        with self.assertRaises(UserError) as raised:
+            elaborate_text(
+                "bad = λ [T: Type] (x: T, y: Option(T)) => if (true) x else y;\n"
+                "main = λ () => ();"
+            )
+        self.assertEqual(raised.exception.id, "type-mismatch")
 
+        # 3. `Matcher` unit/bool checks, duplicate field rejection, exhaustive empty enum.
+        for bad, expected_id in (
+            ("main = λ () => match (1) { () => 1 };", "pattern-mismatch"),
+            ("main = λ () => match (1) { true => 1, _ => 2 };", "pattern-mismatch"),
+            (
+                "P = struct { x: i32, y: i32 };\n"
+                "f = λ (p: P) i32 => match (p) { P { x = a, x = b } => a + b };\n"
+                "main = λ () => ();",
+                "duplicate-name",
+            ),
+        ):
+            with self.subTest(bad=bad), self.assertRaises(UserError) as raised:
+                elaborate_text(bad)
+            self.assertEqual(raised.exception.id, expected_id)
 
-def compile_text(text: str, config: vocab.BuildConfig | None = None) -> mir.Program:
-    return perceus.apply(mir.lower(tir.specialize(elaborate_text(text, config))))
+        compile_text(
+            "Empty = enum {};\n"
+            "absurd = λ (e: Empty) i32 => match (e) {};\n"
+            "main = λ () => (_ = absurd; ());"
+        )
 
+        # 4. Orphan bypass via `impl` field and non-struct anonymous `impl` rejected.
+        with self.assertRaises(UserError) as raised:
+            load_program(
+                {
+                    "app/main.volute": textwrap.dedent("""\
+                        Wrap = struct { impl eq: Eq(i32) };
+                        impl _ = Wrap { eq = Eq(i32) { eq = λ (_, _) => false } };
+                        main = λ () => ();
+                        """)
+                }
+            )
+        self.assertEqual(raised.exception.id, "orphan-impl")
 
-def load_program(
-    files: dict[str, str],
-    entry: str = "app/main.volute",
-    config: vocab.BuildConfig | None = None,
-) -> mir.Program:
-    """Write the files to a workspace (`src/` + entry), then lower to MIR."""
-    cfg = vocab.build_config() if config is None else config
-    with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
-        for name, text in files.items():
-            (root / name).parent.mkdir(parents=True, exist_ok=True)
-            (root / name).write_text(textwrap.dedent(text))
-        parsed = parser.Parser().parse_program(root / entry, root / "src", cfg)
-        checked = elaborator.elaborate(parsed, "main")
-        return perceus.apply(mir.lower(tir.specialize(checked)))
+        with self.assertRaises(UserError) as raised:
+            load_program({"app/main.volute": "impl _ = 42;\nmain = λ () => ();"})
+        self.assertEqual(raised.exception.id, "orphan-impl")
 
+        # 5. Deep nested `Eq(Option^20(i32))` does not hit exponential search blowup.
+        nested_opt = "Option(" * 20 + "i32" + ")" * 20
+        elaborate_text(
+            f"eq_deep = λ (a: {nested_opt}, b: {nested_opt}) bool => a == b;\n"
+            "main = λ () => ();"
+        )
 
-def parse(text: str) -> ast.File:
-    return parser.Parser().parse(source.File(Path("backend.volute"), text))
+        # 6. `main = trap` (`invalid-entry`), static trap in field decl, `array.fill` cap,
+        #    and extern ABI rejections.
+        for bad, expected_id in (
+            ("main = trap;", "invalid-entry"),
+            (
+                "S = struct { a: Arr(i32, 1 / 0) };\nmain = λ () => (_ = S; ());",
+                "not-comptime",
+            ),
+            (
+                "main = λ () => (_ = array.fill(10000000000, 0); ());",
+                "array-too-long",
+            ),
+            (
+                'f = extern Π () Arr(i64, 10000000000000000000) from "f";\n'
+                "main = λ () => (_ = f(); ());",
+                "array-too-long",
+            ),
+            (
+                'f = extern Π (x: Arc(i32)) unit from "f";\nmain = λ () => f(arc.new(1));',
+                "extern-signature",
+            ),
+            (
+                "H = extern struct;\n"
+                "W = struct { h: H, x: i32 };\n"
+                'mk_h = extern Π () H from "mk_h";\n'
+                'f = extern Π (w: W) unit from "f";\n'
+                "main = λ () => f(W { h = mk_h(), x = 1 });",
+                "extern-signature",
+            ),
+            (
+                "main = λ () => (_ = the(u8, -0); ());",
+                "missing-implementation",
+            ),
+        ):
+            with self.subTest(bad=bad), self.assertRaises(UserError) as raised:
+                compile_text(bad)
+            self.assertEqual(raised.exception.id, expected_id)
+
+        # 7. `never`-returning tail-recursive function gets `TailCall` + `noreturn`,
+        #    and LLVM IR uses atomic RC, target datalayout, stack probes, and `inbounds`.
+        never_prog = compile_text(
+            textwrap.dedent("""\
+                spin = λ (n: i64, box: Arc(i64)) never =>
+                  spin(n + arc.get(box), arc.new(n));
+
+                main = λ () => (
+                  a = arc.new(the(i64, 1));
+                  b = a;
+                  if (a == b) spin(0, a) else ()
+                );
+                """)
+        )
+        by_name = {f.name: f for f in never_prog.functions}
+        self.assertTrue(
+            any(
+                isinstance(s, mir.TailCall)
+                for s in perceus.iter_stmts(by_name["spin"].body)
+            )
+        )
+        ir_text = llvm.emit(never_prog).ir
+        self.assertIn("target datalayout = ", ir_text)
+        self.assertIn("atomicrmw add ptr", ir_text)
+        self.assertIn("atomicrmw sub ptr", ir_text)
+        self.assertIn("fence acquire", ir_text)
+        self.assertIn("load atomic i64", ir_text)
+        self.assertIn("getelementptr inbounds", ir_text)
+        self.assertIn("noreturn", ir_text)
+        self.assertIn("nounwind", ir_text)
+        if never_prog.config.os != "windows":
+            self.assertIn('"probe-stack"="inline-asm"', ir_text)
+
+        # 8. `fuzz.program` generates valid programs that compile and verify cleanly.
+        decls, body, _expected = fuzz.program(seed=42, count=12)
+        compile_text(main_program(body, decls))
 
 
 if __name__ == "__main__":

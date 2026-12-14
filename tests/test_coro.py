@@ -2,7 +2,7 @@ import textwrap
 import unittest
 from pathlib import Path
 
-from tests.test_backend import compile_text, elaborate_text, main_program
+from tests.helpers import compile_text, elaborate_text, main_program
 from volute import formatter, llvm, parser, source, vocab
 from volute.excepts import UserError
 
@@ -176,6 +176,57 @@ class CoroutineTests(unittest.TestCase):
             main_program("task.run(task.start(drive, task.default_stack_size))", decls)
         )
         self.assertTrue(any(f.name.endswith("trmc_map$into") for f in prog.functions))
+
+    def test_await_cont_resume_and_nested_task_run_suspending(self) -> None:
+        # `await cont.resume(...)` lowers cleanly for `PrimValue` intrinsics.
+        decls = textwrap.dedent("""\
+            handoff = λ (k: Cont(Cont(Cont(i32)))) => (
+              _ = k;
+              ()
+            );
+
+            body = λ (other: Cont(Cont(i32))) => (
+              _ = await cont.resume(other);
+              ()
+            );
+
+            start = λ () => (
+              other = await handoff();
+              body(other)
+            );
+            """)
+        prog = compile_text(
+            main_program("task.run(task.start(start, task.default_stack_size))", decls)
+        )
+        self.assertTrue(any(f.name == "body" for f in prog.functions))
+
+        # A helper calling `task.run` or `cont.resume` is marked suspending
+        # (`never_suspends=False`) so callers emit unwind `invoke` landing pads.
+        nested_decls = GUARD + textwrap.dedent("""\
+            run_helper = λ (t: Task) => task.run(t);
+
+            outer = λ () => (
+              g = guard_make(1);
+              run_helper(task.start(λ () => (), task.default_stack_size));
+              _ = guard_id(g);
+              ()
+            );
+            """)
+        nested = compile_text(
+            main_program(
+                "task.run(task.start(outer, task.default_stack_size))", nested_decls
+            )
+        )
+        by_name = {f.name: f for f in nested.functions}
+        self.assertFalse(by_name["run_helper"].never_suspends)
+        self.assertFalse(by_name["outer"].never_suspends)
+        outer_ir = (
+            llvm.emit(nested)
+            .ir.split('define internal tailcc void @"volute_outer"')[1]
+            .split("\n}\n")[0]
+        )
+        self.assertIn("invoke tailcc void", outer_ir)
+        self.assertIn("landingpad", outer_ir)
 
 
 #

@@ -1,6 +1,9 @@
 # Signed narrow ints are sign-extended in the C ABI, and `bool` and narrow-int
-# returns from the host are normalized: 1000 + 10 + 5 + (-2).
+# returns from the host are normalized (including high-byte garbage on `_Bool`):
+# 1000 + 0 + 10 + 5 + (-2).
 dirty_bool = extern Π () bool from "host_dirty_bool";
+
+dirty_false_bool = extern Π () bool from "host_dirty_false_bool";
 
 dirty_i8 = extern Π () i8 from "host_dirty_i8";
 
@@ -12,10 +15,9 @@ echo_i8 = extern Π (x: i8) i32 from "host_echo_i8";
 
 main = λ () => (
   b = if (dirty_bool()) 1000 else 0;
+  bf = if (dirty_false_bool()) 500 else 0;
   small = dirty_i8();
   byte = dirty_u8();
   wide = dirty_i16();
-  print(fmt("{}\n", b + echo_i8(small) + i32(byte) + i32(wide)))
+  print(fmt("{}\n", b + bf + echo_i8(small) + i32(byte) + i32(wide)))
 );
-
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";

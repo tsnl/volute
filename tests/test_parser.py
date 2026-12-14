@@ -5,8 +5,8 @@ from pathlib import Path
 import tree_sitter
 import tree_sitter_volute
 
-from tests.test_backend import run_cli
-from volute import ast, source
+from tests.helpers import run_cli
+from volute import ast, source, vocab
 from volute.excepts import UserError
 from volute.parser import Parser
 
@@ -462,6 +462,85 @@ class ParserTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn(str(bad), result.stderr)
             self.assertNotIn("Traceback", result.stderr)
+            self.assertFalse((Path(directory) / "bad.ast").exists())
+
+    def test_frontend_regressions(self) -> None:
+        # Bare `_` is a hole; `_0` and `_foo` are valid identifiers.
+        f = parse_text("f = λ (_: i32, _0: i32) i32 => _0; _foo = 1;")
+        lam = expect(f.bindings[0].value, ast.LambdaExpr)
+        assert lam.round is not None
+        self.assertIsNone(lam.round[0].name)
+        self.assertEqual(lam.round[1].name, "_0")
+        self.assertEqual(f.bindings[1].name, "_foo")
+
+        # Empty `[]` square pack and empty `derive()` are syntax errors.
+        for bad in ("f = λ [] (x: i32) i32 => x;", "derive()\nA = struct {};"):
+            with self.subTest(bad=bad), self.assertRaises(UserError) as raised:
+                parse_text(bad)
+            self.assertEqual(raised.exception.id, "invalid-syntax")
+
+        # Duplicate `derive(Eq)` is rejected; `derive(Eq)` on a square-pack constructor
+        # parses cleanly without crashing.
+        with self.assertRaises(UserError) as raised:
+            parse_text("derive(Eq)\nderive(Eq)\nA = struct {};")
+        self.assertEqual(raised.exception.id, "duplicate-name")
+        sq_derived = parse_text("derive(Eq)\nBox = λ [T: Type] => struct { value: T };")
+        self.assertEqual(len(sq_derived.bindings), 2)
+
+        # `-0` stays a unary `-` so unsigned types reject it, and >4300-digit ints
+        # raise `literal-out-of-range` cleanly instead of `ValueError`.
+        neg_zero = parse_expr("-0")
+        self.assertIsInstance(neg_zero, ast.UnaryExpr)
+        with self.assertRaises(UserError) as raised:
+            parse_expr("9" * 5000)
+        self.assertEqual(raised.exception.id, "literal-out-of-range")
+
+        # Character columns (not UTF-8 byte columns) after multi-byte `λ` / `Π`.
+        utf_file = parse_text("f = λ (x: i32) i32 => x;")
+        lam = expect(utf_file.bindings[0].value, ast.LambdaExpr)
+        self.assertEqual(lam.loc.span.beg.column, 4)
+        assert lam.round is not None
+        self.assertEqual(lam.round[0].loc.span.beg.column, 7)
+
+        # Missing active `cfg`-guarded import raises `missing-module` (not `KeyError`),
+        # and CLI rejects empty output stems (`-o .` / `-o /`) and supports `--src-root`.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            entry = root / "app.volute"
+            entry.write_text(
+                "import {\n  cfg(os = linux) missing.mod { x }\n}\nmain = λ () => ();\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(UserError) as raised:
+                Parser().parse_program(
+                    entry, root / "src", vocab.build_config("x86_64-unknown-linux-gnu")
+                )
+            self.assertEqual(raised.exception.id, "missing-module")
+
+            ok_entry = root / "ok.volute"
+            (root / "alt_src/m").mkdir(parents=True)
+            (root / "alt_src/m/v.volute").write_text(
+                "export { n }\nn = 7;\n", encoding="utf-8"
+            )
+            ok_entry.write_text(
+                'import { m.v { n } }\nmain = λ () => print(fmt("{}\\n", n));\n',
+                encoding="utf-8",
+            )
+            bad_out = run_cli(root, "compile", str(ok_entry), "-o", ".")
+            self.assertEqual(bad_out.returncode, 2)
+            self.assertIn("output path", bad_out.stderr)
+            good_out = run_cli(
+                root,
+                "compile",
+                str(ok_entry),
+                "--src-root",
+                str(root / "alt_src"),
+                "-o",
+                str(root / "out/ok"),
+            )
+            self.assertEqual(good_out.returncode, 0, good_out.stderr)
+            self.assertTrue((root / "out/ok.ll").exists())
+            self.assertTrue((root / "out/ok.ast").exists())
 
 
 #

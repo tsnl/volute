@@ -1,5 +1,11 @@
 load("//bazel:defs.bzl", "volute_library")
 
+filegroup(
+    name = "sources",
+    srcs = glob(["*.volute"]),
+    visibility = ["//tests:__pkg__"],
+)
+
 volute_library(
     name = "tensor",
     srcs = ["tensor.volute"],
