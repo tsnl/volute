@@ -142,6 +142,7 @@ RESERVED_LINK_NAMES: frozenset[str] = frozenset(
     (
         "main",
         "volute_main",
+        "volute_main_result_drop",
         "volute_run",
         "volute_alloc",
         "volute_free",
@@ -977,23 +978,33 @@ class Emitter:
         target = self.funcs[main_fn.name]
         if main_fn.ret_slot is not None:
             layout = main_fn.locals[main_fn.ret_slot].layout
-            slot = alloca_opaque(
+            result = alloca_opaque(
                 b, ir.ArrayType(I8, max(layout.size, 1)), layout.align, "res"
             )
-            b.call(target, [slot])
-            if main_fn.returns_never:
-                b.unreachable()
-                return
-            if layout.rc is not None:
-                b.call(self.rc_helper(layout.rc, False), [slot], cconv="tailcc")
+            b.call(target, [result])
         else:
-            res = b.call(target, [])
-            if main_fn.returns_never:
-                b.unreachable()
-                return
-            if main_fn.result_rc is not None:
-                b.call(self.scalar_drop_fn(main_fn.result_rc), [res], cconv="tailcc")
+            result = b.call(target, [])
+        if main_fn.returns_never:
+            b.unreachable()
+            return
+        if has_result_drop(main_fn):
+            b.call(self._emit_result_drop(main_fn), [result])
         b.ret_void()
+
+    def _emit_result_drop(self, main_fn: mir.Function) -> ir.Function:
+        drop = ir.Function(
+            self.module,
+            ir.FunctionType(VOID, [PTR]),
+            f"{self.names[main_fn.name]}_result_drop",
+        )
+        b = ir.IRBuilder(drop.append_basic_block("entry"))
+        if main_fn.ret_slot is None:
+            assert main_fn.result_rc is not None
+            b.call(self.scalar_drop_fn(main_fn.result_rc), drop.args, cconv="tailcc")
+        elif main_fn.result_rc is not None:
+            b.call(self.rc_helper(main_fn.result_rc, False), drop.args, cconv="tailcc")
+        b.ret_void()
+        return drop
 
     def _render_ffi(self) -> str:
         parts = ['#include "volute_runtime.h"\n']
@@ -1017,9 +1028,12 @@ class Emitter:
                     f"typedef struct {{ _Alignas({layout.align}) unsigned char bytes[{max(layout.size, 1)}]; }} {name}_result;"
                 )
                 lines.append(f"void {name}({name}_result *out);")
+                result = f"{name}_result *"
             else:
-                ret = C_SCALAR_TYPES[main_fn.result_scalar]
-                lines.append(f"{ret} {name}(void);")
+                result = C_SCALAR_TYPES[main_fn.result_scalar]
+                lines.append(f"{result} {name}(void);")
+            if has_result_drop(main_fn):
+                lines.append(f"void {name}_result_drop({result} result);")
             lines.append("void volute_run(void);")
         lines.append("size_t volute_report_leaks(void);")
         lines.append("")
@@ -2008,6 +2022,13 @@ def llvm_scalar(vt: mir.ValType | None) -> ir.Type:
 
 def llvm_return(vt: mir.ValType | None) -> ir.Type:
     return VOID if vt is None else SCALAR_LAYOUT[vt][0]
+
+
+def has_result_drop(main_fn: mir.Function) -> bool:
+    """Whether the entry gives its caller a result to let go of."""
+    return not main_fn.returns_never and (
+        main_fn.ret_slot is not None or main_fn.result_rc is not None
+    )
 
 
 def agg_param_type(layout: mir.Layout) -> ir.Type:

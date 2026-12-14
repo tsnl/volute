@@ -194,10 +194,3 @@ void volute_runtime__read_input(VoluteSpan *out) {
     volute_write_text_span(out, read, length);
     free(read);
 }
-
-#ifndef VOLUTE_NO_MAIN
-int main(void) {
-    volute_run();
-    return volute_report_leaks() == 0 ? 0 : 2;
-}
-#endif

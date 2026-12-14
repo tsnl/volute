@@ -2045,6 +2045,26 @@ class BackendTests(unittest.TestCase):
         self.assertIn("unreachable", never_unit.ir)
         self.assertIn("volute_main_result", never_unit.header)
 
+    def test_entry_result_has_a_drop_for_its_c_caller(self) -> None:
+        def unit_of(result: str, value: str) -> llvm.Unit:
+            return llvm.emit(compile_text(f"main = λ () {result} => {value};\n"))
+
+        # An aggregate is written through a pointer and let go of through one.
+        text = unit_of("Result(Text, i32)", 'Result(Text, i32).Ok { value = "made" }')
+        self.assertIn("void volute_main(volute_main_result *out);", text.header)
+        self.assertIn(
+            "void volute_main_result_drop(volute_main_result * result);", text.header
+        )
+        self.assertIn('define void @"volute_main_result_drop"(ptr', text.ir)
+        # A reference is returned, and its drop takes it.
+        counted = unit_of("Arc(i32)", "arc.new(1)")
+        self.assertIn("void * volute_main(void);", counted.header)
+        self.assertIn("void volute_main_result_drop(void * result);", counted.header)
+        # A number is nobody's to let go of.
+        number = unit_of("i32", "1")
+        self.assertNotIn("volute_main_result_drop", number.header)
+        self.assertNotIn("volute_main_result_drop", number.ir)
+
     def test_perceus_arc_span_cow_and_drop(self) -> None:
         # `span.raw` keeps its backing `Span(T)` alive across `Ptr(T)` uses
         # (both straight-line and merged across `if` branches, and when `s` is

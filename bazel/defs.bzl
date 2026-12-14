@@ -5,7 +5,7 @@ toolchain builds them. That toolchain must be LLVM-based: it compiles the IR.
 """
 
 load("@rules_cc//cc:action_names.bzl", "ACTION_NAMES")
-load("@rules_cc//cc:defs.bzl", "cc_binary")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("@rules_cc//cc:find_cc_toolchain.bzl", "find_cc_toolchain", "use_cc_toolchain")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
@@ -23,6 +23,31 @@ def volute_binary(name, src, entry = "main", deps = [], data = [], **kwargs):
     reads with `include_str` and `include_bytes`.
     """
     _volute_program(name, src, entry, deps, data, kwargs)
+
+def volute_cc_library(name, src, entry = "main", deps = [], data = [], **kwargs):
+    """A library that a C program calls `entry` through, in the program that `src` begins.
+
+    Its header is `<name>_volute.h`, which declares `volute_main`, and
+    `volute_main_result_drop` where the result is one to let go of. A program
+    links one such library. `deps` and `data` are as `volute_binary`'s.
+    """
+    compiled = _volute_compiled(name, src, entry, deps, data, kwargs)
+    native.filegroup(
+        name = name + "_header",
+        srcs = [compiled],
+        output_group = "header",
+        tags = kwargs.get("tags", []),
+        testonly = kwargs.get("testonly", False),
+        visibility = ["//visibility:private"],
+    )
+    cc_library(
+        name = name,
+        srcs = [compiled],
+        hdrs = [":" + name + "_header"],
+        copts = ["-std=c11", "-fexceptions"],
+        deps = deps + [Label("//volute/runtime")],
+        **kwargs
+    )
 
 def volute_test(name, src, out = None, entry = "main", deps = [], data = [], **kwargs):
     """A test that runs a program like `volute_binary`'s and checks how it ends.
@@ -91,6 +116,16 @@ def _volute_srcs(deps):
 #
 
 def _volute_program(name, src, entry, deps, data, kwargs):
+    cc_binary(
+        name = name,
+        srcs = [_volute_compiled(name, src, entry, deps, data, kwargs)],
+        copts = ["-std=c11", "-fexceptions"],
+        deps = deps + [Label("//volute/runtime:main")],
+        **kwargs
+    )
+
+def _volute_compiled(name, src, entry, deps, data, kwargs):
+    """The label of what the compiler and the C toolchain make of a program."""
     _volute_compile(
         name = name + "_volute",
         src = src,
@@ -98,15 +133,10 @@ def _volute_program(name, src, entry, deps, data, kwargs):
         deps = deps,
         data = data,
         tags = kwargs.get("tags", []),
+        testonly = kwargs.get("testonly", False),
         visibility = ["//visibility:private"],
     )
-    cc_binary(
-        name = name,
-        srcs = [":" + name + "_volute"],
-        copts = ["-std=c11", "-fexceptions"],
-        deps = deps + [Label("//volute/runtime")],
-        **kwargs
-    )
+    return ":" + name + "_volute"
 
 def _volute_compile_impl(ctx):
     outputs = {
@@ -129,7 +159,11 @@ def _volute_compile_impl(ctx):
     obj = _compile_llvm_ir(ctx, outputs[".ll"])
     return [
         DefaultInfo(files = depset([obj, outputs["_ffi.c"], outputs[".h"]])),
-        OutputGroupInfo(ast = depset([outputs[".ast"]]), ll = depset([outputs[".ll"]])),
+        OutputGroupInfo(
+            ast = depset([outputs[".ast"]]),
+            ll = depset([outputs[".ll"]]),
+            header = depset([outputs[".h"]]),
+        ),
     ]
 
 def _compile_llvm_ir(ctx, ll):
