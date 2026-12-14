@@ -135,10 +135,12 @@ tells.
   `await`. A call that breaks this is an error where it is written, which
   says to write the function `λ!`.
 - The effect is in the type, not in the name: `Π (x: i32) i32` and
-  `Π! (x: i32) i32` are two types, and neither stands for the other. A
-  typeclass says which its functions are, for every instance. To hand a
-  function with no effect to one that takes a `Π!`, write
-  `λ! (x) => f(x)`.
+  `Π! (x: i32) i32` are two types. A typeclass says which its functions are,
+  for every instance.
+- A function with no effect goes where one that may have one is wanted: as an
+  argument, in a field, as a result. `each(names, 0, quiet)` takes a `quiet`
+  that is a `Π (name: Text) unit`. The other way is an error, and so is one
+  type that holds a `Π` where one that holds a `Π!` is wanted.
 - An effect happens while the program runs. Nothing that is worked out while
   compiling has one: a top-level binding, what a type mentions, a function
   with only a square pack, and a function that gives a type.
