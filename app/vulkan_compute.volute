@@ -13,6 +13,11 @@ main = λ! () => (
   print(fmt("{}\n", spaced(squares(gpu, kernel, values), 0, "")))
 );
 
+require = λ [T: Type] (result: Result(T, vulkan.Status)) T => match (result) {
+  Result(T, vulkan.Status).Ok { value } => value,
+  Result(T, vulkan.Status).Err { error } => trap(),
+};
+
 # The square of each of `values`. Only the result tells a run of it from no
 # run: the buffers it fills are its own, and nothing else has seen them.
 squares = λ (gpu: Gpu, kernel: Kernel, values: Span(f32)) Span(f32) => trust(
@@ -20,9 +25,9 @@ squares = λ (gpu: Gpu, kernel: Kernel, values: Span(f32)) Span(f32) => trust(
     count = span.len(values);
     source = host_buffer(gpu, count);
     target = host_buffer(gpu, count);
-    vulkan.write_memory_f32(gpu.device, source.memory, 0, values);
+    require(vulkan.write_memory_f32(gpu.device, source.memory, 0, values));
     run(gpu, kernel, source, target, count);
-    vulkan.read_memory_f32(gpu.device, target.memory, 0, count)
+    require(vulkan.read_memory_f32(gpu.device, target.memory, 0, count))
   ),
 );
 
@@ -37,31 +42,33 @@ Gpu = struct {
 };
 
 open = λ! () Gpu => (
-  instance = vulkan.create_instance(
-    vulkan.InstanceCreateInfo {
-      application_info = vulkan.ApplicationInfo {
-        application_name = "vulkan_compute",
-        application_version = 1,
-        engine_name = "volute",
-        engine_version = 1,
-        api_version = vulkan.api_version_1_0,
+  instance = require(
+    vulkan.create_instance(
+      vulkan.InstanceCreateInfo {
+        application_info = vulkan.ApplicationInfo {
+          application_name = "vulkan_compute",
+          application_version = 1,
+          engine_name = "volute",
+          engine_version = 1,
+          api_version = vulkan.api_version_1_0,
+        },
+        enabled_layer_names = span.alloc(0, ""),
+        enabled_extension_names = span.alloc(0, ""),
       },
-      enabled_layer_names = span.alloc(0, ""),
-      enabled_extension_names = span.alloc(0, ""),
-    },
+    ),
   );
-  open_from(instance, 0)
+  open_from(require(vulkan.enumerate_physical_devices(instance)), 0)
 );
 
 # The first physical device, from `index` on, that has a queue for compute.
-open_from = λ! (instance: vulkan.Instance, index: u32) Gpu =>
-  if (index >= vulkan.physical_device_count(instance))
+open_from = λ! (devices: Span(vulkan.PhysicalDevice), index: usize) Gpu =>
+  if (index >= span.len(devices))
     trap()
   else (
-    physical_device = vulkan.physical_device(instance, index);
+    physical_device = devices[index];
     families = vulkan.get_physical_device_queue_family_properties(physical_device);
     match (compute_family(families, 0)) {
-      Option(u32).None => open_from(instance, index + 1),
+      Option(u32).None => open_from(devices, index + 1),
       Option(u32).Some { value } => open_device(physical_device, value),
     }
   );
@@ -75,19 +82,21 @@ compute_family = λ (families: Span(vulkan.QueueFamilyProperties), index: usize)
     compute_family(families, index + 1);
 
 open_device = λ! (physical_device: vulkan.PhysicalDevice, queue_family: u32) Gpu => (
-  device = vulkan.create_device(
-    physical_device,
-    vulkan.DeviceCreateInfo {
-      queue_create_infos = array.span(
-        [
-          vulkan.DeviceQueueCreateInfo {
-            queue_family_index = queue_family,
-            queue_priorities = array.span([the(f32, 1.0)]),
-          },
-        ],
-      ),
-      enabled_extension_names = span.alloc(0, ""),
-    },
+  device = require(
+    vulkan.create_device(
+      physical_device,
+      vulkan.DeviceCreateInfo {
+        queue_create_infos = array.span(
+          [
+            vulkan.DeviceQueueCreateInfo {
+              queue_family_index = queue_family,
+              queue_priorities = array.span([the(f32, 1.0)]),
+            },
+          ],
+        ),
+        enabled_extension_names = span.alloc(0, ""),
+      },
+    ),
   );
   Gpu {
     physical_device = physical_device,
@@ -107,28 +116,36 @@ Kernel = struct {
 };
 
 square_kernel = λ! (gpu: Gpu) Kernel => (
-  set_layout = vulkan.create_descriptor_set_layout(
-    gpu.device,
-    vulkan.DescriptorSetLayoutCreateInfo { bindings = array.span([storage_binding(0), storage_binding(1)]) },
+  set_layout = require(
+    vulkan.create_descriptor_set_layout(
+      gpu.device,
+      vulkan.DescriptorSetLayoutCreateInfo { bindings = array.span([storage_binding(0), storage_binding(1)]) },
+    ),
   );
-  layout = vulkan.create_pipeline_layout(
-    gpu.device,
-    vulkan.PipelineLayoutCreateInfo { set_layouts = array.span([set_layout]) },
+  layout = require(
+    vulkan.create_pipeline_layout(
+      gpu.device,
+      vulkan.PipelineLayoutCreateInfo { set_layouts = array.span([set_layout]) },
+    ),
   );
-  module = vulkan.create_shader_module(
-    gpu.device,
-    vulkan.ShaderModuleCreateInfo { code = include_bytes("shaders/square.spv") },
+  module = require(
+    vulkan.create_shader_module(
+      gpu.device,
+      vulkan.ShaderModuleCreateInfo { code = include_bytes("shaders/square.spv") },
+    ),
   );
-  pipeline = vulkan.create_compute_pipeline(
-    gpu.device,
-    vulkan.ComputePipelineCreateInfo {
-      stage = vulkan.PipelineShaderStageCreateInfo {
-        stage = vulkan.shader_stage_compute,
-        module = module,
-        name = "main",
+  pipeline = require(
+    vulkan.create_compute_pipeline(
+      gpu.device,
+      vulkan.ComputePipelineCreateInfo {
+        stage = vulkan.PipelineShaderStageCreateInfo {
+          stage = vulkan.shader_stage_compute,
+          module = module,
+          name = "main",
+        },
+        layout = layout,
       },
-      layout = layout,
-    },
+    ),
   );
   Kernel { set_layout = set_layout, layout = layout, pipeline = pipeline }
 );
@@ -142,28 +159,32 @@ storage_binding = λ (binding: u32) vulkan.DescriptorSetLayoutBinding => vulkan.
 
 # Run the kernel over `count` values of `source`, into `target`, and wait for it.
 run = λ! (gpu: Gpu, kernel: Kernel, source: HostBuffer, target: HostBuffer, count: usize) => (
-  pool = vulkan.create_descriptor_pool(
-    gpu.device,
-    vulkan.DescriptorPoolCreateInfo {
-      max_sets = 1,
-      pool_sizes = array.span(
-        [
-          vulkan.DescriptorPoolSize {
-            descriptor_type = vulkan.descriptor_type_storage_buffer,
-            descriptor_count = 2,
-          },
-        ],
-      ),
-    },
+  pool = require(
+    vulkan.create_descriptor_pool(
+      gpu.device,
+      vulkan.DescriptorPoolCreateInfo {
+        max_sets = 1,
+        pool_sizes = array.span(
+          [
+            vulkan.DescriptorPoolSize {
+              descriptor_type = vulkan.descriptor_type_storage_buffer,
+              descriptor_count = 2,
+            },
+          ],
+        ),
+      },
+    ),
   );
-  set = vulkan.allocate_descriptor_set(gpu.device, pool, kernel.set_layout);
+  set = require(vulkan.allocate_descriptor_set(gpu.device, pool, kernel.set_layout));
   vulkan.update_descriptor_sets(gpu.device, array.span([whole_buffer(set, 0, source), whole_buffer(set, 1, target)]));
-  commands = vulkan.create_command_pool(
-    gpu.device,
-    vulkan.CommandPoolCreateInfo { queue_family_index = gpu.queue_family },
+  commands = require(
+    vulkan.create_command_pool(
+      gpu.device,
+      vulkan.CommandPoolCreateInfo { queue_family_index = gpu.queue_family },
+    ),
   );
-  command_buffer = vulkan.allocate_command_buffer(gpu.device, commands);
-  vulkan.begin_command_buffer(command_buffer);
+  command_buffer = require(vulkan.allocate_command_buffer(gpu.device, commands));
+  require(vulkan.begin_command_buffer(command_buffer));
   vulkan.cmd_bind_pipeline(command_buffer, vulkan.pipeline_bind_point_compute, kernel.pipeline);
   vulkan.cmd_bind_descriptor_sets(
     command_buffer,
@@ -173,9 +194,9 @@ run = λ! (gpu: Gpu, kernel: Kernel, source: HostBuffer, target: HostBuffer, cou
     array.span([set]),
   );
   vulkan.cmd_dispatch(command_buffer, u32((count + 63) / 64), 1, 1);
-  vulkan.end_command_buffer(command_buffer);
-  vulkan.queue_submit(gpu.queue, array.span([command_buffer]));
-  vulkan.queue_wait_idle(gpu.queue)
+  require(vulkan.end_command_buffer(command_buffer));
+  require(vulkan.queue_submit(gpu.queue, array.span([command_buffer])));
+  require(vulkan.queue_wait_idle(gpu.queue))
 );
 
 whole_buffer = λ (set: vulkan.DescriptorSet, binding: u32, buffer: HostBuffer) vulkan.WriteDescriptorSet => vulkan.WriteDescriptorSet {
@@ -193,20 +214,24 @@ HostBuffer = struct { buffer: vulkan.Buffer, memory: vulkan.DeviceMemory, size: 
 
 host_buffer = λ! (gpu: Gpu, count: usize) HostBuffer => (
   size = u64(count) * 4;
-  buffer = vulkan.create_buffer(
-    gpu.device,
-    vulkan.BufferCreateInfo { size = size, usage = vulkan.buffer_usage_storage_buffer },
+  buffer = require(
+    vulkan.create_buffer(
+      gpu.device,
+      vulkan.BufferCreateInfo { size = size, usage = vulkan.buffer_usage_storage_buffer },
+    ),
   );
   needed = vulkan.get_buffer_memory_requirements(gpu.device, buffer);
   types = vulkan.get_physical_device_memory_properties(gpu.physical_device).memory_types;
-  memory = vulkan.allocate_memory(
-    gpu.device,
-    vulkan.MemoryAllocateInfo {
-      allocation_size = needed.size,
-      memory_type_index = host_memory_type(types, needed.memory_type_bits, 0),
-    },
+  memory = require(
+    vulkan.allocate_memory(
+      gpu.device,
+      vulkan.MemoryAllocateInfo {
+        allocation_size = needed.size,
+        memory_type_index = host_memory_type(types, needed.memory_type_bits, 0),
+      },
+    ),
   );
-  vulkan.bind_buffer_memory(gpu.device, buffer, memory, 0);
+  require(vulkan.bind_buffer_memory(gpu.device, buffer, memory, 0));
   HostBuffer { buffer = buffer, memory = memory, size = size }
 );
 

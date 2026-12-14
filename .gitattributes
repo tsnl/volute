@@ -1,2 +1,4 @@
 tree-sitter-volute/src/** linguist-generated=true
 *.spv binary
+src/vulkan.volute linguist-generated=true
+src/vulkan/bindings.h linguist-generated=true

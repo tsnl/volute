@@ -118,12 +118,15 @@ volute_binary(
 `bazelisk run //app:tensor_demo` differentiates a small network and takes a
 step down its gradient.
 
-`//src:vulkan` is Vulkan itself, a function for each command
-([doc/vulkan.md](doc/vulkan.md)). `src/vulkan/BUILD.bazel` gives it a
-`cc_library` of its C, over headers that Bazel downloads, and it finds the
-system's Vulkan when a program first makes an instance: `bazelisk run
-//app:vulkan_compute` squares numbers on the GPU wherever there is a driver,
-and `bazelisk test //app:vulkan_compute_test` checks what it prints.
+`bazelisk run //src/vulkan:generate` reads the pinned `vk.xml` with
+[common.xml](doc/xml.md) and writes the [Vulkan compute bindings](doc/vulkan.md)
+and C wrappers. `bazelisk run //app:vulkan_compute` squares numbers on the GPU
+wherever there is a driver. `bazelisk test //app:vulkan_compute_test` checks
+what it prints.
+
+A C program can link a `volute_cc_library` and read its result through
+the generated header. See [Results and options in C](doc/language.md#results-and-options-in-c)
+for the layout and ownership rules.
 
 Bazel's platform sets the `cfg(os = ..., arch = ...)` a program is compiled
 for, and `select()` picks a C library for a platform. The toolchain

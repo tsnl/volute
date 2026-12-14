@@ -7,6 +7,8 @@ volute_library(
     deps = ["//src/tensor:shape"],
 )
 
+exports_files(["vulkan.volute"], visibility = ["//src/vulkan:__pkg__"])
+
 volute_library(
     name = "vulkan",
     srcs = ["vulkan.volute"],

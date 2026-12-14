@@ -1,6 +1,4 @@
-/* The externs of vulkan.volute: Vulkan's commands, taking and giving Volute's
-   values. A struct here is the Volute struct of the same name, field for
-   field, and a handle inside one is the address of its VoluteHostRef. */
+/* The generated bindings call these adapters for Vulkan ownership and marshalling. */
 
 #include "volute_runtime.h"
 
@@ -96,34 +94,7 @@ static Object *object_at(const VoluteSpan *handles, size_t index) {
     return ((const VoluteHostRef *const *)handles->data)[index]->value;
 }
 
-/*
- * Results
- */
-
-static const char *result_name(VkResult result) {
-    switch (result) {
-    case VK_ERROR_OUT_OF_HOST_MEMORY: return "VK_ERROR_OUT_OF_HOST_MEMORY";
-    case VK_ERROR_OUT_OF_DEVICE_MEMORY: return "VK_ERROR_OUT_OF_DEVICE_MEMORY";
-    case VK_ERROR_INITIALIZATION_FAILED: return "VK_ERROR_INITIALIZATION_FAILED";
-    case VK_ERROR_DEVICE_LOST: return "VK_ERROR_DEVICE_LOST";
-    case VK_ERROR_MEMORY_MAP_FAILED: return "VK_ERROR_MEMORY_MAP_FAILED";
-    case VK_ERROR_LAYER_NOT_PRESENT: return "VK_ERROR_LAYER_NOT_PRESENT";
-    case VK_ERROR_EXTENSION_NOT_PRESENT: return "VK_ERROR_EXTENSION_NOT_PRESENT";
-    case VK_ERROR_FEATURE_NOT_PRESENT: return "VK_ERROR_FEATURE_NOT_PRESENT";
-    case VK_ERROR_INCOMPATIBLE_DRIVER: return "VK_ERROR_INCOMPATIBLE_DRIVER";
-    case VK_ERROR_TOO_MANY_OBJECTS: return "VK_ERROR_TOO_MANY_OBJECTS";
-    case VK_ERROR_FRAGMENTED_POOL: return "VK_ERROR_FRAGMENTED_POOL";
-    case VK_ERROR_OUT_OF_POOL_MEMORY: return "VK_ERROR_OUT_OF_POOL_MEMORY";
-    case VK_ERROR_INVALID_SHADER_NV: return "VK_ERROR_INVALID_SHADER_NV";
-    default: return "a VkResult this bridge has no name for";
-    }
-}
-
-/* A command that fails ends the program: no extern can give a VkResult
-   beside its value yet. */
-static void check(VkResult result, const char *command) {
-    if (result < VK_SUCCESS) die(command, result_name(result));
-}
+#include "bindings.h"
 
 /*
  * Arguments that last until the command returns
@@ -174,28 +145,17 @@ static void text_of(VoluteSpan *out, const char *string) {
  * Instances and physical devices
  */
 
-typedef struct {
-    VoluteSpan application_name;
-    uint32_t application_version;
-    VoluteSpan engine_name;
-    uint32_t engine_version;
-    uint32_t api_version;
-} ApplicationInfo;
-
-typedef struct {
-    ApplicationInfo application_info;
-    VoluteSpan enabled_layer_names;
-    VoluteSpan enabled_extension_names;
-} InstanceCreateInfo;
-
 static void destroy_instance(Object *instance) {
     vkDestroyInstance(HANDLE(VkInstance, instance), NULL);
 }
 
-VoluteHostRef volute_vk__create_instance(const InstanceCreateInfo *info) {
+static VkResult create_instance(Object **out, const InstanceCreateInfo *info) {
     static bool is_loaded;
-    if (!is_loaded && volkInitialize() != VK_SUCCESS) die("vkCreateInstance", "this machine has no Vulkan loader");
-    is_loaded = true;
+    if (!is_loaded) {
+        VkResult loaded = volkInitialize();
+        if (loaded != VK_SUCCESS) return loaded;
+        is_loaded = true;
+    }
     Scratch *scratch = NULL;
     VkApplicationInfo application = {
         .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
@@ -214,50 +174,36 @@ VoluteHostRef volute_vk__create_instance(const InstanceCreateInfo *info) {
         .ppEnabledExtensionNames = c_strings(&scratch, &info->enabled_extension_names),
     };
     VkInstance instance;
-    check(vkCreateInstance(&create, NULL, &instance), "vkCreateInstance");
+    VkResult status = vkCreateInstance(&create, NULL, &instance);
     scratch_free(scratch);
+    if (status != VK_SUCCESS) return status;
     volkLoadInstance(instance);
-    return handle_of(object_new((uint64_t)(uintptr_t)instance, NULL, destroy_instance));
+    *out = object_new((uint64_t)(uintptr_t)instance, NULL, destroy_instance);
+    return VK_SUCCESS;
 }
 
 static void destroy_nothing(Object *object) {
     (void)object;
 }
 
-static VkPhysicalDevice *physical_devices(Scratch **scratch, void *instance, uint32_t *count) {
-    check(vkEnumeratePhysicalDevices(HANDLE(VkInstance, instance), count, NULL), "vkEnumeratePhysicalDevices");
-    VkPhysicalDevice *devices = scratch_allocate(scratch, *count, sizeof *devices);
-    check(vkEnumeratePhysicalDevices(HANDLE(VkInstance, instance), count, devices), "vkEnumeratePhysicalDevices");
-    return devices;
-}
-
-uint32_t volute_vk__physical_device_count(void *instance) {
-    Scratch *scratch = NULL;
+static VkResult enumerate_physical_devices(VoluteSpan *out, void *instance) {
+    VkInstance handle = HANDLE(VkInstance, instance);
     uint32_t count = 0;
-    physical_devices(&scratch, instance, &count);
-    scratch_free(scratch);
-    return count;
+    VkResult status = vkEnumeratePhysicalDevices(handle, &count, NULL);
+    if (status != VK_SUCCESS) return status;
+    VkPhysicalDevice *devices = allocate(count, sizeof *devices);
+    status = vkEnumeratePhysicalDevices(handle, &count, devices);
+    if (status == VK_SUCCESS) {
+        VoluteHostRef **refs = volute_alloc_span(out, count, sizeof *refs, "Span(PhysicalDevice)");
+        for (uint32_t i = 0; i < count; ++i) {
+            Object *device = object_new((uint64_t)(uintptr_t)devices[i], NULL, destroy_nothing);
+            object_hold(device, instance);
+            refs[i] = volute_alloc_host_ref(device, object_release);
+        }
+    }
+    free(devices);
+    return status;
 }
-
-VoluteHostRef volute_vk__physical_device(void *instance, uint32_t index) {
-    Scratch *scratch = NULL;
-    uint32_t count = 0;
-    VkPhysicalDevice *devices = physical_devices(&scratch, instance, &count);
-    if (index >= count) die("vkEnumeratePhysicalDevices", "no physical device has this index");
-    Object *device = object_new((uint64_t)(uintptr_t)devices[index], NULL, destroy_nothing);
-    object_hold(device, instance);
-    scratch_free(scratch);
-    return handle_of(device);
-}
-
-typedef struct {
-    uint32_t api_version;
-    uint32_t driver_version;
-    uint32_t vendor_id;
-    uint32_t device_id;
-    uint32_t device_type;
-    VoluteSpan device_name;
-} PhysicalDeviceProperties;
 
 void volute_vk__get_physical_device_properties(PhysicalDeviceProperties *out, void *physical_device) {
     VkPhysicalDeviceProperties properties;
@@ -269,11 +215,6 @@ void volute_vk__get_physical_device_properties(PhysicalDeviceProperties *out, vo
     out->device_type = (uint32_t)properties.deviceType;
     text_of(&out->device_name, properties.deviceName);
 }
-
-typedef struct {
-    uint32_t queue_flags;
-    uint32_t queue_count;
-} QueueFamilyProperties;
 
 void volute_vk__get_physical_device_queue_family_properties(VoluteSpan *out, void *physical_device) {
     VkPhysicalDevice device = HANDLE(VkPhysicalDevice, physical_device);
@@ -289,12 +230,7 @@ void volute_vk__get_physical_device_queue_family_properties(VoluteSpan *out, voi
     free(families);
 }
 
-typedef struct {
-    VoluteSpan memory_types;
-    VoluteSpan memory_heaps;
-} PhysicalDeviceMemoryProperties;
-
-_Static_assert(sizeof(VkMemoryType) == 8 && sizeof(VkMemoryHeap) == 16,
+_Static_assert(sizeof(VkMemoryType) == sizeof(MemoryType) && sizeof(VkMemoryHeap) == sizeof(MemoryHeap),
                "MemoryType and MemoryHeap are Vulkan's own structs");
 
 void volute_vk__get_physical_device_memory_properties(PhysicalDeviceMemoryProperties *out, void *physical_device) {
@@ -312,22 +248,12 @@ void volute_vk__get_physical_device_memory_properties(PhysicalDeviceMemoryProper
  * Devices and queues
  */
 
-typedef struct {
-    uint32_t queue_family_index;
-    VoluteSpan queue_priorities;
-} DeviceQueueCreateInfo;
-
-typedef struct {
-    VoluteSpan queue_create_infos;
-    VoluteSpan enabled_extension_names;
-} DeviceCreateInfo;
-
 static void destroy_device(Object *device) {
     vkDeviceWaitIdle(HANDLE(VkDevice, device));
     vkDestroyDevice(HANDLE(VkDevice, device), NULL);
 }
 
-VoluteHostRef volute_vk__create_device(void *physical_device, const DeviceCreateInfo *info) {
+static VkResult create_device(Object **out, void *physical_device, const DeviceCreateInfo *info) {
     Scratch *scratch = NULL;
     size_t count = info->queue_create_infos.len;
     const DeviceQueueCreateInfo *queues = (const DeviceQueueCreateInfo *)info->queue_create_infos.data;
@@ -348,11 +274,13 @@ VoluteHostRef volute_vk__create_device(void *physical_device, const DeviceCreate
         .ppEnabledExtensionNames = c_strings(&scratch, &info->enabled_extension_names),
     };
     VkDevice device;
-    check(vkCreateDevice(HANDLE(VkPhysicalDevice, physical_device), &create, NULL, &device), "vkCreateDevice");
+    VkResult status = vkCreateDevice(HANDLE(VkPhysicalDevice, physical_device), &create, NULL, &device);
     scratch_free(scratch);
+    if (status != VK_SUCCESS) return status;
     Object *object = object_new((uint64_t)(uintptr_t)device, NULL, destroy_device);
     object_hold(object, physical_device);
-    return handle_of(object);
+    *out = object;
+    return VK_SUCCESS;
 }
 
 /* Made on `device`, which it holds. */
@@ -380,15 +308,11 @@ VoluteHostRef volute_vk__get_device_queue(void *device, uint32_t queue_family_in
  * Shaders, layouts and pipelines
  */
 
-typedef struct {
-    VoluteSpan code;
-} ShaderModuleCreateInfo;
-
 static void destroy_shader_module(Object *module) {
     vkDestroyShaderModule(DEVICE(module), HANDLE(VkShaderModule, module), NULL);
 }
 
-VoluteHostRef volute_vk__create_shader_module(void *device, const ShaderModuleCreateInfo *info) {
+static VkResult create_shader_module(Object **out, void *device, const ShaderModuleCreateInfo *info) {
     if (info->code.len % sizeof(uint32_t)) die("vkCreateShaderModule", "SPIR-V is a whole number of 32-bit words");
     Scratch *scratch = NULL;
     uint32_t *words = scratch_allocate(&scratch, info->code.len / sizeof(uint32_t), sizeof *words);
@@ -399,27 +323,18 @@ VoluteHostRef volute_vk__create_shader_module(void *device, const ShaderModuleCr
         .pCode = words,
     };
     VkShaderModule module;
-    check(vkCreateShaderModule(HANDLE(VkDevice, device), &create, NULL, &module), "vkCreateShaderModule");
+    VkResult status = vkCreateShaderModule(HANDLE(VkDevice, device), &create, NULL, &module);
     scratch_free(scratch);
-    return handle_of(child_new((uint64_t)(uintptr_t)module, device, destroy_shader_module));
+    if (status != VK_SUCCESS) return status;
+    *out = child_new((uint64_t)(uintptr_t)module, device, destroy_shader_module);
+    return VK_SUCCESS;
 }
-
-typedef struct {
-    uint32_t binding;
-    uint32_t descriptor_type;
-    uint32_t descriptor_count;
-    uint32_t stage_flags;
-} DescriptorSetLayoutBinding;
-
-typedef struct {
-    VoluteSpan bindings;
-} DescriptorSetLayoutCreateInfo;
 
 static void destroy_descriptor_set_layout(Object *layout) {
     vkDestroyDescriptorSetLayout(DEVICE(layout), HANDLE(VkDescriptorSetLayout, layout), NULL);
 }
 
-VoluteHostRef volute_vk__create_descriptor_set_layout(void *device, const DescriptorSetLayoutCreateInfo *info) {
+static VkResult create_descriptor_set_layout(Object **out, void *device, const DescriptorSetLayoutCreateInfo *info) {
     Scratch *scratch = NULL;
     size_t count = info->bindings.len;
     const DescriptorSetLayoutBinding *given = (const DescriptorSetLayoutBinding *)info->bindings.data;
@@ -438,20 +353,18 @@ VoluteHostRef volute_vk__create_descriptor_set_layout(void *device, const Descri
         .pBindings = bindings,
     };
     VkDescriptorSetLayout layout;
-    check(vkCreateDescriptorSetLayout(HANDLE(VkDevice, device), &create, NULL, &layout), "vkCreateDescriptorSetLayout");
+    VkResult status = vkCreateDescriptorSetLayout(HANDLE(VkDevice, device), &create, NULL, &layout);
     scratch_free(scratch);
-    return handle_of(child_new((uint64_t)(uintptr_t)layout, device, destroy_descriptor_set_layout));
+    if (status != VK_SUCCESS) return status;
+    *out = child_new((uint64_t)(uintptr_t)layout, device, destroy_descriptor_set_layout);
+    return VK_SUCCESS;
 }
-
-typedef struct {
-    VoluteSpan set_layouts;
-} PipelineLayoutCreateInfo;
 
 static void destroy_pipeline_layout(Object *layout) {
     vkDestroyPipelineLayout(DEVICE(layout), HANDLE(VkPipelineLayout, layout), NULL);
 }
 
-VoluteHostRef volute_vk__create_pipeline_layout(void *device, const PipelineLayoutCreateInfo *info) {
+static VkResult create_pipeline_layout(Object **out, void *device, const PipelineLayoutCreateInfo *info) {
     Scratch *scratch = NULL;
     size_t count = info->set_layouts.len;
     VkDescriptorSetLayout *set_layouts = scratch_allocate(&scratch, count, sizeof *set_layouts);
@@ -464,29 +377,20 @@ VoluteHostRef volute_vk__create_pipeline_layout(void *device, const PipelineLayo
         .pSetLayouts = set_layouts,
     };
     VkPipelineLayout layout;
-    check(vkCreatePipelineLayout(HANDLE(VkDevice, device), &create, NULL, &layout), "vkCreatePipelineLayout");
+    VkResult status = vkCreatePipelineLayout(HANDLE(VkDevice, device), &create, NULL, &layout);
     scratch_free(scratch);
+    if (status != VK_SUCCESS) return status;
     Object *object = child_new((uint64_t)(uintptr_t)layout, device, destroy_pipeline_layout);
     for (size_t i = 0; i < count; ++i) object_hold(object, object_at(&info->set_layouts, i));
-    return handle_of(object);
+    *out = object;
+    return VK_SUCCESS;
 }
-
-typedef struct {
-    uint32_t stage;
-    const VoluteHostRef *module;
-    VoluteSpan name;
-} PipelineShaderStageCreateInfo;
-
-typedef struct {
-    PipelineShaderStageCreateInfo stage;
-    const VoluteHostRef *layout;
-} ComputePipelineCreateInfo;
 
 static void destroy_pipeline(Object *pipeline) {
     vkDestroyPipeline(DEVICE(pipeline), HANDLE(VkPipeline, pipeline), NULL);
 }
 
-VoluteHostRef volute_vk__create_compute_pipeline(void *device, const ComputePipelineCreateInfo *info) {
+static VkResult create_compute_pipeline(Object **out, void *device, const ComputePipelineCreateInfo *info) {
     Scratch *scratch = NULL;
     VkComputePipelineCreateInfo create = {
         .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
@@ -499,27 +403,18 @@ VoluteHostRef volute_vk__create_compute_pipeline(void *device, const ComputePipe
         .layout = HANDLE(VkPipelineLayout, info->layout->value),
     };
     VkPipeline pipeline;
-    check(vkCreateComputePipelines(HANDLE(VkDevice, device), VK_NULL_HANDLE, 1, &create, NULL, &pipeline),
-          "vkCreateComputePipelines");
+    VkResult status = vkCreateComputePipelines(HANDLE(VkDevice, device), VK_NULL_HANDLE, 1, &create, NULL, &pipeline);
     scratch_free(scratch);
+    if (status != VK_SUCCESS) return status;
     Object *object = child_new((uint64_t)(uintptr_t)pipeline, device, destroy_pipeline);
     object_hold(object, info->layout->value);
-    return handle_of(object);
+    *out = object;
+    return VK_SUCCESS;
 }
 
 /*
  * Descriptor pools and sets
  */
-
-typedef struct {
-    uint32_t descriptor_type;
-    uint32_t descriptor_count;
-} DescriptorPoolSize;
-
-typedef struct {
-    uint32_t max_sets;
-    VoluteSpan pool_sizes;
-} DescriptorPoolCreateInfo;
 
 _Static_assert(sizeof(DescriptorPoolSize) == sizeof(VkDescriptorPoolSize),
                "DescriptorPoolSize is Vulkan's own struct");
@@ -528,7 +423,7 @@ static void destroy_descriptor_pool(Object *pool) {
     vkDestroyDescriptorPool(DEVICE(pool), HANDLE(VkDescriptorPool, pool), NULL);
 }
 
-VoluteHostRef volute_vk__create_descriptor_pool(void *device, const DescriptorPoolCreateInfo *info) {
+static VkResult create_descriptor_pool(Object **out, void *device, const DescriptorPoolCreateInfo *info) {
     VkDescriptorPoolCreateInfo create = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
         /* A set is freed when its handle dies, on its own. */
@@ -538,8 +433,10 @@ VoluteHostRef volute_vk__create_descriptor_pool(void *device, const DescriptorPo
         .pPoolSizes = (const VkDescriptorPoolSize *)info->pool_sizes.data,
     };
     VkDescriptorPool pool;
-    check(vkCreateDescriptorPool(HANDLE(VkDevice, device), &create, NULL, &pool), "vkCreateDescriptorPool");
-    return handle_of(child_new((uint64_t)(uintptr_t)pool, device, destroy_descriptor_pool));
+    VkResult status = vkCreateDescriptorPool(HANDLE(VkDevice, device), &create, NULL, &pool);
+    if (status != VK_SUCCESS) return status;
+    *out = child_new((uint64_t)(uintptr_t)pool, device, destroy_descriptor_pool);
+    return VK_SUCCESS;
 }
 
 /* A set or a command buffer holds its pool first. */
@@ -554,7 +451,7 @@ static void destroy_descriptor_set(Object *set) {
     vkFreeDescriptorSets(DEVICE(set), HANDLE(VkDescriptorPool, set->held[0]), 1, &handle);
 }
 
-VoluteHostRef volute_vk__allocate_descriptor_set(void *device, void *descriptor_pool, void *set_layout) {
+static VkResult allocate_descriptor_set(Object **out, void *device, void *descriptor_pool, void *set_layout) {
     VkDescriptorSetLayout layout = HANDLE(VkDescriptorSetLayout, set_layout);
     VkDescriptorSetAllocateInfo allocate_info = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
@@ -563,25 +460,13 @@ VoluteHostRef volute_vk__allocate_descriptor_set(void *device, void *descriptor_
         .pSetLayouts = &layout,
     };
     VkDescriptorSet set;
-    check(vkAllocateDescriptorSets(HANDLE(VkDevice, device), &allocate_info, &set), "vkAllocateDescriptorSets");
+    VkResult status = vkAllocateDescriptorSets(HANDLE(VkDevice, device), &allocate_info, &set);
+    if (status != VK_SUCCESS) return status;
     Object *object = pooled_new((uint64_t)(uintptr_t)set, descriptor_pool, destroy_descriptor_set);
     object_hold(object, set_layout);
-    return handle_of(object);
+    *out = object;
+    return VK_SUCCESS;
 }
-
-typedef struct {
-    const VoluteHostRef *buffer;
-    uint64_t offset;
-    uint64_t range;
-} DescriptorBufferInfo;
-
-typedef struct {
-    const VoluteHostRef *dst_set;
-    uint32_t dst_binding;
-    uint32_t dst_array_element;
-    uint32_t descriptor_type;
-    VoluteSpan buffer_info;
-} WriteDescriptorSet;
 
 void volute_vk__update_descriptor_sets(void *device, const VoluteSpan *writes) {
     Scratch *scratch = NULL;
@@ -617,16 +502,11 @@ void volute_vk__update_descriptor_sets(void *device, const VoluteSpan *writes) {
  * Buffers and memory
  */
 
-typedef struct {
-    uint64_t size;
-    uint32_t usage;
-} BufferCreateInfo;
-
 static void destroy_buffer(Object *buffer) {
     vkDestroyBuffer(DEVICE(buffer), HANDLE(VkBuffer, buffer), NULL);
 }
 
-VoluteHostRef volute_vk__create_buffer(void *device, const BufferCreateInfo *info) {
+static VkResult create_buffer(Object **out, void *device, const BufferCreateInfo *info) {
     VkBufferCreateInfo create = {
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
         .size = info->size,
@@ -634,15 +514,11 @@ VoluteHostRef volute_vk__create_buffer(void *device, const BufferCreateInfo *inf
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
     };
     VkBuffer buffer;
-    check(vkCreateBuffer(HANDLE(VkDevice, device), &create, NULL, &buffer), "vkCreateBuffer");
-    return handle_of(child_new((uint64_t)(uintptr_t)buffer, device, destroy_buffer));
+    VkResult status = vkCreateBuffer(HANDLE(VkDevice, device), &create, NULL, &buffer);
+    if (status != VK_SUCCESS) return status;
+    *out = child_new((uint64_t)(uintptr_t)buffer, device, destroy_buffer);
+    return VK_SUCCESS;
 }
-
-typedef struct {
-    uint64_t size;
-    uint64_t alignment;
-    uint32_t memory_type_bits;
-} MemoryRequirements;
 
 void volute_vk__get_buffer_memory_requirements(MemoryRequirements *out, void *device, void *buffer) {
     VkMemoryRequirements requirements;
@@ -652,16 +528,11 @@ void volute_vk__get_buffer_memory_requirements(MemoryRequirements *out, void *de
     out->memory_type_bits = requirements.memoryTypeBits;
 }
 
-typedef struct {
-    uint64_t allocation_size;
-    uint32_t memory_type_index;
-} MemoryAllocateInfo;
-
 static void destroy_memory(Object *memory) {
     vkFreeMemory(DEVICE(memory), HANDLE(VkDeviceMemory, memory), NULL);
 }
 
-VoluteHostRef volute_vk__allocate_memory(void *device, const MemoryAllocateInfo *info) {
+static VkResult allocate_memory(Object **out, void *device, const MemoryAllocateInfo *info) {
     VkMemoryAllocateInfo allocate_info = {
         .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
         .allocationSize = info->allocation_size,
@@ -672,66 +543,74 @@ VoluteHostRef volute_vk__allocate_memory(void *device, const MemoryAllocateInfo 
     vkGetPhysicalDeviceMemoryProperties(HANDLE(VkPhysicalDevice, physical_device), &properties);
     if (info->memory_type_index >= properties.memoryTypeCount) die("vkAllocateMemory", "no memory type has this index");
     VkDeviceMemory memory;
-    check(vkAllocateMemory(HANDLE(VkDevice, device), &allocate_info, NULL, &memory), "vkAllocateMemory");
+    VkResult status = vkAllocateMemory(HANDLE(VkDevice, device), &allocate_info, NULL, &memory);
+    if (status != VK_SUCCESS) return status;
     Object *object = child_new((uint64_t)(uintptr_t)memory, device, destroy_memory);
     object->size = info->allocation_size;
     object->is_mappable =
         properties.memoryTypes[info->memory_type_index].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
-    return handle_of(object);
+    *out = object;
+    return VK_SUCCESS;
 }
 
-void volute_vk__bind_buffer_memory(void *device, void *buffer, void *memory, uint64_t memory_offset) {
-    check(vkBindBufferMemory(HANDLE(VkDevice, device), HANDLE(VkBuffer, buffer), HANDLE(VkDeviceMemory, memory),
-                             memory_offset),
-          "vkBindBufferMemory");
+static VkResult bind_buffer_memory(void *device, void *buffer, void *memory, uint64_t memory_offset) {
+    VkResult status = vkBindBufferMemory(HANDLE(VkDevice, device), HANDLE(VkBuffer, buffer), HANDLE(VkDeviceMemory, memory), memory_offset);
+    if (status != VK_SUCCESS) return status;
     object_hold(buffer, memory);
+    return VK_SUCCESS;
 }
 
 /* `vkMapMemory` gives an address, which Volute has no use for: the bridge
    maps, copies and unmaps. */
-static void *map(void *device, Object *memory, uint64_t offset, uint64_t size) {
-    if (!memory->is_mappable) die("vkMapMemory", "this memory is not host-visible");
-    if (offset > memory->size || size > memory->size - offset) die("vkMapMemory", "past the end of this memory");
+static VkResult map(void **address, void *device, Object *memory, uint64_t offset, size_t count) {
+    if (!memory->is_mappable || offset > memory->size || count > (memory->size - offset) / sizeof(float))
+        return VK_ERROR_MEMORY_MAP_FAILED;
+    return vkMapMemory(HANDLE(VkDevice, device), HANDLE(VkDeviceMemory, memory), offset,
+                       count * sizeof(float), 0, address);
+}
+
+static VkResult write_memory_f32(void *device, void *memory, uint64_t offset, const VoluteSpan *values) {
+    if (!values->len) return VK_SUCCESS;
     void *address;
-    check(vkMapMemory(HANDLE(VkDevice, device), HANDLE(VkDeviceMemory, memory), offset, size, 0, &address),
-          "vkMapMemory");
-    return address;
-}
-
-void volute_vk__write_memory_f32(void *device, void *memory, uint64_t offset, const VoluteSpan *values) {
-    uint64_t size = values->len * sizeof(float);
-    if (!size) return;
-    memcpy(map(device, memory, offset, size), values->data, size);
+    VkResult status = map(&address, device, memory, offset, values->len);
+    if (status != VK_SUCCESS) return status;
+    memcpy(address, values->data, values->len * sizeof(float));
     vkUnmapMemory(HANDLE(VkDevice, device), HANDLE(VkDeviceMemory, memory));
+    return VK_SUCCESS;
 }
 
-void volute_vk__read_memory_f32(VoluteSpan *out, void *device, void *memory, uint64_t offset, size_t count) {
+static VkResult read_memory_f32(VoluteSpan *out, void *device, void *memory, uint64_t offset, size_t count) {
+    if (!count) {
+        *out = (VoluteSpan){0};
+        return VK_SUCCESS;
+    }
+    void *address;
+    VkResult status = map(&address, device, memory, offset, count);
+    if (status != VK_SUCCESS) return status;
     void *values = volute_alloc_span(out, count, sizeof(float), "Span(f32)");
-    if (!values) return;
-    memcpy(values, map(device, memory, offset, count * sizeof(float)), count * sizeof(float));
+    memcpy(values, address, count * sizeof(float));
     vkUnmapMemory(HANDLE(VkDevice, device), HANDLE(VkDeviceMemory, memory));
+    return VK_SUCCESS;
 }
 
 /*
  * Command pools and command buffers
  */
 
-typedef struct {
-    uint32_t queue_family_index;
-} CommandPoolCreateInfo;
-
 static void destroy_command_pool(Object *pool) {
     vkDestroyCommandPool(DEVICE(pool), HANDLE(VkCommandPool, pool), NULL);
 }
 
-VoluteHostRef volute_vk__create_command_pool(void *device, const CommandPoolCreateInfo *info) {
+static VkResult create_command_pool(Object **out, void *device, const CommandPoolCreateInfo *info) {
     VkCommandPoolCreateInfo create = {
         .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
         .queueFamilyIndex = info->queue_family_index,
     };
     VkCommandPool pool;
-    check(vkCreateCommandPool(HANDLE(VkDevice, device), &create, NULL, &pool), "vkCreateCommandPool");
-    return handle_of(child_new((uint64_t)(uintptr_t)pool, device, destroy_command_pool));
+    VkResult status = vkCreateCommandPool(HANDLE(VkDevice, device), &create, NULL, &pool);
+    if (status != VK_SUCCESS) return status;
+    *out = child_new((uint64_t)(uintptr_t)pool, device, destroy_command_pool);
+    return VK_SUCCESS;
 }
 
 static void destroy_command_buffer(Object *command_buffer) {
@@ -739,7 +618,7 @@ static void destroy_command_buffer(Object *command_buffer) {
     vkFreeCommandBuffers(DEVICE(command_buffer), HANDLE(VkCommandPool, command_buffer->held[0]), 1, &handle);
 }
 
-VoluteHostRef volute_vk__allocate_command_buffer(void *device, void *command_pool) {
+static VkResult allocate_command_buffer(Object **out, void *device, void *command_pool) {
     VkCommandBufferAllocateInfo allocate_info = {
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
         .commandPool = HANDLE(VkCommandPool, command_pool),
@@ -747,18 +626,15 @@ VoluteHostRef volute_vk__allocate_command_buffer(void *device, void *command_poo
         .commandBufferCount = 1,
     };
     VkCommandBuffer command_buffer;
-    check(vkAllocateCommandBuffers(HANDLE(VkDevice, device), &allocate_info, &command_buffer),
-          "vkAllocateCommandBuffers");
-    return handle_of(pooled_new((uint64_t)(uintptr_t)command_buffer, command_pool, destroy_command_buffer));
+    VkResult status = vkAllocateCommandBuffers(HANDLE(VkDevice, device), &allocate_info, &command_buffer);
+    if (status != VK_SUCCESS) return status;
+    *out = pooled_new((uint64_t)(uintptr_t)command_buffer, command_pool, destroy_command_buffer);
+    return VK_SUCCESS;
 }
 
-void volute_vk__begin_command_buffer(void *command_buffer) {
+static VkResult begin_command_buffer(void *command_buffer) {
     VkCommandBufferBeginInfo begin = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
-    check(vkBeginCommandBuffer(HANDLE(VkCommandBuffer, command_buffer), &begin), "vkBeginCommandBuffer");
-}
-
-void volute_vk__end_command_buffer(void *command_buffer) {
-    check(vkEndCommandBuffer(HANDLE(VkCommandBuffer, command_buffer)), "vkEndCommandBuffer");
+    return vkBeginCommandBuffer(HANDLE(VkCommandBuffer, command_buffer), &begin);
 }
 
 void volute_vk__cmd_bind_pipeline(void *command_buffer, const uint32_t *bind_point, void *pipeline) {
@@ -782,33 +658,32 @@ void volute_vk__cmd_bind_descriptor_sets(void *command_buffer, const uint32_t *b
     scratch_free(scratch);
 }
 
-void volute_vk__cmd_dispatch(void *command_buffer, uint32_t group_count_x, uint32_t group_count_y,
-                             uint32_t group_count_z) {
-    vkCmdDispatch(HANDLE(VkCommandBuffer, command_buffer), group_count_x, group_count_y, group_count_z);
-}
-
 /*
  * Queues
  */
 
-void volute_vk__queue_submit(void *queue, const VoluteSpan *command_buffers) {
+static VkResult queue_submit(void *queue, const VoluteSpan *command_buffers) {
     Scratch *scratch = NULL;
     size_t count = command_buffers->len;
     VkCommandBuffer *buffers = scratch_allocate(&scratch, count, sizeof *buffers);
     for (size_t i = 0; i < count; ++i) {
         buffers[i] = HANDLE(VkCommandBuffer, object_at(command_buffers, i));
-        object_hold(queue, object_at(command_buffers, i));
     }
     VkSubmitInfo submit = {
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
         .commandBufferCount = (uint32_t)count,
         .pCommandBuffers = buffers,
     };
-    check(vkQueueSubmit(HANDLE(VkQueue, queue), 1, &submit, VK_NULL_HANDLE), "vkQueueSubmit");
+    VkResult status = vkQueueSubmit(HANDLE(VkQueue, queue), 1, &submit, VK_NULL_HANDLE);
     scratch_free(scratch);
+    if (status != VK_SUCCESS) return status;
+    for (size_t i = 0; i < count; ++i) object_hold(queue, object_at(command_buffers, i));
+    return VK_SUCCESS;
 }
 
-void volute_vk__queue_wait_idle(void *queue) {
-    check(vkQueueWaitIdle(HANDLE(VkQueue, queue)), "vkQueueWaitIdle");
+static VkResult queue_wait_idle(void *queue) {
+    VkResult status = vkQueueWaitIdle(HANDLE(VkQueue, queue));
+    if (status != VK_SUCCESS) return status;
     object_release_held(queue, 1);
+    return VK_SUCCESS;
 }

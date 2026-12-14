@@ -1,0 +1,64 @@
+# Read the Vulkan declarations. A row names a declaration, a field of the
+# preceding declaration or a constant of the preceding group.
+import {
+  common.xml
+}
+
+main = λ! () => match (xml.parse(read_registry())) {
+  Result(xml.Element, xml.Error).Err { error } => (
+    print(fmt("{}:{}: {}\n", error.line, error.column, error.message));
+    trap()
+  ),
+  Result(xml.Element, xml.Error).Ok { value } => emit(value.children, 0),
+};
+
+emit = λ! (nodes: Span(xml.Node), index: usize) unit =>
+  if (index < span.len(nodes)) (
+    match (nodes[index]) {
+      xml.Node.Characters { value } => (),
+      xml.Node.Child { element } =>
+        if (element.name == "types" or element.name == "commands")
+          emit(element.children, 0)
+        else if (element.name == "enums" or element.name == "type" or element.name == "command")
+          print(text.concat(declaration(element), "\n"))
+        else
+          (),
+    };
+    emit(nodes, index + 1)
+  ) else
+    ();
+
+declaration = λ (node: xml.Element) Text =>
+  if (skip(node))
+    ""
+  else if (node.name == "enums")
+    xml.fold(node, fmt("enums\t{}\n", attr(node, "name")), constant)
+  else if (node.name == "command") match (xml.child(node, "proto")) {
+    Option(xml.Element).None => "",
+    Option(xml.Element).Some { value } => xml.fold(node, fmt("command\t{}\t{}\n", field(value, "name"), field(value, "type")), member),
+  } else if (attr(node, "category") == "struct")
+    xml.fold(node, fmt("struct\t{}\n", attr(node, "name")), member)
+  else if (attr(node, "category") == "handle")
+    fmt("handle\t{}\n", field(node, "name"))
+  else
+    "";
+
+member = λ (rows: Text, node: xml.Element) Text => if ((node.name == "member" or node.name == "param") and !skip(node)) fmt("{}field\t{}\t{}\t{}\n", rows, field(node, "name"), field(node, "type"), attr(node, "len")) else rows;
+
+constant = λ (rows: Text, node: xml.Element) Text => if (node.name == "enum" and !skip(node)) fmt("{}constant\t{}\t{}\t{}\n", rows, attr(node, "name"), attr(node, "value"), attr(node, "bitpos")) else rows;
+
+skip = λ (node: xml.Element) bool => attr(node, "api") == "vulkansc" or attr(node, "alias") != "";
+
+attr = λ (node: xml.Element, name: Text) Text => match (xml.attribute(node, name)) {
+  Option(Text).None => "",
+  Option(Text).Some { value } => value,
+};
+
+field = λ (node: xml.Element, name: Text) Text => match (xml.child(node, name)) {
+  Option(xml.Element).None => "",
+  Option(xml.Element).Some { value } => xml.content(value),
+};
+
+read_registry = extern Π! () Text from "read_registry";
+
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
