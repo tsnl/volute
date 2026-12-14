@@ -49,6 +49,7 @@ I8 = ir.IntType(8)
 I16 = ir.IntType(16)
 I32 = ir.IntType(32)
 I64 = ir.IntType(64)
+I128 = ir.IntType(128)
 F32 = ir.FloatType()
 F64 = ir.DoubleType()
 VOID = ir.VoidType()
@@ -272,6 +273,8 @@ class Emitter:
                     else agg_param_type(decl.layout)
                 )
             ret = llvm_return(fn.result_scalar)
+            if fn.export is None:
+                params += stack_padding(params)
             ir_fn = PersonalityFunction(
                 self.module, ir.FunctionType(ret, params), self.names[fn.name]
             )
@@ -297,7 +300,9 @@ class Emitter:
                 else VOID
             )
             ir_fn = ir.Function(
-                self.module, ir.FunctionType(ret, params), self.names[ext.name]
+                self.module,
+                ir.FunctionType(ret, params + stack_padding(params)),
+                self.names[ext.name],
             )
             ir_fn.linkage = "internal"
             ir_fn.calling_convention = "tailcc"
@@ -696,7 +701,7 @@ class Emitter:
         args: list[ir.Value] = []
         if not body_layout.zero_size:
             args.append(load_packed_value(b, fn.args[0], body_layout))
-        b.call(target, args, cconv=cconv)
+        b.call(target, padded(target, args), cconv=cconv)
         b.ret_void()
         return fn
 
@@ -718,7 +723,11 @@ class Emitter:
         ]
         call_args.append(cont_ptr)
         target = self.funcs[callee]
-        b.call(target, call_args, cconv=target.calling_convention or None)
+        b.call(
+            target,
+            padded(target, call_args),
+            cconv=target.calling_convention or None,
+        )
         b.ret_void()
         return fn
 
@@ -839,7 +848,8 @@ class Emitter:
         b = ir.IRBuilder(wrapper.append_basic_block("entry"))
         ref_result = isinstance(ext.result, mir.ExternRef | mir.ExternOptionRef)
         out_arg: ir.Value | None = wrapper.args[0] if ext.returns_aggregate else None
-        raw_params = wrapper.args[1:] if ext.returns_aggregate else wrapper.args
+        first = 1 if ext.returns_aggregate else 0
+        raw_params = wrapper.args[first : first + len(ext.params)]
 
         # Allocate host-ref return buffer in entry block for clean SROA.
         tmp = (
@@ -1689,6 +1699,7 @@ class FunctionEmitter:
             assert dst is not None
             values.insert(0, self._slot(dst))
         target = self.emitter.funcs[callee]
+        values = padded(target, values)
         cconv = target.calling_convention or None
         if tail:
             res = b.call(target, values, cconv=cconv, tail=MUST_TAIL)
@@ -1714,8 +1725,11 @@ class FunctionEmitter:
         live_rc: tuple[int, ...],
     ) -> None:
         self.b.store(NULL_PTR, self.allocas[dst], align=mir.PTR_SIZE)
-        values = [self.allocas[dst], *self._marshal_call_args(args, is_extern=False)]
         target = self.emitter.funcs[callee]
+        values = padded(
+            target,
+            [self.allocas[dst], *self._marshal_call_args(args, is_extern=False)],
+        )
         cconv = target.calling_convention or None
         if callee in self.emitter.calm_callees:
             self.b.call(target, values, cconv=cconv)
@@ -2029,6 +2043,39 @@ def has_result_drop(main_fn: mir.Function) -> bool:
     return not main_fn.returns_never and (
         main_fn.ret_slot is not None or main_fn.result_rc is not None
     )
+
+
+def stack_padding(params: list[ir.Type]) -> list[ir.Type]:
+    """What ends a `tailcc` function's parameters, for those that go on the stack.
+
+    The function pops its stack arguments rounded up to 16 bytes, and may write
+    all of that when it tail-calls another. On AArch64, LLVM has an ordinary
+    call reserve only what the arguments take, so where that is an odd number
+    of words, the last word the callee writes is the caller's nearest local.
+
+    An `i128` goes on the stack at a multiple of 16 bytes, so one that comes
+    last leaves no such word. Parameters that fit AArch64's eight registers of
+    either kind use no stack and need none. Where it is the floats that do not
+    fit, nine words that no register takes send the `i128` to the stack too.
+    """
+    floats = sum(isinstance(param, ir.FloatType | ir.DoubleType) for param in params)
+    words = sum(
+        param.count if isinstance(param, ir.ArrayType) else 1 for param in params
+    )
+    if floats > 8:
+        return [ir.ArrayType(I64, 9), I128]
+    return [I128] if words - floats > 8 else []
+
+
+def padded(target: ir.Function, values: list[ir.Value]) -> list[ir.Value]:
+    """`values`, and nothing in particular for the padding `target` takes after them."""
+    return [
+        *values,
+        *(
+            ir.Constant(param, ir.Undefined)
+            for param in target.ftype.args[len(values) :]
+        ),
+    ]
 
 
 def agg_param_type(layout: mir.Layout) -> ir.Type:

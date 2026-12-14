@@ -1,5 +1,6 @@
 import contextlib
 import io
+import re
 import subprocess
 import tempfile
 import textwrap
@@ -2044,6 +2045,37 @@ class BackendTests(unittest.TestCase):
         )
         self.assertIn("unreachable", never_unit.ir)
         self.assertIn("volute_main_result", never_unit.header)
+
+    def test_stack_arguments_end_at_a_multiple_of_16_bytes(self) -> None:
+        # A `tailcc` function pops its stack arguments rounded up to 16 bytes
+        # and may write all of that, and on AArch64 an ordinary call reserves
+        # only what they take. Arguments that do not fit eight registers
+        # therefore end with an `i128`, which the stack has at a multiple of 16.
+        unit = llvm.emit(
+            compile_text(
+                textwrap.dedent("""\
+                    Wide = struct { a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64 };
+                    seed = extern Π! () u64 from "host_seed";
+                    ends = λ! (it: Wide) u64 => it.a + it.i + seed();
+                    both = λ! (a: u64, b: u64) u64 => a + b + seed();
+                    main = λ! () u64 => (
+                      n = seed();
+                      both(ends(Wide { a = n, b = n, c = n, d = n, e = n, f = n, g = n, h = n, i = n }), n)
+                    );
+                    """)
+            )
+        )
+        defined: dict[str, str] = dict(
+            re.findall(
+                r'define internal tailcc i64 @"volute_(ends|both)"\(([^)]*)\)', unit.ir
+            )
+        )
+        self.assertRegex(defined["ends"], r'^\[9 x i64\] %"[^"]+", i128 %"[^"]+"$')
+        self.assertNotIn("i128", defined["both"])
+        self.assertRegex(
+            unit.ir,
+            r'call tailcc i64 @"volute_ends"\(\[9 x i64\] %"[^"]+", i128 undef\)',
+        )
 
     def test_entry_result_has_a_drop_for_its_c_caller(self) -> None:
         def unit_of(result: str, value: str) -> llvm.Unit:
