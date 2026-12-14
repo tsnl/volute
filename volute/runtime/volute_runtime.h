@@ -18,6 +18,22 @@ typedef struct {
     void *box;
 } VoluteSpan;
 
+/* Each case starts with its tag. The payload follows at its own alignment. */
+enum { VOLUTE_OK = 0, VOLUTE_ERR = 1 };
+enum { VOLUTE_NONE = 0, VOLUTE_SOME = 1 };
+
+#define VOLUTE_RESULT(T, E) union { \
+    struct { uint32_t tag; }; \
+    struct { uint32_t tag; T value; } ok; \
+    struct { uint32_t tag; E error; } err; \
+}
+
+#define VOLUTE_RESULT_UNIT(E) struct { uint32_t tag; E error; }
+#define VOLUTE_OPTION(T) struct { uint32_t tag; T value; }
+
+/* Transfer a non-null host handle into an aggregate being returned to Volute. */
+VoluteHostRef *volute_alloc_host_ref(void *value, void (*release)(void *));
+
 /* Shared tracked aligned heap allocator (defined in volute_runtime.c). */
 void *volute_alloc(size_t size, size_t align, const char *type_name);
 void volute_free(void *ptr);

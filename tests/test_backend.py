@@ -1884,6 +1884,17 @@ class BackendTests(unittest.TestCase):
         self.assertIn("VoluteHostRef *out", ffi_unit.ffi)
         self.assertIn("host_open(", ffi_unit.ffi)
         self.assertIn("host_maybe_open(", ffi_unit.ffi)
+        optional = llvm.emit(
+            compile_text(
+                textwrap.dedent("""\
+                    Handle = extern struct;
+                    main = λ () => Option(Handle).None;
+                    """)
+            )
+        )
+        self.assertIn("volute_main_result_drop(", optional.header)
+        self.assertIn('define void @"volute_main_result_drop"', optional.ir)
+
         # Duplicate/colliding/reserved extern link names are `extern-signature` errors at the extern,
         # while compatible `Handle` + `Option(Handle)` share one `_ffi.c` wrapper.
         dedup_unit = llvm.emit(

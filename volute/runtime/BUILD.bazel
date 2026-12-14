@@ -1,5 +1,7 @@
 load("@rules_cc//cc:defs.bzl", "cc_library")
 
+exports_files(["main.c"])
+
 cc_library(
     name = "runtime",
     srcs = [

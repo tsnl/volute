@@ -5,7 +5,7 @@ toolchain builds them. That toolchain must be LLVM-based: it compiles the IR.
 """
 
 load("@rules_cc//cc:action_names.bzl", "ACTION_NAMES")
-load("@rules_cc//cc:defs.bzl", "cc_binary")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("@rules_cc//cc:find_cc_toolchain.bzl", "find_cc_toolchain", "use_cc_toolchain")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
@@ -23,6 +23,10 @@ def volute_binary(name, src, entry = "main", deps = [], data = [], **kwargs):
     reads with `include_str` and `include_bytes`.
     """
     _volute_program(name, src, entry, deps, data, kwargs)
+
+def volute_cc_library(name, src, entry = "main", deps = [], data = [], **kwargs):
+    """Expose a nullary Volute entry to a C program through its generated header."""
+    _volute_program(name, src, entry, deps, data, kwargs, library = True)
 
 def volute_test(name, src, out = None, entry = "main", deps = [], data = [], **kwargs):
     """A test that runs a program like `volute_binary`'s and checks how it ends.
@@ -90,7 +94,7 @@ def _volute_srcs(deps):
 # Programs
 #
 
-def _volute_program(name, src, entry, deps, data, kwargs):
+def _volute_program(name, src, entry, deps, data, kwargs, library = False):
     _volute_compile(
         name = name + "_volute",
         src = src,
@@ -100,9 +104,18 @@ def _volute_program(name, src, entry, deps, data, kwargs):
         tags = kwargs.get("tags", []),
         visibility = ["//visibility:private"],
     )
-    cc_binary(
+    compiled = ":" + name + "_volute"
+    if library:
+        native.filegroup(
+            name = name + "_header",
+            srcs = [compiled],
+            output_group = "header",
+        )
+        kwargs["hdrs"] = [":" + name + "_header"]
+    rule = cc_library if library else cc_binary
+    rule(
         name = name,
-        srcs = [":" + name + "_volute"],
+        srcs = [compiled] if library else [compiled, Label("//volute/runtime:main.c")],
         copts = ["-std=c11", "-fexceptions"],
         deps = deps + [Label("//volute/runtime")],
         **kwargs
@@ -129,7 +142,11 @@ def _volute_compile_impl(ctx):
     obj = _compile_llvm_ir(ctx, outputs[".ll"])
     return [
         DefaultInfo(files = depset([obj, outputs["_ffi.c"], outputs[".h"]])),
-        OutputGroupInfo(ast = depset([outputs[".ast"]]), ll = depset([outputs[".ll"]])),
+        OutputGroupInfo(
+            ast = depset([outputs[".ast"]]),
+            ll = depset([outputs[".ll"]]),
+            header = depset([outputs[".h"]]),
+        ),
     ]
 
 def _compile_llvm_ir(ctx, ll):

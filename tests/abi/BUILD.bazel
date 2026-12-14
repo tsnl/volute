@@ -1,0 +1,14 @@
+load("@rules_cc//cc:defs.bzl", "cc_test")
+load("//bazel:defs.bzl", "volute_cc_library")
+
+volute_cc_library(
+    name = "answer",
+    src = "answer.volute",
+)
+
+cc_test(
+    name = "result_test",
+    size = "small",
+    srcs = ["result.c"],
+    deps = [":answer"],
+)

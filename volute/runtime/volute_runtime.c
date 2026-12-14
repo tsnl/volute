@@ -62,6 +62,15 @@ void volute_free(void *ptr) {
     free(block->raw);
 }
 
+VoluteHostRef *volute_alloc_host_ref(void *value, void (*release)(void *)) {
+    if (!value) abort();
+    uint64_t *count = volute_alloc(sizeof *count + sizeof(VoluteHostRef), 8, "host_ref");
+    *count = 1;
+    VoluteHostRef *ref = (VoluteHostRef *)(count + 1);
+    *ref = (VoluteHostRef){ value, release };
+    return ref;
+}
+
 void volute_release_host_ref(const VoluteHostRef *ref) {
     if (ref->release) ref->release(ref->value);
 }
@@ -169,10 +178,3 @@ void volute_runtime__print_utf8(const VoluteSpan *span) {
     fwrite(span->data, 1, span->len, stdout);
     fflush(stdout);
 }
-
-#ifndef VOLUTE_NO_MAIN
-int main(void) {
-    volute_run();
-    return volute_report_leaks() == 0 ? 0 : 2;
-}
-#endif

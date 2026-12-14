@@ -741,6 +741,84 @@ the address of its `VoluteHostRef`. An enum of one empty case and one case holdi
 such as `Option(GpuBuffer)`, bridges to a nullable `void *` in parameters and
 a nullable `VoluteHostRef` in results.
 
+### Results and options in C
+
+The prelude defines `Result(T, E)` as
+`enum { Ok { value: T }, Err { error: E } }`. To exchange it with C, include
+`volute_runtime.h` and give the concrete representation a name.
+
+```c
+typedef VOLUTE_RESULT(uint64_t, int32_t) Number;
+
+void increment(Number *out, const Number *input) {
+    if (input->tag == VOLUTE_OK) {
+        *out = (Number){ .ok = { VOLUTE_OK, input->ok.value + 1 } };
+    } else {
+        *out = (Number){ .err = { VOLUTE_ERR, input->err.error } };
+    }
+}
+```
+
+```volute
+Number = Result(u64, i32);
+increment = extern Π (input: Number) Number from "increment";
+```
+
+The ABI uses a `uint32_t` tag at byte zero. Each case lays out its fields
+in declaration order starting immediately after the tag, padding each field
+to its own alignment. The whole value has the largest case alignment and
+the largest case size rounded up to that alignment. In `Number`, the value
+starts at byte 8 and the error at byte 4. Read only the active case.
+
+| Volute | C11 representation | Tags |
+| --- | --- | --- |
+| `Result(T, E)` | `VOLUTE_RESULT(T, E)` with `.ok.value` or `.err.error` | `VOLUTE_OK` (0), `VOLUTE_ERR` (1) |
+| `Result(unit, E)` | `VOLUTE_RESULT_UNIT(E)` with `.error` on failure | same |
+| `Option(T)` | `VOLUTE_OPTION(T)` with `.value` when present | `VOLUTE_NONE` (0), `VOLUTE_SOME` (1) |
+
+Supply C types for nonempty payloads, such as `VoluteSpan` for `Text` and
+`VoluteHostRef *` for a handle inside an aggregate. Zero-size fields take
+no storage. The [one-word optimization](#perceus-ownership) still applies
+to an empty case paired with a single non-null reference. In particular,
+`Option(Handle)` uses the nullable handle convention above. The macros cover
+tagged values only.
+
+C borrows its arguments for the duration of the call. A value it returns
+transfers ownership. Use `volute_alloc_host_ref(value, release)` to put a new
+owned handle in a result or span. Its `value` must be non-null. The runtime
+calls `release` once at the last use. Copying a borrowed pointer or span from
+an input into a result would leave two owners of one reference.
+
+### Calling Volute from C
+
+`volute_cc_library(name = "answer", src = "answer.volute")` in
+`//bazel:defs.bzl` builds a library for a C caller that supplies its own
+`main`. It exports one function of no arguments as `volute_main`. Choose
+the Volute binding with `entry` (default `main`). Link one such library per
+program. The generated `answer_volute.h` declares the entry and the storage
+for an aggregate result. For a return type of `Result(Text, i32)` a caller
+can use the following code.
+
+```c
+typedef VOLUTE_RESULT(VoluteSpan, int32_t) Answer;
+_Static_assert(sizeof(Answer) == sizeof(volute_main_result), "check the result type");
+
+volute_main_result storage;
+volute_main(&storage);
+Answer answer;
+memcpy(&answer, storage.bytes, sizeof answer);
+if (answer.tag == VOLUTE_OK) {
+    volute_runtime__print_utf8(&answer.ok.value);
+}
+volute_main_result_drop(&storage);
+```
+
+The copy borrows the result until the caller drops the original once. The
+generated drop function uses the compiler's knowledge of the active case
+and its nested owned values. For a reference returned as a scalar, pass the
+returned pointer itself to the drop function. See the [C and Volute
+round trip](../tests/abi/result.c) for a complete example.
+
 ## Modules, exports, and imports
 
 Each `.volute` file is a module:
@@ -775,7 +853,7 @@ prelude's names, so a module may bind a name that the prelude also has.
 
 The prelude gives every module:
 
-- the types `Option`, `Text` and `Task`;
+- the types `Option`, `Result`, `Text` and `Task`;
 - `the`, `trap` and `trust`;
 - the typeclasses `Eq`, `Ord`, `Display`, `Index`, and those of the operators
   (`Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Not`, `BitNot`, `BitAnd`,

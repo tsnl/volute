@@ -1,0 +1,27 @@
+Handle = extern struct;
+
+Wrapped = struct { code: u32, handle: Handle };
+
+inspect = extern Π (input: Wrapped) Result(unit, i32) from "inspect";
+
+read = extern Π! () Result(Handle, i32) from "read_handle";
+
+echo = extern Π (input: Result(u64, i32)) Result(u64, i32) from "echo";
+
+lookup = extern Π (key: Option(u64)) Option(u64) from "lookup";
+
+main = λ! () Result(Text, i32) => (
+  Answer = Result(Text, i32);
+  Number = Result(u64, i32);
+  Maybe = Option(u64);
+  success = echo(Number.Ok { value = 4294967297 });
+  failure = echo(Number.Err { error = -42 });
+  if (success != Number.Ok { value = 4294967297 } or failure != Number.Err { error = -42 })
+    trap()
+  else if (lookup(Maybe.None) != Maybe.Some { value = 42 } or lookup(Maybe.Some { value = 7 }) != Maybe.None)
+    trap()
+  else match (read()) {
+    Result(Handle, i32).Ok { value } => (if (inspect(Wrapped { code = 42, handle = value }) != Result(unit, i32).Err { error = -7 }) trap() else Answer.Ok { value = text.concat("ok", "!") }),
+    Result(Handle, i32).Err { error } => Answer.Err { error = error },
+  }
+);

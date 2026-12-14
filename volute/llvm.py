@@ -142,6 +142,8 @@ RESERVED_LINK_NAMES: frozenset[str] = frozenset(
     (
         "main",
         "volute_main",
+        "volute_main_result_drop",
+        "volute_alloc_host_ref",
         "volute_run",
         "volute_alloc",
         "volute_free",
@@ -927,20 +929,9 @@ class Emitter:
     def _alloc_host_ref(
         self, b: ir.IRBuilder, host_val: ir.Value, tmp: ir.Value
     ) -> ir.Value:
-        base = b.call(
-            self.volute_alloc_fn(),
-            [
-                I64(HOST_REF_HEADER + HOST_REF_SIZE),
-                I64(mir.PTR_SIZE),
-                self.c_string("host_ref"),
-            ],
-        )
-        b.store(I64(1), base, align=mir.PTR_SIZE)
-        ctrl = byte_gep(b, base, HOST_REF_HEADER)
-        release_fn = b.load(byte_gep(b, tmp, mir.PTR_SIZE), typ=PTR, align=mir.PTR_SIZE)
-        b.store(host_val, ctrl, align=mir.PTR_SIZE)
-        b.store(release_fn, byte_gep(b, ctrl, mir.PTR_SIZE), align=mir.PTR_SIZE)
-        return ctrl
+        alloc = self.declare_external("volute_alloc_host_ref", PTR, [PTR, PTR])
+        release = b.load(byte_gep(b, tmp, mir.PTR_SIZE), typ=PTR, align=mir.PTR_SIZE)
+        return b.call(alloc, [host_val, release])
 
     def _add_host_ref_ffi_wrapper(
         self, sym: str, params: tuple[mir.ExternAbi, ...]
@@ -977,23 +968,33 @@ class Emitter:
         target = self.funcs[main_fn.name]
         if main_fn.ret_slot is not None:
             layout = main_fn.locals[main_fn.ret_slot].layout
-            slot = alloca_opaque(
+            result = alloca_opaque(
                 b, ir.ArrayType(I8, max(layout.size, 1)), layout.align, "res"
             )
-            b.call(target, [slot])
-            if main_fn.returns_never:
-                b.unreachable()
-                return
-            if layout.rc is not None:
-                b.call(self.rc_helper(layout.rc, False), [slot], cconv="tailcc")
+            b.call(target, [result])
         else:
-            res = b.call(target, [])
-            if main_fn.returns_never:
-                b.unreachable()
-                return
-            if main_fn.result_rc is not None:
-                b.call(self.scalar_drop_fn(main_fn.result_rc), [res], cconv="tailcc")
+            result = b.call(target, [])
+        if main_fn.returns_never:
+            b.unreachable()
+            return
+        if main_fn.ret_slot is not None or main_fn.result_rc is not None:
+            b.call(self._emit_result_drop(main_fn), [result])
         b.ret_void()
+
+    def _emit_result_drop(self, main_fn: mir.Function) -> ir.Function:
+        drop = ir.Function(
+            self.module, ir.FunctionType(VOID, [PTR]), "volute_main_result_drop"
+        )
+        b = ir.IRBuilder(drop.append_basic_block("entry"))
+        if main_fn.result_rc is not None:
+            helper = (
+                self.rc_helper(main_fn.result_rc, False)
+                if main_fn.ret_slot is not None
+                else self.scalar_drop_fn(main_fn.result_rc)
+            )
+            b.call(helper, [drop.args[0]], cconv="tailcc")
+        b.ret_void()
+        return drop
 
     def _render_ffi(self) -> str:
         parts = ['#include "volute_runtime.h"\n']
@@ -1017,9 +1018,13 @@ class Emitter:
                     f"typedef struct {{ _Alignas({layout.align}) unsigned char bytes[{max(layout.size, 1)}]; }} {name}_result;"
                 )
                 lines.append(f"void {name}({name}_result *out);")
+                if not main_fn.returns_never:
+                    lines.append(f"void {name}_result_drop({name}_result *result);")
             else:
                 ret = C_SCALAR_TYPES[main_fn.result_scalar]
                 lines.append(f"{ret} {name}(void);")
+                if main_fn.result_rc is not None and not main_fn.returns_never:
+                    lines.append(f"void {name}_result_drop({ret} result);")
             lines.append("void volute_run(void);")
         lines.append("size_t volute_report_leaks(void);")
         lines.append("")
