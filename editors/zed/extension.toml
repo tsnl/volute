@@ -2,7 +2,11 @@ id = "volute"
 name = "Volute"
 version = "0.1.0"
 schema_version = 1
-description = "Syntax highlighting for Volute"
+description = "Syntax highlighting and symbol snippets for Volute"
+
+# Lean 4's abbreviations for symbols, from vscode-lean4 (Apache-2.0): `\lambda`
+# completes to `λ`. `bazelisk run //editors/zed:write_snippets` writes them.
+snippets = ["./snippets/volute.json"]
 
 # A commit on main whose generated parser has every node the queries name:
 # `bazelisk run //editors/zed:pin_grammar` moves it on to the last one that
