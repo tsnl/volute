@@ -420,6 +420,33 @@ class BackendTests(unittest.TestCase):
             compile_text(main_program("()", 'f = extern Π (x) unit from "f";'))
         self.assertEqual(raised.exception.id, "missing-annotation")
 
+    def test_a_struct_that_holds_a_handle_is_a_struct_to_the_host(self) -> None:
+        # A struct with one handle in it is counted as that handle is, and
+        # still goes to C by address, as any struct does, and comes back
+        # through the pointer that C takes first.
+        src = llvm.emit(
+            compile_text(
+                textwrap.dedent("""\
+                Handle = extern struct;
+                Tagged = struct { handle: Handle, bonus: i32 };
+                Found = struct { code: i32, handle: Option(Handle) };
+                open = extern Π (id: i32) Handle from "host_open";
+                find = extern Π (id: i32) Found from "host_find";
+                read = extern Π (tagged: Tagged) i32 from "host_read_tagged";
+                main = λ () i32 => (
+                  found = find(1);
+                  read(Tagged { handle = open(2), bonus = found.code })
+                );
+                """)
+            )
+        )
+        self.assertIn('declare void @"host_find"(ptr %".1", i32 %".2")', src.ir)
+        self.assertIn('declare i32 @"host_read_tagged"(ptr %".1")', src.ir)
+        # Only the handle that is returned alone goes through a wrapper.
+        self.assertIn("extern VoluteHostRef host_open(", src.ffi)
+        self.assertNotIn("host_find", src.ffi)
+        self.assertNotIn("host_read_tagged", src.ffi)
+
     def test_an_extern_is_an_instances_function(self) -> None:
         # It may take `it`, satisfy a typeclass, and be called through a
         # function that asks for the instance.

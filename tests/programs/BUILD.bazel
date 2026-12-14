@@ -32,6 +32,7 @@ DEPS = {
     "c_dependency/01": [":counter"],
     "host_ref_ffi/01": [":host_ref"],
     "host_ref_ffi/02": [":host_ref"],
+    "host_ref_ffi/03": [":host_ref"],
     "narrow_extern_ints/01": [":narrow_ints"],
     "abandoned_cont_and_task_forced_unwind_drop_zero_leaks/01": [":guard"],
     "cpu_ops_views_broadcast_and_batched_matmul/01": [

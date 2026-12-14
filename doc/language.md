@@ -721,8 +721,8 @@ Aggregate parameters are passed to C as `const` pointers (`const VoluteSpan *`
 for `Span(T)`/`Text`, and for a struct a pointer to a C struct of the same
 fields in order); `Ptr(T)` passes as `void *`; `VoluteHostRef` returns are
 bridged via thin generated C wrappers in `<entry>_ffi.c`. An aggregate result
-is written through a pointer that C takes first, and a span in it is one that
-`volute_alloc_span` made.
+is written through a pointer that C takes first: a span in it is one that
+`volute_alloc_span` made, and a handle in it one that `volute_host_ref` made.
 
 The C that defines an extern is not named in Volute. Bazel builds it: a
 `cc_library` in the `deps` of the program's `volute_binary`, or of a
@@ -854,7 +854,8 @@ A single native C11 runtime lives under `volute/runtime/`:
 
 - `volute_runtime.h` and `volute_runtime.c` provide tracked aligned heap
   allocation (`volute_alloc`, `volute_free`, `volute_report_leaks`), spans
-  for a host function to return (`volute_alloc_span`),
+  and handles for a host function to return (`volute_alloc_span`,
+  `volute_host_ref`), standard input as a text,
   `VoluteHostRef` release, `snprintf`-backed number formatting, UTF-8 text
   concatenation and stdout output, and the standalone `main()` entry point.
 - `volute_fiber.h` and `volute_fiber.c` provide tasks and continuations: a pool

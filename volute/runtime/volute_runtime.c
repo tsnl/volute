@@ -94,6 +94,15 @@ void *volute_alloc_span(VoluteSpan *out, size_t count, size_t size, const char *
     return box;
 }
 
+void *volute_host_ref(void *value, void (*release)(void *)) {
+    uint64_t *count = volute_alloc(sizeof *count + sizeof(VoluteHostRef), sizeof *count, "host_ref");
+    VoluteHostRef *ref = (VoluteHostRef *)(count + 1);
+    *count = 1;
+    ref->value = value;
+    ref->release = release;
+    return ref;
+}
+
 static void volute_write_text_span(VoluteSpan *out, const char *src, size_t len) {
     uint8_t *buf = volute_alloc_span(out, len, 1, "Span(u8)");
     if (buf) memcpy(buf, src, len);
@@ -168,6 +177,22 @@ void volute_runtime__print_utf8(const VoluteSpan *span) {
     if (!span->len) return;
     fwrite(span->data, 1, span->len, stdout);
     fflush(stdout);
+}
+
+/* All of standard input. */
+void volute_runtime__read_input(VoluteSpan *out) {
+    size_t capacity = 1 << 16;
+    size_t length = 0;
+    char *read = malloc(capacity);
+    while (read) {
+        length += fread(read + length, 1, capacity - length, stdin);
+        if (length < capacity) break;
+        capacity *= 2;
+        read = realloc(read, capacity);
+    }
+    if (!read) abort();
+    volute_write_text_span(out, read, length);
+    free(read);
 }
 
 #ifndef VOLUTE_NO_MAIN
