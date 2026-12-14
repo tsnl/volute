@@ -10,6 +10,7 @@ nothing here carries comments or formatting metadata.
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from . import vocab
 from .source import Loc
 
 __all__ = [
@@ -63,10 +64,12 @@ __all__ = [
 
 @dataclass(frozen=True)
 class Program:
-    """An entire parsed project: prelude, entry module, and transitive imports."""
+    """An entire parsed, cfg-filtered project: prelude, entry module, and
+    active transitive imports."""
 
     entry: str
     modules: Mapping[str, File]
+    config: vocab.BuildConfig
 
 
 #
@@ -145,15 +148,14 @@ class Param:
     loc: Loc
     name: str | None
     type: ExprNode | None = None
-    is_square: bool = False
     is_impl: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
 class LambdaExpr:
     loc: Loc
-    params: tuple[Param, ...] = ()
-    has_round_pack: bool = True
+    square: tuple[Param, ...] = ()
+    round: tuple[Param, ...] | None = ()
     result: ExprNode | None = None
     body: ExprNode
 
@@ -161,8 +163,8 @@ class LambdaExpr:
 @dataclass(frozen=True, kw_only=True)
 class PiExpr:
     loc: Loc
-    params: tuple[Param, ...] = ()
-    has_round_pack: bool = True
+    square: tuple[Param, ...] = ()
+    round: tuple[Param, ...] | None = ()
     result: ExprNode
 
 
@@ -287,14 +289,14 @@ class ArrayExpr:
 @dataclass(frozen=True, kw_only=True)
 class UnaryExpr:
     loc: Loc
-    operator: str
+    operator: vocab.UnaryOperator
     operand: ExprNode
 
 
 @dataclass(frozen=True, kw_only=True)
 class BinaryExpr:
     loc: Loc
-    operator: str
+    operator: vocab.ExprBinaryOperator
     left: ExprNode
     right: ExprNode
 
@@ -318,6 +320,7 @@ class FmtExpr:
 class IncludeStrExpr:
     loc: Loc
     path: str
+    text: str | None = None
 
 
 type ExprNode = (

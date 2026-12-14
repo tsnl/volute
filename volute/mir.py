@@ -281,9 +281,9 @@ class ExternFunc:
 class Program:
     functions: tuple[Function, ...]
     externs: tuple[ExternFunc, ...]
+    config: vocab.BuildConfig
     boxes: tuple[BoxDesc, ...] = ()
     span_bufs: tuple[SpanBufDesc, ...] = ()
-    config: vocab.BuildConfig = vocab.DEFAULT_CONFIG
 
 
 #

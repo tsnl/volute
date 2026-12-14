@@ -82,7 +82,7 @@ export default grammar({
         derive_attribute: $ => seq(
             "derive",
             "(",
-            comma(field("class", $.name)),
+            comma1(field("class", $.name)),
             ")",
         ),
 
@@ -105,11 +105,11 @@ export default grammar({
         //
         // Expressions, loosest first
         //
-        // As in the yacc grammar for C (doc/c-grammar/c.y), precedence is the
-        // shape of the rules: a ladder of tiers, each an expression of the
-        // tier just tighter or one of its own forms. `tier` writes a binary
-        // tier. A function, a function type, an `if` and an extern run as
-        // far right as they can, so none is an operand of an operator.
+        // Precedence is the shape of the rules: a ladder of tiers (like ANSI C's
+        // yacc grammar), each an expression of the tier just tighter or one of
+        // its own forms. `tier` writes a binary tier. A function, a function
+        // type, an `if` and an extern run as far right as they can, so none is
+        // an operand of an operator.
         //
 
         _expr: $ => choice($._or_expr, $._open_expr),
@@ -142,7 +142,7 @@ export default grammar({
             field("round", $.round_pack),
         ),
 
-        square_pack: $ => seq("[", comma(field("param", $.param)), "]"),
+        square_pack: $ => seq("[", comma1(field("param", $.param)), "]"),
         round_pack: $ => seq("(", comma(field("param", $.param)), ")"),
 
         // `impl s: Shape(T)` is filled by instance search.
@@ -152,8 +152,8 @@ export default grammar({
             optional(seq(":", field("type", $._expr))),
         ),
 
-        // What follows a pack as a result type: no operators and no braces
-        // of its own, so that `=>`, `,` or `from` ends it.
+        // What follows a pack as a result type: a function type or a postfix
+        // expression (no infix operators), so that `=>`, `,` or `from` ends it.
         _type: $ => choice($.pi_expr, $._postfix_expr),
 
         if_expr: $ => seq(
@@ -429,9 +429,10 @@ export default grammar({
         // Terminals
         //
 
-        // A name holds a letter; underscores and digits alone are a hole.
-        name: _ => /(_[0-9_]*)?[a-zA-Z][a-zA-Z0-9_]*/,
-        hole: _ => /_[0-9_]*/,
+        // `_` alone is a hole; any other identifier starting with a letter or
+        // `_` is a name.
+        name: _ => /([a-zA-Z]|_[a-zA-Z0-9_])[a-zA-Z0-9_]*/,
+        hole: _ => "_",
 
         int_literal: _ => /[0-9]+/,
         float_literal: _ => token(choice(

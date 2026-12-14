@@ -3,14 +3,14 @@
 import re
 from collections import deque
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
-from functools import cache
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import cast
 
 import tree_sitter
 import tree_sitter_volute
 
-from . import ast, source
+from . import ast, source, vocab
 from .excepts import InternalError, UserError
 
 __all__ = [
@@ -21,7 +21,6 @@ __all__ = [
     "make_ts_parser",
     "node_loc",
     "node_text",
-    "prelude",
 ]
 
 
@@ -34,33 +33,47 @@ def make_ts_parser() -> tree_sitter.Parser:
     return tree_sitter.Parser(tree_sitter.Language(tree_sitter_volute.language()))
 
 
-@dataclass(frozen=True)
+@dataclass
 class Parser:
     """Reuse one Tree-sitter parser across source files and module graphs."""
 
     tree_sitter_parser: tree_sitter.Parser = field(default_factory=make_ts_parser)
+    _prelude_cache: dict[vocab.BuildConfig, dict[str, ast.File]] = field(
+        default_factory=dict, init=False, repr=False
+    )
 
     def parse(self, file: source.File) -> ast.File:
         """Parse one supplied source file into an `ast.File`."""
         data = file.text.encode("utf-8")
         root = self.tree_sitter_parser.parse(data).root_node
-        check_syntax(root, file)
-        return Builder(file).build_file(root)
+        check_syntax(root, file, data)
+        return Builder(file, data).build_file(root)
 
-    def parse_program(self, entry: Path, src_root: Path) -> ast.Program:
-        """Parse the entry module, every module its imports reach, and the prelude."""
+    def parse_program(
+        self, entry: Path, src_root: Path, config: vocab.BuildConfig
+    ) -> ast.Program:
+        """Parse the entry module, active transitive imports, and the prelude."""
         entry_name = entry_module_name(entry, src_root)
         if is_stdlib_module(entry_name):
-            loc = self.read_file(entry, None).loc
-            raise reserved_namespace_error(loc, entry_name)
-        loaded = load_graph(self, src_root, entry_name, entry, initial=prelude())
-        return ast.Program(entry_name, loaded)
+            raise reserved_namespace_error(file_start_loc(entry), entry_name)
+        loaded = load_graph(
+            self,
+            src_root,
+            entry_name,
+            entry,
+            config,
+            initial=self._prelude(config),
+        )
+        return ast.Program(entry_name, loaded, config)
 
-    def program_from_file(self, name: str, file: ast.File) -> ast.Program:
-        """Wrap an already-parsed entry file with the prelude."""
+    def program_from_file(
+        self, name: str, file: ast.File, config: vocab.BuildConfig
+    ) -> ast.Program:
+        """Wrap an already-parsed entry file with the prelude, applying cfg and includes."""
         if is_stdlib_module(name):
             raise reserved_namespace_error(file.loc, name)
-        return ast.Program(name, {**prelude(), name: file})
+        selected = select_file(file, config)
+        return ast.Program(name, {**self._prelude(config), name: selected}, config)
 
     def read_file(self, path: Path, cause: ast.Import | None) -> ast.File:
         try:
@@ -71,42 +84,68 @@ class Parser:
             raise UserError(
                 cause.loc, "missing-module", f"no module {cause.module} at {path}"
             ) from None
+        except UnicodeDecodeError as error:
+            raise UnicodeDecodeError(
+                error.encoding,
+                error.object,
+                error.start,
+                error.end,
+                f"{path}: {error.reason}",
+            ) from None
         return self.parse(source.File(path, text))
 
+    def _prelude(self, config: vocab.BuildConfig) -> Mapping[str, ast.File]:
+        cached = self._prelude_cache.get(config)
+        if cached is None:
+            cached = load_graph(
+                self,
+                STDLIB_ROOT,
+                "prelude",
+                resolve_module_path("prelude", STDLIB_ROOT),
+                config,
+            )
+            self._prelude_cache[config] = cached
+        return cached
 
-@cache
-def prelude() -> Mapping[str, ast.File]:
-    return load_graph(
-        Parser(),
-        STDLIB_ROOT,
-        "prelude",
-        resolve_module_path("prelude", STDLIB_ROOT),
-    )
 
-
-def check_syntax(root: tree_sitter.Node, file: source.File) -> None:
+def check_syntax(
+    root: tree_sitter.Node, file: source.File, data: bytes | None = None
+) -> None:
     """Raise a located error for the innermost invalid or missing node."""
     if not root.has_error:
         return
+    if data is None:
+        data = file.text.encode("utf-8")
     for child in root.children:
-        check_syntax(child, file)
+        check_syntax(child, file, data)
     if root.is_missing:
-        message = f"expected {root.type}"
+        expected = EXPECTED_NAMES.get(root.type, root.type)
+        message = f"expected {expected}"
     elif root.is_error and not root.named_children:
-        message = f"unexpected {node_text(root)}"
+        snippet = node_text(root).splitlines()[0] if node_text(root) else ""
+        message = f"unexpected {snippet}" if snippet else "invalid syntax"
     else:
         message = "invalid syntax"
-    raise UserError(node_loc(file, root), "invalid-syntax", message)
+    raise UserError(node_loc(file, root, data), "invalid-syntax", message)
 
 
-def node_loc(file: source.File, node: tree_sitter.Node) -> source.Loc:
+def node_loc(
+    file: source.File, node: tree_sitter.Node, data: bytes | None = None
+) -> source.Loc:
+    raw = file.text.encode("utf-8") if data is None else data
     return source.Loc(
         file,
         source.Span(
             source.Cursor(
-                node.start_byte, node.start_point.row, node.start_point.column
+                node.start_byte,
+                node.start_point.row,
+                char_column(raw, node.start_byte),
             ),
-            source.Cursor(node.end_byte, node.end_point.row, node.end_point.column),
+            source.Cursor(
+                node.end_byte,
+                node.end_point.row,
+                char_column(raw, node.end_byte),
+            ),
         ),
     )
 
@@ -148,7 +187,7 @@ def decode_format(text: str, loc: source.Loc) -> tuple[str, ...]:
 
 
 #
-# Module graph loading
+# Module graph loading, cfg filtering, and include_str resolution
 #
 
 
@@ -161,6 +200,7 @@ def load_graph(
     src_root: Path,
     entry_name: str,
     entry_path: Path,
+    config: vocab.BuildConfig,
     initial: Mapping[str, ast.File] | None = None,
 ) -> dict[str, ast.File]:
     loaded: dict[str, ast.File] = dict(initial) if initial is not None else {}
@@ -171,14 +211,228 @@ def load_graph(
         name, path, cause = pending.popleft()
         if name in loaded:
             continue
-        parsed = parser.read_file(path, cause)
-        loaded[name] = parsed
-        for imp in parsed.imports:
+        selected = select_file(parser.read_file(path, cause), config)
+        loaded[name] = selected
+        for imp in selected.imports:
             target = resolve_module_path(imp.module, src_root)
-            if imp.cfgs and not target.is_file():
-                continue
             pending.append((imp.module, target, imp))
     return loaded
+
+
+def select_file(file: ast.File, config: vocab.BuildConfig) -> ast.File:
+    """Validate all `cfg(...)` predicates in `file`, drop inactive imports and
+    bindings, and load `include_str(...)` files referenced by active bindings."""
+    imports = tuple(imp for imp in file.imports if cfg_matches(imp.cfgs, config))
+    bindings = tuple(
+        replace(b, value=resolve_includes(b.value, file.loc.source))
+        for b in file.bindings
+        if cfg_matches(b.cfgs, config)
+    )
+    return replace(file, imports=imports, bindings=bindings)
+
+
+def cfg_matches(cfgs: tuple[ast.CfgPredicate, ...], config: vocab.BuildConfig) -> bool:
+    """Validate every predicate in `cfgs` and return whether all match `config`."""
+    matched = True
+    for pred in cfgs:
+        match pred.key:
+            case "os":
+                if pred.value not in vocab.OSES:
+                    valid = ", ".join(vocab.OSES)
+                    raise UserError(
+                        pred.loc,
+                        "invalid-cfg",
+                        f"unknown cfg os {pred.value!r}; expected one of: {valid}",
+                    )
+                if pred.value != config.os:
+                    matched = False
+            case "arch":
+                if pred.value not in vocab.ARCHES:
+                    valid = ", ".join(vocab.ARCHES)
+                    raise UserError(
+                        pred.loc,
+                        "invalid-cfg",
+                        f"unknown cfg arch {pred.value!r}; expected one of: {valid}",
+                    )
+                if pred.value != config.arch:
+                    matched = False
+            case _:
+                raise UserError(
+                    pred.loc,
+                    "invalid-cfg",
+                    f"unknown cfg key {pred.key!r}; expected 'os' or 'arch'",
+                )
+    return matched
+
+
+def resolve_includes(expr: ast.ExprNode, file: source.File) -> ast.ExprNode:
+    match expr:
+        case ast.IncludeStrExpr(path=path, text=None):
+            return replace(expr, text=load_included_str(file, path, expr.loc))
+        case (
+            ast.LiteralExpr()
+            | ast.NameExpr()
+            | ast.ExternStructExpr()
+            | ast.IncludeStrExpr()
+        ):
+            return expr
+        case ast.LambdaExpr(square=square, round=round_, result=result, body=body):
+            return replace(
+                expr,
+                square=resolve_params(square, file),
+                round=resolve_params(round_, file) if round_ is not None else None,
+                result=resolve_includes(result, file) if result is not None else None,
+                body=resolve_includes(body, file),
+            )
+        case ast.PiExpr(square=square, round=round_, result=result):
+            return replace(
+                expr,
+                square=resolve_params(square, file),
+                round=resolve_params(round_, file) if round_ is not None else None,
+                result=resolve_includes(result, file),
+            )
+        case ast.CallExpr(function=function, arguments=arguments):
+            return replace(
+                expr,
+                function=resolve_includes(function, file),
+                arguments=tuple(resolve_includes(a, file) for a in arguments),
+            )
+        case ast.FieldExpr(receiver=receiver):
+            return replace(expr, receiver=resolve_includes(receiver, file))
+        case ast.IndexExpr(receiver=receiver, index=index):
+            return replace(
+                expr,
+                receiver=resolve_includes(receiver, file),
+                index=resolve_includes(index, file),
+            )
+        case ast.ConstructionExpr(type=type_, fields=fields):
+            return replace(
+                expr,
+                type=resolve_includes(type_, file),
+                fields=tuple(
+                    replace(f, value=resolve_includes(f.value, file)) for f in fields
+                ),
+            )
+        case ast.StructExpr(fields=fields):
+            return replace(
+                expr,
+                fields=tuple(
+                    replace(f, type=resolve_includes(f.type, file)) for f in fields
+                ),
+            )
+        case ast.EnumExpr(cases=cases):
+            return replace(
+                expr,
+                cases=tuple(
+                    replace(
+                        c,
+                        fields=tuple(
+                            replace(f, type=resolve_includes(f.type, file))
+                            for f in c.fields
+                        ),
+                    )
+                    for c in cases
+                ),
+            )
+        case ast.ExternExpr(type=type_):
+            return replace(expr, type=resolve_includes(type_, file))
+        case ast.IfExpr(condition=cond, consequence=cons, alternative=alt):
+            return replace(
+                expr,
+                condition=resolve_includes(cond, file),
+                consequence=resolve_includes(cons, file),
+                alternative=resolve_includes(alt, file),
+            )
+        case ast.MatchExpr(subject=subject, arms=arms):
+            return replace(
+                expr,
+                subject=resolve_includes(subject, file),
+                arms=tuple(
+                    replace(
+                        arm,
+                        pattern=resolve_pattern_includes(arm.pattern, file),
+                        body=resolve_includes(arm.body, file),
+                    )
+                    for arm in arms
+                ),
+            )
+        case ast.LetExpr(value=value, body=body):
+            return replace(
+                expr,
+                value=resolve_includes(value, file),
+                body=resolve_includes(body, file),
+            )
+        case ast.ArrayExpr(elements=elements):
+            return replace(
+                expr, elements=tuple(resolve_includes(e, file) for e in elements)
+            )
+        case ast.UnaryExpr(operand=operand):
+            return replace(expr, operand=resolve_includes(operand, file))
+        case ast.BinaryExpr(left=left, right=right):
+            return replace(
+                expr,
+                left=resolve_includes(left, file),
+                right=resolve_includes(right, file),
+            )
+        case ast.AwaitExpr(call=call):
+            resolved = resolve_includes(call, file)
+            assert isinstance(resolved, ast.CallExpr)
+            return replace(expr, call=resolved)
+        case ast.FmtExpr(arguments=arguments):
+            return replace(
+                expr, arguments=tuple(resolve_includes(a, file) for a in arguments)
+            )
+
+
+def resolve_params(
+    params: tuple[ast.Param, ...], file: source.File
+) -> tuple[ast.Param, ...]:
+    return tuple(
+        replace(p, type=resolve_includes(p.type, file) if p.type is not None else None)
+        for p in params
+    )
+
+
+def resolve_pattern_includes(
+    pattern: ast.PatternNode, file: source.File
+) -> ast.PatternNode:
+    match pattern:
+        case ast.DataPattern(type=type_, fields=fields):
+            return replace(
+                pattern,
+                type=resolve_includes(type_, file),
+                fields=(
+                    tuple(
+                        replace(f, pattern=resolve_pattern_includes(f.pattern, file))
+                        for f in fields
+                    )
+                    if fields is not None
+                    else None
+                ),
+            )
+        case _:
+            return pattern
+
+
+def load_included_str(file: source.File, path_str: str, loc: source.Loc) -> str:
+    rel = Path(path_str)
+    if not path_str or rel.is_absolute():
+        raise UserError(
+            loc,
+            "include-failed",
+            f"include_str path must be relative to the source file: {path_str!r}",
+        )
+    target = file.path.parent / rel
+    try:
+        return target.read_bytes().decode("utf-8")
+    except OSError as error:
+        raise UserError(
+            loc, "include-failed", f"cannot read {target}: {error.strerror or error}"
+        ) from None
+    except UnicodeDecodeError as error:
+        raise UserError(
+            loc, "include-failed", f"{target} is not valid UTF-8: {error.reason}"
+        ) from None
 
 
 def entry_module_name(entry: Path, src_root: Path) -> str:
@@ -187,6 +441,11 @@ def entry_module_name(entry: Path, src_root: Path) -> str:
     except ValueError:
         return "<entry>"
     return ".".join(relative.with_suffix("").parts)
+
+
+def file_start_loc(path: Path) -> source.Loc:
+    zero = source.Cursor(0, 0, 0)
+    return source.Loc(source.File(path, ""), source.Span(zero, zero))
 
 
 def is_stdlib_module(name: str) -> bool:
@@ -208,6 +467,20 @@ def resolve_module_path(name: str, src_root: Path) -> Path:
     return root.joinpath(*name.split(".")).with_suffix(".volute")
 
 
+def char_column(data: bytes, byte_offset: int) -> int:
+    line_start = data.rfind(b"\n", 0, byte_offset) + 1
+    return len(data[line_start:byte_offset].decode("utf-8", errors="replace"))
+
+
+EXPECTED_NAMES: Mapping[str, str] = {
+    "name": "a name",
+    "string_literal": "a string literal",
+    "int_literal": "an integer literal",
+    "float_literal": "a float literal",
+    "module_path": "a module path",
+}
+
+
 #
 # CST -> syntax tree
 #
@@ -216,9 +489,10 @@ def resolve_module_path(name: str, src_root: Path) -> Path:
 @dataclass(frozen=True)
 class Builder:
     file: source.File
+    data: bytes
 
     def loc(self, node: tree_sitter.Node) -> source.Loc:
-        return node_loc(self.file, node)
+        return node_loc(self.file, node, self.data)
 
     def build_file(self, root: tree_sitter.Node) -> ast.File:
         export_node = root.child_by_field_name("export")
@@ -227,19 +501,23 @@ class Builder:
             if export_node is not None
             else None
         )
-        imports = tuple(
-            ast.Import(
-                loc=self.loc(g),
-                module=self._field_text(g, "module"),
-                names=(
-                    self._names(names)
-                    if (names := g.child_by_field_name("names")) is not None
-                    else None
-                ),
-                cfgs=self._cfgs(g.child_by_field_name("cfg")),
+        import_node = root.child_by_field_name("import")
+        imports = (
+            tuple(
+                ast.Import(
+                    loc=self.loc(g),
+                    module=self._field_text(g, "module"),
+                    names=(
+                        self._names(names)
+                        if (names := g.child_by_field_name("names")) is not None
+                        else None
+                    ),
+                    cfgs=self._cfgs(g.child_by_field_name("cfg")),
+                )
+                for g in import_node.children_by_field_name("group")
             )
-            for n in root.children_by_field_name("import")
-            for g in n.children_by_field_name("group")
+            if import_node is not None
+            else ()
         )
         bindings: list[ast.Binding] = []
         for node in root.children_by_field_name("item"):
@@ -264,19 +542,28 @@ class Builder:
             is_impl=node.type == "impl_binding",
             cfgs=cfgs,
         )
-        derived = [
-            ast.Binding(
-                loc=self.loc(class_node),
-                name=None,
-                value=derive_instance(
-                    self.loc(class_node), node_text(class_node), binding
-                ),
-                is_impl=True,
-                cfgs=cfgs,
-            )
-            for attribute in node.children_by_field_name("derive")
-            for class_node in attribute.children_by_field_name("class")
-        ]
+        seen_classes: set[str] = set()
+        derived: list[ast.Binding] = []
+        for attribute in node.children_by_field_name("derive"):
+            for class_node in attribute.children_by_field_name("class"):
+                class_name = node_text(class_node)
+                class_loc = self.loc(class_node)
+                if class_name in seen_classes:
+                    raise UserError(
+                        class_loc,
+                        "duplicate-name",
+                        f"{class_name} is derived more than once on {binding.name}",
+                    )
+                seen_classes.add(class_name)
+                derived.append(
+                    ast.Binding(
+                        loc=class_loc,
+                        name=None,
+                        value=derive_instance(class_loc, class_name, binding),
+                        is_impl=True,
+                        cfgs=cfgs,
+                    )
+                )
         return [binding, *derived]
 
     def _cfgs(self, node: tree_sitter.Node | None) -> tuple[ast.CfgPredicate, ...]:
@@ -298,7 +585,8 @@ class Builder:
         match node.type:
             case "int_expr":
                 return ast.LiteralExpr(
-                    loc=loc, value=int(self._field_text(node, "value"))
+                    loc=loc,
+                    value=parse_int_literal(self._field_text(node, "value"), loc),
                 )
             case "float_expr":
                 return ast.LiteralExpr(
@@ -321,16 +609,16 @@ class Builder:
                 result = node.child_by_field_name("result")
                 return ast.LambdaExpr(
                     loc=loc,
-                    params=self._params(node),
-                    has_round_pack=node.child_by_field_name("round") is not None,
+                    square=self._square_pack(node),
+                    round=self._round_pack(node),
                     result=self.build_expr(result) if result is not None else None,
                     body=self.build_expr(self._required(node, "body")),
                 )
             case "pi_expr":
                 return ast.PiExpr(
                     loc=loc,
-                    params=self._params(node),
-                    has_round_pack=node.child_by_field_name("round") is not None,
+                    square=self._square_pack(node),
+                    round=self._round_pack(node),
                     result=self.build_expr(self._required(node, "result")),
                 )
             case "if_expr":
@@ -449,28 +737,35 @@ class Builder:
                 assert isinstance(call, ast.CallExpr)
                 return ast.AwaitExpr(loc=loc, call=call)
             case "unary_expr":
-                operator = self._field_text(node, "operator")
-                operand_node = self._required(node, "operand")
-                if operator == "-" and operand_node.type == "int_expr":
-                    return ast.LiteralExpr(
-                        loc=loc, value=-int(self._field_text(operand_node, "value"))
-                    )
-                if operator == "-" and operand_node.type == "float_expr":
-                    return ast.LiteralExpr(
-                        loc=loc, value=-float(self._field_text(operand_node, "value"))
-                    )
-                return ast.UnaryExpr(
-                    loc=loc, operator=operator, operand=self.build_expr(operand_node)
-                )
+                return self._unary(node, loc)
             case "binary_expr":
+                operator = cast(
+                    vocab.ExprBinaryOperator, self._field_text(node, "operator")
+                )
                 return ast.BinaryExpr(
                     loc=loc,
-                    operator=self._field_text(node, "operator"),
+                    operator=operator,
                     left=self.build_expr(self._required(node, "left")),
                     right=self.build_expr(self._required(node, "right")),
                 )
             case _:
                 raise InternalError(f"unexpected expression node {node.type!r}", loc)
+
+    def _unary(self, node: tree_sitter.Node, loc: source.Loc) -> ast.ExprNode:
+        operator = cast(vocab.UnaryOperator, self._field_text(node, "operator"))
+        operand_node = self._required(node, "operand")
+        if operator == "-" and operand_node.type == "int_expr":
+            magnitude = parse_int_literal(self._field_text(operand_node, "value"), loc)
+            # Keep `-0` as unary negation so unsigned types reject it.
+            if magnitude > 0:
+                return ast.LiteralExpr(loc=loc, value=-magnitude)
+        if operator == "-" and operand_node.type == "float_expr":
+            return ast.LiteralExpr(
+                loc=loc, value=-float(self._field_text(operand_node, "value"))
+            )
+        return ast.UnaryExpr(
+            loc=loc, operator=operator, operand=self.build_expr(operand_node)
+        )
 
     def _block(self, node: tree_sitter.Node) -> ast.ExprNode:
         """`(a = e; f(a); g(a))` as nested lets. A block with no last
@@ -525,7 +820,7 @@ class Builder:
         text = node_text(value)
         match value.type:
             case "int_literal":
-                return sign * int(text)
+                return sign * parse_int_literal(text, loc)
             case "float_literal":
                 return sign * float(text)
             case "string_literal":
@@ -533,23 +828,25 @@ class Builder:
             case _:
                 return text == "true"
 
-    def _params(self, node: tree_sitter.Node) -> tuple[ast.Param, ...]:
-        """The square pack's parameters, then the round pack's."""
-        return tuple(
-            self._param(param, is_square=pack_name == "square")
-            for pack_name in ("square", "round")
-            for pack in node.children_by_field_name(pack_name)
-            for param in pack.children_by_field_name("param")
-        )
+    def _square_pack(self, node: tree_sitter.Node) -> tuple[ast.Param, ...]:
+        pack = node.child_by_field_name("square")
+        if pack is None:
+            return ()
+        return tuple(self._param(p) for p in pack.children_by_field_name("param"))
 
-    def _param(self, node: tree_sitter.Node, *, is_square: bool) -> ast.Param:
+    def _round_pack(self, node: tree_sitter.Node) -> tuple[ast.Param, ...] | None:
+        pack = node.child_by_field_name("round")
+        if pack is None:
+            return None
+        return tuple(self._param(p) for p in pack.children_by_field_name("param"))
+
+    def _param(self, node: tree_sitter.Node) -> ast.Param:
         name_node = self._required(node, "name")
         type_node = node.child_by_field_name("type")
         return ast.Param(
             loc=self.loc(node),
             name=node_text(name_node) if name_node.type == "name" else None,
             type=self.build_expr(type_node) if type_node is not None else None,
-            is_square=is_square,
             is_impl=node.child_by_field_name("impl") is not None,
         )
 
@@ -595,6 +892,15 @@ class Builder:
         return node_text(self._required(node, name))
 
 
+def parse_int_literal(text: str, loc: source.Loc) -> int:
+    try:
+        return int(text)
+    except ValueError:
+        raise UserError(
+            loc, "literal-out-of-range", "integer literal is too large"
+        ) from None
+
+
 #
 # Derived instances
 #
@@ -613,31 +919,50 @@ def derive_instance(
     params: list[ast.Param] = []
     data = binding.value
     while isinstance(data, ast.LambdaExpr):
-        target = ast.CallExpr(
-            loc=loc,
-            function=target,
-            arguments=tuple(
-                ast.NameExpr(loc=loc, name=require_name(p)) for p in data.params
-            ),
-        )
-        for p in data.params:
-            params.append(ast.Param(loc=loc, name=p.name, type=p.type, is_square=True))
-            if isinstance(p.type, ast.NameExpr) and p.type.name == "Type":
+        for p in data.square:
+            params.append(
+                ast.Param(loc=loc, name=p.name, type=p.type, is_impl=p.is_impl)
+            )
+            if (
+                not p.is_impl
+                and isinstance(p.type, ast.NameExpr)
+                and p.type.name == "Type"
+            ):
                 params.append(
                     ast.Param(
                         loc=loc,
-                        name=f"$eq_{p.name}",
+                        name=f"$eq_{require_name(p)}",
                         type=class_of(loc, class_name, require_name(p)),
-                        is_square=True,
                         is_impl=True,
                     )
                 )
+        if data.round is not None:
+            target = ast.CallExpr(
+                loc=loc,
+                function=target,
+                arguments=tuple(
+                    ast.NameExpr(loc=loc, name=require_name(p)) for p in data.round
+                ),
+            )
+            for p in data.round:
+                params.append(ast.Param(loc=loc, name=p.name, type=p.type))
+                if isinstance(p.type, ast.NameExpr) and p.type.name == "Type":
+                    params.append(
+                        ast.Param(
+                            loc=loc,
+                            name=f"$eq_{require_name(p)}",
+                            type=class_of(loc, class_name, require_name(p)),
+                            is_impl=True,
+                        )
+                    )
         data = data.body
     match data:
         case ast.StructExpr(fields=fields):
             body = derive_struct_eq(loc, fields)
+            uses_params = bool(fields)
         case ast.EnumExpr(cases=cases):
             body = derive_enum_eq(loc, target, cases)
+            uses_params = bool(cases)
         case _:
             raise UserError(
                 loc,
@@ -645,6 +970,11 @@ def derive_instance(
                 f"{class_name} is derived for a struct or an enum,"
                 f" which {binding.name} is not",
             )
+    eq_params = (
+        (ast.Param(loc=loc, name="$a"), ast.Param(loc=loc, name="$b"))
+        if uses_params
+        else (ast.Param(loc=loc, name=None), ast.Param(loc=loc, name=None))
+    )
     instance = ast.ConstructionExpr(
         loc=loc,
         type=ast.CallExpr(
@@ -658,10 +988,7 @@ def derive_instance(
                 name="eq",
                 value=ast.LambdaExpr(
                     loc=loc,
-                    params=(
-                        ast.Param(loc=loc, name="$a"),
-                        ast.Param(loc=loc, name="$b"),
-                    ),
+                    round=eq_params,
                     body=body,
                 ),
             ),
@@ -669,9 +996,7 @@ def derive_instance(
     )
     if not params:
         return instance
-    return ast.LambdaExpr(
-        loc=loc, params=tuple(params), has_round_pack=False, body=instance
-    )
+    return ast.LambdaExpr(loc=loc, square=tuple(params), round=None, body=instance)
 
 
 def require_name(param: ast.Param) -> str:
@@ -710,6 +1035,9 @@ def derive_struct_eq(loc: source.Loc, fields: Iterable[ast.FieldDecl]) -> ast.Ex
 def derive_enum_eq(
     loc: source.Loc, target: ast.ExprNode, cases: tuple[ast.CaseDecl, ...]
 ) -> ast.ExprNode:
+    if not cases:
+        return ast.LiteralExpr(loc=loc, value=True)
+
     def case_pattern(case: ast.CaseDecl, prefix: str) -> ast.DataPattern:
         return ast.DataPattern(
             loc=loc,

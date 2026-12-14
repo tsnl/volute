@@ -10,13 +10,12 @@ as a `core.Same`, which each copy asks again.
 
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 from typing import Literal, cast
 
 from . import ast, core, vocab
 from .core import Verdict
 from .excepts import InternalError, UserError
-from .source import File, Loc
+from .source import Loc
 
 __all__ = ["elaborate"]
 
@@ -26,18 +25,16 @@ __all__ = ["elaborate"]
 #
 
 
-def elaborate(
-    program: ast.Program, entry: str, config: vocab.BuildConfig
-) -> core.Program:
+def elaborate(program: ast.Program, entry: str) -> core.Program:
     """Check every binding of every module, and name the one that `entry` is."""
-    elaborator = Elaborator(select_program(program, config))
+    elaborator = Elaborator(program)
     elaborator.declare_modules()
     elaborator.synthesize_instances()
     for item in list(elaborator.items.values()):
         elaborator.type_of(item.definition, item.definition.loc)
     for item in elaborator.anonymous:
         elaborator.check_orphan(item)
-    return core.Program(elaborator.entry(entry), config)
+    return core.Program(elaborator.entry(entry), program.config)
 
 
 #
@@ -390,7 +387,9 @@ class Elaborator:
                 _, data, _ = self.constructed(expr.type, ctx)
                 return data
             case ast.LambdaExpr():
-                params, inner, _, _ = self.header(expr.params, ctx, None, None)
+                params, inner, _, _ = self.header(
+                    expr.square, expr.round, ctx, None, None
+                )
                 if expr.result is not None:
                     result = self.check(expr.result, core.TYPE, inner)
                     predicted = self.evaluate(result, inner, expr.result.loc)
@@ -401,7 +400,7 @@ class Elaborator:
                     result = core.quote(predicted)
                 self.static_if_result_is(params, predicted, expr.loc)
                 return core.PiValue(
-                    core.Pi(params, result, expr.has_round_pack), ctx.env
+                    core.Pi(params, result, expr.round is not None), ctx.env
                 )
             case _:
                 return None
@@ -521,7 +520,7 @@ class Elaborator:
             names = [f"$e{index}" for index in range(len(expected.node.params))]
             wrapped = ast.LambdaExpr(
                 loc=expr.loc,
-                params=tuple(ast.Param(loc=expr.loc, name=name) for name in names),
+                round=tuple(ast.Param(loc=expr.loc, name=name) for name in names),
                 body=ast.CallExpr(
                     loc=expr.loc,
                     function=expr,
@@ -610,8 +609,8 @@ class Elaborator:
             case ast.FmtExpr():
                 return self.fmt(expr, ctx)
             case ast.IncludeStrExpr():
-                included = load_included_str(expr.loc.source, expr.path, expr.loc)
-                return self.literal(included, None, expr.loc)
+                assert expr.text is not None
+                return self.literal(expr.text, None, expr.loc)
 
     def literal(
         self, value: ast.LiteralValue, hint: core.Value | None, loc: Loc
@@ -715,11 +714,12 @@ class Elaborator:
         if expected is None and hint is not None:
             require_written_types(expr, hint)
         params, inner, expected_env, wrap = self.header(
-            expr.params, ctx, expected, owner
+            expr.square, expr.round, ctx, expected, owner
         )
         if not isinstance(expr.body, ast.LambdaExpr | ast.StructExpr | ast.EnumExpr):
             # A function written inside this one's body is named after it.
             inner = replace(inner, name=f"{ctx.name}.λ")
+        has_round_pack = expr.round is not None
         result: core.Value | None = None
         result_term: core.Term | None = None
         if expr.result is not None:
@@ -731,15 +731,15 @@ class Elaborator:
             result_term = core.quote(result)
         if result is not None and result_term is not None:
             self.static_if_result_is(params, result, expr.loc)
-            signature = core.Pi(params, result_term, expr.has_round_pack)
+            signature = core.Pi(params, result_term, has_round_pack)
             if owner is not None:
                 owner.definition.type = core.PiValue(signature, ctx.env)
             body = self.check(expr.body, result, inner)
         else:
             body, result = self.infer(expr.body, inner)
             self.static_if_result_is(params, result, expr.loc)
-            signature = core.Pi(params, core.quote(result), expr.has_round_pack)
-        if not expr.has_round_pack:
+            signature = core.Pi(params, core.quote(result), has_round_pack)
+        if not has_round_pack:
             # With only a square pack it is applied where it is named, while
             # compiling: it is a value for each choice of its arguments.
             self.require_static(body, expr.body.loc)
@@ -751,11 +751,11 @@ class Elaborator:
     def function_type(
         self, expr: ast.PiExpr, ctx: Context
     ) -> tuple[core.Term, core.Value]:
-        params, inner, _, _ = self.header(expr.params, ctx, None, None)
+        params, inner, _, _ = self.header(expr.square, expr.round, ctx, None, None)
         result = self.check(expr.result, core.TYPE, inner)
         result_type = self.evaluate(result, inner, expr.result.loc)
         self.static_if_result_is(params, result_type, expr.loc)
-        return core.Pi(params, result, expr.has_round_pack), core.TYPE
+        return core.Pi(params, result, expr.round is not None), core.TYPE
 
     def static_if_result_is(
         self, params: tuple[core.Param, ...], result: core.Value, loc: Loc
@@ -768,7 +768,8 @@ class Elaborator:
 
     def header(
         self,
-        params: tuple[ast.Param, ...],
+        square: tuple[ast.Param, ...],
+        round_: tuple[ast.Param, ...] | None,
         ctx: Context,
         expected: core.PiValue | None,
         owner: Item | None,
@@ -776,15 +777,19 @@ class Elaborator:
         """The parameters of a function or function type, and the context
         of what follows them. A parameter's type is written, or is the one
         `expected` has for it."""
+        all_params = [
+            *((p, True) for p in square),
+            *((p, False) for p in (round_ or ())),
+        ]
         require_distinct(
-            ((p.name, p.loc) for p in params if p.name is not None), "parameter"
+            ((p.name, p.loc) for p, _ in all_params if p.name is not None), "parameter"
         )
         built: list[core.Param] = []
         wraps: list[Wrap] = []
         expected_env = expected.env if expected is not None else None
-        for index, param in enumerate(params):
+        for index, (param, is_square) in enumerate(all_params):
             hinted = expected.node.params[index] if expected is not None else None
-            if param.is_impl and not param.is_square:
+            if param.is_impl and not is_square:
                 raise UserError(
                     param.loc,
                     "signature-mismatch",
@@ -817,7 +822,7 @@ class Elaborator:
             is_static_only = core.is_static_only(type_)
             name = core.Name(
                 text,
-                is_static=param.is_square
+                is_static=is_square
                 or is_static_only
                 or (hinted is not None and hinted.name.is_static),
             )
@@ -826,7 +831,7 @@ class Elaborator:
             ctx = ctx.bind(Local(text, name, type_, param.is_impl), variable)
             if hinted is not None:
                 expected_env = core.bind(expected_env, hinted.name, variable)
-            built.append(core.Param(name, type_term, param.is_square, param.is_impl))
+            built.append(core.Param(name, type_term, is_square, param.is_impl))
         return tuple(built), ctx, expected_env, compose(wraps)
 
     #
@@ -1714,7 +1719,7 @@ class Elaborator:
     def unary(
         self, expr: ast.UnaryExpr, ctx: Context, hint: Expected | None
     ) -> tuple[core.Term, core.Value]:
-        operator = cast(vocab.UnaryOperator, expr.operator)
+        operator = expr.operator
         operand, type_ = self.infer(expr.operand, ctx, hint)
         scalar = core.scalar_name(type_)
         if scalar is not None and vocab.unary_result(operator, scalar) is not None:
@@ -1728,13 +1733,13 @@ class Elaborator:
     def binary(
         self, expr: ast.BinaryExpr, ctx: Context, hint: Expected | None
     ) -> tuple[core.Term, core.Value]:
-        if expr.operator in ("and", "or"):
+        if expr.operator == "and" or expr.operator == "or":
             left = self.check(expr.left, core.BOOL, ctx)
             right = self.check(expr.right, core.BOOL, ctx)
             if expr.operator == "and":
                 return core.If(left, right, core.Lit(False, "bool")), core.BOOL
             return core.If(left, core.Lit(True, "bool"), right), core.BOOL
-        operator = cast(vocab.BinaryOperator, expr.operator)
+        operator = expr.operator
         operand_hint = hint if operator in vocab.BINARY_CLASSES else None
         left, right = self.operands(expr, ctx, operand_hint)
         if isinstance(left, tuple) and is_never(left[1]):
@@ -2297,7 +2302,7 @@ def written_fields(made: ast.ExprNode | None) -> dict[str, ast.ExprNode] | None:
     match made:
         case ast.ConstructionExpr(fields=fields):
             return {init.name: init.value for init in fields}
-        case ast.LambdaExpr(has_round_pack=False, body=body) | ast.LetExpr(body=body):
+        case ast.LambdaExpr(round=None, body=body) | ast.LetExpr(body=body):
             return written_fields(body)
         case _:
             return None
@@ -2359,14 +2364,13 @@ def fitting_function_type(
 ) -> core.PiValue | None:
     """`hint` when it is a function type with `expr`'s packs."""
     hint = core.force(hint) if hint is not None else None
+    has_round_pack = expr.round is not None
+    round_params = expr.round or ()
     if (
         isinstance(hint, core.PiValue)
-        and hint.node.has_round_pack == expr.has_round_pack
-        and len(hint.node.params) == len(expr.params)
-        and all(
-            p.is_square == q.is_square
-            for p, q in zip(hint.node.params, expr.params, strict=True)
-        )
+        and hint.node.has_round_pack == has_round_pack
+        and len(hint.node.params) == len(expr.square) + len(round_params)
+        and sum(p.is_square for p in hint.node.params) == len(expr.square)
     ):
         return hint
     return None
@@ -2375,8 +2379,9 @@ def fitting_function_type(
 def require_written_types(expr: ast.LambdaExpr, hint: core.Value) -> None:
     """A function takes no parameter's type from a function type that its
     packs do not fit."""
+    all_params = (*expr.square, *(expr.round or ()))
     if isinstance(core.force(hint), core.PiValue) and any(
-        param.type is None for param in expr.params
+        param.type is None for param in all_params
     ):
         raise UserError(
             expr.loc,
@@ -2403,7 +2408,7 @@ def deferral(argument: ast.ExprNode, param_type: core.Value) -> int | None:
     ):
         return 0
     if isinstance(argument, ast.LambdaExpr) and any(
-        p.type is None for p in argument.params
+        p.type is None for p in (*argument.square, *(argument.round or ()))
     ):
         return 1
     return None
@@ -2530,86 +2535,3 @@ def same_failed_message(error: core.SameFailed) -> str:
     left = core.describe(core.evaluate(error.node.left, error.env))
     right = core.describe(core.evaluate(error.node.right, error.env))
     return f"expected {right}, found {left}, for the values this is used with"
-
-
-def cfg_matches(cfgs: tuple[ast.CfgPredicate, ...], config: vocab.BuildConfig) -> bool:
-    """Validate every predicate in `cfgs` and return whether all match `config`."""
-    matched = True
-    for pred in cfgs:
-        match pred.key:
-            case "os":
-                if pred.value not in vocab.OSES:
-                    valid = ", ".join(vocab.OSES)
-                    raise UserError(
-                        pred.loc,
-                        "invalid-cfg",
-                        f"unknown cfg os {pred.value!r}; expected one of: {valid}",
-                    )
-                if pred.value != config.os:
-                    matched = False
-            case "arch":
-                if pred.value not in vocab.ARCHES:
-                    valid = ", ".join(vocab.ARCHES)
-                    raise UserError(
-                        pred.loc,
-                        "invalid-cfg",
-                        f"unknown cfg arch {pred.value!r}; expected one of: {valid}",
-                    )
-                if pred.value != config.arch:
-                    matched = False
-            case _:
-                raise UserError(
-                    pred.loc,
-                    "invalid-cfg",
-                    f"unknown cfg key {pred.key!r}; expected 'os' or 'arch'",
-                )
-    return matched
-
-
-def select_program(program: ast.Program, config: vocab.BuildConfig) -> ast.Program:
-    """Validate all `cfg(...)` predicates, filter bindings and imports, and
-    drop the modules that no kept import reaches."""
-    filtered = {
-        name: replace(
-            file,
-            imports=tuple(imp for imp in file.imports if cfg_matches(imp.cfgs, config)),
-            bindings=tuple(b for b in file.bindings if cfg_matches(b.cfgs, config)),
-        )
-        for name, file in program.modules.items()
-    }
-    reachable: set[str] = {
-        program.entry,
-        *(name for name in filtered if is_stdlib_module(name)),
-    }
-    queue = list(reachable)
-    while queue:
-        cur = queue.pop()
-        for imp in filtered[cur].imports:
-            if imp.module in filtered and imp.module not in reachable:
-                reachable.add(imp.module)
-                queue.append(imp.module)
-    return ast.Program(
-        program.entry,
-        {name: file for name, file in filtered.items() if name in reachable},
-    )
-
-
-def load_included_str(file: File, path_str: str, loc: Loc) -> str:
-    rel = Path(path_str)
-    if not path_str or rel.is_absolute():
-        raise UserError(
-            loc,
-            "include-failed",
-            f"include_str path must be relative to the source file: {path_str!r}",
-        )
-    target = file.path.parent / rel
-    try:
-        return target.read_bytes().decode("utf-8")
-    except OSError as error:
-        raise UserError(
-            loc, "include-failed", f"cannot read {target}: {error.strerror or error}"
-        ) from None
-    except UnicodeDecodeError as error:
-        raise UserError(
-            loc, "include-failed", f"{target} is not valid UTF-8: {error.reason}"
-        ) from None

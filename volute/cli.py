@@ -1,9 +1,11 @@
 """Compile Volute programs to LLVM IR and C, and format Volute source."""
 
 import argparse
+import contextlib
 import os
 import sys
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from pprint import pformat
@@ -11,7 +13,7 @@ from typing import cast
 
 from . import elaborator, formatter, llvm, mir, perceus, tir, vocab
 from .excepts import InternalError, UserError
-from .parser import Parser
+from .parser import Parser, make_ts_parser
 
 __all__ = ["main", "run"]
 
@@ -22,48 +24,29 @@ __all__ = ["main", "run"]
 
 
 def main() -> None:
-    """Run the command on a thread with room for deep recursion: a program's
-    static calls run on the compiler's own stack."""
-    sys.setrecursionlimit(RECURSION_LIMIT)
-    threading.stack_size(STACK_SIZE)
-    outcome: list[BaseException] = []
-
-    def guarded() -> None:
-        try:
-            run()
-        except BaseException as error:
-            outcome.append(error)
-
-    thread = threading.Thread(target=guarded)
-    thread.start()
-    thread.join()
-    if outcome:
-        raise outcome[0]
+    """Entry point for the `volute` CLI."""
+    run(with_large_stack=True)
 
 
-RECURSION_LIMIT = 200_000
-STACK_SIZE = 1 << 30
-
-
-def run() -> None:
+def run(*, with_large_stack: bool = False) -> None:
     # `bazel run` starts a program among its runfiles; work where it was asked.
-    os.chdir(os.environ.get("BUILD_WORKING_DIRECTORY", "."))
+    if workdir := os.environ.get("BUILD_WORKING_DIRECTORY"):
+        os.chdir(workdir)
     args_parser = build_arg_parser()
     args = parse_cli_args(args_parser)
-    parser = Parser()
     try:
         match args:
             case CompileArgs():
-                run_compiler(parser, args)
+                if with_large_stack:
+                    run_with_large_stack(lambda: run_compiler(Parser(), args))
+                else:
+                    run_compiler(Parser(), args)
             case FormatArgs():
-                run_format(parser, args)
+                run_format(args)
     except UserError as error:
-        args_parser.exit(
-            1, f"{error.loc.as_link()}: error[{error.id}]: {error.message}\n"
-        )
+        args_parser.exit(1, f"{error}\n")
     except InternalError as error:
-        where = f"{error.loc.as_link()}: " if error.loc is not None else ""
-        args_parser.exit(2, f"{where}internal compiler error: {error.message}\n")
+        args_parser.exit(2, f"{error}\n")
     except (OSError, UnicodeError) as error:
         args_parser.exit(1, f"{error}\n")
 
@@ -75,24 +58,77 @@ def run() -> None:
 
 def run_compiler(parser: Parser, args: CompileArgs) -> None:
     """Write `<output>.ast`, `<output>.ll`, `<output>_ffi.c` and `<output>.h`."""
-    parsed = parser.parse_program(args.path, Path.cwd() / "src")
+    parsed = parser.parse_program(args.path, args.src_root, args.config)
     entry_file = parsed.modules[parsed.entry]
-    write_output(args.output, ".ast", pformat(entry_file, sort_dicts=False) + "\n")
-    checked = elaborator.elaborate(parsed, args.entry, args.config)
+    checked = elaborator.elaborate(parsed, args.entry)
     unit = llvm.emit(perceus.apply(mir.lower(tir.specialize(checked))))
+    write_output(args.output, ".ast", pformat(entry_file, sort_dicts=False) + "\n")
     write_output(args.output, ".ll", unit.ir)
     write_output(args.output, "_ffi.c", unit.ffi)
     write_output(args.output, ".h", unit.header)
 
 
-def run_format(parser: Parser, args: FormatArgs) -> None:
-    changed = formatter.format_files(
-        args.paths, parser.tree_sitter_parser, check=args.check
-    )
+def run_format(args: FormatArgs) -> None:
+    changed = formatter.format_files(args.paths, make_ts_parser(), check=args.check)
     if args.check and changed:
         for path in changed:
             print(path)
         raise SystemExit(1)
+
+
+#
+# Large-stack execution for deep static recursion
+#
+
+
+RECURSION_LIMIT = 200_000
+STACK_SIZES = (64 << 20, 16 << 20, 8 << 20)
+
+
+def run_with_large_stack(action: Callable[[], None]) -> None:
+    """Run `action` on a thread with room for deep recursion without leaking
+    global recursion/stack-size mutations across calls."""
+    previous_limit = sys.getrecursionlimit()
+    previous_stack = threading.stack_size()
+    sys.setrecursionlimit(max(previous_limit, RECURSION_LIMIT))
+    try:
+        thread = make_large_stack_thread(action)
+        if thread is None:
+            action()
+            return
+        outcome: list[BaseException] = []
+        target = thread
+        target(outcome)
+        if outcome:
+            raise outcome[0]
+    finally:
+        sys.setrecursionlimit(previous_limit)
+        with contextlib.suppress(ValueError):
+            threading.stack_size(previous_stack)
+
+
+def make_large_stack_thread(
+    action: Callable[[], None],
+) -> Callable[[list[BaseException]], None] | None:
+    for size in STACK_SIZES:
+        try:
+            threading.stack_size(size)
+        except ValueError:
+            continue
+
+        def runner(outcome: list[BaseException]) -> None:
+            def guarded() -> None:
+                try:
+                    action()
+                except BaseException as error:
+                    outcome.append(error)
+
+            t = threading.Thread(target=guarded)
+            t.start()
+            t.join()
+
+        return runner
+    return None
 
 
 #
@@ -108,14 +144,22 @@ class CompileArgs:
     path: Path
     entry: str
     output: Path
+    src_root: Path
     config: vocab.BuildConfig
 
     @staticmethod
     def from_argparse_namespace(args: argparse.Namespace) -> CompileArgs:
+        output = cast(Path, args.output)
+        if not output.name:
+            raise ValueError(
+                f"invalid output path {str(output)!r}: expected a file stem"
+            )
+        src_root = cast(Path | None, args.src_root)
         return CompileArgs(
             path=cast(Path, args.path),
             entry=cast(str, args.entry),
-            output=cast(Path, args.output),
+            output=output,
+            src_root=Path.cwd() / "src" if src_root is None else src_root,
             config=vocab.build_config(cast(str | None, args.target)),
         )
 
@@ -170,6 +214,12 @@ def configure_compile_arguments(parser: argparse.ArgumentParser) -> None:
         help="the function the program starts in (default: main)",
     )
     parser.add_argument(
+        "--src-root",
+        type=Path,
+        default=None,
+        help="library module root directory (default: ./src)",
+    )
+    parser.add_argument(
         "--target",
         default=None,
         help="target triple (e.g. x86_64-unknown-linux-gnu, aarch64-apple-darwin, x86_64-w64-windows-gnu)",
@@ -198,7 +248,7 @@ def configure_format_arguments(parser: argparse.ArgumentParser) -> None:
 def write_output(stem: Path, suffix: str, text: str) -> None:
     path = stem.with_name(stem.name + suffix)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text, encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":

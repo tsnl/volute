@@ -1,5 +1,6 @@
 import contextlib
 import io
+import os
 import subprocess
 import tempfile
 import textwrap
@@ -587,7 +588,7 @@ class BackendTests(unittest.TestCase):
                 self.assertRaises(UserError) as raised,
             ):
                 parser.Parser().program_from_file(
-                    reserved_name, parse("main = λ () => ();")
+                    reserved_name, parse("main = λ () => ();"), vocab.build_config()
                 )
             self.assertEqual(raised.exception.id, "duplicate-name")
         # A declaration does not take the name of a builtin type.
@@ -639,8 +640,10 @@ class BackendTests(unittest.TestCase):
             main_path = root / "main.volute"
             main_path.write_text('main = λ () Text => include_str("bad.bin");')
             with self.assertRaises(UserError) as raised:
-                parsed = parser.Parser().parse_program(main_path, root / "src")
-                elaborator.elaborate(parsed, "main", vocab.DEFAULT_CONFIG)
+                parsed = parser.Parser().parse_program(
+                    main_path, root / "src", vocab.build_config()
+                )
+                elaborator.elaborate(parsed, "main")
             self.assertEqual(raised.exception.id, "include-failed")
 
     def test_patterns_are_checked(self) -> None:
@@ -978,7 +981,7 @@ class BackendTests(unittest.TestCase):
         )
         for label, fn, expected in cases:
             with self.subTest(case=label), self.assertRaises(InternalError) as raised:
-                perceus.verify(mir.Program((fn,), ()))
+                perceus.verify(mir.Program((fn,), (), vocab.build_config()))
             self.assertIn(expected, str(raised.exception))
 
         # Passing the same owned local to both an owned and a borrowed param must fail
@@ -1020,7 +1023,7 @@ class BackendTests(unittest.TestCase):
                 (*make_zero, call_stmt, mir.Return(None)),
             )
             with self.subTest(case=label), self.assertRaises(InternalError) as raised:
-                perceus.verify(mir.Program((callee, caller), ()))
+                perceus.verify(mir.Program((callee, caller), (), vocab.build_config()))
             self.assertIn("use/drop of unowned local", str(raised.exception))
 
     def test_static_calls_infer_type_arguments(self) -> None:
@@ -2134,7 +2137,9 @@ def run_cli(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
     """Run `volute ARGS` in this process, in `cwd`, as its own command would."""
     stdout, stderr = io.StringIO(), io.StringIO()
     code: object = 0
+    env = {k: v for k, v in os.environ.items() if k != "BUILD_WORKING_DIRECTORY"}
     with (
+        mock.patch.dict("os.environ", env, clear=True),
         contextlib.chdir(cwd),
         contextlib.redirect_stdout(stdout),
         contextlib.redirect_stderr(stderr),
@@ -2163,28 +2168,30 @@ def main_program(body: str, declarations: str = "") -> str:
     )
 
 
-def elaborate_text(
-    text: str, config: vocab.BuildConfig = vocab.DEFAULT_CONFIG
-) -> core.Program:
-    parsed = parser.Parser().program_from_file("main", parse(text))
-    return elaborator.elaborate(parsed, "main", config)
+def elaborate_text(text: str, config: vocab.BuildConfig | None = None) -> core.Program:
+    cfg = vocab.build_config() if config is None else config
+    parsed = parser.Parser().program_from_file("main", parse(text), cfg)
+    return elaborator.elaborate(parsed, "main")
 
 
-def compile_text(
-    text: str, config: vocab.BuildConfig = vocab.DEFAULT_CONFIG
-) -> mir.Program:
+def compile_text(text: str, config: vocab.BuildConfig | None = None) -> mir.Program:
     return perceus.apply(mir.lower(tir.specialize(elaborate_text(text, config))))
 
 
-def load_program(files: dict[str, str], entry: str = "app/main.volute") -> mir.Program:
+def load_program(
+    files: dict[str, str],
+    entry: str = "app/main.volute",
+    config: vocab.BuildConfig | None = None,
+) -> mir.Program:
     """Write the files to a workspace (`src/` + entry), then lower to MIR."""
+    cfg = vocab.build_config() if config is None else config
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         for name, text in files.items():
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             (root / name).write_text(textwrap.dedent(text))
-        parsed = parser.Parser().parse_program(root / entry, root / "src")
-        checked = elaborator.elaborate(parsed, "main", vocab.DEFAULT_CONFIG)
+        parsed = parser.Parser().parse_program(root / entry, root / "src", cfg)
+        checked = elaborator.elaborate(parsed, "main")
         return perceus.apply(mir.lower(tir.specialize(checked)))
 
 

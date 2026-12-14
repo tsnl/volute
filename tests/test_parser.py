@@ -55,11 +55,13 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(made.fields[0].name, "area")
         # A parameter's type may be left to the type expected of the function,
         # and `_` binds nothing.
-        self.assertEqual((area.params[0].name, area.params[0].type), ("it", None))
+        assert area.round is not None
+        self.assertEqual((area.round[0].name, area.round[0].type), ("it", None))
         ignored = expect(
             expect(named.value, ast.ConstructionExpr).fields[0].value, ast.LambdaExpr
         )
-        self.assertIsNone(ignored.params[0].name)
+        assert ignored.round is not None
+        self.assertIsNone(ignored.round[0].name)
 
     def test_literal_values_fmt_and_include_str(self) -> None:
         values = {
@@ -98,34 +100,30 @@ class ParserTests(unittest.TestCase):
             parse_expr("λ [T: Type, impl s: Shape(T)] (shape: T, _: i32) Text => s"),
             ast.LambdaExpr,
         )
-        described = [
-            (p.name, p.is_square, p.is_impl, p.type is not None)
-            for p in function.params
-        ]
         self.assertEqual(
-            described,
-            [
-                ("T", True, False, True),
-                ("s", True, True, True),
-                ("shape", False, False, True),
-                (None, False, False, True),
-            ],
+            [(p.name, p.is_impl, p.type is not None) for p in function.square],
+            [("T", False, True), ("s", True, True)],
         )
-        self.assertTrue(function.has_round_pack)
+        assert function.round is not None
+        self.assertEqual(
+            [(p.name, p.is_impl, p.type is not None) for p in function.round],
+            [("shape", False, True), (None, False, True)],
+        )
         self.assertEqual(name_of(function.result), "Text")
         # A function with only a square pack is a value for each choice of
         # its arguments.
         square_only = expect(parse_expr("λ [T: Type] => Box(T)"), ast.LambdaExpr)
-        self.assertFalse(square_only.has_round_pack)
+        self.assertIsNone(square_only.round)
         self.assertIsNone(square_only.result)
         # After a square pack, a parenthesis opens the round pack.
         nullary = expect(parse_expr("λ [T: Type] () => 1"), ast.LambdaExpr)
-        self.assertTrue(nullary.has_round_pack)
-        self.assertEqual(len(nullary.params), 1)
+        self.assertEqual(nullary.round, ())
+        self.assertEqual(len(nullary.square), 1)
         # A function type's result follows its packs, with no colon, and
         # runs as far right as it can.
         pi = expect(parse_expr("Π (a: T, b: T) Π (c: T) bool"), ast.PiExpr)
-        self.assertEqual([p.name for p in pi.params], ["a", "b"])
+        assert pi.round is not None
+        self.assertEqual([p.name for p in pi.round], ["a", "b"])
         self.assertEqual(name_of(expect(pi.result, ast.PiExpr).result), "bool")
         curried = expect(parse_expr("λ (E: Type) => λ (A: Type) => E"), ast.LambdaExpr)
         self.assertIsInstance(curried.body, ast.LambdaExpr)
@@ -270,9 +268,9 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(made.fields[0].name, "eq")
         # A type that takes arguments needs an instance for each `Type` one.
         generic = expect(pair_eq.value, ast.LambdaExpr)
-        self.assertFalse(generic.has_round_pack)
+        self.assertIsNone(generic.round)
         self.assertEqual(
-            [(p.name, p.is_impl) for p in generic.params],
+            [(p.name, p.is_impl) for p in generic.square],
             [("A", False), ("$eq_A", True), ("n", False)],
         )
         compared = expect(shape_eq.value, ast.ConstructionExpr).fields[0].value
@@ -381,7 +379,8 @@ class ParserTests(unittest.TestCase):
             file = parser.parse(source.File(path, path.read_bytes().decode("utf-8")))
             value = expect(file.bindings[0].value, ast.LambdaExpr).body
             self.assertEqual(value.loc.span.beg.line, 1)
-            self.assertEqual(value.loc.span.beg.column, 11)
+            # Character column (0-based): `  λ () => 1;` puts `1` at char 10.
+            self.assertEqual(value.loc.span.beg.column, 10)
             self.assertEqual(file.loc.source.text.encode(), path.read_bytes())
             self.assertEqual(parser.parse(source.File(path, "")).bindings, ())
 

@@ -1242,7 +1242,7 @@
     "fields": {
       "class": {
         "multiple": true,
-        "required": false,
+        "required": true,
         "types": [
           {
             "type": "name",
@@ -4129,7 +4129,7 @@
     "fields": {
       "param": {
         "multiple": true,
-        "required": false,
+        "required": true,
         "types": [
           {
             "type": "param",

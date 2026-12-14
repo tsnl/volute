@@ -12,10 +12,10 @@ __all__ = [
     "ARCHES",
     "BINARY_CLASSES",
     "BINARY_OPERATORS",
-    "DEFAULT_CONFIG",
     "FLOATS",
     "INTEGERS",
     "INT_BITS",
+    "MAX_ARRAY_LENGTH",
     "NUMBERS",
     "OSES",
     "SIGNED",
@@ -25,13 +25,13 @@ __all__ = [
     "Arch",
     "BinaryOperator",
     "BuildConfig",
-    "OptLevel",
+    "ExprBinaryOperator",
+    "LogicalOperator",
     "Os",
     "PrimitiveType",
     "UnaryOperator",
     "binary_result",
     "build_config",
-    "can_convert",
     "float_fits",
     "host_arch",
     "host_os",
@@ -84,14 +84,32 @@ type BinaryOperator = Literal[
     "%",
 ]
 
+type LogicalOperator = Literal["and", "or"]
+
+type ExprBinaryOperator = BinaryOperator | LogicalOperator
+
 type Os = Literal["linux", "macos", "windows"]
 
 type Arch = Literal["x86_64", "aarch64"]
 
-type OptLevel = Literal["0", "1", "2", "3", "s", "z"]
-
 OSES: tuple[Os, ...] = ("linux", "macos", "windows")
 ARCHES: tuple[Arch, ...] = ("x86_64", "aarch64")
+
+INT_BITS: Mapping[PrimitiveType, int] = {
+    "i8": 8,
+    "u8": 8,
+    "i16": 16,
+    "u16": 16,
+    "i32": 32,
+    "u32": 32,
+    "i64": 64,
+    "u64": 64,
+    "usize": 64,
+}
+
+# Maximum element count of a fixed array; keeps compile-time `array.fill`
+# materialization and LLVM aggregate layouts bounded before MIR layout.
+MAX_ARRAY_LENGTH = 1 << 20
 
 SIGNED: tuple[PrimitiveType, ...] = ("i8", "i16", "i32", "i64")
 UNSIGNED: tuple[PrimitiveType, ...] = ("u8", "u16", "u32", "u64", "usize")
@@ -148,19 +166,13 @@ class BuildConfig:
     arch: Arch
     triple: str
 
-    @property
-    def exe_suffix(self) -> str:
-        return ".exe" if self.os == "windows" else ""
-
 
 def build_config(triple: str | None = None) -> BuildConfig:
     if triple is not None:
         return parse_target_triple(triple)
     os_name = host_os()
     arch = host_arch()
-    return BuildConfig(
-        os=os_name, arch=arch, triple=DEFAULT_TRIPLES[os_name].format(arch=arch)
-    )
+    return parse_target_triple(DEFAULT_TRIPLES[os_name].format(arch=arch))
 
 
 def host_os() -> Os:
@@ -168,21 +180,20 @@ def host_os() -> Os:
         return "macos"
     if sys.platform == "win32":
         return "windows"
-    return "linux"
+    if sys.platform.startswith("linux"):
+        return "linux"
+    raise ValueError(f"unsupported host OS {sys.platform!r}; pass --target explicitly")
 
 
 def host_arch() -> Arch:
     machine = platform.machine().lower()
-    return "aarch64" if machine in ("aarch64", "arm64") else "x86_64"
-
-
-DEFAULT_TRIPLES: Mapping[Os, str] = {
-    "linux": "{arch}-unknown-linux-gnu",
-    "macos": "{arch}-apple-darwin",
-    "windows": "{arch}-w64-windows-gnu",
-}
-
-DEFAULT_CONFIG = build_config()
+    if machine in ("aarch64", "arm64"):
+        return "aarch64"
+    if machine in ("x86_64", "amd64"):
+        return "x86_64"
+    raise ValueError(
+        f"unsupported host architecture {machine!r}; pass --target explicitly"
+    )
 
 
 def unary_result(operator: UnaryOperator, name: PrimitiveType) -> PrimitiveType | None:
@@ -212,10 +223,6 @@ def binary_result(
     return None
 
 
-def can_convert(source: PrimitiveType, target: PrimitiveType) -> bool:
-    return source == target or (source in NUMBERS and target in NUMBERS)
-
-
 def literal_fits(value: int, name: PrimitiveType) -> bool:
     low, high = limits(name)
     return low <= value <= high
@@ -232,6 +239,8 @@ def limits(name: PrimitiveType) -> tuple[int, int]:
 def float_fits(value: float, name: PrimitiveType) -> bool:
     if name == "f64":
         return math.isfinite(value)
+    if name != "f32":
+        return False
     try:
         rounded = struct.unpack("<f", struct.pack("<f", value))[0]
     except OverflowError:
@@ -240,20 +249,14 @@ def float_fits(value: float, name: PrimitiveType) -> bool:
 
 
 #
-# Target triple parsing and primitive widths
+# Target triple parsing
 #
 
 
-INT_BITS: Mapping[PrimitiveType, int] = {
-    "i8": 8,
-    "u8": 8,
-    "i16": 16,
-    "u16": 16,
-    "i32": 32,
-    "u32": 32,
-    "i64": 64,
-    "u64": 64,
-    "usize": 64,
+DEFAULT_TRIPLES: Mapping[Os, str] = {
+    "linux": "{arch}-unknown-linux-gnu",
+    "macos": "{arch}-apple-darwin",
+    "windows": "{arch}-w64-windows-gnu",
 }
 
 

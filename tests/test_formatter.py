@@ -325,12 +325,12 @@ class FormatterTests(unittest.TestCase):
               Dot,
             };
 
-            # After x.
             f = λ (
+              # After x.
               x: i32,
-              # After the parenthesis.
               y: i32,
             ) i32 => (
+              # After the parenthesis.
               # After a.
               a = g(x);
               # Above b.
