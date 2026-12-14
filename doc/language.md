@@ -107,6 +107,10 @@ A parameter named `_` is not bound.
 
 ## Effects
 
+The [ambient parameters proposal](ambient-parameters.md) explores how to
+express handlers with structs and functions. The rules below describe the
+current compiler.
+
 A function has an **effect** when a call of it does what its result does not
 show: it prints, reads a clock, or changes something the host holds. Such a
 function says so on its first line. `λ!` is a function with an effect, and
