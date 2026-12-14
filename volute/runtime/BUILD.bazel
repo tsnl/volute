@@ -19,6 +19,10 @@ cc_library(
         "-fexceptions",
     ],
     includes = ["."],
-    linkopts = ["-lm"],
+    linkopts = ["-lm"] + select({
+        "//bazel:linux_x86_64": ["-lpthread"],
+        "//bazel:linux_aarch64": ["-lpthread"],
+        "//conditions:default": [],
+    }),
     visibility = ["//visibility:public"],
 )

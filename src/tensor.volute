@@ -140,7 +140,7 @@ mean_all = λ [T: Type, impl t: Tensor(T)] (it: T) T => t.sum_all(it) / f32(nume
 
 t = λ [T: Type, impl k: Tensor(T)] (it: T) T => (
   n = ndim(it);
-  k.transpose(it, n - 2, n - 1)
+  if (n < 2) trap() else k.transpose(it, n - 2, n - 1)
 );
 
 sigmoid = λ [T: Type, impl t: Tensor(T)] (it: T) T => (
@@ -165,4 +165,4 @@ zeros = λ [C: Type, T: Type, impl c: TensorContext(C, T)] (ctx: C, dims: Span(u
 
 ones = λ [C: Type, T: Type, impl c: TensorContext(C, T)] (ctx: C, dims: Span(usize)) T => c.full(ctx, dims, 1.0);
 
-scalar = λ [C: Type, T: Type, impl c: TensorContext(C, T)] (ctx: C, value: f32) T => c.full(ctx, span.alloc(0, the(usize, 0)), value);
+scalar = λ [C: Type, T: Type, impl c: TensorContext(C, T)] (ctx: C, value: f32) T => c.full(ctx, span.empty(), value);

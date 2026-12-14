@@ -1,14 +1,17 @@
 # Immutable UTF-8 text, and the typeclass `fmt` shows values with.
 
-export { Text, Display, len, byte, concat, join }
+export { Text, Display, print, len, byte, concat, join, join_span }
 
 import {
-  prelude.core { Eq }
+  prelude.core { Eq, Ord }
   prelude.span
 }
 
 # Immutable UTF-8 text.
 Text = struct { bytes: Span(u8) };
+
+# Write UTF-8 text to standard output.
+print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
 
 len = λ (it: Text) usize => span.len(it.bytes);
 
@@ -17,10 +20,18 @@ byte = λ (it: Text, index: usize) u8 => it.bytes[index];
 # The texts of `parts`, one after another. `fmt` is written with it.
 join = intrinsic Π [n: usize] (parts: Arr(Text, n)) Text from "text_join";
 
+# The texts of `parts`, joined in a single allocation.
+join_span = intrinsic Π (parts: Span(Text)) Text from "text_join_span";
+
 concat = λ (a: Text, b: Text) Text => join([a, b]);
 
-impl _ = Eq(Text) {
-  eq = extern Π (a: Text, b: Text) bool from "volute_text_eq",
+text_eq = extern Π (a: Text, b: Text) bool from "volute_text_eq";
+
+impl _ = Eq(Text) { eq = text_eq };
+
+impl _ = Ord(Text) {
+  eq = Eq(Text) { eq = text_eq },
+  lt = extern Π (a: Text, b: Text) bool from "volute_text_lt",
 };
 
 # What `fmt` can hold: `fmt("n = {}\n", n)` puts `n`'s `display` where the

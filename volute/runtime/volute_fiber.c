@@ -3,6 +3,7 @@
 #include "volute_fiber.h"
 #include "volute_runtime.h"
 
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -13,6 +14,7 @@
 #if defined(_WIN32)
 #include <windows.h>
 #else
+#include <pthread.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #endif
@@ -24,6 +26,8 @@
 enum {
     VOLUTE_MIN_STACK_SIZE = 65536,
     VOLUTE_STACK_POOL_CAP = 16,
+    VOLUTE_STACK_POOL_MAX_BYTES = 16u * 1024u * 1024u,
+    VOLUTE_STACK_MADV_THRESHOLD = 256u * 1024u,
 };
 
 typedef struct VoluteStack {
@@ -31,16 +35,28 @@ typedef struct VoluteStack {
     size_t total_size;
     size_t usable_size;
     void *top;
+    struct VoluteStack *prev;
     struct VoluteStack *next;
 } VoluteStack;
 
 typedef struct VoluteStackPool {
     VoluteStack *head;
+    VoluteStack *tail;
     size_t count;
+    size_t total_bytes;
     bool atexit_registered;
 } VoluteStackPool;
 
-static VoluteStackPool volute_stack_pool = { NULL, 0, false };
+static VoluteStackPool volute_stack_pool = { NULL, NULL, 0, 0, false };
+#if defined(_WIN32)
+static SRWLOCK volute_stack_pool_lock = SRWLOCK_INIT;
+static void volute_pool_acquire(void) { AcquireSRWLockExclusive(&volute_stack_pool_lock); }
+static void volute_pool_release(void) { ReleaseSRWLockExclusive(&volute_stack_pool_lock); }
+#else
+static pthread_mutex_t volute_stack_pool_lock = PTHREAD_MUTEX_INITIALIZER;
+static void volute_pool_acquire(void) { pthread_mutex_lock(&volute_stack_pool_lock); }
+static void volute_pool_release(void) { pthread_mutex_unlock(&volute_stack_pool_lock); }
+#endif
 
 static size_t volute_page_size(void) {
 #if defined(_WIN32)
@@ -66,15 +82,36 @@ static void volute_stack_unmap(VoluteStack *stack) {
     free(stack);
 }
 
+static void volute_pool_unlink_locked(VoluteStack *stack) {
+    if (stack->prev != NULL) {
+        stack->prev->next = stack->next;
+    } else {
+        volute_stack_pool.head = stack->next;
+    }
+    if (stack->next != NULL) {
+        stack->next->prev = stack->prev;
+    } else {
+        volute_stack_pool.tail = stack->prev;
+    }
+    stack->prev = NULL;
+    stack->next = NULL;
+    volute_stack_pool.count--;
+    volute_stack_pool.total_bytes -= stack->total_size;
+}
+
 static void volute_stack_pool_drain(void) {
+    volute_pool_acquire();
     VoluteStack *cur = volute_stack_pool.head;
+    volute_stack_pool.head = NULL;
+    volute_stack_pool.tail = NULL;
+    volute_stack_pool.count = 0;
+    volute_stack_pool.total_bytes = 0;
+    volute_pool_release();
     while (cur != NULL) {
         VoluteStack *nxt = cur->next;
         volute_stack_unmap(cur);
         cur = nxt;
     }
-    volute_stack_pool.head = NULL;
-    volute_stack_pool.count = 0;
 }
 
 static VoluteStack *volute_stack_acquire(size_t requested) {
@@ -88,17 +125,15 @@ static VoluteStack *volute_stack_acquire(size_t requested) {
     }
     size_t usable = volute_round_up(requested, page);
 
-    VoluteStack **link = &volute_stack_pool.head;
-    while (*link != NULL) {
-        if ((*link)->usable_size == usable) {
-            VoluteStack *found = *link;
-            *link = found->next;
-            found->next = NULL;
-            volute_stack_pool.count--;
-            return found;
+    volute_pool_acquire();
+    for (VoluteStack *cur = volute_stack_pool.head; cur != NULL; cur = cur->next) {
+        if (cur->usable_size == usable) {
+            volute_pool_unlink_locked(cur);
+            volute_pool_release();
+            return cur;
         }
-        link = &(*link)->next;
     }
+    volute_pool_release();
 
     size_t total = usable + page;
 #if defined(_WIN32)
@@ -134,9 +169,17 @@ static VoluteStack *volute_stack_acquire(size_t requested) {
     stack->total_size = total;
     stack->usable_size = usable;
     stack->top = (uint8_t *)mem + total;
+    stack->prev = NULL;
     stack->next = NULL;
+
+    bool register_atexit = false;
+    volute_pool_acquire();
     if (!volute_stack_pool.atexit_registered) {
         volute_stack_pool.atexit_registered = true;
+        register_atexit = true;
+    }
+    volute_pool_release();
+    if (register_atexit) {
         atexit(volute_stack_pool_drain);
     }
     return stack;
@@ -146,13 +189,43 @@ static void volute_stack_release(VoluteStack *stack) {
     if (stack == NULL) {
         return;
     }
-    if (volute_stack_pool.count < VOLUTE_STACK_POOL_CAP) {
-        stack->next = volute_stack_pool.head;
-        volute_stack_pool.head = stack;
-        volute_stack_pool.count++;
+    if (stack->total_size > VOLUTE_STACK_POOL_MAX_BYTES) {
+        volute_stack_unmap(stack);
         return;
     }
-    volute_stack_unmap(stack);
+#if !defined(_WIN32)
+    if (stack->usable_size >= VOLUTE_STACK_MADV_THRESHOLD) {
+        size_t page = stack->total_size - stack->usable_size;
+        (void)madvise((uint8_t *)stack->mapping + page, stack->usable_size, MADV_DONTNEED);
+    }
+#endif
+    VoluteStack *evicted = NULL;
+    volute_pool_acquire();
+    while (volute_stack_pool.tail != NULL &&
+           (volute_stack_pool.count >= VOLUTE_STACK_POOL_CAP ||
+            volute_stack_pool.total_bytes + stack->total_size > VOLUTE_STACK_POOL_MAX_BYTES)) {
+        VoluteStack *lru = volute_stack_pool.tail;
+        volute_pool_unlink_locked(lru);
+        lru->next = evicted;
+        evicted = lru;
+    }
+    stack->prev = NULL;
+    stack->next = volute_stack_pool.head;
+    if (volute_stack_pool.head != NULL) {
+        volute_stack_pool.head->prev = stack;
+    } else {
+        volute_stack_pool.tail = stack;
+    }
+    volute_stack_pool.head = stack;
+    volute_stack_pool.count++;
+    volute_stack_pool.total_bytes += stack->total_size;
+    volute_pool_release();
+
+    while (evicted != NULL) {
+        VoluteStack *nxt = evicted->next;
+        volute_stack_unmap(evicted);
+        evicted = nxt;
+    }
 }
 
 /*
@@ -208,8 +281,8 @@ typedef struct VoluteTrampoline {
     VoluteFiber *tail;
 } VoluteTrampoline;
 
-static VoluteFiber *volute_current_fiber = NULL;
-static VoluteTrampoline *volute_current_trampoline = NULL;
+static _Thread_local VoluteFiber *volute_current_fiber = NULL;
+static _Thread_local VoluteTrampoline *volute_current_trampoline = NULL;
 
 static const _Unwind_Exception_Class VOLUTE_UNWIND_CLASS =
     ((uint64_t)'V' << 56) | ((uint64_t)'O' << 48) | ((uint64_t)'L' << 40) |
@@ -320,9 +393,12 @@ static void volute_trampoline_scope_clear(int *unused) {
 }
 
 static void *volute_alloc_counted(size_t size, const char *type_name) {
-    int64_t *rc = (int64_t *)volute_alloc(sizeof(int64_t) + size, 8, type_name);
-    *rc = 1;
-    return rc + 1;
+    uint8_t *base = (uint8_t *)volute_alloc(
+        VOLUTE_RC_HEADER_BYTES + size, VOLUTE_RC_HEADER_BYTES, type_name
+    );
+    _Atomic int64_t *rc = (_Atomic int64_t *)base;
+    atomic_init(rc, 1);
+    return base + VOLUTE_RC_HEADER_BYTES;
 }
 
 static void *volute_alloc_cont(VoluteFiber *fiber) {
@@ -491,19 +567,23 @@ void volute_task_run(void *task_host_ref) {
             task->payload_size > 0 ? (uint8_t *)task + task->payload_offset : NULL;
         fiber->state = VOLUTE_FIBER_READY;
         fiber->ctx = volute_fcontext_make(
-            fiber->stack->top, fiber->stack->usable_size, volute_fiber_entry
+            fiber->stack->top,
+            fiber->stack->usable_size,
+            fiber->stack->total_size,
+            volute_fiber_entry
         );
         volute_trampoline_drive(fiber);
     } else {
         VoluteFiber *fiber = task->fiber;
         task->fiber = NULL;
-        if (task->payload_size > 0 && fiber->resume_slot != NULL) {
-            memcpy(
-                fiber->resume_slot,
-                (uint8_t *)task + task->payload_offset,
-                task->payload_size
-            );
-            fiber->resume_drop_fn = task->drop_fn;
+        if (task->payload_size > 0) {
+            void *payload = (uint8_t *)task + task->payload_offset;
+            if (fiber->resume_slot != NULL) {
+                memcpy(fiber->resume_slot, payload, task->payload_size);
+                fiber->resume_drop_fn = task->drop_fn;
+            } else if (task->drop_fn != NULL) {
+                task->drop_fn(payload);
+            }
         }
         task->drop_fn = NULL;
         fiber->state = VOLUTE_FIBER_READY;
@@ -518,9 +598,13 @@ void volute_cont_resume(
     VoluteDropFn drop_fn
 ) {
     VoluteFiber *fiber = volute_cont_take((VoluteCont *)cont_ptr, "cont.resume");
-    if (value_size > 0 && fiber->resume_slot != NULL && value_ptr != NULL) {
-        memcpy(fiber->resume_slot, value_ptr, value_size);
-        fiber->resume_drop_fn = drop_fn;
+    if (value_size > 0 && value_ptr != NULL) {
+        if (fiber->resume_slot != NULL) {
+            memcpy(fiber->resume_slot, value_ptr, value_size);
+            fiber->resume_drop_fn = drop_fn;
+        } else if (drop_fn != NULL) {
+            drop_fn((void *)value_ptr);
+        }
     }
     fiber->state = VOLUTE_FIBER_READY;
     volute_trampoline_drive(fiber);

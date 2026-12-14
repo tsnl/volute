@@ -1,8 +1,14 @@
 #ifndef VOLUTE_RUNTIME_H
 #define VOLUTE_RUNTIME_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+
+enum {
+    VOLUTE_RC_HEADER_BYTES = 8,
+    VOLUTE_SPAN_HEADER_BYTES = 16,
+};
 
 #ifndef VOLUTE_HOST_REF_DEFINED
 #define VOLUTE_HOST_REF_DEFINED
@@ -26,7 +32,8 @@ size_t volute_report_leaks(void);
 
 /* Core host I/O and text helpers (defined in volute_runtime.c). */
 void volute_runtime__print_utf8(const VoluteSpan *span);
-uint32_t volute_text_eq(const VoluteSpan *a, const VoluteSpan *b);
+bool volute_text_eq(const VoluteSpan *a, const VoluteSpan *b);
+bool volute_text_lt(const VoluteSpan *a, const VoluteSpan *b);
 void volute_text_join(VoluteSpan *out, const VoluteSpan *parts, size_t count);
 void volute_format_i64(VoluteSpan *out, int64_t value);
 void volute_format_u64(VoluteSpan *out, uint64_t value);

@@ -45,9 +45,10 @@ gpu_full = λ (ctx: GpuContext, dims: Span(usize), value: f32) GpuTensor => (
 );
 
 # Immediate strided f32 tensor resident in a wgpu-native storage buffer.
-GpuTensor = struct { ctx: GpuContext, buf: WgpuBuffer, shape: Span(usize), strides: Span(i64), offset: usize };
+# `buf` precedes `ctx` so Perceus drops the buffer before the device context.
+GpuTensor = struct { buf: WgpuBuffer, ctx: GpuContext, shape: Span(usize), strides: Span(i64), offset: usize };
 
-gpu_dense = λ (ctx: GpuContext, buf: WgpuBuffer, dims: Span(usize)) GpuTensor => GpuTensor { ctx = ctx, buf = buf, shape = dims, strides = contiguous_strides(dims), offset = 0 };
+gpu_dense = λ (ctx: GpuContext, buf: WgpuBuffer, dims: Span(usize)) GpuTensor => GpuTensor { buf = buf, ctx = ctx, shape = dims, strides = contiguous_strides(dims), offset = 0 };
 
 gpu_contiguous = λ (it: GpuTensor) GpuTensor => if (it.offset == 0 and is_contiguous(it.shape, it.strides)) it else gpu_unary(it, GpuUnaryOp.Copy);
 
@@ -113,15 +114,15 @@ impl _ = Tensor(GpuTensor) {
   eq_mask = λ (it, other) => gpu_binary(it, other, GpuBinaryOp.EqMask),
   reshape = gpu_reshape,
   transpose = λ (it, dim0, dim1) => GpuTensor {
-    ctx = it.ctx,
     buf = it.buf,
+    ctx = it.ctx,
     shape = swap_axes(it.shape, dim0, dim1),
     strides = swap_strides(it.strides, dim0, dim1),
     offset = it.offset,
   },
   broadcast_to = λ (it, dims) => (
     strides = broadcast_strides(it.shape, it.strides, dims);
-    GpuTensor { ctx = it.ctx, buf = it.buf, shape = dims, strides = strides, offset = it.offset }
+    GpuTensor { buf = it.buf, ctx = it.ctx, shape = dims, strides = strides, offset = it.offset }
   ),
   sum_keepdim = λ (it, axis) => gpu_reduce_axis(it, axis, GpuReduceOp.Sum),
   sum_all = gpu_sum_all,
@@ -136,8 +137,8 @@ gpu_reshape = λ (it: GpuTensor, dims: Span(usize)) GpuTensor =>
   else (
     base = if (is_contiguous(it.shape, it.strides)) it else gpu_contiguous(it);
     GpuTensor {
-      ctx = base.ctx,
       buf = base.buf,
+      ctx = base.ctx,
       shape = dims,
       strides = contiguous_strides(dims),
       offset = base.offset,
@@ -210,8 +211,8 @@ gpu_unary = λ (x: GpuTensor, op: GpuUnaryOp) GpuTensor => (
           20,
           x.buf,
           out_buf,
-          groups(n, 64),
-          1,
+          groups_x(n, 64),
+          groups_y(n, 64),
           1,
         )
       ) else
@@ -253,8 +254,8 @@ gpu_binary = λ (a: GpuTensor, b: GpuTensor, op: GpuBinaryOp) GpuTensor =>
             a.buf,
             b.buf,
             out_buf,
-            groups(n, 64),
-            1,
+            groups_x(n, 64),
+            groups_y(n, 64),
             1,
           )
         ) else
@@ -290,7 +291,11 @@ gpu_binary_scalar = λ (a: GpuTensor, s: f32, op: GpuBinaryOp) GpuTensor => (
 
 gpu_reduce_axis = λ (x: GpuTensor, axis: usize, op: GpuReduceOp) GpuTensor => (
   rank = span.len(x.shape);
-  if (rank > 8 or axis >= rank or x.shape[axis] == 0)
+  empty_max = match (op) {
+    GpuReduceOp.Max => x.shape[axis] == 0,
+    GpuReduceOp.Sum => false,
+  };
+  if (rank > 8 or axis >= rank or empty_max)
     trap()
   else (
     out_shape = replace_axis(x.shape, axis, 1);
@@ -314,8 +319,8 @@ gpu_reduce_axis = λ (x: GpuTensor, axis: usize, op: GpuReduceOp) GpuTensor => (
           22,
           x.buf,
           out_buf,
-          groups(out_n, 64),
-          1,
+          groups_x(out_n, 64),
+          groups_y(out_n, 64),
           1,
         )
       ) else
@@ -339,7 +344,7 @@ gpu_sum_all = λ (x: GpuTensor) GpuTensor => (
     p = pack_shape(p, 3, x.shape, 0);
     p = pack_strides(p, 11, x.strides, 0);
     dispatch2(x.ctx.device, pipeline_code(GpuPipeline.SumAll), span.raw(p), 19, x.buf, out_buf, 1, 1, 1);
-    gpu_dense(x.ctx, out_buf, span.alloc(0, the(usize, 0)))
+    gpu_dense(x.ctx, out_buf, span.empty())
   )
 );
 
@@ -404,6 +409,16 @@ pack_shape = λ (dst: Span(i32), base: usize, dims: Span(usize), i: usize) Span(
 pack_strides = λ (dst: Span(i32), base: usize, strides: Span(i64), i: usize) Span(i32) => if (i >= span.len(strides)) dst else pack_strides(span.set(dst, base + i, i32(strides[i])), base, strides, i + 1);
 
 groups = λ (n: usize, wg: usize) u32 => u32((n + wg - 1) / wg);
+
+groups_x = λ (n: usize, wg: usize) u32 => (
+  total = (n + wg - 1) / wg;
+  if (total > 65535) 65535 else u32(total)
+);
+
+groups_y = λ (n: usize, wg: usize) u32 => (
+  total = (n + wg - 1) / wg;
+  if (total > 65535) u32((total + 65534) / 65535) else 1
+);
 
 #
 # wgpu-native FFI

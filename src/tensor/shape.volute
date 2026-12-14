@@ -10,7 +10,7 @@ contiguous_strides = λ (shape: Span(usize)) Span(i64) => (
   contiguous_strides_loop(shape, span.alloc(n, the(i64, 0)), n, 1)
 );
 
-is_contiguous = λ (shape: Span(usize), strides: Span(i64)) bool => is_contiguous_loop(shape, strides, span.len(shape), 1);
+is_contiguous = λ (shape: Span(usize), strides: Span(i64)) bool => if (shape_numel(shape) == 0) true else is_contiguous_loop(shape, strides, span.len(shape), 1);
 
 broadcast = λ (a: Span(usize), b: Span(usize)) Span(usize) => (
   na = span.len(a);
@@ -75,12 +75,27 @@ remove_axis = λ (shape: Span(usize), axis: usize) Span(usize) => (
   if (axis >= n) trap() else remove_axis_loop(shape, axis, span.alloc(n - 1, the(usize, 0)), 0, 0)
 );
 
-format_shape = λ (shape: Span(usize)) Text => if (span.len(shape) == 0) "[]" else format_loop(shape, 0, "[");
+format_shape = λ (shape: Span(usize)) Text => (
+  n = span.len(shape);
+  if (n == 0)
+    "[]"
+  else (
+    parts = span.set(span.alloc(n * 2 + 1, ""), 0, "[");
+    text.join_span(format_parts(shape, parts, 0))
+  )
+);
 
 #
 # Loops
 #
-numel_loop = λ (shape: Span(usize), i: usize, total: usize) usize => if (i >= span.len(shape)) total else numel_loop(shape, i + 1, total * shape[i]);
+numel_loop = λ (shape: Span(usize), i: usize, total: usize) usize =>
+  if (i >= span.len(shape))
+    total
+  else (
+    d = shape[i];
+    max_usize = the(usize, 0) - 1;
+    if (d != 0 and total > max_usize / d) trap() else numel_loop(shape, i + 1, total * d)
+  );
 
 contiguous_strides_loop = λ (shape: Span(usize), out: Span(i64), i: usize, stride: i64) Span(i64) =>
   if (i == 0)
@@ -153,8 +168,9 @@ remove_axis_loop = λ (shape: Span(usize), axis: usize, out: Span(usize), i: usi
   else
     remove_axis_loop(shape, axis, out, i + 1, j);
 
-format_loop = λ (shape: Span(usize), i: usize, acc: Text) Text => (
-  sep = if (i + 1 < span.len(shape)) ", " else "]";
-  next = text.concat(text.concat(acc, fmt("{}", shape[i])), sep);
-  if (i + 1 >= span.len(shape)) next else format_loop(shape, i + 1, next)
+format_parts = λ (shape: Span(usize), parts: Span(Text), i: usize) Span(Text) => (
+  n = span.len(shape);
+  sep = if (i + 1 < n) ", " else "]";
+  next = span.set(span.set(parts, i * 2 + 1, fmt("{}", shape[i])), i * 2 + 2, sep);
+  if (i + 1 >= n) next else format_parts(shape, next, i + 1)
 );

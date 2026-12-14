@@ -109,7 +109,7 @@ impl _ = Tensor(CpuTensor) {
   sum_keepdim = λ (it, axis) => reduce_axis(it, axis, ReduceOp.Sum),
   sum_all = λ (it) => (
     acc = sum_all_loop(it, shape_numel(it.shape), 0, 0.0);
-    dense(span.alloc(1, acc), span.alloc(0, the(usize, 0)))
+    dense(span.alloc(1, acc), span.empty())
   ),
   max_keepdim = λ (it, axis) => reduce_axis(it, axis, ReduceOp.Max),
   matmul = cpu_matmul,
@@ -250,7 +250,11 @@ reduce_axis = λ (x: CpuTensor, axis: usize, op: ReduceOp) CpuTensor =>
     trap()
   else (
     axis_len = x.shape[axis];
-    if (axis_len == 0)
+    empty_max = match (op) {
+      ReduceOp.Max => axis_len == 0,
+      ReduceOp.Sum => false,
+    };
+    if (empty_max)
       trap()
     else (
       out_shape = replace_axis(x.shape, axis, 1);
@@ -305,7 +309,7 @@ reduce_inner = λ (
     v = data[usize(base + i64(k) * axis_stride)];
     next = match (op) {
       ReduceOp.Sum => acc + v,
-      ReduceOp.Max => if (v > acc) v else acc,
+      ReduceOp.Max => if (v > acc or v != v) v else acc,
     };
     reduce_inner(data, base, axis_stride, axis_len, op, k + 1, next)
   );
@@ -513,7 +517,12 @@ format_dim = λ (t: CpuTensor, dim: usize, pos: i64) Text =>
     fmt("{}", t.data[usize(pos)])
   else (
     count = t.shape[dim];
-    if (count == 0) "[]" else format_items(t, dim, pos, t.strides[dim], count, 0, "[")
+    if (count == 0)
+      "[]"
+    else (
+      parts = span.set(span.alloc(count * 2 + 1, ""), 0, "[");
+      text.join_span(format_items(t, dim, pos, t.strides[dim], count, 0, parts))
+    )
   );
 
 format_items = λ (
@@ -523,11 +532,11 @@ format_items = λ (
   stride: i64,
   count: usize,
   i: usize,
-  acc: Text,
-) Text => (
+  parts: Span(Text),
+) Span(Text) => (
   item_text = format_dim(t, dim + 1, pos + i64(i) * stride);
   sep = if (i + 1 < count) ", " else "]";
-  next = text.concat(text.concat(acc, item_text), sep);
+  next = span.set(span.set(parts, i * 2 + 1, item_text), i * 2 + 2, sep);
   if (i + 1 >= count) next else format_items(t, dim, pos, stride, count, i + 1, next)
 );
 
