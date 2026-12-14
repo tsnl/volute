@@ -27,3 +27,24 @@ volute_test(
     tags = ["manual"],
     deps = ["//src:vulkan"],
 )
+
+RENDER_SHADERS = [
+    "shaders/triangle.frag.spv",
+    "shaders/triangle.rchit.spv",
+    "shaders/triangle.rgen.spv",
+    "shaders/triangle.rmiss.spv",
+    "shaders/triangle.vert.spv",
+]
+
+[
+    volute_test(
+        name = "vulkan_" + entry + "_test",
+        src = "vulkan_render.volute",
+        entry = entry,
+        out = "vulkan_" + entry + ".out",
+        data = RENDER_SHADERS,
+        tags = ["manual"],
+        deps = ["//src:vulkan"],
+    )
+    for entry in ["graphics", "rays"]
+]

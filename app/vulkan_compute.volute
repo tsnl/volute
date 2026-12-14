@@ -95,6 +95,7 @@ open_device = λ! (physical_device: vulkan.PhysicalDevice, queue_family: u32) Gp
           ],
         ),
         enabled_extension_names = span.alloc(0, ""),
+        features = vulkan.no_features,
       },
     ),
   );
@@ -204,7 +205,9 @@ whole_buffer = λ (set: vulkan.DescriptorSet, binding: u32, buffer: HostBuffer) 
   dst_binding = binding,
   dst_array_element = 0,
   descriptor_type = vulkan.descriptor_type_storage_buffer,
-  buffer_info = array.span([vulkan.DescriptorBufferInfo { buffer = buffer.buffer, offset = 0, range = buffer.size }]),
+  data = vulkan.DescriptorData.Buffers {
+    values = array.span([vulkan.DescriptorBufferInfo { buffer = buffer.buffer, offset = 0, range = buffer.size }]),
+  },
 };
 
 #

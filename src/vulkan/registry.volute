@@ -17,9 +17,9 @@ emit = λ! (nodes: Span(xml.Node), index: usize) unit =>
     match (nodes[index]) {
       xml.Node.Characters { value } => (),
       xml.Node.Child { element } =>
-        if (element.name == "types" or element.name == "commands")
+        if (element.name == "types" or element.name == "commands" or element.name == "extensions")
           emit(element.children, 0)
-        else if (element.name == "enums" or element.name == "type" or element.name == "command")
+        else if (element.name == "enums" or element.name == "type" or element.name == "command" or element.name == "feature" or element.name == "extension")
           print(text.concat(declaration(element), "\n"))
         else
           (),
@@ -31,8 +31,11 @@ emit = λ! (nodes: Span(xml.Node), index: usize) unit =>
 declaration = λ (node: xml.Element) Text =>
   if (skip(node))
     ""
-  else if (node.name == "enums")
-    xml.fold(node, fmt("enums\t{}\n", attr(node, "name")), constant)
+  else if (node.name == "extension" or node.name == "feature") (
+    supported = attr(node, "supported");
+    if (supported == "disabled" or supported == "vulkansc") "" else xml.fold(node, fmt("extend\t{}\t{}\n", attr(node, "name"), attr(node, "number")), requirements)
+  ) else if (node.name == "enums")
+    xml.fold(node, fmt("enums\t{}\t{}\n", attr(node, "name"), attr(node, "bitwidth")), constant)
   else if (node.name == "command") match (xml.child(node, "proto")) {
     Option(xml.Element).None => "",
     Option(xml.Element).Some { value } => xml.fold(node, fmt("command\t{}\t{}\n", field(value, "name"), field(value, "type")), member),
@@ -44,6 +47,23 @@ declaration = λ (node: xml.Element) Text =>
     "";
 
 member = λ (rows: Text, node: xml.Element) Text => if ((node.name == "member" or node.name == "param") and !skip(node)) fmt("{}field\t{}\t{}\t{}\n", rows, field(node, "name"), field(node, "type"), attr(node, "len")) else rows;
+
+requirements = λ (rows: Text, node: xml.Element) Text => if (node.name == "require" and !skip(node)) xml.fold(node, rows, addition) else rows;
+
+addition = λ (rows: Text, node: xml.Element) Text =>
+  if (node.name != "enum" or attr(node, "extends") == "" or skip(node))
+    rows
+  else fmt(
+    "{}add\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+    rows,
+    attr(node, "extends"),
+    attr(node, "name"),
+    attr(node, "value"),
+    attr(node, "bitpos"),
+    attr(node, "extnumber"),
+    attr(node, "offset"),
+    attr(node, "dir"),
+  );
 
 constant = λ (rows: Text, node: xml.Element) Text => if (node.name == "enum" and !skip(node)) fmt("{}constant\t{}\t{}\t{}\n", rows, attr(node, "name"), attr(node, "value"), attr(node, "bitpos")) else rows;
 
