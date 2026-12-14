@@ -1738,6 +1738,7 @@ class BackendTests(unittest.TestCase):
             elaborate_text(
                 textwrap.dedent("""\
                     H = extern struct;
+                    Reading = enum { Taken { at: u64, level: u8 } };
                     probe = λ (
                       narrow: Option(i32),
                       wide: Option(u64),
@@ -1746,8 +1747,9 @@ class BackendTests(unittest.TestCase):
                       handle: Result(H, i32),
                       nothing: Result(unit, i32),
                       pointer: Option(H),
+                      alone: Reading,
                     ) => ();
-                    main = λ () => probe(trap(), trap(), trap(), trap(), trap(), trap(), trap());
+                    main = λ () => probe(trap(), trap(), trap(), trap(), trap(), trap(), trap(), trap());
                     """)
             )
         )
@@ -1769,6 +1771,8 @@ class BackendTests(unittest.TestCase):
                 "nothing": (8, 4, 4, ((4,), (4,))),
                 # An `Option` of one counted pointer is that pointer.
                 "pointer": (8, 8, 0, ((), (0,))),
+                # An enum of one case has no tag: it is a struct of its fields.
+                "alone": (16, 8, 0, ((0, 8),)),
             },
         )
         self.assertEqual(layouts["pointer"].scalar, "ptr")

@@ -24,7 +24,8 @@ typedef struct {
  * An enum is laid out as C lays out a union of structs, one for each case in
  * the order written. Each begins with a uint32_t that says which case it is,
  * 0 for the first, and goes on with the case's fields as a struct has them.
- * A field of no size takes no room.
+ * A field of no size takes no room. An enum of one case has no such number:
+ * it is that case's fields, as a struct of them is.
  *
  * One kind of enum is not laid out so: of two cases, one with no field and
  * one whose only field is an `Arc(T)`, a handle or a `Cont(T)`. It is that

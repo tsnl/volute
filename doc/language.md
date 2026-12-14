@@ -727,8 +727,10 @@ is written through a pointer that C takes first: a span in it is one that
 An enum crosses as any aggregate does, and its layout is one that C can
 write. It is a union of structs, one for each case in the order written: each
 begins with a `uint32_t` that says which case it is, 0 for the first, and goes
-on with the case's fields as a struct has them. `volute_runtime.h` writes that
-for the prelude's two, `VOLUTE_OPTION(T)` and `VOLUTE_RESULT(T, E)`:
+on with the case's fields as a struct has them. An enum of one case has no
+such number: it is laid out as a struct of that case's fields.
+`volute_runtime.h` writes the layout for the prelude's two, `VOLUTE_OPTION(T)`
+and `VOLUTE_RESULT(T, E)`:
 
 ```volute
 divided = extern Π (a: i32, b: i32) Result(i32, Text) from "host_divided";

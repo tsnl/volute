@@ -29,6 +29,12 @@ typedef union {
 
 enum { SHAPE_CIRCLE, SHAPE_RECT, SHAPE_EMPTY };
 
+/* `Reading = enum { Taken { at: u64, level: u8 } };`: one case, and so no tag. */
+typedef struct {
+    uint64_t at;
+    uint8_t level;
+} Reading;
+
 _Static_assert(sizeof(OptionI32) == 8 && sizeof(OptionU64) == 16 && sizeof(OptionText) == 32,
                "an Option is its tag and then its value, as a struct has them");
 _Static_assert(sizeof(I32OrText) == 32 && sizeof(HandleOrI32) == 16 && sizeof(UnitOrI32) == 8,
@@ -130,6 +136,11 @@ void abi_grown(Shape *out, const Shape *shape) {
         out->circle.tag = SHAPE_CIRCLE;
         out->circle.radius = 1.0f;
     }
+}
+
+void abi_doubled(Reading *out, const Reading *reading) {
+    out->at = reading->at * 2;
+    out->level = (uint8_t)(reading->level * 2);
 }
 
 uint32_t abi_sum(const OptionI32 *maybe, const I32OrText *result) {
