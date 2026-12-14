@@ -452,7 +452,7 @@ bits_name = λ (name: Text) Text => replaced(name, "Flags", "FlagBits");
 volute_type = λ (shape: Shape) Text => match (shape) {
   Shape.Scalar { volute } => volute,
   Shape.Bool => "bool",
-  Shape.Enumeration { name } => drop(name, 2),
+  Shape.Enumeration { name } => bare(name),
   Shape.Flags { name } => drop(name, 2),
   Shape.Handle { name, is_optional } => if (is_optional) fmt("Option({})", drop(name, 2)) else drop(name, 2),
   Shape.Record { name } => drop(name, 2),
@@ -760,7 +760,7 @@ value_name = λ (name: Text) Text => replaced(replaced(drop(lower(name), 3), "_b
 module_of = λ (registry: Registry) Text => text.join(
   [
     exports(registry),
-    "\nimport {\n  vulkan.base { Flags, flags, none, has, absent, only, words, make_api_version, Result, Outcome, check, Raw, made, given, done }\n}\n\n",
+    "\nimport {\n  vulkan.base { Flags, flags, none, has, absent, only, words, make_api_version, VkResult, check }\n}\n\n",
     "#\n# Public API\n#\n# Vulkan, as vk.xml has it. src/vulkan/generate.volute writes this file, and\n# doc/vulkan.md says how a name and a type here follow from one there.\n#\n",
     "#\n# Handles\n#\n",
     each(handles(registry), λ (handle: Text) => fmt("{} = extern struct;\n\n", drop(handle, 2))),
@@ -778,16 +778,16 @@ module_of = λ (registry: Registry) Text => text.join(
 
 # What is bound by hand, in place of `vkMapMemory`, whose address Volute has
 # no use for.
-module_custom = "#\n# Memory\n#\n# In place of `vkMapMemory`: copy `values` to host-visible memory from the\n# byte at `offset` on, and read `count` values back from there.\nwrite_memory_f32 = λ! (device: Device, memory: DeviceMemory, offset: u64, values: Span(f32)) Outcome(unit) => done(\"vkMapMemory\", write_memory_f32_raw(device, memory, offset, values));\n\nwrite_memory_f32_raw = extern Π! (device: Device, memory: DeviceMemory, offset: u64, values: Span(f32)) Result from \"volute_vk__write_memory_f32\";\n\nread_memory_f32 = λ! (device: Device, memory: DeviceMemory, offset: u64, count: usize) Outcome(Span(f32)) => given(\"vkMapMemory\", read_memory_f32_raw(device, memory, offset, count));\n\nread_memory_f32_raw = extern Π! (device: Device, memory: DeviceMemory, offset: u64, count: usize) Raw(Span(f32)) from \"volute_vk__read_memory_f32\";\n";
+module_custom = "#\n# Memory\n#\n# In place of `vkMapMemory`: copy `values` to host-visible memory from the\n# byte at `offset` on, and read `count` values back from there.\nwrite_memory_f32 = extern Π! (device: Device, memory: DeviceMemory, offset: u64, values: Span(f32)) Result(unit, VkResult) from \"volute_vk__write_memory_f32\";\n\nread_memory_f32 = extern Π! (device: Device, memory: DeviceMemory, offset: u64, count: usize) Result(Span(f32), VkResult) from \"volute_vk__read_memory_f32\";\n";
 
 exports = λ (registry: Registry) Text => fmt(
-  "export {{\n  Flags,\n  none,\n  has,\n  absent,\n  only,\n  words,\n  make_api_version,\n  Outcome,\n  check,\n  write_memory_f32,\n  read_memory_f32,\n{}{}{}{}{}}}\n",
+  "export {{\n  Flags,\n  none,\n  has,\n  absent,\n  only,\n  words,\n  make_api_version,\n  check,\n  write_memory_f32,\n  read_memory_f32,\n{}{}{}{}{}}}\n",
   each(handles(registry), λ (handle: Text) => fmt("  {},\n", drop(handle, 2))),
   each(
     enumerations(registry),
     λ (name: Text) => fmt(
       "  {},\n{}",
-      drop(name, 2),
+      bare(name),
       each(entries(registry, name), λ (entry: Entry) => fmt("  {},\n", value_name(entry.name))),
     ),
   ),
@@ -804,15 +804,19 @@ exports = λ (registry: Registry) Text => fmt(
   each(commands(registry), λ (command: Command) => fmt("  {},\n", command.name)),
 );
 
-# `Result` is in `vulkan.base`, with what is written with it.
+# `VkResult` is in `vulkan.base`, with what is written with it.
 enumeration_text = λ (registry: Registry, name: Text) Text => fmt(
   "{}{}",
-  if (name == "VkResult") "" else fmt("derive(Eq)\n{} = struct {{ raw: i32 }};\n\n", drop(name, 2)),
+  if (name == "VkResult") "" else fmt("derive(Eq)\n{} = struct {{ raw: i32 }};\n\n", bare(name)),
   each(
     entries(registry, name),
-    λ (entry: Entry) => fmt("{} = {} {{ raw = {} }};\n\n", value_name(entry.name), drop(name, 2), entry.value),
+    λ (entry: Entry) => fmt("{} = {} {{ raw = {} }};\n\n", value_name(entry.name), bare(name), entry.value),
   ),
 );
+
+# A type's name in Volute: Vulkan's without its `Vk`. `VkResult` keeps it,
+# since `Result` is the prelude's.
+bare = λ (name: Text) Text => if (name == "VkResult") name else drop(name, 2);
 
 flags_text = λ (registry: Registry, name: Text) Text => fmt(
   "{} = struct {{}};\n\n{} = Flags({});\n\n{}",
@@ -848,7 +852,6 @@ command_text = λ (registry: Registry, command: Command) Text => (
   inputs = inputs_of(registry, command);
   taken = kept(inputs, λ (param: Field) => is_bound(shape_of(registry, param, inputs)));
   params = separated(taken, λ (param: Field) => fmt("{}: {}", field_name(param), volute_type(shape_of(registry, param, inputs))));
-  arguments = separated(taken, field_name);
   made = made_type(registry, command);
   if (command.returns != "VkResult") fmt(
     "{} = extern {} ({}) {} from \"volute_vk__{}\";\n\n",
@@ -858,27 +861,10 @@ command_text = λ (registry: Registry, command: Command) Text => (
     made,
     command.name,
   ) else fmt(
-    "{} = λ! ({}) Outcome({}) => {}(\"{}\", {}_raw({}));\n\n{}_raw = extern Π! ({}) {} from \"volute_vk__{}\";\n\n",
+    "{} = extern Π! ({}) Result({}, VkResult) from \"volute_vk__{}\";\n\n",
     command.name,
     params,
     made,
-    if (made == "unit")
-      "done"
-    else if (makes_one_handle(registry, command))
-      "made"
-    else
-      "given",
-    command.c_name,
-    command.name,
-    arguments,
-    command.name,
-    params,
-    if (made == "unit")
-      "Result"
-    else if (makes_one_handle(registry, command))
-      fmt("Raw(Option({}))", made)
-    else
-      fmt("Raw({})", made),
     command.name,
   )
 );
@@ -889,7 +875,6 @@ command_text = λ (registry: Registry, command: Command) Text => (
 bridge_of = λ (registry: Registry) Text => text.join(
   [
     "/* The commands of `vulkan`, as vk.xml has them: src/vulkan/generate.volute\n   writes this file. A struct here is the Volute record of the same name, field\n   for field, and a handle in one is the address of its VoluteHostRef. */\n\n#include \"bridge.h\"\n\n",
-    "typedef struct {\n    int32_t result;\n    void *value;\n} MadeHandle;\n\ntypedef struct {\n    int32_t result;\n    VoluteSpan value;\n} MadeSpan;\n\n",
     fmt(
       "const char *result_name(int32_t result) {{\n    switch (result) {{\n{}    default: return \"a VkResult that vk.xml has no name for\";\n    }}\n}}\n\n",
       each(entries(registry, "VkResult"), λ (entry: Entry) => fmt("    case {}: return \"{}\";\n", entry.value, entry.name)),
@@ -1199,11 +1184,11 @@ out_param = λ (registry: Registry, command: Command, output: Output, fails: boo
   made = made_field(registry, command);
   none = vec.empty(Text);
   if (fails and made.c_name == "")
-    vec.push(none, "int32_t *out")
+    vec.push(none, "UnitResult *out")
   else if (fails and makes_one_handle(registry, command))
-    vec.push(none, "MadeHandle *out")
+    vec.push(none, "HandleResult *out")
   else if (fails)
-    vec.push(none, "MadeSpan *out")
+    vec.push(none, "SpanResult *out")
   else if (made.c_name == "" or makes_one_handle(registry, command))
     none
   else if (made.count == "")
@@ -1267,7 +1252,7 @@ call_text = λ (command: Command, output: Output, made: Text, counted: Text) Tex
 );
 
 output_code = λ (registry: Registry, command: Command, output: Output, fails: bool) Text => match (output) {
-  Output.Nothing => if (fails) fmt("    *out = {};\n", call_text(command, output, "", "")) else fmt("    {};\n", call_text(command, output, "", "")),
+  Output.Nothing => if (fails) fmt("    VkResult result = {};\n    out->tag = VOLUTE_OK;\n{}\n", call_text(command, output, "", ""), failed) else fmt("    {};\n", call_text(command, output, "", "")),
   Output.One { made } =>
     if (!is_handle(registry, made.type)) fmt(
       "    {} made;\n    memset(&made, 0, sizeof made);\n    {};\n    from_{}(out, &made);\n",
@@ -1275,9 +1260,10 @@ output_code = λ (registry: Registry, command: Command, output: Output, fails: b
       call_text(command, output, "&made", ""),
       drop(canonical(registry, made.type), 2),
     ) else if (fails) fmt(
-      "    {} made = VK_NULL_HANDLE;\n    out->result = {};\n    out->value = NULL;\n    if (out->result >= 0) {{\n{}{}        out->value = boxed(object);\n    }}\n",
+      "    {} made = VK_NULL_HANDLE;\n    VkResult result = {};\n{} else {{\n{}{}        out->ok.tag = VOLUTE_OK;\n        out->ok.value = boxed(object);\n    }}\n",
       made.type,
       call_text(command, output, "&made", ""),
+      failed,
       object_code(registry, command, made, "made"),
       on_made(command.c_name),
     ) else fmt(
@@ -1287,20 +1273,22 @@ output_code = λ (registry: Registry, command: Command, output: Output, fails: b
       dedented(object_code(registry, command, made, "made")),
     ),
   Output.Sized { made } => fmt(
-    "    memset(out, 0, sizeof *out);\n    uint32_t count = vk_{};\n    {} *made = call_allocate(call, count, sizeof *made);\n    out->result = {};\n    if (out->result >= 0) {{\n{}    }}\n",
+    "    uint32_t count = vk_{};\n    {} *made = call_allocate(call, count, sizeof *made);\n    VkResult result = {};\n{} else {{\n        out->ok.tag = VOLUTE_OK;\n{}    }}\n",
     made.count,
     made.type,
     call_text(command, output, "made", ""),
-    objects_code(registry, command, made, "&out->value"),
+    failed,
+    objects_code(registry, command, made, "&out->ok.value"),
   ),
   Output.Counted { count, made } => text.join(
     [
       fmt("    uint32_t count = 0;\n    {} *made = NULL;\n", made.type),
       if (fails) fmt(
-        "    memset(out, 0, sizeof *out);\n    do {{\n        out->result = {};\n        if (out->result < 0) break;\n        made = call_allocate(call, count, sizeof *made);\n        out->result = {};\n    }} while (out->result == VK_INCOMPLETE);\n    if (out->result >= 0) {{\n{}    }}\n",
+        "    VkResult result;\n    do {{\n        result = {};\n        if (result < 0) break;\n        made = call_allocate(call, count, sizeof *made);\n        result = {};\n    }} while (result == VK_INCOMPLETE);\n{} else {{\n        out->ok.tag = VOLUTE_OK;\n{}    }}\n",
         call_text(command, output, "NULL", "&count"),
         call_text(command, output, "made", "&count"),
-        counted_code(registry, command, made, "&out->value"),
+        failed,
+        counted_code(registry, command, made, "&out->ok.value"),
       ) else fmt(
         "    {};\n    made = call_allocate(call, count, sizeof *made);\n    {};\n    {{\n{}    }}\n",
         call_text(command, output, "NULL", "&count"),
@@ -1310,6 +1298,10 @@ output_code = λ (registry: Registry, command: Command, output: Output, fails: b
     ],
   ),
 };
+
+# What the C of a command writes where Vulkan's `result` is an error: the
+# `Err` of a `Result`.
+failed = "    if (result < 0) {\n        out->err.tag = VOLUTE_ERR;\n        out->err.error = result;\n    }";
 
 counted_code = λ (registry: Registry, command: Command, made: Field, target: Text) Text =>
   if (is_handle(registry, made.type))

@@ -39,7 +39,7 @@ registry by this table.
 | An enum, `VkDescriptorType` | A struct of its number, `DescriptorType`, and a value for each of its values, `descriptor_type_storage_buffer` |
 | `VK_BUFFER_USAGE_STORAGE_BUFFER_BIT` | `buffer_usage_storage_buffer` |
 | `vkDestroy…` and `vkFree…` | Nothing: see [Lifetimes](#lifetimes) |
-| A `VkResult` | An `Outcome`: see [Failures](#failures) |
+| A `VkResult` that a command returns | A `Result` of what the command makes: see [Failures](#failures) |
 
 A record has every member that the table gives a type, and Volute has no
 member that may be left out, so a call writes each one:
@@ -68,30 +68,46 @@ unmap.
 
 ## Failures
 
-A command that returns a `VkResult` gives an `Outcome` of what it makes:
+A command that returns a `VkResult` gives a `Result` of what it makes, with
+the `VkResult` for its error:
 
 ```volute
-Outcome = λ (T: Type) => enum { Success { value: T }, Failure { command: Text, result: Result } };
+create_buffer = extern Π! (device: Device, create_info: BufferCreateInfo) Result(Buffer, VkResult) from "volute_vk__create_buffer";
 ```
 
-`Result` is the `VkResult`, with the registry's values: `error_device_lost`,
-`error_out_of_pool_memory`. A program may look at a failure, and `check` is for
+`VkResult` has the registry's values: `error_device_lost`,
+`error_out_of_pool_memory`. It is the one type that keeps its `Vk`, since
+`Result` is the prelude's. A program may look at a failure, and `check` is for
 one that does not: it gives what was made, and on a failure ends the program
-with `vulkan: vkCreateBuffer: VK_ERROR_OUT_OF_DEVICE_MEMORY`.
+with `vulkan: a command failed: VK_ERROR_OUT_OF_DEVICE_MEMORY`.
 
 ```volute
-describe = λ (outcome: vulkan.Outcome(vulkan.Instance)) Text => match (outcome) {
-  vulkan.Outcome(vulkan.Instance).Success => "made an instance",
-  vulkan.Outcome(vulkan.Instance).Failure { command, result } =>
-    if (result == vulkan.error_layer_not_present) "no such layer" else command,
+refused = λ (made: Result(vulkan.Instance, vulkan.VkResult)) Text => match (made) {
+  Result(vulkan.Instance, vulkan.VkResult).Ok => "made all the same",
+  Result(vulkan.Instance, vulkan.VkResult).Err { error } =>
+    if (error == vulkan.error_layer_not_present) "no such layer" else "another failure",
 };
 ```
 
-An extern gives no enum with fields: C does not know how Volute lays one out.
-So the C of a command gives a plain struct, the `VkResult` beside what was
-made, and a function in `vulkan` makes the `Outcome` of it. The same holds for
-anything a host has to give that C cannot: it gives the parts, and Volute
-puts them together.
+The C writes the `Result` itself. An enum has a layout that C can write
+([Externs](language.md#externs-and-host-interop)), and `volute_runtime.h` has
+it for a `Result` as `VOLUTE_RESULT(T, E)`, so the function that an extern
+names is all there is to a command:
+
+```c
+void volute_vk__create_buffer(HandleResult *out, void *device, const BufferCreateInfo *create_info) {
+    …
+    VkResult result = vkCreateBuffer(vk_device, vk_pCreateInfo, NULL, &made);
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    } else {
+        …
+        out->ok.tag = VOLUTE_OK;
+        out->ok.value = boxed(object);
+    }
+}
+```
 
 ## Lifetimes
 
@@ -180,7 +196,7 @@ name in that list.
 
 Three files are written by hand:
 
-- `src/vulkan/base.volute`: `Flags`, `Outcome`, and `none`, `absent`, `only`
+- `src/vulkan/base.volute`: `Flags`, `VkResult`, `check`, and `none`, `absent`, `only`
   and `words`, the bytes of a SPIR-V module as the 32-bit words Vulkan takes.
 - `src/vulkan/bridge.c`: objects and what they hold, and memory.
 - The lists at the top of the generator, for what the registry does not say:
