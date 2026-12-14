@@ -1,0 +1,24 @@
+# What `vulkan` has of the registry that it takes no driver to look at: bits
+# past the 32nd, a value that an extension numbers, and the numbers that
+# Vulkan names.
+
+import {
+  vulkan
+}
+
+main = λ! () => (
+  print(fmt("{} {}\n", vulkan.pipeline_stage_2_copy.bits, vulkan.access_2_shader_storage_write.bits));
+  print(fmt("{}\n", vulkan.access_2_transfer_read | vulkan.access_2_transfer_write == vulkan.access_2_transfer_read));
+  print(
+    fmt(
+      "{} {} {}\n",
+      vulkan.image_layout_undefined.raw,
+      vulkan.image_layout_general.raw,
+      vulkan.image_layout_present_src_khr.raw,
+    ),
+  );
+  print(fmt("{} {}\n", vulkan.error_out_of_date_khr.raw, vulkan.error_out_of_date_khr == vulkan.error_device_lost));
+  print(fmt("{} {} {}\n", vulkan.queue_family_ignored, vulkan.whole_size, vulkan.max_memory_types))
+);
+
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";

@@ -27,3 +27,43 @@ volute_test(
     tags = ["manual"],
     deps = ["//src:vulkan"],
 )
+
+PICTURE_SHADERS = [
+    "shaders/triangle.frag.spv",
+    "shaders/triangle.rchit.spv",
+    "shaders/triangle.rgen.spv",
+    "shaders/triangle.rmiss.spv",
+    "shaders/triangle.vert.spv",
+]
+
+# What each entry of vulkan_picture.volute prints: a triangle that the
+# rasterizer draws is the one that rays hit.
+PICTURES = {
+    "copied": "vulkan_picture_checks.out",
+    "drawn": "vulkan_picture_triangle.out",
+    "traced": "vulkan_picture_triangle.out",
+}
+
+[
+    volute_binary(
+        name = "vulkan_picture_" + entry,
+        src = "vulkan_picture.volute",
+        data = PICTURE_SHADERS,
+        entry = entry,
+        deps = ["//src:vulkan"],
+    )
+    for entry in PICTURES
+]
+
+[
+    volute_test(
+        name = "vulkan_picture_%s_test" % entry,
+        src = "vulkan_picture.volute",
+        out = out,
+        data = PICTURE_SHADERS,
+        entry = entry,
+        tags = ["manual"],
+        deps = ["//src:vulkan"],
+    )
+    for entry, out in PICTURES.items()
+]

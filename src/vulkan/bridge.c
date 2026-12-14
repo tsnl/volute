@@ -131,6 +131,29 @@ void *vk_handles(Call *call, const VoluteSpan *handles) {
     return vk;
 }
 
+const void **chained_at(const void **next, void *link) {
+    *next = link;
+    return (const void **)&((VkBaseOutStructure *)link)->pNext;
+}
+
+VkDeviceAddress address_of(Call *call, const DeviceAddress *given) {
+    if (!given->buffer) return given->offset;
+    Object *buffer = note(call, given->buffer->value);
+    VkBufferDeviceAddressInfo info = {
+        .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,
+        .buffer = HANDLE(VkBuffer, buffer),
+    };
+    return vkGetBufferDeviceAddress(DEVICE(buffer), &info) + given->offset;
+}
+
+VkDeviceAddress structure_address(Object *structure) {
+    VkAccelerationStructureDeviceAddressInfoKHR info = {
+        .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR,
+        .accelerationStructure = HANDLE(VkAccelerationStructureKHR, structure),
+    };
+    return vkGetAccelerationStructureDeviceAddressKHR(DEVICE(structure), &info);
+}
+
 /*
  * What the registry does not say
  */
@@ -154,9 +177,6 @@ void volute_vk__fail(const int32_t *result) {
     die("a command failed", result_name(*result));
 }
 
-/* `vkMapMemory` gives an address, which Volute has no use for: these map,
-   copy and unmap. Memory that the host cannot map, or a range past its end,
-   is VK_ERROR_MEMORY_MAP_FAILED. */
 static VkResult map(void **address, void *device, Object *memory, uint64_t offset, uint64_t size) {
     if (!memory->is_mappable || offset > memory->size || size > memory->size - offset) {
         return VK_ERROR_MEMORY_MAP_FAILED;
@@ -164,30 +184,31 @@ static VkResult map(void **address, void *device, Object *memory, uint64_t offse
     return vkMapMemory(HANDLE(VkDevice, device), HANDLE(VkDeviceMemory, memory), offset, size, 0, address);
 }
 
-void volute_vk__write_memory_f32(UnitResult *out, void *device, void *memory, uint64_t offset, const VoluteSpan *values) {
+void write_memory(UnitResult *out, void *device, void *memory, uint64_t offset, const void *data, size_t size) {
     void *address;
-    VkResult result = values->len ? map(&address, device, memory, offset, values->len * sizeof(float)) : VK_SUCCESS;
+    VkResult result = size ? map(&address, device, memory, offset, size) : VK_SUCCESS;
     out->tag = VOLUTE_OK;
     if (result < 0) {
         out->err.tag = VOLUTE_ERR;
         out->err.error = result;
-    } else if (values->len) {
-        memcpy(address, values->data, values->len * sizeof(float));
+    } else if (size) {
+        memcpy(address, data, size);
         vkUnmapMemory(HANDLE(VkDevice, device), HANDLE(VkDeviceMemory, memory));
     }
 }
 
-void volute_vk__read_memory_f32(SpanResult *out, void *device, void *memory, uint64_t offset, size_t count) {
+void read_memory(SpanResult *out, void *device, void *memory, uint64_t offset, size_t count, size_t size,
+                 const char *type_name) {
     void *address;
-    VkResult result = count ? map(&address, device, memory, offset, count * sizeof(float)) : VK_SUCCESS;
+    VkResult result = count ? map(&address, device, memory, offset, count * size) : VK_SUCCESS;
     if (result < 0) {
         out->err.tag = VOLUTE_ERR;
         out->err.error = result;
         return;
     }
     out->ok.tag = VOLUTE_OK;
-    float *values = volute_alloc_span(&out->ok.value, count, sizeof *values, "Span(f32)");
+    void *values = volute_alloc_span(&out->ok.value, count, size, type_name);
     if (!count) return;
-    memcpy(values, address, count * sizeof *values);
+    memcpy(values, address, count * size);
     vkUnmapMemory(HANDLE(VkDevice, device), HANDLE(VkDeviceMemory, memory));
 }

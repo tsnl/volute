@@ -1,4 +1,4 @@
-export { Flags, flags, none, has, absent, only, words, make_api_version, VkResult, check }
+export { Flags, Flags64, flags, flags64, none, has, absent, only, words, make_api_version, VkResult, check }
 
 #
 # Public API
@@ -21,6 +21,18 @@ impl _ = λ [Bit: Type] => Eq(Flags(Bit)) { eq = λ (a, b) => a.bits == b.bits }
 
 # Whether `set` has every bit of `wanted`.
 has = λ [Bit: Type] (set: Flags(Bit), wanted: Flags(Bit)) bool => set.bits & wanted.bits == wanted.bits;
+
+# The same of 64 bits, as a `VkFlags64` is. The registry names the set of no
+# bit where it has such flags: `access_2_none`.
+Flags64 = λ (Bit: Type) => struct { bits: u64, of: Arr(Bit, 0) };
+
+flags64 = λ (Bit: Type, bits: u64) Flags64(Bit) => Flags64(Bit) { bits = bits, of = [] };
+
+impl _ = λ [Bit: Type] => BitOr(Flags64(Bit), Flags64(Bit), Flags64(Bit)) {
+  bit_or = λ (a, b) => flags64(Bit, a.bits | b.bits),
+};
+
+impl _ = λ [Bit: Type] => Eq(Flags64(Bit)) { eq = λ (a, b) => a.bits == b.bits };
 
 # Where Vulkan takes a pointer that may be null, or an array, `vulkan` takes a
 # span: `absent()` is none, and `only(it)` is one.

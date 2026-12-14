@@ -32,6 +32,30 @@ const char *result_name(int32_t result) {
     case -1000161000: return "VK_ERROR_FRAGMENTATION";
     case 1000297000: return "VK_PIPELINE_COMPILE_REQUIRED";
     case -1000174001: return "VK_ERROR_NOT_PERMITTED";
+    case -1000000000: return "VK_ERROR_SURFACE_LOST_KHR";
+    case -1000000001: return "VK_ERROR_NATIVE_WINDOW_IN_USE_KHR";
+    case 1000001003: return "VK_SUBOPTIMAL_KHR";
+    case -1000001004: return "VK_ERROR_OUT_OF_DATE_KHR";
+    case -1000003001: return "VK_ERROR_INCOMPATIBLE_DISPLAY_KHR";
+    case -1000012000: return "VK_ERROR_INVALID_SHADER_NV";
+    case -1000023000: return "VK_ERROR_IMAGE_USAGE_NOT_SUPPORTED_KHR";
+    case -1000023001: return "VK_ERROR_VIDEO_PICTURE_LAYOUT_NOT_SUPPORTED_KHR";
+    case -1000023002: return "VK_ERROR_VIDEO_PROFILE_OPERATION_NOT_SUPPORTED_KHR";
+    case -1000023003: return "VK_ERROR_VIDEO_PROFILE_FORMAT_NOT_SUPPORTED_KHR";
+    case -1000023004: return "VK_ERROR_VIDEO_PROFILE_CODEC_NOT_SUPPORTED_KHR";
+    case -1000023005: return "VK_ERROR_VIDEO_STD_VERSION_NOT_SUPPORTED_KHR";
+    case -1000158000: return "VK_ERROR_INVALID_DRM_FORMAT_MODIFIER_PLANE_LAYOUT_EXT";
+    case -1000208000: return "VK_ERROR_PRESENT_TIMING_QUEUE_FULL_EXT";
+    case -1000255000: return "VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT";
+    case 1000268000: return "VK_THREAD_IDLE_KHR";
+    case 1000268001: return "VK_THREAD_DONE_KHR";
+    case 1000268002: return "VK_OPERATION_DEFERRED_KHR";
+    case 1000268003: return "VK_OPERATION_NOT_DEFERRED_KHR";
+    case -1000299000: return "VK_ERROR_INVALID_VIDEO_STD_PARAMETERS_KHR";
+    case -1000338000: return "VK_ERROR_COMPRESSION_EXHAUSTED_EXT";
+    case 1000482000: return "VK_INCOMPATIBLE_SHADER_BINARY_EXT";
+    case 1000483000: return "VK_PIPELINE_BINARY_MISSING_KHR";
+    case -1000483000: return "VK_ERROR_NOT_ENOUGH_SPACE_KHR";
     default: return "a VkResult that vk.xml has no name for";
     }
 }
@@ -47,9 +71,9 @@ typedef struct {
 static void to_ApplicationInfo(Call *call, VkApplicationInfo *out, const ApplicationInfo *given) {
     memset(out, 0, sizeof *out);
     out->sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    out->pApplicationName = c_string(call, &given->application_name);
+    if (given->application_name.len) out->pApplicationName = c_string(call, &given->application_name);
     out->applicationVersion = given->application_version;
-    out->pEngineName = c_string(call, &given->engine_name);
+    if (given->engine_name.len) out->pEngineName = c_string(call, &given->engine_name);
     out->engineVersion = given->engine_version;
     out->apiVersion = given->api_version;
 }
@@ -71,9 +95,11 @@ static void to_InstanceCreateInfo(Call *call, VkInstanceCreateInfo *out, const I
         out->pApplicationInfo = one;
     }
     if (given->enabled_layer_names.len) out->ppEnabledLayerNames = c_strings(call, &given->enabled_layer_names);
-    if (given->enabled_layer_names.len > out->enabledLayerCount) out->enabledLayerCount = given->enabled_layer_names.len;
+    if (!out->enabledLayerCount) out->enabledLayerCount = given->enabled_layer_names.len;
+    if (given->enabled_layer_names.len && given->enabled_layer_names.len != out->enabledLayerCount) die("VkInstanceCreateInfo", "ppEnabledLayerNames and enabledLayerCount differ");
     if (given->enabled_extension_names.len) out->ppEnabledExtensionNames = c_strings(call, &given->enabled_extension_names);
-    if (given->enabled_extension_names.len > out->enabledExtensionCount) out->enabledExtensionCount = given->enabled_extension_names.len;
+    if (!out->enabledExtensionCount) out->enabledExtensionCount = given->enabled_extension_names.len;
+    if (given->enabled_extension_names.len && given->enabled_extension_names.len != out->enabledExtensionCount) die("VkInstanceCreateInfo", "ppEnabledExtensionNames and enabledExtensionCount differ");
 }
 
 typedef struct {
@@ -88,7 +114,8 @@ static void to_DeviceQueueCreateInfo(Call *call, VkDeviceQueueCreateInfo *out, c
     out->flags = (VkDeviceQueueCreateFlags)given->flags;
     out->queueFamilyIndex = given->queue_family_index;
     out->pQueuePriorities = (const float *)given->queue_priorities.data;
-    if (given->queue_priorities.len > out->queueCount) out->queueCount = given->queue_priorities.len;
+    if (!out->queueCount) out->queueCount = given->queue_priorities.len;
+    if (given->queue_priorities.len && given->queue_priorities.len != out->queueCount) die("VkDeviceQueueCreateInfo", "pQueuePriorities and queueCount differ");
 }
 
 typedef struct {
@@ -140,10 +167,10 @@ typedef struct {
     uint8_t sparse_residency_buffer;
     uint8_t sparse_residency_image_2d;
     uint8_t sparse_residency_image_3d;
-    uint8_t sparse_residency_2samples;
-    uint8_t sparse_residency_4samples;
-    uint8_t sparse_residency_8samples;
-    uint8_t sparse_residency_16samples;
+    uint8_t sparse_residency_2_samples;
+    uint8_t sparse_residency_4_samples;
+    uint8_t sparse_residency_8_samples;
+    uint8_t sparse_residency_16_samples;
     uint8_t sparse_residency_aliased;
     uint8_t variable_multisample_rate;
     uint8_t inherited_queries;
@@ -199,16 +226,271 @@ static void to_PhysicalDeviceFeatures(Call *call, VkPhysicalDeviceFeatures *out,
     out->sparseResidencyBuffer = given->sparse_residency_buffer ? VK_TRUE : VK_FALSE;
     out->sparseResidencyImage2D = given->sparse_residency_image_2d ? VK_TRUE : VK_FALSE;
     out->sparseResidencyImage3D = given->sparse_residency_image_3d ? VK_TRUE : VK_FALSE;
-    out->sparseResidency2Samples = given->sparse_residency_2samples ? VK_TRUE : VK_FALSE;
-    out->sparseResidency4Samples = given->sparse_residency_4samples ? VK_TRUE : VK_FALSE;
-    out->sparseResidency8Samples = given->sparse_residency_8samples ? VK_TRUE : VK_FALSE;
-    out->sparseResidency16Samples = given->sparse_residency_16samples ? VK_TRUE : VK_FALSE;
+    out->sparseResidency2Samples = given->sparse_residency_2_samples ? VK_TRUE : VK_FALSE;
+    out->sparseResidency4Samples = given->sparse_residency_4_samples ? VK_TRUE : VK_FALSE;
+    out->sparseResidency8Samples = given->sparse_residency_8_samples ? VK_TRUE : VK_FALSE;
+    out->sparseResidency16Samples = given->sparse_residency_16_samples ? VK_TRUE : VK_FALSE;
     out->sparseResidencyAliased = given->sparse_residency_aliased ? VK_TRUE : VK_FALSE;
     out->variableMultisampleRate = given->variable_multisample_rate ? VK_TRUE : VK_FALSE;
     out->inheritedQueries = given->inherited_queries ? VK_TRUE : VK_FALSE;
 }
 
+static void from_PhysicalDeviceFeatures(PhysicalDeviceFeatures *out, const VkPhysicalDeviceFeatures *given) {
+    memset(out, 0, sizeof *out);
+    out->robust_buffer_access = given->robustBufferAccess != 0;
+    out->full_draw_index_uint_32 = given->fullDrawIndexUint32 != 0;
+    out->image_cube_array = given->imageCubeArray != 0;
+    out->independent_blend = given->independentBlend != 0;
+    out->geometry_shader = given->geometryShader != 0;
+    out->tessellation_shader = given->tessellationShader != 0;
+    out->sample_rate_shading = given->sampleRateShading != 0;
+    out->dual_src_blend = given->dualSrcBlend != 0;
+    out->logic_op = given->logicOp != 0;
+    out->multi_draw_indirect = given->multiDrawIndirect != 0;
+    out->draw_indirect_first_instance = given->drawIndirectFirstInstance != 0;
+    out->depth_clamp = given->depthClamp != 0;
+    out->depth_bias_clamp = given->depthBiasClamp != 0;
+    out->fill_mode_non_solid = given->fillModeNonSolid != 0;
+    out->depth_bounds = given->depthBounds != 0;
+    out->wide_lines = given->wideLines != 0;
+    out->large_points = given->largePoints != 0;
+    out->alpha_to_one = given->alphaToOne != 0;
+    out->multi_viewport = given->multiViewport != 0;
+    out->sampler_anisotropy = given->samplerAnisotropy != 0;
+    out->texture_compression_etc2 = given->textureCompressionETC2 != 0;
+    out->texture_compression_astc_ldr = given->textureCompressionASTC_LDR != 0;
+    out->texture_compression_bc = given->textureCompressionBC != 0;
+    out->occlusion_query_precise = given->occlusionQueryPrecise != 0;
+    out->pipeline_statistics_query = given->pipelineStatisticsQuery != 0;
+    out->vertex_pipeline_stores_and_atomics = given->vertexPipelineStoresAndAtomics != 0;
+    out->fragment_stores_and_atomics = given->fragmentStoresAndAtomics != 0;
+    out->shader_tessellation_and_geometry_point_size = given->shaderTessellationAndGeometryPointSize != 0;
+    out->shader_image_gather_extended = given->shaderImageGatherExtended != 0;
+    out->shader_storage_image_extended_formats = given->shaderStorageImageExtendedFormats != 0;
+    out->shader_storage_image_multisample = given->shaderStorageImageMultisample != 0;
+    out->shader_storage_image_read_without_format = given->shaderStorageImageReadWithoutFormat != 0;
+    out->shader_storage_image_write_without_format = given->shaderStorageImageWriteWithoutFormat != 0;
+    out->shader_uniform_buffer_array_dynamic_indexing = given->shaderUniformBufferArrayDynamicIndexing != 0;
+    out->shader_sampled_image_array_dynamic_indexing = given->shaderSampledImageArrayDynamicIndexing != 0;
+    out->shader_storage_buffer_array_dynamic_indexing = given->shaderStorageBufferArrayDynamicIndexing != 0;
+    out->shader_storage_image_array_dynamic_indexing = given->shaderStorageImageArrayDynamicIndexing != 0;
+    out->shader_clip_distance = given->shaderClipDistance != 0;
+    out->shader_cull_distance = given->shaderCullDistance != 0;
+    out->shader_float_64 = given->shaderFloat64 != 0;
+    out->shader_int_64 = given->shaderInt64 != 0;
+    out->shader_int_16 = given->shaderInt16 != 0;
+    out->shader_resource_residency = given->shaderResourceResidency != 0;
+    out->shader_resource_min_lod = given->shaderResourceMinLod != 0;
+    out->sparse_binding = given->sparseBinding != 0;
+    out->sparse_residency_buffer = given->sparseResidencyBuffer != 0;
+    out->sparse_residency_image_2d = given->sparseResidencyImage2D != 0;
+    out->sparse_residency_image_3d = given->sparseResidencyImage3D != 0;
+    out->sparse_residency_2_samples = given->sparseResidency2Samples != 0;
+    out->sparse_residency_4_samples = given->sparseResidency4Samples != 0;
+    out->sparse_residency_8_samples = given->sparseResidency8Samples != 0;
+    out->sparse_residency_16_samples = given->sparseResidency16Samples != 0;
+    out->sparse_residency_aliased = given->sparseResidencyAliased != 0;
+    out->variable_multisample_rate = given->variableMultisampleRate != 0;
+    out->inherited_queries = given->inheritedQueries != 0;
+}
+
 typedef struct {
+    uint8_t acceleration_structure;
+    uint8_t acceleration_structure_capture_replay;
+    uint8_t acceleration_structure_indirect_build;
+    uint8_t acceleration_structure_host_commands;
+    uint8_t descriptor_binding_acceleration_structure_update_after_bind;
+} PhysicalDeviceAccelerationStructureFeaturesKHR;
+
+static void to_PhysicalDeviceAccelerationStructureFeaturesKHR(Call *call, VkPhysicalDeviceAccelerationStructureFeaturesKHR *out, const PhysicalDeviceAccelerationStructureFeaturesKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
+    out->accelerationStructure = given->acceleration_structure ? VK_TRUE : VK_FALSE;
+    out->accelerationStructureCaptureReplay = given->acceleration_structure_capture_replay ? VK_TRUE : VK_FALSE;
+    out->accelerationStructureIndirectBuild = given->acceleration_structure_indirect_build ? VK_TRUE : VK_FALSE;
+    out->accelerationStructureHostCommands = given->acceleration_structure_host_commands ? VK_TRUE : VK_FALSE;
+    out->descriptorBindingAccelerationStructureUpdateAfterBind = given->descriptor_binding_acceleration_structure_update_after_bind ? VK_TRUE : VK_FALSE;
+}
+
+static void from_PhysicalDeviceAccelerationStructureFeaturesKHR(PhysicalDeviceAccelerationStructureFeaturesKHR *out, const VkPhysicalDeviceAccelerationStructureFeaturesKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->acceleration_structure = given->accelerationStructure != 0;
+    out->acceleration_structure_capture_replay = given->accelerationStructureCaptureReplay != 0;
+    out->acceleration_structure_indirect_build = given->accelerationStructureIndirectBuild != 0;
+    out->acceleration_structure_host_commands = given->accelerationStructureHostCommands != 0;
+    out->descriptor_binding_acceleration_structure_update_after_bind = given->descriptorBindingAccelerationStructureUpdateAfterBind != 0;
+}
+
+typedef struct {
+    uint8_t ray_tracing_pipeline;
+    uint8_t ray_tracing_pipeline_shader_group_handle_capture_replay;
+    uint8_t ray_tracing_pipeline_shader_group_handle_capture_replay_mixed;
+    uint8_t ray_tracing_pipeline_trace_rays_indirect;
+    uint8_t ray_traversal_primitive_culling;
+} PhysicalDeviceRayTracingPipelineFeaturesKHR;
+
+static void to_PhysicalDeviceRayTracingPipelineFeaturesKHR(Call *call, VkPhysicalDeviceRayTracingPipelineFeaturesKHR *out, const PhysicalDeviceRayTracingPipelineFeaturesKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR;
+    out->rayTracingPipeline = given->ray_tracing_pipeline ? VK_TRUE : VK_FALSE;
+    out->rayTracingPipelineShaderGroupHandleCaptureReplay = given->ray_tracing_pipeline_shader_group_handle_capture_replay ? VK_TRUE : VK_FALSE;
+    out->rayTracingPipelineShaderGroupHandleCaptureReplayMixed = given->ray_tracing_pipeline_shader_group_handle_capture_replay_mixed ? VK_TRUE : VK_FALSE;
+    out->rayTracingPipelineTraceRaysIndirect = given->ray_tracing_pipeline_trace_rays_indirect ? VK_TRUE : VK_FALSE;
+    out->rayTraversalPrimitiveCulling = given->ray_traversal_primitive_culling ? VK_TRUE : VK_FALSE;
+}
+
+static void from_PhysicalDeviceRayTracingPipelineFeaturesKHR(PhysicalDeviceRayTracingPipelineFeaturesKHR *out, const VkPhysicalDeviceRayTracingPipelineFeaturesKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->ray_tracing_pipeline = given->rayTracingPipeline != 0;
+    out->ray_tracing_pipeline_shader_group_handle_capture_replay = given->rayTracingPipelineShaderGroupHandleCaptureReplay != 0;
+    out->ray_tracing_pipeline_shader_group_handle_capture_replay_mixed = given->rayTracingPipelineShaderGroupHandleCaptureReplayMixed != 0;
+    out->ray_tracing_pipeline_trace_rays_indirect = given->rayTracingPipelineTraceRaysIndirect != 0;
+    out->ray_traversal_primitive_culling = given->rayTraversalPrimitiveCulling != 0;
+}
+
+typedef struct {
+    uint8_t buffer_device_address;
+    uint8_t buffer_device_address_capture_replay;
+    uint8_t buffer_device_address_multi_device;
+} PhysicalDeviceBufferDeviceAddressFeatures;
+
+static void to_PhysicalDeviceBufferDeviceAddressFeatures(Call *call, VkPhysicalDeviceBufferDeviceAddressFeatures *out, const PhysicalDeviceBufferDeviceAddressFeatures *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES;
+    out->bufferDeviceAddress = given->buffer_device_address ? VK_TRUE : VK_FALSE;
+    out->bufferDeviceAddressCaptureReplay = given->buffer_device_address_capture_replay ? VK_TRUE : VK_FALSE;
+    out->bufferDeviceAddressMultiDevice = given->buffer_device_address_multi_device ? VK_TRUE : VK_FALSE;
+}
+
+static void from_PhysicalDeviceBufferDeviceAddressFeatures(PhysicalDeviceBufferDeviceAddressFeatures *out, const VkPhysicalDeviceBufferDeviceAddressFeatures *given) {
+    memset(out, 0, sizeof *out);
+    out->buffer_device_address = given->bufferDeviceAddress != 0;
+    out->buffer_device_address_capture_replay = given->bufferDeviceAddressCaptureReplay != 0;
+    out->buffer_device_address_multi_device = given->bufferDeviceAddressMultiDevice != 0;
+}
+
+typedef struct {
+    uint8_t synchronization_2;
+} PhysicalDeviceSynchronization2Features;
+
+static void to_PhysicalDeviceSynchronization2Features(Call *call, VkPhysicalDeviceSynchronization2Features *out, const PhysicalDeviceSynchronization2Features *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES;
+    out->synchronization2 = given->synchronization_2 ? VK_TRUE : VK_FALSE;
+}
+
+static void from_PhysicalDeviceSynchronization2Features(PhysicalDeviceSynchronization2Features *out, const VkPhysicalDeviceSynchronization2Features *given) {
+    memset(out, 0, sizeof *out);
+    out->synchronization_2 = given->synchronization2 != 0;
+}
+
+typedef struct {
+    uint8_t unified_image_layouts;
+    uint8_t unified_image_layouts_video;
+} PhysicalDeviceUnifiedImageLayoutsFeaturesKHR;
+
+static void to_PhysicalDeviceUnifiedImageLayoutsFeaturesKHR(Call *call, VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR *out, const PhysicalDeviceUnifiedImageLayoutsFeaturesKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_UNIFIED_IMAGE_LAYOUTS_FEATURES_KHR;
+    out->unifiedImageLayouts = given->unified_image_layouts ? VK_TRUE : VK_FALSE;
+    out->unifiedImageLayoutsVideo = given->unified_image_layouts_video ? VK_TRUE : VK_FALSE;
+}
+
+static void from_PhysicalDeviceUnifiedImageLayoutsFeaturesKHR(PhysicalDeviceUnifiedImageLayoutsFeaturesKHR *out, const VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->unified_image_layouts = given->unifiedImageLayouts != 0;
+    out->unified_image_layouts_video = given->unifiedImageLayoutsVideo != 0;
+}
+
+typedef struct {
+    uint8_t dynamic_rendering;
+} PhysicalDeviceDynamicRenderingFeatures;
+
+static void to_PhysicalDeviceDynamicRenderingFeatures(Call *call, VkPhysicalDeviceDynamicRenderingFeatures *out, const PhysicalDeviceDynamicRenderingFeatures *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES;
+    out->dynamicRendering = given->dynamic_rendering ? VK_TRUE : VK_FALSE;
+}
+
+static void from_PhysicalDeviceDynamicRenderingFeatures(PhysicalDeviceDynamicRenderingFeatures *out, const VkPhysicalDeviceDynamicRenderingFeatures *given) {
+    memset(out, 0, sizeof *out);
+    out->dynamic_rendering = given->dynamicRendering != 0;
+}
+
+typedef union {
+    uint32_t tag;
+    struct {
+        uint32_t tag;
+        PhysicalDeviceAccelerationStructureFeaturesKHR it;
+    } physical_device_acceleration_structure_features_khr;
+    struct {
+        uint32_t tag;
+        PhysicalDeviceRayTracingPipelineFeaturesKHR it;
+    } physical_device_ray_tracing_pipeline_features_khr;
+    struct {
+        uint32_t tag;
+        PhysicalDeviceBufferDeviceAddressFeatures it;
+    } physical_device_buffer_device_address_features;
+    struct {
+        uint32_t tag;
+        PhysicalDeviceSynchronization2Features it;
+    } physical_device_synchronization_2_features;
+    struct {
+        uint32_t tag;
+        PhysicalDeviceUnifiedImageLayoutsFeaturesKHR it;
+    } physical_device_unified_image_layouts_features_khr;
+    struct {
+        uint32_t tag;
+        PhysicalDeviceDynamicRenderingFeatures it;
+    } physical_device_dynamic_rendering_features;
+} DeviceCreateInfoNext;
+
+static void chain_DeviceCreateInfo(Call *call, const void **next, const VoluteSpan *links) {
+    for (size_t i = 0; i < links->len; ++i) {
+        const DeviceCreateInfoNext *link = (const DeviceCreateInfoNext *)links->data + i;
+        switch (link->tag) {
+        case 0: {
+            VkPhysicalDeviceAccelerationStructureFeaturesKHR *one = call_allocate(call, 1, sizeof *one);
+            to_PhysicalDeviceAccelerationStructureFeaturesKHR(call, one, &link->physical_device_acceleration_structure_features_khr.it);
+            next = chained_at(next, one);
+            break;
+        }
+        case 1: {
+            VkPhysicalDeviceRayTracingPipelineFeaturesKHR *one = call_allocate(call, 1, sizeof *one);
+            to_PhysicalDeviceRayTracingPipelineFeaturesKHR(call, one, &link->physical_device_ray_tracing_pipeline_features_khr.it);
+            next = chained_at(next, one);
+            break;
+        }
+        case 2: {
+            VkPhysicalDeviceBufferDeviceAddressFeatures *one = call_allocate(call, 1, sizeof *one);
+            to_PhysicalDeviceBufferDeviceAddressFeatures(call, one, &link->physical_device_buffer_device_address_features.it);
+            next = chained_at(next, one);
+            break;
+        }
+        case 3: {
+            VkPhysicalDeviceSynchronization2Features *one = call_allocate(call, 1, sizeof *one);
+            to_PhysicalDeviceSynchronization2Features(call, one, &link->physical_device_synchronization_2_features.it);
+            next = chained_at(next, one);
+            break;
+        }
+        case 4: {
+            VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR *one = call_allocate(call, 1, sizeof *one);
+            to_PhysicalDeviceUnifiedImageLayoutsFeaturesKHR(call, one, &link->physical_device_unified_image_layouts_features_khr.it);
+            next = chained_at(next, one);
+            break;
+        }
+        case 5: {
+            VkPhysicalDeviceDynamicRenderingFeatures *one = call_allocate(call, 1, sizeof *one);
+            to_PhysicalDeviceDynamicRenderingFeatures(call, one, &link->physical_device_dynamic_rendering_features.it);
+            next = chained_at(next, one);
+            break;
+        }
+        }
+    }
+}
+
+typedef struct {
+    VoluteSpan next;
     uint32_t flags;
     VoluteSpan queue_create_infos;
     VoluteSpan enabled_layer_names;
@@ -219,17 +501,21 @@ typedef struct {
 static void to_DeviceCreateInfo(Call *call, VkDeviceCreateInfo *out, const DeviceCreateInfo *given) {
     memset(out, 0, sizeof *out);
     out->sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+    chain_DeviceCreateInfo(call, &out->pNext, &given->next);
     out->flags = (VkDeviceCreateFlags)given->flags;
     if (given->queue_create_infos.len) {
         VkDeviceQueueCreateInfo *many = call_allocate(call, given->queue_create_infos.len, sizeof *many);
         for (size_t i = 0; i < given->queue_create_infos.len; ++i) to_DeviceQueueCreateInfo(call, &many[i], (const DeviceQueueCreateInfo *)given->queue_create_infos.data + i);
         out->pQueueCreateInfos = many;
     }
-    if (given->queue_create_infos.len > out->queueCreateInfoCount) out->queueCreateInfoCount = given->queue_create_infos.len;
+    if (!out->queueCreateInfoCount) out->queueCreateInfoCount = given->queue_create_infos.len;
+    if (given->queue_create_infos.len && given->queue_create_infos.len != out->queueCreateInfoCount) die("VkDeviceCreateInfo", "pQueueCreateInfos and queueCreateInfoCount differ");
     if (given->enabled_layer_names.len) out->ppEnabledLayerNames = c_strings(call, &given->enabled_layer_names);
-    if (given->enabled_layer_names.len > out->enabledLayerCount) out->enabledLayerCount = given->enabled_layer_names.len;
+    if (!out->enabledLayerCount) out->enabledLayerCount = given->enabled_layer_names.len;
+    if (given->enabled_layer_names.len && given->enabled_layer_names.len != out->enabledLayerCount) die("VkDeviceCreateInfo", "ppEnabledLayerNames and enabledLayerCount differ");
     if (given->enabled_extension_names.len) out->ppEnabledExtensionNames = c_strings(call, &given->enabled_extension_names);
-    if (given->enabled_extension_names.len > out->enabledExtensionCount) out->enabledExtensionCount = given->enabled_extension_names.len;
+    if (!out->enabledExtensionCount) out->enabledExtensionCount = given->enabled_extension_names.len;
+    if (given->enabled_extension_names.len && given->enabled_extension_names.len != out->enabledExtensionCount) die("VkDeviceCreateInfo", "ppEnabledExtensionNames and enabledExtensionCount differ");
     if (given->enabled_features.len) {
         VkPhysicalDeviceFeatures *one = call_allocate(call, 1, sizeof *one);
         to_PhysicalDeviceFeatures(call, one, (const PhysicalDeviceFeatures *)given->enabled_features.data);
@@ -248,13 +534,17 @@ static void to_SubmitInfo(Call *call, VkSubmitInfo *out, const SubmitInfo *given
     memset(out, 0, sizeof *out);
     out->sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     if (given->wait_semaphores.len) out->pWaitSemaphores = vk_handles(call, &given->wait_semaphores);
-    if (given->wait_semaphores.len > out->waitSemaphoreCount) out->waitSemaphoreCount = given->wait_semaphores.len;
+    if (!out->waitSemaphoreCount) out->waitSemaphoreCount = given->wait_semaphores.len;
+    if (given->wait_semaphores.len && given->wait_semaphores.len != out->waitSemaphoreCount) die("VkSubmitInfo", "pWaitSemaphores and waitSemaphoreCount differ");
     out->pWaitDstStageMask = (const VkPipelineStageFlags *)given->wait_dst_stage_mask.data;
-    if (given->wait_dst_stage_mask.len > out->waitSemaphoreCount) out->waitSemaphoreCount = given->wait_dst_stage_mask.len;
+    if (!out->waitSemaphoreCount) out->waitSemaphoreCount = given->wait_dst_stage_mask.len;
+    if (given->wait_dst_stage_mask.len && given->wait_dst_stage_mask.len != out->waitSemaphoreCount) die("VkSubmitInfo", "pWaitDstStageMask and waitSemaphoreCount differ");
     if (given->command_buffers.len) out->pCommandBuffers = vk_handles(call, &given->command_buffers);
-    if (given->command_buffers.len > out->commandBufferCount) out->commandBufferCount = given->command_buffers.len;
+    if (!out->commandBufferCount) out->commandBufferCount = given->command_buffers.len;
+    if (given->command_buffers.len && given->command_buffers.len != out->commandBufferCount) die("VkSubmitInfo", "pCommandBuffers and commandBufferCount differ");
     if (given->signal_semaphores.len) out->pSignalSemaphores = vk_handles(call, &given->signal_semaphores);
-    if (given->signal_semaphores.len > out->signalSemaphoreCount) out->signalSemaphoreCount = given->signal_semaphores.len;
+    if (!out->signalSemaphoreCount) out->signalSemaphoreCount = given->signal_semaphores.len;
+    if (given->signal_semaphores.len && given->signal_semaphores.len != out->signalSemaphoreCount) die("VkSubmitInfo", "pSignalSemaphores and signalSemaphoreCount differ");
 }
 
 typedef struct {
@@ -267,7 +557,8 @@ static void to_ShaderModuleCreateInfo(Call *call, VkShaderModuleCreateInfo *out,
     out->sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
     out->flags = (VkShaderModuleCreateFlags)given->flags;
     out->pCode = (const uint32_t *)given->code.data;
-    if (given->code.len * 4 > out->codeSize) out->codeSize = given->code.len * 4;
+    if (!out->codeSize) out->codeSize = given->code.len * 4;
+    if (given->code.len && given->code.len * 4 != out->codeSize) die("VkShaderModuleCreateInfo", "pCode and codeSize differ");
 }
 
 typedef struct {
@@ -302,7 +593,8 @@ static void to_DescriptorSetLayoutCreateInfo(Call *call, VkDescriptorSetLayoutCr
         for (size_t i = 0; i < given->bindings.len; ++i) to_DescriptorSetLayoutBinding(call, &many[i], (const DescriptorSetLayoutBinding *)given->bindings.data + i);
         out->pBindings = many;
     }
-    if (given->bindings.len > out->bindingCount) out->bindingCount = given->bindings.len;
+    if (!out->bindingCount) out->bindingCount = given->bindings.len;
+    if (given->bindings.len && given->bindings.len != out->bindingCount) die("VkDescriptorSetLayoutCreateInfo", "pBindings and bindingCount differ");
 }
 
 typedef struct {
@@ -329,13 +621,15 @@ static void to_PipelineLayoutCreateInfo(Call *call, VkPipelineLayoutCreateInfo *
     out->sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     out->flags = (VkPipelineLayoutCreateFlags)given->flags;
     if (given->set_layouts.len) out->pSetLayouts = vk_handles(call, &given->set_layouts);
-    if (given->set_layouts.len > out->setLayoutCount) out->setLayoutCount = given->set_layouts.len;
+    if (!out->setLayoutCount) out->setLayoutCount = given->set_layouts.len;
+    if (given->set_layouts.len && given->set_layouts.len != out->setLayoutCount) die("VkPipelineLayoutCreateInfo", "pSetLayouts and setLayoutCount differ");
     if (given->push_constant_ranges.len) {
         VkPushConstantRange *many = call_allocate(call, given->push_constant_ranges.len, sizeof *many);
         for (size_t i = 0; i < given->push_constant_ranges.len; ++i) to_PushConstantRange(call, &many[i], (const PushConstantRange *)given->push_constant_ranges.data + i);
         out->pPushConstantRanges = many;
     }
-    if (given->push_constant_ranges.len > out->pushConstantRangeCount) out->pushConstantRangeCount = given->push_constant_ranges.len;
+    if (!out->pushConstantRangeCount) out->pushConstantRangeCount = given->push_constant_ranges.len;
+    if (given->push_constant_ranges.len && given->push_constant_ranges.len != out->pushConstantRangeCount) die("VkPipelineLayoutCreateInfo", "pPushConstantRanges and pushConstantRangeCount differ");
 }
 
 typedef struct {
@@ -363,9 +657,11 @@ static void to_SpecializationInfo(Call *call, VkSpecializationInfo *out, const S
         for (size_t i = 0; i < given->map_entries.len; ++i) to_SpecializationMapEntry(call, &many[i], (const SpecializationMapEntry *)given->map_entries.data + i);
         out->pMapEntries = many;
     }
-    if (given->map_entries.len > out->mapEntryCount) out->mapEntryCount = given->map_entries.len;
+    if (!out->mapEntryCount) out->mapEntryCount = given->map_entries.len;
+    if (given->map_entries.len && given->map_entries.len != out->mapEntryCount) die("VkSpecializationInfo", "pMapEntries and mapEntryCount differ");
     out->pData = given->data.data;
-    if (given->data.len > out->dataSize) out->dataSize = given->data.len;
+    if (!out->dataSize) out->dataSize = given->data.len;
+    if (given->data.len && given->data.len != out->dataSize) die("VkSpecializationInfo", "pData and dataSize differ");
 }
 
 typedef struct {
@@ -435,7 +731,8 @@ static void to_DescriptorPoolCreateInfo(Call *call, VkDescriptorPoolCreateInfo *
         for (size_t i = 0; i < given->pool_sizes.len; ++i) to_DescriptorPoolSize(call, &many[i], (const DescriptorPoolSize *)given->pool_sizes.data + i);
         out->pPoolSizes = many;
     }
-    if (given->pool_sizes.len > out->poolSizeCount) out->poolSizeCount = given->pool_sizes.len;
+    if (!out->poolSizeCount) out->poolSizeCount = given->pool_sizes.len;
+    if (given->pool_sizes.len && given->pool_sizes.len != out->poolSizeCount) die("VkDescriptorPoolCreateInfo", "pPoolSizes and poolSizeCount differ");
 }
 
 typedef struct {
@@ -448,7 +745,8 @@ static void to_DescriptorSetAllocateInfo(Call *call, VkDescriptorSetAllocateInfo
     out->sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
     out->descriptorPool = HANDLE(VkDescriptorPool, note(call, given->descriptor_pool->value));
     if (given->set_layouts.len) out->pSetLayouts = vk_handles(call, &given->set_layouts);
-    if (given->set_layouts.len > out->descriptorSetCount) out->descriptorSetCount = given->set_layouts.len;
+    if (!out->descriptorSetCount) out->descriptorSetCount = given->set_layouts.len;
+    if (given->set_layouts.len && given->set_layouts.len != out->descriptorSetCount) die("VkDescriptorSetAllocateInfo", "pSetLayouts and descriptorSetCount differ");
 }
 
 typedef struct {
@@ -459,8 +757,8 @@ typedef struct {
 
 static void to_DescriptorImageInfo(Call *call, VkDescriptorImageInfo *out, const DescriptorImageInfo *given) {
     memset(out, 0, sizeof *out);
-    out->sampler = HANDLE(VkSampler, note(call, given->sampler->value));
-    out->imageView = HANDLE(VkImageView, note(call, given->image_view->value));
+    out->sampler = given->sampler ? HANDLE(VkSampler, note(call, given->sampler->value)) : VK_NULL_HANDLE;
+    out->imageView = given->image_view ? HANDLE(VkImageView, note(call, given->image_view->value)) : VK_NULL_HANDLE;
     out->imageLayout = (VkImageLayout)given->image_layout;
 }
 
@@ -478,9 +776,43 @@ static void to_DescriptorBufferInfo(Call *call, VkDescriptorBufferInfo *out, con
 }
 
 typedef struct {
+    VoluteSpan acceleration_structures;
+} WriteDescriptorSetAccelerationStructureKHR;
+
+static void to_WriteDescriptorSetAccelerationStructureKHR(Call *call, VkWriteDescriptorSetAccelerationStructureKHR *out, const WriteDescriptorSetAccelerationStructureKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
+    if (given->acceleration_structures.len) out->pAccelerationStructures = vk_handles(call, &given->acceleration_structures);
+    if (!out->accelerationStructureCount) out->accelerationStructureCount = given->acceleration_structures.len;
+    if (given->acceleration_structures.len && given->acceleration_structures.len != out->accelerationStructureCount) die("VkWriteDescriptorSetAccelerationStructureKHR", "pAccelerationStructures and accelerationStructureCount differ");
+}
+
+typedef union {
+    struct {
+        WriteDescriptorSetAccelerationStructureKHR it;
+    } write_descriptor_set_acceleration_structure_khr;
+} WriteDescriptorSetNext;
+
+static void chain_WriteDescriptorSet(Call *call, const void **next, const VoluteSpan *links) {
+    for (size_t i = 0; i < links->len; ++i) {
+        const WriteDescriptorSetNext *link = (const WriteDescriptorSetNext *)links->data + i;
+        switch (0) {
+        case 0: {
+            VkWriteDescriptorSetAccelerationStructureKHR *one = call_allocate(call, 1, sizeof *one);
+            to_WriteDescriptorSetAccelerationStructureKHR(call, one, &link->write_descriptor_set_acceleration_structure_khr.it);
+            next = chained_at(next, one);
+            break;
+        }
+        }
+    }
+}
+
+typedef struct {
+    VoluteSpan next;
     const VoluteHostRef * dst_set;
     uint32_t dst_binding;
     uint32_t dst_array_element;
+    uint32_t descriptor_count;
     int32_t descriptor_type;
     VoluteSpan image_info;
     VoluteSpan buffer_info;
@@ -491,24 +823,26 @@ static void to_WriteDescriptorSet(Call *call, VkWriteDescriptorSet *out, const W
     memset(out, 0, sizeof *out);
     size_t noted = call->noted_count;
     out->sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    chain_WriteDescriptorSet(call, &out->pNext, &given->next);
     out->dstSet = HANDLE(VkDescriptorSet, note(call, given->dst_set->value));
     out->dstBinding = given->dst_binding;
     out->dstArrayElement = given->dst_array_element;
+    out->descriptorCount = given->descriptor_count;
     out->descriptorType = (VkDescriptorType)given->descriptor_type;
     if (given->image_info.len) {
         VkDescriptorImageInfo *many = call_allocate(call, given->image_info.len, sizeof *many);
         for (size_t i = 0; i < given->image_info.len; ++i) to_DescriptorImageInfo(call, &many[i], (const DescriptorImageInfo *)given->image_info.data + i);
         out->pImageInfo = many;
     }
-    if (given->image_info.len > out->descriptorCount) out->descriptorCount = given->image_info.len;
+    if (given->image_info.len && given->image_info.len != out->descriptorCount) die("VkWriteDescriptorSet", "pImageInfo and descriptorCount differ");
     if (given->buffer_info.len) {
         VkDescriptorBufferInfo *many = call_allocate(call, given->buffer_info.len, sizeof *many);
         for (size_t i = 0; i < given->buffer_info.len; ++i) to_DescriptorBufferInfo(call, &many[i], (const DescriptorBufferInfo *)given->buffer_info.data + i);
         out->pBufferInfo = many;
     }
-    if (given->buffer_info.len > out->descriptorCount) out->descriptorCount = given->buffer_info.len;
+    if (given->buffer_info.len && given->buffer_info.len != out->descriptorCount) die("VkWriteDescriptorSet", "pBufferInfo and descriptorCount differ");
     if (given->texel_buffer_view.len) out->pTexelBufferView = vk_handles(call, &given->texel_buffer_view);
-    if (given->texel_buffer_view.len > out->descriptorCount) out->descriptorCount = given->texel_buffer_view.len;
+    if (given->texel_buffer_view.len && given->texel_buffer_view.len != out->descriptorCount) die("VkWriteDescriptorSet", "pTexelBufferView and descriptorCount differ");
     hold_noted(call, given->dst_set->value, noted);
 }
 
@@ -552,10 +886,44 @@ static void to_BufferCreateInfo(Call *call, VkBufferCreateInfo *out, const Buffe
     out->usage = (VkBufferUsageFlags)given->usage;
     out->sharingMode = (VkSharingMode)given->sharing_mode;
     out->pQueueFamilyIndices = (const uint32_t *)given->queue_family_indices.data;
-    if (given->queue_family_indices.len > out->queueFamilyIndexCount) out->queueFamilyIndexCount = given->queue_family_indices.len;
+    if (!out->queueFamilyIndexCount) out->queueFamilyIndexCount = given->queue_family_indices.len;
+    if (given->queue_family_indices.len && given->queue_family_indices.len != out->queueFamilyIndexCount) die("VkBufferCreateInfo", "pQueueFamilyIndices and queueFamilyIndexCount differ");
 }
 
 typedef struct {
+    uint32_t flags;
+    uint32_t device_mask;
+} MemoryAllocateFlagsInfo;
+
+static void to_MemoryAllocateFlagsInfo(Call *call, VkMemoryAllocateFlagsInfo *out, const MemoryAllocateFlagsInfo *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO;
+    out->flags = (VkMemoryAllocateFlags)given->flags;
+    out->deviceMask = given->device_mask;
+}
+
+typedef union {
+    struct {
+        MemoryAllocateFlagsInfo it;
+    } memory_allocate_flags_info;
+} MemoryAllocateInfoNext;
+
+static void chain_MemoryAllocateInfo(Call *call, const void **next, const VoluteSpan *links) {
+    for (size_t i = 0; i < links->len; ++i) {
+        const MemoryAllocateInfoNext *link = (const MemoryAllocateInfoNext *)links->data + i;
+        switch (0) {
+        case 0: {
+            VkMemoryAllocateFlagsInfo *one = call_allocate(call, 1, sizeof *one);
+            to_MemoryAllocateFlagsInfo(call, one, &link->memory_allocate_flags_info.it);
+            next = chained_at(next, one);
+            break;
+        }
+        }
+    }
+}
+
+typedef struct {
+    VoluteSpan next;
     uint64_t allocation_size;
     uint32_t memory_type_index;
 } MemoryAllocateInfo;
@@ -563,6 +931,7 @@ typedef struct {
 static void to_MemoryAllocateInfo(Call *call, VkMemoryAllocateInfo *out, const MemoryAllocateInfo *given) {
     memset(out, 0, sizeof *out);
     out->sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    chain_MemoryAllocateInfo(call, &out->pNext, &given->next);
     out->allocationSize = given->allocation_size;
     out->memoryTypeIndex = given->memory_type_index;
 }
@@ -594,9 +963,6 @@ static void to_CommandBufferAllocateInfo(Call *call, VkCommandBufferAllocateInfo
 }
 
 typedef struct {
-    const VoluteHostRef * render_pass;
-    uint32_t subpass;
-    const VoluteHostRef * framebuffer;
     uint8_t occlusion_query_enable;
     uint32_t query_flags;
     uint32_t pipeline_statistics;
@@ -605,9 +971,6 @@ typedef struct {
 static void to_CommandBufferInheritanceInfo(Call *call, VkCommandBufferInheritanceInfo *out, const CommandBufferInheritanceInfo *given) {
     memset(out, 0, sizeof *out);
     out->sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO;
-    out->renderPass = given->render_pass ? HANDLE(VkRenderPass, note(call, given->render_pass->value)) : VK_NULL_HANDLE;
-    out->subpass = given->subpass;
-    out->framebuffer = given->framebuffer ? HANDLE(VkFramebuffer, note(call, given->framebuffer->value)) : VK_NULL_HANDLE;
     out->occlusionQueryEnable = given->occlusion_query_enable ? VK_TRUE : VK_FALSE;
     out->queryFlags = (VkQueryControlFlags)given->query_flags;
     out->pipelineStatistics = (VkQueryPipelineStatisticFlags)given->pipeline_statistics;
@@ -627,6 +990,1209 @@ static void to_CommandBufferBeginInfo(Call *call, VkCommandBufferBeginInfo *out,
         to_CommandBufferInheritanceInfo(call, one, (const CommandBufferInheritanceInfo *)given->inheritance_info.data);
         out->pInheritanceInfo = one;
     }
+}
+
+typedef struct {
+    uint32_t width;
+    uint32_t height;
+    uint32_t depth;
+} Extent3D;
+
+static void to_Extent3D(Call *call, VkExtent3D *out, const Extent3D *given) {
+    memset(out, 0, sizeof *out);
+    out->width = given->width;
+    out->height = given->height;
+    out->depth = given->depth;
+}
+
+static void from_Extent3D(Extent3D *out, const VkExtent3D *given) {
+    memset(out, 0, sizeof *out);
+    out->width = given->width;
+    out->height = given->height;
+    out->depth = given->depth;
+}
+
+typedef struct {
+    uint32_t flags;
+    int32_t image_type;
+    int32_t format;
+    Extent3D extent;
+    uint32_t mip_levels;
+    uint32_t array_layers;
+    uint32_t samples;
+    int32_t tiling;
+    uint32_t usage;
+    int32_t sharing_mode;
+    VoluteSpan queue_family_indices;
+    int32_t initial_layout;
+} ImageCreateInfo;
+
+static void to_ImageCreateInfo(Call *call, VkImageCreateInfo *out, const ImageCreateInfo *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    out->flags = (VkImageCreateFlags)given->flags;
+    out->imageType = (VkImageType)given->image_type;
+    out->format = (VkFormat)given->format;
+    to_Extent3D(call, &out->extent, &given->extent);
+    out->mipLevels = given->mip_levels;
+    out->arrayLayers = given->array_layers;
+    out->samples = (VkSampleCountFlagBits)given->samples;
+    out->tiling = (VkImageTiling)given->tiling;
+    out->usage = (VkImageUsageFlags)given->usage;
+    out->sharingMode = (VkSharingMode)given->sharing_mode;
+    out->pQueueFamilyIndices = (const uint32_t *)given->queue_family_indices.data;
+    if (!out->queueFamilyIndexCount) out->queueFamilyIndexCount = given->queue_family_indices.len;
+    if (given->queue_family_indices.len && given->queue_family_indices.len != out->queueFamilyIndexCount) die("VkImageCreateInfo", "pQueueFamilyIndices and queueFamilyIndexCount differ");
+    out->initialLayout = (VkImageLayout)given->initial_layout;
+}
+
+typedef struct {
+    int32_t r;
+    int32_t g;
+    int32_t b;
+    int32_t a;
+} ComponentMapping;
+
+static void to_ComponentMapping(Call *call, VkComponentMapping *out, const ComponentMapping *given) {
+    memset(out, 0, sizeof *out);
+    out->r = (VkComponentSwizzle)given->r;
+    out->g = (VkComponentSwizzle)given->g;
+    out->b = (VkComponentSwizzle)given->b;
+    out->a = (VkComponentSwizzle)given->a;
+}
+
+typedef struct {
+    uint32_t aspect_mask;
+    uint32_t base_mip_level;
+    uint32_t level_count;
+    uint32_t base_array_layer;
+    uint32_t layer_count;
+} ImageSubresourceRange;
+
+static void to_ImageSubresourceRange(Call *call, VkImageSubresourceRange *out, const ImageSubresourceRange *given) {
+    memset(out, 0, sizeof *out);
+    out->aspectMask = (VkImageAspectFlags)given->aspect_mask;
+    out->baseMipLevel = given->base_mip_level;
+    out->levelCount = given->level_count;
+    out->baseArrayLayer = given->base_array_layer;
+    out->layerCount = given->layer_count;
+}
+
+typedef struct {
+    uint32_t flags;
+    const VoluteHostRef * image;
+    int32_t view_type;
+    int32_t format;
+    ComponentMapping components;
+    ImageSubresourceRange subresource_range;
+} ImageViewCreateInfo;
+
+static void to_ImageViewCreateInfo(Call *call, VkImageViewCreateInfo *out, const ImageViewCreateInfo *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    out->flags = (VkImageViewCreateFlags)given->flags;
+    out->image = HANDLE(VkImage, note(call, given->image->value));
+    out->viewType = (VkImageViewType)given->view_type;
+    out->format = (VkFormat)given->format;
+    to_ComponentMapping(call, &out->components, &given->components);
+    to_ImageSubresourceRange(call, &out->subresourceRange, &given->subresource_range);
+}
+
+typedef struct {
+    uint32_t flags;
+    int32_t mag_filter;
+    int32_t min_filter;
+    int32_t mipmap_mode;
+    int32_t address_mode_u;
+    int32_t address_mode_v;
+    int32_t address_mode_w;
+    float mip_lod_bias;
+    uint8_t anisotropy_enable;
+    float max_anisotropy;
+    uint8_t compare_enable;
+    int32_t compare_op;
+    float min_lod;
+    float max_lod;
+    int32_t border_color;
+    uint8_t unnormalized_coordinates;
+} SamplerCreateInfo;
+
+static void to_SamplerCreateInfo(Call *call, VkSamplerCreateInfo *out, const SamplerCreateInfo *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    out->flags = (VkSamplerCreateFlags)given->flags;
+    out->magFilter = (VkFilter)given->mag_filter;
+    out->minFilter = (VkFilter)given->min_filter;
+    out->mipmapMode = (VkSamplerMipmapMode)given->mipmap_mode;
+    out->addressModeU = (VkSamplerAddressMode)given->address_mode_u;
+    out->addressModeV = (VkSamplerAddressMode)given->address_mode_v;
+    out->addressModeW = (VkSamplerAddressMode)given->address_mode_w;
+    out->mipLodBias = given->mip_lod_bias;
+    out->anisotropyEnable = given->anisotropy_enable ? VK_TRUE : VK_FALSE;
+    out->maxAnisotropy = given->max_anisotropy;
+    out->compareEnable = given->compare_enable ? VK_TRUE : VK_FALSE;
+    out->compareOp = (VkCompareOp)given->compare_op;
+    out->minLod = given->min_lod;
+    out->maxLod = given->max_lod;
+    out->borderColor = (VkBorderColor)given->border_color;
+    out->unnormalizedCoordinates = given->unnormalized_coordinates ? VK_TRUE : VK_FALSE;
+}
+
+typedef struct {
+    uint64_t src_stage_mask;
+    uint64_t src_access_mask;
+    uint64_t dst_stage_mask;
+    uint64_t dst_access_mask;
+} MemoryBarrier2;
+
+static void to_MemoryBarrier2(Call *call, VkMemoryBarrier2 *out, const MemoryBarrier2 *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+    out->srcStageMask = (VkPipelineStageFlags2)given->src_stage_mask;
+    out->srcAccessMask = (VkAccessFlags2)given->src_access_mask;
+    out->dstStageMask = (VkPipelineStageFlags2)given->dst_stage_mask;
+    out->dstAccessMask = (VkAccessFlags2)given->dst_access_mask;
+}
+
+typedef struct {
+    uint64_t src_stage_mask;
+    uint64_t src_access_mask;
+    uint64_t dst_stage_mask;
+    uint64_t dst_access_mask;
+    uint32_t src_queue_family_index;
+    uint32_t dst_queue_family_index;
+    const VoluteHostRef * buffer;
+    uint64_t offset;
+    uint64_t size;
+} BufferMemoryBarrier2;
+
+static void to_BufferMemoryBarrier2(Call *call, VkBufferMemoryBarrier2 *out, const BufferMemoryBarrier2 *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
+    out->srcStageMask = (VkPipelineStageFlags2)given->src_stage_mask;
+    out->srcAccessMask = (VkAccessFlags2)given->src_access_mask;
+    out->dstStageMask = (VkPipelineStageFlags2)given->dst_stage_mask;
+    out->dstAccessMask = (VkAccessFlags2)given->dst_access_mask;
+    out->srcQueueFamilyIndex = given->src_queue_family_index;
+    out->dstQueueFamilyIndex = given->dst_queue_family_index;
+    out->buffer = HANDLE(VkBuffer, note(call, given->buffer->value));
+    out->offset = given->offset;
+    out->size = given->size;
+}
+
+typedef struct {
+    uint64_t src_stage_mask;
+    uint64_t src_access_mask;
+    uint64_t dst_stage_mask;
+    uint64_t dst_access_mask;
+    int32_t old_layout;
+    int32_t new_layout;
+    uint32_t src_queue_family_index;
+    uint32_t dst_queue_family_index;
+    const VoluteHostRef * image;
+    ImageSubresourceRange subresource_range;
+} ImageMemoryBarrier2;
+
+static void to_ImageMemoryBarrier2(Call *call, VkImageMemoryBarrier2 *out, const ImageMemoryBarrier2 *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+    out->srcStageMask = (VkPipelineStageFlags2)given->src_stage_mask;
+    out->srcAccessMask = (VkAccessFlags2)given->src_access_mask;
+    out->dstStageMask = (VkPipelineStageFlags2)given->dst_stage_mask;
+    out->dstAccessMask = (VkAccessFlags2)given->dst_access_mask;
+    out->oldLayout = (VkImageLayout)given->old_layout;
+    out->newLayout = (VkImageLayout)given->new_layout;
+    out->srcQueueFamilyIndex = given->src_queue_family_index;
+    out->dstQueueFamilyIndex = given->dst_queue_family_index;
+    out->image = HANDLE(VkImage, note(call, given->image->value));
+    to_ImageSubresourceRange(call, &out->subresourceRange, &given->subresource_range);
+}
+
+typedef struct {
+    uint32_t dependency_flags;
+    VoluteSpan memory_barriers;
+    VoluteSpan buffer_memory_barriers;
+    VoluteSpan image_memory_barriers;
+} DependencyInfo;
+
+static void to_DependencyInfo(Call *call, VkDependencyInfo *out, const DependencyInfo *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    out->dependencyFlags = (VkDependencyFlags)given->dependency_flags;
+    if (given->memory_barriers.len) {
+        VkMemoryBarrier2 *many = call_allocate(call, given->memory_barriers.len, sizeof *many);
+        for (size_t i = 0; i < given->memory_barriers.len; ++i) to_MemoryBarrier2(call, &many[i], (const MemoryBarrier2 *)given->memory_barriers.data + i);
+        out->pMemoryBarriers = many;
+    }
+    if (!out->memoryBarrierCount) out->memoryBarrierCount = given->memory_barriers.len;
+    if (given->memory_barriers.len && given->memory_barriers.len != out->memoryBarrierCount) die("VkDependencyInfo", "pMemoryBarriers and memoryBarrierCount differ");
+    if (given->buffer_memory_barriers.len) {
+        VkBufferMemoryBarrier2 *many = call_allocate(call, given->buffer_memory_barriers.len, sizeof *many);
+        for (size_t i = 0; i < given->buffer_memory_barriers.len; ++i) to_BufferMemoryBarrier2(call, &many[i], (const BufferMemoryBarrier2 *)given->buffer_memory_barriers.data + i);
+        out->pBufferMemoryBarriers = many;
+    }
+    if (!out->bufferMemoryBarrierCount) out->bufferMemoryBarrierCount = given->buffer_memory_barriers.len;
+    if (given->buffer_memory_barriers.len && given->buffer_memory_barriers.len != out->bufferMemoryBarrierCount) die("VkDependencyInfo", "pBufferMemoryBarriers and bufferMemoryBarrierCount differ");
+    if (given->image_memory_barriers.len) {
+        VkImageMemoryBarrier2 *many = call_allocate(call, given->image_memory_barriers.len, sizeof *many);
+        for (size_t i = 0; i < given->image_memory_barriers.len; ++i) to_ImageMemoryBarrier2(call, &many[i], (const ImageMemoryBarrier2 *)given->image_memory_barriers.data + i);
+        out->pImageMemoryBarriers = many;
+    }
+    if (!out->imageMemoryBarrierCount) out->imageMemoryBarrierCount = given->image_memory_barriers.len;
+    if (given->image_memory_barriers.len && given->image_memory_barriers.len != out->imageMemoryBarrierCount) die("VkDependencyInfo", "pImageMemoryBarriers and imageMemoryBarrierCount differ");
+}
+
+typedef struct {
+    uint64_t src_offset;
+    uint64_t dst_offset;
+    uint64_t size;
+} BufferCopy;
+
+static void to_BufferCopy(Call *call, VkBufferCopy *out, const BufferCopy *given) {
+    memset(out, 0, sizeof *out);
+    out->srcOffset = given->src_offset;
+    out->dstOffset = given->dst_offset;
+    out->size = given->size;
+}
+
+typedef struct {
+    uint32_t aspect_mask;
+    uint32_t mip_level;
+    uint32_t base_array_layer;
+    uint32_t layer_count;
+} ImageSubresourceLayers;
+
+static void to_ImageSubresourceLayers(Call *call, VkImageSubresourceLayers *out, const ImageSubresourceLayers *given) {
+    memset(out, 0, sizeof *out);
+    out->aspectMask = (VkImageAspectFlags)given->aspect_mask;
+    out->mipLevel = given->mip_level;
+    out->baseArrayLayer = given->base_array_layer;
+    out->layerCount = given->layer_count;
+}
+
+typedef struct {
+    int32_t x;
+    int32_t y;
+    int32_t z;
+} Offset3D;
+
+static void to_Offset3D(Call *call, VkOffset3D *out, const Offset3D *given) {
+    memset(out, 0, sizeof *out);
+    out->x = given->x;
+    out->y = given->y;
+    out->z = given->z;
+}
+
+typedef struct {
+    ImageSubresourceLayers src_subresource;
+    Offset3D src_offset;
+    ImageSubresourceLayers dst_subresource;
+    Offset3D dst_offset;
+    Extent3D extent;
+} ImageCopy;
+
+static void to_ImageCopy(Call *call, VkImageCopy *out, const ImageCopy *given) {
+    memset(out, 0, sizeof *out);
+    to_ImageSubresourceLayers(call, &out->srcSubresource, &given->src_subresource);
+    to_Offset3D(call, &out->srcOffset, &given->src_offset);
+    to_ImageSubresourceLayers(call, &out->dstSubresource, &given->dst_subresource);
+    to_Offset3D(call, &out->dstOffset, &given->dst_offset);
+    to_Extent3D(call, &out->extent, &given->extent);
+}
+
+typedef struct {
+    uint64_t buffer_offset;
+    uint32_t buffer_row_length;
+    uint32_t buffer_image_height;
+    ImageSubresourceLayers image_subresource;
+    Offset3D image_offset;
+    Extent3D image_extent;
+} BufferImageCopy;
+
+static void to_BufferImageCopy(Call *call, VkBufferImageCopy *out, const BufferImageCopy *given) {
+    memset(out, 0, sizeof *out);
+    out->bufferOffset = given->buffer_offset;
+    out->bufferRowLength = given->buffer_row_length;
+    out->bufferImageHeight = given->buffer_image_height;
+    to_ImageSubresourceLayers(call, &out->imageSubresource, &given->image_subresource);
+    to_Offset3D(call, &out->imageOffset, &given->image_offset);
+    to_Extent3D(call, &out->imageExtent, &given->image_extent);
+}
+
+typedef struct {
+    uint32_t binding;
+    uint32_t stride;
+    int32_t input_rate;
+} VertexInputBindingDescription;
+
+static void to_VertexInputBindingDescription(Call *call, VkVertexInputBindingDescription *out, const VertexInputBindingDescription *given) {
+    memset(out, 0, sizeof *out);
+    out->binding = given->binding;
+    out->stride = given->stride;
+    out->inputRate = (VkVertexInputRate)given->input_rate;
+}
+
+typedef struct {
+    uint32_t location;
+    uint32_t binding;
+    int32_t format;
+    uint32_t offset;
+} VertexInputAttributeDescription;
+
+static void to_VertexInputAttributeDescription(Call *call, VkVertexInputAttributeDescription *out, const VertexInputAttributeDescription *given) {
+    memset(out, 0, sizeof *out);
+    out->location = given->location;
+    out->binding = given->binding;
+    out->format = (VkFormat)given->format;
+    out->offset = given->offset;
+}
+
+typedef struct {
+    uint32_t flags;
+    VoluteSpan vertex_binding_descriptions;
+    VoluteSpan vertex_attribute_descriptions;
+} PipelineVertexInputStateCreateInfo;
+
+static void to_PipelineVertexInputStateCreateInfo(Call *call, VkPipelineVertexInputStateCreateInfo *out, const PipelineVertexInputStateCreateInfo *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    out->flags = (VkPipelineVertexInputStateCreateFlags)given->flags;
+    if (given->vertex_binding_descriptions.len) {
+        VkVertexInputBindingDescription *many = call_allocate(call, given->vertex_binding_descriptions.len, sizeof *many);
+        for (size_t i = 0; i < given->vertex_binding_descriptions.len; ++i) to_VertexInputBindingDescription(call, &many[i], (const VertexInputBindingDescription *)given->vertex_binding_descriptions.data + i);
+        out->pVertexBindingDescriptions = many;
+    }
+    if (!out->vertexBindingDescriptionCount) out->vertexBindingDescriptionCount = given->vertex_binding_descriptions.len;
+    if (given->vertex_binding_descriptions.len && given->vertex_binding_descriptions.len != out->vertexBindingDescriptionCount) die("VkPipelineVertexInputStateCreateInfo", "pVertexBindingDescriptions and vertexBindingDescriptionCount differ");
+    if (given->vertex_attribute_descriptions.len) {
+        VkVertexInputAttributeDescription *many = call_allocate(call, given->vertex_attribute_descriptions.len, sizeof *many);
+        for (size_t i = 0; i < given->vertex_attribute_descriptions.len; ++i) to_VertexInputAttributeDescription(call, &many[i], (const VertexInputAttributeDescription *)given->vertex_attribute_descriptions.data + i);
+        out->pVertexAttributeDescriptions = many;
+    }
+    if (!out->vertexAttributeDescriptionCount) out->vertexAttributeDescriptionCount = given->vertex_attribute_descriptions.len;
+    if (given->vertex_attribute_descriptions.len && given->vertex_attribute_descriptions.len != out->vertexAttributeDescriptionCount) die("VkPipelineVertexInputStateCreateInfo", "pVertexAttributeDescriptions and vertexAttributeDescriptionCount differ");
+}
+
+typedef struct {
+    uint32_t flags;
+    int32_t topology;
+    uint8_t primitive_restart_enable;
+} PipelineInputAssemblyStateCreateInfo;
+
+static void to_PipelineInputAssemblyStateCreateInfo(Call *call, VkPipelineInputAssemblyStateCreateInfo *out, const PipelineInputAssemblyStateCreateInfo *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    out->flags = (VkPipelineInputAssemblyStateCreateFlags)given->flags;
+    out->topology = (VkPrimitiveTopology)given->topology;
+    out->primitiveRestartEnable = given->primitive_restart_enable ? VK_TRUE : VK_FALSE;
+}
+
+typedef struct {
+    uint32_t flags;
+    uint32_t patch_control_points;
+} PipelineTessellationStateCreateInfo;
+
+static void to_PipelineTessellationStateCreateInfo(Call *call, VkPipelineTessellationStateCreateInfo *out, const PipelineTessellationStateCreateInfo *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO;
+    out->flags = (VkPipelineTessellationStateCreateFlags)given->flags;
+    out->patchControlPoints = given->patch_control_points;
+}
+
+typedef struct {
+    float x;
+    float y;
+    float width;
+    float height;
+    float min_depth;
+    float max_depth;
+} Viewport;
+
+static void to_Viewport(Call *call, VkViewport *out, const Viewport *given) {
+    memset(out, 0, sizeof *out);
+    out->x = given->x;
+    out->y = given->y;
+    out->width = given->width;
+    out->height = given->height;
+    out->minDepth = given->min_depth;
+    out->maxDepth = given->max_depth;
+}
+
+typedef struct {
+    int32_t x;
+    int32_t y;
+} Offset2D;
+
+static void to_Offset2D(Call *call, VkOffset2D *out, const Offset2D *given) {
+    memset(out, 0, sizeof *out);
+    out->x = given->x;
+    out->y = given->y;
+}
+
+typedef struct {
+    uint32_t width;
+    uint32_t height;
+} Extent2D;
+
+static void to_Extent2D(Call *call, VkExtent2D *out, const Extent2D *given) {
+    memset(out, 0, sizeof *out);
+    out->width = given->width;
+    out->height = given->height;
+}
+
+typedef struct {
+    Offset2D offset;
+    Extent2D extent;
+} Rect2D;
+
+static void to_Rect2D(Call *call, VkRect2D *out, const Rect2D *given) {
+    memset(out, 0, sizeof *out);
+    to_Offset2D(call, &out->offset, &given->offset);
+    to_Extent2D(call, &out->extent, &given->extent);
+}
+
+typedef struct {
+    uint32_t flags;
+    uint32_t viewport_count;
+    VoluteSpan viewports;
+    uint32_t scissor_count;
+    VoluteSpan scissors;
+} PipelineViewportStateCreateInfo;
+
+static void to_PipelineViewportStateCreateInfo(Call *call, VkPipelineViewportStateCreateInfo *out, const PipelineViewportStateCreateInfo *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    out->flags = (VkPipelineViewportStateCreateFlags)given->flags;
+    out->viewportCount = given->viewport_count;
+    if (given->viewports.len) {
+        VkViewport *many = call_allocate(call, given->viewports.len, sizeof *many);
+        for (size_t i = 0; i < given->viewports.len; ++i) to_Viewport(call, &many[i], (const Viewport *)given->viewports.data + i);
+        out->pViewports = many;
+    }
+    if (given->viewports.len && given->viewports.len != out->viewportCount) die("VkPipelineViewportStateCreateInfo", "pViewports and viewportCount differ");
+    out->scissorCount = given->scissor_count;
+    if (given->scissors.len) {
+        VkRect2D *many = call_allocate(call, given->scissors.len, sizeof *many);
+        for (size_t i = 0; i < given->scissors.len; ++i) to_Rect2D(call, &many[i], (const Rect2D *)given->scissors.data + i);
+        out->pScissors = many;
+    }
+    if (given->scissors.len && given->scissors.len != out->scissorCount) die("VkPipelineViewportStateCreateInfo", "pScissors and scissorCount differ");
+}
+
+typedef struct {
+    uint32_t flags;
+    uint8_t depth_clamp_enable;
+    uint8_t rasterizer_discard_enable;
+    int32_t polygon_mode;
+    uint32_t cull_mode;
+    int32_t front_face;
+    uint8_t depth_bias_enable;
+    float depth_bias_constant_factor;
+    float depth_bias_clamp;
+    float depth_bias_slope_factor;
+    float line_width;
+} PipelineRasterizationStateCreateInfo;
+
+static void to_PipelineRasterizationStateCreateInfo(Call *call, VkPipelineRasterizationStateCreateInfo *out, const PipelineRasterizationStateCreateInfo *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    out->flags = (VkPipelineRasterizationStateCreateFlags)given->flags;
+    out->depthClampEnable = given->depth_clamp_enable ? VK_TRUE : VK_FALSE;
+    out->rasterizerDiscardEnable = given->rasterizer_discard_enable ? VK_TRUE : VK_FALSE;
+    out->polygonMode = (VkPolygonMode)given->polygon_mode;
+    out->cullMode = (VkCullModeFlags)given->cull_mode;
+    out->frontFace = (VkFrontFace)given->front_face;
+    out->depthBiasEnable = given->depth_bias_enable ? VK_TRUE : VK_FALSE;
+    out->depthBiasConstantFactor = given->depth_bias_constant_factor;
+    out->depthBiasClamp = given->depth_bias_clamp;
+    out->depthBiasSlopeFactor = given->depth_bias_slope_factor;
+    out->lineWidth = given->line_width;
+}
+
+typedef struct {
+    uint32_t flags;
+    uint32_t rasterization_samples;
+    uint8_t sample_shading_enable;
+    float min_sample_shading;
+    uint8_t alpha_to_coverage_enable;
+    uint8_t alpha_to_one_enable;
+} PipelineMultisampleStateCreateInfo;
+
+static void to_PipelineMultisampleStateCreateInfo(Call *call, VkPipelineMultisampleStateCreateInfo *out, const PipelineMultisampleStateCreateInfo *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    out->flags = (VkPipelineMultisampleStateCreateFlags)given->flags;
+    out->rasterizationSamples = (VkSampleCountFlagBits)given->rasterization_samples;
+    out->sampleShadingEnable = given->sample_shading_enable ? VK_TRUE : VK_FALSE;
+    out->minSampleShading = given->min_sample_shading;
+    out->alphaToCoverageEnable = given->alpha_to_coverage_enable ? VK_TRUE : VK_FALSE;
+    out->alphaToOneEnable = given->alpha_to_one_enable ? VK_TRUE : VK_FALSE;
+}
+
+typedef struct {
+    int32_t fail_op;
+    int32_t pass_op;
+    int32_t depth_fail_op;
+    int32_t compare_op;
+    uint32_t compare_mask;
+    uint32_t write_mask;
+    uint32_t reference;
+} StencilOpState;
+
+static void to_StencilOpState(Call *call, VkStencilOpState *out, const StencilOpState *given) {
+    memset(out, 0, sizeof *out);
+    out->failOp = (VkStencilOp)given->fail_op;
+    out->passOp = (VkStencilOp)given->pass_op;
+    out->depthFailOp = (VkStencilOp)given->depth_fail_op;
+    out->compareOp = (VkCompareOp)given->compare_op;
+    out->compareMask = given->compare_mask;
+    out->writeMask = given->write_mask;
+    out->reference = given->reference;
+}
+
+typedef struct {
+    uint32_t flags;
+    uint8_t depth_test_enable;
+    uint8_t depth_write_enable;
+    int32_t depth_compare_op;
+    uint8_t depth_bounds_test_enable;
+    uint8_t stencil_test_enable;
+    StencilOpState front;
+    StencilOpState back;
+    float min_depth_bounds;
+    float max_depth_bounds;
+} PipelineDepthStencilStateCreateInfo;
+
+static void to_PipelineDepthStencilStateCreateInfo(Call *call, VkPipelineDepthStencilStateCreateInfo *out, const PipelineDepthStencilStateCreateInfo *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    out->flags = (VkPipelineDepthStencilStateCreateFlags)given->flags;
+    out->depthTestEnable = given->depth_test_enable ? VK_TRUE : VK_FALSE;
+    out->depthWriteEnable = given->depth_write_enable ? VK_TRUE : VK_FALSE;
+    out->depthCompareOp = (VkCompareOp)given->depth_compare_op;
+    out->depthBoundsTestEnable = given->depth_bounds_test_enable ? VK_TRUE : VK_FALSE;
+    out->stencilTestEnable = given->stencil_test_enable ? VK_TRUE : VK_FALSE;
+    to_StencilOpState(call, &out->front, &given->front);
+    to_StencilOpState(call, &out->back, &given->back);
+    out->minDepthBounds = given->min_depth_bounds;
+    out->maxDepthBounds = given->max_depth_bounds;
+}
+
+typedef struct {
+    uint8_t blend_enable;
+    int32_t src_color_blend_factor;
+    int32_t dst_color_blend_factor;
+    int32_t color_blend_op;
+    int32_t src_alpha_blend_factor;
+    int32_t dst_alpha_blend_factor;
+    int32_t alpha_blend_op;
+    uint32_t color_write_mask;
+} PipelineColorBlendAttachmentState;
+
+static void to_PipelineColorBlendAttachmentState(Call *call, VkPipelineColorBlendAttachmentState *out, const PipelineColorBlendAttachmentState *given) {
+    memset(out, 0, sizeof *out);
+    out->blendEnable = given->blend_enable ? VK_TRUE : VK_FALSE;
+    out->srcColorBlendFactor = (VkBlendFactor)given->src_color_blend_factor;
+    out->dstColorBlendFactor = (VkBlendFactor)given->dst_color_blend_factor;
+    out->colorBlendOp = (VkBlendOp)given->color_blend_op;
+    out->srcAlphaBlendFactor = (VkBlendFactor)given->src_alpha_blend_factor;
+    out->dstAlphaBlendFactor = (VkBlendFactor)given->dst_alpha_blend_factor;
+    out->alphaBlendOp = (VkBlendOp)given->alpha_blend_op;
+    out->colorWriteMask = (VkColorComponentFlags)given->color_write_mask;
+}
+
+typedef struct {
+    uint32_t flags;
+    uint8_t logic_op_enable;
+    int32_t logic_op;
+    uint32_t attachment_count;
+    VoluteSpan attachments;
+    float blend_constants[4];
+} PipelineColorBlendStateCreateInfo;
+
+static void to_PipelineColorBlendStateCreateInfo(Call *call, VkPipelineColorBlendStateCreateInfo *out, const PipelineColorBlendStateCreateInfo *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+    out->flags = (VkPipelineColorBlendStateCreateFlags)given->flags;
+    out->logicOpEnable = given->logic_op_enable ? VK_TRUE : VK_FALSE;
+    out->logicOp = (VkLogicOp)given->logic_op;
+    out->attachmentCount = given->attachment_count;
+    if (given->attachments.len) {
+        VkPipelineColorBlendAttachmentState *many = call_allocate(call, given->attachments.len, sizeof *many);
+        for (size_t i = 0; i < given->attachments.len; ++i) to_PipelineColorBlendAttachmentState(call, &many[i], (const PipelineColorBlendAttachmentState *)given->attachments.data + i);
+        out->pAttachments = many;
+    }
+    if (given->attachments.len && given->attachments.len != out->attachmentCount) die("VkPipelineColorBlendStateCreateInfo", "pAttachments and attachmentCount differ");
+    memcpy(out->blendConstants, given->blend_constants, sizeof out->blendConstants);
+}
+
+typedef struct {
+    uint32_t flags;
+    VoluteSpan dynamic_states;
+} PipelineDynamicStateCreateInfo;
+
+static void to_PipelineDynamicStateCreateInfo(Call *call, VkPipelineDynamicStateCreateInfo *out, const PipelineDynamicStateCreateInfo *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+    out->flags = (VkPipelineDynamicStateCreateFlags)given->flags;
+    out->pDynamicStates = (const VkDynamicState *)given->dynamic_states.data;
+    if (!out->dynamicStateCount) out->dynamicStateCount = given->dynamic_states.len;
+    if (given->dynamic_states.len && given->dynamic_states.len != out->dynamicStateCount) die("VkPipelineDynamicStateCreateInfo", "pDynamicStates and dynamicStateCount differ");
+}
+
+typedef struct {
+    uint32_t view_mask;
+    VoluteSpan color_attachment_formats;
+    int32_t depth_attachment_format;
+    int32_t stencil_attachment_format;
+} PipelineRenderingCreateInfo;
+
+static void to_PipelineRenderingCreateInfo(Call *call, VkPipelineRenderingCreateInfo *out, const PipelineRenderingCreateInfo *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+    out->viewMask = given->view_mask;
+    out->pColorAttachmentFormats = (const VkFormat *)given->color_attachment_formats.data;
+    if (!out->colorAttachmentCount) out->colorAttachmentCount = given->color_attachment_formats.len;
+    if (given->color_attachment_formats.len && given->color_attachment_formats.len != out->colorAttachmentCount) die("VkPipelineRenderingCreateInfo", "pColorAttachmentFormats and colorAttachmentCount differ");
+    out->depthAttachmentFormat = (VkFormat)given->depth_attachment_format;
+    out->stencilAttachmentFormat = (VkFormat)given->stencil_attachment_format;
+}
+
+typedef union {
+    struct {
+        PipelineRenderingCreateInfo it;
+    } pipeline_rendering_create_info;
+} GraphicsPipelineCreateInfoNext;
+
+static void chain_GraphicsPipelineCreateInfo(Call *call, const void **next, const VoluteSpan *links) {
+    for (size_t i = 0; i < links->len; ++i) {
+        const GraphicsPipelineCreateInfoNext *link = (const GraphicsPipelineCreateInfoNext *)links->data + i;
+        switch (0) {
+        case 0: {
+            VkPipelineRenderingCreateInfo *one = call_allocate(call, 1, sizeof *one);
+            to_PipelineRenderingCreateInfo(call, one, &link->pipeline_rendering_create_info.it);
+            next = chained_at(next, one);
+            break;
+        }
+        }
+    }
+}
+
+typedef struct {
+    VoluteSpan next;
+    uint32_t flags;
+    uint32_t stage_count;
+    VoluteSpan stages;
+    VoluteSpan vertex_input_state;
+    VoluteSpan input_assembly_state;
+    VoluteSpan tessellation_state;
+    VoluteSpan viewport_state;
+    VoluteSpan rasterization_state;
+    VoluteSpan multisample_state;
+    VoluteSpan depth_stencil_state;
+    VoluteSpan color_blend_state;
+    VoluteSpan dynamic_state;
+    const VoluteHostRef * layout;
+    const VoluteHostRef * base_pipeline_handle;
+    int32_t base_pipeline_index;
+} GraphicsPipelineCreateInfo;
+
+static void to_GraphicsPipelineCreateInfo(Call *call, VkGraphicsPipelineCreateInfo *out, const GraphicsPipelineCreateInfo *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+    chain_GraphicsPipelineCreateInfo(call, &out->pNext, &given->next);
+    out->flags = (VkPipelineCreateFlags)given->flags;
+    out->stageCount = given->stage_count;
+    if (given->stages.len) {
+        VkPipelineShaderStageCreateInfo *many = call_allocate(call, given->stages.len, sizeof *many);
+        for (size_t i = 0; i < given->stages.len; ++i) to_PipelineShaderStageCreateInfo(call, &many[i], (const PipelineShaderStageCreateInfo *)given->stages.data + i);
+        out->pStages = many;
+    }
+    if (given->stages.len && given->stages.len != out->stageCount) die("VkGraphicsPipelineCreateInfo", "pStages and stageCount differ");
+    if (given->vertex_input_state.len) {
+        VkPipelineVertexInputStateCreateInfo *one = call_allocate(call, 1, sizeof *one);
+        to_PipelineVertexInputStateCreateInfo(call, one, (const PipelineVertexInputStateCreateInfo *)given->vertex_input_state.data);
+        out->pVertexInputState = one;
+    }
+    if (given->input_assembly_state.len) {
+        VkPipelineInputAssemblyStateCreateInfo *one = call_allocate(call, 1, sizeof *one);
+        to_PipelineInputAssemblyStateCreateInfo(call, one, (const PipelineInputAssemblyStateCreateInfo *)given->input_assembly_state.data);
+        out->pInputAssemblyState = one;
+    }
+    if (given->tessellation_state.len) {
+        VkPipelineTessellationStateCreateInfo *one = call_allocate(call, 1, sizeof *one);
+        to_PipelineTessellationStateCreateInfo(call, one, (const PipelineTessellationStateCreateInfo *)given->tessellation_state.data);
+        out->pTessellationState = one;
+    }
+    if (given->viewport_state.len) {
+        VkPipelineViewportStateCreateInfo *one = call_allocate(call, 1, sizeof *one);
+        to_PipelineViewportStateCreateInfo(call, one, (const PipelineViewportStateCreateInfo *)given->viewport_state.data);
+        out->pViewportState = one;
+    }
+    if (given->rasterization_state.len) {
+        VkPipelineRasterizationStateCreateInfo *one = call_allocate(call, 1, sizeof *one);
+        to_PipelineRasterizationStateCreateInfo(call, one, (const PipelineRasterizationStateCreateInfo *)given->rasterization_state.data);
+        out->pRasterizationState = one;
+    }
+    if (given->multisample_state.len) {
+        VkPipelineMultisampleStateCreateInfo *one = call_allocate(call, 1, sizeof *one);
+        to_PipelineMultisampleStateCreateInfo(call, one, (const PipelineMultisampleStateCreateInfo *)given->multisample_state.data);
+        out->pMultisampleState = one;
+    }
+    if (given->depth_stencil_state.len) {
+        VkPipelineDepthStencilStateCreateInfo *one = call_allocate(call, 1, sizeof *one);
+        to_PipelineDepthStencilStateCreateInfo(call, one, (const PipelineDepthStencilStateCreateInfo *)given->depth_stencil_state.data);
+        out->pDepthStencilState = one;
+    }
+    if (given->color_blend_state.len) {
+        VkPipelineColorBlendStateCreateInfo *one = call_allocate(call, 1, sizeof *one);
+        to_PipelineColorBlendStateCreateInfo(call, one, (const PipelineColorBlendStateCreateInfo *)given->color_blend_state.data);
+        out->pColorBlendState = one;
+    }
+    if (given->dynamic_state.len) {
+        VkPipelineDynamicStateCreateInfo *one = call_allocate(call, 1, sizeof *one);
+        to_PipelineDynamicStateCreateInfo(call, one, (const PipelineDynamicStateCreateInfo *)given->dynamic_state.data);
+        out->pDynamicState = one;
+    }
+    out->layout = given->layout ? HANDLE(VkPipelineLayout, note(call, given->layout->value)) : VK_NULL_HANDLE;
+    out->basePipelineHandle = given->base_pipeline_handle ? HANDLE(VkPipeline, note(call, given->base_pipeline_handle->value)) : VK_NULL_HANDLE;
+    out->basePipelineIndex = given->base_pipeline_index;
+}
+
+typedef union {
+    uint32_t tag;
+    struct {
+        uint32_t tag;
+        float float_32[4];
+    } float_32;
+    struct {
+        uint32_t tag;
+        int32_t int_32[4];
+    } int_32;
+    struct {
+        uint32_t tag;
+        uint32_t uint_32[4];
+    } uint_32;
+} ClearColorValue;
+
+static void to_ClearColorValue(Call *call, VkClearColorValue *out, const ClearColorValue *given) {
+    memset(out, 0, sizeof *out);
+    switch (given->tag) {
+    case 0:
+        memcpy(out->float32, given->float_32.float_32, sizeof out->float32);
+        break;
+    case 1:
+        memcpy(out->int32, given->int_32.int_32, sizeof out->int32);
+        break;
+    case 2:
+        memcpy(out->uint32, given->uint_32.uint_32, sizeof out->uint32);
+        break;
+    }
+}
+
+typedef struct {
+    float depth;
+    uint32_t stencil;
+} ClearDepthStencilValue;
+
+static void to_ClearDepthStencilValue(Call *call, VkClearDepthStencilValue *out, const ClearDepthStencilValue *given) {
+    memset(out, 0, sizeof *out);
+    out->depth = given->depth;
+    out->stencil = given->stencil;
+}
+
+typedef union {
+    uint32_t tag;
+    struct {
+        uint32_t tag;
+        ClearColorValue color;
+    } color;
+    struct {
+        uint32_t tag;
+        ClearDepthStencilValue depth_stencil;
+    } depth_stencil;
+} ClearValue;
+
+static void to_ClearValue(Call *call, VkClearValue *out, const ClearValue *given) {
+    memset(out, 0, sizeof *out);
+    switch (given->tag) {
+    case 0:
+        to_ClearColorValue(call, &out->color, &given->color.color);
+        break;
+    case 1:
+        to_ClearDepthStencilValue(call, &out->depthStencil, &given->depth_stencil.depth_stencil);
+        break;
+    }
+}
+
+typedef struct {
+    const VoluteHostRef * image_view;
+    int32_t image_layout;
+    uint32_t resolve_mode;
+    const VoluteHostRef * resolve_image_view;
+    int32_t resolve_image_layout;
+    int32_t load_op;
+    int32_t store_op;
+    ClearValue clear_value;
+} RenderingAttachmentInfo;
+
+static void to_RenderingAttachmentInfo(Call *call, VkRenderingAttachmentInfo *out, const RenderingAttachmentInfo *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    out->imageView = given->image_view ? HANDLE(VkImageView, note(call, given->image_view->value)) : VK_NULL_HANDLE;
+    out->imageLayout = (VkImageLayout)given->image_layout;
+    out->resolveMode = (VkResolveModeFlagBits)given->resolve_mode;
+    out->resolveImageView = given->resolve_image_view ? HANDLE(VkImageView, note(call, given->resolve_image_view->value)) : VK_NULL_HANDLE;
+    out->resolveImageLayout = (VkImageLayout)given->resolve_image_layout;
+    out->loadOp = (VkAttachmentLoadOp)given->load_op;
+    out->storeOp = (VkAttachmentStoreOp)given->store_op;
+    to_ClearValue(call, &out->clearValue, &given->clear_value);
+}
+
+typedef struct {
+    uint32_t flags;
+    Rect2D render_area;
+    uint32_t layer_count;
+    uint32_t view_mask;
+    VoluteSpan color_attachments;
+    VoluteSpan depth_attachment;
+    VoluteSpan stencil_attachment;
+} RenderingInfo;
+
+static void to_RenderingInfo(Call *call, VkRenderingInfo *out, const RenderingInfo *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+    out->flags = (VkRenderingFlags)given->flags;
+    to_Rect2D(call, &out->renderArea, &given->render_area);
+    out->layerCount = given->layer_count;
+    out->viewMask = given->view_mask;
+    if (given->color_attachments.len) {
+        VkRenderingAttachmentInfo *many = call_allocate(call, given->color_attachments.len, sizeof *many);
+        for (size_t i = 0; i < given->color_attachments.len; ++i) to_RenderingAttachmentInfo(call, &many[i], (const RenderingAttachmentInfo *)given->color_attachments.data + i);
+        out->pColorAttachments = many;
+    }
+    if (!out->colorAttachmentCount) out->colorAttachmentCount = given->color_attachments.len;
+    if (given->color_attachments.len && given->color_attachments.len != out->colorAttachmentCount) die("VkRenderingInfo", "pColorAttachments and colorAttachmentCount differ");
+    if (given->depth_attachment.len) {
+        VkRenderingAttachmentInfo *one = call_allocate(call, 1, sizeof *one);
+        to_RenderingAttachmentInfo(call, one, (const RenderingAttachmentInfo *)given->depth_attachment.data);
+        out->pDepthAttachment = one;
+    }
+    if (given->stencil_attachment.len) {
+        VkRenderingAttachmentInfo *one = call_allocate(call, 1, sizeof *one);
+        to_RenderingAttachmentInfo(call, one, (const RenderingAttachmentInfo *)given->stencil_attachment.data);
+        out->pStencilAttachment = one;
+    }
+}
+
+typedef struct {
+    const VoluteHostRef * buffer;
+} BufferDeviceAddressInfo;
+
+static void to_BufferDeviceAddressInfo(Call *call, VkBufferDeviceAddressInfo *out, const BufferDeviceAddressInfo *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
+    out->buffer = HANDLE(VkBuffer, note(call, given->buffer->value));
+}
+
+typedef struct {
+    uint32_t create_flags;
+    const VoluteHostRef * buffer;
+    uint64_t offset;
+    uint64_t size;
+    int32_t type;
+    DeviceAddress device_address;
+} AccelerationStructureCreateInfoKHR;
+
+static void to_AccelerationStructureCreateInfoKHR(Call *call, VkAccelerationStructureCreateInfoKHR *out, const AccelerationStructureCreateInfoKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR;
+    out->createFlags = (VkAccelerationStructureCreateFlagsKHR)given->create_flags;
+    out->buffer = HANDLE(VkBuffer, note(call, given->buffer->value));
+    out->offset = given->offset;
+    out->size = given->size;
+    out->type = (VkAccelerationStructureTypeKHR)given->type;
+    out->deviceAddress = address_of(call, &given->device_address);
+}
+
+typedef struct {
+    int32_t vertex_format;
+    DeviceAddress vertex_data;
+    uint64_t vertex_stride;
+    uint32_t max_vertex;
+    int32_t index_type;
+    DeviceAddress index_data;
+    DeviceAddress transform_data;
+} AccelerationStructureGeometryTrianglesDataKHR;
+
+static void to_AccelerationStructureGeometryTrianglesDataKHR(Call *call, VkAccelerationStructureGeometryTrianglesDataKHR *out, const AccelerationStructureGeometryTrianglesDataKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
+    out->vertexFormat = (VkFormat)given->vertex_format;
+    out->vertexData.deviceAddress = address_of(call, &given->vertex_data);
+    out->vertexStride = given->vertex_stride;
+    out->maxVertex = given->max_vertex;
+    out->indexType = (VkIndexType)given->index_type;
+    out->indexData.deviceAddress = address_of(call, &given->index_data);
+    out->transformData.deviceAddress = address_of(call, &given->transform_data);
+}
+
+typedef struct {
+    DeviceAddress data;
+    uint64_t stride;
+} AccelerationStructureGeometryAabbsDataKHR;
+
+static void to_AccelerationStructureGeometryAabbsDataKHR(Call *call, VkAccelerationStructureGeometryAabbsDataKHR *out, const AccelerationStructureGeometryAabbsDataKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_AABBS_DATA_KHR;
+    out->data.deviceAddress = address_of(call, &given->data);
+    out->stride = given->stride;
+}
+
+typedef struct {
+    uint8_t array_of_pointers;
+    DeviceAddress data;
+} AccelerationStructureGeometryInstancesDataKHR;
+
+static void to_AccelerationStructureGeometryInstancesDataKHR(Call *call, VkAccelerationStructureGeometryInstancesDataKHR *out, const AccelerationStructureGeometryInstancesDataKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
+    out->arrayOfPointers = given->array_of_pointers ? VK_TRUE : VK_FALSE;
+    out->data.deviceAddress = address_of(call, &given->data);
+}
+
+typedef union {
+    uint32_t tag;
+    struct {
+        uint32_t tag;
+        AccelerationStructureGeometryTrianglesDataKHR triangles;
+    } triangles;
+    struct {
+        uint32_t tag;
+        AccelerationStructureGeometryAabbsDataKHR aabbs;
+    } aabbs;
+    struct {
+        uint32_t tag;
+        AccelerationStructureGeometryInstancesDataKHR instances;
+    } instances;
+} AccelerationStructureGeometryDataKHR;
+
+static void to_AccelerationStructureGeometryDataKHR(Call *call, VkAccelerationStructureGeometryDataKHR *out, const AccelerationStructureGeometryDataKHR *given) {
+    memset(out, 0, sizeof *out);
+    switch (given->tag) {
+    case 0:
+        to_AccelerationStructureGeometryTrianglesDataKHR(call, &out->triangles, &given->triangles.triangles);
+        break;
+    case 1:
+        to_AccelerationStructureGeometryAabbsDataKHR(call, &out->aabbs, &given->aabbs.aabbs);
+        break;
+    case 2:
+        to_AccelerationStructureGeometryInstancesDataKHR(call, &out->instances, &given->instances.instances);
+        break;
+    }
+}
+
+static int32_t selected_AccelerationStructureGeometryDataKHR(const AccelerationStructureGeometryDataKHR *given) {
+    switch (given->tag) {
+    case 0: return VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+    case 1: return VK_GEOMETRY_TYPE_AABBS_KHR;
+    case 2: return VK_GEOMETRY_TYPE_INSTANCES_KHR;
+    default: return 0;
+    }
+}
+
+typedef struct {
+    AccelerationStructureGeometryDataKHR geometry;
+    uint32_t flags;
+} AccelerationStructureGeometryKHR;
+
+static void to_AccelerationStructureGeometryKHR(Call *call, VkAccelerationStructureGeometryKHR *out, const AccelerationStructureGeometryKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
+    out->geometryType = selected_AccelerationStructureGeometryDataKHR(&given->geometry);
+    to_AccelerationStructureGeometryDataKHR(call, &out->geometry, &given->geometry);
+    out->flags = (VkGeometryFlagsKHR)given->flags;
+}
+
+typedef struct {
+    int32_t type;
+    uint32_t flags;
+    int32_t mode;
+    const VoluteHostRef * src_acceleration_structure;
+    const VoluteHostRef * dst_acceleration_structure;
+    uint32_t geometry_count;
+    VoluteSpan geometries;
+    DeviceAddress scratch_data;
+} AccelerationStructureBuildGeometryInfoKHR;
+
+static void to_AccelerationStructureBuildGeometryInfoKHR(Call *call, VkAccelerationStructureBuildGeometryInfoKHR *out, const AccelerationStructureBuildGeometryInfoKHR *given) {
+    memset(out, 0, sizeof *out);
+    size_t noted = call->noted_count;
+    out->sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
+    out->type = (VkAccelerationStructureTypeKHR)given->type;
+    out->flags = (VkBuildAccelerationStructureFlagsKHR)given->flags;
+    out->mode = (VkBuildAccelerationStructureModeKHR)given->mode;
+    out->srcAccelerationStructure = given->src_acceleration_structure ? HANDLE(VkAccelerationStructureKHR, note(call, given->src_acceleration_structure->value)) : VK_NULL_HANDLE;
+    out->dstAccelerationStructure = given->dst_acceleration_structure ? HANDLE(VkAccelerationStructureKHR, note(call, given->dst_acceleration_structure->value)) : VK_NULL_HANDLE;
+    out->geometryCount = given->geometry_count;
+    if (given->geometries.len) {
+        VkAccelerationStructureGeometryKHR *many = call_allocate(call, given->geometries.len, sizeof *many);
+        for (size_t i = 0; i < given->geometries.len; ++i) to_AccelerationStructureGeometryKHR(call, &many[i], (const AccelerationStructureGeometryKHR *)given->geometries.data + i);
+        out->pGeometries = many;
+    }
+    if (given->geometries.len && given->geometries.len != out->geometryCount) die("VkAccelerationStructureBuildGeometryInfoKHR", "pGeometries and geometryCount differ");
+    out->scratchData.deviceAddress = address_of(call, &given->scratch_data);
+    if (given->dst_acceleration_structure) hold_noted(call, given->dst_acceleration_structure->value, noted);
+}
+
+typedef struct {
+    uint32_t primitive_count;
+    uint32_t primitive_offset;
+    uint32_t first_vertex;
+    uint32_t transform_offset;
+} AccelerationStructureBuildRangeInfoKHR;
+
+static void to_AccelerationStructureBuildRangeInfoKHR(Call *call, VkAccelerationStructureBuildRangeInfoKHR *out, const AccelerationStructureBuildRangeInfoKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->primitiveCount = given->primitive_count;
+    out->primitiveOffset = given->primitive_offset;
+    out->firstVertex = given->first_vertex;
+    out->transformOffset = given->transform_offset;
+}
+
+typedef struct {
+    int32_t type;
+    uint32_t general_shader;
+    uint32_t closest_hit_shader;
+    uint32_t any_hit_shader;
+    uint32_t intersection_shader;
+} RayTracingShaderGroupCreateInfoKHR;
+
+static void to_RayTracingShaderGroupCreateInfoKHR(Call *call, VkRayTracingShaderGroupCreateInfoKHR *out, const RayTracingShaderGroupCreateInfoKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_RAY_TRACING_SHADER_GROUP_CREATE_INFO_KHR;
+    out->type = (VkRayTracingShaderGroupTypeKHR)given->type;
+    out->generalShader = given->general_shader;
+    out->closestHitShader = given->closest_hit_shader;
+    out->anyHitShader = given->any_hit_shader;
+    out->intersectionShader = given->intersection_shader;
+}
+
+typedef struct {
+    VoluteSpan libraries;
+} PipelineLibraryCreateInfoKHR;
+
+static void to_PipelineLibraryCreateInfoKHR(Call *call, VkPipelineLibraryCreateInfoKHR *out, const PipelineLibraryCreateInfoKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR;
+    if (given->libraries.len) out->pLibraries = vk_handles(call, &given->libraries);
+    if (!out->libraryCount) out->libraryCount = given->libraries.len;
+    if (given->libraries.len && given->libraries.len != out->libraryCount) die("VkPipelineLibraryCreateInfoKHR", "pLibraries and libraryCount differ");
+}
+
+typedef struct {
+    uint32_t max_pipeline_ray_payload_size;
+    uint32_t max_pipeline_ray_hit_attribute_size;
+} RayTracingPipelineInterfaceCreateInfoKHR;
+
+static void to_RayTracingPipelineInterfaceCreateInfoKHR(Call *call, VkRayTracingPipelineInterfaceCreateInfoKHR *out, const RayTracingPipelineInterfaceCreateInfoKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_RAY_TRACING_PIPELINE_INTERFACE_CREATE_INFO_KHR;
+    out->maxPipelineRayPayloadSize = given->max_pipeline_ray_payload_size;
+    out->maxPipelineRayHitAttributeSize = given->max_pipeline_ray_hit_attribute_size;
+}
+
+typedef struct {
+    uint32_t flags;
+    VoluteSpan stages;
+    VoluteSpan groups;
+    uint32_t max_pipeline_ray_recursion_depth;
+    VoluteSpan library_info;
+    VoluteSpan library_interface;
+    VoluteSpan dynamic_state;
+    const VoluteHostRef * layout;
+    const VoluteHostRef * base_pipeline_handle;
+    int32_t base_pipeline_index;
+} RayTracingPipelineCreateInfoKHR;
+
+static void to_RayTracingPipelineCreateInfoKHR(Call *call, VkRayTracingPipelineCreateInfoKHR *out, const RayTracingPipelineCreateInfoKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_RAY_TRACING_PIPELINE_CREATE_INFO_KHR;
+    out->flags = (VkPipelineCreateFlags)given->flags;
+    if (given->stages.len) {
+        VkPipelineShaderStageCreateInfo *many = call_allocate(call, given->stages.len, sizeof *many);
+        for (size_t i = 0; i < given->stages.len; ++i) to_PipelineShaderStageCreateInfo(call, &many[i], (const PipelineShaderStageCreateInfo *)given->stages.data + i);
+        out->pStages = many;
+    }
+    if (!out->stageCount) out->stageCount = given->stages.len;
+    if (given->stages.len && given->stages.len != out->stageCount) die("VkRayTracingPipelineCreateInfoKHR", "pStages and stageCount differ");
+    if (given->groups.len) {
+        VkRayTracingShaderGroupCreateInfoKHR *many = call_allocate(call, given->groups.len, sizeof *many);
+        for (size_t i = 0; i < given->groups.len; ++i) to_RayTracingShaderGroupCreateInfoKHR(call, &many[i], (const RayTracingShaderGroupCreateInfoKHR *)given->groups.data + i);
+        out->pGroups = many;
+    }
+    if (!out->groupCount) out->groupCount = given->groups.len;
+    if (given->groups.len && given->groups.len != out->groupCount) die("VkRayTracingPipelineCreateInfoKHR", "pGroups and groupCount differ");
+    out->maxPipelineRayRecursionDepth = given->max_pipeline_ray_recursion_depth;
+    if (given->library_info.len) {
+        VkPipelineLibraryCreateInfoKHR *one = call_allocate(call, 1, sizeof *one);
+        to_PipelineLibraryCreateInfoKHR(call, one, (const PipelineLibraryCreateInfoKHR *)given->library_info.data);
+        out->pLibraryInfo = one;
+    }
+    if (given->library_interface.len) {
+        VkRayTracingPipelineInterfaceCreateInfoKHR *one = call_allocate(call, 1, sizeof *one);
+        to_RayTracingPipelineInterfaceCreateInfoKHR(call, one, (const RayTracingPipelineInterfaceCreateInfoKHR *)given->library_interface.data);
+        out->pLibraryInterface = one;
+    }
+    if (given->dynamic_state.len) {
+        VkPipelineDynamicStateCreateInfo *one = call_allocate(call, 1, sizeof *one);
+        to_PipelineDynamicStateCreateInfo(call, one, (const PipelineDynamicStateCreateInfo *)given->dynamic_state.data);
+        out->pDynamicState = one;
+    }
+    out->layout = given->layout ? HANDLE(VkPipelineLayout, note(call, given->layout->value)) : VK_NULL_HANDLE;
+    out->basePipelineHandle = given->base_pipeline_handle ? HANDLE(VkPipeline, note(call, given->base_pipeline_handle->value)) : VK_NULL_HANDLE;
+    out->basePipelineIndex = given->base_pipeline_index;
+}
+
+typedef struct {
+    DeviceAddress device_address;
+    uint64_t stride;
+    uint64_t size;
+} StridedDeviceAddressRegionKHR;
+
+static void to_StridedDeviceAddressRegionKHR(Call *call, VkStridedDeviceAddressRegionKHR *out, const StridedDeviceAddressRegionKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->deviceAddress = address_of(call, &given->device_address);
+    out->stride = given->stride;
+    out->size = given->size;
+}
+
+typedef struct {
+    float matrix[12];
+} TransformMatrixKHR;
+
+static void to_TransformMatrixKHR(Call *call, VkTransformMatrixKHR *out, const TransformMatrixKHR *given) {
+    memset(out, 0, sizeof *out);
+    memcpy(out->matrix, given->matrix, sizeof out->matrix);
+}
+
+typedef struct {
+    TransformMatrixKHR transform;
+    uint32_t instance_custom_index;
+    uint32_t mask;
+    uint32_t instance_shader_binding_table_record_offset;
+    uint32_t flags;
+    const VoluteHostRef * acceleration_structure_reference;
+} AccelerationStructureInstanceKHR;
+
+static void to_AccelerationStructureInstanceKHR(Call *call, VkAccelerationStructureInstanceKHR *out, const AccelerationStructureInstanceKHR *given) {
+    memset(out, 0, sizeof *out);
+    to_TransformMatrixKHR(call, &out->transform, &given->transform);
+    out->instanceCustomIndex = given->instance_custom_index;
+    out->mask = given->mask;
+    out->instanceShaderBindingTableRecordOffset = given->instance_shader_binding_table_record_offset;
+    out->flags = (VkGeometryInstanceFlagsKHR)given->flags;
+    out->accelerationStructureReference = structure_address(note(call, given->acceleration_structure_reference->value));
 }
 
 typedef struct {
@@ -891,19 +2457,6 @@ static void from_PhysicalDeviceProperties(PhysicalDeviceProperties *out, const V
 }
 
 typedef struct {
-    uint32_t width;
-    uint32_t height;
-    uint32_t depth;
-} Extent3D;
-
-static void from_Extent3D(Extent3D *out, const VkExtent3D *given) {
-    memset(out, 0, sizeof *out);
-    out->width = given->width;
-    out->height = given->height;
-    out->depth = given->depth;
-}
-
-typedef struct {
     uint32_t queue_flags;
     uint32_t queue_count;
     uint32_t timestamp_valid_bits;
@@ -968,6 +2521,94 @@ static void from_MemoryRequirements(MemoryRequirements *out, const VkMemoryRequi
     out->memory_type_bits = given->memoryTypeBits;
 }
 
+typedef struct {
+    VoluteSpan extension_name;
+    uint32_t spec_version;
+} ExtensionProperties;
+
+static void from_ExtensionProperties(ExtensionProperties *out, const VkExtensionProperties *given) {
+    memset(out, 0, sizeof *out);
+    text_of(&out->extension_name, given->extensionName);
+    out->spec_version = given->specVersion;
+}
+
+typedef struct {
+    PhysicalDeviceFeatures features;
+} PhysicalDeviceFeatures2;
+
+static void from_PhysicalDeviceFeatures2(PhysicalDeviceFeatures2 *out, const VkPhysicalDeviceFeatures2 *given) {
+    memset(out, 0, sizeof *out);
+    from_PhysicalDeviceFeatures(&out->features, &given->features);
+}
+
+typedef struct {
+    uint64_t max_geometry_count;
+    uint64_t max_instance_count;
+    uint64_t max_primitive_count;
+    uint32_t max_per_stage_descriptor_acceleration_structures;
+    uint32_t max_per_stage_descriptor_update_after_bind_acceleration_structures;
+    uint32_t max_descriptor_set_acceleration_structures;
+    uint32_t max_descriptor_set_update_after_bind_acceleration_structures;
+    uint32_t min_acceleration_structure_scratch_offset_alignment;
+} PhysicalDeviceAccelerationStructurePropertiesKHR;
+
+static void from_PhysicalDeviceAccelerationStructurePropertiesKHR(PhysicalDeviceAccelerationStructurePropertiesKHR *out, const VkPhysicalDeviceAccelerationStructurePropertiesKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->max_geometry_count = given->maxGeometryCount;
+    out->max_instance_count = given->maxInstanceCount;
+    out->max_primitive_count = given->maxPrimitiveCount;
+    out->max_per_stage_descriptor_acceleration_structures = given->maxPerStageDescriptorAccelerationStructures;
+    out->max_per_stage_descriptor_update_after_bind_acceleration_structures = given->maxPerStageDescriptorUpdateAfterBindAccelerationStructures;
+    out->max_descriptor_set_acceleration_structures = given->maxDescriptorSetAccelerationStructures;
+    out->max_descriptor_set_update_after_bind_acceleration_structures = given->maxDescriptorSetUpdateAfterBindAccelerationStructures;
+    out->min_acceleration_structure_scratch_offset_alignment = given->minAccelerationStructureScratchOffsetAlignment;
+}
+
+typedef struct {
+    uint32_t shader_group_handle_size;
+    uint32_t max_ray_recursion_depth;
+    uint32_t max_shader_group_stride;
+    uint32_t shader_group_base_alignment;
+    uint32_t shader_group_handle_capture_replay_size;
+    uint32_t max_ray_dispatch_invocation_count;
+    uint32_t shader_group_handle_alignment;
+    uint32_t max_ray_hit_attribute_size;
+} PhysicalDeviceRayTracingPipelinePropertiesKHR;
+
+static void from_PhysicalDeviceRayTracingPipelinePropertiesKHR(PhysicalDeviceRayTracingPipelinePropertiesKHR *out, const VkPhysicalDeviceRayTracingPipelinePropertiesKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->shader_group_handle_size = given->shaderGroupHandleSize;
+    out->max_ray_recursion_depth = given->maxRayRecursionDepth;
+    out->max_shader_group_stride = given->maxShaderGroupStride;
+    out->shader_group_base_alignment = given->shaderGroupBaseAlignment;
+    out->shader_group_handle_capture_replay_size = given->shaderGroupHandleCaptureReplaySize;
+    out->max_ray_dispatch_invocation_count = given->maxRayDispatchInvocationCount;
+    out->shader_group_handle_alignment = given->shaderGroupHandleAlignment;
+    out->max_ray_hit_attribute_size = given->maxRayHitAttributeSize;
+}
+
+typedef struct {
+    PhysicalDeviceProperties properties;
+} PhysicalDeviceProperties2;
+
+static void from_PhysicalDeviceProperties2(PhysicalDeviceProperties2 *out, const VkPhysicalDeviceProperties2 *given) {
+    memset(out, 0, sizeof *out);
+    from_PhysicalDeviceProperties(&out->properties, &given->properties);
+}
+
+typedef struct {
+    uint64_t acceleration_structure_size;
+    uint64_t update_scratch_size;
+    uint64_t build_scratch_size;
+} AccelerationStructureBuildSizesInfoKHR;
+
+static void from_AccelerationStructureBuildSizesInfoKHR(AccelerationStructureBuildSizesInfoKHR *out, const VkAccelerationStructureBuildSizesInfoKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->acceleration_structure_size = given->accelerationStructureSize;
+    out->update_scratch_size = given->updateScratchSize;
+    out->build_scratch_size = given->buildScratchSize;
+}
+
 static void destroy_instance(Object *object) {
     vkDestroyInstance(HANDLE(VkInstance, object), NULL);
 }
@@ -1025,6 +2666,22 @@ static void destroy_command_pool(Object *object) {
 static void destroy_command_buffer(Object *object) {
     VkCommandBuffer handle = HANDLE(VkCommandBuffer, object);
     vkFreeCommandBuffers(DEVICE(object), HANDLE(VkCommandPool, object->held[0]), 1, &handle);
+}
+
+static void destroy_image(Object *object) {
+    vkDestroyImage(DEVICE(object), HANDLE(VkImage, object), NULL);
+}
+
+static void destroy_image_view(Object *object) {
+    vkDestroyImageView(DEVICE(object), HANDLE(VkImageView, object), NULL);
+}
+
+static void destroy_sampler(Object *object) {
+    vkDestroySampler(DEVICE(object), HANDLE(VkSampler, object), NULL);
+}
+
+static void destroy_acceleration_structure_khr(Object *object) {
+    vkDestroyAccelerationStructureKHR(DEVICE(object), HANDLE(VkAccelerationStructureKHR, object), NULL);
 }
 
 void volute_vk__create_instance(HandleResult *out, const InstanceCreateInfo *create_info) {
@@ -1181,7 +2838,8 @@ void volute_vk__queue_submit(UnitResult *out, void *queue, const VoluteSpan *sub
         for (size_t i = 0; i < (*submits).len; ++i) to_SubmitInfo(call, &many[i], (const SubmitInfo *)(*submits).data + i);
         vk_pSubmits = many;
     }
-    if ((*submits).len > vk_submitCount) vk_submitCount = (*submits).len;
+    if (!vk_submitCount) vk_submitCount = (*submits).len;
+    if ((*submits).len && (*submits).len != vk_submitCount) die("vkQueueSubmit", "pSubmits and submitCount differ");
     vk_fence = fence ? HANDLE(VkFence, note(call, fence)) : VK_NULL_HANDLE;
     VkResult result = vkQueueSubmit(vk_queue, vk_submitCount, vk_pSubmits, vk_fence);
     out->tag = VOLUTE_OK;
@@ -1300,8 +2958,9 @@ void volute_vk__create_compute_pipelines(SpanResult *out, void *device, void *pi
         for (size_t i = 0; i < (*create_infos).len; ++i) to_ComputePipelineCreateInfo(call, &many[i], (const ComputePipelineCreateInfo *)(*create_infos).data + i);
         vk_pCreateInfos = many;
     }
-    if ((*create_infos).len > vk_createInfoCount) vk_createInfoCount = (*create_infos).len;
-    uint32_t count = vk_createInfoCount;
+    if (!vk_createInfoCount) vk_createInfoCount = (*create_infos).len;
+    if ((*create_infos).len && (*create_infos).len != vk_createInfoCount) die("vkCreateComputePipelines", "pCreateInfos and createInfoCount differ");
+    size_t count = vk_createInfoCount;
     VkPipeline *made = call_allocate(call, count, sizeof *made);
     VkResult result = vkCreateComputePipelines(vk_device, vk_pipelineCache, vk_createInfoCount, vk_pCreateInfos, NULL, made);
     if (result < 0) {
@@ -1358,7 +3017,7 @@ void volute_vk__allocate_descriptor_sets(SpanResult *out, void *device, const De
         to_DescriptorSetAllocateInfo(call, one, &(*allocate_info));
         vk_pAllocateInfo = one;
     }
-    uint32_t count = vk_pAllocateInfo->descriptorSetCount;
+    size_t count = vk_pAllocateInfo->descriptorSetCount;
     VkDescriptorSet *made = call_allocate(call, count, sizeof *made);
     VkResult result = vkAllocateDescriptorSets(vk_device, vk_pAllocateInfo, made);
     if (result < 0) {
@@ -1391,13 +3050,15 @@ void volute_vk__update_descriptor_sets(void *device, const VoluteSpan *descripto
         for (size_t i = 0; i < (*descriptor_writes).len; ++i) to_WriteDescriptorSet(call, &many[i], (const WriteDescriptorSet *)(*descriptor_writes).data + i);
         vk_pDescriptorWrites = many;
     }
-    if ((*descriptor_writes).len > vk_descriptorWriteCount) vk_descriptorWriteCount = (*descriptor_writes).len;
+    if (!vk_descriptorWriteCount) vk_descriptorWriteCount = (*descriptor_writes).len;
+    if ((*descriptor_writes).len && (*descriptor_writes).len != vk_descriptorWriteCount) die("vkUpdateDescriptorSets", "pDescriptorWrites and descriptorWriteCount differ");
     if ((*descriptor_copies).len) {
         VkCopyDescriptorSet *many = call_allocate(call, (*descriptor_copies).len, sizeof *many);
         for (size_t i = 0; i < (*descriptor_copies).len; ++i) to_CopyDescriptorSet(call, &many[i], (const CopyDescriptorSet *)(*descriptor_copies).data + i);
         vk_pDescriptorCopies = many;
     }
-    if ((*descriptor_copies).len > vk_descriptorCopyCount) vk_descriptorCopyCount = (*descriptor_copies).len;
+    if (!vk_descriptorCopyCount) vk_descriptorCopyCount = (*descriptor_copies).len;
+    if ((*descriptor_copies).len && (*descriptor_copies).len != vk_descriptorCopyCount) die("vkUpdateDescriptorSets", "pDescriptorCopies and descriptorCopyCount differ");
     vkUpdateDescriptorSets(vk_device, vk_descriptorWriteCount, vk_pDescriptorWrites, vk_descriptorCopyCount, vk_pDescriptorCopies);
     call_end(call);
 }
@@ -1527,7 +3188,7 @@ void volute_vk__allocate_command_buffers(SpanResult *out, void *device, const Co
         to_CommandBufferAllocateInfo(call, one, &(*allocate_info));
         vk_pAllocateInfo = one;
     }
-    uint32_t count = vk_pAllocateInfo->commandBufferCount;
+    size_t count = vk_pAllocateInfo->commandBufferCount;
     VkCommandBuffer *made = call_allocate(call, count, sizeof *made);
     VkResult result = vkAllocateCommandBuffers(vk_device, vk_pAllocateInfo, made);
     if (result < 0) {
@@ -1610,9 +3271,11 @@ void volute_vk__cmd_bind_descriptor_sets(void *command_buffer, const int32_t *pi
     vk_layout = HANDLE(VkPipelineLayout, note(call, layout));
     vk_firstSet = first_set;
     if ((*descriptor_sets).len) vk_pDescriptorSets = vk_handles(call, &(*descriptor_sets));
-    if ((*descriptor_sets).len > vk_descriptorSetCount) vk_descriptorSetCount = (*descriptor_sets).len;
+    if (!vk_descriptorSetCount) vk_descriptorSetCount = (*descriptor_sets).len;
+    if ((*descriptor_sets).len && (*descriptor_sets).len != vk_descriptorSetCount) die("vkCmdBindDescriptorSets", "pDescriptorSets and descriptorSetCount differ");
     vk_pDynamicOffsets = (const uint32_t *)(*dynamic_offsets).data;
-    if ((*dynamic_offsets).len > vk_dynamicOffsetCount) vk_dynamicOffsetCount = (*dynamic_offsets).len;
+    if (!vk_dynamicOffsetCount) vk_dynamicOffsetCount = (*dynamic_offsets).len;
+    if ((*dynamic_offsets).len && (*dynamic_offsets).len != vk_dynamicOffsetCount) die("vkCmdBindDescriptorSets", "pDynamicOffsets and dynamicOffsetCount differ");
     vkCmdBindDescriptorSets(vk_commandBuffer, vk_pipelineBindPoint, vk_layout, vk_firstSet, vk_descriptorSetCount, vk_pDescriptorSets, vk_dynamicOffsetCount, vk_pDynamicOffsets);
     hold_noted(call, command_buffer, 0);
     call_end(call);
@@ -1631,6 +3294,856 @@ void volute_vk__cmd_dispatch(void *command_buffer, uint32_t group_count_x, uint3
     vk_groupCountZ = group_count_z;
     vkCmdDispatch(vk_commandBuffer, vk_groupCountX, vk_groupCountY, vk_groupCountZ);
     hold_noted(call, command_buffer, 0);
+    call_end(call);
+}
+
+void volute_vk__enumerate_device_extension_properties(SpanResult *out, void *physical_device, const VoluteSpan *layer_name) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkPhysicalDevice vk_physicalDevice = {0};
+    const char* vk_pLayerName = {0};
+    vk_physicalDevice = HANDLE(VkPhysicalDevice, note(call, physical_device));
+    if ((*layer_name).len) vk_pLayerName = c_string(call, &(*layer_name));
+    uint32_t count = 0;
+    VkExtensionProperties *made = NULL;
+    VkResult result;
+    do {
+        result = vkEnumerateDeviceExtensionProperties(vk_physicalDevice, vk_pLayerName, &count, NULL);
+        if (result < 0) break;
+        made = call_allocate(call, count, sizeof *made);
+        result = vkEnumerateDeviceExtensionProperties(vk_physicalDevice, vk_pLayerName, &count, made);
+    } while (result == VK_INCOMPLETE);
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    } else {
+        out->ok.tag = VOLUTE_OK;
+        ExtensionProperties *given = volute_alloc_span(&out->ok.value, count, sizeof *given, "Span(ExtensionProperties)");
+        for (uint32_t i = 0; i < count; ++i) from_ExtensionProperties(&given[i], &made[i]);
+    }
+    call_end(call);
+}
+
+void volute_vk__get_physical_device_features_2(PhysicalDeviceFeatures2 *out, void *physical_device) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkPhysicalDevice vk_physicalDevice = {0};
+    vk_physicalDevice = HANDLE(VkPhysicalDevice, note(call, physical_device));
+    VkPhysicalDeviceFeatures2 made;
+    memset(&made, 0, sizeof made);
+    made.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    vkGetPhysicalDeviceFeatures2(vk_physicalDevice, &made);
+    from_PhysicalDeviceFeatures2(out, &made);
+    call_end(call);
+}
+
+void volute_vk__get_physical_device_acceleration_structure_features_khr(PhysicalDeviceAccelerationStructureFeaturesKHR *out, void *physical_device) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkPhysicalDevice vk_physicalDevice = {0};
+    vk_physicalDevice = HANDLE(VkPhysicalDevice, note(call, physical_device));
+    VkPhysicalDeviceFeatures2 made;
+    memset(&made, 0, sizeof made);
+    made.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR link;
+    memset(&link, 0, sizeof link);
+    link.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
+    made.pNext = &link;
+    vkGetPhysicalDeviceFeatures2(vk_physicalDevice, &made);
+    from_PhysicalDeviceAccelerationStructureFeaturesKHR(out, &link);
+    call_end(call);
+}
+
+void volute_vk__get_physical_device_ray_tracing_pipeline_features_khr(PhysicalDeviceRayTracingPipelineFeaturesKHR *out, void *physical_device) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkPhysicalDevice vk_physicalDevice = {0};
+    vk_physicalDevice = HANDLE(VkPhysicalDevice, note(call, physical_device));
+    VkPhysicalDeviceFeatures2 made;
+    memset(&made, 0, sizeof made);
+    made.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    VkPhysicalDeviceRayTracingPipelineFeaturesKHR link;
+    memset(&link, 0, sizeof link);
+    link.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR;
+    made.pNext = &link;
+    vkGetPhysicalDeviceFeatures2(vk_physicalDevice, &made);
+    from_PhysicalDeviceRayTracingPipelineFeaturesKHR(out, &link);
+    call_end(call);
+}
+
+void volute_vk__get_physical_device_buffer_device_address_features(PhysicalDeviceBufferDeviceAddressFeatures *out, void *physical_device) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkPhysicalDevice vk_physicalDevice = {0};
+    vk_physicalDevice = HANDLE(VkPhysicalDevice, note(call, physical_device));
+    VkPhysicalDeviceFeatures2 made;
+    memset(&made, 0, sizeof made);
+    made.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    VkPhysicalDeviceBufferDeviceAddressFeatures link;
+    memset(&link, 0, sizeof link);
+    link.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES;
+    made.pNext = &link;
+    vkGetPhysicalDeviceFeatures2(vk_physicalDevice, &made);
+    from_PhysicalDeviceBufferDeviceAddressFeatures(out, &link);
+    call_end(call);
+}
+
+void volute_vk__get_physical_device_synchronization_2_features(PhysicalDeviceSynchronization2Features *out, void *physical_device) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkPhysicalDevice vk_physicalDevice = {0};
+    vk_physicalDevice = HANDLE(VkPhysicalDevice, note(call, physical_device));
+    VkPhysicalDeviceFeatures2 made;
+    memset(&made, 0, sizeof made);
+    made.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    VkPhysicalDeviceSynchronization2Features link;
+    memset(&link, 0, sizeof link);
+    link.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES;
+    made.pNext = &link;
+    vkGetPhysicalDeviceFeatures2(vk_physicalDevice, &made);
+    from_PhysicalDeviceSynchronization2Features(out, &link);
+    call_end(call);
+}
+
+void volute_vk__get_physical_device_unified_image_layouts_features_khr(PhysicalDeviceUnifiedImageLayoutsFeaturesKHR *out, void *physical_device) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkPhysicalDevice vk_physicalDevice = {0};
+    vk_physicalDevice = HANDLE(VkPhysicalDevice, note(call, physical_device));
+    VkPhysicalDeviceFeatures2 made;
+    memset(&made, 0, sizeof made);
+    made.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR link;
+    memset(&link, 0, sizeof link);
+    link.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_UNIFIED_IMAGE_LAYOUTS_FEATURES_KHR;
+    made.pNext = &link;
+    vkGetPhysicalDeviceFeatures2(vk_physicalDevice, &made);
+    from_PhysicalDeviceUnifiedImageLayoutsFeaturesKHR(out, &link);
+    call_end(call);
+}
+
+void volute_vk__get_physical_device_dynamic_rendering_features(PhysicalDeviceDynamicRenderingFeatures *out, void *physical_device) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkPhysicalDevice vk_physicalDevice = {0};
+    vk_physicalDevice = HANDLE(VkPhysicalDevice, note(call, physical_device));
+    VkPhysicalDeviceFeatures2 made;
+    memset(&made, 0, sizeof made);
+    made.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    VkPhysicalDeviceDynamicRenderingFeatures link;
+    memset(&link, 0, sizeof link);
+    link.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES;
+    made.pNext = &link;
+    vkGetPhysicalDeviceFeatures2(vk_physicalDevice, &made);
+    from_PhysicalDeviceDynamicRenderingFeatures(out, &link);
+    call_end(call);
+}
+
+void volute_vk__get_physical_device_properties_2(PhysicalDeviceProperties2 *out, void *physical_device) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkPhysicalDevice vk_physicalDevice = {0};
+    vk_physicalDevice = HANDLE(VkPhysicalDevice, note(call, physical_device));
+    VkPhysicalDeviceProperties2 made;
+    memset(&made, 0, sizeof made);
+    made.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    vkGetPhysicalDeviceProperties2(vk_physicalDevice, &made);
+    from_PhysicalDeviceProperties2(out, &made);
+    call_end(call);
+}
+
+void volute_vk__get_physical_device_acceleration_structure_properties_khr(PhysicalDeviceAccelerationStructurePropertiesKHR *out, void *physical_device) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkPhysicalDevice vk_physicalDevice = {0};
+    vk_physicalDevice = HANDLE(VkPhysicalDevice, note(call, physical_device));
+    VkPhysicalDeviceProperties2 made;
+    memset(&made, 0, sizeof made);
+    made.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    VkPhysicalDeviceAccelerationStructurePropertiesKHR link;
+    memset(&link, 0, sizeof link);
+    link.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR;
+    made.pNext = &link;
+    vkGetPhysicalDeviceProperties2(vk_physicalDevice, &made);
+    from_PhysicalDeviceAccelerationStructurePropertiesKHR(out, &link);
+    call_end(call);
+}
+
+void volute_vk__get_physical_device_ray_tracing_pipeline_properties_khr(PhysicalDeviceRayTracingPipelinePropertiesKHR *out, void *physical_device) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkPhysicalDevice vk_physicalDevice = {0};
+    vk_physicalDevice = HANDLE(VkPhysicalDevice, note(call, physical_device));
+    VkPhysicalDeviceProperties2 made;
+    memset(&made, 0, sizeof made);
+    made.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    VkPhysicalDeviceRayTracingPipelinePropertiesKHR link;
+    memset(&link, 0, sizeof link);
+    link.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR;
+    made.pNext = &link;
+    vkGetPhysicalDeviceProperties2(vk_physicalDevice, &made);
+    from_PhysicalDeviceRayTracingPipelinePropertiesKHR(out, &link);
+    call_end(call);
+}
+
+void volute_vk__device_wait_idle(UnitResult *out, void *device) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkDevice vk_device = {0};
+    vk_device = HANDLE(VkDevice, note(call, device));
+    VkResult result = vkDeviceWaitIdle(vk_device);
+    out->tag = VOLUTE_OK;
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    }
+    call_end(call);
+}
+
+void volute_vk__create_image(HandleResult *out, void *device, const ImageCreateInfo *create_info) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkDevice vk_device = {0};
+    const VkImageCreateInfo* vk_pCreateInfo = {0};
+    vk_device = HANDLE(VkDevice, note(call, device));
+    {
+        VkImageCreateInfo *one = call_allocate(call, 1, sizeof *one);
+        to_ImageCreateInfo(call, one, &(*create_info));
+        vk_pCreateInfo = one;
+    }
+    VkImage made = VK_NULL_HANDLE;
+    VkResult result = vkCreateImage(vk_device, vk_pCreateInfo, NULL, &made);
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    } else {
+        Object *object = object_new(made, device, destroy_image);
+        object_hold(object, device);
+        hold_noted(call, object, 0);
+        out->ok.tag = VOLUTE_OK;
+        out->ok.value = boxed(object);
+    }
+    call_end(call);
+}
+
+void volute_vk__get_image_memory_requirements(MemoryRequirements *out, void *device, void *image) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkDevice vk_device = {0};
+    VkImage vk_image = {0};
+    vk_device = HANDLE(VkDevice, note(call, device));
+    vk_image = HANDLE(VkImage, note(call, image));
+    VkMemoryRequirements made;
+    memset(&made, 0, sizeof made);
+    vkGetImageMemoryRequirements(vk_device, vk_image, &made);
+    from_MemoryRequirements(out, &made);
+    call_end(call);
+}
+
+void volute_vk__bind_image_memory(UnitResult *out, void *device, void *image, void *memory, uint64_t memory_offset) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkDevice vk_device = {0};
+    VkImage vk_image = {0};
+    VkDeviceMemory vk_memory = {0};
+    VkDeviceSize vk_memoryOffset = {0};
+    vk_device = HANDLE(VkDevice, note(call, device));
+    vk_image = HANDLE(VkImage, note(call, image));
+    vk_memory = HANDLE(VkDeviceMemory, note(call, memory));
+    vk_memoryOffset = memory_offset;
+    VkResult result = vkBindImageMemory(vk_device, vk_image, vk_memory, vk_memoryOffset);
+    out->tag = VOLUTE_OK;
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    }
+    hold_noted(call, image, 0);
+    call_end(call);
+}
+
+void volute_vk__create_image_view(HandleResult *out, void *device, const ImageViewCreateInfo *create_info) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkDevice vk_device = {0};
+    const VkImageViewCreateInfo* vk_pCreateInfo = {0};
+    vk_device = HANDLE(VkDevice, note(call, device));
+    {
+        VkImageViewCreateInfo *one = call_allocate(call, 1, sizeof *one);
+        to_ImageViewCreateInfo(call, one, &(*create_info));
+        vk_pCreateInfo = one;
+    }
+    VkImageView made = VK_NULL_HANDLE;
+    VkResult result = vkCreateImageView(vk_device, vk_pCreateInfo, NULL, &made);
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    } else {
+        Object *object = object_new(made, device, destroy_image_view);
+        object_hold(object, device);
+        hold_noted(call, object, 0);
+        out->ok.tag = VOLUTE_OK;
+        out->ok.value = boxed(object);
+    }
+    call_end(call);
+}
+
+void volute_vk__create_sampler(HandleResult *out, void *device, const SamplerCreateInfo *create_info) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkDevice vk_device = {0};
+    const VkSamplerCreateInfo* vk_pCreateInfo = {0};
+    vk_device = HANDLE(VkDevice, note(call, device));
+    {
+        VkSamplerCreateInfo *one = call_allocate(call, 1, sizeof *one);
+        to_SamplerCreateInfo(call, one, &(*create_info));
+        vk_pCreateInfo = one;
+    }
+    VkSampler made = VK_NULL_HANDLE;
+    VkResult result = vkCreateSampler(vk_device, vk_pCreateInfo, NULL, &made);
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    } else {
+        Object *object = object_new(made, device, destroy_sampler);
+        object_hold(object, device);
+        hold_noted(call, object, 0);
+        out->ok.tag = VOLUTE_OK;
+        out->ok.value = boxed(object);
+    }
+    call_end(call);
+}
+
+void volute_vk__cmd_pipeline_barrier_2(void *command_buffer, const DependencyInfo *dependency_info) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkCommandBuffer vk_commandBuffer = {0};
+    const VkDependencyInfo* vk_pDependencyInfo = {0};
+    vk_commandBuffer = HANDLE(VkCommandBuffer, note(call, command_buffer));
+    {
+        VkDependencyInfo *one = call_allocate(call, 1, sizeof *one);
+        to_DependencyInfo(call, one, &(*dependency_info));
+        vk_pDependencyInfo = one;
+    }
+    vkCmdPipelineBarrier2(vk_commandBuffer, vk_pDependencyInfo);
+    hold_noted(call, command_buffer, 0);
+    call_end(call);
+}
+
+void volute_vk__cmd_copy_buffer(void *command_buffer, void *src_buffer, void *dst_buffer, const VoluteSpan *regions) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkCommandBuffer vk_commandBuffer = {0};
+    VkBuffer vk_srcBuffer = {0};
+    VkBuffer vk_dstBuffer = {0};
+    uint32_t vk_regionCount = {0};
+    const VkBufferCopy* vk_pRegions = {0};
+    vk_commandBuffer = HANDLE(VkCommandBuffer, note(call, command_buffer));
+    vk_srcBuffer = HANDLE(VkBuffer, note(call, src_buffer));
+    vk_dstBuffer = HANDLE(VkBuffer, note(call, dst_buffer));
+    if ((*regions).len) {
+        VkBufferCopy *many = call_allocate(call, (*regions).len, sizeof *many);
+        for (size_t i = 0; i < (*regions).len; ++i) to_BufferCopy(call, &many[i], (const BufferCopy *)(*regions).data + i);
+        vk_pRegions = many;
+    }
+    if (!vk_regionCount) vk_regionCount = (*regions).len;
+    if ((*regions).len && (*regions).len != vk_regionCount) die("vkCmdCopyBuffer", "pRegions and regionCount differ");
+    vkCmdCopyBuffer(vk_commandBuffer, vk_srcBuffer, vk_dstBuffer, vk_regionCount, vk_pRegions);
+    hold_noted(call, command_buffer, 0);
+    call_end(call);
+}
+
+void volute_vk__cmd_copy_image(void *command_buffer, void *src_image, const int32_t *src_image_layout, void *dst_image, const int32_t *dst_image_layout, const VoluteSpan *regions) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkCommandBuffer vk_commandBuffer = {0};
+    VkImage vk_srcImage = {0};
+    VkImageLayout vk_srcImageLayout = {0};
+    VkImage vk_dstImage = {0};
+    VkImageLayout vk_dstImageLayout = {0};
+    uint32_t vk_regionCount = {0};
+    const VkImageCopy* vk_pRegions = {0};
+    vk_commandBuffer = HANDLE(VkCommandBuffer, note(call, command_buffer));
+    vk_srcImage = HANDLE(VkImage, note(call, src_image));
+    vk_srcImageLayout = (VkImageLayout)(*src_image_layout);
+    vk_dstImage = HANDLE(VkImage, note(call, dst_image));
+    vk_dstImageLayout = (VkImageLayout)(*dst_image_layout);
+    if ((*regions).len) {
+        VkImageCopy *many = call_allocate(call, (*regions).len, sizeof *many);
+        for (size_t i = 0; i < (*regions).len; ++i) to_ImageCopy(call, &many[i], (const ImageCopy *)(*regions).data + i);
+        vk_pRegions = many;
+    }
+    if (!vk_regionCount) vk_regionCount = (*regions).len;
+    if ((*regions).len && (*regions).len != vk_regionCount) die("vkCmdCopyImage", "pRegions and regionCount differ");
+    vkCmdCopyImage(vk_commandBuffer, vk_srcImage, vk_srcImageLayout, vk_dstImage, vk_dstImageLayout, vk_regionCount, vk_pRegions);
+    hold_noted(call, command_buffer, 0);
+    call_end(call);
+}
+
+void volute_vk__cmd_copy_buffer_to_image(void *command_buffer, void *src_buffer, void *dst_image, const int32_t *dst_image_layout, const VoluteSpan *regions) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkCommandBuffer vk_commandBuffer = {0};
+    VkBuffer vk_srcBuffer = {0};
+    VkImage vk_dstImage = {0};
+    VkImageLayout vk_dstImageLayout = {0};
+    uint32_t vk_regionCount = {0};
+    const VkBufferImageCopy* vk_pRegions = {0};
+    vk_commandBuffer = HANDLE(VkCommandBuffer, note(call, command_buffer));
+    vk_srcBuffer = HANDLE(VkBuffer, note(call, src_buffer));
+    vk_dstImage = HANDLE(VkImage, note(call, dst_image));
+    vk_dstImageLayout = (VkImageLayout)(*dst_image_layout);
+    if ((*regions).len) {
+        VkBufferImageCopy *many = call_allocate(call, (*regions).len, sizeof *many);
+        for (size_t i = 0; i < (*regions).len; ++i) to_BufferImageCopy(call, &many[i], (const BufferImageCopy *)(*regions).data + i);
+        vk_pRegions = many;
+    }
+    if (!vk_regionCount) vk_regionCount = (*regions).len;
+    if ((*regions).len && (*regions).len != vk_regionCount) die("vkCmdCopyBufferToImage", "pRegions and regionCount differ");
+    vkCmdCopyBufferToImage(vk_commandBuffer, vk_srcBuffer, vk_dstImage, vk_dstImageLayout, vk_regionCount, vk_pRegions);
+    hold_noted(call, command_buffer, 0);
+    call_end(call);
+}
+
+void volute_vk__cmd_copy_image_to_buffer(void *command_buffer, void *src_image, const int32_t *src_image_layout, void *dst_buffer, const VoluteSpan *regions) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkCommandBuffer vk_commandBuffer = {0};
+    VkImage vk_srcImage = {0};
+    VkImageLayout vk_srcImageLayout = {0};
+    VkBuffer vk_dstBuffer = {0};
+    uint32_t vk_regionCount = {0};
+    const VkBufferImageCopy* vk_pRegions = {0};
+    vk_commandBuffer = HANDLE(VkCommandBuffer, note(call, command_buffer));
+    vk_srcImage = HANDLE(VkImage, note(call, src_image));
+    vk_srcImageLayout = (VkImageLayout)(*src_image_layout);
+    vk_dstBuffer = HANDLE(VkBuffer, note(call, dst_buffer));
+    if ((*regions).len) {
+        VkBufferImageCopy *many = call_allocate(call, (*regions).len, sizeof *many);
+        for (size_t i = 0; i < (*regions).len; ++i) to_BufferImageCopy(call, &many[i], (const BufferImageCopy *)(*regions).data + i);
+        vk_pRegions = many;
+    }
+    if (!vk_regionCount) vk_regionCount = (*regions).len;
+    if ((*regions).len && (*regions).len != vk_regionCount) die("vkCmdCopyImageToBuffer", "pRegions and regionCount differ");
+    vkCmdCopyImageToBuffer(vk_commandBuffer, vk_srcImage, vk_srcImageLayout, vk_dstBuffer, vk_regionCount, vk_pRegions);
+    hold_noted(call, command_buffer, 0);
+    call_end(call);
+}
+
+void volute_vk__create_graphics_pipelines(SpanResult *out, void *device, void *pipeline_cache, const VoluteSpan *create_infos) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkDevice vk_device = {0};
+    VkPipelineCache vk_pipelineCache = {0};
+    uint32_t vk_createInfoCount = {0};
+    const VkGraphicsPipelineCreateInfo* vk_pCreateInfos = {0};
+    vk_device = HANDLE(VkDevice, note(call, device));
+    vk_pipelineCache = pipeline_cache ? HANDLE(VkPipelineCache, note(call, pipeline_cache)) : VK_NULL_HANDLE;
+    if ((*create_infos).len) {
+        VkGraphicsPipelineCreateInfo *many = call_allocate(call, (*create_infos).len, sizeof *many);
+        for (size_t i = 0; i < (*create_infos).len; ++i) to_GraphicsPipelineCreateInfo(call, &many[i], (const GraphicsPipelineCreateInfo *)(*create_infos).data + i);
+        vk_pCreateInfos = many;
+    }
+    if (!vk_createInfoCount) vk_createInfoCount = (*create_infos).len;
+    if ((*create_infos).len && (*create_infos).len != vk_createInfoCount) die("vkCreateGraphicsPipelines", "pCreateInfos and createInfoCount differ");
+    size_t count = vk_createInfoCount;
+    VkPipeline *made = call_allocate(call, count, sizeof *made);
+    VkResult result = vkCreateGraphicsPipelines(vk_device, vk_pipelineCache, vk_createInfoCount, vk_pCreateInfos, NULL, made);
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    } else {
+        out->ok.tag = VOLUTE_OK;
+        void **given = volute_alloc_span(&out->ok.value, count, sizeof *given, "Span(Pipeline)");
+        for (uint32_t i = 0; i < count; ++i) {
+            Object *object = object_new(made[i], device, destroy_pipeline);
+            object_hold(object, device);
+            hold_noted(call, object, 0);
+            given[i] = boxed(object);
+        }
+    }
+    call_end(call);
+}
+
+void volute_vk__cmd_begin_rendering(void *command_buffer, const RenderingInfo *rendering_info) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkCommandBuffer vk_commandBuffer = {0};
+    const VkRenderingInfo* vk_pRenderingInfo = {0};
+    vk_commandBuffer = HANDLE(VkCommandBuffer, note(call, command_buffer));
+    {
+        VkRenderingInfo *one = call_allocate(call, 1, sizeof *one);
+        to_RenderingInfo(call, one, &(*rendering_info));
+        vk_pRenderingInfo = one;
+    }
+    vkCmdBeginRendering(vk_commandBuffer, vk_pRenderingInfo);
+    hold_noted(call, command_buffer, 0);
+    call_end(call);
+}
+
+void volute_vk__cmd_end_rendering(void *command_buffer) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkCommandBuffer vk_commandBuffer = {0};
+    vk_commandBuffer = HANDLE(VkCommandBuffer, note(call, command_buffer));
+    vkCmdEndRendering(vk_commandBuffer);
+    hold_noted(call, command_buffer, 0);
+    call_end(call);
+}
+
+void volute_vk__cmd_set_viewport(void *command_buffer, uint32_t first_viewport, const VoluteSpan *viewports) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkCommandBuffer vk_commandBuffer = {0};
+    uint32_t vk_firstViewport = {0};
+    uint32_t vk_viewportCount = {0};
+    const VkViewport* vk_pViewports = {0};
+    vk_commandBuffer = HANDLE(VkCommandBuffer, note(call, command_buffer));
+    vk_firstViewport = first_viewport;
+    if ((*viewports).len) {
+        VkViewport *many = call_allocate(call, (*viewports).len, sizeof *many);
+        for (size_t i = 0; i < (*viewports).len; ++i) to_Viewport(call, &many[i], (const Viewport *)(*viewports).data + i);
+        vk_pViewports = many;
+    }
+    if (!vk_viewportCount) vk_viewportCount = (*viewports).len;
+    if ((*viewports).len && (*viewports).len != vk_viewportCount) die("vkCmdSetViewport", "pViewports and viewportCount differ");
+    vkCmdSetViewport(vk_commandBuffer, vk_firstViewport, vk_viewportCount, vk_pViewports);
+    hold_noted(call, command_buffer, 0);
+    call_end(call);
+}
+
+void volute_vk__cmd_set_scissor(void *command_buffer, uint32_t first_scissor, const VoluteSpan *scissors) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkCommandBuffer vk_commandBuffer = {0};
+    uint32_t vk_firstScissor = {0};
+    uint32_t vk_scissorCount = {0};
+    const VkRect2D* vk_pScissors = {0};
+    vk_commandBuffer = HANDLE(VkCommandBuffer, note(call, command_buffer));
+    vk_firstScissor = first_scissor;
+    if ((*scissors).len) {
+        VkRect2D *many = call_allocate(call, (*scissors).len, sizeof *many);
+        for (size_t i = 0; i < (*scissors).len; ++i) to_Rect2D(call, &many[i], (const Rect2D *)(*scissors).data + i);
+        vk_pScissors = many;
+    }
+    if (!vk_scissorCount) vk_scissorCount = (*scissors).len;
+    if ((*scissors).len && (*scissors).len != vk_scissorCount) die("vkCmdSetScissor", "pScissors and scissorCount differ");
+    vkCmdSetScissor(vk_commandBuffer, vk_firstScissor, vk_scissorCount, vk_pScissors);
+    hold_noted(call, command_buffer, 0);
+    call_end(call);
+}
+
+void volute_vk__cmd_bind_vertex_buffers(void *command_buffer, uint32_t first_binding, const VoluteSpan *buffers, const VoluteSpan *offsets) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkCommandBuffer vk_commandBuffer = {0};
+    uint32_t vk_firstBinding = {0};
+    uint32_t vk_bindingCount = {0};
+    const VkBuffer* vk_pBuffers = {0};
+    const VkDeviceSize* vk_pOffsets = {0};
+    vk_commandBuffer = HANDLE(VkCommandBuffer, note(call, command_buffer));
+    vk_firstBinding = first_binding;
+    if ((*buffers).len) vk_pBuffers = vk_handles(call, &(*buffers));
+    if (!vk_bindingCount) vk_bindingCount = (*buffers).len;
+    if ((*buffers).len && (*buffers).len != vk_bindingCount) die("vkCmdBindVertexBuffers", "pBuffers and bindingCount differ");
+    vk_pOffsets = (const VkDeviceSize *)(*offsets).data;
+    if (!vk_bindingCount) vk_bindingCount = (*offsets).len;
+    if ((*offsets).len && (*offsets).len != vk_bindingCount) die("vkCmdBindVertexBuffers", "pOffsets and bindingCount differ");
+    vkCmdBindVertexBuffers(vk_commandBuffer, vk_firstBinding, vk_bindingCount, vk_pBuffers, vk_pOffsets);
+    hold_noted(call, command_buffer, 0);
+    call_end(call);
+}
+
+void volute_vk__cmd_bind_index_buffer(void *command_buffer, void *buffer, uint64_t offset, const int32_t *index_type) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkCommandBuffer vk_commandBuffer = {0};
+    VkBuffer vk_buffer = {0};
+    VkDeviceSize vk_offset = {0};
+    VkIndexType vk_indexType = {0};
+    vk_commandBuffer = HANDLE(VkCommandBuffer, note(call, command_buffer));
+    vk_buffer = buffer ? HANDLE(VkBuffer, note(call, buffer)) : VK_NULL_HANDLE;
+    vk_offset = offset;
+    vk_indexType = (VkIndexType)(*index_type);
+    vkCmdBindIndexBuffer(vk_commandBuffer, vk_buffer, vk_offset, vk_indexType);
+    hold_noted(call, command_buffer, 0);
+    call_end(call);
+}
+
+void volute_vk__cmd_draw(void *command_buffer, uint32_t vertex_count, uint32_t instance_count, uint32_t first_vertex, uint32_t first_instance) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkCommandBuffer vk_commandBuffer = {0};
+    uint32_t vk_vertexCount = {0};
+    uint32_t vk_instanceCount = {0};
+    uint32_t vk_firstVertex = {0};
+    uint32_t vk_firstInstance = {0};
+    vk_commandBuffer = HANDLE(VkCommandBuffer, note(call, command_buffer));
+    vk_vertexCount = vertex_count;
+    vk_instanceCount = instance_count;
+    vk_firstVertex = first_vertex;
+    vk_firstInstance = first_instance;
+    vkCmdDraw(vk_commandBuffer, vk_vertexCount, vk_instanceCount, vk_firstVertex, vk_firstInstance);
+    hold_noted(call, command_buffer, 0);
+    call_end(call);
+}
+
+void volute_vk__cmd_draw_indexed(void *command_buffer, uint32_t index_count, uint32_t instance_count, uint32_t first_index, uint32_t vertex_offset, uint32_t first_instance) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkCommandBuffer vk_commandBuffer = {0};
+    uint32_t vk_indexCount = {0};
+    uint32_t vk_instanceCount = {0};
+    uint32_t vk_firstIndex = {0};
+    int32_t vk_vertexOffset = {0};
+    uint32_t vk_firstInstance = {0};
+    vk_commandBuffer = HANDLE(VkCommandBuffer, note(call, command_buffer));
+    vk_indexCount = index_count;
+    vk_instanceCount = instance_count;
+    vk_firstIndex = first_index;
+    vk_vertexOffset = vertex_offset;
+    vk_firstInstance = first_instance;
+    vkCmdDrawIndexed(vk_commandBuffer, vk_indexCount, vk_instanceCount, vk_firstIndex, vk_vertexOffset, vk_firstInstance);
+    hold_noted(call, command_buffer, 0);
+    call_end(call);
+}
+
+uint64_t volute_vk__get_buffer_device_address(void *device, const BufferDeviceAddressInfo *info) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkDevice vk_device = {0};
+    const VkBufferDeviceAddressInfo* vk_pInfo = {0};
+    vk_device = HANDLE(VkDevice, note(call, device));
+    {
+        VkBufferDeviceAddressInfo *one = call_allocate(call, 1, sizeof *one);
+        to_BufferDeviceAddressInfo(call, one, &(*info));
+        vk_pInfo = one;
+    }
+    uint64_t given = vkGetBufferDeviceAddress(vk_device, vk_pInfo);
+    call_end(call);
+    return given;
+}
+
+void volute_vk__create_acceleration_structure_khr(HandleResult *out, void *device, const AccelerationStructureCreateInfoKHR *create_info) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkDevice vk_device = {0};
+    const VkAccelerationStructureCreateInfoKHR* vk_pCreateInfo = {0};
+    vk_device = HANDLE(VkDevice, note(call, device));
+    {
+        VkAccelerationStructureCreateInfoKHR *one = call_allocate(call, 1, sizeof *one);
+        to_AccelerationStructureCreateInfoKHR(call, one, &(*create_info));
+        vk_pCreateInfo = one;
+    }
+    VkAccelerationStructureKHR made = VK_NULL_HANDLE;
+    VkResult result = vkCreateAccelerationStructureKHR(vk_device, vk_pCreateInfo, NULL, &made);
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    } else {
+        Object *object = object_new(made, device, destroy_acceleration_structure_khr);
+        object_hold(object, device);
+        hold_noted(call, object, 0);
+        out->ok.tag = VOLUTE_OK;
+        out->ok.value = boxed(object);
+    }
+    call_end(call);
+}
+
+void volute_vk__get_acceleration_structure_build_sizes_khr(AccelerationStructureBuildSizesInfoKHR *out, void *device, const int32_t *build_type, const AccelerationStructureBuildGeometryInfoKHR *build_info, const VoluteSpan *max_primitive_counts) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkDevice vk_device = {0};
+    VkAccelerationStructureBuildTypeKHR vk_buildType = {0};
+    const VkAccelerationStructureBuildGeometryInfoKHR* vk_pBuildInfo = {0};
+    const uint32_t* vk_pMaxPrimitiveCounts = {0};
+    vk_device = HANDLE(VkDevice, note(call, device));
+    vk_buildType = (VkAccelerationStructureBuildTypeKHR)(*build_type);
+    {
+        VkAccelerationStructureBuildGeometryInfoKHR *one = call_allocate(call, 1, sizeof *one);
+        to_AccelerationStructureBuildGeometryInfoKHR(call, one, &(*build_info));
+        vk_pBuildInfo = one;
+    }
+    vk_pMaxPrimitiveCounts = (const uint32_t *)(*max_primitive_counts).data;
+    if ((*max_primitive_counts).len && (*max_primitive_counts).len != vk_pBuildInfo->geometryCount) die("vkGetAccelerationStructureBuildSizesKHR", "pMaxPrimitiveCounts and pBuildInfo->geometryCount differ");
+    VkAccelerationStructureBuildSizesInfoKHR made;
+    memset(&made, 0, sizeof made);
+    made.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
+    vkGetAccelerationStructureBuildSizesKHR(vk_device, vk_buildType, vk_pBuildInfo, vk_pMaxPrimitiveCounts, &made);
+    from_AccelerationStructureBuildSizesInfoKHR(out, &made);
+    call_end(call);
+}
+
+void volute_vk__cmd_build_acceleration_structures_khr(void *command_buffer, const VoluteSpan *infos, const VoluteSpan *build_range_infos) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkCommandBuffer vk_commandBuffer = {0};
+    uint32_t vk_infoCount = {0};
+    const VkAccelerationStructureBuildGeometryInfoKHR* vk_pInfos = {0};
+    const VkAccelerationStructureBuildRangeInfoKHR* const* vk_ppBuildRangeInfos = {0};
+    vk_commandBuffer = HANDLE(VkCommandBuffer, note(call, command_buffer));
+    if ((*infos).len) {
+        VkAccelerationStructureBuildGeometryInfoKHR *many = call_allocate(call, (*infos).len, sizeof *many);
+        for (size_t i = 0; i < (*infos).len; ++i) to_AccelerationStructureBuildGeometryInfoKHR(call, &many[i], (const AccelerationStructureBuildGeometryInfoKHR *)(*infos).data + i);
+        vk_pInfos = many;
+    }
+    if (!vk_infoCount) vk_infoCount = (*infos).len;
+    if ((*infos).len && (*infos).len != vk_infoCount) die("vkCmdBuildAccelerationStructuresKHR", "pInfos and infoCount differ");
+    if ((*build_range_infos).len) {
+        const VkAccelerationStructureBuildRangeInfoKHR **many = call_allocate(call, (*build_range_infos).len, sizeof *many);
+        for (size_t i = 0; i < (*build_range_infos).len; ++i) {
+            const VoluteSpan *row = (const VoluteSpan *)(*build_range_infos).data + i;
+            VkAccelerationStructureBuildRangeInfoKHR *each = call_allocate(call, row->len, sizeof *each);
+            for (size_t j = 0; j < row->len; ++j) to_AccelerationStructureBuildRangeInfoKHR(call, &each[j], (const AccelerationStructureBuildRangeInfoKHR *)row->data + j);
+            many[i] = each;
+        }
+        vk_ppBuildRangeInfos = many;
+    }
+    if (!vk_infoCount) vk_infoCount = (*build_range_infos).len;
+    if ((*build_range_infos).len && (*build_range_infos).len != vk_infoCount) die("vkCmdBuildAccelerationStructuresKHR", "ppBuildRangeInfos and infoCount differ");
+    if (build_range_infos->len != vk_infoCount) die("vkCmdBuildAccelerationStructuresKHR", "ppBuildRangeInfos and infoCount differ");
+    for (uint32_t i = 0; i < vk_infoCount; ++i) {
+        if (((const VoluteSpan *)build_range_infos->data)[i].len != vk_pInfos[i].geometryCount) die("vkCmdBuildAccelerationStructuresKHR", "ppBuildRangeInfos and geometryCount differ");
+    }
+    vkCmdBuildAccelerationStructuresKHR(vk_commandBuffer, vk_infoCount, vk_pInfos, vk_ppBuildRangeInfos);
+    hold_noted(call, command_buffer, 0);
+    call_end(call);
+}
+
+void volute_vk__create_ray_tracing_pipelines_khr(SpanResult *out, void *device, void *deferred_operation, void *pipeline_cache, const VoluteSpan *create_infos) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkDevice vk_device = {0};
+    VkDeferredOperationKHR vk_deferredOperation = {0};
+    VkPipelineCache vk_pipelineCache = {0};
+    uint32_t vk_createInfoCount = {0};
+    const VkRayTracingPipelineCreateInfoKHR* vk_pCreateInfos = {0};
+    vk_device = HANDLE(VkDevice, note(call, device));
+    vk_deferredOperation = deferred_operation ? HANDLE(VkDeferredOperationKHR, note(call, deferred_operation)) : VK_NULL_HANDLE;
+    vk_pipelineCache = pipeline_cache ? HANDLE(VkPipelineCache, note(call, pipeline_cache)) : VK_NULL_HANDLE;
+    if ((*create_infos).len) {
+        VkRayTracingPipelineCreateInfoKHR *many = call_allocate(call, (*create_infos).len, sizeof *many);
+        for (size_t i = 0; i < (*create_infos).len; ++i) to_RayTracingPipelineCreateInfoKHR(call, &many[i], (const RayTracingPipelineCreateInfoKHR *)(*create_infos).data + i);
+        vk_pCreateInfos = many;
+    }
+    if (!vk_createInfoCount) vk_createInfoCount = (*create_infos).len;
+    if ((*create_infos).len && (*create_infos).len != vk_createInfoCount) die("vkCreateRayTracingPipelinesKHR", "pCreateInfos and createInfoCount differ");
+    size_t count = vk_createInfoCount;
+    VkPipeline *made = call_allocate(call, count, sizeof *made);
+    VkResult result = vkCreateRayTracingPipelinesKHR(vk_device, vk_deferredOperation, vk_pipelineCache, vk_createInfoCount, vk_pCreateInfos, NULL, made);
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    } else {
+        out->ok.tag = VOLUTE_OK;
+        void **given = volute_alloc_span(&out->ok.value, count, sizeof *given, "Span(Pipeline)");
+        for (uint32_t i = 0; i < count; ++i) {
+            Object *object = object_new(made[i], device, destroy_pipeline);
+            object_hold(object, device);
+            hold_noted(call, object, 0);
+            given[i] = boxed(object);
+        }
+    }
+    call_end(call);
+}
+
+void volute_vk__get_ray_tracing_shader_group_handles_khr(SpanResult *out, void *device, void *pipeline, uint32_t first_group, uint32_t group_count, uint64_t data_size) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkDevice vk_device = {0};
+    VkPipeline vk_pipeline = {0};
+    uint32_t vk_firstGroup = {0};
+    uint32_t vk_groupCount = {0};
+    size_t vk_dataSize = {0};
+    vk_device = HANDLE(VkDevice, note(call, device));
+    vk_pipeline = HANDLE(VkPipeline, note(call, pipeline));
+    vk_firstGroup = first_group;
+    vk_groupCount = group_count;
+    vk_dataSize = data_size;
+    size_t count = vk_dataSize;
+    uint8_t *made = call_allocate(call, count, sizeof *made);
+    VkResult result = vkGetRayTracingShaderGroupHandlesKHR(vk_device, vk_pipeline, vk_firstGroup, vk_groupCount, vk_dataSize, made);
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    } else {
+        out->ok.tag = VOLUTE_OK;
+        uint8_t *given = volute_alloc_span(&out->ok.value, count, 1, "Span(u8)");
+        if (count) memcpy(given, made, count);
+    }
+    call_end(call);
+}
+
+void volute_vk__cmd_trace_rays_khr(void *command_buffer, const StridedDeviceAddressRegionKHR *raygen_shader_binding_table, const StridedDeviceAddressRegionKHR *miss_shader_binding_table, const StridedDeviceAddressRegionKHR *hit_shader_binding_table, const StridedDeviceAddressRegionKHR *callable_shader_binding_table, uint32_t width, uint32_t height, uint32_t depth) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkCommandBuffer vk_commandBuffer = {0};
+    const VkStridedDeviceAddressRegionKHR* vk_pRaygenShaderBindingTable = {0};
+    const VkStridedDeviceAddressRegionKHR* vk_pMissShaderBindingTable = {0};
+    const VkStridedDeviceAddressRegionKHR* vk_pHitShaderBindingTable = {0};
+    const VkStridedDeviceAddressRegionKHR* vk_pCallableShaderBindingTable = {0};
+    uint32_t vk_width = {0};
+    uint32_t vk_height = {0};
+    uint32_t vk_depth = {0};
+    vk_commandBuffer = HANDLE(VkCommandBuffer, note(call, command_buffer));
+    {
+        VkStridedDeviceAddressRegionKHR *one = call_allocate(call, 1, sizeof *one);
+        to_StridedDeviceAddressRegionKHR(call, one, &(*raygen_shader_binding_table));
+        vk_pRaygenShaderBindingTable = one;
+    }
+    {
+        VkStridedDeviceAddressRegionKHR *one = call_allocate(call, 1, sizeof *one);
+        to_StridedDeviceAddressRegionKHR(call, one, &(*miss_shader_binding_table));
+        vk_pMissShaderBindingTable = one;
+    }
+    {
+        VkStridedDeviceAddressRegionKHR *one = call_allocate(call, 1, sizeof *one);
+        to_StridedDeviceAddressRegionKHR(call, one, &(*hit_shader_binding_table));
+        vk_pHitShaderBindingTable = one;
+    }
+    {
+        VkStridedDeviceAddressRegionKHR *one = call_allocate(call, 1, sizeof *one);
+        to_StridedDeviceAddressRegionKHR(call, one, &(*callable_shader_binding_table));
+        vk_pCallableShaderBindingTable = one;
+    }
+    vk_width = width;
+    vk_height = height;
+    vk_depth = depth;
+    vkCmdTraceRaysKHR(vk_commandBuffer, vk_pRaygenShaderBindingTable, vk_pMissShaderBindingTable, vk_pHitShaderBindingTable, vk_pCallableShaderBindingTable, vk_width, vk_height, vk_depth);
+    hold_noted(call, command_buffer, 0);
+    call_end(call);
+}
+
+void volute_vk__write_memory_f32(UnitResult *out, void *device, void *memory, uint64_t offset, const VoluteSpan *values) {
+    write_memory(out, device, memory, offset, values->data, values->len * sizeof(float));
+}
+
+void volute_vk__read_memory_f32(SpanResult *out, void *device, void *memory, uint64_t offset, size_t count) {
+    read_memory(out, device, memory, offset, count, sizeof(float), "Span(f32)");
+}
+
+void volute_vk__write_memory_u32(UnitResult *out, void *device, void *memory, uint64_t offset, const VoluteSpan *values) {
+    write_memory(out, device, memory, offset, values->data, values->len * sizeof(uint32_t));
+}
+
+void volute_vk__read_memory_u32(SpanResult *out, void *device, void *memory, uint64_t offset, size_t count) {
+    read_memory(out, device, memory, offset, count, sizeof(uint32_t), "Span(u32)");
+}
+
+void volute_vk__write_memory_u8(UnitResult *out, void *device, void *memory, uint64_t offset, const VoluteSpan *values) {
+    write_memory(out, device, memory, offset, values->data, values->len * sizeof(uint8_t));
+}
+
+void volute_vk__read_memory_u8(SpanResult *out, void *device, void *memory, uint64_t offset, size_t count) {
+    read_memory(out, device, memory, offset, count, sizeof(uint8_t), "Span(u8)");
+}
+
+void volute_vk__write_memory_acceleration_structure_instance_khr(UnitResult *out, void *device, void *memory, uint64_t offset, const VoluteSpan *values) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkAccelerationStructureInstanceKHR *written = call_allocate(call, values->len, sizeof *written);
+    for (size_t i = 0; i < values->len; ++i) to_AccelerationStructureInstanceKHR(call, &written[i], (const AccelerationStructureInstanceKHR *)values->data + i);
+    write_memory(out, device, memory, offset, written, values->len * sizeof *written);
+    hold_noted(call, memory, 0);
     call_end(call);
 }
 

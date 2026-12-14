@@ -56,8 +56,14 @@ jobs:
         if: matrix.os == 'ubuntu-24.04'
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends libvulkan1 mesa-vulkan-drivers
-          bazelisk test //app:vulkan_compute_test
+          sudo apt-get install --yes --no-install-recommends libvulkan1 mesa-vulkan-drivers vulkan-tools
+          bazelisk test //app:vulkan_compute_test //app:vulkan_picture_copied_test //app:vulkan_picture_drawn_test
+          # Rays are traced where this Mesa has them.
+          if vulkaninfo | grep -q VK_KHR_ray_tracing_pipeline; then
+            bazelisk test //app:vulkan_picture_traced_test
+          else
+            echo "::notice::lavapipe has no VK_KHR_ray_tracing_pipeline here: //app:vulkan_picture_traced_test was not run"
+          fi
       # The runtime, context switches included, compiles for the other targets.
       - name: Cross-compile the runtime
         if: matrix.os == 'ubuntu-24.04'
