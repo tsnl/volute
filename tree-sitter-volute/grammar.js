@@ -1,7 +1,7 @@
 /**
  * @file Volute grammar for tree-sitter
  * @author Nikhil Idiculla <nikhil.idiculla@gmail.com>
- * @license MIT
+ * @license Apache-2.0
  */
 
 /// <reference types="tree-sitter-cli/dsl" />

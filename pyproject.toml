@@ -2,6 +2,7 @@
 name = "volute"
 version = "0.1.0"
 readme = "README.md"
+license = "Apache-2.0"
 authors = [{ name = "Nikhil Idiculla", email = "nikhil.idiculla@gmail.com" }]
 requires-python = ">=3.14,<3.15"
 # Bazel builds the compiler and its tree-sitter binding; uv pins what they use
