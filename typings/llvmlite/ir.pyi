@@ -54,7 +54,8 @@ class GlobalVariable(GlobalValue):
         self, module: Module, typ: Type, name: str, addrspace: int = 0
     ) -> None: ...
 
-class Argument(NamedValue): ...
+class Argument(NamedValue):
+    def add_attribute(self, attr: str) -> None: ...
 
 class Block(NamedValue):
     is_terminated: bool
@@ -65,6 +66,7 @@ class FunctionAttributes:
 class Function(GlobalValue):
     calling_convention: str
     args: tuple[Argument, ...]
+    return_value: Argument
     ftype: FunctionType
     blocks: list[Block]
     attributes: FunctionAttributes
@@ -89,6 +91,7 @@ class PhiInstr(Instruction):
 
 class Module:
     triple: str
+    data_layout: str
     def __init__(self, name: str = "") -> None: ...
 
 class IRBuilder:
@@ -106,9 +109,28 @@ class IRBuilder:
         align: int | None = None,
         typ: Type | None = None,
     ) -> LoadInstr: ...
+    def load_atomic(
+        self,
+        ptr: Value,
+        ordering: str,
+        align: int,
+        name: str = "",
+        typ: Type | None = None,
+    ) -> LoadInstr: ...
     def store(
         self, value: Value, ptr: Value, align: int | None = None
     ) -> StoreInstr: ...
+    def atomic_rmw(
+        self,
+        op: str,
+        ptr: Value,
+        val: Value,
+        ordering: str,
+        name: str = "",
+    ) -> Instruction: ...
+    def fence(
+        self, ordering: str, targetscope: str | None = None, name: str = ""
+    ) -> Instruction: ...
     def gep(
         self,
         ptr: Value,

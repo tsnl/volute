@@ -8,7 +8,7 @@ layouts, COW `span.set`, and `ccc` + `<entry>_ffi.c` for C FFI.
 
 import re
 import struct
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from llvmlite import ir
@@ -56,6 +56,9 @@ PTR = ir.PointerType()
 NULL_PTR = ir.Constant(PTR, None)
 
 SCALAR_LAYOUT: Mapping[mir.ValType, tuple[ir.Type, int]] = {
+    "i1": (I1, 1),
+    "i8": (I8, 1),
+    "i16": (I16, 2),
     "i32": (I32, 4),
     "i64": (I64, 8),
     "f32": (F32, 4),
@@ -80,11 +83,43 @@ MEM_TYPES: Mapping[vocab.PrimitiveType, tuple[ir.Type, int]] = {
 
 C_SCALAR_TYPES: Mapping[mir.ValType | None, str] = {
     None: "void",
+    "i1": "bool",
+    "i8": "uint8_t",
+    "i16": "uint16_t",
     "i32": "uint32_t",
     "i64": "uint64_t",
     "f32": "float",
     "f64": "double",
     "ptr": "void *",
+}
+
+C_PRIM_TYPES: Mapping[vocab.PrimitiveType, str] = {
+    "bool": "bool",
+    "i8": "int8_t",
+    "u8": "uint8_t",
+    "i16": "int16_t",
+    "u16": "uint16_t",
+    "i32": "int32_t",
+    "u32": "uint32_t",
+    "i64": "int64_t",
+    "u64": "uint64_t",
+    "usize": "size_t",
+    "f32": "float",
+    "f64": "double",
+}
+
+DATA_LAYOUTS: Mapping[tuple[vocab.Os, vocab.Arch], str] = {
+    (
+        "linux",
+        "x86_64",
+    ): "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
+    ("linux", "aarch64"): "e-m:e-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128",
+    ("macos", "aarch64"): "e-m:o-i64:64-i128:128-n32:64-S128",
+    (
+        "windows",
+        "x86_64",
+    ): "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
+    ("windows", "aarch64"): "e-m:w-p:64:64-i32:32-i64:64-i128:128-n32:64-S128",
 }
 
 C_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -147,8 +182,6 @@ RESERVED_LINK_NAMES: frozenset[str] = frozenset(
         "volute_free",
         "volute_release_host_ref",
         "volute_report_leaks",
-        "volute_drop_host_ref",
-        "volute_drop_cont",
         "volute_fiber_suspend",
         "volute_task_start",
         "volute_task_run",
@@ -157,6 +190,8 @@ RESERVED_LINK_NAMES: frozenset[str] = frozenset(
         "volute_cont_drop",
         "VoluteHostRef",
         "VoluteSpan",
+        "__gcc_personality_v0",
+        "__gcc_personality_seh0",
     )
 )
 
@@ -180,15 +215,23 @@ LP_TY = ir.LiteralStructType([PTR, I32])
 MUST_TAIL = "musttail"
 
 
-class PersonalityFunction(ir.Function):
-    """`ir.Function` subclass that appends `personality ptr @...` when landing pads exist."""
+class VoluteFunction(ir.Function):
+    """`ir.Function` subclass emitting stack-probe and personality attributes."""
 
     personality: str | None = None
+    probe_stack: bool = False
 
     def descr_prototype(self, buf: list[str]) -> None:
         super().descr_prototype(buf)
-        if self.personality and self.blocks:
-            buf[-1] = buf[-1].rstrip("\n") + f' personality ptr @"{self.personality}"\n'
+        if not self.blocks:
+            return
+        extra = ""
+        if self.probe_stack:
+            extra += ' "probe-stack"="inline-asm"'
+        if self.personality:
+            extra += f' personality ptr @"{self.personality}"'
+        if extra:
+            buf[-1] = buf[-1].rstrip("\n") + extra + "\n"
 
 
 #
@@ -216,9 +259,9 @@ class Emitter:
     task_entry_thunks: dict[tuple[str, mir.Layout], ir.Function] = field(
         default_factory=dict
     )
-    await_thunks: dict[
-        tuple[str, tuple[mir.Layout, ...], tuple[int, ...]], ir.Function
-    ] = field(default_factory=dict)
+    await_thunks: dict[tuple[str, tuple[mir.Layout, ...]], ir.Function] = field(
+        default_factory=dict
+    )
     ffi_wrappers: list[str] = field(default_factory=list)
     aggregate_results: set[str] = field(default_factory=set)
     extern_names: set[str] = field(default_factory=set)
@@ -228,6 +271,9 @@ class Emitter:
     def __post_init__(self) -> None:
         self.module = ir.Module(name="volute")
         self.module.triple = self.program.config.triple
+        self.module.data_layout = DATA_LAYOUTS[
+            (self.program.config.os, self.program.config.arch)
+        ]
         self.names = symbol_names(self.program)
         for fn in self.program.functions:
             if fn.ret_slot is not None:
@@ -271,13 +317,20 @@ class Emitter:
                     else agg_param_type(decl.layout)
                 )
             ret = llvm_return(fn.result_scalar)
-            ir_fn = PersonalityFunction(
+            ir_fn = VoluteFunction(
                 self.module, ir.FunctionType(ret, params), self.names[fn.name]
             )
             ir_fn.attributes.add("uwtable")
+            ir_fn.probe_stack = self.program.config.os != "windows"
+            if fn.never_suspends:
+                ir_fn.attributes.add("nounwind")
+            if fn.returns_never:
+                ir_fn.attributes.add("noreturn")
             if fn.export is None:
                 ir_fn.linkage = "internal"
                 ir_fn.calling_convention = "tailcc"
+            elif fn.result_scalar == "i1":
+                ir_fn.return_value.add_attribute("zeroext")
             self.funcs[fn.name] = ir_fn
 
         for ext in self.program.externs:
@@ -300,10 +353,20 @@ class Emitter:
             )
             ir_fn.linkage = "internal"
             ir_fn.calling_convention = "tailcc"
+            if ext.returns_never:
+                ir_fn.attributes.add("noreturn")
             self.funcs[ext.name] = ir_fn
 
     def declare_external(
-        self, name: str, ret: ir.Type, params: list[ir.Type], loc: Loc | None = None
+        self,
+        name: str,
+        ret: ir.Type,
+        params: list[ir.Type],
+        loc: Loc | None = None,
+        *,
+        param_attrs: Sequence[str | None] = (),
+        nounwind: bool = False,
+        noreturn: bool = False,
     ) -> ir.Function:
         ftype = ir.FunctionType(ret, params)
         if name in self.extern_decls:
@@ -312,6 +375,13 @@ class Emitter:
                 raise incompatible_extern(name, loc)
             return existing
         fn = ir.Function(self.module, ftype, name)
+        for arg, attr in zip(fn.args, param_attrs, strict=False):
+            if attr is not None:
+                arg.add_attribute(attr)
+        if nounwind:
+            fn.attributes.add("nounwind")
+        if noreturn:
+            fn.attributes.add("noreturn")
         self.extern_decls[name] = fn
         return fn
 
@@ -341,13 +411,17 @@ class Emitter:
         )
 
     def volute_alloc_fn(self) -> ir.Function:
-        return self.declare_external("volute_alloc", PTR, [I64, I64, PTR])
+        return self.declare_external(
+            "volute_alloc", PTR, [I64, I64, PTR], nounwind=True
+        )
 
     def volute_free_fn(self) -> ir.Function:
-        return self.declare_external("volute_free", VOID, [PTR])
+        return self.declare_external("volute_free", VOID, [PTR], nounwind=True)
 
     def volute_release_host_ref_fn(self) -> ir.Function:
-        return self.declare_external("volute_release_host_ref", VOID, [PTR])
+        return self.declare_external(
+            "volute_release_host_ref", VOID, [PTR], nounwind=True
+        )
 
     def personality_symbol(self) -> str:
         return (
@@ -368,7 +442,10 @@ class Emitter:
 
     def volute_task_start_fn(self) -> ir.Function:
         return self.declare_external(
-            "volute_task_start", PTR, [PTR, I64, I64, I64, PTR, PTR]
+            "volute_task_start",
+            PTR,
+            [PTR, I64, I64, I64, PTR, PTR],
+            nounwind=True,
         )
 
     def volute_task_run_fn(self) -> ir.Function:
@@ -378,10 +455,15 @@ class Emitter:
         return self.declare_external("volute_cont_resume", VOID, [PTR, PTR, I64, PTR])
 
     def volute_cont_bind_fn(self) -> ir.Function:
-        return self.declare_external("volute_cont_bind", PTR, [PTR, PTR, I64, I64, PTR])
+        return self.declare_external(
+            "volute_cont_bind",
+            PTR,
+            [PTR, PTR, I64, I64, PTR],
+            nounwind=True,
+        )
 
     def volute_cont_drop_fn(self) -> ir.Function:
-        return self.declare_external("volute_cont_drop", VOID, [PTR])
+        return self.declare_external("volute_cont_drop", VOID, [PTR], nounwind=True)
 
     def constant(self, data: bytes, align: int) -> ir.GlobalVariable:
         key = (data, align)
@@ -415,13 +497,20 @@ class Emitter:
     #
 
     def internal_fn(
-        self, name: str, params: list[ir.Type], *, tailcc: bool = True
+        self,
+        name: str,
+        params: list[ir.Type],
+        *,
+        tailcc: bool = True,
+        nounwind: bool = True,
     ) -> ir.Function:
         """A function the module keeps to itself, which returns nothing and can
         be unwound through."""
         fn = ir.Function(self.module, ir.FunctionType(VOID, params), name)
         fn.linkage = "internal"
         fn.attributes.add("uwtable")
+        if nounwind:
+            fn.attributes.add("nounwind")
         if tailcc:
             fn.calling_convention = "tailcc"
         return fn
@@ -455,7 +544,7 @@ class Emitter:
 
         b.position_at_end(check_bb)
         rc_ptr = byte_gep(b, payload_ptr, -mir.PTR_SIZE)
-        rc = b.load(rc_ptr, typ=I64, align=mir.PTR_SIZE)
+        rc = b.load_atomic(rc_ptr, "monotonic", mir.PTR_SIZE, typ=I64)
         free_bb = fn.append_basic_block("free")
         not_one_bb = fn.append_basic_block("not_one")
         dec_bb = fn.append_basic_block("dec")
@@ -465,13 +554,14 @@ class Emitter:
         b.cbranch(b.icmp_signed(">", rc, I64(1)), dec_bb, done_bb)
 
         b.position_at_end(dec_bb)
-        b.store(b.sub(rc, I64(1)), rc_ptr, align=mir.PTR_SIZE)
-        b.branch(done_bb)
+        old = b.atomic_rmw("sub", rc_ptr, I64(1), "release")
+        b.cbranch(b.icmp_unsigned("==", old, I64(1)), free_bb, done_bb)
 
         b.position_at_end(done_bb)
         b.ret_void()
 
         b.position_at_end(free_bb)
+        b.fence("acquire")
         base = byte_gep(b, payload_ptr, -desc.header)
         self._emit_drop_then_free(fn, b, payload_ptr, desc.payload.rc, base)
         return fn
@@ -585,13 +675,12 @@ class Emitter:
 
         b.position_at_end(dec_bb)
         rc_ptr = byte_gep(b, box, -mir.PTR_SIZE)
-        rc = b.load(rc_ptr, typ=I64, align=mir.PTR_SIZE)
-        new_rc = b.sub(rc, I64(1))
-        b.store(new_rc, rc_ptr, align=mir.PTR_SIZE)
+        old = b.atomic_rmw("sub", rc_ptr, I64(1), "release")
         free_bb = fn.append_basic_block("free")
-        b.cbranch(b.icmp_unsigned("==", new_rc, I64(0)), free_bb, done_bb)
+        b.cbranch(b.icmp_unsigned("==", old, I64(1)), free_bb, done_bb)
 
         b.position_at_end(free_bb)
+        b.fence("acquire")
         if desc.element.rc is not None and desc.element.size > 0:
             elem_drop = self.rc_helper(desc.element.rc, False)
             backing_len = b.load(
@@ -623,15 +712,14 @@ class Emitter:
 
         b.position_at_end(check_bb)
         rc_ptr = byte_gep(b, ctrl, -HOST_REF_HEADER)
-        rc = b.load(rc_ptr, typ=I64, align=mir.PTR_SIZE)
-        new_rc = b.sub(rc, I64(1))
-        b.store(new_rc, rc_ptr, align=mir.PTR_SIZE)
-        b.cbranch(b.icmp_unsigned("==", new_rc, I64(0)), free_bb, done_bb)
+        old = b.atomic_rmw("sub", rc_ptr, I64(1), "release")
+        b.cbranch(b.icmp_unsigned("==", old, I64(1)), free_bb, done_bb)
 
         b.position_at_end(done_bb)
         b.ret_void()
 
         b.position_at_end(free_bb)
+        b.fence("acquire")
         b.call(release_fn, [ctrl])
         b.call(self.volute_free_fn(), [byte_gep(b, ctrl, -HOST_REF_HEADER)])
         b.ret_void()
@@ -687,7 +775,7 @@ class Emitter:
         if key in self.task_entry_thunks:
             return self.task_entry_thunks[key]
         name = f"volute_task_entry_{len(self.task_entry_thunks)}"
-        fn = self.internal_fn(name, [PTR], tailcc=False)
+        fn = self.internal_fn(name, [PTR], tailcc=False, nounwind=False)
         self.task_entry_thunks[key] = fn
         b = ir.IRBuilder(fn.append_basic_block("entry"))
         target = self.funcs[entry_fn]
@@ -700,17 +788,18 @@ class Emitter:
         return fn
 
     def await_thunk(
-        self, callee: str, arg_layouts: tuple[mir.Layout, ...], offsets: tuple[int, ...]
+        self, callee: str, arg_layouts: tuple[mir.Layout, ...]
     ) -> ir.Function:
         """C-ABI (`ccc`) thunk that unpacks `args` from suspended stack and calls `callee(*args, cont)`."""
-        key = (callee, arg_layouts, offsets)
+        key = (callee, arg_layouts)
         if key in self.await_thunks:
             return self.await_thunks[key]
         name = f"volute_await_thunk_{len(self.await_thunks)}"
-        fn = self.internal_fn(name, [PTR, PTR], tailcc=False)
+        fn = self.internal_fn(name, [PTR, PTR], tailcc=False, nounwind=False)
         self.await_thunks[key] = fn
         b = ir.IRBuilder(fn.append_basic_block("entry"))
         args_ptr, cont_ptr = fn.args[0], fn.args[1]
+        offsets, _, _ = pack_layouts(arg_layouts)
         call_args = [
             load_packed_value(b, byte_gep(b, args_ptr, off), lay)
             for lay, off in zip(arg_layouts, offsets, strict=True)
@@ -814,7 +903,7 @@ class Emitter:
         ret_tag = (
             "host_ref"
             if ref_result
-            else ext.result.valtype
+            else c_abi_tag(ext.result)
             if isinstance(ext.result, mir.ExternDirect)
             else "void"
         )
@@ -823,7 +912,7 @@ class Emitter:
             param_tags.append("ptr")
         for abi in ext.params:
             param_tags.append(
-                abi.valtype if isinstance(abi, mir.ExternDirect) else "ptr"
+                c_abi_tag(abi) if isinstance(abi, mir.ExternDirect) else "ptr"
             )
         sig = (ret_tag, tuple(param_tags))
         existing = self.host_sigs.get(sym)
@@ -848,19 +937,23 @@ class Emitter:
         )
 
         c_param_types: list[ir.Type] = []
+        c_param_attrs: list[str | None] = []
         c_args: list[ir.Value] = []
         if out_arg is not None:
             c_param_types.append(PTR)
+            c_param_attrs.append(None)
             c_args.append(out_arg)
 
         for abi, arg in zip(ext.params, raw_params, strict=True):
             if isinstance(abi, mir.ExternDirect):
-                c_param_types.append(llvm_scalar(abi.valtype))
-                c_args.append(arg)
+                c_param_types.append(c_extern_type(abi))
+                c_param_attrs.append(c_param_attr(abi.prim))
+                c_args.append(b.zext(arg, I8) if abi.valtype == "i1" else arg)
             elif isinstance(abi, mir.ExternRef):
                 # `arg` is the stb-style `ptr` pointing directly to `VoluteHostRef`.
                 val = b.load(arg, typ=PTR, align=mir.PTR_SIZE)
                 c_param_types.append(PTR)
+                c_param_attrs.append(None)
                 c_args.append(val)
             else:
                 # `Option(ExternStruct)` is a nullable `ptr` (`null` = `None`, non-null = `VoluteHostRef *`).
@@ -878,13 +971,18 @@ class Emitter:
                 phi.add_incoming(NULL_PTR, entry_bb)
                 phi.add_incoming(val, some_bb)
                 c_param_types.append(PTR)
+                c_param_attrs.append(None)
                 c_args.append(phi)
 
         if ref_result:
             assert tmp is not None
             ffi_name = self._add_host_ref_ffi_wrapper(sym, ext.params)
             callee = self.declare_external(
-                ffi_name, VOID, [PTR, *c_param_types], ext.loc
+                ffi_name,
+                VOID,
+                [PTR, *c_param_types],
+                ext.loc,
+                param_attrs=[None, *c_param_attrs],
             )
             b.call(callee, [tmp, *c_args])
             host_val = b.load(tmp, typ=PTR, align=mir.PTR_SIZE)
@@ -909,18 +1007,28 @@ class Emitter:
             return
 
         c_ret = (
-            llvm_scalar(ext.result.valtype)
+            c_extern_type(ext.result)
             if isinstance(ext.result, mir.ExternDirect)
             else VOID
         )
-        callee = self.declare_external(sym, c_ret, c_param_types, ext.loc)
+        callee = self.declare_external(
+            sym,
+            c_ret,
+            c_param_types,
+            ext.loc,
+            param_attrs=c_param_attrs,
+            noreturn=ext.returns_never,
+        )
         raw = b.call(callee, c_args)
         if ext.returns_never:
             b.call(self.trap_fn(), [])
             b.unreachable()
             return
         if isinstance(ext.result, mir.ExternDirect):
-            b.ret(normalize_extern_result(b, raw, ext.result.prim))
+            if ext.result.valtype == "i1":
+                b.ret(b.icmp_unsigned("!=", raw, I8(0)))
+            else:
+                b.ret(raw)
         else:
             b.ret_void()
 
@@ -952,11 +1060,7 @@ class Emitter:
         c_params: list[str] = []
         c_args: list[str] = []
         for i, abi in enumerate(params):
-            ty = (
-                C_SCALAR_TYPES[abi.valtype]
-                if isinstance(abi, mir.ExternDirect)
-                else "void *"
-            )
+            ty = c_param_type(abi) if isinstance(abi, mir.ExternDirect) else "void *"
             c_params.append(f"{ty} a{i}")
             c_args.append(f"a{i}")
         ext_sig = ", ".join(c_params) if c_params else "void"
@@ -996,7 +1100,7 @@ class Emitter:
         b.ret_void()
 
     def _render_ffi(self) -> str:
-        parts = ['#include "volute_runtime.h"\n']
+        parts = ['#include <stdbool.h>\n#include "volute_runtime.h"\n']
         parts.extend(self.ffi_wrappers)
         return "\n".join(parts)
 
@@ -1005,6 +1109,7 @@ class Emitter:
             "#ifndef VOLUTE_MAIN_H",
             "#define VOLUTE_MAIN_H",
             "",
+            "#include <stdbool.h>",
             "#include <stddef.h>",
             "#include <stdint.h>",
             "",
@@ -1136,14 +1241,14 @@ class FunctionEmitter:
                     )
                 case mir.ConstArc(d, content, box_id):
                     self._store_local(d, self.emitter.const_arc(b, content, box_id))
-                case mir.InitBytes(d, data, align):
+                case mir.InitBytes(d, data):
                     if not any(data):
                         b.call(
                             self.emitter.memset_fn(),
                             [self._slot(d), I8(0), I64(len(data)), I1(0)],
                         )
                     else:
-                        src = self.emitter.constant(data, align)
+                        src = self.emitter.constant(data, loc[d].layout.align)
                         b.call(
                             self.emitter.memcpy_fn(),
                             [self._slot(d), src, I64(len(data)), I1(0)],
@@ -1179,12 +1284,21 @@ class FunctionEmitter:
                         d, emit_unary(b, op, primitive(loc[d]), self._val(s))
                     )
                 case mir.Binary(d, op, left, right):
-                    self._store_local(
-                        d,
-                        self._emit_binary(
-                            op, primitive(loc[left]), self._val(left), self._val(right)
-                        ),
-                    )
+                    if loc[left].layout.scalar == "ptr":
+                        assert op in ("==", "!=")
+                        self._store_local(
+                            d, b.icmp_unsigned(op, self._val(left), self._val(right))
+                        )
+                    else:
+                        self._store_local(
+                            d,
+                            self._emit_binary(
+                                op,
+                                primitive(loc[left]),
+                                self._val(left),
+                                self._val(right),
+                            ),
+                        )
                 case mir.Convert(d, s):
                     self._store_local(
                         d,
@@ -1362,20 +1476,30 @@ class FunctionEmitter:
         b = self.b
         payload_rc = self.emitter.program.boxes[box_id].payload.rc
         p = self._val(src)
-        rc = b.load(byte_gep(b, p, -mir.PTR_SIZE), typ=I64, align=mir.PTR_SIZE)
+        rc_ptr = byte_gep(b, p, -mir.PTR_SIZE)
+        rc = b.load_atomic(rc_ptr, "monotonic", mir.PTR_SIZE, typ=I64)
         unique_bb = self.ir_fn.append_basic_block("reuse_unique")
+        not_one_bb = self.ir_fn.append_basic_block("reuse_not_one")
+        dec_bb = self.ir_fn.append_basic_block("reuse_dec")
         shared_bb = self.ir_fn.append_basic_block("reuse_shared")
         done_bb = self.ir_fn.append_basic_block("reuse_done")
-        b.cbranch(b.icmp_unsigned("==", rc, I64(1)), unique_bb, shared_bb)
+        b.cbranch(b.icmp_unsigned("==", rc, I64(1)), unique_bb, not_one_bb)
+
+        b.position_at_end(not_one_bb)
+        b.cbranch(b.icmp_signed(">", rc, I64(1)), dec_bb, shared_bb)
+
+        b.position_at_end(dec_bb)
+        old = b.atomic_rmw("sub", rc_ptr, I64(1), "release")
+        b.cbranch(b.icmp_unsigned("==", old, I64(1)), unique_bb, shared_bb)
 
         b.position_at_end(unique_bb)
+        b.fence("acquire")
         if payload_rc is not None:
             b.call(self.emitter.rc_helper(payload_rc, False), [p], cconv="tailcc")
         self._store_local(tok, p)
         b.branch(done_bb)
 
         b.position_at_end(shared_bb)
-        b.call(self.emitter.drop_arc_fn(box_id), [p], cconv="tailcc")
         self._store_local(tok, NULL_PTR)
         b.branch(done_bb)
 
@@ -1392,10 +1516,7 @@ class FunctionEmitter:
                 if layout.rc is not None:
                     emit_inc_scalar_rc(self.ir_fn, b, val, layout.rc)
             else:
-                prim = primitive(decl)
-                mem_ty, align = MEM_TYPES[prim]
-                raw = b.load(src_ptr, typ=mem_ty, align=align)
-                self._store_local(dst, widen_int(b, raw, prim))
+                self._store_local(dst, load_packed_value(b, src_ptr, layout))
         else:
             if layout.size:
                 b.call(
@@ -1416,11 +1537,10 @@ class FunctionEmitter:
             self.b.store(self._val(src), dst_ptr, align=mir.PTR_SIZE)
         elif layout.prim is not None:
             mem_ty, align = MEM_TYPES[layout.prim]
-            self.b.store(
-                narrow_mem(self.b, self._val(src), layout.prim, mem_ty),
-                dst_ptr,
-                align=align,
-            )
+            val = self._val(src)
+            if layout.prim == "bool":
+                val = self.b.zext(val, mem_ty)
+            self.b.store(val, dst_ptr, align=align)
         elif layout.size:
             self.b.call(
                 self.emitter.memmove_fn(),
@@ -1557,7 +1677,9 @@ class FunctionEmitter:
         b.cbranch(b.icmp_unsigned("!=", box, NULL_PTR), check_rc_bb, cow_bb)
 
         b.position_at_end(check_rc_bb)
-        rc = b.load(byte_gep(b, box, -mir.PTR_SIZE), typ=I64, align=mir.PTR_SIZE)
+        rc = b.load_atomic(
+            byte_gep(b, box, -mir.PTR_SIZE), "acquire", mir.PTR_SIZE, typ=I64
+        )
         b.cbranch(b.icmp_unsigned("==", rc, I64(1)), unique_bb, cow_bb)
 
         # Unique fast path: drop old element at `data[idx]`, write `val` in place.
@@ -1614,7 +1736,7 @@ class FunctionEmitter:
     ) -> ir.CallInstr:
         if not live_rc:
             return self.b.call(target, values, cconv=cconv)
-        assert isinstance(self.ir_fn, PersonalityFunction)
+        assert isinstance(self.ir_fn, VoluteFunction)
         self.emitter.personality_fn()
         self.ir_fn.personality = self.emitter.personality_symbol()
         normal_bb = self.ir_fn.append_basic_block("invoke_ok")
@@ -1738,14 +1860,7 @@ class FunctionEmitter:
     ) -> None:
         b = self.b
         arg_layouts = tuple(self.fn.locals[a].layout for a in args)
-        offsets: list[int] = []
-        offset, max_align = 0, 1
-        for lay in arg_layouts:
-            offset = mir.align_up(offset, lay.align)
-            offsets.append(offset)
-            offset += lay.size
-            max_align = max(max_align, lay.align)
-        total = mir.align_up(offset, max_align) if offset else 0
+        offsets, total, max_align = pack_layouts(arg_layouts)
         if total > 0:
             args_buf: ir.Value = self._entry_alloca(
                 ir.ArrayType(I8, total), max_align, "await_args"
@@ -1754,7 +1869,7 @@ class FunctionEmitter:
                 self._store_value(byte_gep(b, args_buf, off), a)
         else:
             args_buf = NULL_PTR
-        thunk = self.emitter.await_thunk(callee, arg_layouts, tuple(offsets))
+        thunk = self.emitter.await_thunk(callee, arg_layouts)
         value_size = self.fn.locals[dst].layout.size if dst is not None else 0
         resume_buf: ir.Value = NULL_PTR
         scalar_resume = False
@@ -1836,10 +1951,9 @@ class FunctionEmitter:
         self, cond: int, yes: tuple[mir.Stmt, ...], no: tuple[mir.Stmt, ...]
     ) -> None:
         b = self.b
-        cond_i1 = b.icmp_unsigned("!=", self._val(cond), I32(0))
         then_bb = self.ir_fn.append_basic_block("if_then")
         else_bb = self.ir_fn.append_basic_block("if_else")
-        b.cbranch(cond_i1, then_bb, else_bb)
+        b.cbranch(self._val(cond), then_bb, else_bb)
 
         b.position_at_end(then_bb)
         self._statements(yes)
@@ -1891,49 +2005,46 @@ class FunctionEmitter:
                 case "/":
                     return b.fdiv(a, b_val)
                 case "!=":
-                    return b.zext(b.fcmp_unordered("!=", a, b_val), I32)
+                    return b.fcmp_unordered("!=", a, b_val)
                 case _:
-                    return b.zext(b.fcmp_ordered(op, a, b_val), I32)
+                    return b.fcmp_ordered(op, a, b_val)
 
         width = int_width(ty)
         signed = ty in vocab.SIGNED
-        aw = to_native_int(b, a, width)
-        bw = to_native_int(b, b_val, width)
         int_ty = ir.IntType(width)
         match op:
             case "+":
-                return widen_int(b, b.add(aw, bw), ty)
+                return b.add(a, b_val)
             case "-":
-                return widen_int(b, b.sub(aw, bw), ty)
+                return b.sub(a, b_val)
             case "*":
-                return widen_int(b, b.mul(aw, bw), ty)
+                return b.mul(a, b_val)
             case "&":
-                return widen_int(b, b.and_(aw, bw), ty)
+                return b.and_(a, b_val)
             case "|":
-                return widen_int(b, b.or_(aw, bw), ty)
+                return b.or_(a, b_val)
             case "^":
-                return widen_int(b, b.xor(aw, bw), ty)
+                return b.xor(a, b_val)
             case "<<":
-                amt = b.and_(bw, int_ty(width - 1))
-                return widen_int(b, b.shl(aw, amt), ty)
+                amt = b.and_(b_val, int_ty(width - 1))
+                return b.shl(a, amt)
             case ">>":
-                amt = b.and_(bw, int_ty(width - 1))
-                shifted = b.ashr(aw, amt) if signed else b.lshr(aw, amt)
-                return widen_int(b, shifted, ty)
+                amt = b.and_(b_val, int_ty(width - 1))
+                return b.ashr(a, amt) if signed else b.lshr(a, amt)
             case "==" | "!=":
-                return b.zext(b.icmp_unsigned(op, aw, bw), I32)
+                return b.icmp_unsigned(op, a, b_val)
             case "<" | "<=" | ">" | ">=":
-                cmp = (
-                    b.icmp_signed(op, aw, bw) if signed else b.icmp_unsigned(op, aw, bw)
+                return (
+                    b.icmp_signed(op, a, b_val)
+                    if signed
+                    else b.icmp_unsigned(op, a, b_val)
                 )
-                return b.zext(cmp, I32)
             case "/" | "%":
-                return self._emit_int_div(op, ty, aw, bw, width, signed)
+                return self._emit_int_div(op, a, b_val, width, signed)
 
     def _emit_int_div(
         self,
         op: vocab.BinaryOperator,
-        ty: vocab.PrimitiveType,
         aw: ir.Value,
         bw: ir.Value,
         width: int,
@@ -1944,8 +2055,7 @@ class FunctionEmitter:
         is_zero = b.icmp_unsigned("==", bw, int_ty(0))
         if not signed:
             self._trap_if(is_zero, "div0")
-            res = b.udiv(aw, bw) if op == "/" else b.urem(aw, bw)
-            return widen_int(b, res, ty)
+            return b.udiv(aw, bw) if op == "/" else b.urem(aw, bw)
         min_val = int_ty(1 << (width - 1))
         neg_one = int_ty((1 << width) - 1)
         is_min_neg1 = b.and_(
@@ -1954,11 +2064,11 @@ class FunctionEmitter:
         )
         if op == "/":
             self._trap_if(b.or_(is_zero, is_min_neg1), "div")
-            return widen_int(b, b.sdiv(aw, bw), ty)
+            return b.sdiv(aw, bw)
         # Signed `MIN % -1` is 0; substitute denominator 1 to avoid LLVM `srem` UB.
         self._trap_if(is_zero, "rem0")
         safe_b = b.select(is_min_neg1, int_ty(1), bw)
-        return widen_int(b, b.srem(aw, safe_b), ty)
+        return b.srem(aw, safe_b)
 
     def _emit_convert(
         self, src: vocab.PrimitiveType, dst: vocab.PrimitiveType, val: ir.Value
@@ -1971,29 +2081,20 @@ class FunctionEmitter:
         if src in vocab.FLOATS:
             dst_w = int_width(dst)
             sat_fn = self.emitter.fptoint_sat_fn(dst in vocab.SIGNED, dst_w, val.type)
-            return widen_int(b, b.call(sat_fn, [val]), dst)
-        src_w = int_width(src)
-        native = to_native_int(b, val, src_w)
+            return b.call(sat_fn, [val])
         if dst in vocab.FLOATS:
             dst_ty = F32 if dst == "f32" else F64
             return (
-                b.sitofp(native, dst_ty)
-                if src in vocab.SIGNED
-                else b.uitofp(native, dst_ty)
+                b.sitofp(val, dst_ty) if src in vocab.SIGNED else b.uitofp(val, dst_ty)
             )
+        src_w = int_width(src)
         dst_w = int_width(dst)
         dst_ty = ir.IntType(dst_w)
         if dst_w < src_w:
-            converted: ir.Value = b.trunc(native, dst_ty)
-        elif dst_w > src_w:
-            converted = (
-                b.sext(native, dst_ty)
-                if src in vocab.SIGNED
-                else b.zext(native, dst_ty)
-            )
-        else:
-            converted = native
-        return widen_int(b, converted, dst)
+            return b.trunc(val, dst_ty)
+        if dst_w > src_w:
+            return b.sext(val, dst_ty) if src in vocab.SIGNED else b.zext(val, dst_ty)
+        return val
 
 
 #
@@ -2037,13 +2138,33 @@ def alloca_opaque(
 
 
 def byte_gep(b: ir.IRBuilder, base: ir.Value, offset: int) -> ir.Value:
-    return base if offset == 0 else opaque(b.gep(base, [I64(offset)], source_etype=I8))
+    return (
+        base
+        if offset == 0
+        else opaque(b.gep(base, [I64(offset)], inbounds=True, source_etype=I8))
+    )
 
 
 def element_ptr(
     b: ir.IRBuilder, base: ir.Value, index: ir.Value, stride: int
 ) -> ir.Value:
-    return opaque(b.gep(base, [b.mul(index, I64(stride))], source_etype=I8))
+    return opaque(
+        b.gep(base, [b.mul(index, I64(stride))], inbounds=True, source_etype=I8)
+    )
+
+
+def pack_layouts(
+    layouts: tuple[mir.Layout, ...],
+) -> tuple[tuple[int, ...], int, int]:
+    offsets: list[int] = []
+    offset, max_align = 0, 1
+    for lay in layouts:
+        offset = mir.align_up(offset, lay.align)
+        offsets.append(offset)
+        offset += lay.size
+        max_align = max(max_align, lay.align)
+    total = mir.align_up(offset, max_align) if offset else 0
+    return tuple(offsets), total, max_align
 
 
 def span_data(b: ir.IRBuilder, span: ir.Value) -> ir.Value:
@@ -2090,7 +2211,8 @@ def load_packed_value(b: ir.IRBuilder, ptr: ir.Value, layout: mir.Layout) -> ir.
         return b.load(ptr, typ=PTR, align=mir.PTR_SIZE)
     if layout.prim is not None:
         mem_ty, align = MEM_TYPES[layout.prim]
-        return widen_int(b, b.load(ptr, typ=mem_ty, align=align), layout.prim)
+        raw = b.load(ptr, typ=mem_ty, align=align)
+        return b.icmp_unsigned("!=", raw, I8(0)) if layout.prim == "bool" else raw
     return b.load(ptr, typ=agg_param_type(layout), align=layout.align)
 
 
@@ -2121,17 +2243,51 @@ def emit_inc_rc(
         b.cbranch(b.icmp_unsigned("!=", box, NULL_PTR), inc_bb, done_bb)
         b.position_at_end(inc_bb)
     rc_ptr = byte_gep(b, box, -mir.PTR_SIZE)
-    rc = b.load(rc_ptr, typ=I64, align=mir.PTR_SIZE)
     if immortal:
+        rc = b.load_atomic(rc_ptr, "monotonic", mir.PTR_SIZE, typ=I64)
         store_bb = fn.append_basic_block("rc_store")
         if done_bb is None:
             done_bb = fn.append_basic_block("rc_done")
         b.cbranch(b.icmp_signed(">", rc, I64(0)), store_bb, done_bb)
         b.position_at_end(store_bb)
-    b.store(b.add(rc, I64(1)), rc_ptr, align=mir.PTR_SIZE)
+    b.atomic_rmw("add", rc_ptr, I64(1), "monotonic")
     if done_bb is not None:
         b.branch(done_bb)
         b.position_at_end(done_bb)
+
+
+def c_extern_type(abi: mir.ExternDirect) -> ir.Type:
+    return I8 if abi.valtype == "i1" else llvm_scalar(abi.valtype)
+
+
+def c_param_attr(prim: vocab.PrimitiveType | None) -> str | None:
+    if prim in ("bool", "u8", "u16"):
+        return "zeroext"
+    if prim in ("i8", "i16"):
+        return "signext"
+    return None
+
+
+def c_param_type(abi: mir.ExternDirect) -> str:
+    if abi.prim is not None:
+        return C_PRIM_TYPES[abi.prim]
+    return C_SCALAR_TYPES[abi.valtype]
+
+
+def c_abi_tag(abi: mir.ExternDirect) -> str:
+    match abi.prim:
+        case "bool":
+            return "bool"
+        case "i8":
+            return "i8s"
+        case "u8":
+            return "i8u"
+        case "i16":
+            return "i16s"
+        case "u16":
+            return "i16u"
+        case _:
+            return abi.valtype
 
 
 def primitive(local: mir.LocalDecl) -> vocab.PrimitiveType:
@@ -2145,6 +2301,12 @@ def int_width(prim: vocab.PrimitiveType) -> int:
 
 def scalar_constant(value: int | float | bool, vt: mir.ValType | None) -> ir.Value:
     match vt:
+        case "i1":
+            return I1(1 if value else 0)
+        case "i8":
+            return I8(int(value) & 0xFF)
+        case "i16":
+            return I16(int(value) & 0xFFFF)
         case "i32":
             return I32(int(value) & 0xFFFFFFFF)
         case "i64":
@@ -2160,24 +2322,6 @@ def scalar_constant(value: int | float | bool, vt: mir.ValType | None) -> ir.Val
             raise AssertionError("zero-size scalar constant")
 
 
-def to_native_int(b: ir.IRBuilder, val: ir.Value, width: int) -> ir.Value:
-    return val if width >= 32 else b.trunc(val, ir.IntType(width))
-
-
-def widen_int(b: ir.IRBuilder, val: ir.Value, prim: vocab.PrimitiveType) -> ir.Value:
-    if prim in vocab.FLOATS or int_width(prim) >= 32:
-        return val
-    return b.sext(val, I32) if prim in vocab.SIGNED else b.zext(val, I32)
-
-
-def narrow_mem(
-    b: ir.IRBuilder, val: ir.Value, prim: vocab.PrimitiveType, mem_ty: ir.Type
-) -> ir.Value:
-    if prim in vocab.FLOATS or int_width(prim) >= 32:
-        return val
-    return b.trunc(val, mem_ty)
-
-
 def emit_unary(
     b: ir.IRBuilder,
     op: vocab.UnaryOperator,
@@ -2188,29 +2332,12 @@ def emit_unary(
         case "-":
             if ty in vocab.FLOATS:
                 return b.fneg(val)
-            w = int_width(ty)
-            return widen_int(b, b.sub(ir.IntType(w)(0), to_native_int(b, val, w)), ty)
+            return b.sub(ir.IntType(int_width(ty))(0), val)
         case "!":
-            return b.xor(val, I32(1))
+            return b.xor(val, I1(1))
         case "~":
             w = int_width(ty)
-            int_ty = ir.IntType(w)
-            return widen_int(
-                b, b.xor(to_native_int(b, val, w), int_ty((1 << w) - 1)), ty
-            )
-
-
-def normalize_extern_result(
-    b: ir.IRBuilder, raw: ir.Value, prim: vocab.PrimitiveType | None
-) -> ir.Value:
-    if prim is None or prim in vocab.FLOATS:
-        return raw
-    if prim == "bool":
-        return b.zext(b.icmp_unsigned("!=", raw, I32(0)), I32)
-    w = int_width(prim)
-    if w >= 32:
-        return raw
-    return widen_int(b, to_native_int(b, raw, w), prim)
+            return b.xor(val, ir.IntType(w)((1 << w) - 1))
 
 
 def symbol_names(program: mir.Program) -> dict[str, str]:
@@ -2218,14 +2345,21 @@ def symbol_names(program: mir.Program) -> dict[str, str]:
     for ext in program.externs:
         used.add(validate_link_name(ext))
     names: dict[str, str] = {}
+    exported: set[str] = set()
     for fn in program.functions:
         if fn.export is not None:
             sym = f"volute_{fn.export}"
+            if sym in exported or (fn.export != "main" and sym in used):
+                raise InternalError(f"duplicate exported symbol {sym!r}")
+            exported.add(sym)
             names[fn.name] = sym
             used.add(sym)
     for fn in program.functions:
         if fn.export is None:
-            names[fn.name] = reserve_name(f"volute_{sanitize(fn.name)}", used)
+            base = f"volute_{sanitize(fn.name)}"
+            if base.startswith(RESERVED_LINK_PREFIXES):
+                base = f"volute_fn_{sanitize(fn.name)}"
+            names[fn.name] = reserve_name(base, used)
     for ext in program.externs:
         names[ext.name] = reserve_name(f"volute_ext_{sanitize(ext.name)}", used)
     return names
