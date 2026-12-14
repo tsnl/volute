@@ -543,7 +543,7 @@ class Elaborator:
             env = core.bind(env, param.name, core.MetaValue(meta))
         rest = replace(actual.node, params=actual.node.params[len(holes) :])
         waiting = core.PiValue(rest, env)
-        self.unify(waiting, expected, expr.loc)
+        self.unify(with_effect_of(waiting, expected), expected, expr.loc)
         self.solve_goals(goals, ctx, expr.loc, [], final=True)
         for hole in holes:
             if hole.term is None:
@@ -1927,9 +1927,11 @@ class Elaborator:
     def expect(
         self, term: core.Term, actual: core.Value, expected: core.Value, loc: Loc
     ) -> core.Term:
+        """`term`, of type `actual`, where an `expected` is wanted. A function
+        with no effect is taken where one that may have one is wanted."""
         if is_never(actual):
             return term
-        return self.same(actual, expected, loc)(term)
+        return self.same(with_effect_of(actual, expected), expected, loc)(term)
 
     def same(self, actual: core.Value, expected: core.Value, loc: Loc) -> Wrap:
         """Require two types to be the same. Where that is stuck on a value
@@ -2513,6 +2515,21 @@ def data_nodes(value: core.Value) -> Iterator[core.Data]:
                 yield from data_nodes(argument)
         case _:
             pass
+
+
+def with_effect_of(actual: core.Value, expected: core.Value) -> core.Value:
+    """The type `actual` of a function with no effect, as the type of one
+    that may have one, where `expected` is such a type: the two are one kind
+    of value in the program, and calling the first where the second is
+    allowed breaks nothing."""
+    actual, expected = core.force(actual), core.force(expected)
+    if (
+        isinstance(actual, core.PiValue)
+        and isinstance(expected, core.PiValue)
+        and expected.node.is_effectful
+    ):
+        return core.PiValue(replace(actual.node, is_effectful=True), actual.env)
+    return actual
 
 
 # A call or an `await`: what a term does when it is run.

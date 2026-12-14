@@ -14,8 +14,8 @@ typedef struct {
 } Attribute;
 
 typedef union {
-    struct { uint32_t tag; VoluteSpan value; } characters;
     struct { uint32_t tag; Element element; } child;
+    struct { uint32_t tag; VoluteSpan value; } characters;
 } Node;
 
 typedef struct {
@@ -23,9 +23,9 @@ typedef struct {
     VoluteSpan message;
 } Error;
 
-typedef VOLUTE_RESULT(Element, Error) Parsed;
+typedef VOLUTE_RESULT(Node, Error) Parsed;
 
-static Element element_of(const xmlNode *node);
+static Node element_of(const xmlNode *node);
 static VoluteSpan text_of(const char *string);
 
 static void error(Parsed *out, int line, int column, const char *message) {
@@ -69,7 +69,7 @@ static int characters(const xmlNode *node) {
     return node->type == XML_TEXT_NODE || node->type == XML_CDATA_SECTION_NODE;
 }
 
-static Element element_of(const xmlNode *node) {
+static Node element_of(const xmlNode *node) {
     Element element = { .name = name_of(node->ns, node->name) };
     size_t count = 0;
     for (const xmlAttr *a = node->properties; a; a = a->next) ++count;
@@ -86,12 +86,12 @@ static Element element_of(const xmlNode *node) {
     Node *children = volute_alloc_span(&element.children, count, sizeof *children, "Span(Node)");
     for (const xmlNode *n = node->children; n; n = n->next) {
         if (characters(n)) {
-            *children++ = (Node){ .characters = { 0, text_of((const char *)n->content) } };
+            *children++ = (Node){ .characters = { 1, text_of((const char *)n->content) } };
         } else if (n->type == XML_ELEMENT_NODE) {
-            *children++ = (Node){ .child = { 1, element_of(n) } };
+            *children++ = element_of(n);
         }
     }
-    return element;
+    return (Node){ .child = { 0, element } };
 }
 
 static VoluteSpan text_of(const char *string) {

@@ -1,59 +1,27 @@
-export { Element, Attribute, Node, Error, parse, attribute, child, fold, content }
+export { Node, Attribute, Error, parse, tag, attribute, children, child, fold, content }
+
+import {
+  xml { Node, Attribute, tag, attribute, children, child, content }
+}
 
 #
 # Public API
 #
-Element = struct { name: Text, attributes: Span(Attribute), children: Span(Node) };
-
-Attribute = struct { name: Text, value: Text };
-
-Node = enum { Characters { value: Text }, Child { element: Element } };
-
 Error = struct { line: i32, column: i32, message: Text };
 
-parse = extern Π (source: Text) Result(Element, Error) from "volute_xml_parse";
+# The same tree as xml.parse, with recoverable errors for external input.
+parse = extern Π (source: Text) Result(Node, Error) from "volute_xml_parse";
 
-attribute = λ (element: Element, name: Text) Option(Text) => find_attribute(element.attributes, name, 0);
-
-child = λ (element: Element, name: Text) Option(Element) => find_child(element.children, name, 0);
-
-# Fold the immediate child elements in document order.
-fold = λ [T: Type] (element: Element, initial: T, step: Π (state: T, child: Element) T) T => fold_from(element.children, 0, initial, step);
-
-# All the character data in the subtree, including text between elements.
-content = λ (element: Element) Text => content_from(element.children, 0, "");
+# Fold immediate child elements in document order.
+fold = λ [T: Type] (node: Node, initial: T, step: Π (state: T, child: Node) T) T => fold_from(children(node), 0, initial, step);
 
 #
 # Traversal
 #
-find_attribute = λ (attributes: Span(Attribute), name: Text, index: usize) Option(Text) =>
-  if (index == span.len(attributes))
-    Option(Text).None
-  else if (attributes[index].name == name)
-    Option(Text).Some { value = attributes[index].value }
-  else
-    find_attribute(attributes, name, index + 1);
-
-find_child = λ (children: Span(Node), name: Text, index: usize) Option(Element) =>
-  if (index == span.len(children))
-    Option(Element).None
-  else match (children[index]) {
-    Node.Characters { value } => find_child(children, name, index + 1),
-    Node.Child { element } => if (element.name == name) Option(Element).Some { value = element } else find_child(children, name, index + 1),
-  };
-
-fold_from = λ [T: Type] (children: Span(Node), index: usize, state: T, step: Π (state: T, child: Element) T) T =>
-  if (index == span.len(children))
+fold_from = λ [T: Type] (nodes: Span(Node), index: usize, state: T, step: Π (state: T, child: Node) T) T =>
+  if (index == span.len(nodes))
     state
-  else match (children[index]) {
-    Node.Characters { value } => fold_from(children, index + 1, state, step),
-    Node.Child { element } => fold_from(children, index + 1, step(state, element), step),
-  };
-
-content_from = λ (children: Span(Node), index: usize, result: Text) Text =>
-  if (index == span.len(children))
-    result
-  else match (children[index]) {
-    Node.Characters { value } => content_from(children, index + 1, text.concat(result, value)),
-    Node.Child { element } => content_from(children, index + 1, text.concat(result, content(element))),
+  else match (nodes[index]) {
+    Node.Chars => fold_from(nodes, index + 1, state, step),
+    Node.Element => fold_from(nodes, index + 1, step(state, nodes[index]), step),
   };

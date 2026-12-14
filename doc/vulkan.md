@@ -2,97 +2,101 @@
 
 `vulkan` (`src/vulkan.volute`, the Bazel target `//src:vulkan`) is Vulkan as its
 C API has it: the same objects, commands and structs, under the same names, in
-Volute's values. `app/vulkan_compute.volute` uses it to square numbers on the
-GPU.
+Volute's values. It is written from `vk.xml`, the registry that Vulkan is
+specified in, by a Volute program. `app/vulkan_compute.volute` uses it to
+square numbers on the GPU. [The rendering example](../app/vulkan_render.volute)
+draws into an offscreen image and traces rays into the same pixels.
 
-- [Generating the bindings](#generating-the-bindings)
 - [From C to Volute](#from-c-to-volute)
+- [Failures](#failures)
 - [Lifetimes](#lifetimes)
 - [Effects](#effects)
-- [What is bound](#what-is-bound)
-- [What is not yet](#what-is-not-yet)
+- [How it is written](#how-it-is-written)
+- [Images and synchronization](#images-and-synchronization)
+- [Graphics and ray tracing](#graphics-and-ray-tracing)
+- [Coverage](#coverage)
 - [Building and running](#building-and-running)
-
-## Generating the bindings
-
-The Vulkan-Headers archive pinned in `MODULE.bazel` supplies both the C
-headers and `registry/vk.xml`. After a version bump or a change to the bound
-subset, run these commands and commit the two generated files.
-
-```sh
-bazelisk run //src/vulkan:generate
-bazelisk test //src/vulkan:generated_test
-```
-
-1. [The registry reader](../src/vulkan/registry.volute) uses
-   [common.xml](xml.md) to read handles, structures, commands and enum
-   groups. It skips aliases and Vulkan SC declarations and writes the rows
-   of each declaration together in `bazel-bin/src/vulkan/registry.tsv`.
-2. [The generator](../src/vulkan/generate.py) selects the compute commands,
-   fields and groups. It takes types, lengths, enum values, bit positions
-   and return codes from those rows. It writes the public module
-   [vulkan.volute](../src/vulkan.volute) and the matching C layouts,
-   declarations and wrappers in [bindings.h](../src/vulkan/bindings.h).
-3. [The bridge](../src/vulkan/bridge.c) includes that header. It supplies
-   defaults, converts nested values, and keeps objects alive across calls.
-   The registry cannot tell when the last Volute reference to a submitted
-   command buffer may be released.
-
-For a command that only passes scalar values and handles through to Vulkan
-and returns `void` or `VkResult`, add its name to `COMMANDS` and `DIRECT`.
-For a command with ownership or marshalling work, add the adapter in
-the bridge. Add the fields a new
-structure exposes to `STRUCTS` in the order both languages will use.
-The test regenerates both files and compares them byte for byte. Normal
-application builds use the checked-in files and do not run the XML reader.
 
 ## From C to Volute
 
 Whoever knows Vulkan knows this module: a name here is Vulkan's without its
-`vk`, `Vk` or `VK_`, in Volute's case.
+`vk`, `Vk` or `VK_`, in Volute's case, and a type follows from the one in the
+registry by this table.
 
 | Vulkan | Volute |
 | --- | --- |
 | A command, `vkCreateBuffer` | A function, `create_buffer`, that takes the command's parameters in order |
 | A handle, `VkBuffer` | A handle type, `Buffer = extern struct;` |
-| A struct, `VkBufferCreateInfo` | A struct, `BufferCreateInfo`, of the same fields less `sType` and `pNext` |
+| A struct, `VkBufferCreateInfo` | A struct, `BufferCreateInfo`, with a generated `sType` and selected typed `next` fields |
+| A member or parameter, `pQueueFamilyIndices` | The same in Volute's case, without the `p` of a pointer: `queue_family_indices` |
 | A count and a pointer, `bindingCount` and `pBindings` | One `Span`, `bindings` |
-| `const char *` | `Text` |
+| A pointer to one struct that may be null, `pApplicationInfo` | A `Span` of one or of none: `only(info)`, `absent()` |
+| A handle that may be null | An `Option` of the handle |
+| `const char *` and `char[N]` | `Text` |
+| A fixed array, `float blendConstants[4]` | `Arr(f32, 4)` |
+| `VkBool32` | `bool` |
+| `pAllocator` | Nothing: Vulkan's own allocator |
 | An output parameter, and a pointer to fill | The function's result |
-| A `…Flags` and its `…FlagBits` | `Flags(Bit)` and its values: `a \| b` has the bits of both, and `has(set, wanted)` asks for them |
-| An enum, `VkDescriptorType` | A struct of its number, `DescriptorType`, and a value for each case, `descriptor_type_storage_buffer` |
+| An array that Vulkan fills, asked for twice to count it | A `Span`, asked for once |
+| A `…Flags` and its `…FlagBits` | `Flags(Bit)` and its values: `a \| b` has the bits of both, `has(set, wanted)` asks for them, and `none()` is no bit |
+| An enum, `VkDescriptorType` | A struct of its number, `DescriptorType`, and a value for each of its values, `descriptor_type_storage_buffer` |
+| `VK_BUFFER_USAGE_STORAGE_BUFFER_BIT` | `buffer_usage_storage_buffer` |
 | `vkDestroy…` and `vkFree…` | Nothing: see [Lifetimes](#lifetimes) |
-| A command returning `VkResult` | `Result(T, Status)` with the output or the signed status code |
+| A `VkResult` | An `Outcome`: see [Failures](#failures) |
 
-`VK_SUCCESS` gives `Ok`, with `()` for a command with no output. Every
-other code, including `VK_INCOMPLETE` during enumeration, gives `Err`.
-`Status.raw` preserves the exact `i32` even for an extension code without
-a named constant. For instance, a caller can retry without a missing
-extension by matching `error == vulkan.error_extension_not_present`.
-The compute example uses its own `require` helper to trap on failure.
-The bridge still treats invalid SPIR-V byte counts, invalid memory type
-indices and failure of its own allocator as fatal.
+A record has every member that the table gives a type, and Volute has no
+member that may be left out, so a call writes each one:
 
-A struct that Volute and Vulkan lay out alike is Vulkan's own, as
-`MemoryType` and `DescriptorPoolSize` are. A flag set of one kind is not one of
-another: `BufferUsageFlags` is `Flags(BufferUsageFlagBits)`, a type of its own
-with the size of a `u32`.
+```volute
+buffer = check(
+  vulkan.create_buffer(
+    gpu.device,
+    vulkan.BufferCreateInfo {
+      flags = vulkan.none(),
+      size = size,
+      usage = vulkan.buffer_usage_storage_buffer,
+      sharing_mode = vulkan.sharing_mode_exclusive,
+      queue_family_indices = vulkan.absent(),
+    },
+  ),
+);
+```
 
-Some commands have a more convenient shape in Volute.
+A flag set of one kind is not one of another: `BufferUsageFlags` is
+`Flags(BufferUsageFlagBits)`, a type of its own with the size of a `u32`.
 
-- `enumerate_physical_devices(instance)` returns a
-  `Result(Span(PhysicalDevice), Status)`. The bridge makes both Vulkan calls
-  and each device keeps the instance alive. `allocate_descriptor_set` and
-  `allocate_command_buffer` allocate one object per call.
-- An address is of no use in Volute, so `vkMapMemory` is `write_memory_f32`
-  and `read_memory_f32`, which map, copy and unmap.
-- `queue_submit` takes the command buffers of one `VkSubmitInfo`, with no
-  semaphore and no fence, and `queue_wait_idle` waits for them.
+For host-visible memory, `write_memory_f32`, `read_memory_f32`,
+`write_memory_bytes` and `read_memory_bytes` map a range, copy and unmap it.
+Use coherent memory for these operations. A shader table uses a
+`DeviceAddress` containing its buffer and byte offset so the command can
+retain the buffer until the GPU finishes reading it.
 
-The C is `src/vulkan/bridge.c`. It reaches Vulkan through
-[volk](https://github.com/zeux/volk), which loads the system's Vulkan when a
-program first makes an instance: nothing is linked, and a program that never
-calls `create_instance` runs on a machine with no Vulkan at all.
+## Failures
+
+A command that returns a `VkResult` gives an `Outcome` of what it makes:
+
+```volute
+Outcome = λ (T: Type) => enum { Success { value: T }, Failure { command: Text, result: Result } };
+```
+
+`Result` is the `VkResult`, with the registry's values: `error_device_lost`,
+`error_out_of_pool_memory`. A program may look at a failure, and `check` is for
+one that does not: it gives what was made, and on a failure ends the program
+with `vulkan: vkCreateBuffer: VK_ERROR_OUT_OF_DEVICE_MEMORY`.
+
+```volute
+describe = λ (outcome: vulkan.Outcome(vulkan.Instance)) Text => match (outcome) {
+  vulkan.Outcome(vulkan.Instance).Success => "made an instance",
+  vulkan.Outcome(vulkan.Instance).Failure { command, result } =>
+    if (result == vulkan.error_layer_not_present) "no such layer" else command,
+};
+```
+
+The C wrappers use the [tagged result ABI](language.md#results-and-options-in-c)
+for handles, spans and unit. Their error payload is the driver's numeric
+`VkResult`. The Volute wrapper attaches the command name to a failure.
+For a failed batch of pipelines the wrapper destroys any pipelines that
+Vulkan already created before returning the error.
 
 ## Lifetimes
 
@@ -106,19 +110,17 @@ holds what the driver may still read through it:
 
 | An object | holds |
 | --- | --- |
-| A physical device | its instance |
-| A device | its physical device |
-| What is made on a device | that device |
-| A pipeline layout | its set layouts |
-| A pipeline | its layout |
-| A descriptor set | its pool, its layout, and the buffers written to it |
-| A buffer | the memory bound to it |
-| A command buffer | its pool, and each pipeline, layout and set bound in it |
-| A queue | each command buffer it was handed, until `queue_wait_idle` |
+| What a command makes | what it was made from, the `parent` that the registry names, and every handle the command was handed, in its records and its spans too |
+| A descriptor set | the handles written to it |
+| A buffer or image | the memory bound to it |
+| An acceleration structure | its backing buffer and the geometry instances reference |
+| A command buffer | each handle of a `cmd_…` that names it |
+| A queue | what it was handed to run, until `queue_wait_idle` |
 
 An object is destroyed after its handle and its holders are gone, and before
 what it holds. A queue waits for what it is running before it lets go, and a
-device waits before it is destroyed.
+device waits before it is destroyed. The last three rows are not in the
+registry: the generator has them as a list.
 
 ## Effects
 
@@ -127,16 +129,13 @@ in the language reference).
 
 A command is a `Π!`. It changes what the driver holds, or its answer depends
 on the machine the program runs on, so it happens while the program runs, in
-the order written, and only a `λ!` calls it:
-
-```volute
-create_buffer = extern Π! (device: Device, info: BufferCreateInfo) Result(Buffer, Status) from "volute_vk__create_buffer";
-```
+the order written, and only a `λ!` calls it.
 
 What only reads an object that cannot change is a `Π`:
 `get_physical_device_properties`, `get_physical_device_queue_family_properties`,
 `get_physical_device_memory_properties`, `get_buffer_memory_requirements` and
-`get_device_queue`. So are the structs a command takes, which are plain values
+`get_device_queue`. The registry does not say which commands these are, so the
+generator has them as a list too. The records a command takes are plain values
 built by plain functions: most of a Vulkan program describes what is to be
 done, and describing has no effect.
 
@@ -151,9 +150,9 @@ squares = λ (gpu: Gpu, kernel: Kernel, values: Span(f32)) Span(f32) => trust(
     count = span.len(values);
     source = host_buffer(gpu, count);
     target = host_buffer(gpu, count);
-    require(vulkan.write_memory_f32(gpu.device, source.memory, 0, values));
+    check(vulkan.write_memory_f32(gpu.device, source.memory, 0, values));
     run(gpu, kernel, source, target, count);
-    require(vulkan.read_memory_f32(gpu.device, target.memory, 0, count))
+    check(vulkan.read_memory_f32(gpu.device, target.memory, 0, count))
   ),
 );
 ```
@@ -162,49 +161,122 @@ The promise holds because the buffers are made inside and never seen outside.
 What stays a `λ!` is what truly is one: finding a device, which depends on the
 machine, and, when there is a window, showing a frame in it.
 
-## What is bound
+## How it is written
 
-Enough to run a compute shader.
+Run `bazelisk run //src/vulkan:generate` after changing the registry pin or
+generator. [The generator](../src/vulkan/generate.volute) reads the Vulkan
+headers' `vk.xml` with [`common.xml`](xml.md). Starting from `bound`, it follows
+each command's parameter types through the records, handles, enums and flags
+they use. It reads additional enum values from core features and the selected
+extension blocks. The registry's flag type determines whether a mask is 32
+or 64 bits.
 
-| | |
-| --- | --- |
-| Instances | `create_instance` |
-| Physical devices | `enumerate_physical_devices`, `get_physical_device_properties`, `get_physical_device_queue_family_properties`, `get_physical_device_memory_properties` |
-| Devices and queues | `create_device`, `get_device_queue`, `queue_submit`, `queue_wait_idle`, `device_wait_idle` |
-| Shaders and pipelines | `create_shader_module`, `create_descriptor_set_layout`, `create_pipeline_layout`, `create_compute_pipeline` |
-| Descriptors | `create_descriptor_pool`, `allocate_descriptor_set`, `update_descriptor_sets` |
-| Buffers and memory | `create_buffer`, `get_buffer_memory_requirements`, `allocate_memory`, `bind_buffer_memory`, `write_memory_f32`, `read_memory_f32` |
-| Commands | `create_command_pool`, `allocate_command_buffer`, `begin_command_buffer`, `end_command_buffer`, `cmd_bind_pipeline`, `cmd_bind_descriptor_sets`, `cmd_dispatch` |
+The two generated files are [the Volute module](../src/vulkan.volute) and
+[the C command wrappers](../src/vulkan/commands.c). The Python launcher runs
+the two Volute writers and formats the module. Both files are committed.
+`bazelisk test //src/vulkan:generated_test` regenerates and compares them.
 
-A shader is SPIR-V: `ShaderModuleCreateInfo { code = include_bytes("square.spv") }`.
-`app/shaders/square.spv` is `square.comp` compiled by `glslc`.
+The generator supplies the ownership rules, effect annotations and supported
+`pNext` chains. [The base module](../src/vulkan/base.volute) defines typed
+flags and outcomes. [The C bridge](../src/vulkan/bridge.c) owns handles and
+temporary storage. [Additional declarations](../src/vulkan/commands.volute.in)
+cover mapped memory and [ray tracing helpers](../src/vulkan/rays.c) where
+Vulkan takes raw addresses or bit fields. [volk](https://github.com/zeux/volk)
+loads the system driver at instance creation.
 
-## What is not yet
+## Images and synchronization
 
-- Images, render passes, graphics pipelines, surfaces and swapchains.
-- Fences, semaphores and events; `pNext` and what extensions add to a struct;
-  push constants; the instance flag that MoltenVK needs to be listed.
-- Memory read and written as other than `f32`.
-- Commands outside the compute subset, extension constants and aliases.
-- Tensors. `tensor` runs on the CPU until it has a backend written with this
-  module.
+Create an image, query its memory requirements, allocate and bind memory,
+then make a view. A new image starts in `image_layout_undefined`.
+`cmd_pipeline_barrier_2` takes a `DependencyInfo` with spans of memory,
+buffer and image barriers. Set the first image barrier's `old_layout` to
+`image_layout_undefined` to discard the previous contents. Set it to
+`image_layout_general` for each subsequent access that must preserve them.
+The bridge supplies `GENERAL` for every destination layout, rendering
+attachment, image descriptor and copy. The module still exports all distinct
+image layout values from the pinned registry.
+
+The rendering example records the following dependencies on a single queue.
+Each row identifies the producer and consumer of a resource.
+
+| Resource | Source stage and access | Destination stage and access |
+| --- | --- | --- |
+| New image | None | Color attachment output, write |
+| Color image when tracing | Color attachment output, write | Ray tracing shader, storage read and write |
+| Image for readback | Last writer, color or ray shader | Copy, transfer read |
+| Readback buffer | Copy, transfer write | Host, read |
+| Triangle structure | Acceleration structure build, write | Acceleration structure build, read |
+| Scene | Acceleration structure build, write | Ray tracing shader, acceleration structure read |
+
+Supply `queue_family_ignored` for both family indices on the same queue.
+Stages and accesses use `Flags64` so `pipeline_stage_2_copy` and
+`access_2_shader_storage_write` retain their high bits.
+
+## Graphics and ray tracing
+
+Request Vulkan 1.3 with `make_api_version(1, 3, 0)`. Query
+`get_physical_device_features_2` and enable `dynamic_rendering` and
+`synchronization_2` in `DeviceCreateInfo.next`. For a compute-only device
+the extra chain can be `absent()`. The example's `features` function shows
+the full chain.
+
+`create_graphics_pipelines` uses `GraphicsPipelineCreateInfo.next` for the
+formats in `PipelineRenderingCreateInfo`. Use `cmd_begin_rendering` with
+attachment views, bind a pipeline, set the viewport and scissor, draw, and
+call `cmd_end_rendering`. The path uses dynamic rendering throughout.
+`clear_value` holds four floats. The first float gives a depth clear.
+
+For rays, enable `ray_tracing_extensions` and chain the buffer device address,
+acceleration structure and ray tracing pipeline features. Allocate addressable
+buffer memory with `MemoryAllocateFlagsInfo`. The example does the following.
+
+1. Build a bottom-level structure from non-indexed XYZ `f32` triangles with
+   `cmd_build_triangles_khr`, then a top-level structure from transformed
+   instances with `cmd_build_instances_khr`. The bridge sizes storage and
+   aligns scratch memory using the device's reported requirements.
+2. Bind the storage image and acceleration structure descriptors. Use
+   `WriteDescriptorSet.next` for the acceleration structures.
+3. Call `create_ray_tracing_pipelines_khr` and fetch the shader group handles.
+   Align the table regions using the handle size, handle alignment and
+   base alignment reported by the physical device.
+4. Bind the pipeline and descriptor set, then dispatch `cmd_trace_rays_khr`.
+
+## Coverage
+
+The bindings cover the compute example, offscreen dynamic rendering,
+vertex and index buffers, direct and indexed draws, images, views, samplers,
+buffer and image copies, synchronization2 and KHR ray pipelines. The ray
+build helpers currently handle triangle geometry and instances. Presentation,
+arbitrary extension chains, custom sample masks and shader group capture
+replay are outside this set. The generator marks unsupported optional
+members with a `# Without` line and rejects unsupported required members.
 
 ## Building and running
 
-Bazel downloads the Vulkan headers and volk. A program needs a Vulkan loader
-and a driver where it runs, and no more:
+Bazel fetches Vulkan headers and volk. Running the examples requires a loader
+and a driver. Graphics needs Vulkan 1.3 with dynamic rendering and
+synchronization2. The ray test additionally needs KHR ray tracing pipelines
+and acceleration structures.
 
 ```sh
 bazelisk run //app:vulkan_compute
-bazelisk test //app:vulkan_compute_test
+bazelisk test //app:vulkan_compute_test //src/vulkan:error_test
+bazelisk test //app:vulkan_graphics_test
+bazelisk test //app:vulkan_rays_test
 ```
 
-The test is tagged `manual`, since `bazelisk test //...` runs on machines with
-no Vulkan; CI runs it on Linux with Mesa's lavapipe, a driver that needs no
-GPU. On NixOS the loader is not where a program built by Bazel looks, so name
-it: `--test_env=LD_LIBRARY_PATH=<vulkan-loader>/lib`, or `LD_LIBRARY_PATH` for
-`bazelisk run`.
+The graphics test reads back two red pixels. The ray test adds green on a
+hit and blue on a miss. Both compare all eight floating-point channels.
+To refresh the checked-in SPIR-V, run the following from the repository root.
 
-The Khronos validation layer checks every command, and so checks the bridge:
-name it in `enabled_layer_names`, or set
-`VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation`.
+```sh
+for stage in vert frag rgen rmiss rchit; do
+  glslc --target-env=vulkan1.2 app/shaders/triangle.$stage -o app/shaders/triangle.$stage.spv
+done
+```
+
+Driver tests are tagged `manual`. Linux CI runs compute, error handling and
+graphics on Mesa, and runs the ray test where the driver advertises support.
+On NixOS pass `--test_env=LD_LIBRARY_PATH=<vulkan-loader>/lib`.
+For validation, pass `--test_env=VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation`
+and `--test_env=VK_LAYER_VALIDATE_SYNC=1` with the Khronos layer installed.

@@ -135,10 +135,12 @@ tells.
   `await`. A call that breaks this is an error where it is written, which
   says to write the function `λ!`.
 - The effect is in the type, not in the name: `Π (x: i32) i32` and
-  `Π! (x: i32) i32` are two types, and neither stands for the other. A
-  typeclass says which its functions are, for every instance. To hand a
-  function with no effect to one that takes a `Π!`, write
-  `λ! (x) => f(x)`.
+  `Π! (x: i32) i32` are two types. A typeclass says which its functions are,
+  for every instance.
+- A function with no effect goes where one that may have one is wanted: as an
+  argument, in a field, as a result. `each(names, 0, quiet)` takes a `quiet`
+  that is a `Π (name: Text) unit`. The other way is an error, and so is one
+  type that holds a `Π` where one that holds a `Π!` is wanted.
 - An effect happens while the program runs. Nothing that is worked out while
   compiling has one: a top-level binding, what a type mentions, a function
   with only a square pack, and a function that gives a type.
@@ -719,8 +721,11 @@ Aggregate parameters are passed to C as `const` pointers (`const VoluteSpan *`
 for `Span(T)`/`Text`, and for a struct a pointer to a C struct of the same
 fields in order); `Ptr(T)` passes as `void *`; `VoluteHostRef` returns are
 bridged via thin generated C wrappers in `<entry>_ffi.c`. An aggregate result
-is written through a pointer that C takes first, and a span in it is one that
-`volute_alloc_span` made.
+is written through a pointer that C takes first: a span in it is one that
+`volute_alloc_span` made, and a handle in it one that `volute_host_ref` made.
+For tagged unions, see [results and options in C](#results-and-options-in-c).
+The Vulkan bridge returns a `Result` and the Volute wrapper adds the command
+name to failures to form a `vulkan.Outcome`.
 
 The C that defines an extern is not named in Volute. Bazel builds it: a
 `cc_library` in the `deps` of the program's `volute_binary`, or of a
@@ -784,7 +789,7 @@ to an empty case paired with a single non-null reference. In particular,
 tagged values only.
 
 C borrows its arguments for the duration of the call. A value it returns
-transfers ownership. Use `volute_alloc_host_ref(value, release)` to put a new
+transfers ownership. Use `volute_host_ref(value, release)` to put a new
 owned handle in a result or span. Its `value` must be non-null. The runtime
 calls `release` once at the last use. Copying a borrowed pointer or span from
 an input into a result would leave two owners of one reference.
@@ -930,9 +935,11 @@ A single native C11 runtime lives under `volute/runtime/`:
 
 - `volute_runtime.h` and `volute_runtime.c` provide tracked aligned heap
   allocation (`volute_alloc`, `volute_free`, `volute_report_leaks`), spans
-  for a host function to return (`volute_alloc_span`),
+  and handles for a host function to return (`volute_alloc_span`,
+  `volute_host_ref`), standard input as a text,
   `VoluteHostRef` release, `snprintf`-backed number formatting, UTF-8 text
-  concatenation and stdout output, and the standalone `main()` entry point.
+  concatenation and stdout output.
+- `main.c` supplies the standalone entry point for a Volute executable.
 - `volute_fiber.h` and `volute_fiber.c` provide tasks and continuations: a pool
   of guard-paged stacks, the queue that runs resumed tasks in constant stack,
   and cancellation, which unwinds a suspended task's stack with

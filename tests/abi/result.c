@@ -37,7 +37,7 @@ void read_handle(HandleResult *out) {
         out->err.error = -1;
     } else {
         out->ok.tag = VOLUTE_OK;
-        out->ok.value = volute_alloc_host_ref(&released, release);
+        out->ok.value = volute_host_ref(&released, release);
     }
 }
 

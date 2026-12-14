@@ -257,14 +257,19 @@ class BackendTests(unittest.TestCase):
                 "effect-in-pure"
             ),
             'impl _ = Sink(S) { put = λ (it) => print("x") };': "effect-in-pure",
-            # Whether a function has an effect is part of its type, either way.
+            # A function with an effect is not one with none, wherever a
+            # value goes: an argument, a field, a result.
             "apply = λ (f: Π (x: i32) i32) i32 => f(1);\n"
             'noisy = λ! (x: i32) i32 => (print("x"); x);\n'
             "y = λ! () i32 => apply(noisy);": "type-mismatch",
-            "each = λ! (f: Π! (x: i32) unit) unit => f(1);\n"
-            "quiet = λ (x: i32) unit => ();\n"
-            "y = λ! () => each(quiet);": "type-mismatch",
             'impl _ = Sink(S) { put = λ! (it) => print("x") };': "type-mismatch",
+            'f = λ () Π () unit => λ! () => print("x");': "type-mismatch",
+            # A parameter is not a value that goes somewhere: what a function
+            # says it takes is what it is handed.
+            "each = λ! (f: Π! (g: Π! () unit) unit) unit => f(λ! () => ());\n"
+            "y = λ! () => each(λ (g: Π () unit) => g());": "type-mismatch",
+            # Nor does a type that holds a function type stand for another.
+            "f = λ (fs: Span(Π () unit)) Span(Π! () unit) => fs;": "type-mismatch",
             # Nothing has an effect while compiling: not a top-level binding,
             # not what a type mentions, and not a function that runs then.
             'x = print("x");': "not-comptime",
@@ -312,10 +317,23 @@ class BackendTests(unittest.TestCase):
             Pair = struct { first: Π! (line: Text) unit, second: Π! () usize };
             idle = λ! () => ();
             traced = λ (x: i32) i32 => trust(λ! () => (print("traced"); x + 1));
+            # A function with no effect goes where one that may have one is
+            # wanted: named, written there, a field, a result, an intrinsic.
+            quiet = λ (x: i32) unit => ();
+            Voice = λ (T: Type) => struct { speak: Π! (it: T) unit };
+            impl _ = Voice(S) { speak = λ (it) => () };
+            still = λ () Π! (x: i32) unit => quiet;
+            sized = λ! (measure: Π! (it: Span(i32)) usize) usize =>
+              measure(span.alloc(2, 0));
             main = λ! () => (
               pair = Pair { first = logger("a"), second = read };
               pair.first("b");
               each(λ! (x) => print("x"), i32(pair.second()));
+              each(quiet, 1);
+              each(λ (x) => (), 1);
+              each(still(), 1);
+              quieter = Pair { first = λ (line) => (), second = λ () => 2 };
+              n = sized(span.len);
               idle();
               y = traced(1);
             );
@@ -401,6 +419,33 @@ class BackendTests(unittest.TestCase):
         with self.assertRaises(UserError) as raised:
             compile_text(main_program("()", 'f = extern Π (x) unit from "f";'))
         self.assertEqual(raised.exception.id, "missing-annotation")
+
+    def test_a_struct_that_holds_a_handle_is_a_struct_to_the_host(self) -> None:
+        # A struct with one handle in it is counted as that handle is, and
+        # still goes to C by address, as any struct does, and comes back
+        # through the pointer that C takes first.
+        src = llvm.emit(
+            compile_text(
+                textwrap.dedent("""\
+                Handle = extern struct;
+                Tagged = struct { handle: Handle, bonus: i32 };
+                Found = struct { code: i32, handle: Option(Handle) };
+                open = extern Π (id: i32) Handle from "host_open";
+                find = extern Π (id: i32) Found from "host_find";
+                read = extern Π (tagged: Tagged) i32 from "host_read_tagged";
+                main = λ () i32 => (
+                  found = find(1);
+                  read(Tagged { handle = open(2), bonus = found.code })
+                );
+                """)
+            )
+        )
+        self.assertIn('declare void @"host_find"(ptr %".1", i32 %".2")', src.ir)
+        self.assertIn('declare i32 @"host_read_tagged"(ptr %".1")', src.ir)
+        # Only the handle that is returned alone goes through a wrapper.
+        self.assertIn("extern VoluteHostRef host_open(", src.ffi)
+        self.assertNotIn("host_find", src.ffi)
+        self.assertNotIn("host_read_tagged", src.ffi)
 
     def test_an_extern_is_an_instances_function(self) -> None:
         # It may take `it`, satisfy a typeclass, and be called through a

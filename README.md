@@ -118,15 +118,17 @@ volute_binary(
 `bazelisk run //app:tensor_demo` differentiates a small network and takes a
 step down its gradient.
 
-`bazelisk run //src/vulkan:generate` reads the pinned `vk.xml` with
-[common.xml](doc/xml.md) and writes the [Vulkan compute bindings](doc/vulkan.md)
-and C wrappers. `bazelisk run //app:vulkan_compute` squares numbers on the GPU
-wherever there is a driver. `bazelisk test //app:vulkan_compute_test` checks
-what it prints.
+[The Vulkan module](doc/vulkan.md) covers compute, dynamic rendering,
+image transfers, synchronization2 and KHR ray tracing. Run
+`bazelisk run //src/vulkan:generate` to regenerate the Volute API and C
+wrappers from the pinned `vk.xml`. The generator uses
+[`common.xml`](doc/xml.md) to read the registry. Both the XML and Vulkan
+bridges use the [C ABI for results](doc/language.md#results-and-options-in-c).
 
-A C program can link a `volute_cc_library` and read its result through
-the generated header. See [Results and options in C](doc/language.md#results-and-options-in-c)
-for the layout and ownership rules.
+`bazelisk run //app:vulkan_compute` squares numbers on the GPU.
+`bazelisk test //app:vulkan_graphics_test` draws into an offscreen image.
+`bazelisk test //app:vulkan_rays_test` traces rays into that same image and
+checks the hit and miss colors. See [driver requirements](doc/vulkan.md#building-and-running).
 
 Bazel's platform sets the `cfg(os = ..., arch = ...)` a program is compiled
 for, and `select()` picks a C library for a platform. The toolchain
@@ -153,6 +155,8 @@ Targets Python 3.14 and C11, with `bazelisk` and `uv`:
 - `bazelisk run //bazel:format` — format Python and Volute files.
 - `bazelisk run //tree-sitter-volute:generate` — generate the parser from
   `grammar.js`, after changing it.
+- `bazelisk run //src/vulkan:generate` — write `vulkan` from `vk.xml`, after
+  changing its generator or the Vulkan headers that `MODULE.bazel` pins.
 - `bazelisk run //tests:fuzz -- tests/programs/fuzz SEED ROUNDS` — write random
   programs with what they must print, for `bazelisk test` to run.
 

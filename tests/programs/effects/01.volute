@@ -3,6 +3,7 @@
 main = λ! () => (
   each(array.span([1, 2, 3]), 0, show);
   each(array.span([4, 5]), 0, λ! (x) => show(x * 10));
+  each(array.span([6, 7]), 0, ignore);
   log = logger("log");
   log("from a function that has no effect");
   show(traced(6));
@@ -27,6 +28,9 @@ each = λ! (values: Span(i32), index: usize, f: Π! (x: i32) unit) unit =>
     each(values, index + 1, f)
   );
 
+# A function with no effect goes where one that may have one is wanted.
+ignore = λ (x: i32) unit => ();
+
 # Making a function that has an effect is not one: nothing is printed until
 # what `logger` gives is called.
 logger = λ (prefix: Text) Π! (line: Text) unit => λ! (line: Text) => print(fmt("{}: {}\n", prefix, line));
@@ -48,7 +52,7 @@ impl _ = Voice(Loud) { speak = λ! (_, line) => print(fmt("{}!\n", line)) };
 
 Quiet = struct {};
 
-impl _ = Voice(Quiet) { speak = λ! (_, _) => () };
+impl _ = Voice(Quiet) { speak = λ (_, _) => () };
 
 say = λ! [T: Type, impl v: Voice(T)] (it: T, line: Text) => v.speak(it, line);
 

@@ -1,0 +1,19 @@
+import {
+  vulkan
+}
+
+main = λ () => (
+  check(vulkan.image_layout_undefined.raw == 0);
+  check(vulkan.image_layout_general.raw == 1);
+  check(vulkan.image_layout_color_attachment_optimal.raw == 2);
+  check(vulkan.image_layout_present_src_khr.raw == 1000001002);
+  check(vulkan.image_layout_zero_initialized_ext.raw == 1000620000);
+  check(vulkan.pipeline_stage_2_copy.bits == 4294967296);
+  storage = vulkan.access_2_shader_storage_read | vulkan.access_2_shader_storage_write;
+  check(storage.bits == 25769803776);
+  check(storage != vulkan.access_2_none);
+  check(vulkan.shader_stage_raygen_khr.bits == 256);
+  check(vulkan.descriptor_type_acceleration_structure_khr.raw == 1000150000)
+);
+
+check = λ (valid: bool) unit => if (valid) () else trap();

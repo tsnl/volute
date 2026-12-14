@@ -1,48 +1,64 @@
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@rules_python//python:defs.bzl", "py_binary", "py_test")
-load("//bazel:defs.bzl", "volute_binary", "volute_test")
+load("//bazel:defs.bzl", "volute_binary", "volute_library", "volute_test")
+
+package(default_visibility = ["//src:__pkg__"])
+
+# What `vulkan` has that the registry does not write.
+volute_library(
+    name = "base",
+    srcs = ["base.volute"],
+)
 
 # The externs of vulkan.volute, over the system's Vulkan, which volk finds
 # when a program first makes an instance.
 cc_library(
     name = "bridge",
-    srcs = ["bindings.h", "bridge.c"],
+    srcs = [
+        "bridge.c",
+        "bridge.h",
+        "commands.c",
+        "rays.c",
+    ],
     copts = ["-std=c11"],
-    visibility = ["//src:__pkg__"],
     deps = [
         "//volute/runtime",
         "@volk",
     ],
 )
 
-genrule(
-    name = "registry",
-    srcs = ["@vulkan_headers//:registry/vk.xml"],
-    outs = ["registry.tsv"],
-    cmd = "$(execpath :read_registry) < $< > $@",
-    tools = [":read_registry"],
-)
+# Each prints one of the files that `vulkan` is, from the vk.xml on its
+# standard input.
+[
+    volute_binary(
+        name = "write_" + entry,
+        src = "generate.volute",
+        data = ["commands.volute.in"],
+        entry = entry,
+        deps = [
+            "//src:vec",
+            "//src/common:xml",
+        ],
+    )
+    for entry in [
+        "module",
+        "bridge",
+    ]
+]
 
-volute_binary(
-    name = "read_registry",
-    src = "registry.volute",
-    deps = [
-        ":input",
-        "//src/common:xml",
-    ],
-)
+WRITERS = [
+    "@vulkan_headers//:registry/vk.xml",
+    ":write_module",
+    ":write_bridge",
+]
 
-cc_library(
-    name = "input",
-    srcs = ["input.c"],
-    deps = ["//volute/runtime"],
-)
-
+# `bazelisk run //src/vulkan:generate` writes src/vulkan.volute and commands.c
+# from the registry.
 py_binary(
     name = "generate",
     srcs = ["generate.py"],
-    args = ["$(rootpath :registry)"],
-    data = [":registry"],
+    args = ["$(rootpath %s)" % writer for writer in WRITERS],
+    data = WRITERS,
     deps = ["//volute"],
 )
 
@@ -50,17 +66,12 @@ py_test(
     name = "generated_test",
     size = "small",
     srcs = ["generate.py"],
-    main = "generate.py",
-    args = [
-        "$(rootpath :registry)",
-        "$(rootpath //src:vulkan.volute)",
-        "$(rootpath :bindings.h)",
-    ],
-    data = [
-        ":registry",
+    args = ["$(rootpath %s)" % writer for writer in WRITERS] + ["--check"],
+    data = WRITERS + [
+        "commands.c",
         "//src:vulkan.volute",
-        "bindings.h",
     ],
+    main = "generate.py",
     deps = ["//volute"],
 )
 
@@ -68,5 +79,13 @@ volute_test(
     name = "error_test",
     src = "error.volute",
     out = "error.out",
+    tags = ["manual"],
+    deps = ["//src:vulkan"],
+)
+
+volute_test(
+    name = "types_test",
+    src = "types.volute",
+    out = "types.out",
     deps = ["//src:vulkan"],
 )

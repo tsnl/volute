@@ -880,6 +880,8 @@ class Lowerer:
         lay = self.layout_of(ty)
         if lay.zero_size:
             return None
+        # A struct whose one counted field is a handle has that field's plan,
+        # and is still a struct: only a pointer is a handle.
         if lay.scalar == "ptr" and isinstance(lay.rc, RcHostRef):
             return ExternOptionRef() if lay.rc.nullable else ExternRef()
         return ExternDirect(lay.scalar or "ptr", prim=lay.prim)

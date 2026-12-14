@@ -1,5 +1,11 @@
 load("//bazel:defs.bzl", "volute_library")
 
+# What src/vulkan checks against what it writes.
+exports_files(
+    ["vulkan.volute"],
+    visibility = ["//src/vulkan:__pkg__"],
+)
+
 volute_library(
     name = "tensor",
     srcs = ["tensor.volute"],
@@ -7,11 +13,25 @@ volute_library(
     deps = ["//src/tensor:shape"],
 )
 
-exports_files(["vulkan.volute"], visibility = ["//src/vulkan:__pkg__"])
+volute_library(
+    name = "vec",
+    srcs = ["vec.volute"],
+    visibility = ["//visibility:public"],
+)
 
 volute_library(
     name = "vulkan",
     srcs = ["vulkan.volute"],
     visibility = ["//visibility:public"],
-    deps = ["//src/vulkan:bridge"],
+    deps = [
+        "//src/vulkan:base",
+        "//src/vulkan:bridge",
+    ],
+)
+
+volute_library(
+    name = "xml",
+    srcs = ["xml.volute"],
+    visibility = ["//visibility:public"],
+    deps = [":vec"],
 )

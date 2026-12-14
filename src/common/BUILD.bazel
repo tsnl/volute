@@ -5,7 +5,7 @@ volute_library(
     name = "xml",
     srcs = ["xml.volute"],
     visibility = ["//visibility:public"],
-    deps = [":parser"],
+    deps = [":parser", "//src:xml"],
 )
 
 cc_library(

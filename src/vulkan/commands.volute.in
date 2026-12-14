@@ -1,0 +1,65 @@
+#
+# Mapped memory
+#
+write_memory_f32 = λ! (device: Device, memory: DeviceMemory, offset: u64, values: Span(f32)) Outcome(unit) => given("vkMapMemory", write_memory_f32_raw(device, memory, offset, values));
+
+write_memory_f32_raw = extern Π! (device: Device, memory: DeviceMemory, offset: u64, values: Span(f32)) Raw(unit) from "volute_vk__write_memory_f32";
+
+read_memory_f32 = λ! (device: Device, memory: DeviceMemory, offset: u64, count: usize) Outcome(Span(f32)) => given("vkMapMemory", read_memory_f32_raw(device, memory, offset, count));
+
+read_memory_f32_raw = extern Π! (device: Device, memory: DeviceMemory, offset: u64, count: usize) Raw(Span(f32)) from "volute_vk__read_memory_f32";
+
+write_memory_bytes = λ! (device: Device, memory: DeviceMemory, offset: u64, values: Span(u8)) Outcome(unit) => given("vkMapMemory", write_memory_bytes_raw(device, memory, offset, values));
+
+write_memory_bytes_raw = extern Π! (device: Device, memory: DeviceMemory, offset: u64, values: Span(u8)) Raw(unit) from "volute_vk__write_memory_bytes";
+
+read_memory_bytes = λ! (device: Device, memory: DeviceMemory, offset: u64, count: usize) Outcome(Span(u8)) => given("vkMapMemory", read_memory_bytes_raw(device, memory, offset, count));
+
+read_memory_bytes_raw = extern Π! (device: Device, memory: DeviceMemory, offset: u64, count: usize) Raw(Span(u8)) from "volute_vk__read_memory_bytes";
+
+#
+# Rendering
+#
+queue_family_ignored = the(u32, 4294967295);
+
+shader_unused_khr = the(u32, 4294967295);
+
+ray_tracing_extensions = ["VK_KHR_deferred_host_operations", "VK_KHR_acceleration_structure", "VK_KHR_ray_tracing_pipeline"];
+
+RenderingFeatures = struct { dynamic_rendering: bool, synchronization_2: bool, ray_tracing_pipeline: bool };
+
+get_physical_device_features_2 = extern Π (physical: PhysicalDevice) RenderingFeatures from "volute_vk__get_physical_device_features2";
+
+RayTracingProperties = struct {
+  shader_group_handle_size: u32,
+  max_ray_recursion_depth: u32,
+  max_shader_group_stride: u32,
+  shader_group_base_alignment: u32,
+  shader_group_handle_alignment: u32,
+};
+
+get_physical_device_ray_tracing_pipeline_properties_khr = extern Π (physical: PhysicalDevice) RayTracingProperties from "volute_vk__get_physical_device_ray_tracing_pipeline_properties_khr";
+
+DeviceAddress = struct { buffer: Buffer, offset: u64 };
+
+get_buffer_device_address = extern Π! (device: Device, buffer: Buffer) u64 from "volute_vk__get_buffer_device_address";
+
+get_ray_tracing_shader_group_handles_khr = λ! (device: Device, pipeline: Pipeline, first: u32, count: u32) Outcome(Span(u8)) => given("vkGetRayTracingShaderGroupHandlesKHR", group_handles(device, pipeline, first, count));
+
+group_handles = extern Π! (device: Device, pipeline: Pipeline, first: u32, count: u32) Raw(Span(u8)) from "volute_vk__get_ray_tracing_shader_group_handles_khr";
+
+AccelerationStructureInstanceKHR = struct {
+  transform: Arr(f32, 12),
+  instance_custom_index: u32,
+  mask: u32,
+  instance_shader_binding_table_record_offset: u32,
+  geometry: AccelerationStructureKHR,
+};
+
+cmd_build_triangles_khr = λ! (commands: CommandBuffer, vertices: Buffer, count: u32) Outcome(AccelerationStructureKHR) => given("vkCmdBuildAccelerationStructuresKHR", build_triangles(commands, vertices, count));
+
+build_triangles = extern Π! (commands: CommandBuffer, vertices: Buffer, count: u32) Raw(AccelerationStructureKHR) from "volute_vk__cmd_build_triangles_khr";
+
+cmd_build_instances_khr = λ! (commands: CommandBuffer, instances: Span(AccelerationStructureInstanceKHR)) Outcome(AccelerationStructureKHR) => given("vkCmdBuildAccelerationStructuresKHR", build_instances(commands, instances));
+
+build_instances = extern Π! (commands: CommandBuffer, instances: Span(AccelerationStructureInstanceKHR)) Raw(AccelerationStructureKHR) from "volute_vk__cmd_build_instances_khr";

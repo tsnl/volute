@@ -2,7 +2,7 @@ import {
   common.xml
 }
 
-Parsed = Result(xml.Element, xml.Error);
+Parsed = Result(xml.Node, xml.Error);
 
 main = λ () => (
   rejects("");
@@ -12,21 +12,21 @@ main = λ () => (
   match (xml.parse("<n:a xmlns:n='urn:test' n:x=''/>")) {
     Parsed.Err { error } => trap(),
     Parsed.Ok { value } => (
-      check(value.name == "n:a");
+      check(xml.tag(value) == "n:a");
       check(xml.attribute(value, "n:x") == Option(Text).Some { value = "" })
     ),
   };
   match (xml.parse("<?xml version='1.0'?><a x='&amp;&#65;'>before<b/>α<!-- ignored --><c><![CDATA[<]]></c>after</a>")) {
     Parsed.Err { error } => trap(),
     Parsed.Ok { value } => (
-      check(value.name == "a");
+      check(xml.tag(value) == "a");
       check(xml.content(value) == "beforeα<after");
       check(xml.attribute(value, "x") == Option(Text).Some { value = "&A" });
       check(xml.attribute(value, "missing") == Option(Text).None);
-      check(xml.fold(value, "", λ (names, element) => text.concat(names, element.name)) == "bc");
+      check(xml.fold(value, "", λ (names, element) => text.concat(names, xml.tag(element))) == "bc");
       match (xml.child(value, "c")) {
-        Option(xml.Element).None => trap(),
-        Option(xml.Element).Some { value } => check(xml.content(value) == "<"),
+        Option(xml.Node).None => trap(),
+        Option(xml.Node).Some { value } => check(xml.content(value) == "<"),
       }
     ),
   }

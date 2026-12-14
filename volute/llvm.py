@@ -143,7 +143,7 @@ RESERVED_LINK_NAMES: frozenset[str] = frozenset(
         "main",
         "volute_main",
         "volute_main_result_drop",
-        "volute_alloc_host_ref",
+        "volute_host_ref",
         "volute_run",
         "volute_alloc",
         "volute_free",
@@ -929,7 +929,7 @@ class Emitter:
     def _alloc_host_ref(
         self, b: ir.IRBuilder, host_val: ir.Value, tmp: ir.Value
     ) -> ir.Value:
-        alloc = self.declare_external("volute_alloc_host_ref", PTR, [PTR, PTR])
+        alloc = self.declare_external("volute_host_ref", PTR, [PTR, PTR])
         release = b.load(byte_gep(b, tmp, mir.PTR_SIZE), typ=PTR, align=mir.PTR_SIZE)
         return b.call(alloc, [host_val, release])
 

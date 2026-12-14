@@ -4,18 +4,21 @@ import {
 
 main = λ! () => (
   info = vulkan.InstanceCreateInfo {
-    application_info = vulkan.ApplicationInfo {
-      application_name = "test",
-      application_version = 1,
-      engine_name = "volute",
-      engine_version = 1,
-      api_version = vulkan.api_version_1_0,
-    },
+    flags = vulkan.none(),
+    application_info = vulkan.only(
+      vulkan.ApplicationInfo {
+        application_name = "test",
+        application_version = 1,
+        engine_name = "volute",
+        engine_version = 1,
+        api_version = vulkan.make_api_version(1, 0, 0),
+      },
+    ),
     enabled_layer_names = span.alloc(0, ""),
     enabled_extension_names = array.span(["VK_VOLUTE_does_not_exist"]),
   };
   match (vulkan.create_instance(info)) {
-    Result(vulkan.Instance, vulkan.Status).Ok { value } => trap(),
-    Result(vulkan.Instance, vulkan.Status).Err { error } => if (error == vulkan.error_extension_not_present or error == vulkan.error_incompatible_driver or error == vulkan.error_initialization_failed) () else trap(),
+    vulkan.Outcome(vulkan.Instance).Success => trap(),
+    vulkan.Outcome(vulkan.Instance).Failure { command, result } => if (command == "vkCreateInstance" and result == vulkan.error_extension_not_present) () else trap(),
   }
 );

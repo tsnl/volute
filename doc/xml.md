@@ -1,8 +1,10 @@
 # XML
 
 Add `//src/common:xml` to a Volute target's `deps` and import `common.xml`.
-Parsing UTF-8 text returns a `Result(xml.Element, xml.Error)`. A caller can
-fold over children without keeping a cursor or parser state.
+Parsing UTF-8 text returns a `Result(xml.Node, xml.Error)`. A caller can
+fold over children without keeping a cursor or parser state. The nodes and
+queries are the ones in `//src:xml`. Its pure Volute parser assumes well-formed
+input. Use `common.xml` when a parse error should be a value.
 
 ```volute
 import {
@@ -12,9 +14,9 @@ import {
 count = λ (source: Text) Result(usize, xml.Error) => (
   Answer = Result(usize, xml.Error);
   match (xml.parse(source)) {
-    Result(xml.Element, xml.Error).Err { error } => Answer.Err { error = error },
-    Result(xml.Element, xml.Error).Ok { value } => Answer.Ok {
-      value = xml.fold(value, the(usize, 0), λ (n, child) => if (child.name == "command") n + 1 else n),
+    Result(xml.Node, xml.Error).Err { error } => Answer.Err { error = error },
+    Result(xml.Node, xml.Error).Ok { value } => Answer.Ok {
+      value = xml.fold(value, the(usize, 0), λ (n, child) => if (xml.tag(child) == "command") n + 1 else n),
     },
   }
 );
@@ -23,12 +25,12 @@ count = λ (source: Text) Result(usize, xml.Error) => (
 - `xml.attribute(element, name)` returns `Option(Text)`. An empty attribute
   is present and has value `""`.
 - `xml.child(element, name)` returns the first matching child as
-  `Option(xml.Element)`.
+  `Option(xml.Node)`.
 - `xml.fold(element, initial, step)` visits immediate child elements in
   document order. `xml.content(element)` concatenates text throughout
   the subtree.
-- For mixed content, inspect `element.children` directly. Each node is
-  `xml.Node.Characters { value }` or `xml.Node.Child { element }`.
+- For mixed content, inspect `xml.children(element)`. Each node is
+  `xml.Node.Chars { text }` or `xml.Node.Element { name, attributes, children }`.
   Text includes whitespace, decoded character references and CDATA.
   Names retain prefixes. Namespace declarations, processing instructions
   and comments are omitted.
@@ -39,4 +41,4 @@ are freed before the call returns. The immutable tree or the error's
 `line`, `column` and `message` belong to Volute.
 
 See [the XML tests](../src/common/xml_test.volute) and
-[the Vulkan registry reader](../src/vulkan/registry.volute).
+[the Vulkan registry reader](../src/vulkan/generate.volute).
