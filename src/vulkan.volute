@@ -1,0 +1,399 @@
+export {
+  Flags,
+  has,
+  make_api_version,
+  api_version_1_0,
+  Instance,
+  ApplicationInfo,
+  InstanceCreateInfo,
+  create_instance,
+  PhysicalDevice,
+  physical_device_count,
+  physical_device,
+  PhysicalDeviceType,
+  physical_device_type_other,
+  physical_device_type_integrated_gpu,
+  physical_device_type_discrete_gpu,
+  physical_device_type_virtual_gpu,
+  physical_device_type_cpu,
+  PhysicalDeviceProperties,
+  get_physical_device_properties,
+  QueueFlags,
+  queue_graphics,
+  queue_compute,
+  queue_transfer,
+  QueueFamilyProperties,
+  get_physical_device_queue_family_properties,
+  MemoryPropertyFlags,
+  memory_property_device_local,
+  memory_property_host_visible,
+  memory_property_host_coherent,
+  MemoryType,
+  MemoryHeap,
+  PhysicalDeviceMemoryProperties,
+  get_physical_device_memory_properties,
+  Device,
+  DeviceQueueCreateInfo,
+  DeviceCreateInfo,
+  create_device,
+  Queue,
+  get_device_queue,
+  queue_submit,
+  queue_wait_idle,
+  ShaderModule,
+  ShaderModuleCreateInfo,
+  create_shader_module,
+  ShaderStageFlags,
+  shader_stage_vertex,
+  shader_stage_fragment,
+  shader_stage_compute,
+  DescriptorType,
+  descriptor_type_uniform_buffer,
+  descriptor_type_storage_buffer,
+  DescriptorSetLayout,
+  DescriptorSetLayoutBinding,
+  DescriptorSetLayoutCreateInfo,
+  create_descriptor_set_layout,
+  PipelineLayout,
+  PipelineLayoutCreateInfo,
+  create_pipeline_layout,
+  Pipeline,
+  PipelineShaderStageCreateInfo,
+  ComputePipelineCreateInfo,
+  create_compute_pipeline,
+  PipelineBindPoint,
+  pipeline_bind_point_graphics,
+  pipeline_bind_point_compute,
+  DescriptorPool,
+  DescriptorPoolSize,
+  DescriptorPoolCreateInfo,
+  create_descriptor_pool,
+  DescriptorSet,
+  allocate_descriptor_set,
+  DescriptorBufferInfo,
+  WriteDescriptorSet,
+  update_descriptor_sets,
+  Buffer,
+  BufferUsageFlags,
+  buffer_usage_transfer_src,
+  buffer_usage_transfer_dst,
+  buffer_usage_uniform_buffer,
+  buffer_usage_storage_buffer,
+  BufferCreateInfo,
+  create_buffer,
+  MemoryRequirements,
+  get_buffer_memory_requirements,
+  DeviceMemory,
+  MemoryAllocateInfo,
+  allocate_memory,
+  bind_buffer_memory,
+  write_memory_f32,
+  read_memory_f32,
+  CommandPool,
+  CommandPoolCreateInfo,
+  create_command_pool,
+  CommandBuffer,
+  allocate_command_buffer,
+  begin_command_buffer,
+  end_command_buffer,
+  cmd_bind_pipeline,
+  cmd_bind_descriptor_sets,
+  cmd_dispatch,
+}
+
+#
+# Public API
+#
+# Vulkan as its C API has it. A command is a function under its own name
+# without the `vk`. A kind of object is a handle. A `…CreateInfo` is a struct
+# of the same fields, less `sType` and `pNext`: a count and a pointer are one
+# `Span`, and a `const char *` is a `Text`.
+#
+# A handle is destroyed when nothing holds it any more, after everything made
+# from it and after the queue has run what uses it. There is no `vkDestroy…`
+# to call, and no order to get wrong.
+#
+# A command has an effect, so it is a `Π!`: it changes what the driver holds,
+# or its answer depends on the machine. What only reads an object that cannot
+# change, as `get_physical_device_properties` does, is a `Π`.
+#
+# A command that fails ends the program, naming its `VkResult`.
+#
+# A set of the bits of `Bit`, as a `VkFlags` is: `a | b` has the bits of both.
+Flags = λ (Bit: Type) => struct { bits: u32, of: Arr(Bit, 0) };
+
+impl _ = λ [Bit: Type] => BitOr(Flags(Bit), Flags(Bit), Flags(Bit)) {
+  bit_or = λ (a, b) => flags(Bit, a.bits | b.bits),
+};
+
+# Whether `set` has every bit of `wanted`.
+has = λ [Bit: Type] (set: Flags(Bit), wanted: Flags(Bit)) bool => set.bits & wanted.bits == wanted.bits;
+
+# `VK_MAKE_API_VERSION`, of variant 0.
+make_api_version = λ (major: u32, minor: u32, patch: u32) u32 => major << 22 | minor << 12 | patch;
+
+api_version_1_0 = make_api_version(1, 0, 0);
+
+#
+# Instances and physical devices
+#
+Instance = extern struct;
+
+ApplicationInfo = struct {
+  application_name: Text,
+  application_version: u32,
+  engine_name: Text,
+  engine_version: u32,
+  api_version: u32,
+};
+
+InstanceCreateInfo = struct {
+  application_info: ApplicationInfo,
+  enabled_layer_names: Span(Text),
+  enabled_extension_names: Span(Text),
+};
+
+create_instance = extern Π! (info: InstanceCreateInfo) Instance from "volute_vk__create_instance";
+
+PhysicalDevice = extern struct;
+
+# `vkEnumeratePhysicalDevices`, a device at a time: how many there are, and
+# the one at `index`.
+physical_device_count = extern Π! (instance: Instance) u32 from "volute_vk__physical_device_count";
+
+physical_device = extern Π! (instance: Instance, index: u32) PhysicalDevice from "volute_vk__physical_device";
+
+derive(Eq)
+PhysicalDeviceType = struct { raw: u32 };
+
+physical_device_type_other = PhysicalDeviceType { raw = 0 };
+
+physical_device_type_integrated_gpu = PhysicalDeviceType { raw = 1 };
+
+physical_device_type_discrete_gpu = PhysicalDeviceType { raw = 2 };
+
+physical_device_type_virtual_gpu = PhysicalDeviceType { raw = 3 };
+
+physical_device_type_cpu = PhysicalDeviceType { raw = 4 };
+
+PhysicalDeviceProperties = struct {
+  api_version: u32,
+  driver_version: u32,
+  vendor_id: u32,
+  device_id: u32,
+  device_type: PhysicalDeviceType,
+  device_name: Text,
+};
+
+get_physical_device_properties = extern Π (physical_device: PhysicalDevice) PhysicalDeviceProperties from "volute_vk__get_physical_device_properties";
+
+QueueFlagBits = struct {};
+
+QueueFlags = Flags(QueueFlagBits);
+
+queue_graphics = flags(QueueFlagBits, 1);
+
+queue_compute = flags(QueueFlagBits, 2);
+
+queue_transfer = flags(QueueFlagBits, 4);
+
+QueueFamilyProperties = struct { queue_flags: QueueFlags, queue_count: u32 };
+
+# A family's index is its place in the span.
+get_physical_device_queue_family_properties = extern Π (physical_device: PhysicalDevice) Span(QueueFamilyProperties) from "volute_vk__get_physical_device_queue_family_properties";
+
+MemoryPropertyFlagBits = struct {};
+
+MemoryPropertyFlags = Flags(MemoryPropertyFlagBits);
+
+memory_property_device_local = flags(MemoryPropertyFlagBits, 1);
+
+memory_property_host_visible = flags(MemoryPropertyFlagBits, 2);
+
+memory_property_host_coherent = flags(MemoryPropertyFlagBits, 4);
+
+MemoryType = struct { property_flags: MemoryPropertyFlags, heap_index: u32 };
+
+MemoryHeap = struct { size: u64, flags: u32 };
+
+PhysicalDeviceMemoryProperties = struct { memory_types: Span(MemoryType), memory_heaps: Span(MemoryHeap) };
+
+get_physical_device_memory_properties = extern Π (physical_device: PhysicalDevice) PhysicalDeviceMemoryProperties from "volute_vk__get_physical_device_memory_properties";
+
+#
+# Devices and queues
+#
+Device = extern struct;
+
+DeviceQueueCreateInfo = struct { queue_family_index: u32, queue_priorities: Span(f32) };
+
+DeviceCreateInfo = struct { queue_create_infos: Span(DeviceQueueCreateInfo), enabled_extension_names: Span(Text) };
+
+create_device = extern Π! (physical_device: PhysicalDevice, info: DeviceCreateInfo) Device from "volute_vk__create_device";
+
+Queue = extern struct;
+
+get_device_queue = extern Π (device: Device, queue_family_index: u32, queue_index: u32) Queue from "volute_vk__get_device_queue";
+
+# One `VkSubmitInfo` of these command buffers, with no semaphore and no fence.
+queue_submit = extern Π! (queue: Queue, command_buffers: Span(CommandBuffer)) unit from "volute_vk__queue_submit";
+
+queue_wait_idle = extern Π! (queue: Queue) unit from "volute_vk__queue_wait_idle";
+
+#
+# Shaders, layouts and pipelines
+#
+ShaderModule = extern struct;
+
+# `code` is the bytes of a SPIR-V module, as `include_bytes` gives them.
+ShaderModuleCreateInfo = struct { code: Span(u8) };
+
+create_shader_module = extern Π! (device: Device, info: ShaderModuleCreateInfo) ShaderModule from "volute_vk__create_shader_module";
+
+ShaderStageFlagBits = struct {};
+
+ShaderStageFlags = Flags(ShaderStageFlagBits);
+
+shader_stage_vertex = flags(ShaderStageFlagBits, 1);
+
+shader_stage_fragment = flags(ShaderStageFlagBits, 16);
+
+shader_stage_compute = flags(ShaderStageFlagBits, 32);
+
+DescriptorType = struct { raw: u32 };
+
+descriptor_type_uniform_buffer = DescriptorType { raw = 6 };
+
+descriptor_type_storage_buffer = DescriptorType { raw = 7 };
+
+DescriptorSetLayout = extern struct;
+
+DescriptorSetLayoutBinding = struct {
+  binding: u32,
+  descriptor_type: DescriptorType,
+  descriptor_count: u32,
+  stage_flags: ShaderStageFlags,
+};
+
+DescriptorSetLayoutCreateInfo = struct { bindings: Span(DescriptorSetLayoutBinding) };
+
+create_descriptor_set_layout = extern Π! (device: Device, info: DescriptorSetLayoutCreateInfo) DescriptorSetLayout from "volute_vk__create_descriptor_set_layout";
+
+PipelineLayout = extern struct;
+
+PipelineLayoutCreateInfo = struct { set_layouts: Span(DescriptorSetLayout) };
+
+create_pipeline_layout = extern Π! (device: Device, info: PipelineLayoutCreateInfo) PipelineLayout from "volute_vk__create_pipeline_layout";
+
+Pipeline = extern struct;
+
+PipelineShaderStageCreateInfo = struct { stage: ShaderStageFlags, module: ShaderModule, name: Text };
+
+ComputePipelineCreateInfo = struct { stage: PipelineShaderStageCreateInfo, layout: PipelineLayout };
+
+# `vkCreateComputePipelines` of one pipeline, with no cache.
+create_compute_pipeline = extern Π! (device: Device, info: ComputePipelineCreateInfo) Pipeline from "volute_vk__create_compute_pipeline";
+
+PipelineBindPoint = struct { raw: u32 };
+
+pipeline_bind_point_graphics = PipelineBindPoint { raw = 0 };
+
+pipeline_bind_point_compute = PipelineBindPoint { raw = 1 };
+
+#
+# Descriptor pools and sets
+#
+DescriptorPool = extern struct;
+
+DescriptorPoolSize = struct { descriptor_type: DescriptorType, descriptor_count: u32 };
+
+DescriptorPoolCreateInfo = struct { max_sets: u32, pool_sizes: Span(DescriptorPoolSize) };
+
+create_descriptor_pool = extern Π! (device: Device, info: DescriptorPoolCreateInfo) DescriptorPool from "volute_vk__create_descriptor_pool";
+
+DescriptorSet = extern struct;
+
+# `vkAllocateDescriptorSets` of one set.
+allocate_descriptor_set = extern Π! (device: Device, descriptor_pool: DescriptorPool, set_layout: DescriptorSetLayout) DescriptorSet from "volute_vk__allocate_descriptor_set";
+
+DescriptorBufferInfo = struct { buffer: Buffer, offset: u64, range: u64 };
+
+WriteDescriptorSet = struct {
+  dst_set: DescriptorSet,
+  dst_binding: u32,
+  dst_array_element: u32,
+  descriptor_type: DescriptorType,
+  buffer_info: Span(DescriptorBufferInfo),
+};
+
+update_descriptor_sets = extern Π! (device: Device, writes: Span(WriteDescriptorSet)) unit from "volute_vk__update_descriptor_sets";
+
+#
+# Buffers and memory
+#
+Buffer = extern struct;
+
+BufferUsageFlagBits = struct {};
+
+BufferUsageFlags = Flags(BufferUsageFlagBits);
+
+buffer_usage_transfer_src = flags(BufferUsageFlagBits, 1);
+
+buffer_usage_transfer_dst = flags(BufferUsageFlagBits, 2);
+
+buffer_usage_uniform_buffer = flags(BufferUsageFlagBits, 16);
+
+buffer_usage_storage_buffer = flags(BufferUsageFlagBits, 32);
+
+# A buffer that one queue family uses at a time.
+BufferCreateInfo = struct { size: u64, usage: BufferUsageFlags };
+
+create_buffer = extern Π! (device: Device, info: BufferCreateInfo) Buffer from "volute_vk__create_buffer";
+
+MemoryRequirements = struct { size: u64, alignment: u64, memory_type_bits: u32 };
+
+get_buffer_memory_requirements = extern Π (device: Device, buffer: Buffer) MemoryRequirements from "volute_vk__get_buffer_memory_requirements";
+
+DeviceMemory = extern struct;
+
+MemoryAllocateInfo = struct { allocation_size: u64, memory_type_index: u32 };
+
+allocate_memory = extern Π! (device: Device, info: MemoryAllocateInfo) DeviceMemory from "volute_vk__allocate_memory";
+
+bind_buffer_memory = extern Π! (device: Device, buffer: Buffer, memory: DeviceMemory, memory_offset: u64) unit from "volute_vk__bind_buffer_memory";
+
+# In place of `vkMapMemory`, whose address Volute has no use for: copy
+# `values` to host-visible memory, from the byte at `offset` on.
+write_memory_f32 = extern Π! (device: Device, memory: DeviceMemory, offset: u64, values: Span(f32)) unit from "volute_vk__write_memory_f32";
+
+# The `count` values that host-visible memory holds from the byte at `offset` on.
+read_memory_f32 = extern Π! (device: Device, memory: DeviceMemory, offset: u64, count: usize) Span(f32) from "volute_vk__read_memory_f32";
+
+#
+# Command pools and command buffers
+#
+CommandPool = extern struct;
+
+CommandPoolCreateInfo = struct { queue_family_index: u32 };
+
+create_command_pool = extern Π! (device: Device, info: CommandPoolCreateInfo) CommandPool from "volute_vk__create_command_pool";
+
+CommandBuffer = extern struct;
+
+# `vkAllocateCommandBuffers` of one primary command buffer.
+allocate_command_buffer = extern Π! (device: Device, command_pool: CommandPool) CommandBuffer from "volute_vk__allocate_command_buffer";
+
+begin_command_buffer = extern Π! (command_buffer: CommandBuffer) unit from "volute_vk__begin_command_buffer";
+
+end_command_buffer = extern Π! (command_buffer: CommandBuffer) unit from "volute_vk__end_command_buffer";
+
+cmd_bind_pipeline = extern Π! (command_buffer: CommandBuffer, bind_point: PipelineBindPoint, pipeline: Pipeline) unit from "volute_vk__cmd_bind_pipeline";
+
+cmd_bind_descriptor_sets = extern Π! (command_buffer: CommandBuffer, bind_point: PipelineBindPoint, layout: PipelineLayout, first_set: u32, descriptor_sets: Span(DescriptorSet)) unit from "volute_vk__cmd_bind_descriptor_sets";
+
+cmd_dispatch = extern Π! (command_buffer: CommandBuffer, group_count_x: u32, group_count_y: u32, group_count_z: u32) unit from "volute_vk__cmd_dispatch";
+
+#
+# Flags
+#
+flags = λ (Bit: Type, bits: u32) Flags(Bit) => Flags(Bit) { bits = bits, of = [] };

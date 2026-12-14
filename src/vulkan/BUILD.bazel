@@ -1,0 +1,14 @@
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+# The externs of vulkan.volute, over the system's Vulkan, which volk finds
+# when a program first makes an instance.
+cc_library(
+    name = "bridge",
+    srcs = ["bridge.c"],
+    copts = ["-std=c11"],
+    visibility = ["//src:__pkg__"],
+    deps = [
+        "//volute/runtime",
+        "@volk",
+    ],
+)

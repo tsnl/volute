@@ -6,3 +6,10 @@ volute_library(
     visibility = ["//visibility:public"],
     deps = ["//src/tensor:shape"],
 )
+
+volute_library(
+    name = "vulkan",
+    srcs = ["vulkan.volute"],
+    visibility = ["//visibility:public"],
+    deps = ["//src/vulkan:bridge"],
+)

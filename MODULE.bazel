@@ -57,6 +57,26 @@ http_archive(
     url = WGPU_NATIVE_URL.format("macos-aarch64"),
 )
 
+# The Vulkan headers, and volk, which finds the system's Vulkan when a program
+# first asks for it, for src/vulkan.
+VULKAN_SDK = "vulkan-sdk-1.4.363.0"
+
+http_archive(
+    name = "vulkan_headers",
+    build_file = "//third_party:vulkan_headers.BUILD",
+    sha256 = "4a078be12bef21cfebc09d878b77a63cff9d68f899254a0b00d0e37ef73e7f7e",
+    strip_prefix = "Vulkan-Headers-" + VULKAN_SDK,
+    url = "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/{}.tar.gz".format(VULKAN_SDK),
+)
+
+http_archive(
+    name = "volk",
+    build_file = "//third_party:volk.BUILD",
+    sha256 = "1547d8d74395d4048fb3f4a6313da56db626e89b55db238d0d7e8944c8a645f3",
+    strip_prefix = "volk-" + VULKAN_SDK,
+    url = "https://github.com/zeux/volk/archive/refs/tags/{}.tar.gz".format(VULKAN_SDK),
+)
+
 # The tree-sitter command-line tool, which generates the parser in
 # tree-sitter-volute/src from its grammar.
 TREE_SITTER_CLI_URL = "https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.1/tree-sitter-cli-{}.zip"

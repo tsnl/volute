@@ -120,6 +120,12 @@ volute_binary(
 wgpu-native, which Bazel downloads, so `bazelisk run //app:tensor_demo` trains a
 small network on the GPU (on Linux, given a Vulkan driver).
 
+`//src:vulkan` is Vulkan itself, a function for each command
+([doc/vulkan.md](doc/vulkan.md)). It finds the system's Vulkan when a program
+first makes an instance, so `bazelisk run //app:vulkan_compute` squares numbers
+on the GPU wherever there is a driver, and `bazelisk test
+//app:vulkan_compute_test` checks what it prints.
+
 Bazel's platform sets the `cfg(os = ..., arch = ...)` a program is compiled
 for, and `select()` picks a C library for a platform. The toolchain
 cross-compiles from any of them: `bazelisk build

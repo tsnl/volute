@@ -1,4 +1,4 @@
-load("//bazel:defs.bzl", "volute_binary")
+load("//bazel:defs.bzl", "volute_binary", "volute_test")
 
 volute_binary(
     name = "tensor_demo",
@@ -9,4 +9,22 @@ volute_binary(
         "//src/tensor:gpu",
         "//src/tensor:sym",
     ],
+)
+
+volute_binary(
+    name = "vulkan_compute",
+    src = "vulkan_compute.volute",
+    data = ["shaders/square.spv"],
+    deps = ["//src:vulkan"],
+)
+
+# Runs where there is a Vulkan driver, which `bazelisk test //...` does not
+# ask for: name the test to run it.
+volute_test(
+    name = "vulkan_compute_test",
+    src = "vulkan_compute.volute",
+    out = "vulkan_compute.out",
+    data = ["shaders/square.spv"],
+    tags = ["manual"],
+    deps = ["//src:vulkan"],
 )
