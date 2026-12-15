@@ -124,8 +124,9 @@ word_from (
   word: usize,
 ) usize = if (axis >= span.len(dims)) word else word_from(view, dims, steps, index, axis + 1, word + index / steps[axis] % dims[axis] * view.pitch[axis]);
 
-# Whether a view is all of its buffer, in order.
-is_whole (view: View) bool = view.offset == 0 and is_dense(view);
+# Whether the numbers of a view are one after another from the start of its
+# buffer.
+is_from_start (view: View) bool = view.offset == 0 and is_dense(view);
 
 # The numbers that `view` has of `data`, one after another.
 gathered (data: Data, view: View) Data = match (data) {
@@ -231,7 +232,7 @@ made_view (state: Lowering, value: Value) With(Lowering, View) = (
       Option(Folding).Some { value = Folding { f = f, axis = axis, extent = look(it.inputs[0]).shape[axis] } },
     ),
     Op.Custom { op } => (
-      inputs = threaded(state, it.inputs, whole_view);
+      inputs = threaded(state, it.inputs, view_from_start);
       made_by(
         inputs.state,
         it.shape,
@@ -247,10 +248,11 @@ made_view (state: Lowering, value: Value) With(Lowering, View) = (
   }
 );
 
-# A view of `value` that is all of a buffer, in order.
-whole_view (state: Lowering, value: Value) With(Lowering, View) = (
+# A view of `value` whose numbers are one after another from the start of a
+# buffer.
+view_from_start (state: Lowering, value: Value) With(Lowering, View) = (
   under = view_of(state, value);
-  if (is_whole(under.it)) under else copied(under.state, under.it, look(value).kind)
+  if (is_from_start(under.it)) under else copied(under.state, under.it, look(value).kind)
 );
 
 # A buffer of the numbers of `view`, one after another.
@@ -382,6 +384,6 @@ shown_expr (expr: Expr, loads: Span(View)) Text = match (expr) {
   ),
 };
 
-# `%2` for all of a buffer in order, and with where it starts and its pitch
-# for any other view.
-shown_view (view: View) Text = if (is_whole(view)) fmt("%{}", view.buffer) else fmt("%{}+{}{}", view.buffer, view.offset, shape.shown(view.pitch));
+# `%2` for such a view of buffer 2, and with where it starts and its pitch for
+# any other view.
+shown_view (view: View) Text = if (is_from_start(view)) fmt("%{}", view.buffer) else fmt("%{}+{}{}", view.buffer, view.offset, shape.shown(view.pitch));
