@@ -17,23 +17,24 @@ main () {IO} = (
   frames = span.build(100, lambda (_: usize) {IO} => frame(gpu, commands, fence));
   first = frames[0];
   last = frames[span.len(frames) - 1];
-  print(fmt("each fence held what its frame ran until it was reset: {}\n", span.all(frames, lambda (it: Held) => it.while_run > it.fence)));
+  print(fmt("the fence held what each frame ran until it was reset: {}\n", span.all(frames, lambda (it: Held) => it.after_wait == it.while_run and it.while_run > it.fence)));
   print(fmt("the queue holds as many after the last frame as after the first: {}\n", last.queue == first.queue));
   print(fmt("the fence holds as many after the last frame as after the first: {}\n", last.fence == first.fence));
   submitted(gpu, commands, check(vulkan.create_fence(gpu.device, vulkan.FenceCreateInfo { flags = vulkan.none() })))
 );
 
-# How many objects the fence holds while its frame runs, and how many the
-# queue and the fence hold once it has run and the fence is reset.
-Held = struct { while_run: usize, queue: usize, fence: usize };
+# How many objects the fence holds while its frame runs and once it is waited
+# for, and how many the queue and the fence hold once the fence is reset.
+Held = struct { while_run: usize, after_wait: usize, queue: usize, fence: usize };
 
 # A frame: `commands`, submitted with `fence`, which is waited for and reset.
 frame (gpu: Gpu, commands: vulkan.CommandBuffer, fence: vulkan.Fence) {IO} Held = (
   submitted(gpu, commands, fence);
   while_run = held_by_fence(fence);
   check(vulkan.wait_for_fences(gpu.device, vulkan.only(fence), true));
+  after_wait = held_by_fence(fence);
   check(vulkan.reset_fences(gpu.device, vulkan.only(fence)));
-  Held { while_run = while_run, queue = held_by_queue(gpu.queue), fence = held_by_fence(fence) }
+  Held { while_run = while_run, after_wait = after_wait, queue = held_by_queue(gpu.queue), fence = held_by_fence(fence) }
 );
 
 submitted (gpu: Gpu, commands: vulkan.CommandBuffer, fence: vulkan.Fence) {IO} = check(
