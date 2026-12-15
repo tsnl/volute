@@ -50,7 +50,14 @@ from .ast import (
     UnaryExpr,
     WildcardPattern,
 )
-from .cst import decode_format, decode_string, node_loc, node_text
+from .cst import (
+    decode_format,
+    decode_string,
+    field_text,
+    node_loc,
+    node_text,
+    required_child,
+)
 from .excepts import InternalError, UserError
 
 __all__ = ["lower", "lower_file"]
@@ -146,7 +153,7 @@ class Builder:
             tuple(
                 Import(
                     loc=self.loc(g),
-                    module=self._field_text(g, "module"),
+                    module=field_text(g, "module"),
                     filter_names=(
                         self._names(names)
                         if (names := g.child_by_field_name("names")) is not None
@@ -173,7 +180,7 @@ class Builder:
         """The binding `node` writes, then one instance for each class it derives."""
         loc = self.loc(node)
         cfgs = self._cfgs(node.child_by_field_name("cfg"))
-        name_node = self._required(node, "name")
+        name_node = required_child(node, "name")
         value = self._definition(node, None)
         binding = Binding(
             loc=loc,
@@ -212,8 +219,8 @@ class Builder:
         return tuple(
             CfgPredicate(
                 loc=self.loc(pred),
-                key=self._field_text(pred, "key"),
-                value=self._field_text(pred, "value"),
+                key=field_text(pred, "key"),
+                value=field_text(pred, "value"),
             )
             for attr in node.named_children
             if attr.type == "cfg_attribute"
@@ -223,26 +230,10 @@ class Builder:
     def build_expr(self, node: tree_sitter.Node) -> ExprNode:
         loc = self.loc(node)
         match node.type:
-            case "int_expr":
-                return LiteralExpr(
-                    loc=loc,
-                    value=parse_int_literal(self._field_text(node, "value"), loc),
-                )
-            case "float_expr":
-                return LiteralExpr(
-                    loc=loc, value=float(self._field_text(node, "value"))
-                )
-            case "string_expr":
-                return LiteralExpr(
-                    loc=loc,
-                    value=decode_string(self._field_text(node, "value"), loc),
-                )
-            case "bool_expr":
-                return LiteralExpr(
-                    loc=loc, value=self._field_text(node, "value") == "true"
-                )
+            case "int_expr" | "float_expr" | "string_expr" | "bool_expr":
+                return LiteralExpr(loc=loc, value=self._literal_value(node, loc))
             case "name_expr":
-                return NameExpr(loc=loc, name=self._field_text(node, "name"))
+                return NameExpr(loc=loc, name=field_text(node, "name"))
             case "block_expr":
                 return self._block(node)
             case "lambda_expr":
@@ -253,20 +244,20 @@ class Builder:
                     square=self._square_pack(node),
                     round=self._round_pack(node),
                     curly=self._curly_pack(node) or (),
-                    result=self.build_expr(self._required(node, "result")),
+                    result=self.build_expr(required_child(node, "result")),
                 )
             case "if_expr":
                 return IfExpr(
                     loc=loc,
-                    condition=self.build_expr(self._required(node, "condition")),
-                    consequence=self.build_expr(self._required(node, "consequence")),
-                    alternative=self.build_expr(self._required(node, "alternative")),
+                    condition=self.build_expr(required_child(node, "condition")),
+                    consequence=self.build_expr(required_child(node, "consequence")),
+                    alternative=self.build_expr(required_child(node, "alternative")),
                 )
             case "extern_expr" | "intrinsic_expr":
                 return ExternExpr(
                     loc=loc,
-                    type=self.build_expr(self._required(node, "type")),
-                    link_name=decode_string(self._field_text(node, "link_name"), loc),
+                    type=self.build_expr(required_child(node, "type")),
+                    link_name=decode_string(field_text(node, "link_name"), loc),
                     is_intrinsic=node.type == "intrinsic_expr",
                 )
             case "extern_struct_expr":
@@ -279,7 +270,7 @@ class Builder:
                     cases=tuple(
                         CaseDecl(
                             loc=self.loc(case),
-                            name=self._field_text(case, "name"),
+                            name=field_text(case, "name"),
                             fields=self._field_decls(case),
                         )
                         for case in node.children_by_field_name("case")
@@ -288,12 +279,12 @@ class Builder:
             case "match_expr":
                 return MatchExpr(
                     loc=loc,
-                    subject=self.build_expr(self._required(node, "subject")),
+                    subject=self.build_expr(required_child(node, "subject")),
                     arms=tuple(
                         MatchArm(
                             loc=self.loc(arm),
-                            pattern=self.build_pattern(self._required(arm, "pattern")),
-                            body=self.build_expr(self._required(arm, "body")),
+                            pattern=self.build_pattern(required_child(arm, "pattern")),
+                            body=self.build_expr(required_child(arm, "body")),
                         )
                         for arm in node.children_by_field_name("arm")
                     ),
@@ -309,18 +300,18 @@ class Builder:
             case "construction_expr":
                 return ConstructionExpr(
                     loc=loc,
-                    type=self.build_expr(self._required(node, "type")),
+                    type=self.build_expr(required_child(node, "type")),
                     fields=tuple(
                         FieldInit(
                             loc=self.loc(f),
-                            name=self._field_text(f, "name"),
+                            name=field_text(f, "name"),
                             value=self._definition(f, None),
                         )
                         for f in node.children_by_field_name("field")
                     ),
                 )
             case "fmt_expr":
-                fmt_node = self._required(node, "format")
+                fmt_node = required_child(node, "format")
                 pieces = decode_format(node_text(fmt_node), self.loc(fmt_node))
                 arguments = tuple(
                     self.build_expr(a) for a in node.children_by_field_name("argument")
@@ -334,54 +325,52 @@ class Builder:
                     )
                 return FmtExpr(loc=loc, pieces=pieces, arguments=arguments)
             case "include_str_expr":
-                path_str = decode_string(self._field_text(node, "path"), loc)
+                path_str = decode_string(field_text(node, "path"), loc)
                 return IncludeStrExpr(loc=loc, path=path_str)
             case "include_bytes_expr":
-                path_str = decode_string(self._field_text(node, "path"), loc)
+                path_str = decode_string(field_text(node, "path"), loc)
                 return IncludeBytesExpr(loc=loc, path=path_str)
             case "index_expr":
                 return IndexExpr(
                     loc=loc,
-                    receiver=self.build_expr(self._required(node, "receiver")),
-                    index=self.build_expr(self._required(node, "index")),
+                    receiver=self.build_expr(required_child(node, "receiver")),
+                    index=self.build_expr(required_child(node, "index")),
                 )
             case "field_expr":
                 return FieldExpr(
                     loc=loc,
-                    receiver=self.build_expr(self._required(node, "receiver")),
-                    member=self._field_text(node, "member"),
+                    receiver=self.build_expr(required_child(node, "receiver")),
+                    member=field_text(node, "member"),
                 )
             case "call_expr":
                 return CallExpr(
                     loc=loc,
-                    function=self.build_expr(self._required(node, "function")),
+                    function=self.build_expr(required_child(node, "function")),
                     arguments=self._arguments(node),
                 )
             case "colon_call_expr":
-                function = self._required(node, "function")
+                function = required_child(node, "function")
                 return CallExpr(
                     loc=loc,
                     function=NameExpr(loc=self.loc(function), name=node_text(function)),
                     arguments=(
-                        self.build_expr(self._required(node, "receiver")),
+                        self.build_expr(required_child(node, "receiver")),
                         *self._arguments(node),
                     ),
                 )
             case "await_expr":
-                call = self.build_expr(self._required(node, "call"))
+                call = self.build_expr(required_child(node, "call"))
                 assert isinstance(call, CallExpr)
                 return AwaitExpr(loc=loc, call=call)
             case "unary_expr":
                 return self._unary(node, loc)
             case "binary_expr":
-                operator = cast(
-                    vocab.ExprBinaryOperator, self._field_text(node, "operator")
-                )
+                operator = cast(vocab.ExprBinaryOperator, field_text(node, "operator"))
                 return BinaryExpr(
                     loc=loc,
                     operator=operator,
-                    left=self.build_expr(self._required(node, "left")),
-                    right=self.build_expr(self._required(node, "right")),
+                    left=self.build_expr(required_child(node, "left")),
+                    right=self.build_expr(required_child(node, "right")),
                 )
             case _:
                 raise InternalError(f"unexpected expression node {node.type!r}", loc)
@@ -389,7 +378,7 @@ class Builder:
     def _definition(self, node: tree_sitter.Node, self_name: str | None) -> ExprNode:
         """The value that `node` binds: `= value`, or a function definition,
         which calls itself by `self_name`."""
-        value = self._required(node, "value")
+        value = required_child(node, "value")
         if value.type == "function_definition":
             return self._lambda(value, self_name)
         return self.build_expr(value)
@@ -402,22 +391,20 @@ class Builder:
             round=self._round_pack(node),
             curly=self._curly_pack(node),
             result=self.build_expr(result) if result is not None else None,
-            body=self.build_expr(self._required(node, "body")),
+            body=self.build_expr(required_child(node, "body")),
             self_name=self_name,
         )
 
     def _unary(self, node: tree_sitter.Node, loc: source.Loc) -> ExprNode:
-        operator = cast(vocab.UnaryOperator, self._field_text(node, "operator"))
-        operand_node = self._required(node, "operand")
+        operator = cast(vocab.UnaryOperator, field_text(node, "operator"))
+        operand_node = required_child(node, "operand")
         if operator == "-" and operand_node.type == "int_expr":
-            magnitude = parse_int_literal(self._field_text(operand_node, "value"), loc)
+            magnitude = parse_int_literal(field_text(operand_node, "value"), loc)
             # Keep `-0` as unary negation so unsigned types reject it.
             if magnitude > 0:
                 return LiteralExpr(loc=loc, value=-magnitude)
         if operator == "-" and operand_node.type == "float_expr":
-            return LiteralExpr(
-                loc=loc, value=-float(self._field_text(operand_node, "value"))
-            )
+            return LiteralExpr(loc=loc, value=-float(field_text(operand_node, "value")))
         return UnaryExpr(
             loc=loc, operator=operator, operand=self.build_expr(operand_node)
         )
@@ -453,14 +440,14 @@ class Builder:
             case "hole":
                 return WildcardPattern(loc=loc)
             case "bind_pattern":
-                return BindPattern(loc=loc, name=self._field_text(node, "name"))
+                return BindPattern(loc=loc, name=field_text(node, "name"))
             case "literal_pattern":
                 return LiteralPattern(loc=loc, value=self._literal_value(node, loc))
             case "path_pattern":
                 has_braces = any(child.type == "{" for child in node.children)
                 return DataPattern(
                     loc=loc,
-                    type=self.build_expr(self._required(node, "type")),
+                    type=self.build_expr(required_child(node, "type")),
                     fields=self._field_patterns(node) if has_braces else None,
                 )
             case _:
@@ -501,7 +488,7 @@ class Builder:
         return tuple(self._curly_param(p) for p in pack.children_by_field_name("param"))
 
     def _param(self, node: tree_sitter.Node) -> Param:
-        name_node = self._required(node, "name")
+        name_node = required_child(node, "name")
         type_node = node.child_by_field_name("type")
         return Param(
             loc=self.loc(node),
@@ -511,7 +498,7 @@ class Builder:
 
     def _curly_param(self, node: tree_sitter.Node) -> Param:
         name_node = node.child_by_field_name("name")
-        type_node = self._required(node, "type")
+        type_node = required_child(node, "type")
         return Param(
             loc=self.loc(node),
             name=(
@@ -526,8 +513,8 @@ class Builder:
         return tuple(
             FieldDecl(
                 loc=self.loc(f),
-                name=self._field_text(f, "name"),
-                type=self.build_expr(self._required(f, "type")),
+                name=field_text(f, "name"),
+                type=self.build_expr(required_child(f, "type")),
                 is_impl=f.child_by_field_name("impl") is not None,
             )
             for f in node.children_by_field_name("field")
@@ -536,7 +523,7 @@ class Builder:
     def _field_patterns(self, node: tree_sitter.Node) -> tuple[FieldPattern, ...]:
         fields: list[FieldPattern] = []
         for f in node.children_by_field_name("field"):
-            name = self._field_text(f, "name")
+            name = field_text(f, "name")
             pattern_node = f.child_by_field_name("pattern")
             pattern = (
                 self.build_pattern(pattern_node)
@@ -547,21 +534,13 @@ class Builder:
         return tuple(fields)
 
     def _arguments(self, node: tree_sitter.Node) -> tuple[ExprNode, ...]:
-        arguments = self._required(node, "arguments")
+        arguments = required_child(node, "arguments")
         return tuple(
             self.build_expr(a) for a in arguments.children_by_field_name("argument")
         )
 
     def _names(self, node: tree_sitter.Node) -> tuple[str, ...]:
         return tuple(node_text(n) for n in node.children_by_field_name("name"))
-
-    def _required(self, node: tree_sitter.Node, name: str) -> tree_sitter.Node:
-        child = node.child_by_field_name(name)
-        assert child is not None, f"{node.type} missing required field {name!r}"
-        return child
-
-    def _field_text(self, node: tree_sitter.Node, name: str) -> str:
-        return node_text(self._required(node, name))
 
 
 def parse_int_literal(text: str, loc: source.Loc) -> int:

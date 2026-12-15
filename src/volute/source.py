@@ -3,12 +3,26 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
-__all__ = ["Cursor", "File", "Loc", "Span"]
+__all__ = ["Cursor", "File", "Loc", "Span", "read"]
 
 
 #
 # Public API
 #
+
+
+def read(path: Path) -> File:
+    """The source file at `path`. An error in its encoding names the file."""
+    try:
+        return File(path, path.read_bytes().decode("utf-8"))
+    except UnicodeDecodeError as error:
+        raise UnicodeDecodeError(
+            error.encoding,
+            error.object,
+            error.start,
+            error.end,
+            f"{path}: {error.reason}",
+        ) from None
 
 
 @dataclass(frozen=True)

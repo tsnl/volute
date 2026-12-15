@@ -77,7 +77,7 @@ class Parser:
 
     def read_file(self, path: Path, cause: tuple[str, source.Loc] | None) -> File:
         try:
-            text = path.read_bytes().decode("utf-8")
+            return self.parse(source.read(path))
         except FileNotFoundError:
             if cause is None:
                 raise
@@ -85,15 +85,6 @@ class Parser:
             raise UserError(
                 loc, "missing-module", f"no module {module_name} at {path}"
             ) from None
-        except UnicodeDecodeError as error:
-            raise UnicodeDecodeError(
-                error.encoding,
-                error.object,
-                error.start,
-                error.end,
-                f"{path}: {error.reason}",
-            ) from None
-        return self.parse(source.File(path, text))
 
     def _prelude(self, config: vocab.BuildConfig) -> Mapping[str, File]:
         cached = self._prelude_cache.get(config)
