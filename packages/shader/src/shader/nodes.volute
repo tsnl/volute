@@ -143,7 +143,13 @@ key (op: Op) u64 = match (op) {
 # is `hash.mix(2, 7)`.
 tagged (tag: u64, held: u64) u64 = hash.mix(hash.mix(0, tag), held);
 
-ty_hash (ty: Ty) u64 = hash.of_bytes(shown_ty(ty).bytes);
+# A type's hash, from what it is made of: one made of nothing, by its name.
+ty_hash (ty: Ty) u64 = match (ty) {
+  Ty.Vector { kind, count } => hash.mix(tagged(1, u64(count)), hash.of_bytes(kind_name(kind).bytes)),
+  Ty.Array { element, count } => hash.mix(tagged(2, u64(count)), ty_hash(element[0])),
+  Ty.Struct { parts, size } => span.fold(parts, tagged(3, u64(size)), lambda (so_far: u64, part: Ty) => hash.mix(so_far, ty_hash(part))),
+  _ => hash.of_bytes(shown_ty(ty).bytes),
+};
 
 #
 # Types
