@@ -58,18 +58,12 @@ mipmapped (image: Image(u8), srgb: bool) Span(Image(u8)) = with_levels_below(spa
 
 # The channels of `image` that `channels` name, in their order: `[1, 2]` makes
 # green and blue the first and the second.
-picked (image: Image(u8), channels: Span(usize)) Image(u8) = (
-  count = span.len(channels);
-  Image(u8) {
-    width = image.width,
-    height = image.height,
-    channels = count,
-    samples = span.build(
-      image.width * image.height * count,
-      lambda (index: usize) => image.samples[index / count * image.channels + channels[index % count]],
-    ),
-  }
-);
+picked (image: Image(u8), channels: Span(usize)) Image(u8) = Image(u8) {
+  width = image.width,
+  height = image.height,
+  channels = span.len(channels),
+  samples = picked_from(span.alloc(image.width * image.height * span.len(channels), 0), image.samples, image.channels, channels, 0),
+};
 
 # The share of the texels of `image` that an alpha test at `cutoff` keeps:
 # those whose alpha, the last of 2 or 4 channels, is at least `cutoff`.
@@ -91,6 +85,14 @@ with_levels_below (levels: Span(Image(u8)), srgb: bool) Span(Image(u8)) = (
   last = levels[span.len(levels) - 1];
   if (last.width == 1 and last.height == 1) levels else with_levels_below(span.appended(levels, span.only(halved(last, srgb))), srgb)
 );
+
+#
+# Picked channels
+#
+# `picked` filled from `texel` on, a texel of `samples` every `step` samples.
+picked_from (picked: Span(u8), samples: Span(u8), step: usize, channels: Span(usize), texel: usize) Span(u8) = if (texel * span.len(channels) >= span.len(picked)) picked else picked_from(texel_picked(picked, samples, step, channels, texel, 0), samples, step, channels, texel + 1);
+
+texel_picked (picked: Span(u8), samples: Span(u8), step: usize, channels: Span(usize), texel: usize, channel: usize) Span(u8) = if (channel >= span.len(channels)) picked else texel_picked(span.set(picked, texel * span.len(channels) + channel, samples[texel * step + channels[channel]]), samples, step, channels, texel, channel + 1);
 
 #
 # Alpha coverage
