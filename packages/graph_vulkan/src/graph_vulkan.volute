@@ -163,11 +163,12 @@ open_from (physical_devices: Span(vulkan.PhysicalDevice), index: usize) {IO} Gpu
 
 # A device asks for the features and extensions of `graph_vulkan.features`.
 open_device (physical_device: vulkan.PhysicalDevice, queue_family: u32) {IO} Gpu = (
+  enabled = features.enabled(physical_device);
   device = check(
     vulkan.create_device(
       physical_device,
       vulkan.DeviceCreateInfo {
-        next = features.enabled_next(physical_device),
+        next = enabled.next,
         flags = vulkan.none(),
         queue_create_infos = vulkan.only(
           vulkan.DeviceQueueCreateInfo {
@@ -177,7 +178,7 @@ open_device (physical_device: vulkan.PhysicalDevice, queue_family: u32) {IO} Gpu
           },
         ),
         enabled_layer_names = vulkan.absent(),
-        enabled_extension_names = features.enabled_extensions(physical_device),
+        enabled_extension_names = enabled.extensions,
         enabled_features = vulkan.only(features.enabled_core),
       },
     ),

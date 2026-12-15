@@ -1,4 +1,4 @@
-export { required, enabled_next, enabled_extensions, enabled_core }
+export { Group, required, optional_groups, enabled, enabled_core }
 
 import {
   std.span
@@ -14,32 +14,32 @@ import {
 # matrices and bfloat16 are not required: they are turned on where the device
 # lists their extensions and has their features, and a device without them
 # opens all the same.
-required (physical_device: vulkan.PhysicalDevice) {IO} bool = (
-  core = vulkan.get_physical_device_features_2(physical_device).features;
-  core.shader_int_64 and core.shader_int_16 and core.texture_compression_bc and core.geometry_shader and core.fragment_stores_and_atomics and core.shader_sampled_image_array_dynamic_indexing and vulkan.get_physical_device_buffer_device_address_features(physical_device).buffer_device_address and vulkan.get_physical_device_descriptor_indexing_features(physical_device).shader_sampled_image_array_non_uniform_indexing and vulkan.get_physical_device_scalar_block_layout_features(physical_device).scalar_block_layout and has_memory_model(physical_device) and vulkan.get_physical_device_shader_demote_to_helper_invocation_features(physical_device).shader_demote_to_helper_invocation and has_subgroup_size_control(physical_device) and vulkan.get_physical_device_dynamic_rendering_features(physical_device).dynamic_rendering and vulkan.get_physical_device_synchronization_2_features(physical_device).synchronization_2 and vulkan.get_physical_device_16_bit_storage_features(physical_device).storage_buffer_16_bit_access and vulkan.get_physical_device_shader_float_16_int_8_features(physical_device).shader_float_16
+required (physical_device: vulkan.PhysicalDevice) bool = has_core(physical_device) and span.all(required_groups(physical_device), lambda (group: Group) => group.offered);
+
+# The features and extensions of each group that the device has and, for an
+# optional group, lists. Every required group is among them.
+enabled (physical_device: vulkan.PhysicalDevice) {IO} Enabled = (
+  listed = check(vulkan.enumerate_device_extension_properties(physical_device, ""));
+  span.fold(
+    span.appended(required_groups(physical_device), optional_groups(physical_device, listed)),
+    Enabled { next = vulkan.absent(), extensions = vulkan.absent() },
+    lambda (so_far: Enabled, group: Group) => if (group.offered) joined(so_far, group) else so_far,
+  )
 );
 
-# The features that `required` names, then those of ray tracing, cooperative
-# matrices and bfloat16 where the device offers them. Each is a struct of its
-# own: the spec forbids `Vulkan12Features` beside them.
-enabled_next (physical_device: vulkan.PhysicalDevice) {IO} Span(vulkan.DeviceCreateInfoNext) = span.appended(
-  span.appended(array.span(required_next), if (traces(physical_device)) array.span(ray_next) else vulkan.absent()),
-  span.appended(
-    if (has_cooperative_matrix(physical_device)) vulkan.only(cooperative_matrix_next) else vulkan.absent(),
-    if (has_bfloat16(physical_device)) vulkan.only(bfloat16_next) else vulkan.absent(),
-  ),
-);
+# What a device is asked for: the `extensions` it lists, whether it `offered`
+# them and their features, and the `next` that turns the features on. Each
+# struct of features is of its own: the spec forbids `Vulkan12Features` beside
+# them.
+Group = struct {
+  extensions: Span(Text),
+  offered: bool,
+  next: Span(Feature),
+};
 
-# The extensions of the features that `enabled_next` turns on.
-enabled_extensions (physical_device: vulkan.PhysicalDevice) {IO} Span(Text) = span.appended(
-  if (traces(physical_device)) array.span(ray_extensions) else vulkan.absent(),
-  span.appended(
-    if (has_cooperative_matrix(physical_device)) vulkan.only(cooperative_matrix_extension) else vulkan.absent(),
-    if (has_bfloat16(physical_device)) vulkan.only(bfloat16_extension) else vulkan.absent(),
-  ),
-);
+Enabled = struct { next: Span(Feature), extensions: Span(Text) };
 
-# The core features that `required` names.
+# The core features that `has_core` names.
 enabled_core = vulkan.PhysicalDeviceFeatures {
   robust_buffer_access = false,
   full_draw_index_uint_32 = false,
@@ -101,25 +101,13 @@ enabled_core = vulkan.PhysicalDeviceFeatures {
 #
 # What a device may offer
 #
-traces (physical_device: vulkan.PhysicalDevice) {IO} bool = lists(physical_device, array.span(ray_extensions)) and vulkan.get_physical_device_acceleration_structure_features_khr(physical_device).acceleration_structure and vulkan.get_physical_device_ray_query_features_khr(physical_device).ray_query and vulkan.get_physical_device_ray_tracing_pipeline_features_khr(physical_device).ray_tracing_pipeline;
+joined (so_far: Enabled, group: Group) Enabled = Enabled { next = span.appended(so_far.next, group.next), extensions = span.appended(so_far.extensions, group.extensions) };
 
-has_cooperative_matrix (physical_device: vulkan.PhysicalDevice) {IO} bool = lists(physical_device, array.span([cooperative_matrix_extension])) and vulkan.get_physical_device_cooperative_matrix_features_khr(physical_device).cooperative_matrix;
+lists (listed: Span(vulkan.ExtensionProperties), names: Span(Text)) bool = span.all(names, lambda (name: Text) => span.any(listed, lambda (it: vulkan.ExtensionProperties) => it.extension_name == name));
 
-has_bfloat16 (physical_device: vulkan.PhysicalDevice) {IO} bool = lists(physical_device, array.span([bfloat16_extension])) and vulkan.get_physical_device_shader_bfloat_16_features_khr(physical_device).shader_b_float_16_type and vulkan.get_physical_device_shader_bfloat_16_features_khr(physical_device).shader_b_float_16_cooperative_matrix;
-
-lists (physical_device: vulkan.PhysicalDevice, names: Span(Text)) {IO} bool = (
-  listed = check(vulkan.enumerate_device_extension_properties(physical_device, ""));
-  span.all(names, lambda (name: Text) => span.any(listed, lambda (it: vulkan.ExtensionProperties) => it.extension_name == name))
-);
-
-has_memory_model (physical_device: vulkan.PhysicalDevice) {IO} bool = (
-  model = vulkan.get_physical_device_vulkan_memory_model_features(physical_device);
-  model.vulkan_memory_model and model.vulkan_memory_model_device_scope
-);
-
-has_subgroup_size_control (physical_device: vulkan.PhysicalDevice) {IO} bool = (
-  control = vulkan.get_physical_device_subgroup_size_control_features(physical_device);
-  control.subgroup_size_control and control.compute_full_subgroups
+has_core (physical_device: vulkan.PhysicalDevice) bool = (
+  core = vulkan.get_physical_device_features_2(physical_device).features;
+  core.shader_int_64 and core.shader_int_16 and core.texture_compression_bc and core.geometry_shader and core.fragment_stores_and_atomics and core.shader_sampled_image_array_dynamic_indexing
 );
 
 #
@@ -127,103 +115,170 @@ has_subgroup_size_control (physical_device: vulkan.PhysicalDevice) {IO} bool = (
 #
 Feature = vulkan.DeviceCreateInfoNext;
 
-ray_extensions = ["VK_KHR_deferred_host_operations", "VK_KHR_acceleration_structure", "VK_KHR_ray_query", "VK_KHR_ray_tracing_pipeline"];
+needed (offered: bool, next: Feature) Group = Group { extensions = vulkan.absent(), offered = offered, next = vulkan.only(next) };
 
-cooperative_matrix_extension = "VK_KHR_cooperative_matrix";
+required_groups (physical_device: vulkan.PhysicalDevice) Span(Group) = array.span(
+  [
+    needed(
+      vulkan.get_physical_device_buffer_device_address_features(physical_device).buffer_device_address,
+      Feature.PhysicalDeviceBufferDeviceAddressFeatures {
+        it = vulkan.PhysicalDeviceBufferDeviceAddressFeatures {
+          buffer_device_address = true,
+          buffer_device_address_capture_replay = false,
+          buffer_device_address_multi_device = false,
+        },
+      },
+    ),
+    needed(
+      vulkan.get_physical_device_descriptor_indexing_features(physical_device).shader_sampled_image_array_non_uniform_indexing,
+      Feature.PhysicalDeviceDescriptorIndexingFeatures {
+        it = vulkan.PhysicalDeviceDescriptorIndexingFeatures {
+          shader_input_attachment_array_dynamic_indexing = false,
+          shader_uniform_texel_buffer_array_dynamic_indexing = false,
+          shader_storage_texel_buffer_array_dynamic_indexing = false,
+          shader_uniform_buffer_array_non_uniform_indexing = false,
+          shader_sampled_image_array_non_uniform_indexing = true,
+          shader_storage_buffer_array_non_uniform_indexing = false,
+          shader_storage_image_array_non_uniform_indexing = false,
+          shader_input_attachment_array_non_uniform_indexing = false,
+          shader_uniform_texel_buffer_array_non_uniform_indexing = false,
+          shader_storage_texel_buffer_array_non_uniform_indexing = false,
+          descriptor_binding_uniform_buffer_update_after_bind = false,
+          descriptor_binding_sampled_image_update_after_bind = false,
+          descriptor_binding_storage_image_update_after_bind = false,
+          descriptor_binding_storage_buffer_update_after_bind = false,
+          descriptor_binding_uniform_texel_buffer_update_after_bind = false,
+          descriptor_binding_storage_texel_buffer_update_after_bind = false,
+          descriptor_binding_update_unused_while_pending = false,
+          descriptor_binding_partially_bound = false,
+          descriptor_binding_variable_descriptor_count = false,
+          runtime_descriptor_array = false,
+        },
+      },
+    ),
+    needed(
+      vulkan.get_physical_device_scalar_block_layout_features(physical_device).scalar_block_layout,
+      Feature.PhysicalDeviceScalarBlockLayoutFeatures { it = vulkan.PhysicalDeviceScalarBlockLayoutFeatures { scalar_block_layout = true } },
+    ),
+    needed(
+      (
+        model = vulkan.get_physical_device_vulkan_memory_model_features(physical_device);
+        model.vulkan_memory_model and model.vulkan_memory_model_device_scope
+      ),
+      Feature.PhysicalDeviceVulkanMemoryModelFeatures {
+        it = vulkan.PhysicalDeviceVulkanMemoryModelFeatures {
+          vulkan_memory_model = true,
+          vulkan_memory_model_device_scope = true,
+          vulkan_memory_model_availability_visibility_chains = false,
+        },
+      },
+    ),
+    needed(
+      vulkan.get_physical_device_shader_demote_to_helper_invocation_features(physical_device).shader_demote_to_helper_invocation,
+      Feature.PhysicalDeviceShaderDemoteToHelperInvocationFeatures {
+        it = vulkan.PhysicalDeviceShaderDemoteToHelperInvocationFeatures { shader_demote_to_helper_invocation = true },
+      },
+    ),
+    needed(
+      (
+        control = vulkan.get_physical_device_subgroup_size_control_features(physical_device);
+        control.subgroup_size_control and control.compute_full_subgroups
+      ),
+      Feature.PhysicalDeviceSubgroupSizeControlFeatures {
+        it = vulkan.PhysicalDeviceSubgroupSizeControlFeatures { subgroup_size_control = true, compute_full_subgroups = true },
+      },
+    ),
+    needed(
+      vulkan.get_physical_device_dynamic_rendering_features(physical_device).dynamic_rendering,
+      Feature.PhysicalDeviceDynamicRenderingFeatures { it = vulkan.PhysicalDeviceDynamicRenderingFeatures { dynamic_rendering = true } },
+    ),
+    needed(
+      vulkan.get_physical_device_synchronization_2_features(physical_device).synchronization_2,
+      Feature.PhysicalDeviceSynchronization2Features { it = vulkan.PhysicalDeviceSynchronization2Features { synchronization_2 = true } },
+    ),
+    needed(
+      vulkan.get_physical_device_16_bit_storage_features(physical_device).storage_buffer_16_bit_access,
+      Feature.PhysicalDevice16BitStorageFeatures {
+        it = vulkan.PhysicalDevice16BitStorageFeatures {
+          storage_buffer_16_bit_access = true,
+          uniform_and_storage_buffer_16_bit_access = false,
+          storage_push_constant_16 = false,
+          storage_input_output_16 = false,
+        },
+      },
+    ),
+    needed(
+      vulkan.get_physical_device_shader_float_16_int_8_features(physical_device).shader_float_16,
+      Feature.PhysicalDeviceShaderFloat16Int8Features {
+        it = vulkan.PhysicalDeviceShaderFloat16Int8Features { shader_float_16 = true, shader_int_8 = false },
+      },
+    ),
+  ],
+);
 
-bfloat16_extension = "VK_KHR_shader_bfloat16";
+optional_groups (physical_device: vulkan.PhysicalDevice, listed: Span(vulkan.ExtensionProperties)) Span(Group) = array.span([ray_tracing(physical_device, listed), cooperative_matrix(physical_device, listed), bfloat16(physical_device, listed)]);
 
-required_next = [
-  Feature.PhysicalDeviceBufferDeviceAddressFeatures {
-    it = vulkan.PhysicalDeviceBufferDeviceAddressFeatures {
-      buffer_device_address = true,
-      buffer_device_address_capture_replay = false,
-      buffer_device_address_multi_device = false,
-    },
-  },
-  Feature.PhysicalDeviceDescriptorIndexingFeatures {
-    it = vulkan.PhysicalDeviceDescriptorIndexingFeatures {
-      shader_input_attachment_array_dynamic_indexing = false,
-      shader_uniform_texel_buffer_array_dynamic_indexing = false,
-      shader_storage_texel_buffer_array_dynamic_indexing = false,
-      shader_uniform_buffer_array_non_uniform_indexing = false,
-      shader_sampled_image_array_non_uniform_indexing = true,
-      shader_storage_buffer_array_non_uniform_indexing = false,
-      shader_storage_image_array_non_uniform_indexing = false,
-      shader_input_attachment_array_non_uniform_indexing = false,
-      shader_uniform_texel_buffer_array_non_uniform_indexing = false,
-      shader_storage_texel_buffer_array_non_uniform_indexing = false,
-      descriptor_binding_uniform_buffer_update_after_bind = false,
-      descriptor_binding_sampled_image_update_after_bind = false,
-      descriptor_binding_storage_image_update_after_bind = false,
-      descriptor_binding_storage_buffer_update_after_bind = false,
-      descriptor_binding_uniform_texel_buffer_update_after_bind = false,
-      descriptor_binding_storage_texel_buffer_update_after_bind = false,
-      descriptor_binding_update_unused_while_pending = false,
-      descriptor_binding_partially_bound = false,
-      descriptor_binding_variable_descriptor_count = false,
-      runtime_descriptor_array = false,
-    },
-  },
-  Feature.PhysicalDeviceScalarBlockLayoutFeatures { it = vulkan.PhysicalDeviceScalarBlockLayoutFeatures { scalar_block_layout = true } },
-  Feature.PhysicalDeviceVulkanMemoryModelFeatures {
-    it = vulkan.PhysicalDeviceVulkanMemoryModelFeatures {
-      vulkan_memory_model = true,
-      vulkan_memory_model_device_scope = true,
-      vulkan_memory_model_availability_visibility_chains = false,
-    },
-  },
-  Feature.PhysicalDeviceShaderDemoteToHelperInvocationFeatures {
-    it = vulkan.PhysicalDeviceShaderDemoteToHelperInvocationFeatures { shader_demote_to_helper_invocation = true },
-  },
-  Feature.PhysicalDeviceSubgroupSizeControlFeatures {
-    it = vulkan.PhysicalDeviceSubgroupSizeControlFeatures { subgroup_size_control = true, compute_full_subgroups = true },
-  },
-  Feature.PhysicalDeviceDynamicRenderingFeatures { it = vulkan.PhysicalDeviceDynamicRenderingFeatures { dynamic_rendering = true } },
-  Feature.PhysicalDeviceSynchronization2Features { it = vulkan.PhysicalDeviceSynchronization2Features { synchronization_2 = true } },
-  Feature.PhysicalDevice16BitStorageFeatures {
-    it = vulkan.PhysicalDevice16BitStorageFeatures {
-      storage_buffer_16_bit_access = true,
-      uniform_and_storage_buffer_16_bit_access = false,
-      storage_push_constant_16 = false,
-      storage_input_output_16 = false,
-    },
-  },
-  Feature.PhysicalDeviceShaderFloat16Int8Features {
-    it = vulkan.PhysicalDeviceShaderFloat16Int8Features { shader_float_16 = true, shader_int_8 = false },
-  },
-];
+ray_tracing (physical_device: vulkan.PhysicalDevice, listed: Span(vulkan.ExtensionProperties)) Group = (
+  extensions = array.span(["VK_KHR_deferred_host_operations", "VK_KHR_acceleration_structure", "VK_KHR_ray_query", "VK_KHR_ray_tracing_pipeline"]);
+  Group {
+    extensions = extensions,
+    offered = lists(listed, extensions) and vulkan.get_physical_device_acceleration_structure_features_khr(physical_device).acceleration_structure and vulkan.get_physical_device_ray_query_features_khr(physical_device).ray_query and vulkan.get_physical_device_ray_tracing_pipeline_features_khr(physical_device).ray_tracing_pipeline,
+    next = array.span(
+      [
+        Feature.PhysicalDeviceAccelerationStructureFeaturesKHR {
+          it = vulkan.PhysicalDeviceAccelerationStructureFeaturesKHR {
+            acceleration_structure = true,
+            acceleration_structure_capture_replay = false,
+            acceleration_structure_indirect_build = false,
+            acceleration_structure_host_commands = false,
+            descriptor_binding_acceleration_structure_update_after_bind = false,
+          },
+        },
+        Feature.PhysicalDeviceRayQueryFeaturesKHR { it = vulkan.PhysicalDeviceRayQueryFeaturesKHR { ray_query = true } },
+        Feature.PhysicalDeviceRayTracingPipelineFeaturesKHR {
+          it = vulkan.PhysicalDeviceRayTracingPipelineFeaturesKHR {
+            ray_tracing_pipeline = true,
+            ray_tracing_pipeline_shader_group_handle_capture_replay = false,
+            ray_tracing_pipeline_shader_group_handle_capture_replay_mixed = false,
+            ray_tracing_pipeline_trace_rays_indirect = false,
+            ray_traversal_primitive_culling = false,
+          },
+        },
+      ],
+    ),
+  }
+);
 
-ray_next = [
-  Feature.PhysicalDeviceAccelerationStructureFeaturesKHR {
-    it = vulkan.PhysicalDeviceAccelerationStructureFeaturesKHR {
-      acceleration_structure = true,
-      acceleration_structure_capture_replay = false,
-      acceleration_structure_indirect_build = false,
-      acceleration_structure_host_commands = false,
-      descriptor_binding_acceleration_structure_update_after_bind = false,
-    },
-  },
-  Feature.PhysicalDeviceRayQueryFeaturesKHR { it = vulkan.PhysicalDeviceRayQueryFeaturesKHR { ray_query = true } },
-  Feature.PhysicalDeviceRayTracingPipelineFeaturesKHR {
-    it = vulkan.PhysicalDeviceRayTracingPipelineFeaturesKHR {
-      ray_tracing_pipeline = true,
-      ray_tracing_pipeline_shader_group_handle_capture_replay = false,
-      ray_tracing_pipeline_shader_group_handle_capture_replay_mixed = false,
-      ray_tracing_pipeline_trace_rays_indirect = false,
-      ray_traversal_primitive_culling = false,
-    },
-  },
-];
+cooperative_matrix (physical_device: vulkan.PhysicalDevice, listed: Span(vulkan.ExtensionProperties)) Group = (
+  extensions = vulkan.only("VK_KHR_cooperative_matrix");
+  Group {
+    extensions = extensions,
+    offered = lists(listed, extensions) and vulkan.get_physical_device_cooperative_matrix_features_khr(physical_device).cooperative_matrix,
+    next = vulkan.only(
+      Feature.PhysicalDeviceCooperativeMatrixFeaturesKHR {
+        it = vulkan.PhysicalDeviceCooperativeMatrixFeaturesKHR { cooperative_matrix = true, cooperative_matrix_robust_buffer_access = false },
+      },
+    ),
+  }
+);
 
-cooperative_matrix_next = Feature.PhysicalDeviceCooperativeMatrixFeaturesKHR {
-  it = vulkan.PhysicalDeviceCooperativeMatrixFeaturesKHR { cooperative_matrix = true, cooperative_matrix_robust_buffer_access = false },
-};
-
-bfloat16_next = Feature.PhysicalDeviceShaderBfloat16FeaturesKHR {
-  it = vulkan.PhysicalDeviceShaderBfloat16FeaturesKHR {
-    shader_b_float_16_type = true,
-    shader_b_float_16_dot_product = false,
-    shader_b_float_16_cooperative_matrix = true,
-  },
-};
+bfloat16 (physical_device: vulkan.PhysicalDevice, listed: Span(vulkan.ExtensionProperties)) Group = (
+  extensions = vulkan.only("VK_KHR_shader_bfloat16");
+  Group {
+    extensions = extensions,
+    offered =
+      lists(listed, extensions) and (
+        bfloat16 = vulkan.get_physical_device_shader_bfloat_16_features_khr(physical_device);
+        bfloat16.shader_b_float_16_type and bfloat16.shader_b_float_16_cooperative_matrix
+      ),
+    next = vulkan.only(
+      Feature.PhysicalDeviceShaderBfloat16FeaturesKHR {
+        it = vulkan.PhysicalDeviceShaderBfloat16FeaturesKHR {
+          shader_b_float_16_type = true,
+          shader_b_float_16_dot_product = false,
+          shader_b_float_16_cooperative_matrix = true,
+        },
+      },
+    ),
+  }
+);
