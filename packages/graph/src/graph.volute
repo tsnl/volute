@@ -53,6 +53,7 @@ import {
   std.hash { Hash }
   std.list
   std.math
+  std.option
   std.reflect
   std.reflect { Info }
   std.span
@@ -95,15 +96,13 @@ cast [T: Type] (U: Type, it: Flow(T)) Flow(U) = (
 
 # The field `name` of each `T`, which is an `F`.
 field [T: Type] (F: Type, it: Flow(T), name: Text) Flow(F) = match (reflect.of(T)) {
-  Info.Struct { fields } => match (list.find(fields, lambda (one: reflect.Field) => one.name == name)) {
-    Option(reflect.Field).Some { value } => (
-      whole = look(it.node).shape;
-      last = span.len(whole) - 1;
-      part = sliced(it.node, last, value.offset / 4, reflect.size_of(F) / 4);
-      flow(if (span.len(inner(F)) == 0) reshaped(part, span.subspan(whole, 0, last)) else part)
-    ),
-    Option(reflect.Field).None => trap(),
-  },
+  Info.Struct { fields } => (
+    value = option.unwrap(list.find(fields, lambda (one: reflect.Field) => one.name == name));
+    whole = look(it.node).shape;
+    last = span.len(whole) - 1;
+    part = sliced(it.node, last, value.offset / 4, reflect.size_of(F) / 4);
+    flow(if (span.len(inner(F)) == 0) reshaped(part, span.subspan(whole, 0, last)) else part)
+  ),
   _ => trap(),
 };
 
