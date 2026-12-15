@@ -1302,7 +1302,7 @@ struct_code (registry: Registry, record: Text, is_taken: bool, is_given: bool) T
         record,
         bare,
         if (holding.c_name == "") "" else "    size_t noted = call->noted_count;\n",
-        each(list.keep(all, lambda (member: Field) => member.values != ""), lambda (member: Field) => fmt("    out->{} = {};\n", member.c_name, member.values)),
+        stamp(all, "out->"),
         each(
           kept_members,
           lambda (member: Field) => taken_code(
@@ -1639,7 +1639,7 @@ command_code (registry: Registry, command: Command) Text = (
         ),
       ),
       each(inputs, lambda (param: Field) => fmt("    {} vk_{} = {{0}};\n", param.declared, param.c_name)),
-      each(list.keep(inputs, lambda (param: Field) => param.values != ""), lambda (param: Field) => fmt("    vk_{} = {};\n", param.c_name, param.values)),
+      stamp(inputs, "vk_"),
       each(
         taken,
         lambda (param: Field) => taken_code(
@@ -1751,8 +1751,8 @@ output_code (registry: Registry, command: Command, output: Output, fails: bool) 
   Output.One { made } =>
     if (!is_handle(registry, made.type)) text.join(
       [
-        fmt("    {} made;\n    memset(&made, 0, sizeof made);\n{}", made.type, stamp(registry, made.type, "made")),
-        if (command.link == "") "" else fmt("    {} link;\n    memset(&link, 0, sizeof link);\n{}    made.pNext = &link;\n", command.link, stamp(registry, command.link, "link")),
+        fmt("    {} made;\n    memset(&made, 0, sizeof made);\n{}", made.type, stamp(members(registry, made.type), "made.")),
+        if (command.link == "") "" else fmt("    {} link;\n    memset(&link, 0, sizeof link);\n{}    made.pNext = &link;\n", command.link, stamp(members(registry, command.link), "link.")),
         fmt(
           "    {};\n    from_{}(out, &{});\n",
           call_text(command, output, "&made", ""),
@@ -1802,17 +1802,15 @@ output_code (registry: Registry, command: Command, output: Output, fails: bool) 
   ),
 };
 
-# The lines that write what says which record `variable` is.
-stamp (registry: Registry, record: Text, variable: Text) Text = each(
-  list.keep(members(registry, record), lambda (member: Field) => member.values != ""),
-  lambda (member: Field) => fmt("    {}.{} = {};\n", variable, member.c_name, member.values),
+# The lines that write what each of `fields` is always given, to `target`
+# and its name.
+stamp (fields: List(Field), target: Text) Text = each(
+  list.keep(fields, lambda (field: Field) => field.values != ""),
+  lambda (field: Field) => fmt("    {}{} = {};\n", target, field.c_name, field.values),
 );
 
 # The same, of each of the `count` records that `made` points to.
-stamp_each (registry: Registry, record: Text) Text = each(
-  list.keep(members(registry, record), lambda (member: Field) => member.values != ""),
-  lambda (member: Field) => fmt("    for (uint32_t i = 0; i < count; ++i) made[i].{} = {};\n", member.c_name, member.values),
-);
+stamp_each (registry: Registry, record: Text) Text = stamp(members(registry, record), "for (uint32_t i = 0; i < count; ++i) made[i].");
 
 # What the C of a command writes where Vulkan's `result` is an error: the
 # `Err` of a `Result`.
