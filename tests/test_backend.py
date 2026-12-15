@@ -2559,6 +2559,16 @@ class BackendTests(unittest.TestCase):
                 "main = lambda () Box(Box(Type)) => Box(Box(Type)) { value = Box(Type) { value = i32 } };"
             )
         self.assertEqual(raised.exception.id, "invalid-entry")
+        # However many types come before it, a `Type` inside is found.
+        wide = "".join(f"N{i} = struct {{ a: i32 }};\n" for i in range(64))
+        fields = ", ".join(f"f{i}: N{i}" for i in range(64))
+        with self.assertRaises(UserError) as raised:
+            elaborate_text(
+                wide + "Box = lambda (T: Type) => struct { value: T };\n"
+                f"Wide = lambda (T: Type) => struct {{ {fields}, last: Box(T) }};\n"
+                "main = lambda () Wide(Type) => trap();"
+            )
+        self.assertEqual(raised.exception.id, "invalid-entry")
 
         with self.assertRaises(UserError) as raised:
             elaborate_text(

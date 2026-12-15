@@ -389,7 +389,7 @@ def is_pending(value: Value) -> bool:
 def is_static_only(type_: Value) -> bool:
     """Whether values of `type_` exist only while compiling: a type, a
     function that needs an argument known then, or something that holds one."""
-    return static_only(type_, set())
+    return static_only(type_, set(), 0)
 
 
 def key_of(value: Value) -> object:
@@ -1056,7 +1056,7 @@ def literal_key(literal: Literal_) -> object:
     return struct.pack("<d", literal) if isinstance(literal, float) else literal
 
 
-def static_only(type_: Value, seen: set[tuple[object, ...]]) -> bool:
+def static_only(type_: Value, seen: set[tuple[object, ...]], depth: int) -> bool:
     type_ = force(type_)
     match type_:
         case PrimValue(primitive=primitive, arguments=arguments):
@@ -1065,26 +1065,25 @@ def static_only(type_: Value, seen: set[tuple[object, ...]]) -> bool:
             if primitive is TYPE_PRIMITIVES["Phantom"] or primitive is IO.primitive:
                 return False
             if primitive is TYPE_PRIMITIVES["And"]:
-                return any(static_only(a, seen) for a in arguments)
-            return any(static_only(a, seen) for a in arguments[:1])
+                return any(static_only(a, seen, depth) for a in arguments)
+            return any(static_only(a, seen, depth) for a in arguments[:1])
         case PiValue(node=node, env=env):
             if any(p.is_square or p.name.is_static for p in node.params):
                 return True
             inner, _, types = open_params(node.params, env)
-            return any(static_only(t, seen) for t in types) or static_only(
-                evaluate(node.result, inner), seen
+            return any(static_only(t, seen, depth) for t in types) or static_only(
+                evaluate(node.result, inner), seen, depth
             )
         case DataValue(node=node, env=env):
-            key: tuple[object, ...] = (
-                node,
-                *(id(force(lookup(env, name))) for name in free_names(node)),
-            )
-            if len(seen) >= 64 or key in seen:
+            # The values themselves, not their ids: a value freed during the
+            # walk gives its id to the next one made.
+            key = (node, *map(force, captured(node, env)))
+            if depth >= 32 or key in seen:
                 return False
             seen.add(key)
             try:
                 return any(
-                    decl.name.is_static or static_only(field_type, seen)
+                    decl.name.is_static or static_only(field_type, seen, depth + 1)
                     for case in range(len(node.cases))
                     for decl, field_type, _ in field_types(DataValue(node, env), case)
                 )
