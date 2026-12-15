@@ -23,15 +23,16 @@ quads.gltf
   texture 3: BC5 256x256, levels of 65536 16384 4096 1024 256 64 16 16 16 bytes, wrapping repeat and repeat
   texture 4: BC5 256x256, levels of 65536 16384 4096 1024 256 64 16 16 16 bytes, wrapping repeat and repeat
   texture 5: BC1 sRGB 2x2, levels of 8 8 bytes, wrapping clamp and mirror
-150 triangles of each of four materials
-  1800 vertices and 600 triangles of 4 materials, as the model places them: true
+150 triangles of each of five materials
+  2250 vertices and 750 triangles of 5 materials, as the model places them: true
   each flagged in the tree as its material is: true
-  6 clusters, 3 single-sided, of the triangles that are not cards, in the order of the leaves: true; spheres around them: true
+  8 clusters, 5 single-sided, of the triangles that are not cards, in the order of the leaves: true; spheres around them: true
   300 cards, 150 single-sided, in the order of the leaves: true
   material 0: textures 0 0 1 0, cutoff 0, normals scaled by 0
   material 1: textures 0 0 1 0, cutoff 0, normals scaled by 0
   material 2: textures 0 0 1 0, cutoff 0.5, normals scaled by 0
   material 3: textures 0 0 1 0, cutoff 0.5, normals scaled by 0
+  material 4: textures 0 0 1 0, cutoff 0, normals scaled by 0
   texture 0: BC1 sRGB 1x1, levels of 8 bytes, wrapping repeat and repeat: ff ff ff ff aa aa aa aa
   texture 1: BC5 1x1, levels of 16 bytes, wrapping repeat and repeat: 80 80 49 92 24 49 92 24 80 80 49 92 24 49 92 24
 cards alone

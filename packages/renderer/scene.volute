@@ -4,7 +4,7 @@
 # leaves, single-sided first; and the textures that its materials read. Of
 # BoxTextured, which has no cards, of quads.gltf, which has cards and other
 # triangles and a texture of each kind, and of models made here: triangles
-# of four materials, cards alone, and nothing.
+# of five materials, one a MASK of cutoff 0, cards alone, and nothing.
 
 import {
   bvh
@@ -31,7 +31,7 @@ main () {IO} = (
   };
   print(read("BoxTextured/BoxTextured.gltf"));
   print(read("quads.gltf"));
-  print(made("150 triangles of each of four materials", scattered(array.span([plain(Alpha.Opaque, false), plain(Alpha.Opaque, true), plain(Alpha.Mask { cutoff = 0.5 }, false), plain(Alpha.Blend, true)]), 150)));
+  print(made("150 triangles of each of five materials", scattered(array.span([plain(Alpha.Opaque, false), plain(Alpha.Opaque, true), plain(Alpha.Mask { cutoff = 0.5 }, false), plain(Alpha.Blend, true), plain(Alpha.Mask { cutoff = 0.0 }, false)]), 150)));
   print(made("cards alone", scattered(array.span([plain(Alpha.Mask { cutoff = 0.5 }, false), plain(Alpha.Blend, true)]), 10)));
   print(made("nothing", scattered(span.empty(), 0)));
   # A card of soft dots, whose base colour factor halves their alpha and
@@ -200,13 +200,14 @@ flagged (model: Model, it: Scene, wanted: u32) Span(u32) = list.to_span(list.kee
 # of the tree, the fourth of its twelve words.
 leaf_order (it: Scene) Span(u32) = span.build(span.len(it.tree.triangles) / 12, lambda (index: usize) => it.tree.triangles[12 * index + 3]);
 
-# The flags of the scene's `triangle`: tested where its material masks or
-# blends, and single-sided where it is not double-sided.
+# The flags of the scene's `triangle`: tested where its material masks at a
+# cutoff above 0 or blends, and single-sided where it is not double-sided.
 flags_of (model: Model, it: Scene, triangle: u32) u32 = (
   material = model.materials[usize(it.triangles[usize(triangle)][3])];
   match (material.alpha) {
     Alpha.Opaque => 0,
-    _ => bvh.tested,
+    Alpha.Mask { cutoff } => if (cutoff > 0.0) bvh.tested else 0,
+    Alpha.Blend => bvh.tested,
   } | (if (material.double_sided) 0 else bvh.single_sided)
 );
 
