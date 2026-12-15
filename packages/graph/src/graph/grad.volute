@@ -1,0 +1,108 @@
+export { grad, grads }
+
+import {
+  graph { Flow, Value, Node, Op, Function, Folder, flow, look, only, reshaped, transposed, filled, mapped_with, folded, scalar, fold_of }
+  graph.shape { numel }
+  std.list
+  std.list { List }
+  std.map
+  std.map { Map }
+  std.span
+}
+
+#
+# Public API
+#
+# How much `loss`, which is one number, changes with each number of `wrt`:
+# a value of the same graph, so it is lowered and run as any other, and has
+# a slope of its own.
+grad [T: Type] (loss: Flow(f32), wrt: Flow(T)) Flow(T) = grads(loss, only(wrt))[0];
+
+# The same for each of `wrts`, in one walk back from `loss`.
+grads [T: Type] (loss: Flow(f32), wrts: Span(Flow(T))) Span(Flow(T)) =
+  if (numel(look(loss.node).shape) != 1)
+    trap()
+  else (
+    walk = walked(Walk { seen = the(Map(u64, bool), map.empty()), order = list.empty(Value) }, loss.node);
+    slopes = list.fold(
+      walk.order,
+      map.put(the(Map(u64, Value), map.empty()), look(loss.node).hash, filled(look(loss.node).shape, 1.0)),
+      back,
+    );
+    span.map(
+      wrts,
+      lambda (wrt: Flow(T)) Flow(T) => flow(
+        match (map.get(slopes, look(wrt.node).hash)) {
+          Option(Value).Some { value } => value,
+          Option(Value).None => filled(look(wrt.node).shape, 0.0),
+        },
+      ),
+    )
+  );
+
+#
+# Walking back
+#
+# The values that `loss` is made of, each before those it is made of.
+Walk = struct { seen: Map(u64, bool), order: List(Value) };
+
+walked (walk: Walk, value: Value) Walk =
+  if (map.has(walk.seen, look(value).hash))
+    walk
+  else match (walk) {
+    Walk { seen, order } => match (span.fold(look(value).inputs, Walk { seen = map.put(seen, look(value).hash, true), order = order }, walked)) {
+      Walk { seen = after, order = before } => Walk { seen = after, order = list.cons(value, before) },
+    },
+  };
+
+# `slopes`, with what the slope of `value` adds to that of each value it is
+# made of.
+back (slopes: Map(u64, Value), value: Value) Map(u64, Value) = match (map.get(slopes, look(value).hash)) {
+  Option(Value).None => slopes,
+  Option(Value).Some { value = slope } => (
+    it = look(value);
+    passed = passed_back(it, value, slope);
+    span.fold(
+      span.build(span.len(passed), lambda (index: usize) => index),
+      slopes,
+      lambda (so_far: Map(u64, Value), index: usize) => added(so_far, it.inputs[index], passed[index]),
+    )
+  ),
+};
+
+added (slopes: Map(u64, Value), to: Value, slope: Value) Map(u64, Value) = map.put(
+  slopes,
+  look(to).hash,
+  match (map.get(slopes, look(to).hash)) {
+    Option(Value).Some { value } => mapped_with(Function.Add, value, slope),
+    Option(Value).None => slope,
+  },
+);
+
+# The slope of each value that `it` is made of, from the slope of `it`: none
+# for a value made of no other.
+passed_back (it: Node, value: Value, slope: Value) Span(Value) = match (it.op) {
+  Op.Map { f } => scalar(f).slopes(it.inputs, value, slope),
+  Op.Reduce { f, axis } => only(fold_of(f).slope(it.inputs[0], value, slope, axis)),
+  Op.Reshape => only(reshaped(slope, look(it.inputs[0]).shape)),
+  Op.Transpose { first, second } => only(transposed(slope, first, second)),
+  Op.Broadcast => only(unstretched(slope, look(it.inputs[0]).shape)),
+  Op.Slice => trap(),
+  Op.Custom => trap(),
+  _ => span.empty(),
+};
+
+# A slope of a stretched value, for the value before it was stretched to the
+# shape of `slope` from `dims`: what a number was repeated to is summed.
+unstretched (slope: Value, dims: Span(usize)) Value = (
+  whole = look(slope).shape;
+  added_axes = span.len(whole) - span.len(dims);
+  reshaped(
+    span.fold(
+      span.build(span.len(whole), lambda (axis: usize) => axis),
+      slope,
+      lambda (so_far: Value, axis: usize) => if (axis < added_axes or dims[axis - added_axes] != whole[axis]) folded(Folder.Sum, so_far, axis) else so_far,
+    ),
+    dims,
+  )
+);

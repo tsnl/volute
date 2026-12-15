@@ -1,47 +1,63 @@
+# A graph is values made of values, lowered to a program and run on the
+# host: stretched sums, views that copy nothing, folds, a product of
+# matrices, and what a program is given when it runs.
+
 import {
-  tensor { Tensor, TensorContext, from_span, ones, t, sum, max, softmax, reshape, matmul }
-  tensor.cpu { Cpu, CpuTensor, allclose }
+  graph
+  graph { Flow, Tensor }
+  graph.cpu
+  graph.program
+  graph.shape
+  std.span
+  std.text
 }
 
 main () {IO} = (
-  cpu = Cpu {};
-  s23 = the(Arr(usize, 2), [2, 3]);
-  s3 = the(Arr(usize, 1), [3]);
-  da = the(Arr(f32, 6), [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
-  db = the(Arr(f32, 3), [10.0, 20.0, 30.0]);
-  a = from_span(cpu, array.span(da), array.span(s23));
-  b = from_span(cpu, array.span(db), array.span(s3));
-  sum_ab = a + b;
-  d_exp = the(Arr(f32, 6), [11.0, 22.0, 33.0, 14.0, 25.0, 36.0]);
-  expect(allclose(sum_ab, from_span(cpu, array.span(d_exp), array.span(s23)), 0.0001));
-  # Zero-copy transpose + reshape on non-contiguous view.
-  at = t(a);
-  s32 = the(Arr(usize, 2), [3, 2]);
-  d_at = the(Arr(f32, 6), [1.0, 4.0, 2.0, 5.0, 3.0, 6.0]);
-  expect(allclose(at, from_span(cpu, array.span(d_at), array.span(s32)), 0.0001));
-  s6 = the(Arr(usize, 1), [6]);
-  expect(allclose(reshape(at, array.span(s6)), from_span(cpu, array.span(d_at), array.span(s6)), 0.0001));
-  # Reductions and softmax.
-  row_sum = sum(a, 1);
-  d_rs = the(Arr(f32, 2), [6.0, 15.0]);
-  s2 = the(Arr(usize, 1), [2]);
-  expect(allclose(row_sum, from_span(cpu, array.span(d_rs), array.span(s2)), 0.0001));
-  row_max = max(a, 1);
-  d_rm = the(Arr(f32, 2), [3.0, 6.0]);
-  expect(allclose(row_max, from_span(cpu, array.span(d_rm), array.span(s2)), 0.0001));
-  probs = softmax(a, 1);
-  ones2 = ones(cpu, array.span(s2));
-  expect(allclose(sum(probs, 1), ones2, 0.0001));
-  # Batched matmul: [2, 2, 3] @ [1, 3, 2] -> [2, 2, 2].
-  sa3 = the(Arr(usize, 3), [2, 2, 3]);
-  sb3 = the(Arr(usize, 3), [1, 3, 2]);
-  d_ba = the(Arr(f32, 12), [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 2.0, 0.0, 1.0, 0.0, 1.0, 2.0]);
-  d_bb = the(Arr(f32, 6), [1.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
-  mm = matmul(from_span(cpu, array.span(d_ba), array.span(sa3)), from_span(cpu, array.span(d_bb), array.span(sb3)));
-  sm3 = the(Arr(usize, 3), [2, 2, 2]);
-  d_mm = the(Arr(f32, 8), [4.0, 5.0, 10.0, 11.0, 3.0, 1.0, 2.0, 3.0]);
-  expect(allclose(mm, from_span(cpu, array.span(d_mm), array.span(sm3)), 0.0001));
-  print("ok\n")
+  a = graph.constant(array.span([the(f32, 1.0), 2.0, 3.0, 4.0, 5.0, 6.0]), array.span([the(usize, 2), 3]));
+  b = graph.constant(array.span([the(f32, 10.0), 20.0, 30.0]), array.span([the(usize, 3)]));
+  print(fmt("{}\n", worked(a + b)));
+  # A view of numbers places them otherwise and copies none, until a view
+  # that is not in order is given another shape.
+  print(fmt("{} {}\n", worked(graph.t(a)), worked(graph.reshape(graph.t(a), array.span([the(usize, 6)])))));
+  print(fmt("{}\n", worked(graph.slice(graph.t(a), 0, 1, 2) * 2.0 - 1.0)));
+  print(fmt("{} {} {}\n", worked(graph.sum(a, 1)), worked(graph.max(a, 1)), worked(graph.sum_all(a))));
+  print(fmt("{}\n", worked(graph.sum_keepdim(a, 0))));
+  print(fmt("{}\n", is_near(graph.sum(graph.softmax(a, 1), 1), array.span([the(f32, 1.0), 1.0]))));
+  # [2, 2, 3] times [1, 3, 2] is [2, 2, 2].
+  left = graph.constant(
+    array.span([the(f32, 1.0), 2.0, 3.0, 4.0, 5.0, 6.0, 2.0, 0.0, 1.0, 0.0, 1.0, 2.0]),
+    array.span([the(usize, 2), 2, 3]),
+  );
+  right = graph.constant(array.span([the(f32, 1.0), 0.0, 0.0, 1.0, 1.0, 1.0]), array.span([the(usize, 1), 3, 2]));
+  print(fmt("{}\n", worked(graph.matmul(left, right))));
+  # The whole of it is one step: a sum of products.
+  print(fmt("{}\n", program.shown(program.of(graph.only(graph.matmul(left, right).node)))));
+  # A value used twice is worked out once.
+  shared = graph.exp(a - a);
+  print(fmt("{}\n", program.shown(program.of(graph.only((shared * shared + shared).node)))));
+  # What a program is given when it runs.
+  x = graph.param(f32, 0, array.span([the(usize, 3)]));
+  doubled = program.of(graph.only((x + x).node));
+  print(fmt("{}\n", ran(cpu.run(doubled, graph.only(graph.tensor(array.span([the(f32, 1.5), 2.0, -4.0]), array.span([the(usize, 3)])))))));
+  print(fmt("{}\n", ran(cpu.run(doubled, span.empty()))))
 );
 
-expect (cond: bool) = if (cond) () else trap();
+# What `it` is, worked out on the host.
+worked (it: Flow(f32)) Text = ran(cpu.run(program.of(graph.only(it.node)), span.empty()));
+
+ran (made: Result(Span(Tensor), Text)) Text = match (made) {
+  Result(Span(Tensor), Text).Ok { value } => fmt(
+    "{}:{}",
+    shape.shown(value[0].dims),
+    text.join_span(span.map(graph.numbers(value[0]), lambda (number: f32) => fmt(" {}", number))),
+  ),
+  Result(Span(Tensor), Text).Err { error } => error,
+};
+
+is_near (it: Flow(f32), wanted: Span(f32)) bool = match (cpu.run(program.of(graph.only(it.node)), span.empty())) {
+  Result(Span(Tensor), Text).Ok { value } => span.all(
+    span.build(span.len(wanted), lambda (index: usize) => graph.numbers(value[0])[index] - wanted[index]),
+    lambda (off: f32) => off < 0.0001 and off > -0.0001,
+  ),
+  Result(Span(Tensor), Text).Err => false,
+};

@@ -853,7 +853,7 @@ Each `.volute` file is a module:
   the package's own name: in the package `geo`, `packages/geo/src/geo.volute`
   is `geo`, and `packages/geo/src/geo/points.volute` is `geo.points`.
 - **Entry-point scripts** (such as `examples/*.volute` or
-  `packages/tensor/app/demo.volute`) are the `src` of a `volute_binary`, or
+  `packages/graph/app/demo.volute`) are the `src` of a `volute_binary`, or
   passed by path to `volute compile`, and cannot be imported.
 - **Standard library namespaces** (`prelude`, `std`, and their submodules) are
   reserved and loaded from `src/volute/lib/`. The prelude

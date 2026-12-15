@@ -6,14 +6,18 @@ filegroup(
     visibility = ["//tests:__pkg__"],
 )
 
+# Values that a program works out when it runs: a graph of them, the program
+# it is lowered to, and that program run on the host.
 volute_library(
-    name = "tensor",
+    name = "graph",
     srcs = glob(["src/**/*.volute"]),
     visibility = ["//visibility:public"],
 )
 
+# `bazelisk run //packages/graph:demo` differentiates a small network and
+# takes a step down its slope.
 volute_binary(
     name = "demo",
     src = "app/demo.volute",
-    deps = [":tensor"],
+    deps = [":graph"],
 )

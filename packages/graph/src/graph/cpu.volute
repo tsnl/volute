@@ -1,0 +1,172 @@
+export { run }
+
+import {
+  graph { Tensor, Data, Kind, Fold, Host, scalar }
+  graph.program { Program, Buffer, Source, View, Step, Folding, Expr, is_dense }
+  graph.shape { numel, strides }
+  std.result
+  std.span
+}
+
+#
+# Public API
+#
+# What `program` gives, worked out on the host: `params` are what it is
+# given, each the tensor of the param of its place. An error where a step has
+# no form on the host: arithmetic is on `f32`, and an operator of the
+# program's own may be for a GPU alone.
+run (program: Program, params: Span(Tensor)) Result(Span(Tensor), Text) = result.map(
+  span.fold(
+    program.steps,
+    given(program, params),
+    lambda (so_far: Result(Span(Data), Text), step: Step) => result.then(so_far, lambda (filled: Span(Data)) => after(filled, step)),
+  ),
+  lambda (filled: Span(Data)) => span.map(
+    program.outputs,
+    lambda (view: View) => Tensor { dims = view.dims, data = gathered(filled[view.buffer], view) },
+  ),
+);
+
+#
+# Buffers
+#
+# The numbers of each buffer before any step: those of a param and of a
+# constant, and none yet of one that a step fills.
+given (program: Program, params: Span(Tensor)) Result(Span(Data), Text) =
+  if (span.all(program.buffers, lambda (buffer: Buffer) => is_given(buffer, params))) Result(Span(Data), Text).Ok {
+    value = span.map(
+      program.buffers,
+      lambda (buffer: Buffer) => match (buffer.source) {
+        Source.Param { slot } => params[slot].data,
+        Source.Const { values } => values,
+        Source.Made => Data.F32 { values = span.empty() },
+      },
+    ),
+  } else Result(Span(Data), Text).Err {
+    error = "a program is given a tensor of the kind and size of each of its params",
+  };
+
+is_given (buffer: Buffer, params: Span(Tensor)) bool = match (buffer.source) {
+  Source.Param { slot } => slot < span.len(params) and length(params[slot].data) == buffer.words and kind_of(params[slot].data) == buffer.kind,
+  _ => true,
+};
+
+length (data: Data) usize = match (data) {
+  Data.F32 { values } => span.len(values),
+  Data.I32 { values } => span.len(values),
+  Data.U32 { values } => span.len(values),
+};
+
+kind_of (data: Data) Kind = match (data) {
+  Data.F32 => Kind.F32,
+  Data.I32 => Kind.I32,
+  Data.U32 => Kind.U32,
+};
+
+# The numbers that `view` has of `data`, one after another.
+gathered (data: Data, view: View) Data = match (data) {
+  Data.F32 { values } => Data.F32 { values = gathered_of(values, view) },
+  Data.I32 { values } => Data.I32 { values = gathered_of(values, view) },
+  Data.U32 { values } => Data.U32 { values = gathered_of(values, view) },
+};
+
+gathered_of [T: Type] (values: Span(T), view: View) Span(T) =
+  if (view.offset == 0 and is_dense(view) and span.len(values) == numel(view.dims))
+    values
+  else (
+    steps = strides(view.dims);
+    span.build(numel(view.dims), lambda (index: usize) => values[word_from(view, view.dims, steps, index, 0, view.offset)])
+  );
+
+# Where in its buffer `view` has the number at the place `index` of a grid of
+# the shape `dims`, which passes over `steps` numbers along each axis.
+word_from (
+  view: View,
+  dims: Span(usize),
+  steps: Span(usize),
+  index: usize,
+  axis: usize,
+  word: usize,
+) usize = if (axis >= span.len(dims)) word else word_from(view, dims, steps, index, axis + 1, word + index / steps[axis] % dims[axis] * view.pitch[axis]);
+
+#
+# Steps
+#
+# The buffers after `step`.
+after (filled: Span(Data), step: Step) Result(Span(Data), Text) = match (step) {
+  Step.Kernel { buffer, domain, loads, expr, fold } =>
+    if (span.all(loads, lambda (view: View) => kind_of(filled[view.buffer]) == Kind.F32)) Result(Span(Data), Text).Ok {
+      value = span.set(filled, buffer, Data.F32 { values = worked(filled, domain, loads, expr, fold) }),
+    } else Result(Span(Data), Text).Err {
+      error = "numbers that are not f32 are moved on a GPU alone",
+    },
+  Step.Custom { buffer, dims, op, inputs } => match (op.run) {
+    Option(Host).Some { value = run_on_host } => (
+      made = run_on_host(span.map(inputs, lambda (view: View) => Tensor { dims = view.dims, data = filled[view.buffer] }));
+      if (made.dims == dims and length(made.data) == numel(dims))
+        Result(Span(Data), Text).Ok { value = span.set(filled, buffer, made.data) }
+      else Result(Span(Data), Text).Err {
+        error = fmt("{} gave a tensor of another shape than it said", op.name),
+      }
+    ),
+    Option(Host).None => Result(Span(Data), Text).Err { error = fmt("{} has no form on the host", op.name) },
+  },
+};
+
+# What a kernel loads from, and the grid it fills: `dims`, with `steps`
+# numbers passed over along each axis, folded along `axis`.
+Site = struct { sources: Span(Span(f32)), loads: Span(View), dims: Span(usize), steps: Span(usize), axis: usize };
+
+worked (
+  filled: Span(Data),
+  domain: Span(usize),
+  loads: Span(View),
+  expr: Expr,
+  fold: Option(Folding),
+) Span(f32) = (
+  sources = span.map(loads, lambda (view: View) => floats(filled[view.buffer]));
+  match (fold) {
+    Option(Folding).None => (
+      at = Site { sources = sources, loads = loads, dims = domain, steps = strides(domain), axis = 0 };
+      span.build(numel(domain), lambda (index: usize) => value_at(expr, at, index, 0))
+    ),
+    Option(Folding).Some { value = folding } => (
+      dims = span.set(domain, folding.axis, 1);
+      at = Site { sources = sources, loads = loads, dims = dims, steps = strides(dims), axis = folding.axis };
+      span.build(
+        numel(dims),
+        lambda (index: usize) => folded_from(folding.f, expr, at, index, domain[folding.axis], 0, folding.f.start),
+      )
+    ),
+  }
+);
+
+floats (data: Data) Span(f32) = match (data) {
+  Data.F32 { values } => values,
+  _ => trap(),
+};
+
+# `expr` at the place `index` of the grid, `along` places further along the
+# axis that is folded.
+value_at (expr: Expr, at: Site, index: usize, along: usize) f32 = match (expr) {
+  Expr.Load { input } => (
+    view = at.loads[input];
+    word = word_from(view, at.dims, at.steps, index, 0, view.offset);
+    at.sources[input][if (along == 0) word else word + along * view.pitch[at.axis]]
+  ),
+  Expr.Number { value } => value,
+  Expr.Apply { f, operands } => f.apply(
+    value_at(operands[0], at, index, along),
+    if (span.len(operands) > 1) value_at(operands[1], at, index, along) else 0.0,
+  ),
+};
+
+folded_from (
+  f: Fold,
+  expr: Expr,
+  at: Site,
+  index: usize,
+  extent: usize,
+  along: usize,
+  so_far: f32,
+) f32 = if (along >= extent) so_far else folded_from(f, expr, at, index, extent, along + 1, scalar(f.step).apply(so_far, value_at(expr, at, index, along)));
