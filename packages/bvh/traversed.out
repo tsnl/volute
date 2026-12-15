@@ -9,3 +9,6 @@ a box from its middle through its corners, edges and faces: 26 of 26 rays hit; t
 a single-sided box from its middle through its corners, edges and faces: 0 of 26 rays hit; the walks find the same: true; each hit is where t, u and v say: true; every hit counts: true
 a box from outside through its corners, edges and faces: 26 of 26 rays hit; the walks find the same: true; each hit is where t, u and v say: true; every hit counts: true
 a single-sided box from outside through its corners, edges and faces: 26 of 26 rays hit; the walks find the same: true; each hit is where t, u and v say: true; every hit counts: true
+a box along its axes, from in it, on it and outside it: 162 of 750 rays hit; the walks find the same: true; each hit is where t, u and v say: true; every hit counts: true
+a single-sided box along its axes, from in it, on it and outside it: 54 of 750 rays hit; the walks find the same: true; each hit is where t, u and v say: true; every hit counts: true
+seeded triangles along the axes through their corners: 2602 of 3000 rays hit; the walks find the same: true; each hit is where t, u and v say: true; every hit counts: true

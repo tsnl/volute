@@ -1,7 +1,7 @@
 # The walks of a built tree find what testing every triangle finds: the
 # same triangle at the same place, over seeded triangles and over a box,
-# with a cut, with single-sided triangles met from both sides, and where
-# triangles meet.
+# with a cut, with single-sided triangles met from both sides, where
+# triangles meet, and along the faces of their boxes.
 
 import {
   bvh
@@ -29,7 +29,11 @@ main () {IO} = (
   print(fmt("a box from its middle through its corners, edges and faces: {}\n", compared(box, outward, keep)));
   print(fmt("a single-sided box from its middle through its corners, edges and faces: {}\n", compared(one_sided, outward, keep)));
   print(fmt("a box from outside through its corners, edges and faces: {}\n", compared(box, inward, keep)));
-  print(fmt("a single-sided box from outside through its corners, edges and faces: {}\n", compared(one_sided, inward, keep)))
+  print(fmt("a single-sided box from outside through its corners, edges and faces: {}\n", compared(one_sided, inward, keep)));
+  aligned = span.build(750, along_axes);
+  print(fmt("a box along its axes, from in it, on it and outside it: {}\n", compared(box, aligned, keep)));
+  print(fmt("a single-sided box along its axes, from in it, on it and outside it: {}\n", compared(one_sided, aligned, keep)));
+  print(fmt("seeded triangles along the axes through their corners: {}\n", compared(triangles, span.build(span.len(triangles.corners), lambda (index: usize) => through_corner(triangles, index)), keep)))
 );
 
 #
@@ -193,6 +197,31 @@ toward (index: usize) Arr(f32, 3) = (
   point = if (index < 13) index else index + 1;
   [f32(point % 3) * 0.5 - 0.5, f32(point / 3 % 3) * 0.5 - 0.5, f32(point / 9) * 0.5 - 0.5]
 );
+
+# A ray along an axis, one way or the other, from each of the 125 points
+# whose coordinates are -1, -0.5, 0, 0.5 or 1: in the box, on its faces,
+# edges and corners, and outside it.
+along_axes (index: usize) Ray = (
+  point = index / 6;
+  Ray {
+    origin = [f32(point % 5) * 0.5 - 1.0, f32(point / 5 % 5) * 0.5 - 1.0, f32(point / 25) * 0.5 - 1.0],
+    t_min = 0.0,
+    direction = axial(index),
+    t_max = infinity,
+  }
+);
+
+# A ray along an axis, one way or the other, through the corner `index` of
+# the scene's triangles, from 2 before it.
+through_corner (scene: Scene, index: usize) Ray = (
+  point = corner(scene, index);
+  direction = axial(index);
+  Ray { origin = [point[0] - 2.0 * direction[0], point[1] - 2.0 * direction[1], point[2] - 2.0 * direction[2]], t_min = 0.0, direction = direction, t_max = infinity }
+);
+
+# Along the axis `index % 3`: forward where `index % 6` is below 3, and else
+# back.
+axial (index: usize) Arr(f32, 3) = along(if (index % 6 < 3) [1.0, 1.0, 1.0] else [-1.0, -1.0, -1.0], index % 3);
 
 # A seeded place on the cube of side 3 about the box.
 seeded_outside (seed: u32) Arr(f32, 3) = (

@@ -150,7 +150,7 @@ aimed (ray: Ray) Aim = (
   y = if (d[z] < 0.0) (z + 1) % 3 else (z + 2) % 3;
   Aim {
     ray = ray,
-    inverse = [inverse_of(d[0]), inverse_of(d[1]), inverse_of(d[2])],
+    inverse = [1.0 / d[0], 1.0 / d[1], 1.0 / d[2]],
     x = x,
     y = y,
     z = z,
@@ -169,10 +169,6 @@ longest_axis (d: Vec3) usize = (
   else
     2
 );
-
-# The inverse of a component of a direction, as if one of 0 were a little
-# above it, so that no slab is 0 times infinity.
-inverse_of (component: f32) f32 = 1.0 / (if (component == 0.0) 1e-30 else component);
 
 # `best`, or the hit of the ray on `triangle` where it is nearer and counts,
 # by Woop, Benthin and Wald's watertight test. Sheared so that the ray runs
@@ -225,12 +221,22 @@ passage_through (aim: Aim, slot: Slot) Passage = (
   Passage { enter = math.max(math.max(math.max(x.enter, y.enter), z.enter), aim.ray.t_min), leave = math.min(math.min(x.leave, y.leave), z.leave) }
 );
 
-# Where the ray is between the two faces of `slot`'s box across `axis`.
+# Where the ray is between the two faces of `slot`'s box across `axis`. A
+# ray that runs along them, or so nearly that the inverse of its direction
+# is infinite, is between them everywhere if its origin is, and else
+# nowhere.
 passage_across (aim: Aim, slot: Slot, axis: usize) Passage = (
-  backward = aim.inverse[axis] < 0.0;
-  near = if (backward) slot.high[axis] else slot.low[axis];
-  far = if (backward) slot.low[axis] else slot.high[axis];
-  Passage { enter = (near - aim.ray.origin[axis]) * aim.inverse[axis], leave = (far - aim.ray.origin[axis]) * aim.inverse[axis] }
+  origin = aim.ray.origin[axis];
+  inverse = aim.inverse[axis];
+  if (magnitude(inverse) < infinity) (
+    backward = inverse < 0.0;
+    near = if (backward) slot.high[axis] else slot.low[axis];
+    far = if (backward) slot.low[axis] else slot.high[axis];
+    Passage { enter = (near - origin) * inverse, leave = (far - origin) * inverse }
+  ) else if (slot.low[axis] <= origin and origin <= slot.high[axis])
+    Passage { enter = -infinity, leave = infinity }
+  else
+    Passage { enter = infinity, leave = -infinity }
 );
 
 #
