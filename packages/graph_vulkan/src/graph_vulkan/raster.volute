@@ -4,7 +4,7 @@ import {
   graph
   graph { Flow, Custom }
   graph.shape { numel }
-  graph_vulkan { Gpu, Operator, Bound, memory_for, shader_stage }
+  graph_vulkan { Gpu, Operator, Recording, Bound, Cached, cached, memory_for, shader_stage }
   std.list
   std.reflect
   std.reflect { Info }
@@ -46,7 +46,9 @@ drawn [V: Type] (how: Drawing(V), corners: Flow(V), order: Flow(u32), width: usi
 # How Vulkan works `how` out.
 operator [V: Type] (how: Drawing(V)) Operator = Operator {
   name = how.name,
-  record = lambda (gpu: Gpu, commands: vulkan.CommandBuffer, given: Span(Bound), filled: Bound) {IO} => recorded(gpu, commands, how, given, filled),
+  record = lambda (it: Recording, given: Span(Bound), filled: Span(Bound)) {IO} => Result(Recording, Text).Ok {
+    value = recorded(it, how, given, filled[0]),
+  },
 };
 
 #
@@ -92,7 +94,10 @@ picture_format = vulkan.format_r32g32b32a32_sfloat;
 
 # An image of the picture's size and a pipeline, and the commands that draw
 # into the image and copy it.
-recorded [V: Type] (gpu: Gpu, commands: vulkan.CommandBuffer, how: Drawing(V), given: Span(Bound), filled: Bound) {IO} unit = (
+recorded [V: Type] (it: Recording, how: Drawing(V), given: Span(Bound), filled: Bound) {IO} Recording = (
+  gpu = it.gpu;
+  commands = it.commands;
+  made = pipeline_of(gpu, it, how);
   extent = vulkan.Extent2D { width = u32(filled.dims[1]), height = u32(filled.dims[0]) };
   whole = vulkan.Rect2D { offset = vulkan.Offset2D { x = 0, y = 0 }, extent = extent };
   image = image_of(gpu, extent);
@@ -140,7 +145,7 @@ recorded [V: Type] (gpu: Gpu, commands: vulkan.CommandBuffer, how: Drawing(V), g
       stencil_attachment = vulkan.absent(),
     },
   );
-  vulkan.cmd_bind_pipeline(commands, vulkan.pipeline_bind_point_graphics, pipeline_of(gpu, how));
+  vulkan.cmd_bind_pipeline(commands, vulkan.pipeline_bind_point_graphics, made.pipeline);
   vulkan.cmd_set_viewport(
     commands,
     0,
@@ -181,7 +186,8 @@ recorded [V: Type] (gpu: Gpu, commands: vulkan.CommandBuffer, how: Drawing(V), g
         image_extent = vulkan.Extent3D { width = extent.width, height = extent.height, depth = 1 },
       },
     ),
-  )
+  );
+  Recording { gpu = gpu, commands = commands, pipelines = made.pipelines, table = it.table }
 );
 
 all_of_it = vulkan.ImageSubresourceRange {
@@ -255,17 +261,21 @@ handed (commands: vulkan.CommandBuffer, image: vulkan.Image, old_layout: vulkan.
   },
 );
 
-pipeline_of [V: Type] (gpu: Gpu, how: Drawing(V)) {IO} vulkan.Pipeline = (
-  layout = check(
-    vulkan.create_pipeline_layout(
-      gpu.device,
-      vulkan.PipelineLayoutCreateInfo {
-        flags = vulkan.none(),
-        set_layouts = vulkan.absent(),
-        push_constant_ranges = vulkan.absent(),
-      },
-    ),
-  );
+# The pipeline of `how`'s two shaders, made once among the recording's: what
+# it has besides them is how a corner is laid out.
+pipeline_of [V: Type] (gpu: Gpu, it: Recording, how: Drawing(V)) {IO} Cached = cached(
+  it.pipelines,
+  array.span([how.vertex, how.fragment]),
+  span.appended(
+    span.only(u32(reflect.size_of(V))),
+    flat(span.map(inputs_of(reflect.of(V)), lambda (input: vulkan.VertexInputAttributeDescription) => array.span([u32(input.format.raw), input.offset]))),
+  ),
+  lambda () {IO} => pipeline_made(gpu, it.pipelines.layout, how),
+);
+
+flat [T: Type] (parts: Span(Span(T))) Span(T) = span.fold(parts, the(Span(T), span.empty()), span.appended);
+
+pipeline_made [V: Type] (gpu: Gpu, layout: vulkan.PipelineLayout, how: Drawing(V)) {IO} vulkan.Pipeline = (
   check(
     vulkan.create_graphics_pipelines(
       gpu.device,

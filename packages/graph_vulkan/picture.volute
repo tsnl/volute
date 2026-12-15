@@ -44,12 +44,13 @@ main () {IO} = (
     ],
   );
   gpu = graph_vulkan.open();
-  made = result.unwrap(graph_vulkan.run(result.unwrap(graph_vulkan.compile(gpu, lowered, span.only(raster.operator(how)))), given));
+  pipelines = result.unwrap(graph_vulkan.pipelines(gpu));
+  made = result.unwrap(graph_vulkan.run(result.unwrap(graph_vulkan.compile(gpu, pipelines, lowered, span.only(raster.operator(how)))), given));
   print(fmt("{}\n{}\n", rows(graph.numbers(made[0].data)), graph.numbers(made[1].data)[0]));
   # The host has no form for the operator, and neither has a GPU that is not
   # given one: each says so.
   print(fmt("{}\n", why_not(cpu.run(lowered, given))));
-  print(fmt("{}\n", why_not(graph_vulkan.compile(gpu, lowered, span.empty()))))
+  print(fmt("{}\n", why_not(graph_vulkan.compile(gpu, pipelines, lowered, span.empty()))))
 );
 
 # A `#` for each pixel that is red and a `.` for each that is not, 16 to a

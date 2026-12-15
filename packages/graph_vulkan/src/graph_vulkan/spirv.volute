@@ -1,4 +1,4 @@
-export { kernel, columns, rows }
+export { kernel, reversal, places_per_group, columns, rows }
 
 import {
   graph { Function, fold_of }
@@ -14,16 +14,17 @@ import {
 # Public API
 #
 # The compute shader that works a kernel out, as the words of a SPIR-V
-# module. Its storage buffers are, in order, those of `loads` and then the
-# one it fills, each an array of 32-bit words in set 0. Every shape and every
-# place a view starts at is a constant of the shader. Its `main` takes
-# `places_per_group` places of the grid to a workgroup, and `groups_per_row`
-# workgroups to a row along x, the rows one after another along y.
+# module. It reads the buffers of `loads` and fills one, each an array of
+# 32-bit words that it finds in the program's table by the slot that a push
+# word gives: word 0 the one it fills, and words 2 on those of `loads`, in
+# order. Every shape and every place a view starts at is a constant of the
+# shader, so steps that differ only in their buffers have one shader. Its
+# `main` takes `places_per_group` places of the grid to a workgroup, and
+# `groups_per_row` workgroups to a row along x, the rows one after another
+# along y.
 kernel (grid: Span(usize), loads: Span(View), expr: Expr, fold: Option(Folding)) Span(u32) = (
   filled = u32(span.len(loads));
-  start = Writer { next = buffers + filled + 1, globals = list.empty(u32), body = list.empty(u32) };
-  row = loaded(start, in_uint, i2(gid, one));
-  place = moved(loaded(row.writer, in_uint, i2(gid, zero)), row.id, usize(groups_per_row * places_per_group));
+  place = place_of(addressed(started(filled + 1), filled));
   inside = op_with_constant(place.writer, 176, truth, place.id, u32(numel(grid)));
   entered = branched(stmt(inside.writer, 247, i2(merge, 0)), inside.id, inner, merge);
   at = coords_from(Coords { writer = entered, ids = span.alloc(span.len(grid), the(u32, 0)) }, place.id, grid, strides(grid), 0);
@@ -35,20 +36,35 @@ kernel (grid: Span(usize), loads: Span(View), expr: Expr, fold: Option(Folding))
       _ => bits_of(value_of(at.writer, expr, scope)),
     },
   };
-  done = stmt(stmt(jumped(stored(word.writer, in_buffer(filled, place.id), word.id), merge), 253, span.empty()), 56, span.empty());
-  span.appended(
-    span.appended(header(done.next, filled), list.to_span(list.reversed(done.globals))),
-    span.appended(function_start(), list.to_span(list.reversed(done.body))),
-  )
+  module(stored(word.writer, in_buffer(filled, place.id), word.id))
 );
 
-# The workgroups that the shader of a kernel over `grid` is run in: as many
-# rows as it takes, of `groups_per_row` at most.
-columns (grid: Span(usize)) u32 = math.min(groups(grid), groups_per_row);
+# A pass that `shader` will build, written as a kernel is until then: rows of
+# as many words as push word 3 says, each row reversed. Its places are push
+# word 1. It reads the buffer of the slot of push word 2 and fills that of
+# word 0.
+reversal () Span(u32) = (
+  place = place_of(addressed(started(2), 1));
+  places = pushed_word(place.writer, 1);
+  inside = op(places.writer, 176, truth, i2(place.id, places.id));
+  entered = branched(stmt(inside.writer, 247, i2(merge, 0)), inside.id, inner, merge);
+  row = pushed_word(entered, 3);
+  column = op(row.writer, 137, uint, i2(place.id, row.id));
+  last = op(column.writer, 130, uint, i2(row.id, one));
+  row_end = op(last.writer, 128, uint, i2(place.id, last.id));
+  across = op(row_end.writer, 130, uint, i2(row_end.id, column.id));
+  source = op(across.writer, 130, uint, i2(across.id, column.id));
+  word = buffer_loaded(source.writer, in_buffer(0, source.id));
+  module(stored(word.writer, in_buffer(1, place.id), word.id))
+);
 
-rows (grid: Span(usize)) u32 = (groups(grid) + groups_per_row - 1) / groups_per_row;
+# The workgroups that a shader whose workgroups are `invocations` along x is
+# run in over `places`: as many rows as it takes, of `groups_per_row` at most.
+columns (places: usize, invocations: u32) u32 = math.min(groups(places, invocations), groups_per_row);
 
-groups (grid: Span(usize)) u32 = u32((numel(grid) + usize(places_per_group) - 1) / usize(places_per_group));
+rows (places: usize, invocations: u32) u32 = (groups(places, invocations) + groups_per_row - 1) / groups_per_row;
+
+groups (places: usize, invocations: u32) u32 = u32((places + usize(invocations) - 1) / usize(invocations));
 
 places_per_group = the(u32, 64);
 
@@ -59,10 +75,23 @@ groups_per_row = the(u32, 65535);
 # Writing a module
 #
 # Ids are numbers from 1 up. Those that every kernel has are fixed, the
-# buffers come after them, and the rest are given out as they are needed.
-# Constants are among the globals, which a module has before its function:
-# both are kept last word first until the module is done.
+# addresses of its buffers come after them, and the rest are given out as
+# they are needed. Constants are among the globals, which a module has before
+# its function: both are kept last word first until the module is done.
 Writer = struct { next: u32, globals: List(u32), body: List(u32) };
+
+# A writer of a shader of `count` buffers, which has written nothing.
+started (count: u32) Writer = Writer { next = buffers + count, globals = list.empty(u32), body = list.empty(u32) };
+
+# The words of the module whose function `done` has written up to its last
+# block.
+module (done: Writer) Span(u32) = (
+  ended = stmt(stmt(jumped(done, merge), 253, span.empty()), 56, span.empty());
+  span.appended(
+    span.appended(header(ended.next), list.to_span(list.reversed(ended.globals))),
+    span.appended(function_start(), list.to_span(list.reversed(ended.body))),
+  )
+);
 
 Made = struct { writer: Writer, id: u32 };
 
@@ -92,7 +121,7 @@ words = the(u32, 12);
 
 block = the(u32, 13);
 
-in_block = the(u32, 14);
+block_pointer = the(u32, 14);
 
 block_uint = the(u32, 15);
 
@@ -120,7 +149,42 @@ zero = the(u32, 26);
 
 one = the(u32, 27);
 
-buffers = the(u32, 28);
+slot = the(u32, 28);
+
+slots = the(u32, 29);
+
+table_block = the(u32, 30);
+
+table_pointer = the(u32, 31);
+
+address = the(u32, 32);
+
+sixty = the(u32, 33);
+
+push_words = the(u32, 34);
+
+given_block = the(u32, 35);
+
+push_given = the(u32, 36);
+
+given = the(u32, 37);
+
+push_table_pointer = the(u32, 38);
+
+push_uint = the(u32, 39);
+
+slot_block_pointer = the(u32, 40);
+
+table = the(u32, 41);
+
+buffers = the(u32, 42);
+
+# The storage class of what is at an address.
+physical = the(u32, 5349);
+
+# What a load or a store at an address says of it: that its word is aligned
+# to as many bytes as follow.
+aligned = the(u32, 2);
 
 i1 (a: u32) Span(u32) = array.span([a]);
 
@@ -164,20 +228,62 @@ jumped (writer: Writer, label: u32) Writer = stmt(stmt(writer, 249, i1(label)), 
 # that it goes to where `condition` holds.
 branched (writer: Writer, condition: u32, inside: u32, outside: u32) Writer = stmt(stmt(writer, 250, i3(condition, inside, outside)), 248, i1(inside));
 
-# The word that the access chain `chain` of the pointer type `pointer` ends at.
+# The word that the access chain `chain` of the pointer type `pointer` ends
+# at, where that is not at an address.
 loaded (writer: Writer, pointer: u32, chain: Span(u32)) Made = (
   target = op(writer, 65, pointer, chain);
   op(target.writer, 61, uint, i1(target.id))
 );
 
+# The word of a buffer that the access chain `chain` ends at.
+buffer_loaded (writer: Writer, chain: Span(u32)) Made = (
+  target = op(writer, 65, block_uint, chain);
+  op(target.writer, 61, uint, i3(target.id, aligned, 4))
+);
+
 # `word` as the word that the access chain `chain` of a buffer ends at.
 stored (writer: Writer, chain: Span(u32), word: u32) Writer = (
   target = op(writer, 65, block_uint, chain);
-  stmt(target.writer, 62, i2(target.id, word))
+  stmt(target.writer, 62, i4(target.id, word, aligned, 4))
 );
 
 # The access chain to the word `index` of the buffer at `binding`.
 in_buffer (binding: u32, index: u32) Span(u32) = i3(buffers + binding, zero, index);
+
+# Push word `word`.
+pushed_word (writer: Writer, word: u32) Made = (
+  index = constant(writer, uint, word);
+  at = op(index.writer, 65, push_uint, i3(given, one, index.id));
+  op(at.writer, 61, uint, i1(at.id))
+);
+
+# The table's address, and from it the address of each buffer that a shader
+# of `filled` loads is given: of each load, whose slot is push word 2 on, and
+# then of the one it fills, whose slot is word 0.
+addressed (writer: Writer, filled: u32) Writer = span.fold(
+  span.build(usize(filled) + 1, lambda (binding: usize) => u32(binding)),
+  table_loaded(writer),
+  lambda (so_far: Writer, binding: u32) => address_loaded(so_far, binding, if (binding == filled) 0 else 2 + binding),
+);
+
+table_loaded (writer: Writer) Writer = (
+  at = op(writer, 65, push_table_pointer, i3(given, zero, zero));
+  stmt(at.writer, 61, i3(table_pointer, table, at.id))
+);
+
+# The address of the buffer at `binding`, whose slot is push word `word`.
+address_loaded (writer: Writer, binding: u32, word: u32) Writer = (
+  slot_at = pushed_word(writer, word);
+  at = op(slot_at.writer, 65, slot_block_pointer, i4(table, zero, slot_at.id, zero));
+  stmt(at.writer, 61, span.appended(i3(block_pointer, buffers + binding, at.id), i2(aligned, 8)))
+);
+
+# Where the invocation is among all of the dispatch's: workgroups of
+# `places_per_group` along x, and rows of `groups_per_row` of them along y.
+place_of (writer: Writer) Made = (
+  row = loaded(writer, in_uint, i2(gid, one));
+  moved(loaded(row.writer, in_uint, i2(gid, zero)), row.id, usize(groups_per_row * places_per_group))
+);
 
 constant (writer: Writer, of: u32, word: u32) Made = match (writer) {
   Writer { next, globals, body = so_far } => Made {
@@ -186,52 +292,66 @@ constant (writer: Writer, of: u32, word: u32) Made = match (writer) {
   },
 };
 
-# What a module has before its constants, for a kernel of `filled` loads:
-# that it is a shader with a `main` for compute, what its ids are decorated
-# with, and its types and variables.
-header (bound: u32, filled: u32) Span(u32) = flat(
-  span.appended(
-    array.span(
-      [
-        array.span([the(u32, 119734787), 65536, 0, bound, 0]),
-        ins(17, i1(1)),
-        ins(11, span.appended(i1(glsl), string("GLSL.std.450"))),
-        ins(14, i2(0, 1)),
-        ins(15, span.appended(span.appended(i2(5, entry_point), string("main")), i1(gid))),
-        ins(16, span.appended(i2(entry_point, 17), i3(places_per_group, 1, 1))),
-        ins(71, i3(gid, 11, 28)),
-        ins(71, i3(words, 6, 4)),
-        ins(72, i4(block, 0, 35, 0)),
-        ins(71, i2(block, 3)),
-      ],
-    ),
-    span.appended(
-      flat(span.build(usize(filled) + 1, lambda (index: usize) => bound_at(u32(index)))),
-      span.appended(
-        array.span(
-          [
-            ins(19, i1(void)),
-            ins(33, i2(function_type, void)),
-            ins(21, i3(uint, 32, 0)),
-            ins(22, i2(float, 32)),
-            ins(20, i1(truth)),
-            ins(23, i3(uint3, uint, 3)),
-            ins(32, i3(in_uint3, 1, uint3)),
-            ins(32, i3(in_uint, 1, uint)),
-            ins(29, i2(words, uint)),
-            ins(30, i2(block, words)),
-            ins(32, i3(in_block, 2, block)),
-            ins(32, i3(block_uint, 2, uint)),
-            ins(32, i3(local_float, 7, float)),
-            ins(32, i3(local_uint, 7, uint)),
-            ins(43, i3(uint, zero, 0)),
-            ins(43, i3(uint, one, 1)),
-            ins(59, i3(in_uint3, gid, 1)),
-          ],
-        ),
-        span.build(usize(filled) + 1, lambda (index: usize) => ins(59, i3(in_block, buffers + u32(index), 2))),
-      ),
-    ),
+# What a module has before its constants: that it is a shader with a `main`
+# for compute, which reaches buffers by their address, what its ids are
+# decorated with, and its types and variables. Its push constants are
+# `Given`: the table's address and count, and 60 words.
+header (bound: u32) Span(u32) = flat(
+  array.span(
+    [
+      array.span([the(u32, 119734787), 67072, 0, bound, 0]),
+      ins(17, i1(1)),
+      ins(17, i1(5347)),
+      ins(11, span.appended(i1(glsl), string("GLSL.std.450"))),
+      ins(14, i2(5348, 1)),
+      ins(15, span.appended(span.appended(i2(5, entry_point), string("main")), i2(gid, given))),
+      ins(16, span.appended(i2(entry_point, 17), i3(places_per_group, 1, 1))),
+      ins(71, i3(gid, 11, 28)),
+      ins(71, i3(words, 6, 4)),
+      ins(72, i4(block, 0, 35, 0)),
+      ins(71, i2(block, 2)),
+      ins(72, i4(slot, 0, 35, 0)),
+      ins(72, i4(slot, 1, 35, 8)),
+      ins(71, i3(slots, 6, 16)),
+      ins(72, i4(table_block, 0, 35, 0)),
+      ins(71, i2(table_block, 2)),
+      ins(72, i4(address, 0, 35, 0)),
+      ins(72, i4(address, 1, 35, 8)),
+      ins(71, i3(push_words, 6, 4)),
+      ins(72, i4(given_block, 0, 35, 0)),
+      ins(72, i4(given_block, 1, 35, 16)),
+      ins(71, i2(given_block, 2)),
+      ins(19, i1(void)),
+      ins(33, i2(function_type, void)),
+      ins(21, i3(uint, 32, 0)),
+      ins(22, i2(float, 32)),
+      ins(20, i1(truth)),
+      ins(23, i3(uint3, uint, 3)),
+      ins(32, i3(in_uint3, 1, uint3)),
+      ins(32, i3(in_uint, 1, uint)),
+      ins(29, i2(words, uint)),
+      ins(30, i2(block, words)),
+      ins(32, i3(block_pointer, physical, block)),
+      ins(32, i3(block_uint, physical, uint)),
+      ins(32, i3(local_float, 7, float)),
+      ins(32, i3(local_uint, 7, uint)),
+      ins(43, i3(uint, zero, 0)),
+      ins(43, i3(uint, one, 1)),
+      ins(43, i3(uint, sixty, 60)),
+      ins(30, i3(slot, block_pointer, uint)),
+      ins(29, i2(slots, slot)),
+      ins(30, i2(table_block, slots)),
+      ins(32, i3(table_pointer, physical, table_block)),
+      ins(30, i3(address, table_pointer, uint)),
+      ins(28, i3(push_words, uint, sixty)),
+      ins(30, i3(given_block, address, push_words)),
+      ins(32, i3(push_given, 9, given_block)),
+      ins(32, i3(push_table_pointer, 9, table_pointer)),
+      ins(32, i3(push_uint, 9, uint)),
+      ins(32, i3(slot_block_pointer, physical, block_pointer)),
+      ins(59, i3(in_uint3, gid, 1)),
+      ins(59, i3(push_given, given, 9)),
+    ],
   ),
 );
 
@@ -246,9 +366,6 @@ function_start () Span(u32) = flat(
     ],
   ),
 );
-
-# A buffer is in set 0, at the binding of its place.
-bound_at (index: u32) Span(Span(u32)) = array.span([ins(71, i3(buffers + index, 34, 0)), ins(71, i3(buffers + index, 33, index))]);
 
 ins (opcode: u32, operands: Span(u32)) Span(u32) = span.appended(i1(u32(span.len(operands) + 1) << 16 | opcode), operands);
 
@@ -305,7 +422,7 @@ moved (word: Made, count: u32, pitch: usize) Made = (
 # The word that load `input` has at the place.
 word_loaded (writer: Writer, input: usize, scope: Scope) Made = (
   word = word_of(writer, scope.loads[input], scope);
-  loaded(word.writer, block_uint, in_buffer(u32(input), word.id))
+  buffer_loaded(word.writer, in_buffer(u32(input), word.id))
 );
 
 # The number that `expr` is at the place.

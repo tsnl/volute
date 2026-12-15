@@ -64,3 +64,20 @@ volute_test(
         "//packages/vulkan",
     ],
 )
+
+# A pass of a program's own, written as SPIR-V by `graph_vulkan.spirv` until
+# `shader` builds it, and two programs that share their pipelines.
+volute_test(
+    name = "pass_test",
+    src = "pass.volute",
+    out = "pass.out",
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    deps = [
+        ":graph_vulkan",
+        "//packages/graph",
+        "//packages/shader",
+    ],
+)
