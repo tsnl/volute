@@ -54,7 +54,8 @@ another such type, and `field` a view of one field of each:
 ```volute
 Corner = struct { position: Arr(f32, 2), color: Arr(f32, 3) };
 
-corners = graph.cast(Corner, numbers);
+corner_numbers = graph.param(f32, 0, array.span([the(usize, 3), 5]));
+corners = graph.cast(Corner, corner_numbers);
 colors = graph.field(Arr(f32, 3), corners, "color");
 ```
 
