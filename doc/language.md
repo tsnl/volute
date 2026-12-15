@@ -895,7 +895,7 @@ uses of it:
 | Module | What it has |
 | --- | --- |
 | `std.span` | The prelude's `span`, and `only(it)`, a span of one value, `build(count, item)`, which makes a span from a function of the index, `map`, `fold`, `each`, `position`, `find`, `any`, `all`, `contains` and `appended` |
-| `std.text` | The prelude's `text`, and `part`, `drop`, `starts_with`, `ends_with`, `find`, `find_from`, `contains`, `before`, `after`, `trimmed`, `split`, `lines`, `joined`, `lower`, `upper`, `parse_int`, `parse_base`, and a `Builder` that a text is written into with `put`, `put_text` and `put_char` |
+| `std.text` | The prelude's `text`, and `part`, `drop`, `starts_with`, `ends_with`, `find`, `find_from`, `contains`, `before`, `after`, `trimmed`, `split`, `lines`, `joined`, `lower`, `upper`, `parse_int`, `parse_base`, `parse_f64`, which reads a decimal number as the `f64` nearest it, and a `Builder` that a text is written into with `put`, `put_text` and `put_char` |
 | `std.list` | `List(T)`, a list that is added to at its front: `empty`, `cons`, `of`, `to_span`, `is_empty`, `length`, `at`, `fold`, `map`, `keep`, `find`, `any`, `reversed` and `appended` |
 | `std.option`, `std.result` | `unwrap`, `unwrap_or`, `map` and `then` for an `Option` and for a `Result`, with `is_some`, `is_ok`, `map_error`, and `result.all` for the values of a span of results |
 | `std.math` | `min`, `max` and `clamp` of anything that has an `Ord`, the functions of C's `<math.h>` under its names (`sqrt` of an `f64`, `sqrtf` of an `f32`), and `f32_bits` and `f32_of_bits` |
@@ -1088,8 +1088,8 @@ A single native C11 runtime lives under `src/volute/runtime/`:
   and handles for a host function to return (`volute_alloc_span`,
   `volute_host_ref`), the layout of an enum for one to read or write
   (`VOLUTE_OPTION`, `VOLUTE_RESULT`), standard input as a text, a file read
-  and written whole for `std.fs`, `VoluteHostRef` release, `snprintf`-backed number formatting, UTF-8 text
-  concatenation and stdout output.
+  and written whole for `std.fs`, `VoluteHostRef` release, `snprintf`-backed number formatting, `strtod`-backed
+  number reading, UTF-8 text concatenation and stdout output.
 - `main.c` is the `main()` of an executable, which a library for C has none
   of.
 - `volute_fiber.h` and `volute_fiber.c` provide tasks and continuations: a pool

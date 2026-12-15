@@ -214,6 +214,22 @@ void volute_format_f64(VoluteSpan *out, double value) {
     volute_format_float(out, value, 15);
 }
 
+/* On Windows, gdtoa's strtod, which MinGW links into the program, so that no
+   version of the system's C library rounds otherwise. No locale is ever set,
+   so the point is a `.`. */
+double volute_parse_f64(const VoluteSpan *decimal) {
+    char *terminated = calloc(decimal->len + 1, 1);
+    if (!terminated) abort();
+    if (decimal->len) memcpy(terminated, decimal->data, decimal->len);
+#if defined(_WIN32)
+    double value = __mingw_strtod(terminated, NULL);
+#else
+    double value = strtod(terminated, NULL);
+#endif
+    free(terminated);
+    return value;
+}
+
 uint32_t volute_f32_bits(float value) {
     uint32_t bits;
     memcpy(&bits, &value, sizeof bits);

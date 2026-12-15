@@ -27,6 +27,7 @@ export {
   upper,
   parse_int,
   parse_base,
+  parse_f64,
   Builder,
   builder,
   put,
@@ -139,6 +140,12 @@ parse_int (it: Text) Option(i64) = (
 # or the number is no `u64`.
 parse_base (it: Text, base: u64) Option(u64) = if (len(it) == 0) Option(u64).None else parsed_from(it.bytes, 0, base, 0);
 
+# The f64 nearest the number that `it` writes in decimal: an optional sign,
+# digits with an optional point, and an optional exponent. None where `it` is
+# anything else, leading spaces, `inf`, `nan` and hex floats included, though
+# C's `strtod` takes them.
+parse_f64 (it: Text) Option(f64) = if (is_decimal(it.bytes)) Option(f64).Some { value = decimal_f64(it) } else Option(f64).None;
+
 #
 # Writing
 #
@@ -209,3 +216,33 @@ parsed_from (digits: Span(u8), index: usize, base: u64, so_far: u64) Option(u64)
     Option(u32).Some { value } => if (u64(value) >= base or so_far > (18446744073709551615 - u64(value)) / base) Option(u64).None else parsed_from(digits, index + 1, base, so_far * base + u64(value)),
     Option(u32).None => Option(u64).None,
   };
+
+is_decimal (bytes: Span(u8)) bool = (
+  start = sign_end(bytes, 0);
+  integer_end = digits_end(bytes, start);
+  fraction_start = point_end(bytes, integer_end);
+  fraction_end = digits_end(bytes, fraction_start);
+  (integer_end > start or fraction_end > fraction_start) and is_exponent(bytes, fraction_end)
+);
+
+# Whether the bytes from `at` on are an exponent, `e` or `E` and a whole
+# number, or none.
+is_exponent (bytes: Span(u8), at: usize) bool =
+  if (at >= span.len(bytes))
+    true
+  else (
+    start = sign_end(bytes, at + 1);
+    end = digits_end(bytes, start);
+    ascii.lower(bytes[at]) == 101 and end > start and end == span.len(bytes)
+  );
+
+# Past a `+` or a `-` at `at`, where there is one.
+sign_end (bytes: Span(u8), at: usize) usize = if (at < span.len(bytes) and (bytes[at] == 43 or bytes[at] == 45)) at + 1 else at;
+
+# Past a `.` at `at`, where there is one.
+point_end (bytes: Span(u8), at: usize) usize = if (at < span.len(bytes) and bytes[at] == 46) at + 1 else at;
+
+digits_end (bytes: Span(u8), at: usize) usize = if (at < span.len(bytes) and ascii.is_digit(bytes[at])) digits_end(bytes, at + 1) else at;
+
+# The runtime's, which rounds correctly on every target.
+decimal_f64 = extern Fn (decimal: Text) f64 from "volute_parse_f64";

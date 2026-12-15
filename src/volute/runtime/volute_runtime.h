@@ -103,6 +103,10 @@ void volute_format_u64(VoluteSpan *out, uint64_t value);
 void volute_format_f32(VoluteSpan *out, float value);
 void volute_format_f64(VoluteSpan *out, double value);
 
+/* The f64 nearest the number that `decimal` writes, rounded correctly, behind
+   `std.text.parse_f64`, which has checked that it writes one. */
+double volute_parse_f64(const VoluteSpan *decimal);
+
 /* The bits of an `f32`, and the `f32` of bits, behind `std.math`. */
 uint32_t volute_f32_bits(float value);
 float volute_f32_of_bits(uint32_t bits);
