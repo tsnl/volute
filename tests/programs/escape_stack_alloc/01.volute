@@ -1,0 +1,70 @@
+Pair = struct { a: Arc(i32), b: Arc(i32) };
+
+Tagged = enum { Empty, One { item: Arc(i32) }, Two { x: i32, y: Arc(i32) } };
+
+read_pair (p: Pair) i32 = arc.get(p.a) + arc.get(p.b);
+
+read_opt (o: Option(Arc(i32))) i32 = match (o) {
+  Option(Arc(i32)).None => 0,
+  Option(Arc(i32)).Some { value } => arc.get(value),
+};
+
+read_tagged (t: Tagged) i32 = match (t) {
+  Tagged.Empty => 0,
+  Tagged.One { item } => arc.get(item),
+  Tagged.Two { x, y } => x + arc.get(y),
+};
+
+get_a (p: Pair) Arc(i32) = p.a;
+
+make_heap_arc (x: i32) Arc(i32) = arc.new(x);
+
+sum_span (s: Span(i32)) i32 = s[0] + s[1];
+
+sum_arc_span (s: Span(Arc(i32))) i32 = arc.get(s[0]) + arc.get(s[1]);
+
+branch_local (flag: bool, x: i32) i32 =
+  if (flag) (
+    p = Pair { a = arc.new(x), b = arc.new(x + 1) };
+    read_pair(p)
+  ) else
+    (read_opt(Option(Arc(i32)).Some { value = arc.new(x + 10) }));
+
+main () {IO} unit = (
+  # Struct containing stack Arcs
+  r_struct = read_pair(Pair { a = arc.new(3), b = arc.new(4) });
+  # Nullable-pointer enum (Option(Arc(T))) and tagged enum containing stack Arcs
+  r_opt = read_opt(Option(Arc(i32)).Some { value = arc.new(10) }) + read_opt(Option(Arc(i32)).None);
+  r_tag = read_tagged(Tagged.One { item = arc.new(5) }) + read_tagged(Tagged.Two { x = 6, y = arc.new(7) });
+  # Array and nested Arc containing stack Arcs
+  arr = [arc.new(2), arc.new(8)];
+  nested = arc.new(arc.new(9));
+  r_arr_nested = arc.get(arr[0]) + arc.get(arr[1]) + arc.get(arc.get(nested));
+  # Stack spans of scalars and of stack + heap Arcs, plus subspan
+  s1 = array.span([1, 2, 3, 4]);
+  s2 = span.alloc(3, 5);
+  sub = span.subspan(s1, 1, 2);
+  r_spans = sum_span(sub) + sum_span(s2);
+  s_arcs_stack = array.span([arc.new(11), arc.new(12)]);
+  s_arcs_heap = array.span([make_heap_arc(13), make_heap_arc(14)]);
+  s_arcs_fill = span.alloc(2, arc.new(15));
+  s_arcs_fill_heap = span.alloc(2, make_heap_arc(16));
+  r_arc_spans = sum_arc_span(s_arcs_stack) + sum_arc_span(s_arcs_heap) + sum_arc_span(s_arcs_fill) + sum_arc_span(s_arcs_fill_heap);
+  # Branch-local allocations + escaping field (must stay heap-backed)
+  r_branch = branch_local(true, 20) + branch_local(false, 20);
+  escaped = get_a(Pair { a = arc.new(99), b = arc.new(1) });
+  r_esc = arc.get(escaped);
+  print(
+    fmt(
+      "{} {} {} {} {} {} {} {}\n",
+      r_struct,
+      r_opt,
+      r_tag,
+      r_arr_nested,
+      r_spans,
+      r_arc_spans,
+      r_branch,
+      r_esc,
+    ),
+  )
+);

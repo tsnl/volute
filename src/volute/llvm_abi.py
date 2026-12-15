@@ -631,13 +631,19 @@ def load_packed_value(b: ir.IRBuilder, ptr: ir.Value, layout: anf.Layout) -> ir.
 
 
 def emit_inc_scalar_rc(
-    fn: ir.Function, b: ir.IRBuilder, box: ir.Value, plan: anf.RcPlan
+    fn: ir.Function,
+    b: ir.IRBuilder,
+    box: ir.Value,
+    plan: anf.RcPlan,
+    *,
+    boxes: tuple[anf.BoxDesc, ...] = (),
 ) -> None:
     match plan:
-        case anf.RcArc(nullable=nullable):
-            emit_inc_rc(fn, b, box, nullable=nullable, immortal=True)
+        case anf.RcArc(box_id=bid, nullable=nullable):
+            atomic = boxes[bid].atomic if boxes else True
+            emit_inc_rc(fn, b, box, nullable=nullable, immortal=True, atomic=atomic)
         case anf.RcHandle(nullable=nullable):
-            emit_inc_rc(fn, b, box, nullable=nullable, immortal=False)
+            emit_inc_rc(fn, b, box, nullable=nullable, immortal=False, atomic=True)
         case _:
             raise AssertionError(f"unexpected scalar RcPlan {plan!r}")
 
@@ -649,6 +655,7 @@ def emit_inc_rc(
     *,
     nullable: bool,
     immortal: bool = False,
+    atomic: bool = True,
 ) -> None:
     done_bb: ir.Block | None = None
     if nullable:
@@ -657,14 +664,24 @@ def emit_inc_rc(
         b.cbranch(b.icmp_unsigned("!=", box, NULL_PTR), inc_bb, done_bb)
         b.position_at_end(inc_bb)
     rc_ptr = byte_gep(b, box, -anf.PTR_SIZE)
-    if immortal:
-        rc = b.load_atomic(rc_ptr, "monotonic", anf.PTR_SIZE, typ=I64)
-        store_bb = fn.append_basic_block("rc_store")
-        if done_bb is None:
-            done_bb = fn.append_basic_block("rc_done")
-        b.cbranch(b.icmp_signed(">", rc, I64(0)), store_bb, done_bb)
-        b.position_at_end(store_bb)
-    b.atomic_rmw("add", rc_ptr, I64(1), "monotonic")
+    if atomic:
+        if immortal:
+            rc = b.load_atomic(rc_ptr, "monotonic", anf.PTR_SIZE, typ=I64)
+            store_bb = fn.append_basic_block("rc_store")
+            if done_bb is None:
+                done_bb = fn.append_basic_block("rc_done")
+            b.cbranch(b.icmp_signed(">", rc, I64(0)), store_bb, done_bb)
+            b.position_at_end(store_bb)
+        b.atomic_rmw("add", rc_ptr, I64(1), "monotonic")
+    else:
+        rc = b.load(rc_ptr, typ=I64, align=anf.PTR_SIZE)
+        if immortal:
+            store_bb = fn.append_basic_block("rc_store")
+            if done_bb is None:
+                done_bb = fn.append_basic_block("rc_done")
+            b.cbranch(b.icmp_signed(">", rc, I64(0)), store_bb, done_bb)
+            b.position_at_end(store_bb)
+        b.store(b.add(rc, I64(1)), rc_ptr, align=anf.PTR_SIZE)
     if done_bb is not None:
         b.branch(done_bb)
         b.position_at_end(done_bb)
@@ -677,6 +694,7 @@ def emit_dec_rc(
     *,
     nullable: bool,
     immortal: bool = False,
+    atomic: bool = True,
 ) -> ir.Block:
     """Give up one reference to `box`. Leaves `b` where that was the last one,
     and returns the block that goes on where it was not."""
@@ -687,18 +705,33 @@ def emit_dec_rc(
         b.cbranch(b.icmp_unsigned("!=", box, NULL_PTR), dec_bb, kept_bb)
         b.position_at_end(dec_bb)
     rc_ptr = byte_gep(b, box, -anf.PTR_SIZE)
+    if atomic:
+        if immortal:
+            rc = b.load_atomic(rc_ptr, "monotonic", anf.PTR_SIZE, typ=I64)
+            many_bb = fn.append_basic_block("rc_many")
+            sub_bb = fn.append_basic_block("rc_sub")
+            b.cbranch(b.icmp_unsigned("==", rc, I64(1)), last_bb, many_bb)
+            b.position_at_end(many_bb)
+            b.cbranch(b.icmp_signed(">", rc, I64(1)), sub_bb, kept_bb)
+            b.position_at_end(sub_bb)
+        old = b.atomic_rmw("sub", rc_ptr, I64(1), "release")
+        b.cbranch(b.icmp_unsigned("==", old, I64(1)), last_bb, kept_bb)
+        b.position_at_end(last_bb)
+        b.fence("acquire")
+        return kept_bb
+    rc = b.load(rc_ptr, typ=I64, align=anf.PTR_SIZE)
+    sub_bb = fn.append_basic_block("rc_sub")
     if immortal:
-        rc = b.load_atomic(rc_ptr, "monotonic", anf.PTR_SIZE, typ=I64)
         many_bb = fn.append_basic_block("rc_many")
-        sub_bb = fn.append_basic_block("rc_sub")
         b.cbranch(b.icmp_unsigned("==", rc, I64(1)), last_bb, many_bb)
         b.position_at_end(many_bb)
         b.cbranch(b.icmp_signed(">", rc, I64(1)), sub_bb, kept_bb)
-        b.position_at_end(sub_bb)
-    old = b.atomic_rmw("sub", rc_ptr, I64(1), "release")
-    b.cbranch(b.icmp_unsigned("==", old, I64(1)), last_bb, kept_bb)
+    else:
+        b.cbranch(b.icmp_unsigned("==", rc, I64(1)), last_bb, sub_bb)
+    b.position_at_end(sub_bb)
+    b.store(b.sub(rc, I64(1)), rc_ptr, align=anf.PTR_SIZE)
+    b.branch(kept_bb)
     b.position_at_end(last_bb)
-    b.fence("acquire")
     return kept_bb
 
 
