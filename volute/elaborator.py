@@ -878,14 +878,7 @@ class Elaborator:
         while scope is not None:
             entry = scope[0]
             if entry.is_instance:
-                pack_name = entry.name
-                pack_entries: list[tuple[core.Term, core.Value]] = []
-                while scope is not None and scope[0].name is pack_name:
-                    part = scope[0]
-                    if part.is_instance:
-                        owner_term = part.term or core.Var(part.name)
-                        pack_entries.extend(self.unpack_context(owner_term, part.type))
-                    scope = scope[1]
+                pack_entries, scope = self.collect_context_pack(scope)
                 matches = self.context_entries_field_matches(
                     pack_entries, text, loc, skip_impl_fields=True
                 )
@@ -913,6 +906,22 @@ class Elaborator:
                 )
         return None
 
+    def collect_context_pack(
+        self, scope: Scope
+    ) -> tuple[list[tuple[core.Term, core.Value]], Scope]:
+        """Gather unpacked `(term, type)` entries for one `{...}` pack or local
+        `impl` binding, returning the remaining outer scope."""
+        assert scope is not None
+        pack_name = scope[0].name
+        entries: list[tuple[core.Term, core.Value]] = []
+        while scope is not None and scope[0].name is pack_name:
+            part = scope[0]
+            if part.is_instance:
+                owner_term = part.term or core.Var(part.name)
+                entries.extend(self.unpack_context(owner_term, part.type))
+            scope = scope[1]
+        return entries, scope
+
     def peek_open_context_field(
         self, text: str, open_ctx: OpenContext, loc: Loc
     ) -> tuple[core.Value, core.Term, int, core.Value] | None:
@@ -925,14 +934,7 @@ class Elaborator:
             if local.text == text and not local.is_context:
                 return None
             if local.is_instance:
-                pack_name = local.name
-                pack_entries: list[tuple[core.Term, core.Value]] = []
-                while scope is not None and scope[0].name is pack_name:
-                    part = scope[0]
-                    if part.is_instance:
-                        owner_term = part.term or core.Var(part.name)
-                        pack_entries.extend(self.unpack_context(owner_term, part.type))
-                    scope = scope[1]
+                pack_entries, scope = self.collect_context_pack(scope)
                 matches = self.context_entries_field_matches(
                     pack_entries, text, loc, skip_impl_fields=True
                 )
@@ -1798,7 +1800,7 @@ class Elaborator:
                     goal.type, ctx, loc, 0, lambda: all(map(number_may_fit, numbers))
                 )
                 if len(fits) == 1:
-                    self.fill(goal.meta, self.found(fits[0](), loc), ctx, loc)
+                    self.fill(goal.meta, fits[0](), ctx, loc)
                     progress = True
                 elif final:
                     raise self.no_instance(goal.type, len(fits), loc)
@@ -1807,10 +1809,7 @@ class Elaborator:
         fits = self.instances_for(goal, ctx, loc, 0, lambda: True)
         if len(fits) != 1:
             raise self.no_instance(goal, len(fits), loc)
-        return self.found(fits[0](), loc)
-
-    def found(self, instance: core.Term, _loc: Loc) -> core.Term:
-        return instance
+        return fits[0]()
 
     def record_open_lookup(
         self, open_ctx: OpenContext, needed: core.Value, loc: Loc
@@ -1934,20 +1933,11 @@ class Elaborator:
                     ):
                         snapshot = [(m, m.solution, m.term) for m in self.trail[mark:]]
                         self.undo(mark)
-
-                        def replay_direct(
-                            term: core.Term = cand_term,
-                            snapshot: list[
-                                tuple[core.Meta, core.Value | None, core.Term | None]
-                            ] = snapshot,
-                        ) -> core.Term:
-                            for meta, solution, meta_term in snapshot:
-                                assert solution is not None and meta_term is not None
-                                meta.assign(solution, meta_term)
-                                self.trail.append(meta)
-                            return term
-
-                        return [replay_direct]
+                        return [
+                            lambda term=cand_term, snapshot=snapshot: (
+                                self.replay_snapshot(term, snapshot)
+                            )
+                        ]
                     self.undo(mark)
             if ctx.open_context is not None and accept():
                 return [
@@ -1979,21 +1969,10 @@ class Elaborator:
                 nearest = min(len(candidate.path) for candidate, _, _ in fits)
                 fits = [entry for entry in fits if len(entry[0].path) == nearest]
                 chosen = fits[:1] if first_wins else fits
-
-                def replay(
-                    term: core.Term,
-                    snapshot: list[
-                        tuple[core.Meta, core.Value | None, core.Term | None]
-                    ],
-                ) -> core.Term:
-                    for meta, solution, meta_term in snapshot:
-                        assert solution is not None and meta_term is not None
-                        meta.assign(solution, meta_term)
-                        self.trail.append(meta)
-                    return term
-
                 return [
-                    lambda term=term, snapshot=snapshot: replay(term, snapshot)
+                    lambda term=term, snapshot=snapshot: self.replay_snapshot(
+                        term, snapshot
+                    )
                     for _, term, snapshot in chosen
                 ]
         if (
@@ -2007,6 +1986,17 @@ class Elaborator:
                 )
             ]
         return []
+
+    def replay_snapshot(
+        self,
+        term: core.Term,
+        snapshot: list[tuple[core.Meta, core.Value | None, core.Term | None]],
+    ) -> core.Term:
+        for meta, solution, meta_term in snapshot:
+            assert solution is not None and meta_term is not None
+            meta.assign(solution, meta_term)
+            self.trail.append(meta)
+        return term
 
     def candidate_tiers(
         self, goal: core.Value, ctx: Context, loc: Loc
@@ -2255,7 +2245,7 @@ class Elaborator:
                 self.undo(mark)
         if len(fits) != 1:
             raise self.no_instance(goal, len(fits), loc)
-        instance = self.found(fits[0](), loc)
+        instance = fits[0]()
         for number in numbers:
             terms[number.slot] = self.check(number.argument, number.type, ctx)
         result = self.run(lambda: core.evaluate(method.node.result, env), loc)
@@ -3115,13 +3105,6 @@ class Elaborator:
         if open_meta is not None:
             accum = self.accums[open_meta]
             known_exp = context_leaves_without_meta(exp_ctx, open_meta)
-            known_ctx = Context(ctx.module, ctx.name)
-            for idx, leaf in enumerate(known_exp):
-                lname = core.Name(f"$known{idx}")
-                known_ctx = known_ctx.bind(
-                    Local("_", lname, leaf, is_instance=True),
-                    core.NVar(lname, pending=True),
-                )
             for act_leaf in context_leaves(act_ctx):
                 if isinstance(act_leaf, core.MetaValue) and act_leaf.meta is open_meta:
                     continue

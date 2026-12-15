@@ -60,7 +60,6 @@ type DiagnosticId = Literal[
     "comptime-cycle",
     "context-escape",
     "duplicate-name",
-    "effect-in-pure",
     "extern-signature",
     "extern-struct-construction",
     "field-mismatch",

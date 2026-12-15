@@ -1058,11 +1058,12 @@ class Body:
         if core.is_zero_context(e_val):
             arg: core.Term = core.Lit(None, "unit")
         else:
-            and_ty = core.App(
-                core.Prim(core.TYPE_PRIMITIVES["And"]),
-                (e_term, core.Prim(core.TYPE_PRIMITIVES["IO"])),
+            arg = core.Join(
+                e_term,
+                core.Prim(core.TYPE_PRIMITIVES["IO"]),
+                ctx_e,
+                core.Lit(None, "unit"),
             )
-            arg = core.Make(and_ty, 0, (ctx_e, core.Lit(None, "unit")))
         if isinstance(action, core.Lam):
             if core.is_zero_context(e_val):
                 inner = env
