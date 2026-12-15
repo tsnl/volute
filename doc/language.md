@@ -887,6 +887,38 @@ The prelude gives every module:
   takes a plain name, so to write `s:len()` or chain `s:set(0, a):set(1, b)`,
   import the names: `import { prelude.span { len, set } }`.
 
+The rest of the standard library is under `std`, and a module imports what it
+uses of it.
+
+### Files: `std.fs`
+
+`std.fs` reads and writes a file whole, as an
+[effect](#implicits-and-effects). `Files` is the capability: a function that
+asks for `{Files}` calls `read_file(path)` for the bytes of a file and
+`write_file(path, bytes)` to make them all that it holds, and each gives a
+`Result` whose error says why the host refused:
+
+```volute
+import {
+  std.fs { Files, on_disk }
+}
+
+copied (source: Text, copy: Text) {Files} Result(unit, Text) = match (read_file(source)) {
+  Result(Span(u8), Text).Ok { value } => write_file(copy, value),
+  Result(Span(u8), Text).Err { error } => Result(unit, Text).Err { error = error },
+};
+
+main () {IO} = (
+  _ = on_disk(lambda () => copied("notes.txt", "notes.bak"));
+);
+```
+
+Whoever calls such a function says what the files are. `on_disk(action)` runs
+`action` with the host's files, which takes `{IO}`: a path is one the host
+takes, in UTF-8, and a relative one is from the directory the program runs in.
+A test hands the same function files of its own instead, with a local
+`impl _ = Files { ... }`, and needs no `{IO}` to do it.
+
 `bool`, the number types, `unit`, `never`, `IO`, `Type`, `Arr`, `Arc`, `Span`,
 `Ptr`, `Cont`, `Phantom` and `And` are built in. A module does not bind one of
 their names; a parameter or a local binding may take one, as it may take any
@@ -999,8 +1031,8 @@ A single native C11 runtime lives under `src/volute/runtime/`:
   allocation (`volute_alloc`, `volute_free`, `volute_report_leaks`), spans
   and handles for a host function to return (`volute_alloc_span`,
   `volute_host_ref`), the layout of an enum for one to read or write
-  (`VOLUTE_OPTION`, `VOLUTE_RESULT`), standard input as a text,
-  `VoluteHostRef` release, `snprintf`-backed number formatting, UTF-8 text
+  (`VOLUTE_OPTION`, `VOLUTE_RESULT`), standard input as a text, a file read
+  and written whole for `std.fs`, `VoluteHostRef` release, `snprintf`-backed number formatting, UTF-8 text
   concatenation and stdout output.
 - `main.c` is the `main()` of an executable, which a library for C has none
   of.
