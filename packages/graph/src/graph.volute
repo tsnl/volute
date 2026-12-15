@@ -51,7 +51,6 @@ export {
   ones_like,
   node,
   look,
-  only,
   kind,
   inner,
   reshaped,
@@ -184,7 +183,7 @@ sum [T: Type] (it: Flow(T), axis: usize) Flow(T) = reshape(sum_keepdim(it, axis)
 max [T: Type] (it: Flow(T), axis: usize) Flow(T) = reshape(max_keepdim(it, axis), without_axis(shape(it), axis));
 
 # The sum of every number, as one number.
-sum_all [T: Type] (it: Flow(T)) Flow(f32) = flow(reshaped(folded(Folder.Sum, reshaped(it.node, only(numel(look(it.node).shape))), 0), span.empty()));
+sum_all [T: Type] (it: Flow(T)) Flow(f32) = flow(reshaped(folded(Folder.Sum, reshaped(it.node, span.only(numel(look(it.node).shape))), 0), span.empty()));
 
 mean_all [T: Type] (it: Flow(T)) Flow(f32) = sum_all(it) / f32(numel(look(it.node).shape));
 
@@ -196,8 +195,8 @@ matmul (it: Flow(f32), other: Flow(f32)) Flow(f32) = (
   if (span.len(a) < 2 or span.len(b) < 2 or a[span.len(a) - 1] != b[span.len(b) - 2])
     trap()
   else (
-    rows = span.appended(a, only(1));
-    columns = span.appended(span.appended(span.subspan(b, 0, span.len(b) - 2), only(1)), span.subspan(b, span.len(b) - 2, 2));
+    rows = span.appended(a, span.only(1));
+    columns = span.appended(span.appended(span.subspan(b, 0, span.len(b) - 2), span.only(1)), span.subspan(b, span.len(b) - 2, 2));
     products = reshape(it, rows) * reshape(other, columns);
     middle = span.len(shape(products)) - 2;
     reshape(sum_keepdim(products, middle), without_axis(shape(products), middle))
@@ -284,7 +283,7 @@ kind_in (info: Info) Kind = match (info) {
 # The axis that the numbers of one `T` are: none for a number.
 inner (T: Type) Span(usize) = match (reflect.of(T)) {
   Info.Number => span.empty(),
-  _ => only(reflect.size_of(T) / 4),
+  _ => span.only(reflect.size_of(T) / 4),
 };
 
 #
@@ -371,8 +370,6 @@ alike (a: Value, b: Value) bool =
     first.hash == second.hash and first.shape == second.shape and first.kind == second.kind and same_op(first.op, second.op) and span.len(first.inputs) == span.len(second.inputs)
   );
 
-only [T: Type] (it: T) Span(T) = array.span([it]);
-
 reshaped (it: Value, dims: Span(usize)) Value = (
   whole = look(it);
   if (numel(dims) != numel(whole.shape))
@@ -380,12 +377,12 @@ reshaped (it: Value, dims: Span(usize)) Value = (
   else if (dims == whole.shape)
     it
   else
-    node(Op.Reshape, only(it), dims, whole.kind)
+    node(Op.Reshape, span.only(it), dims, whole.kind)
 );
 
 transposed (it: Value, first: usize, second: usize) Value = node(
   Op.Transpose { first = first, second = second },
-  only(it),
+  span.only(it),
   swapped(look(it).shape, first, second),
   look(it).kind,
 );
@@ -397,12 +394,12 @@ stretched (it: Value, dims: Span(usize)) Value = (
   else if (broadcast(whole.shape, dims) != dims)
     trap()
   else
-    node(Op.Broadcast, only(it), dims, whole.kind)
+    node(Op.Broadcast, span.only(it), dims, whole.kind)
 );
 
 sliced (it: Value, axis: usize, start: usize, count: usize) Value = (
   whole = look(it);
-  if (axis >= span.len(whole.shape) or start + count > whole.shape[axis]) trap() else node(Op.Slice { axis = axis, start = start }, only(it), span.set(whole.shape, axis, count), whole.kind)
+  if (axis >= span.len(whole.shape) or start + count > whole.shape[axis]) trap() else node(Op.Slice { axis = axis, start = start }, span.only(it), span.set(whole.shape, axis, count), whole.kind)
 );
 
 filled (dims: Span(usize), value: f32) Value = node(Op.Fill { value = value }, span.empty(), dims, Kind.F32);
@@ -411,7 +408,7 @@ filled (dims: Span(usize), value: f32) Value = node(Op.Fill { value = value }, s
 like (it: Value, value: f32) Value = filled(look(it).shape, value);
 
 # `f` of each number.
-mapped (f: Function, it: Value) Value = if (look(it).kind != Kind.F32) trap() else node(Op.Map { f = f }, only(it), look(it).shape, Kind.F32);
+mapped (f: Function, it: Value) Value = if (look(it).kind != Kind.F32) trap() else node(Op.Map { f = f }, span.only(it), look(it).shape, Kind.F32);
 
 # `f` of each number of `a` and the one of `b` in its place, each stretched
 # to the shape of both.
@@ -422,7 +419,7 @@ mapped_with (f: Function, a: Value, b: Value) Value = (
 
 folded (f: Folder, it: Value, axis: usize) Value = (
   whole = look(it);
-  if (whole.kind != Kind.F32 or axis >= span.len(whole.shape)) trap() else node(Op.Reduce { f = f, axis = axis }, only(it), span.set(whole.shape, axis, 1), Kind.F32)
+  if (whole.kind != Kind.F32 or axis >= span.len(whole.shape)) trap() else node(Op.Reduce { f = f, axis = axis }, span.only(it), span.set(whole.shape, axis, 1), Kind.F32)
 );
 
 key (op: Op) u64 = match (op) {
@@ -554,35 +551,35 @@ neg_op () Scalar = Scalar {
   name = "neg",
   apply = lambda (a: f32, _: f32) => -a,
   emit = Emit.Instruction { opcode = 127 },
-  slopes = lambda (_: Span(Value), _: Value, adjoint: Value) => only(mapped(Function.Neg, adjoint)),
+  slopes = lambda (_: Span(Value), _: Value, adjoint: Value) => span.only(mapped(Function.Neg, adjoint)),
 };
 
 exp_op () Scalar = Scalar {
   name = "exp",
   apply = lambda (a: f32, _: f32) => math.expf(a),
   emit = Emit.Glsl { number = 27 },
-  slopes = lambda (_: Span(Value), out: Value, adjoint: Value) => only(mapped_with(Function.Mul, adjoint, out)),
+  slopes = lambda (_: Span(Value), out: Value, adjoint: Value) => span.only(mapped_with(Function.Mul, adjoint, out)),
 };
 
 log_op () Scalar = Scalar {
   name = "log",
   apply = lambda (a: f32, _: f32) => math.logf(a),
   emit = Emit.Glsl { number = 28 },
-  slopes = lambda (inputs: Span(Value), _: Value, adjoint: Value) => only(mapped_with(Function.Div, adjoint, inputs[0])),
+  slopes = lambda (inputs: Span(Value), _: Value, adjoint: Value) => span.only(mapped_with(Function.Div, adjoint, inputs[0])),
 };
 
 sqrt_op () Scalar = Scalar {
   name = "sqrt",
   apply = lambda (a: f32, _: f32) => math.sqrtf(a),
   emit = Emit.Glsl { number = 31 },
-  slopes = lambda (_: Span(Value), out: Value, adjoint: Value) => only(mapped_with(Function.Div, adjoint, mapped_with(Function.Mul, out, like(out, 2.0)))),
+  slopes = lambda (_: Span(Value), out: Value, adjoint: Value) => span.only(mapped_with(Function.Div, adjoint, mapped_with(Function.Mul, out, like(out, 2.0)))),
 };
 
 tanh_op () Scalar = Scalar {
   name = "tanh",
   apply = lambda (a: f32, _: f32) => math.tanhf(a),
   emit = Emit.Glsl { number = 21 },
-  slopes = lambda (_: Span(Value), out: Value, adjoint: Value) => only(
+  slopes = lambda (_: Span(Value), out: Value, adjoint: Value) => span.only(
     mapped_with(Function.Mul, adjoint, mapped_with(Function.Sub, like(out, 1.0), mapped_with(Function.Mul, out, out))),
   ),
 };

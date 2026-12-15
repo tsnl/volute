@@ -1,7 +1,7 @@
 export { grad, grads }
 
 import {
-  graph { Flow, Value, Node, Op, Function, Folder, flow, look, only, reshaped, transposed, filled, mapped_with, folded, scalar, fold_of }
+  graph { Flow, Value, Node, Op, Function, Folder, flow, look, reshaped, transposed, filled, mapped_with, folded, scalar, fold_of }
   graph.shape { numel }
   std.list
   std.list { List }
@@ -16,7 +16,7 @@ import {
 # How much `loss`, which is one number, changes with each number of `wrt`:
 # a value of the same graph, so it is lowered and run as any other, and has
 # a slope of its own.
-grad [T: Type] (loss: Flow(f32), wrt: Flow(T)) Flow(T) = grads(loss, only(wrt))[0];
+grad [T: Type] (loss: Flow(f32), wrt: Flow(T)) Flow(T) = grads(loss, span.only(wrt))[0];
 
 # The same for each of `wrts`, in one walk back from `loss`.
 grads [T: Type] (loss: Flow(f32), wrts: Span(Flow(T))) Span(Flow(T)) =
@@ -83,10 +83,10 @@ added (slopes: Map(u64, Value), to: Value, slope: Value) Map(u64, Value) = map.p
 # for a value made of no other.
 passed_back (it: Node, value: Value, slope: Value) Span(Value) = match (it.op) {
   Op.Map { f } => scalar(f).slopes(it.inputs, value, slope),
-  Op.Reduce { f, axis } => only(fold_of(f).slope(it.inputs[0], value, slope, axis)),
-  Op.Reshape => only(reshaped(slope, look(it.inputs[0]).shape)),
-  Op.Transpose { first, second } => only(transposed(slope, first, second)),
-  Op.Broadcast => only(unstretched(slope, look(it.inputs[0]).shape)),
+  Op.Reduce { f, axis } => span.only(fold_of(f).slope(it.inputs[0], value, slope, axis)),
+  Op.Reshape => span.only(reshaped(slope, look(it.inputs[0]).shape)),
+  Op.Transpose { first, second } => span.only(transposed(slope, first, second)),
+  Op.Broadcast => span.only(unstretched(slope, look(it.inputs[0]).shape)),
   Op.Slice => trap(),
   Op.Custom => trap(),
   _ => span.empty(),

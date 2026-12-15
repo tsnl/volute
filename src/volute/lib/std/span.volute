@@ -1,6 +1,6 @@
 # `Span(T)`: what the prelude's `span` has, and what is written with it.
 
-export { empty, alloc, len, subspan, set, raw, build, map, fold, each, position, find, any, all, contains, appended }
+export { empty, alloc, len, subspan, set, raw, only, build, map, fold, each, position, find, any, all, contains, appended }
 
 import {
   prelude.core { Option, Eq }
@@ -10,6 +10,9 @@ import {
 #
 # Public API
 #
+# A span of `it` alone.
+only [T: Type] (it: T) Span(T) = alloc(1, it);
+
 # What `item` gives for each index below `count`, in order.
 build [T: Type, E: Type] (count: usize, item: Fn (index: usize) {E} T) {E} Span(T) = if (count == 0) empty() else built_from(alloc(count, item(0)), 1, item);
 

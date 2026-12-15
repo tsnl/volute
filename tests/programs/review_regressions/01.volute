@@ -4,6 +4,7 @@ import {
   graph.cpu
   graph.grad { grad }
   graph.program
+  std.span
 }
 
 Guard = extern struct;
@@ -27,7 +28,7 @@ expect (cond: bool) = if (cond) () else trap();
 diamond (x: Flow(f32), depth: usize) Flow(f32) = if (depth == 0) x else diamond(x + x, depth - 1);
 
 # The one number that `it` is, where its one param is `at`.
-item (it: Flow(f32), at: Span(Tensor)) f32 = match (cpu.run(program.of(graph.only(it.node)), at)) {
+item (it: Flow(f32), at: Span(Tensor)) f32 = match (cpu.run(program.of(span.only(it.node)), at)) {
   Result(Span(Tensor), Text).Ok { value } => graph.numbers(value[0])[0],
   Result(Span(Tensor), Text).Err => trap(),
 };
@@ -73,15 +74,15 @@ main () {IO} = (
   # its slope, and what both come to.
   sx = graph.param(f32, 0, span.empty());
   d = diamond(sx, 30);
-  lowered = program.of(graph.only(d.node));
+  lowered = program.of(span.only(d.node));
   expect(span.len(lowered.steps) == 30 and span.len(lowered.buffers) == 31);
   expect(text.len(program.shown(lowered)) > 0);
-  in_x = graph.only(graph.tensor(graph.only(the(f32, 1.0)), span.empty()));
+  in_x = span.only(graph.tensor(span.only(the(f32, 1.0)), span.empty()));
   expect(item(d, in_x) == 1073741824.0 and item(grad(d, sx), in_x) == 1073741824.0);
   # 4. A greatest number of what is no number is none, and a sum of no
   # numbers is 0.
   nan = the(f32, 0.0) / 0.0;
-  nan_max = item(graph.sum_all(graph.max_keepdim(graph.constant(array.span([the(f32, 1.0), nan, 2.0]), graph.only(the(usize, 3))), 0)), span.empty());
+  nan_max = item(graph.sum_all(graph.max_keepdim(graph.constant(array.span([the(f32, 1.0), nan, 2.0]), span.only(the(usize, 3))), 0)), span.empty());
   expect(nan_max != nan_max);
   expect(item(graph.sum_all(graph.constant(the(Span(f32), span.empty()), array.span([the(usize, 0), 3]))), span.empty()) == 0.0);
   # 5. Nested `task.run` inside helper + forced unwind drops caller's live `Guard`.

@@ -31,10 +31,10 @@ main () {IO} = (
   right = graph.constant(array.span([the(f32, 1.0), 0.0, 0.0, 1.0, 1.0, 1.0]), array.span([the(usize, 1), 3, 2]));
   print(fmt("{}\n", worked(graph.matmul(left, right))));
   # The whole of it is one step: a sum of products.
-  print(fmt("{}\n", program.shown(program.of(graph.only(graph.matmul(left, right).node)))));
+  print(fmt("{}\n", program.shown(program.of(span.only(graph.matmul(left, right).node)))));
   # A value used twice is worked out once.
   shared = graph.exp(a - a);
-  print(fmt("{}\n", program.shown(program.of(graph.only((shared * shared + shared).node)))));
+  print(fmt("{}\n", program.shown(program.of(span.only((shared * shared + shared).node)))));
   # A grid of structs is numbers, and a field of each is a view of them.
   corners = graph.cast(
     Corner,
@@ -43,15 +43,15 @@ main () {IO} = (
   print(fmt("{} {}\n", worked(graph.cast(f32, graph.field(Arr(f32, 2), corners, "color"))), worked(graph.field(f32, corners, "weight"))));
   # What a program is given when it runs.
   x = graph.param(f32, 0, array.span([the(usize, 3)]));
-  doubled = program.of(graph.only((x + x).node));
-  print(fmt("{}\n", ran(cpu.run(doubled, graph.only(graph.tensor(array.span([the(f32, 1.5), 2.0, -4.0]), array.span([the(usize, 3)])))))));
+  doubled = program.of(span.only((x + x).node));
+  print(fmt("{}\n", ran(cpu.run(doubled, span.only(graph.tensor(array.span([the(f32, 1.5), 2.0, -4.0]), array.span([the(usize, 3)])))))));
   print(fmt("{}\n", ran(cpu.run(doubled, span.empty()))))
 );
 
 Corner = struct { position: Arr(f32, 2), weight: f32, color: Arr(f32, 2) };
 
 # What `it` is, worked out on the host.
-worked (it: Flow(f32)) Text = ran(cpu.run(program.of(graph.only(it.node)), span.empty()));
+worked (it: Flow(f32)) Text = ran(cpu.run(program.of(span.only(it.node)), span.empty()));
 
 ran (made: Result(Span(Tensor), Text)) Text = match (made) {
   Result(Span(Tensor), Text).Ok { value } => fmt(
@@ -62,7 +62,7 @@ ran (made: Result(Span(Tensor), Text)) Text = match (made) {
   Result(Span(Tensor), Text).Err { error } => error,
 };
 
-is_near (it: Flow(f32), wanted: Span(f32)) bool = match (cpu.run(program.of(graph.only(it.node)), span.empty())) {
+is_near (it: Flow(f32), wanted: Span(f32)) bool = match (cpu.run(program.of(span.only(it.node)), span.empty())) {
   Result(Span(Tensor), Text).Ok { value } => span.all(
     span.build(span.len(wanted), lambda (index: usize) => graph.numbers(value[0])[index] - wanted[index]),
     lambda (off: f32) => off < 0.0001 and off > -0.0001,
