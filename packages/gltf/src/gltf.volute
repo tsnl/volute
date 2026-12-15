@@ -84,10 +84,11 @@ read (path: Text) {Files} Result(Model, Text) = result.then(file_bytes(path), la
 
 # The model in `bytes`, those of a `.gltf` or `.glb` file. Its buffers and
 # images are `data:` URIs, the GLB's binary chunk, or files whose paths are
-# `directory`, which is empty or ends in a `/`, and then their URIs. A file
-# that requires an extension but `KHR_materials_emissive_strength` is
-# refused, as are primitives of anything but triangles, accessors that are
-# sparse or have no buffer view, and images that are neither PNG nor JPEG.
+# `directory`, which is empty or ends in a `/`, and then their URIs,
+# unescaped. A file that requires an extension but
+# `KHR_materials_emissive_strength` is refused, as are primitives of anything
+# but triangles, accessors that are sparse or have no buffer view, and images
+# that are neither PNG nor JPEG.
 parsed (bytes: Span(u8), directory: Text) {Files} Result(Model, Text) = result.then(
   result.then(contained(bytes), lambda (it: Container) => asset_of(it, directory)),
   lambda (asset: Asset) => modeled(asset, directory),
@@ -540,8 +541,24 @@ component_size (component_type: usize) usize = match (component_type) {
 # URIs
 #
 # The bytes that `uri` names: those it writes, where it is a `data:` URI, and
-# those of the file at it from `directory` where it is not.
-uri_bytes (uri: Text, directory: Text) {Files} Result(Span(u8), Text) = if (text.starts_with(uri, "data:")) data_bytes(uri) else file_bytes(text.concat(directory, uri));
+# those of the file at its path from `directory` where it is not.
+uri_bytes (uri: Text, directory: Text) {Files} Result(Span(u8), Text) = if (text.starts_with(uri, "data:")) data_bytes(uri) else file_bytes(text.concat(directory, unescaped(uri)));
+
+# `uri` with each `%` and the two hex digits after it, which RFC 3986 escapes
+# a byte with, as that byte.
+unescaped (uri: Text) Text = text.built(unescaped_from(text.builder(text.len(uri)), uri.bytes, 0));
+
+# What is written in `out`, and then the bytes from `at` on, unescaped.
+unescaped_from (out: text.Builder, bytes: Span(u8), at: usize) text.Builder =
+  if (at >= span.len(bytes))
+    out
+  else match (escaped_at(bytes, at)) {
+    Option(u8).Some { value } => unescaped_from(text.put(out, value), bytes, at + 3),
+    Option(u8).None => unescaped_from(text.put(out, bytes[at]), bytes, at + 1),
+  };
+
+# The byte that an escape at `at` writes, where one is there.
+escaped_at (bytes: Span(u8), at: usize) Option(u8) = if (bytes[at] == percent and is_within(bytes, at + 1, 2)) option.map(text.parse_base(Text { bytes = span.subspan(bytes, at + 1, 2) }, 16), lambda (it: u64) => u8(it)) else Option(u8).None;
 
 file_bytes (path: Text) {Files} Result(Span(u8), Text) = result.map_error(read_file(path), lambda (why: Text) => fmt("{}: {}", path, why));
 
@@ -650,6 +667,8 @@ flattened [T: Type] (parts: Span(Span(T))) Span(T) = list.to_span(list.reversed(
 ok [T: Type] (value: T) Result(T, Text) = Result(T, Text).Ok { value = value };
 
 failed [T: Type] (why: Text) Result(T, Text) = Result(T, Text).Err { error = why };
+
+percent = the(u8, 37);
 
 plus = the(u8, 43);
 

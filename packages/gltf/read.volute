@@ -25,7 +25,8 @@ main () {IO} = (
   print(read("models/quads.gltf"))
 );
 
-# The files that the models are in.
+# The files that the models are in. quads.gltf names the last by a URI that
+# writes each space of its name as `%20`.
 File = struct { path: Text, bytes: Span(u8) };
 
 files = [
@@ -34,6 +35,7 @@ files = [
   File { path = "models/BoxTextured/BoxTextured0.bin", bytes = include_bytes("models/BoxTextured/BoxTextured0.bin") },
   File { path = "models/BoxTextured/CesiumLogoFlat.png", bytes = include_bytes("models/BoxTextured/CesiumLogoFlat.png") },
   File { path = "models/quads.gltf", bytes = include_bytes("models/quads.gltf") },
+  File { path = "models/Cesium Logo Flat.png", bytes = include_bytes("models/BoxTextured/CesiumLogoFlat.png") },
 ];
 
 read (path: Text) {Files} Text = match (gltf.read(path)) {

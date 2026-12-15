@@ -24,6 +24,7 @@ models/quads.gltf
   base colour (1, 1, 1, 0.5), metallic 1, roughness 1, emissive (0, 0, 0), normals scaled by 1, blended, textures - - - -
   base colour (1, 1, 1, 1), metallic 1, roughness 1, emissive (0, 0, 0), normals scaled by 1, opaque, textures - - - -
   texture of image 0, wrapping clamp and mirror
-  texture of image 0, wrapping repeat and repeat
+  texture of image 1, wrapping repeat and repeat
   image of 2 by 2, its first pixel 255 0 0 255
+  image of 256 by 256, its first pixel 220 220 220 255
   camera at (0, 1, 5), looking along (0, 0, -1), yfov 0.8, aspect none, znear 0.1

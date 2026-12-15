@@ -5,7 +5,9 @@ URI that holds a square's corners, with their positions and uvs in one view
 and their normals and tangents in two more, the square's triangles as `u8`
 indices and as `u32` ones, the same square as triangles of corners of their
 own, with uvs of normalized `u16`s, and a PNG of 2 by 2 pixels. Its default
-scene places the square turned, moved, and mirrored, and a camera.
+scene places the square turned, moved, and mirrored, and a camera. Its
+second picture is a file beside it, `Cesium Logo Flat.png`, whose URI writes
+each space as `%20`.
 """
 
 import base64
@@ -169,9 +171,12 @@ def model(buffer: bytes, starts: list[int], lengths: list[int]) -> Json:
                 "alphaMode": "BLEND",
             },
         ],
-        "textures": [{"source": 0, "sampler": 0}, {"source": 0}],
+        "textures": [{"source": 0, "sampler": 0}, {"source": 1}],
         "samplers": [{"wrapS": 33071, "wrapT": 33648}],
-        "images": [{"bufferView": 7, "mimeType": "image/png"}],
+        "images": [
+            {"bufferView": 7, "mimeType": "image/png"},
+            {"uri": "Cesium%20Logo%20Flat.png"},
+        ],
         "accessors": [
             accessor(0, 0, 5126, 4, "VEC3") | {"min": [0, 0, 0], "max": [1, 1, 0]},
             accessor(0, 12, 5126, 4, "VEC2"),

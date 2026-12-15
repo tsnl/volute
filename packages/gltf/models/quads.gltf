@@ -163,7 +163,7 @@
       "sampler": 0
     },
     {
-      "source": 0
+      "source": 1
     }
   ],
   "samplers": [
@@ -176,6 +176,9 @@
     {
       "bufferView": 7,
       "mimeType": "image/png"
+    },
+    {
+      "uri": "Cesium%20Logo%20Flat.png"
     }
   ],
   "accessors": [
