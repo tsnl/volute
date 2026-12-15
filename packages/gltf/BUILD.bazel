@@ -21,17 +21,23 @@ volute_library(
 # Box and BoxTextured are KhronosGroup/glTF-Sample-Assets' at 6927e3f, by
 # Cesium, under CC BY 4.0: their LICENSE.md and README.md are beside them.
 # models/quads.py writes quads.gltf.
-volute_test(
-    name = "read_test",
-    src = "read.volute",
-    out = "read.out",
-    data = [
+filegroup(
+    name = "models",
+    srcs = [
         "models/Box/Box.glb",
         "models/BoxTextured/BoxTextured.gltf",
         "models/BoxTextured/BoxTextured0.bin",
         "models/BoxTextured/CesiumLogoFlat.png",
         "models/quads.gltf",
     ],
+    visibility = ["//packages/renderer:__pkg__"],
+)
+
+volute_test(
+    name = "read_test",
+    src = "read.volute",
+    out = "read.out",
+    data = [":models"],
     deps = [":gltf"],
 )
 
