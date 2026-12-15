@@ -88,8 +88,9 @@ shape [T: Type] (it: Flow(T)) Span(usize) = span.subspan(look(it.node).shape, 0,
 # The same numbers as `U`s: the numbers of a `U` are the last axis of `it`.
 cast [T: Type] (U: Type, it: Flow(T)) Flow(U) = (
   whole = look(it.node);
-  last = span.len(whole.shape) - span.len(inner(U));
-  if (whole.kind != kind(U) or span.subspan(whole.shape, last, span.len(inner(U))) != inner(U)) trap() else flow(it.node)
+  inside = inner(U);
+  last = span.len(whole.shape) - span.len(inside);
+  if (whole.kind != kind(U) or span.subspan(whole.shape, last, span.len(inside)) != inside) trap() else flow(it.node)
 );
 
 # The field `name` of each `T`, which is an `F`.
