@@ -783,22 +783,18 @@ push_loaded (writer: Writer, index: usize, ty: Ty) Made = (
 );
 
 # A field of `Invocation`, from the built-ins.
-invocation_field (writer: Writer, index: usize) Made =
-  if (index == 0)
-    flat_index(writer)
-  else if (index == 1) (
+invocation_field (writer: Writer, index: usize) Made = match (index) {
+  0 => flat_index(writer),
+  1 => (
     global = built_in(writer, 28, uint3);
     op_of(global.writer, 79, Ty.Vector { kind = Kind.U32, count = 2 }, array.span([global.id, global.id, 0, 1]))
-  ) else if (index == 2)
-    group_index(writer)
-  else if (index == 3)
-    built_in(writer, 26, uint3)
-  else if (index == 4)
-    built_in(writer, 29, uint)
-  else if (index == 5)
-    built_in(capable(writer, 61), 40, uint)
-  else
-    built_in(capable(writer, 61), 41, uint);
+  ),
+  2 => group_index(writer),
+  3 => built_in(writer, 26, uint3),
+  4 => built_in(writer, 29, uint),
+  5 => built_in(capable(writer, 61), 40, uint),
+  _ => built_in(capable(writer, 61), 41, uint),
+};
 
 uint = Ty.Scalar { kind = Kind.U32 };
 
