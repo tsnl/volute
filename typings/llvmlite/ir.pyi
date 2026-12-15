@@ -195,6 +195,7 @@ class IRBuilder:
         name: str = "",
         cconv: str | None = None,
         tail: bool | str = False,
+        attrs: Sequence[str] = (),
     ) -> CallInstr: ...
     def invoke(
         self,

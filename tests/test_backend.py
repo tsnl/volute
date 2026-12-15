@@ -2123,6 +2123,10 @@ class BackendTests(unittest.TestCase):
         ].split("\n}\n")[0]
         self.assertIn('musttail call tailcc i64 @"volute_odd"', even_ir)
         self.assertIn('notail call tailcc i64 @"volute_odd"', entry_ir)
+        # Nor is it inlined there, where its own `musttail` call would stay one.
+        notail_calls = [line for line in entry_ir.splitlines() if "notail call" in line]
+        self.assertTrue(notail_calls)
+        self.assertTrue(all(line.endswith(" noinline") for line in notail_calls))
 
         # `extern struct` (`VoluteHostRef`) and `Option(ExternStruct)` round-trip via `_ffi.c`.
         ffi_prog = compile_text(

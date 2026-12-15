@@ -248,6 +248,11 @@ LP_TY = ir.LiteralStructType([PTR, I32])
 MUST_TAIL = "musttail"
 NO_TAIL = "notail"
 
+# What a `notail` call is also marked. Where LLVM inlines a function at a
+# `notail` call, a `musttail` call in it stays `musttail`, now from the
+# narrower caller, which Win64 cannot make.
+NOT_INLINED = ("noinline",)
+
 
 class VoluteFunction(ir.Function):
     """`ir.Function` subclass emitting stack-probe and personality attributes."""
@@ -375,6 +380,7 @@ def emit_call(
         padded(target, values),
         cconv=target.calling_convention or None,
         tail=tail,
+        attrs=NOT_INLINED if tail == NO_TAIL else (),
     )
 
 
