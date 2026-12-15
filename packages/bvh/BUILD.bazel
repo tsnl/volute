@@ -1,0 +1,16 @@
+load("//bazel:defs.bzl", "volute_library")
+
+filegroup(
+    name = "sources",
+    srcs = glob(["**/*.volute"]),
+    visibility = ["//tests:__pkg__"],
+)
+
+# A bounding volume hierarchy of triangles: the words a tree is laid out
+# in, a tree built on the host by the surface area heuristic, and walks of
+# it on the host.
+volute_library(
+    name = "bvh",
+    srcs = glob(["src/**/*.volute"]),
+    visibility = ["//visibility:public"],
+)
