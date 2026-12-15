@@ -64,7 +64,7 @@ reversing (more: usize) Operator = graph_vulkan.pass(
   "reversed",
   lambda (inputs: Span(Bound), filled: Span(Bound)) => Pass {
     shader = reversed_rows(),
-    own = span.appended(span.only(u32(inputs[0].dims[1])), span.build(more, lambda (_: usize) => the(u32, 0))),
+    own = span.appended(span.only(u32(inputs[0].dims[1])), span.alloc(more, the(u32, 0))),
     places = numel(filled[0].dims),
   },
 );
