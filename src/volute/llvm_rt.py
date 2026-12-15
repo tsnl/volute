@@ -10,10 +10,10 @@ from . import anf
 from .llvm_abi import (
     DATA_LAYOUTS,
     F32,
-    I1,
     I8,
     I32,
     I64,
+    LINKED,
     MUST_TAIL,
     NO_TAIL,
     PTR,
@@ -147,19 +147,9 @@ class Runtime:
         self.extern_decls[name] = fn
         return fn
 
-    def trap_fn(self) -> ir.Function:
-        return self.declare_external("llvm.trap", VOID, [])
-
-    def memcpy_fn(self) -> ir.Function:
-        return self.declare_external("llvm.memcpy.p0.p0.i64", VOID, [PTR, PTR, I64, I1])
-
-    def memmove_fn(self) -> ir.Function:
-        return self.declare_external(
-            "llvm.memmove.p0.p0.i64", VOID, [PTR, PTR, I64, I1]
-        )
-
-    def memset_fn(self) -> ir.Function:
-        return self.declare_external("llvm.memset.p0.i64", VOID, [PTR, I8, I64, I1])
+    def linked(self, name: str) -> ir.Function:
+        ret, params, nounwind = LINKED[name]
+        return self.declare_external(name, ret, list(params), nounwind=nounwind)
 
     def fptoint_sat_fn(
         self, signed: bool, dst_width: int, src_ty: ir.Type
@@ -170,19 +160,6 @@ class Runtime:
             f"llvm.{kind}.sat.i{dst_width}.{src_name}",
             ir.IntType(dst_width),
             [src_ty],
-        )
-
-    def volute_alloc_fn(self) -> ir.Function:
-        return self.declare_external(
-            "volute_alloc", PTR, [I64, I64, PTR], nounwind=True
-        )
-
-    def volute_free_fn(self) -> ir.Function:
-        return self.declare_external("volute_free", VOID, [PTR], nounwind=True)
-
-    def volute_release_host_ref_fn(self) -> ir.Function:
-        return self.declare_external(
-            "volute_release_host_ref", VOID, [PTR], nounwind=True
         )
 
     def personality_symbol(self) -> str:
@@ -198,34 +175,6 @@ class Runtime:
             fn = ir.Function(self.module, ir.FunctionType(I32, [], var_arg=True), name)
             self.extern_decls[name] = fn
         return self.extern_decls[name]
-
-    def volute_fiber_suspend_fn(self) -> ir.Function:
-        return self.declare_external("volute_fiber_suspend", VOID, [PTR, PTR, PTR])
-
-    def volute_task_start_fn(self) -> ir.Function:
-        return self.declare_external(
-            "volute_task_start",
-            PTR,
-            [PTR, I64, I64, I64, PTR, PTR],
-            nounwind=True,
-        )
-
-    def volute_task_run_fn(self) -> ir.Function:
-        return self.declare_external("volute_task_run", VOID, [PTR])
-
-    def volute_cont_resume_fn(self) -> ir.Function:
-        return self.declare_external("volute_cont_resume", VOID, [PTR, PTR, I64, PTR])
-
-    def volute_cont_bind_fn(self) -> ir.Function:
-        return self.declare_external(
-            "volute_cont_bind",
-            PTR,
-            [PTR, PTR, I64, I64, PTR],
-            nounwind=True,
-        )
-
-    def volute_cont_drop_fn(self) -> ir.Function:
-        return self.declare_external("volute_cont_drop", VOID, [PTR], nounwind=True)
 
     def constant(self, data: bytes, align: int) -> ir.GlobalVariable:
         key = (data, align)

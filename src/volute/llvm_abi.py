@@ -20,8 +20,8 @@ __all__ = [
     "I8",
     "I32",
     "I64",
+    "LINKED",
     "LP_TY",
-    "MEM_TYPES",
     "MUST_TAIL",
     "NO_TAIL",
     "NULL_PTR",
@@ -33,7 +33,6 @@ __all__ = [
     "alloca_opaque",
     "byte_gep",
     "c_abi_tag",
-    "c_extern_type",
     "c_param_attr",
     "c_param_type",
     "element_ptr",
@@ -51,6 +50,7 @@ __all__ = [
     "load_packed_value",
     "local_scalar",
     "may_unwind",
+    "memory_scalar",
     "pack_layouts",
     "padded",
     "param_types",
@@ -93,21 +93,6 @@ SCALAR_LAYOUT: Mapping[anf.ValType, tuple[ir.Type, int]] = {
     "f32": (F32, 4),
     "f64": (F64, 8),
     "ptr": (PTR, anf.PTR_SIZE),
-}
-
-MEM_TYPES: Mapping[vocab.PrimitiveType, tuple[ir.Type, int]] = {
-    "bool": (I8, 1),
-    "i8": (I8, 1),
-    "u8": (I8, 1),
-    "i16": (I16, 2),
-    "u16": (I16, 2),
-    "i32": (I32, 4),
-    "u32": (I32, 4),
-    "i64": (I64, 8),
-    "u64": (I64, 8),
-    "usize": (I64, 8),
-    "f32": (F32, 4),
-    "f64": (F64, 8),
 }
 
 C_SCALAR_TYPES: Mapping[anf.ValType | None, str] = {
@@ -202,22 +187,33 @@ C_KEYWORDS: frozenset[str] = frozenset(
     )
 )
 
+# What emitted code calls and does not define: intrinsics of LLVM, and the
+# functions of the runtime, as volute_runtime.h and volute_fiber.h declare
+# them. Each has its result, its parameters, and whether it never unwinds.
+LINKED: Mapping[str, tuple[ir.Type, tuple[ir.Type, ...], bool]] = {
+    "llvm.trap": (VOID, (), False),
+    "llvm.memcpy.p0.p0.i64": (VOID, (PTR, PTR, I64, I1), False),
+    "llvm.memmove.p0.p0.i64": (VOID, (PTR, PTR, I64, I1), False),
+    "llvm.memset.p0.i64": (VOID, (PTR, I8, I64, I1), False),
+    "volute_alloc": (PTR, (I64, I64, PTR), True),
+    "volute_free": (VOID, (PTR,), True),
+    "volute_release_host_ref": (VOID, (PTR,), True),
+    "volute_fiber_suspend": (VOID, (PTR, PTR, PTR), False),
+    "volute_task_start": (PTR, (PTR, I64, I64, I64, PTR, PTR), True),
+    "volute_task_run": (VOID, (PTR,), False),
+    "volute_cont_resume": (VOID, (PTR, PTR, I64, PTR), False),
+    "volute_cont_bind": (PTR, (PTR, PTR, I64, I64, PTR), True),
+    "volute_cont_drop": (VOID, (PTR,), True),
+}
+
 RESERVED_LINK_NAMES: frozenset[str] = frozenset(
     (
+        *LINKED,
         "main",
         "volute_main",
         "volute_main_result_drop",
         "volute_run",
-        "volute_alloc",
-        "volute_free",
-        "volute_release_host_ref",
         "volute_report_leaks",
-        "volute_fiber_suspend",
-        "volute_task_start",
-        "volute_task_run",
-        "volute_cont_resume",
-        "volute_cont_bind",
-        "volute_cont_drop",
         "VoluteHostRef",
         "VoluteSpan",
         "__gcc_personality_v0",
@@ -277,6 +273,11 @@ def llvm_scalar(vt: anf.ValType | None) -> ir.Type:
 
 def llvm_return(vt: anf.ValType | None) -> ir.Type:
     return VOID if vt is None else SCALAR_LAYOUT[vt][0]
+
+
+def memory_scalar(vt: anf.ValType | None) -> ir.Type:
+    """The scalar as memory and C hold it: a `bool` is a byte there."""
+    return I8 if vt == "i1" else llvm_scalar(vt)
 
 
 type Callee = anf.Function | anf.ExternFunc
@@ -543,8 +544,7 @@ def load_packed_value(b: ir.IRBuilder, ptr: ir.Value, layout: anf.Layout) -> ir.
     if layout.scalar == "ptr":
         return b.load(ptr, typ=PTR, align=anf.PTR_SIZE)
     if layout.prim is not None:
-        mem_ty, align = MEM_TYPES[layout.prim]
-        raw = b.load(ptr, typ=mem_ty, align=align)
+        raw = b.load(ptr, typ=memory_scalar(layout.scalar), align=layout.align)
         return b.icmp_unsigned("!=", raw, I8(0)) if layout.prim == "bool" else raw
     return b.load(ptr, typ=agg_param_type(layout), align=layout.align)
 
@@ -621,10 +621,6 @@ def emit_dec_rc(
     return kept_bb
 
 
-def c_extern_type(abi: anf.ExternDirect) -> ir.Type:
-    return I8 if abi.valtype == "i1" else llvm_scalar(abi.valtype)
-
-
 def c_param_attr(prim: vocab.PrimitiveType | None) -> str | None:
     if prim in ("bool", "u8", "u16"):
         return "zeroext"
@@ -665,26 +661,18 @@ def int_width(prim: vocab.PrimitiveType) -> int:
 
 
 def scalar_constant(value: int | float | bool, vt: anf.ValType | None) -> ir.Value:
+    assert vt is not None, "zero-size scalar constant"
+    ty, size = SCALAR_LAYOUT[vt]
     match vt:
         case "i1":
-            return I1(1 if value else 0)
-        case "i8":
-            return I8(int(value) & 0xFF)
-        case "i16":
-            return I16(int(value) & 0xFFFF)
-        case "i32":
-            return I32(int(value) & 0xFFFFFFFF)
-        case "i64":
-            return I64(int(value) & 0xFFFFFFFFFFFFFFFF)
-        case "f32":
-            return F32(float(value))
-        case "f64":
-            return F64(float(value))
+            return ir.Constant(ty, 1 if value else 0)
+        case "f32" | "f64":
+            return ir.Constant(ty, float(value))
         case "ptr":
             assert int(value) == 0
             return NULL_PTR
-        case None:
-            raise AssertionError("zero-size scalar constant")
+        case _:
+            return ir.Constant(ty, int(value) & ((1 << size * 8) - 1))
 
 
 def emit_unary(

@@ -78,10 +78,10 @@ class RcEmitter:
                 return self.drop_arc_fn(bid)
             case anf.RcHostRef():
                 return self.drop_stb_fn(
-                    "drop_host_ref", self.rt.volute_release_host_ref_fn()
+                    "drop_host_ref", self.rt.linked("volute_release_host_ref")
                 )
             case anf.RcCont():
-                return self.drop_stb_fn("drop_cont", self.rt.volute_cont_drop_fn())
+                return self.drop_stb_fn("drop_cont", self.rt.linked("volute_cont_drop"))
             case anf.RcReuse(box_id=bid):
                 return self.drop_reuse_fn(bid)
             case _:
@@ -111,13 +111,13 @@ class RcEmitter:
         """Emit payload child drops + `volute_free(base)` with `musttail` on the last `RcArc` child."""
         match plan:
             case None:
-                b.call(self.rt.volute_free_fn(), [base])
+                b.call(self.rt.linked("volute_free"), [base])
                 b.ret_void()
             case anf.RcArc(offset=off, box_id=child_bid):
                 child_ptr = b.load(
                     byte_gep(b, payload_ptr, off), typ=PTR, align=anf.PTR_SIZE
                 )
-                b.call(self.rt.volute_free_fn(), [base])
+                b.call(self.rt.linked("volute_free"), [base])
                 b.call(
                     self.drop_arc_fn(child_bid),
                     [child_ptr],
@@ -142,7 +142,7 @@ class RcEmitter:
                         typ=PTR,
                         align=anf.PTR_SIZE,
                     )
-                    b.call(self.rt.volute_free_fn(), [base])
+                    b.call(self.rt.linked("volute_free"), [base])
                     b.call(
                         self.drop_arc_fn(tail_child.box_id),
                         [child_ptr],
@@ -152,7 +152,7 @@ class RcEmitter:
                     b.ret_void()
                     return
                 b.call(self.rc_helper(plan, False), [payload_ptr], cconv="tailcc")
-                b.call(self.rt.volute_free_fn(), [base])
+                b.call(self.rt.linked("volute_free"), [base])
                 b.ret_void()
             case anf.RcCases(cases=cases):
                 tag = b.load(payload_ptr, typ=I32, align=4)
@@ -164,11 +164,11 @@ class RcEmitter:
                     b.position_at_end(case_bb)
                     self._emit_drop_then_free(fn, b, payload_ptr, child, base)
                 b.position_at_end(default_bb)
-                b.call(self.rt.volute_free_fn(), [base])
+                b.call(self.rt.linked("volute_free"), [base])
                 b.ret_void()
             case _:
                 b.call(self.rc_helper(plan, False), [payload_ptr], cconv="tailcc")
-                b.call(self.rt.volute_free_fn(), [base])
+                b.call(self.rt.linked("volute_free"), [base])
                 b.ret_void()
 
     def _pick_tail_drop_field(
@@ -231,7 +231,7 @@ class RcEmitter:
                         cconv="tailcc",
                     ),
                 )
-            b.call(self.rt.volute_free_fn(), [byte_gep(b, box, -desc.header)])
+            b.call(self.rt.linked("volute_free"), [byte_gep(b, box, -desc.header)])
             b.ret_void()
             b.position_at_end(kept_bb)
             b.ret_void()
@@ -243,7 +243,7 @@ class RcEmitter:
             ctrl = fn.args[0]
             kept_bb = emit_dec_rc(fn, b, ctrl, nullable=True)
             b.call(release_fn, [ctrl])
-            b.call(self.rt.volute_free_fn(), [byte_gep(b, ctrl, -HOST_REF_HEADER)])
+            b.call(self.rt.linked("volute_free"), [byte_gep(b, ctrl, -HOST_REF_HEADER)])
             b.ret_void()
             b.position_at_end(kept_bb)
             b.ret_void()
@@ -259,7 +259,7 @@ class RcEmitter:
             done_bb = fn.append_basic_block("done")
             b.cbranch(b.icmp_unsigned("!=", tok, NULL_PTR), free_bb, done_bb)
             b.position_at_end(free_bb)
-            b.call(self.rt.volute_free_fn(), [byte_gep(b, tok, -header)])
+            b.call(self.rt.linked("volute_free"), [byte_gep(b, tok, -header)])
             b.branch(done_bb)
             b.position_at_end(done_bb)
             b.ret_void()

@@ -13,7 +13,6 @@ from .llvm_abi import (
     I32,
     I64,
     LP_TY,
-    MEM_TYPES,
     NULL_PTR,
     PTR,
     VoluteFunction,
@@ -145,33 +144,22 @@ class FunctionEmitter:
                 case anf.ConstScalar(d, value):
                     self._store_local(d, scalar_constant(value, loc[d].layout.scalar))
                 case anf.ConstBytes(d, content):
-                    base = self._slot(d)
                     data_ptr: ir.Value = (
                         self.rt.constant(content, 1) if content else NULL_PTR
                     )
-                    b.store(data_ptr, base, align=anf.PTR_SIZE)
-                    b.store(
-                        I64(len(content)),
-                        byte_gep(b, base, anf.PTR_SIZE),
-                        align=anf.PTR_SIZE,
-                    )
-                    b.store(
-                        NULL_PTR,
-                        byte_gep(b, base, anf.PTR_SIZE * 2),
-                        align=anf.PTR_SIZE,
-                    )
+                    self._write_span_desc(d, data_ptr, I64(len(content)), NULL_PTR)
                 case anf.ConstArc(d, content, box_id):
                     self._store_local(d, self.rt.const_arc(b, content, box_id))
                 case anf.InitBytes(d, data):
                     if not any(data):
                         b.call(
-                            self.rt.memset_fn(),
+                            self.rt.linked("llvm.memset.p0.i64"),
                             [self._slot(d), I8(0), I64(len(data)), I1(0)],
                         )
                     else:
                         src = self.rt.constant(data, loc[d].layout.align)
                         b.call(
-                            self.rt.memcpy_fn(),
+                            self.rt.linked("llvm.memcpy.p0.p0.i64"),
                             [self._slot(d), src, I64(len(data)), I1(0)],
                         )
                 case anf.Move(d, s):
@@ -179,7 +167,7 @@ class FunctionEmitter:
                         self._store_local(d, self._val(s))
                     elif loc[d].layout.size:
                         b.call(
-                            self.rt.memmove_fn(),
+                            self.rt.linked("llvm.memmove.p0.p0.i64"),
                             [
                                 self._slot(d),
                                 self._slot(s),
@@ -340,7 +328,7 @@ class FunctionEmitter:
                     else:
                         b.ret(self._val(s))
                 case anf.Unreachable():
-                    b.call(self.rt.trap_fn(), [])
+                    b.call(self.rt.linked("llvm.trap"), [])
                     b.unreachable()
 
     def _emit_drop_local(self, lid: int) -> None:
@@ -355,7 +343,7 @@ class FunctionEmitter:
 
     def _alloc_box_payload(self, desc: anf.BoxDesc) -> ir.Value:
         base = self.b.call(
-            self.rt.volute_alloc_fn(),
+            self.rt.linked("volute_alloc"),
             [
                 I64(desc.header + desc.payload.size),
                 I64(desc.header),
@@ -430,7 +418,7 @@ class FunctionEmitter:
         else:
             if layout.size:
                 b.call(
-                    self.rt.memmove_fn(),
+                    self.rt.linked("llvm.memmove.p0.p0.i64"),
                     [self._slot(dst), src_ptr, I64(layout.size), I1(0)],
                 )
             if layout.rc is not None:
@@ -446,14 +434,13 @@ class FunctionEmitter:
         if layout.scalar == "ptr":
             self.b.store(self._val(src), dst_ptr, align=anf.PTR_SIZE)
         elif layout.prim is not None:
-            mem_ty, align = MEM_TYPES[layout.prim]
             val = self._val(src)
             if layout.prim == "bool":
-                val = self.b.zext(val, mem_ty)
-            self.b.store(val, dst_ptr, align=align)
+                val = self.b.zext(val, I8)
+            self.b.store(val, dst_ptr, align=layout.align)
         elif layout.size:
             self.b.call(
-                self.rt.memmove_fn(),
+                self.rt.linked("llvm.memmove.p0.p0.i64"),
                 [dst_ptr, self._slot(src), I64(layout.size), I1(0)],
             )
 
@@ -465,7 +452,7 @@ class FunctionEmitter:
         self._trap_if(b.icmp_unsigned(">", count, I64(max_count)), "span_ovf")
         total = b.add(I64(desc.header), b.mul(count, I64(elem_size)))
         base = b.call(
-            self.rt.volute_alloc_fn(),
+            self.rt.linked("volute_alloc"),
             [total, I64(desc.header), self.rt.c_string(f"Span<{desc.name}>")],
         )
         box = byte_gep(b, base, desc.header)
@@ -490,7 +477,7 @@ class FunctionEmitter:
             return
         box = self._alloc_span_buf(I64(length), desc)
         self.b.call(
-            self.rt.memcpy_fn(),
+            self.rt.linked("llvm.memcpy.p0.p0.i64"),
             [box, self._slot(src), I64(length * desc.element.size), I1(0)],
         )
         self._write_span_desc(dst, box, I64(length), box)
@@ -611,7 +598,7 @@ class FunctionEmitter:
         b.position_at_end(cow_bb)
         fresh = self._alloc_span_buf(length, desc)
         byte_len = b.mul(length, I64(elem_size))
-        b.call(self.rt.memcpy_fn(), [fresh, data, byte_len, I1(0)])
+        b.call(self.rt.linked("llvm.memcpy.p0.p0.i64"), [fresh, data, byte_len, I1(0)])
         if desc.element.rc is not None:
             elem_ret = self.rc.rc_helper(desc.element.rc, True)
 
@@ -799,7 +786,7 @@ class FunctionEmitter:
                 )
                 scalar_resume = True
         self._emit_unwindable_call(
-            self.rt.volute_fiber_suspend_fn(),
+            self.rt.linked("volute_fiber_suspend"),
             [thunk, args_buf, resume_buf],
             live_rc,
         )
@@ -820,7 +807,7 @@ class FunctionEmitter:
         )
         body_ptr, size, align = self._packed_value_ptr(body)
         res = self.b.call(
-            self.rt.volute_task_start_fn(),
+            self.rt.linked("volute_task_start"),
             [
                 body_ptr,
                 I64(size),
@@ -835,7 +822,7 @@ class FunctionEmitter:
     def _emit_task_run(self, task: int, live_rc: tuple[int, ...]) -> None:
         task_val = self._val(task)
         self._emit_unwindable_call(
-            self.rt.volute_task_run_fn(), [task_val], (*live_rc, task)
+            self.rt.linked("volute_task_run"), [task_val], (*live_rc, task)
         )
         self._emit_drop_local(task)
 
@@ -844,7 +831,7 @@ class FunctionEmitter:
     ) -> None:
         val_ptr, size, _ = self._packed_value_ptr(value)
         self._emit_unwindable_call(
-            self.rt.volute_cont_resume_fn(),
+            self.rt.linked("volute_cont_resume"),
             [self._val(cont), val_ptr, I64(size), self._drop_thunk(value)],
             (*live_rc, cont),
         )
@@ -853,7 +840,7 @@ class FunctionEmitter:
     def _emit_cont_bind(self, dst: int, cont: int, value: int | None) -> None:
         val_ptr, size, align = self._packed_value_ptr(value)
         res = self.b.call(
-            self.rt.volute_cont_bind_fn(),
+            self.rt.linked("volute_cont_bind"),
             [self._val(cont), val_ptr, I64(size), I64(align), self._drop_thunk(value)],
         )
         self._store_local(dst, res)
@@ -894,7 +881,7 @@ class FunctionEmitter:
         ok_bb = self.ir_fn.append_basic_block(f"{label}_ok")
         self.b.cbranch(cond, trap_bb, ok_bb)
         self.b.position_at_end(trap_bb)
-        self.b.call(self.rt.trap_fn(), [])
+        self.b.call(self.rt.linked("llvm.trap"), [])
         self.b.unreachable()
         self.b.position_at_end(ok_bb)
 

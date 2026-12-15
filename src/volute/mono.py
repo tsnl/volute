@@ -10,7 +10,6 @@ from .source import Loc
 __all__ = [
     "BOOL",
     "BYTES",
-    "EXPRS",
     "INT32",
     "NEVER",
     "UNIT",
@@ -284,7 +283,7 @@ class Await:
     type: Type
 
 
-type Expr = (
+Expr = (
     Const
     | Local
     | Var
@@ -300,24 +299,6 @@ type Expr = (
     | Intrinsic
     | Call
     | Await
-)
-
-EXPRS = (
-    Const,
-    Local,
-    Var,
-    Seq,
-    If,
-    Field,
-    Tag,
-    Array,
-    Build,
-    Convert,
-    Unary,
-    Binary,
-    Intrinsic,
-    Call,
-    Await,
 )
 
 

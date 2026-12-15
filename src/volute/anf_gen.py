@@ -198,7 +198,7 @@ class Lowerer:
             case mono.PrimitiveType(name="unit" | "never"):
                 lay = Layout(0, 1, None)
             case mono.PrimitiveType(name=name):
-                vt, size = PRIM_LAYOUT[name]
+                vt, size, _ = PRIMITIVES[name]
                 lay = Layout(size, size, vt, prim=name)
             case mono.BuiltinType(name=name, target=target):
                 lay = self._builtin_layout(name, target)
@@ -783,7 +783,7 @@ class FnLowerer:
             case mono.Const(value=value, type=mono.PrimitiveType(name=name)) if (
                 not isinstance(value, bytes)
             ):
-                return struct.pack(PRIM_PACK[name], value)
+                return struct.pack(PRIMITIVES[name][2], value)
             case mono.Array(elements=elements):
                 buf = bytearray()
                 for element in elements:
@@ -979,34 +979,20 @@ def suspending_functions(functions: Iterable[Function]) -> frozenset[str]:
     return frozenset(suspending)
 
 
-PRIM_LAYOUT: Mapping[vocab.PrimitiveType, tuple[ValType, int]] = {
-    "bool": ("i1", 1),
-    "i8": ("i8", 1),
-    "u8": ("i8", 1),
-    "i16": ("i16", 2),
-    "u16": ("i16", 2),
-    "i32": ("i32", 4),
-    "u32": ("i32", 4),
-    "i64": ("i64", 8),
-    "u64": ("i64", 8),
-    "usize": ("i64", 8),
-    "f32": ("f32", 4),
-    "f64": ("f64", 8),
-}
-
-PRIM_PACK: Mapping[vocab.PrimitiveType, str] = {
-    "bool": "<?",
-    "i8": "<b",
-    "u8": "<B",
-    "i16": "<h",
-    "u16": "<H",
-    "i32": "<i",
-    "u32": "<I",
-    "i64": "<q",
-    "u64": "<Q",
-    "usize": "<Q",
-    "f32": "<f",
-    "f64": "<d",
+# The scalar that holds each primitive, its size, and how `struct` writes it.
+PRIMITIVES: Mapping[vocab.PrimitiveType, tuple[ValType, int, str]] = {
+    "bool": ("i1", 1, "<?"),
+    "i8": ("i8", 1, "<b"),
+    "u8": ("i8", 1, "<B"),
+    "i16": ("i16", 2, "<h"),
+    "u16": ("i16", 2, "<H"),
+    "i32": ("i32", 4, "<i"),
+    "u32": ("i32", 4, "<I"),
+    "i64": ("i64", 8, "<q"),
+    "u64": ("i64", 8, "<Q"),
+    "usize": ("i64", 8, "<Q"),
+    "f32": ("f32", 4, "<f"),
+    "f64": ("f64", 8, "<d"),
 }
 
 
