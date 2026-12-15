@@ -222,6 +222,12 @@ made_each (writer: Writer, count: usize, made: Fn (Writer, usize) Made) Many = s
   ),
 );
 
+# `made` of each leaf type of `ty`, by its index among them, in order.
+made_per_leaf (writer: Writer, ty: Ty, made: Fn (Writer, usize, Ty) Made) Many = (
+  types = leaves_of(ty);
+  made_each(writer, span.len(types), lambda (so_far: Writer, index: usize) => made(so_far, index, types[index]))
+);
+
 # A text as SPIR-V has one: its bytes four to a word, the first lowest, and
 # a zero byte after them.
 string (text: Text) Span(u32) = span.build(
@@ -316,7 +322,7 @@ value_written (writer: Writer, it: Node, inputs: Span(Written)) Wrote = match (i
   Op.Element => leaves(element_written(writer, it, inputs)),
   Op.Replaced => leaves(replaced_written(writer, it, inputs)),
   Op.With { index } => with_written(writer, it, index, inputs[0], inputs[1]),
-  Op.Zero => leaves(made_each(writer, span.len(leaves_of(it.ty)), lambda (so_far: Writer, index: usize) => null_of(so_far, leaves_of(it.ty)[index]))),
+  Op.Zero => leaves(made_per_leaf(writer, it.ty, lambda (so_far: Writer, _: usize, leaf: Ty) => null_of(so_far, leaf))),
   Op.Load => leaves(loaded(writer, it, inputs, 0)),
   Op.Read => leaves(loaded(writer, it, inputs, 1)),
   Op.Store => no_leaves(stored(writer, it, inputs)),
@@ -350,7 +356,7 @@ singles (writer: Writer, it: Node, inputs: Span(Written)) Many = made_each(
 ids_of (writer: Writer, written: Written, ty: Ty) Many = match (written) {
   Written.Leaves { ids } => Many { writer = writer, ids = ids },
   Written.Invocation => made_each(writer, 7, invocation_field),
-  Written.Pushed { first } => made_each(writer, span.len(leaves_of(ty)), lambda (so_far: Writer, index: usize) => push_loaded(so_far, first + index, leaves_of(ty)[index])),
+  Written.Pushed { first } => made_per_leaf(writer, ty, lambda (so_far: Writer, index: usize, leaf: Ty) => push_loaded(so_far, first + index, leaf)),
 };
 
 value_ids (writer: Writer, value: Value) Many = ids_of(writer, known(writer, value), look(value).ty);
@@ -477,7 +483,7 @@ selected (writer: Writer, it: Node, inputs: Span(Written)) Many = (
   yes = input_ids(writer, it, inputs, 0);
   no = input_ids(yes.writer, it, inputs, 1);
   condition = input_ids(no.writer, it, inputs, 2);
-  made_each(condition.writer, span.len(yes.ids), lambda (so_far: Writer, index: usize) => op_of(so_far, 169, leaves_of(it.ty)[index], array.span([condition.ids[0], yes.ids[index], no.ids[index]])))
+  made_per_leaf(condition.writer, it.ty, lambda (so_far: Writer, index: usize, leaf: Ty) => op_of(so_far, 169, leaf, array.span([condition.ids[0], yes.ids[index], no.ids[index]])))
 );
 
 #
@@ -855,8 +861,7 @@ branch_written (writer: Writer, value: Value, then: Span(Step), otherwise: Span(
   yes = arm_written(opened, then, it.inputs[3], merge.id);
   no = arm_written(labelled(scoped(yes.writer, writer.seen), no_label.id), otherwise, it.inputs[5], merge.id);
   joined = labelled(scoped(no.writer, writer.seen), merge.id);
-  types = leaves_of(it.ty);
-  phis = made_each(joined, span.len(types), lambda (so_far: Writer, index: usize) => op_of(so_far, 245, types[index], array.span([yes.ids[index], yes.block, no.ids[index], no.block])));
+  phis = made_per_leaf(joined, it.ty, lambda (so_far: Writer, index: usize, leaf: Ty) => op_of(so_far, 245, leaf, array.span([yes.ids[index], yes.block, no.ids[index], no.block])));
   remembered(leaves(phis), value)
 );
 
