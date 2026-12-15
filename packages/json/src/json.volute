@@ -258,7 +258,7 @@ byte_at (bytes: Span(u8), at: usize) u8 = if (at < span.len(bytes)) bytes[at] el
 
 slice (bytes: Span(u8), start: usize, end: usize) Text = Text { bytes = span.subspan(bytes, start, end - start) };
 
-starts (bytes: Span(u8), at: usize, prefix: Text) bool = at + text.len(prefix) <= span.len(bytes) and span.subspan(bytes, at, text.len(prefix)) == prefix.bytes;
+starts (bytes: Span(u8), at: usize, prefix: Text) bool = text.starts_with(slice(bytes, at, span.len(bytes)), prefix);
 
 spaces_end (bytes: Span(u8), at: usize) usize = if (ascii.is_space(byte_at(bytes, at))) spaces_end(bytes, at + 1) else at;
 
