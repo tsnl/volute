@@ -122,6 +122,9 @@ library (the prelude and `std`), and the packages listed in its `deps`:
     (`codecs.c`, `@stb`).
 -   `packages/json` (`//packages/json`) — pure Volute JSON parser, reading JSON as RFC 8259 writes it into a `Json`
     tree.
+-   `packages/gltf` (`//packages/gltf`, sample models under `models/`) — reads a glTF or GLB file, over `json` and
+    `images`, into the triangles, materials, textures and cameras that its default scene places in the world, with
+    transforms in `gltf.space`.
 -   `packages/vulkan` (`//packages/vulkan`, docs in `doc/vulkan.md`) — Vulkan C API bindings generated from Khronos
     `vk.xml` by a Volute program (`generate.volute`, driven by `generate.py` via `//packages/vulkan:generate`), C
     bridge (`bridge.c`, `bridge.h`, generated `commands.c` over `@volk` and `@vulkan_headers`), driverless registry
