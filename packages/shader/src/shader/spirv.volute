@@ -443,9 +443,9 @@ applied (operands: Many, f: Function, it: Node) Made = (
     Function.Add => arithmetic(writer, it, ids, 129, 128),
     Function.Sub => arithmetic(writer, it, ids, 131, 130),
     Function.Mul => if (is_vector(look(it.inputs[0]).ty) and !is_vector(look(it.inputs[1]).ty)) exact(op_of(writer, 142, it.ty, ids)) else arithmetic(writer, it, ids, 133, 132),
-    Function.Div => if (kind == Kind.F32) op_of(writer, 136, it.ty, ids) else guarded(writer, it, ids, if (kind == Kind.I32) 135 else 134),
+    Function.Div => if (kind == Kind.F32) op_of(writer, 136, it.ty, ids) else guarded(writer, it, ids, instruction(it.ty, if (kind == Kind.I32) 135 else 134)),
     Function.Neg => op_of(writer, if (kind == Kind.F32) 127 else 126, it.ty, ids),
-    Function.Rem => guarded(writer, it, ids, if (kind == Kind.I32) 138 else 137),
+    Function.Rem => guarded(writer, it, ids, if (kind == Kind.I32) signed_remainder(it.ty) else instruction(it.ty, 137)),
     Function.Min => if (kind == Kind.F32) chosen(writer, it, ids[1], ids[0], ids[1], ids[0]) else extended(writer, if (kind == Kind.I32) 39 else 38, it.ty, ids),
     Function.Max => if (kind == Kind.F32) chosen(writer, it, ids[0], ids[1], ids[1], ids[0]) else extended(writer, if (kind == Kind.I32) 42 else 41, it.ty, ids),
     Function.Abs => match (kind) {
@@ -513,15 +513,26 @@ bools_like (ty: Ty) Ty = match (ty) {
 boolean = Ty.Scalar { kind = Kind.Bool };
 
 # An integer divided by 0, and its remainder, are 0, and the i32 `MIN / -1`
-# is `MIN`: the divisor is 1 where the result would be undefined.
-guarded (writer: Writer, it: Node, ids: Span(u32), opcode: u32) Made = (
+# is `MIN`: `divided` is given 1 for the divisor where its result would be
+# undefined.
+guarded (writer: Writer, it: Node, ids: Span(u32), divided: Fn (Writer, u32, u32) Made) Made = (
   zero = constant_of(writer, it.ty, 0);
   by_zero = op_of(zero.writer, 170, boolean, array.span([ids[1], zero.id]));
   undefined = if (kind_of(it.ty) == Kind.I32) overflowing(by_zero.writer, it, ids, by_zero.id) else by_zero;
   one = constant_of(undefined.writer, it.ty, 1);
   divisor = op_of(one.writer, 169, it.ty, array.span([undefined.id, one.id, ids[1]]));
-  divided = op_of(divisor.writer, opcode, it.ty, array.span([ids[0], divisor.id]));
-  op_of(divided.writer, 169, it.ty, array.span([by_zero.id, zero.id, divided.id]))
+  result = divided(divisor.writer, ids[0], divisor.id);
+  op_of(result.writer, 169, it.ty, array.span([by_zero.id, zero.id, result.id]))
+);
+
+instruction (ty: Ty, opcode: u32) Fn (Writer, u32, u32) Made = lambda (writer: Writer, a: u32, b: u32) => op_of(writer, opcode, ty, array.span([a, b]));
+
+# `a - a / b * b`, the remainder with the sign of `a`: NVIDIA's `OpSRem`
+# takes a negative `b` as unsigned.
+signed_remainder (ty: Ty) Fn (Writer, u32, u32) Made = lambda (writer: Writer, a: u32, b: u32) => (
+  quotient = op_of(writer, 135, ty, array.span([a, b]));
+  product = op_of(quotient.writer, 132, ty, array.span([quotient.id, b]));
+  op_of(product.writer, 130, ty, array.span([a, product.id]))
 );
 
 overflowing (writer: Writer, it: Node, ids: Span(u32), by_zero: u32) Made = (
