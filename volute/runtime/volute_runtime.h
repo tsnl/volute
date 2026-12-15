@@ -24,6 +24,59 @@ typedef struct {
     void *box;
 } VoluteSpan;
 
+/*
+ * Enums
+ *
+ * An enum is laid out as C lays out a union of structs, one for each case in
+ * the order written. Each begins with a uint32_t that says which case it is,
+ * 0 for the first, and goes on with the case's fields as a struct has them.
+ * A field of no size takes no room. An enum of one case has no such number:
+ * it is that case's fields, as a struct of them is.
+ *
+ * One kind of enum is not laid out so: of two cases, one with no field and
+ * one whose only field is an `Arc(T)`, a handle or a `Cont(T)`. It is that
+ * pointer, and null for the case with no field.
+ *
+ * `Option(T)` and `Result(T, E)` are enums. Name one to use it, since C takes
+ * two unions written alike for two types:
+ *
+ *     typedef VOLUTE_RESULT(VoluteSpan, int32_t) NamesOrError;
+ */
+#define VOLUTE_OPTION(T)                                                       \
+    union {                                                                    \
+        uint32_t tag;                                                          \
+        struct {                                                               \
+            uint32_t tag;                                                      \
+            T value;                                                           \
+        } some;                                                                \
+    }
+
+#define VOLUTE_RESULT(T, E)                                                    \
+    union {                                                                    \
+        uint32_t tag;                                                          \
+        struct {                                                               \
+            uint32_t tag;                                                      \
+            T value;                                                           \
+        } ok;                                                                  \
+        struct {                                                               \
+            uint32_t tag;                                                      \
+            E error;                                                           \
+        } err;                                                                 \
+    }
+
+/* `Result(unit, E)`: the `Ok` of it has no field. */
+#define VOLUTE_RESULT_OF_UNIT(E)                                               \
+    union {                                                                    \
+        uint32_t tag;                                                          \
+        struct {                                                               \
+            uint32_t tag;                                                      \
+            E error;                                                           \
+        } err;                                                                 \
+    }
+
+enum { VOLUTE_NONE, VOLUTE_SOME };
+enum { VOLUTE_OK, VOLUTE_ERR };
+
 /* Shared tracked aligned heap allocator (defined in volute_runtime.c). */
 void *volute_alloc(size_t size, size_t align, const char *type_name);
 void volute_free(void *ptr);

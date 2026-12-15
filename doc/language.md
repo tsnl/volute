@@ -731,9 +731,37 @@ fields in order); `Ptr(T)` passes as `void *`; `VoluteHostRef` returns are
 bridged via thin generated C wrappers in `<entry>_ffi.c`. An aggregate result
 is written through a pointer that C takes first: a span in it is one that
 `volute_alloc_span` made, and a handle in it one that `volute_host_ref` made.
-An enum with fields does not cross, since C does not know how one is laid out:
-C gives a struct of its parts, and a Volute function makes the enum, as
-`vulkan` makes an `Outcome` of a `VkResult` and what a command made.
+
+An enum crosses as any aggregate does, and its layout is one that C can
+write. It is a union of structs, one for each case in the order written: each
+begins with a `uint32_t` that says which case it is, 0 for the first, and goes
+on with the case's fields as a struct has them. An enum of one case has no
+such number: it is laid out as a struct of that case's fields.
+`volute_runtime.h` writes the layout for the prelude's two, `VOLUTE_OPTION(T)`
+and `VOLUTE_RESULT(T, E)`:
+
+```volute
+divided = extern Π (a: i32, b: i32) Result(i32, Text) from "host_divided";
+```
+
+```c
+typedef VOLUTE_RESULT(int32_t, VoluteSpan) QuotientOrWhy;
+
+void host_divided(QuotientOrWhy *out, uint32_t a, uint32_t b) {
+    if (b == 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = why;
+    } else {
+        out->ok.tag = VOLUTE_OK;
+        out->ok.value = (int32_t)a / (int32_t)b;
+    }
+}
+```
+
+An enum of the program's own is written the same way, by hand. The one-word
+`Option` of the [memory model](#memory-model-perceus-rc-arct-spant-and-ptrt) is
+the exception: an enum of one empty case and one case that holds a single
+`Arc(T)`, handle or `Cont(T)` is that pointer, null for the empty case.
 
 The C that defines an extern is not named in Volute. Bazel builds it: a
 `cc_library` in the `deps` of the program's `volute_binary`, or of a
@@ -788,7 +816,7 @@ prelude's names, so a module may bind a name that the prelude also has.
 
 The prelude gives every module:
 
-- the types `Option`, `Text` and `Task`;
+- the types `Option`, `Result`, `Text` and `Task`;
 - `the`, `trap`, `phantom`, `trust`, and `print`;
 - the typeclasses `Eq`, `Ord`, `Display`, `Index`, and those of the operators
   (`Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Not`, `BitNot`, `BitAnd`,
@@ -866,7 +894,8 @@ A single native C11 runtime lives under `volute/runtime/`:
 - `volute_runtime.h` and `volute_runtime.c` provide tracked aligned heap
   allocation (`volute_alloc`, `volute_free`, `volute_report_leaks`), spans
   and handles for a host function to return (`volute_alloc_span`,
-  `volute_host_ref`), standard input as a text,
+  `volute_host_ref`), the layout of an enum for one to read or write
+  (`VOLUTE_OPTION`, `VOLUTE_RESULT`), standard input as a text,
   `VoluteHostRef` release, `snprintf`-backed number formatting, UTF-8 text
   concatenation and stdout output, and the standalone `main()` entry point.
 - `volute_fiber.h` and `volute_fiber.c` provide tasks and continuations: a pool

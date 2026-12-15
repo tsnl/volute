@@ -55,6 +55,12 @@ void object_release(void *object);
 VoluteHostRef handle_of(Object *object);
 void *boxed(Object *object);
 
+/* What a command that can fail gives, a `Result(T, VkResult)`: of a handle,
+   of a span, and of nothing. */
+typedef VOLUTE_RESULT(void *, int32_t) HandleResult;
+typedef VOLUTE_RESULT(VoluteSpan, int32_t) SpanResult;
+typedef VOLUTE_RESULT_OF_UNIT(int32_t) UnitResult;
+
 /*
  * Calls
  *

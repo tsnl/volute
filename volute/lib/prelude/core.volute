@@ -1,11 +1,15 @@
 # Option, trapping, and the typeclasses that the operators go through. The
 # compiler supplies their instances for the number types and `bool`.
 
-export { Option, phantom, trap, the, trust, Index, Eq, Ord, Add, Sub, Mul, Div, Rem, Neg, Not, BitNot, BitAnd, BitOr, BitXor, Shl, Shr }
+export { Option, Result, phantom, trap, the, trust, Index, Eq, Ord, Add, Sub, Mul, Div, Rem, Neg, Not, BitNot, BitAnd, BitOr, BitXor, Shl, Shr }
 
 # A value, or none.
 derive(Eq)
 Option = λ (T: Type) => enum { None, Some { value: T } };
+
+# A value, or why there is none.
+derive(Eq)
+Result = λ (T: Type, E: Type) => enum { Ok { value: T }, Err { error: E } };
 
 # Zero-sized witness of a static type or value (`Phantom(T)` / `Phantom(n)`).
 phantom = intrinsic Π [A: Type, value: A] Phantom(value) from "phantom";

@@ -1,0 +1,78 @@
+export { List, Cell, empty, cons, of, is_empty, length, at, fold, map, keep, find, any, reversed, appended }
+
+#
+# Public API
+#
+# A list: nothing, or a first value and the list of the rest. A value is added
+# at its front, which makes no copy of the rest, and it is read from there.
+List = λ (T: Type) => Arc(Cell(T));
+
+Cell = λ (T: Type) => enum { Nil, Cons { head: T, tail: Arc(Cell(T)) } };
+
+empty = λ (T: Type) List(T) => arc.new(Cell(T).Nil);
+
+cons = λ [T: Type] (head: T, tail: List(T)) List(T) => arc.new(Cell(T).Cons { head = head, tail = tail });
+
+# The values of a span, in order.
+of = λ [T: Type] (items: Span(T)) List(T) => of_before(items, span.len(items), empty(T));
+
+is_empty = λ [T: Type] (items: List(T)) bool => match (arc.get(items)) {
+  Cell(T).Nil => true,
+  Cell(T).Cons => false,
+};
+
+length = λ [T: Type] (items: List(T)) usize => fold(items, 0, λ (count: usize, _: T) => count + 1);
+
+# The value that `index` others come before. A list that short ends the program.
+at = λ [T: Type] (items: List(T), index: usize) T => match (arc.get(items)) {
+  Cell(T).Nil => trap(),
+  Cell(T).Cons { head, tail } => if (index == 0) head else at(tail, index - 1),
+};
+
+# What `f` makes of `so_far` and each value in turn.
+fold = λ [T: Type, A: Type] (items: List(T), so_far: A, f: Π (so_far: A, item: T) A) A => match (arc.get(items)) {
+  Cell(T).Nil => so_far,
+  Cell(T).Cons { head, tail } => fold(tail, f(so_far, head), f),
+};
+
+# What `f` gives for each value, in order. It is gathered last first and then
+# turned around, as `keep` and `appended` are, so that a list of any length
+# and of any values takes no more stack than a short one.
+map = λ [T: Type, U: Type] (items: List(T), f: Π (item: T) U) List(U) => reversed(
+  fold(items, empty(U), λ (mapped: List(U), item: T) => cons(f(item), mapped)),
+);
+
+# The values that are `wanted`, in order.
+keep = λ [T: Type] (items: List(T), wanted: Π (item: T) bool) List(T) => reversed(
+  fold(items, empty(T), λ (kept: List(T), item: T) => if (wanted(item)) cons(item, kept) else kept),
+);
+
+# The first value that is `wanted`.
+find = λ [T: Type] (items: List(T), wanted: Π (item: T) bool) Option(T) => match (arc.get(items)) {
+  Cell(T).Nil => Option(T).None,
+  Cell(T).Cons { head, tail } => if (wanted(head)) Option(T).Some { value = head } else find(tail, wanted),
+};
+
+any = λ [T: Type] (items: List(T), wanted: Π (item: T) bool) bool => match (arc.get(items)) {
+  Cell(T).Nil => false,
+  Cell(T).Cons { head, tail } => if (wanted(head)) true else any(tail, wanted),
+};
+
+reversed = λ [T: Type] (items: List(T)) List(T) => fold(
+  items,
+  empty(T),
+  λ (rest: List(T), item: T) => cons(item, rest),
+);
+
+# The values of `first`, and then those of `second`.
+appended = λ [T: Type] (first: List(T), second: List(T)) List(T) => fold(
+  reversed(first),
+  second,
+  λ (rest: List(T), item: T) => cons(item, rest),
+);
+
+#
+# From a span
+#
+# The values before `end`, and then `rest`.
+of_before = λ [T: Type] (items: Span(T), end: usize, rest: List(T)) List(T) => if (end == 0) rest else of_before(items, end - 1, cons(items[end - 1], rest));
