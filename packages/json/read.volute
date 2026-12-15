@@ -1,0 +1,75 @@
+# JSON is read into values: each kind of value, the escapes of a string, and
+# the JSON of a glTF, which reads back as the same value from what is written
+# of it.
+
+import {
+  json
+  json { Json, Member }
+  std.option
+  std.span
+  std.text
+}
+
+main () {IO} = (
+  print(fmt("{}\n", written(read(" [null, true, false, 0, -0, -1.5, 2.5e3, 1E-2, \"\", \"text\", {}, [], {\"a\": [1, {\"b\": \"c\"}]}]\n"))));
+  # Every escape, characters of two, three and four bytes, the halves of a
+  # surrogate pair apart, and characters written as they are.
+  print(text.joined(span.map(json.items(read(include_str("escapes.json"))), lambda (it: Json) => fmt("{}\n", written(it))), ""));
+  scene = read(include_str("scene.gltf"));
+  print(fmt("{}\n", json.parse(written(scene)) == Result(Json, Text).Ok { value = scene }));
+  asset = option.unwrap(json.member(scene, "asset"));
+  print(fmt("{}: {}\n", shown(json.member(asset, "version")), shown(json.member(asset, "generator"))));
+  accessors = json.items(option.unwrap(json.member(scene, "accessors")));
+  print(fmt("{} accessors, the last of {} {}s\n", span.len(accessors), shown(json.member(accessors[3], "count")), shown(json.member(accessors[3], "type"))));
+  material = json.items(option.unwrap(json.member(scene, "materials")))[0];
+  print(fmt("{} at {}, double-sided: {}\n", shown(json.member(material, "alphaMode")), shown(json.member(material, "alphaCutoff")), shown(json.member(material, "doubleSided"))));
+  # Of two members of one name, the first stands; what is not there is none.
+  print(fmt("{} {} {}\n", shown(json.member(read("{\"a\": 1, \"a\": 2}"), "a")), shown(json.member(scene, "animations")), shown(json.member(Json.Null, "a"))));
+  # What is asked of a value of another kind is none.
+  print(fmt("{} {} {}\n", span.len(json.items(scene)), json.number(Json.String { value = "1" }) == Option(f64).None, json.string(Json.Number { value = 1.0 }) == Option(Text).None));
+  # A long array and a long object take no more stack than short ones.
+  print(fmt("{} {}\n", span.len(json.items(read(fmt("[{}]", text.joined(span.alloc(100000, "0"), ","))))), members(read(fmt("{{{}}}", text.joined(span.alloc(100000, "\"a\": 0"), ","))))))
+);
+
+read (source: Text) Json = match (json.parse(source)) {
+  Result(Json, Text).Ok { value } => value,
+  Result(Json, Text).Err => trap(),
+};
+
+members (it: Json) usize = match (it) {
+  Json.Object { members } => span.len(members),
+  _ => 0,
+};
+
+shown (it: Option(Json)) Text = match (it) {
+  Option(Json).Some { value } => written(value),
+  Option(Json).None => "none",
+};
+
+#
+# Writing
+#
+# `it` as JSON, with no spaces. A number is written to the 15 digits that
+# `fmt` shows, and no number of scene.gltf has more.
+written (it: Json) Text = match (it) {
+  Json.Null => "null",
+  Json.Bool { value } => fmt("{}", value),
+  Json.Number { value } => fmt("{}", value),
+  Json.String { value } => quoted(value),
+  Json.Array { items } => fmt("[{}]", text.joined(span.map(items, written), ",")),
+  Json.Object { members } => fmt("{{{}}}", text.joined(span.map(members, lambda (one: Member) => fmt("{}:{}", quoted(one.name), written(one.value))), ",")),
+};
+
+quoted (it: Text) Text = fmt("\"{}\"", text.join_span(span.map(it.bytes, escaped)));
+
+escaped (byte: u8) Text =
+  if (byte == 34)
+    "\\\""
+  else if (byte == 92)
+    "\\\\"
+  else if (byte < 32)
+    fmt("\\u00{}{}", hex(byte >> 4), hex(byte & 15))
+  else
+    Text { bytes = span.only(byte) };
+
+hex (digit: u8) Text = text.part("0123456789abcdef", usize(digit), usize(digit) + 1);

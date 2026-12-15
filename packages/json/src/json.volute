@@ -1,0 +1,295 @@
+export { Json, Member, parse, member, items, number, string }
+
+import {
+  std.ascii
+  std.list
+  std.list { List }
+  std.option
+  std.result
+  std.span
+  std.text
+}
+
+#
+# Public API
+#
+# A value of JSON, as RFC 8259 has it. An object keeps its members in the
+# order written.
+derive(Eq)
+Json = enum {
+  Null,
+  Bool { value: bool },
+  Number { value: f64 },
+  String { value: Text },
+  Array { items: Span(Json) },
+  Object { members: Span(Member) },
+};
+
+derive(Eq)
+Member = struct { name: Text, value: Json };
+
+# The value that `source` is, or why it is none: "at byte 812: a `,` or a
+# `}`". In a string, the `\u` escapes of a surrogate pair are one character,
+# and a surrogate without its other half is U+FFFD. Arrays and objects nested
+# deeper than 512 are refused, so that no source runs the reader out of stack.
+parse (source: Text) Result(Json, Text) = result.then(
+  value_from(source.bytes, spaces_end(source.bytes, 0), 0),
+  lambda (it: Read(Json)) => (
+    end = spaces_end(source.bytes, it.next);
+    if (end < text.len(source)) failed(end, "the end") else Result(Json, Text).Ok { value = it.value }
+  ),
+);
+
+# The value of the member `name` of an object, where it has one. Of two
+# members of one name, the first's.
+member (it: Json, name: Text) Option(Json) = match (it) {
+  Json.Object { members } => option.map(span.find(members, lambda (one: Member) => one.name == name), lambda (one: Member) => one.value),
+  _ => Option(Json).None,
+};
+
+# The items of an array, and none of anything else.
+items (it: Json) Span(Json) = match (it) {
+  Json.Array { items } => items,
+  _ => span.empty(),
+};
+
+number (it: Json) Option(f64) = match (it) {
+  Json.Number { value } => Option(f64).Some { value = value },
+  _ => Option(f64).None,
+};
+
+string (it: Json) Option(Text) = match (it) {
+  Json.String { value } => Option(Text).Some { value = value },
+  _ => Option(Text).None,
+};
+
+#
+# Values
+#
+# What was read, and where what follows it starts.
+Read (T: Type) = struct { value: T, next: usize };
+
+# The value that starts at `at`, inside `depth` arrays and objects.
+value_from (bytes: Span(u8), at: usize, depth: usize) Result(Read(Json), Text) = (
+  byte = byte_at(bytes, at);
+  if ((byte == open_bracket or byte == open_brace) and depth == deepest)
+    failed(at, fmt("nesting no deeper than {}", deepest))
+  else if (byte == open_bracket)
+    array_from(bytes, spaces_end(bytes, at + 1), depth + 1)
+  else if (byte == open_brace)
+    object_from(bytes, spaces_end(bytes, at + 1), depth + 1)
+  else if (byte == quote)
+    result.map(string_from(bytes, at + 1), as_string)
+  else if (byte == minus or ascii.is_digit(byte))
+    number_from(bytes, at)
+  else if (starts(bytes, at, "true"))
+    read(Json.Bool { value = true }, at + 4)
+  else if (starts(bytes, at, "false"))
+    read(Json.Bool { value = false }, at + 5)
+  else if (starts(bytes, at, "null"))
+    read(Json.Null, at + 4)
+  else
+    failed(at, "a value")
+);
+
+deepest = the(usize, 512);
+
+as_string (read: Read(Text)) Read(Json) = Read(Json) { value = Json.String { value = read.value }, next = read.next };
+
+read [T: Type] (value: T, next: usize) Result(Read(T), Text) = Result(Read(T), Text).Ok { value = Read(T) { value = value, next = next } };
+
+# Why there is no value: what was wanted at the byte `at`.
+failed [T: Type] (at: usize, wanted: Text) Result(T, Text) = Result(T, Text).Err { error = fmt("at byte {}: {}", at, wanted) };
+
+#
+# Arrays and objects
+#
+# The array whose items start at `at`, after its `[` and any spaces.
+array_from (bytes: Span(u8), at: usize, depth: usize) Result(Read(Json), Text) = if (byte_at(bytes, at) == close_bracket) read(Json.Array { items = span.empty() }, at + 1) else items_from(bytes, at, depth, list.empty(Json));
+
+# The items from `at` on, after those in `before`, the last read first.
+items_from (bytes: Span(u8), at: usize, depth: usize, before: List(Json)) Result(Read(Json), Text) = result.then(
+  value_from(bytes, at, depth),
+  lambda (item: Read(Json)) => items_after(bytes, spaces_end(bytes, item.next), depth, list.cons(item.value, before)),
+);
+
+# A `,` at `at` and the items after it, or the `]` that ends them.
+items_after (bytes: Span(u8), at: usize, depth: usize, items: List(Json)) Result(Read(Json), Text) =
+  if (byte_at(bytes, at) == comma)
+    items_from(bytes, spaces_end(bytes, at + 1), depth, items)
+  else if (byte_at(bytes, at) == close_bracket)
+    read(Json.Array { items = list.to_span(list.reversed(items)) }, at + 1)
+  else
+    failed(at, "a `,` or a `]`");
+
+# The object whose members start at `at`, after its `{` and any spaces.
+object_from (bytes: Span(u8), at: usize, depth: usize) Result(Read(Json), Text) = if (byte_at(bytes, at) == close_brace) read(Json.Object { members = span.empty() }, at + 1) else members_from(bytes, at, depth, list.empty(Member));
+
+# The members from `at` on, after those in `before`, the last read first.
+members_from (bytes: Span(u8), at: usize, depth: usize, before: List(Member)) Result(Read(Json), Text) =
+  if (byte_at(bytes, at) != quote)
+    failed(at, "a `\"`")
+  else result.then(
+    string_from(bytes, at + 1),
+    lambda (name: Read(Text)) => member_from(bytes, name.value, spaces_end(bytes, name.next), depth, before),
+  );
+
+# The member named `name`, whose `:` is at `at`, and the members after it.
+member_from (bytes: Span(u8), name: Text, at: usize, depth: usize, before: List(Member)) Result(Read(Json), Text) =
+  if (byte_at(bytes, at) != colon)
+    failed(at, "a `:`")
+  else result.then(
+    value_from(bytes, spaces_end(bytes, at + 1), depth),
+    lambda (it: Read(Json)) => members_after(bytes, spaces_end(bytes, it.next), depth, list.cons(Member { name = name, value = it.value }, before)),
+  );
+
+# A `,` at `at` and the members after it, or the `}` that ends them.
+members_after (bytes: Span(u8), at: usize, depth: usize, members: List(Member)) Result(Read(Json), Text) =
+  if (byte_at(bytes, at) == comma)
+    members_from(bytes, spaces_end(bytes, at + 1), depth, members)
+  else if (byte_at(bytes, at) == close_brace)
+    read(Json.Object { members = list.to_span(list.reversed(members)) }, at + 1)
+  else
+    failed(at, "a `,` or a `}`");
+
+#
+# Strings
+#
+# The string whose characters start at `at`, after its `"`. One with no
+# escape in it is a part of the source, and copies nothing.
+string_from (bytes: Span(u8), at: usize) Result(Read(Text), Text) = plain_from(bytes, at, at);
+
+# The string from `start`, which has no escape before `at`.
+plain_from (bytes: Span(u8), start: usize, at: usize) Result(Read(Text), Text) = (
+  byte = byte_at(bytes, at);
+  if (byte >= 32 and byte != quote and byte != backslash)
+    plain_from(bytes, start, at + 1)
+  else if (byte == quote)
+    read(slice(bytes, start, at), at + 1)
+  else
+    escaped_from(text.put_text(text.builder(at - start), slice(bytes, start, at)), bytes, at)
+);
+
+# What is written in `out`, and then the characters of the string from `at`
+# on.
+escaped_from (out: text.Builder, bytes: Span(u8), at: usize) Result(Read(Text), Text) =
+  if (at >= span.len(bytes))
+    failed(at, "a `\"`")
+  else if (bytes[at] == quote)
+    read(text.built(out), at + 1)
+  else if (bytes[at] == backslash)
+    escape_from(out, bytes, at + 1)
+  else if (bytes[at] < 32)
+    failed(at, "an escape for a control character")
+  else
+    escaped_from(text.put(out, bytes[at]), bytes, at + 1);
+
+# The character of the escape whose letter is at `at`, after its `\`.
+escape_from (out: text.Builder, bytes: Span(u8), at: usize) Result(Read(Text), Text) = (
+  letter = byte_at(bytes, at);
+  if (letter == letter_u)
+    unicode_from(out, bytes, at + 1)
+  else match (span.position(escape_letters.bytes, lambda (it: u8) => it == letter)) {
+    Option(usize).Some { value } => escaped_from(text.put(out, escaped_bytes.bytes[value]), bytes, at + 1),
+    Option(usize).None => failed(at, "one of `\"\\/bfnrtu`"),
+  }
+);
+
+# Each letter of an escape but `u`, and the byte that it stands for in the
+# same place of `escaped_bytes`.
+escape_letters = "\"\\/bfnrt";
+
+escaped_bytes = "\"\\/\u{8}\u{c}\n\r\t";
+
+# The character of a `\u` escape whose four hex digits start at `at`.
+unicode_from (out: text.Builder, bytes: Span(u8), at: usize) Result(Read(Text), Text) = match (hex_at(bytes, at)) {
+  Option(u32).Some { value } => (
+    low = if (is_high(value) and starts(bytes, at + 4, "\\u")) option.unwrap_or(hex_at(bytes, at + 6), 0) else 0;
+    if (is_low(low)) escaped_from(text.put_char(out, 65536 + (value - 55296 << 10) + (low - 56320)), bytes, at + 10) else escaped_from(text.put_char(out, if (is_high(value) or is_low(value)) 65533 else value), bytes, at + 4)
+  ),
+  Option(u32).None => failed(at, "four hex digits"),
+};
+
+# The number that the four hex digits at `at` write.
+hex_at (bytes: Span(u8), at: usize) Option(u32) = if (at + 4 > span.len(bytes)) Option(u32).None else option.map(text.parse_base(slice(bytes, at, at + 4), 16), lambda (it: u64) => u32(it));
+
+# U+D800 to U+DBFF, the first of a surrogate pair.
+is_high (code: u32) bool = code >= 55296 and code < 56320;
+
+# U+DC00 to U+DFFF, the second.
+is_low (code: u32) bool = code >= 56320 and code < 57344;
+
+#
+# Numbers
+#
+# The number whose first byte is at `start`, as RFC 8259 writes one:
+# `-? (0 | [1-9][0-9]*) (\.[0-9]+)? ([eE][+-]?[0-9]+)?`.
+number_from (bytes: Span(u8), start: usize) Result(Read(Json), Text) = (
+  first = if (byte_at(bytes, start) == minus) start + 1 else start;
+  if (byte_at(bytes, first) == zero) fraction_from(bytes, start, first + 1) else digits_from(bytes, start, first, fraction_from)
+);
+
+# The number from `start`, whose fraction is at `at` where it has one.
+fraction_from (bytes: Span(u8), start: usize, at: usize) Result(Read(Json), Text) = if (byte_at(bytes, at) == point) digits_from(bytes, start, at + 1, exponent_from) else exponent_from(bytes, start, at);
+
+# The number from `start`, whose exponent is at `at` where it has one.
+exponent_from (bytes: Span(u8), start: usize, at: usize) Result(Read(Json), Text) = if (ascii.lower(byte_at(bytes, at)) == letter_e) digits_from(bytes, start, sign_end(bytes, at + 1), number_to) else number_to(bytes, start, at);
+
+# The digits from `at`, of which there is one at least, and then what `rest`
+# reads.
+digits_from (
+  bytes: Span(u8),
+  start: usize,
+  at: usize,
+  rest: Fn (bytes: Span(u8), start: usize, at: usize) Result(Read(Json), Text),
+) Result(Read(Json), Text) = (
+  end = digits_end(bytes, at);
+  if (end == at) failed(at, "a digit") else rest(bytes, start, end)
+);
+
+number_to (bytes: Span(u8), start: usize, end: usize) Result(Read(Json), Text) = read(Json.Number { value = option.unwrap(text.parse_f64(slice(bytes, start, end))) }, end);
+
+#
+# Bytes
+#
+# The byte at `at`, and 0 past the end, which JSON writes nowhere.
+byte_at (bytes: Span(u8), at: usize) u8 = if (at < span.len(bytes)) bytes[at] else 0;
+
+slice (bytes: Span(u8), start: usize, end: usize) Text = Text { bytes = span.subspan(bytes, start, end - start) };
+
+starts (bytes: Span(u8), at: usize, prefix: Text) bool = at + text.len(prefix) <= span.len(bytes) and span.subspan(bytes, at, text.len(prefix)) == prefix.bytes;
+
+spaces_end (bytes: Span(u8), at: usize) usize = if (ascii.is_space(byte_at(bytes, at))) spaces_end(bytes, at + 1) else at;
+
+digits_end (bytes: Span(u8), at: usize) usize = if (ascii.is_digit(byte_at(bytes, at))) digits_end(bytes, at + 1) else at;
+
+# Past a `+` or a `-` at `at`, where there is one.
+sign_end (bytes: Span(u8), at: usize) usize = if (byte_at(bytes, at) == plus or byte_at(bytes, at) == minus) at + 1 else at;
+
+open_bracket = the(u8, 91);
+
+close_bracket = the(u8, 93);
+
+open_brace = the(u8, 123);
+
+close_brace = the(u8, 125);
+
+comma = the(u8, 44);
+
+colon = the(u8, 58);
+
+quote = the(u8, 34);
+
+backslash = the(u8, 92);
+
+minus = the(u8, 45);
+
+plus = the(u8, 43);
+
+zero = the(u8, 48);
+
+point = the(u8, 46);
+
+letter_e = the(u8, 101);
+
+letter_u = the(u8, 117);
