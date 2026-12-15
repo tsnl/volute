@@ -1,4 +1,4 @@
-export { Program, Buffer, Source, View, Step, Folding, Expr, of, checked_params, outputs_from, word_at, shown }
+export { Program, Buffer, Source, View, Step, Folding, Expr, of, starts, outputs_from, word_at, shown }
 
 import {
   graph { Value, Node, Op, Fold, Function, Custom, Kind, Data, Tensor, look, scalar, fold_of, length, kind_of }
@@ -9,6 +9,7 @@ import {
   std.map
   std.map { Map }
   std.option
+  std.result
   std.span
   std.text
 }
@@ -69,19 +70,24 @@ of (outputs: Span(Value)) Program = (
   }
 );
 
-# `params`, where it has a tensor of the kind and size of each param.
-checked_params (program: Program, params: Span(Tensor)) Result(Span(Tensor), Text) =
-  if (span.all(
+# The numbers of each buffer before any step: those of a param, which
+# `params` has, and of a constant, and none yet of one that a step fills. An
+# error where `params` has no tensor of the kind and size of a param.
+starts (program: Program, params: Span(Tensor)) Result(Span(Data), Text) = result.all(
+  span.map(
     program.buffers,
-    lambda (buffer: Buffer) => match (buffer.source) {
-      Source.Param { slot } => slot < span.len(params) and length(params[slot].data) == buffer.words and kind_of(params[slot].data) == buffer.kind,
-      _ => true,
+    lambda (buffer: Buffer) Result(Data, Text) => match (buffer.source) {
+      Source.Param { slot } =>
+        if (slot < span.len(params) and length(params[slot].data) == buffer.words and kind_of(params[slot].data) == buffer.kind)
+          Result(Data, Text).Ok { value = params[slot].data }
+        else Result(Data, Text).Err {
+          error = "a program is given a tensor of the kind and size of each of its params",
+        },
+      Source.Const { values } => Result(Data, Text).Ok { value = values },
+      Source.Made => Result(Data, Text).Ok { value = Data.F32 { values = span.empty() } },
     },
-  ))
-    Result(Span(Tensor), Text).Ok { value = params }
-  else Result(Span(Tensor), Text).Err {
-    error = "a program is given a tensor of the kind and size of each of its params",
-  };
+  ),
+);
 
 # What the program gives, once `filled` has the numbers of each buffer.
 outputs_from [E: Type] (program: Program, filled: Pi (buffer: usize) {E} Data) {E} Span(Tensor) = span.map(

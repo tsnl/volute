@@ -2,7 +2,7 @@ export { Gpu, open, Operator, Bound, Compiled, compile, run, memory_type, shader
 
 import {
   graph { Tensor, Data, Kind }
-  graph.program { Program, Buffer, Source, View, Step, checked_params, outputs_from }
+  graph.program { Program, Buffer, Source, View, Step, starts, outputs_from }
   graph.spirv
   std.math
   std.result
@@ -89,12 +89,12 @@ compile (gpu: Gpu, program: Program, operators: Span(Operator)) {IO} Result(Comp
 # What the program gives for `params`, each the tensor of the param of its
 # place.
 run (compiled: Compiled, params: Span(Tensor)) {IO} Result(Span(Tensor), Text) = result.map(
-  checked_params(compiled.program, params),
-  lambda (params: Span(Tensor)) {IO} => (
+  starts(compiled.program, params),
+  lambda (start: Span(Data)) {IO} => (
     span.build(
       span.len(compiled.held),
       lambda (index: usize) {IO} => match (compiled.program.buffers[index].source) {
-        Source.Param { slot } => written(compiled.gpu, compiled.held[index], params[slot].data),
+        Source.Param => written(compiled.gpu, compiled.held[index], start[index]),
         _ => (),
       },
     );

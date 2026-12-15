@@ -2,7 +2,7 @@ export { run }
 
 import {
   graph { Tensor, Data, scalar }
-  graph.program { Program, Buffer, Source, View, Step, Folding, Expr, checked_params, outputs_from, word_at }
+  graph.program { Program, View, Step, Folding, Expr, starts, outputs_from, word_at }
   graph.shape { numel, strides }
   std.result
   std.span
@@ -18,27 +18,10 @@ import {
 run (program: Program, params: Span(Tensor)) Result(Span(Tensor), Text) = result.map(
   span.fold(
     program.steps,
-    given(program, params),
+    starts(program, params),
     lambda (so_far: Result(Span(Data), Text), step: Step) => result.then(so_far, lambda (filled: Span(Data)) => after(filled, step)),
   ),
   lambda (filled: Span(Data)) => outputs_from(program, lambda (buffer: usize) => filled[buffer]),
-);
-
-#
-# Buffers
-#
-# The numbers of each buffer before any step: those of a param and of a
-# constant, and none yet of one that a step fills.
-given (program: Program, params: Span(Tensor)) Result(Span(Data), Text) = result.map(
-  checked_params(program, params),
-  lambda (params: Span(Tensor)) => span.map(
-    program.buffers,
-    lambda (buffer: Buffer) => match (buffer.source) {
-      Source.Param { slot } => params[slot].data,
-      Source.Const { values } => values,
-      Source.Made => Data.F32 { values = span.empty() },
-    },
-  ),
 );
 
 #
