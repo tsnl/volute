@@ -431,7 +431,8 @@ class DropReuse:
 
 @dataclass(frozen=True)
 class ArrayToSpan:
-    """Move fixed array `src` into a fresh `ArrayBuf(T)` span in `dst`."""
+    """Move the `length` elements that slot `src` holds, such as a fixed
+    array's, into a fresh `ArrayBuf(T)` span in `dst`."""
 
     dst: int
     src: int | None

@@ -697,18 +697,20 @@ class FnLowerer:
 
     def _lower_bytes_of(self, value: mono.Expr, byte: mono.Type, dst: int) -> None:
         """A fresh span of the bytes that `value` is in memory: each part
-        of it that holds no padding, copied to its place among zeros."""
-        size = self.layout_of(value.type).size
+        of it that holds no padding, copied to its place among zeros in a
+        slot laid out as `value` is, so that each part is aligned as its
+        type is."""
+        layout = self.layout_of(value.type)
         parts = tuple(self._unpadded_parts(value.type, 0))
         src = self._lower_ref(value, "$plain")
         if src is None:
             self.emit(ConstBytes(dst, b""))
             return
-        image = self.new_value_local("$bytes", mono.ArrayType(byte, size))
-        self.emit(InitBytes(image, bytes(size)))
+        image = self.new_local("$bytes", layout, "slot")
+        self.emit(InitBytes(image, bytes(layout.size)))
         placed = tuple((at, self._projected(src, at, part)) for at, part in parts)
         self.emit(Assemble(image, None, placed))
-        self.emit(ArrayToSpan(dst, image, size, self.lowerer.span_id_of(byte)))
+        self.emit(ArrayToSpan(dst, image, layout.size, self.lowerer.span_id_of(byte)))
 
     def _projected(self, src: int, at: int, part: mono.Type) -> int:
         """A local holding the part of type `part` that is `at` bytes into `src`."""

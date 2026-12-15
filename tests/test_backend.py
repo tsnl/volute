@@ -2061,6 +2061,24 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(raised.exception.id, "infinite-size")
         self.assertIn("Arc(Cycle)", raised.exception.message)
 
+    def test_bytes_of_puts_each_part_where_it_is_aligned(self) -> None:
+        program = load_program(
+            {
+                "app/main.volute": """\
+                    import { std.reflect }
+                    Flagged = struct { on: bool, address: u64 };
+                    main () usize = span.len(reflect.bytes_of(Flagged { on = true, address = 1 }));
+                    """
+            }
+        )
+        main = next(fn for fn in program.functions if fn.name == "main")
+        to_span = next(
+            s for s in anf.statements(main.body) if isinstance(s, anf.ArrayToSpan)
+        )
+        assert to_span.src is not None
+        # The slot that the bytes are assembled in is aligned as the `u64` in it.
+        self.assertEqual(main.locals[to_span.src].layout.align, 8)
+
     def test_llvm_tailcc_and_host_ref_ffi(self) -> None:
         # Internal functions use `tailcc`; exported `volute_main` and an extern use `ccc`.
         prog = compile_text(
