@@ -20,6 +20,8 @@ Tagged (T: Type) = struct { raw: i32, tag: Phantom(T) };
 
 Sized (n: usize) = struct { raw: i32, tag: Phantom(n) };
 
+Sample = struct { input: f32, target: f32 };
+
 mk_arc (x: i32) Arc(i32) = arc.new(x);
 
 expect (cond: bool) = if (cond) () else trap();
@@ -28,7 +30,7 @@ expect (cond: bool) = if (cond) () else trap();
 # time, it would be worked out 2^30 times.
 diamond (x: Flow(f32), depth: usize) Flow(f32) = if (depth == 0) x else diamond(x + x, depth - 1);
 
-# The one number that `it` is, where its one param is `at`.
+# The one number that `it` is, where its params are `at`.
 item (it: Flow(f32), at: Span(Tensor)) f32 = graph.numbers(result.unwrap(cpu.run(program.of(span.only(it.node)), at))[0].data)[0];
 
 # Nested task.run inside a helper must propagate `suspending` to its caller so
@@ -85,5 +87,22 @@ main () {IO} = (
   expect(item(graph.sum_all(graph.constant(the(Span(f32), span.empty()), array.span([the(usize, 0), 3]))), span.empty()) == 0.0);
   # 5. Nested `task.run` inside helper + forced unwind drops caller's live `Guard`.
   task.run(task.start(outer_work, task.default_stack_size));
+  # 6. A slope is passed back through a slice or a field only on its way to
+  # what it is taken with respect to: a loss that slices its data, or takes a
+  # field of it, has a slope for its weight, and a slice has one of its own.
+  weight = graph.param(f32, 0, span.empty());
+  row = graph.slice(graph.param(f32, 1, array.span([the(usize, 2), 2])), 0, 1, 1);
+  samples = graph.param(Sample, 2, array.span([the(usize, 2)]));
+  misfit = weight * graph.field(f32, samples, "input") - graph.field(f32, samples, "target");
+  in_data = array.span(
+    [
+      graph.tensor(span.only(the(f32, 2.0)), span.empty()),
+      graph.tensor(array.span([the(f32, 1.0), 2.0, 3.0, 4.0]), array.span([the(usize, 2), 2])),
+      graph.tensor(array.span([the(f32, 1.0), 3.0, 2.0, 5.0]), array.span([the(usize, 2), 2])),
+    ],
+  );
+  expect(item(grad(graph.sum_all(weight * row), weight), in_data) == 7.0);
+  expect(item(grad(graph.sum_all(graph.square(misfit)), weight), in_data) == -6.0);
+  expect(item(grad(graph.sum_all(row * row), row), in_data) == 6.0);
   print("ok\n")
 );

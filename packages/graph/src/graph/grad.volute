@@ -24,11 +24,15 @@ grads [T: Type] (loss: Flow(f32), wrts: Span(Flow(T))) Span(Flow(T)) =
   if (numel(look(loss.node).shape) != 1)
     trap()
   else (
-    walk = walked(Walk { seen = the(Map(Value, bool), map.empty()), order = list.empty(Value) }, loss.node);
+    walk = walked(
+      span.map(wrts, lambda (wrt: Flow(T)) => wrt.node),
+      Walk { leads = the(Map(Value, bool), map.empty()), order = list.empty(Value) },
+      loss.node,
+    );
     slopes = list.fold(
       walk.order,
       map.put(the(Map(Value, Value), map.empty()), loss.node, like(loss.node, 1.0)),
-      back,
+      lambda (so_far: Map(Value, Value), value: Value) => back(walk.leads, so_far, value),
     );
     span.map(
       wrts,
@@ -39,31 +43,34 @@ grads [T: Type] (loss: Flow(f32), wrts: Span(Flow(T))) Span(Flow(T)) =
 #
 # Walking back
 #
-# The values that `loss` is made of, each before those it is made of.
-Walk = struct { seen: Map(Value, bool), order: List(Value) };
+# Whether each value that `loss` is made of leads to one of `wrts`, as it is
+# one or is made of one, and the values made of one that leads, each before
+# those it is made of: no other passes a slope back.
+Walk = struct { leads: Map(Value, bool), order: List(Value) };
 
-walked (walk: Walk, value: Value) Walk =
-  if (map.has(walk.seen, value))
+walked (wrts: Span(Value), walk: Walk, value: Value) Walk =
+  if (map.has(walk.leads, value))
     walk
-  else match (walk) {
-    Walk { seen, order } => match (span.fold(look(value).inputs, Walk { seen = map.put(seen, value, true), order = order }, walked)) {
-      Walk { seen = after, order = before } => Walk { seen = after, order = list.cons(value, before) },
-    },
+  else match (span.fold(look(value).inputs, walk, lambda (so_far: Walk, input: Value) => walked(wrts, so_far, input))) {
+    Walk { leads, order } => (
+      passes_on = span.any(look(value).inputs, lambda (input: Value) => option.unwrap(map.get(leads, input)));
+      Walk { leads = map.put(leads, value, passes_on or span.contains(wrts, value)), order = if (passes_on) list.cons(value, order) else order }
+    ),
   };
 
 # `slopes`, with what the slope of `value` adds to that of each value it is
-# made of.
-back (slopes: Map(Value, Value), value: Value) Map(Value, Value) = match (map.get(slopes, value)) {
+# made of that leads.
+back (leads: Map(Value, bool), slopes: Map(Value, Value), value: Value) Map(Value, Value) = match (map.get(slopes, value)) {
   Option(Value).None => slopes,
   Option(Value).Some { value = slope } => (
     it = look(value);
-    all_added(slopes, it.inputs, passed_back(it, value, slope), 0)
+    all_added(leads, slopes, it.inputs, passed_back(it, value, slope), 0)
   ),
 };
 
 # `slopes`, with each of `passed` added to the slope of the value of `to` at
-# the same index, from `index` on.
-all_added (slopes: Map(Value, Value), to: Span(Value), passed: Span(Value), index: usize) Map(Value, Value) = if (index >= span.len(passed)) slopes else all_added(added(slopes, to[index], passed[index]), to, passed, index + 1);
+# the same index, where that value leads, from `index` on.
+all_added (leads: Map(Value, bool), slopes: Map(Value, Value), to: Span(Value), passed: Span(Value), index: usize) Map(Value, Value) = if (index >= span.len(passed)) slopes else all_added(leads, if (option.unwrap(map.get(leads, to[index]))) added(slopes, to[index], passed[index]) else slopes, to, passed, index + 1);
 
 added (slopes: Map(Value, Value), to: Value, slope: Value) Map(Value, Value) = map.put(
   slopes,

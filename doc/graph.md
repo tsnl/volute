@@ -107,9 +107,11 @@ with each number of `x`, and `grads(loss, xs)` the same for each of `xs`, in
 one walk back. A slope is a value of the same graph: it is lowered and run as
 any other, with the values it is worked out with, and has a slope of its own.
 A function of numbers says its slope where it is written, and so does a fold.
-A value made by `slice` or `field`, or by an operator of a program's own, has
-no slope: `grad` of a loss made of one ends the program, whatever it is taken
-with respect to.
+A value made by `slice` or `field`, or by an operator of a program's own,
+passes no slope back: `grad` ends the program where a slope reaches one on
+its way back to `x`. The walk back goes only through values made of `x`, so a
+loss that slices its data, or takes a field of it, still has a slope for each
+weight.
 
 ## On a GPU
 
