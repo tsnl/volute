@@ -17,6 +17,6 @@ bazelisk run //doc:example
 bazelisk test //...
 ```
 
-See [doc/language.md](doc/language.md) for the language reference,
+See [doc/language.md](doc/language.md) for the language and its standard library,
 [examples/](examples/) for runnable programs, and [packages/](packages/) for
 libraries (including `tensor`, `images` and [Vulkan](doc/vulkan.md)).

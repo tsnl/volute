@@ -887,8 +887,35 @@ The prelude gives every module:
   takes a plain name, so to write `s:len()` or chain `s:set(0, a):set(1, b)`,
   import the names: `import { prelude.span { len, set } }`.
 
+### The standard library: `std`
+
 The rest of the standard library is under `std`, and a module imports what it
-uses of it.
+uses of it:
+
+| Module | What it has |
+| --- | --- |
+| `std.span` | The prelude's `span`, and `build(count, item)`, which makes a span from a function of the index, `map`, `fold`, `each`, `position`, `find`, `any`, `all`, `contains` and `appended` |
+| `std.text` | The prelude's `text`, and `part`, `drop`, `starts_with`, `ends_with`, `find`, `find_from`, `contains`, `before`, `after`, `trimmed`, `split`, `lines`, `joined`, `lower`, `upper`, `parse_int`, `parse_base`, and a `Builder` that a text is written into with `put`, `put_text` and `put_char` |
+| `std.list` | `List(T)`, a list that is added to at its front: `empty`, `cons`, `of`, `to_span`, `is_empty`, `length`, `at`, `fold`, `map`, `keep`, `find`, `any`, `reversed` and `appended` |
+| `std.option`, `std.result` | `unwrap`, `unwrap_or`, `map` and `then` for an `Option` and for a `Result`, with `is_some`, `is_ok` and `map_error` |
+| `std.math` | `min`, `max` and `clamp` of anything that has an `Ord`, and the functions of C's `<math.h>` under its names: `sqrt` of an `f64`, `sqrtf` of an `f32` |
+| `std.ascii` | What character a byte is: `is_upper`, `is_lower`, `is_letter`, `is_digit`, `is_space`, `lower`, `upper` and `digit` |
+| `std.fs` | Files, below |
+
+A module that imports `std.span` has it as `span`, with everything the
+prelude's `span` has, and `std.text` likewise as `text`. A function that these
+take may have an effect, which the call then has: `span.each(items, show)`
+needs `{IO}` where `show` prints.
+
+```volute
+import {
+  std.span
+  std.text
+}
+
+# `1, 4, 9` for `[1, 2, 3]`.
+squares (numbers: Span(i64)) Text = text.joined(span.map(numbers, lambda (n: i64) => fmt("{}", n * n)), ", ");
+```
 
 ### Files: `std.fs`
 
@@ -901,12 +928,13 @@ asks for `{Files}` calls `read_file(path)` for the bytes of a file and
 ```volute
 import {
   std.fs { Files, on_disk }
+  std.result
 }
 
-copied (source: Text, copy: Text) {Files} Result(unit, Text) = match (read_file(source)) {
-  Result(Span(u8), Text).Ok { value } => write_file(copy, value),
-  Result(Span(u8), Text).Err { error } => Result(unit, Text).Err { error = error },
-};
+copied (source: Text, copy: Text) {Files} Result(unit, Text) = result.then(
+  read_file(source),
+  lambda (bytes: Span(u8)) => write_file(copy, bytes),
+);
 
 main () {IO} = (
   _ = on_disk(lambda () => copied("notes.txt", "notes.bak"));
