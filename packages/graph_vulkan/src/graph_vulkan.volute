@@ -76,9 +76,8 @@ Compiled = struct { gpu: Gpu, program: Program, held: Span(Held), commands: vulk
 compile (gpu: Gpu, program: Program, operators: Span(Operator)) {IO} Result(Compiled, Text) = (
   held = span.map(program.buffers, lambda (buffer: Buffer) {IO} => held_for(gpu, buffer));
   commands = begun(gpu);
-  pool = pool_for(gpu, program.steps);
   result.map(
-    result.all(span.map(program.steps, lambda (step: Step) {IO} => recorded(gpu, commands, pool, held, operators, step))),
+    result.all(span.map(program.steps, lambda (step: Step) {IO} => recorded(gpu, commands, held, operators, step))),
     lambda (_: Span(unit)) {IO} => (
       check(vulkan.end_command_buffer(commands));
       Compiled { gpu = gpu, program = program, held = held, commands = commands }
@@ -295,45 +294,10 @@ begun (gpu: Gpu) {IO} vulkan.CommandBuffer = (
   commands
 );
 
-# A set of descriptors for each kernel, with a storage buffer for each buffer
-# it binds.
-pool_for (gpu: Gpu, steps: Span(Step)) {IO} vulkan.DescriptorPool = check(
-  vulkan.create_descriptor_pool(
-    gpu.device,
-    vulkan.DescriptorPoolCreateInfo {
-      flags = vulkan.none(),
-      max_sets = counted(steps, sets_of),
-      pool_sizes = vulkan.only(
-        vulkan.DescriptorPoolSize {
-          type = vulkan.descriptor_type_storage_buffer,
-          descriptor_count = counted(steps, bindings_of),
-        },
-      ),
-    },
-  ),
-);
-
-# The total of `of` over `steps`, and one at least: Vulkan makes no pool with
-# room for none.
-counted (steps: Span(Step), of: Fn (step: Step) usize) u32 = u32(
-  math.max(span.fold(steps, the(usize, 0), lambda (so_far: usize, step: Step) => so_far + of(step)), 1),
-);
-
-sets_of (step: Step) usize = match (step) {
-  Step.Kernel => 1,
-  Step.Custom => 0,
-};
-
-bindings_of (step: Step) usize = match (step) {
-  Step.Kernel { loads } => span.len(loads) + 1,
-  Step.Custom => 0,
-};
-
 # A step's commands, and after them a barrier.
 recorded (
   gpu: Gpu,
   commands: vulkan.CommandBuffer,
-  pool: vulkan.DescriptorPool,
   held: Span(Held),
   operators: Span(Operator),
   step: Step,
@@ -343,7 +307,6 @@ recorded (
       value = kernel(
         gpu,
         commands,
-        pool,
         spirv.kernel(grid, loads, expr, fold),
         span.appended(span.map(loads, lambda (view: View) => held[view.buffer].buffer), span.only(held[buffer].buffer)),
         spirv.groups(grid),
@@ -369,7 +332,6 @@ recorded (
 kernel (
   gpu: Gpu,
   commands: vulkan.CommandBuffer,
-  pool: vulkan.DescriptorPool,
   code: Span(u32),
   bound: Span(vulkan.Buffer),
   groups: u32,
@@ -420,7 +382,24 @@ kernel (
   sets = check(
     vulkan.allocate_descriptor_sets(
       gpu.device,
-      vulkan.DescriptorSetAllocateInfo { descriptor_pool = pool, set_layouts = vulkan.only(set_layout) },
+      vulkan.DescriptorSetAllocateInfo {
+        descriptor_pool = check(
+          vulkan.create_descriptor_pool(
+            gpu.device,
+            vulkan.DescriptorPoolCreateInfo {
+              flags = vulkan.none(),
+              max_sets = 1,
+              pool_sizes = vulkan.only(
+                vulkan.DescriptorPoolSize {
+                  type = vulkan.descriptor_type_storage_buffer,
+                  descriptor_count = u32(span.len(bound)),
+                },
+              ),
+            },
+          ),
+        ),
+        set_layouts = vulkan.only(set_layout),
+      },
     ),
   );
   vulkan.update_descriptor_sets(
