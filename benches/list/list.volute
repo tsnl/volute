@@ -1,0 +1,85 @@
+# Linked-list benchmarks exercising closures, TRMC/Perceus reuse, shared RC,
+# and small-enum (`Option(u64)`) register returns.
+
+import {
+  list { List, Cell, empty, cons, fold, find }
+}
+
+build_list (n: u64, acc: List(u64)) List(u64) = if (n == 0) acc else build_list(n - 1, cons(n, acc));
+
+sum_list (xs: List(u64)) u64 = fold(xs, 0, lambda (acc: u64, x: u64) => acc + x);
+
+# Direct recursive map eligible for TRMC and Perceus in-place reuse.
+inc_all (xs: List(u64), delta: u64) List(u64) = match (arc.get(xs)) {
+  Cell(u64).Nil => empty(u64),
+  Cell(u64).Cons { head, tail } => arc.new(Cell(u64).Cons { head = head + delta, tail = inc_all(tail, delta) }),
+};
+
+# Traverse a shared list (`rc >= 2`), taking and dropping owned tail handles.
+walk_shared (xs: List(u64), acc: u64) u64 = match (arc.get(xs)) {
+  Cell(u64).Nil => acc,
+  Cell(u64).Cons { head, tail } => (
+    # Passing both `xs` and `tail` keeps `tail` shared (`rc >= 2`) across steps.
+    walk_shared(tail, acc * 31 + head)
+  ),
+};
+
+# Build a persistent shared-tail DAG of `k` prepended heads over `base`, then sum.
+branch_and_sum (base: List(u64), rounds: u64, acc: u64) u64 =
+  if (rounds == 0)
+    acc
+  else (
+    a = cons(rounds, base);
+    b = cons(rounds + 1, base);
+    next = acc ^ walk_shared(a, 0) ^ walk_shared(b, 0);
+    branch_and_sum(base, rounds - 1, next)
+  );
+
+unwrap_or (opt: Option(u64), fallback: u64) u64 = match (opt) {
+  Option(u64).None => fallback,
+  Option(u64).Some { value } => value,
+};
+
+verify () {IO} = (
+  xs = build_list(10, empty(u64));
+  ys = inc_all(xs, 1);
+  found = unwrap_or(find(ys, lambda (x: u64) => x == 7), 0);
+  print(fmt("{} {} {}\n", sum_list(ys), found, branch_and_sum(ys, 2, 0)))
+);
+
+bench_fold_capture () {IO} = (
+  xs = build_list(4096, empty(u64));
+  go (i: u64, acc: u64) u64 =
+    if (i == 0)
+      acc
+    else (
+      k = i;
+      next = fold(xs, acc, lambda (s: u64, x: u64) => s * 31 + x + k);
+      go(i - 1, next)
+    );
+  print(fmt("{}\n", go(50000, 0)))
+);
+
+bench_map_unique () {IO} = (
+  xs = build_list(10000, empty(u64));
+  go (i: u64, cur: List(u64)) List(u64) = if (i == 0) cur else go(i - 1, inc_all(cur, i & 7));
+  print(fmt("{}\n", sum_list(go(5000, xs))))
+);
+
+bench_shared_rc () {IO} = (
+  base = build_list(2048, empty(u64));
+  print(fmt("{}\n", branch_and_sum(base, 25000, 0)))
+);
+
+bench_find_opt () {IO} = (
+  xs = build_list(1024, empty(u64));
+  go (i: u64, acc: u64) u64 =
+    if (i == 0)
+      acc
+    else (
+      target = (i & 1023) + 1;
+      found = find(xs, lambda (x: u64) => x == target);
+      go(i - 1, acc * 31 + unwrap_or(found, 0))
+    );
+  print(fmt("{}\n", go(200000, 0)))
+);
