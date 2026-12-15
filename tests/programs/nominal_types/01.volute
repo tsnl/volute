@@ -1,34 +1,34 @@
 # A `struct` or `enum` is the same type wherever it is made with the same
 # values for the outer names it mentions.
 
-Box = λ (T: Type) => struct { value: T };
+Box (T: Type) = struct { value: T };
 
 # `Id` explicitly ignores its type parameter, so it is one type for every type.
-Id = λ (_: Type) => struct { raw: u64 };
+Id (_: Type) = struct { raw: u64 };
 
 # A `Phantom(T)` field takes no room and makes each `T` its own type.
-Key = λ (T: Type) => struct { raw: u64, of: Phantom(T) };
+Key (T: Type) = struct { raw: u64, of: Phantom(T) };
 
 User = struct {};
 
 Order = struct {};
 
-raw_of = λ (id: Id(User)) u64 => id.raw;
+raw_of (id: Id(User)) u64 = id.raw;
 
-user_key = λ (key: Key(User)) u64 => key.raw;
+user_key (key: Key(User)) u64 = key.raw;
 
 # The same expression, reached two ways, is the same type.
 Alias = Box(i32);
 
-unbox = λ (box: Box(i32)) i32 => box.value;
+unbox (box: Box(i32)) i32 = box.value;
 
 # A type made inside a function is the same in each call with the same
 # arguments, and another for others.
-Pair = λ (A: Type, B: Type) => struct { first: A, second: B };
+Pair (A: Type, B: Type) = struct { first: A, second: B };
 
-swap = λ [A: Type, B: Type] (pair: Pair(A, B)) Pair(B, A) => Pair(B, A) { first = pair.second, second = pair.first };
+swap [A: Type, B: Type] (pair: Pair(A, B)) Pair(B, A) = Pair(B, A) { first = pair.second, second = pair.first };
 
-main = λ () {IO} => (
+main () {IO} = (
   print(fmt("{}\n", raw_of(Id(Order) { raw = 7 })));
   print(fmt("{}\n", user_key(Key(User) { raw = 8, of = phantom })));
   print(fmt("{}\n", unbox(Alias { value = 9 })));
@@ -36,4 +36,4 @@ main = λ () {IO} => (
   print(fmt("{} {}\n", swapped.first, swapped.second))
 );
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

@@ -1,36 +1,36 @@
-Box = λ (T: Type) => struct { value: T };
+Box (T: Type) = struct { value: T };
 
-make_box = λ [T: Type] (value: T) Box(T) => Box(T) { value = value };
+make_box [T: Type] (value: T) Box(T) = Box(T) { value = value };
 
-box_get = λ [T: Type] (it: Box(T)) T => it.value;
+box_get [T: Type] (it: Box(T)) T = it.value;
 
-Tree = λ (T: Type) => enum { Leaf, Node { value: T } };
+Tree (T: Type) = enum { Leaf, Node { value: T } };
 
-tree_leaf = λ (T: Type) Tree(T) => Tree(T).Leaf;
+tree_leaf (T: Type) Tree(T) = Tree(T).Leaf;
 
-tree_node = λ [T: Type] (value: T) Tree(T) => Tree(T).Node { value = value };
+tree_node [T: Type] (value: T) Tree(T) = Tree(T).Node { value = value };
 
-value_or = λ [T: Type] (it: Tree(T), other: T) T => match (it) {
+value_or [T: Type] (it: Tree(T), other: T) T = match (it) {
   Tree(T).Leaf => other,
   Tree(T).Node { value } => value,
 };
 
-Shown = λ (T: Type) => struct { value: T };
+Shown (T: Type) = struct { value: T };
 
-make_shown = λ [T: Type] (value: T) {_: Display(T)} Shown(T) => Shown(T) { value = value };
+make_shown [T: Type] (value: T) {_: Display(T)} Shown(T) = Shown(T) { value = value };
 
-Pair = λ (A: Type, B: Type) => struct { a: A, b: B };
+Pair (A: Type, B: Type) = struct { a: A, b: B };
 
-swap = λ [A: Type, B: Type] (it: Pair(A, B)) Pair(B, A) => Pair(B, A) { a = it.b, b = it.a };
+swap [A: Type, B: Type] (it: Pair(A, B)) Pair(B, A) = Pair(B, A) { a = it.b, b = it.a };
 
-zero_ints = λ () Pair(i32, i32) => Pair(i32, i32) { a = 0, b = 0 };
+zero_ints () Pair(i32, i32) = Pair(i32, i32) { a = 0, b = 0 };
 
-zero_bools = λ () Pair(bool, bool) => Pair(bool, bool) { a = false, b = false };
+zero_bools () Pair(bool, bool) = Pair(bool, bool) { a = false, b = false };
 
 Plain = struct {};
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
-main = λ () {IO} => show(make_shown(3).value);
+main () {IO} = show(make_shown(3).value);

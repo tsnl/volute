@@ -1,5 +1,5 @@
-value = λ () i32 => if (!(1.5 > 2.0)) 1 else 0;
+value () i32 = if (!(1.5 > 2.0)) 1 else 0;
 
-main = λ () {IO} => print(fmt("{}\n", value()));
+main () {IO} = print(fmt("{}\n", value()));
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

@@ -4,32 +4,32 @@ import {
   list
 }
 
-main = λ () {IO} => (
+main () {IO} = (
   numbers = counted(1000000, list.empty(i64));
   print(fmt("{} numbers from {} to {}\n", list.length(numbers), list.at(numbers, 0), list.at(numbers, 999999)));
-  squares = list.map(numbers, λ (n: i64) => n * n);
-  evens = list.keep(squares, λ (n: i64) => n % 2 == 0);
+  squares = list.map(numbers, lambda (n: i64) => n * n);
+  evens = list.keep(squares, lambda (n: i64) => n % 2 == 0);
   print(fmt("{} even squares, the last {}\n", list.length(evens), list.at(list.reversed(evens), 0)));
-  print(fmt("sum {}\n", list.fold(numbers, 0, λ (sum: i64, n: i64) => sum + n)));
+  print(fmt("sum {}\n", list.fold(numbers, 0, lambda (sum: i64, n: i64) => sum + n)));
   words = list.appended(list.of(array.span(["a", "list"])), list.cons("of", list.cons("texts", list.empty(Text))));
-  print(fmt("{}\n", list.fold(words, "", λ (said: Text, word: Text) => fmt("{}[{}]", said, word))));
-  print(fmt("{} {}\n", shown(list.find(numbers, λ (n: i64) => n > 41)), shown(list.find(numbers, λ (n: i64) => n < 0))));
+  print(fmt("{}\n", list.fold(words, "", lambda (said: Text, word: Text) => fmt("{}[{}]", said, word))));
+  print(fmt("{} {}\n", shown(list.find(numbers, lambda (n: i64) => n > 41)), shown(list.find(numbers, lambda (n: i64) => n < 0))));
   print(
     fmt(
       "{} {} {}\n",
-      list.any(numbers, λ (n: i64) => n == 1000000),
-      list.any(numbers, λ (n: i64) => n == 0),
-      list.is_empty(list.keep(numbers, λ (n: i64) => n > 1000000)),
+      list.any(numbers, lambda (n: i64) => n == 1000000),
+      list.any(numbers, lambda (n: i64) => n == 0),
+      list.is_empty(list.keep(numbers, lambda (n: i64) => n > 1000000)),
     ),
   )
 );
 
 # The numbers from 1 to `count`, and then `rest`.
-counted = λ (count: i64, rest: list.List(i64)) list.List(i64) => if (count == 0) rest else counted(count - 1, list.cons(count, rest));
+counted (count: i64, rest: list.List(i64)) list.List(i64) = if (count == 0) rest else counted(count - 1, list.cons(count, rest));
 
-shown = λ (found: Option(i64)) Text => match (found) {
+shown (found: Option(i64)) Text = match (found) {
   Option(i64).Some { value } => fmt("found {}", value),
   Option(i64).None => "found none",
 };
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

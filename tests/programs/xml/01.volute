@@ -5,10 +5,10 @@ import {
   xml
 }
 
-main = λ () {IO} => (
+main () {IO} = (
   root = xml.parse(document);
   print(fmt("<{}> has {} children\n", xml.tag(root), list.length(xml.children(root))));
-  print(list.fold(list.keep(xml.children(root), is_element), "", λ (said: Text, node: xml.Node) => text.concat(said, line(node))));
+  print(list.fold(list.keep(xml.children(root), is_element), "", lambda (said: Text, node: xml.Node) => text.concat(said, line(node))));
   print(fmt("first type: {}\n", shown(xml.child(root, "type"))));
   print(fmt("no such child: {}\n", shown(xml.child(root, "command"))));
   print(fmt("no such attribute: {}\n", written(xml.attribute(root, "missing"))))
@@ -16,9 +16,9 @@ main = λ () {IO} => (
 
 document = "<?xml version=\"1.0\"?>\n<!-- A registry, in small. -->\n<registry name='small &amp; \"quoted\"'>\n  <type category=\"struct\" name=\"Extent\"><member><type>uint32_t</type> <name>width</name></member></type>\n  <!-- skipped -->\n  <type len=\"info-&gt;count\"/>\n  <text>&lt;a&gt; &#65;&#x42; &#233; <![CDATA[<raw & kept>]]></text>\n</registry>\n";
 
-is_element = λ (node: xml.Node) bool => xml.tag(node) != "";
+is_element (node: xml.Node) bool = xml.tag(node) != "";
 
-line = λ (node: xml.Node) Text => fmt(
+line (node: xml.Node) Text = fmt(
   "  <{}> category={} len={} text=[{}]\n",
   xml.tag(node),
   written(xml.attribute(node, "category")),
@@ -26,14 +26,14 @@ line = λ (node: xml.Node) Text => fmt(
   xml.content(node),
 );
 
-shown = λ (node: Option(xml.Node)) Text => match (node) {
+shown (node: Option(xml.Node)) Text = match (node) {
   Option(xml.Node).Some { value } => fmt("<{}> named {}", xml.tag(value), written(xml.attribute(value, "name"))),
   Option(xml.Node).None => "none",
 };
 
-written = λ (value: Option(Text)) Text => match (value) {
+written (value: Option(Text)) Text = match (value) {
   Option(Text).Some { value } => value,
   Option(Text).None => "none",
 };
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

@@ -1,23 +1,23 @@
 PairMap = struct { k0: Text, v0: i32, has0: bool };
 
-empty = λ () PairMap => PairMap { k0 = "", v0 = 0, has0 = false };
+empty () PairMap = PairMap { k0 = "", v0 = 0, has0 = false };
 
-set = λ (_: PairMap, key: Text, value: i32) PairMap => PairMap { k0 = key, v0 = value, has0 = true };
+set (_: PairMap, key: Text, value: i32) PairMap = PairMap { k0 = key, v0 = value, has0 = true };
 
 impl _ = Index(PairMap, Text, Option(i32)) {
-  index = λ (it, key) => if (it.has0 and it.k0 == key) Option(i32).Some { value = it.v0 } else Option(i32).None,
+  index (it, key) = if (it.has0 and it.k0 == key) Option(i32).Some { value = it.v0 } else Option(i32).None,
 };
 
-read = λ [C: Type] (m: C, key: Text) {i: Index(C, Text, Option(i32))} i32 => match (m[key]) {
+read [C: Type] (m: C, key: Text) {i: Index(C, Text, Option(i32))} i32 = match (m[key]) {
   Option(i32).Some { value } => value,
   Option(i32).None => -1,
 };
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
-main = λ () {IO} => (
+main () {IO} = (
   m = empty();
   before = read(m, "x");
   m = set(m, "x", 42);

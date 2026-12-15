@@ -125,7 +125,7 @@ A command that returns a `VkResult` gives a `Result` of what it makes, with
 the `VkResult` for its error:
 
 ```volute
-create_buffer = extern Π (device: Device, create_info: BufferCreateInfo) {IO} Result(Buffer, VkResult) from "volute_vk__create_buffer";
+create_buffer = extern Pi (device: Device, create_info: BufferCreateInfo) {IO} Result(Buffer, VkResult) from "volute_vk__create_buffer";
 ```
 
 `VkResult` has the registry's values: `error_device_lost`,
@@ -135,7 +135,7 @@ one that does not: it gives what was made, and on a failure ends the program
 with `vulkan: a command failed: VK_ERROR_OUT_OF_DEVICE_MEMORY`.
 
 ```volute
-refused = λ (made: Result(vulkan.Instance, vulkan.VkResult)) Text => match (made) {
+refused (made: Result(vulkan.Instance, vulkan.VkResult)) Text = match (made) {
   Result(vulkan.Instance, vulkan.VkResult).Ok => "made all the same",
   Result(vulkan.Instance, vulkan.VkResult).Err { error } =>
     if (error == vulkan.error_layer_not_present) "no such layer" else "another failure",
@@ -215,8 +215,8 @@ carry `{IO}` all the way up. `trust` is where that is said, once, around the
 commands that work them out:
 
 ```volute
-squares = λ (gpu: Gpu, kernel: Kernel, values: Span(f32)) Span(f32) => trust(
-  λ () => (
+squares (gpu: Gpu, kernel: Kernel, values: Span(f32)) Span(f32) = trust(
+  lambda () => (
     count = span.len(values);
     source = host_buffer(gpu, count);
     target = host_buffer(gpu, count);
@@ -249,7 +249,7 @@ bits. Only an image's first use, when there is nothing in it, says that it was
 in `image_layout_undefined`:
 
 ```volute
-handed = λ (commands: vulkan.CommandBuffer, image: vulkan.Image, old_layout: vulkan.ImageLayout, before: Use, next: Use) {IO} => vulkan.cmd_pipeline_barrier_2(
+handed (commands: vulkan.CommandBuffer, image: vulkan.Image, old_layout: vulkan.ImageLayout, before: Use, next: Use) {IO} = vulkan.cmd_pipeline_barrier_2(
   commands,
   vulkan.DependencyInfo {
     dependency_flags = vulkan.none(),

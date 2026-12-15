@@ -9,30 +9,30 @@ into 64-bit native executables (`x86_64` and `aarch64` on Linux and Windows,
 ```volute
 Vec2 = struct { x: f32, y: f32 };
 
-scale = λ (v: Vec2, k: f32) Vec2 => Vec2 { x = v.x * k, y = v.y * k };
+scale (v: Vec2, k: f32) Vec2 = Vec2 { x = v.x * k, y = v.y * k };
 
-impl _ = Display(Vec2) { display = λ (it) => fmt("({}, {})", it.x, it.y) };
+impl _ = Display(Vec2) { display (it) = fmt("({}, {})", it.x, it.y) };
 
 # A typeclass is a function from a type to a struct of functions.
-Area = λ (T: Type) => struct { area: Π (it: T) f32 };
+Area (T: Type) = struct { area: Pi (it: T) f32 };
 
 Shape = enum { Circle { radius: f32 }, Rect { size: Vec2 } };
 
 impl _ = Area(Shape) {
-  area = λ (it) => match (it) {
+  area (it) = match (it) {
     Shape.Circle { radius } => 3.14159 * radius * radius,
     Shape.Rect { size } => size.x * size.y,
   },
 };
 
-List = λ (T: Type) => enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
+List (T: Type) = enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
 
-total = λ [T: Type] (items: Arc(List(T)), acc: f32) {Area(T)} f32 => match (arc.get(items)) {
+total [T: Type] (items: Arc(List(T)), acc: f32) {Area(T)} f32 = match (arc.get(items)) {
   List(T).Nil => acc,
   List(T).Cons { head, tail } => total(tail, acc + area(head)),
 };
 
-main = λ () {IO} => (
+main () {IO} = (
   size = Vec2 { x = 3.0, y = 4.0 }:scale(2.0);
   rest = arc.new(List(Shape).Cons { head = Shape.Rect { size = size }, tail = arc.new(List(Shape).Nil) });
   shapes = arc.new(List(Shape).Cons { head = Shape.Circle { radius = 2.0 }, tail = rest });
@@ -41,8 +41,8 @@ main = λ () {IO} => (
 ```
 
 - **Everything is a value**: a function, a type and a typeclass are all bound
-  with `name = value;`. `Box = λ (T: Type) => struct { value: T };` is a
-  function from a type to a type, and `Box(i32)` is a type, written as the
+  with `name = value;`, and a function may put its parameters before the `=`.
+  `Box (T: Type) = struct { value: T };` is a function from a type to a type, and `Box(i32)` is a type, written as the
   call it is. A typeclass is a function from a type to a struct of functions,
   an instance is a value offered with `impl`, and a curly parameter `{...}` is
   found by search.
@@ -66,7 +66,8 @@ main = λ () {IO} => (
   discharges `IO` while forwarding user effects.
 - **Static guarantees**: generic code is held to what its `{...}` implicits
   give it; `match` is exhaustive; `perceus.verify` statically checks ownership
-  balance on every path; the grammar is conflict-free LR(1).
+  balance on every path; the grammar is LR(1) but for one conflict, a
+  function defined in a block against a call.
 - **Stackful coroutines**: `await f(args)` suspends the running `Task` from any
   depth of calls and hands `f` its continuation, a one-shot `Cont(T)`; dropping
   a continuation that was never resumed cancels the task and unwinds its stack,

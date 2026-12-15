@@ -3,26 +3,26 @@ Handle = extern struct;
 
 Found = struct { code: i32, handle: Option(Handle) };
 
-find = extern Π (id: i32) Found from "host_find";
+find = extern Pi (id: i32) Found from "host_find";
 
-open_all = extern Π (count: i32) Span(Handle) from "host_open_all";
+open_all = extern Pi (count: i32) Span(Handle) from "host_open_all";
 
 Tagged = struct { handle: Handle, bonus: i32 };
 
-read_tagged = extern Π (tagged: Tagged) i32 from "host_read_tagged";
+read_tagged = extern Pi (tagged: Tagged) i32 from "host_read_tagged";
 
-read = extern Π (it: Handle) i32 from "host_read";
+read = extern Pi (it: Handle) i32 from "host_read";
 
-main = λ () {IO} => (
+main () {IO} = (
   print(fmt("{} {}\n", described(find(7)), described(find(0))));
   all = open_all(3);
   print(fmt("{} handles: {} {} {}\n", span.len(all), read(all[0]), read(all[1]), read(all[2])));
   print(fmt("{}\n", read_tagged(Tagged { handle = all[2], bonus = 40 })))
 );
 
-described = λ (found: Found) Text => match (found.handle) {
+described (found: Found) Text = match (found.handle) {
   Option(Handle).Some { value } => fmt("code {} with {}", found.code, read(value)),
   Option(Handle).None => fmt("code {} with none", found.code),
 };
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

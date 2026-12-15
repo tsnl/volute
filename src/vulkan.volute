@@ -5017,135 +5017,135 @@ AccelerationStructureBuildSizesInfoKHR = struct {
 #
 # Commands
 #
-create_instance = extern Π (create_info: InstanceCreateInfo) {IO} Result(Instance, VkResult) from "volute_vk__create_instance";
+create_instance = extern Pi (create_info: InstanceCreateInfo) {IO} Result(Instance, VkResult) from "volute_vk__create_instance";
 
-enumerate_physical_devices = extern Π (instance: Instance) {IO} Result(Span(PhysicalDevice), VkResult) from "volute_vk__enumerate_physical_devices";
+enumerate_physical_devices = extern Pi (instance: Instance) {IO} Result(Span(PhysicalDevice), VkResult) from "volute_vk__enumerate_physical_devices";
 
-get_physical_device_properties = extern Π (physical_device: PhysicalDevice) PhysicalDeviceProperties from "volute_vk__get_physical_device_properties";
+get_physical_device_properties = extern Pi (physical_device: PhysicalDevice) PhysicalDeviceProperties from "volute_vk__get_physical_device_properties";
 
-get_physical_device_queue_family_properties = extern Π (physical_device: PhysicalDevice) Span(QueueFamilyProperties) from "volute_vk__get_physical_device_queue_family_properties";
+get_physical_device_queue_family_properties = extern Pi (physical_device: PhysicalDevice) Span(QueueFamilyProperties) from "volute_vk__get_physical_device_queue_family_properties";
 
-get_physical_device_memory_properties = extern Π (physical_device: PhysicalDevice) PhysicalDeviceMemoryProperties from "volute_vk__get_physical_device_memory_properties";
+get_physical_device_memory_properties = extern Pi (physical_device: PhysicalDevice) PhysicalDeviceMemoryProperties from "volute_vk__get_physical_device_memory_properties";
 
-create_device = extern Π (physical_device: PhysicalDevice, create_info: DeviceCreateInfo) {IO} Result(Device, VkResult) from "volute_vk__create_device";
+create_device = extern Pi (physical_device: PhysicalDevice, create_info: DeviceCreateInfo) {IO} Result(Device, VkResult) from "volute_vk__create_device";
 
-get_device_queue = extern Π (device: Device, queue_family_index: u32, queue_index: u32) Queue from "volute_vk__get_device_queue";
+get_device_queue = extern Pi (device: Device, queue_family_index: u32, queue_index: u32) Queue from "volute_vk__get_device_queue";
 
-queue_submit = extern Π (queue: Queue, submits: Span(SubmitInfo), fence: Option(Fence)) {IO} Result(unit, VkResult) from "volute_vk__queue_submit";
+queue_submit = extern Pi (queue: Queue, submits: Span(SubmitInfo), fence: Option(Fence)) {IO} Result(unit, VkResult) from "volute_vk__queue_submit";
 
-queue_wait_idle = extern Π (queue: Queue) {IO} Result(unit, VkResult) from "volute_vk__queue_wait_idle";
+queue_wait_idle = extern Pi (queue: Queue) {IO} Result(unit, VkResult) from "volute_vk__queue_wait_idle";
 
-create_shader_module = extern Π (device: Device, create_info: ShaderModuleCreateInfo) {IO} Result(ShaderModule, VkResult) from "volute_vk__create_shader_module";
+create_shader_module = extern Pi (device: Device, create_info: ShaderModuleCreateInfo) {IO} Result(ShaderModule, VkResult) from "volute_vk__create_shader_module";
 
-create_descriptor_set_layout = extern Π (device: Device, create_info: DescriptorSetLayoutCreateInfo) {IO} Result(DescriptorSetLayout, VkResult) from "volute_vk__create_descriptor_set_layout";
+create_descriptor_set_layout = extern Pi (device: Device, create_info: DescriptorSetLayoutCreateInfo) {IO} Result(DescriptorSetLayout, VkResult) from "volute_vk__create_descriptor_set_layout";
 
-create_pipeline_layout = extern Π (device: Device, create_info: PipelineLayoutCreateInfo) {IO} Result(PipelineLayout, VkResult) from "volute_vk__create_pipeline_layout";
+create_pipeline_layout = extern Pi (device: Device, create_info: PipelineLayoutCreateInfo) {IO} Result(PipelineLayout, VkResult) from "volute_vk__create_pipeline_layout";
 
-create_compute_pipelines = extern Π (device: Device, pipeline_cache: Option(PipelineCache), create_infos: Span(ComputePipelineCreateInfo)) {IO} Result(Span(Pipeline), VkResult) from "volute_vk__create_compute_pipelines";
+create_compute_pipelines = extern Pi (device: Device, pipeline_cache: Option(PipelineCache), create_infos: Span(ComputePipelineCreateInfo)) {IO} Result(Span(Pipeline), VkResult) from "volute_vk__create_compute_pipelines";
 
-create_descriptor_pool = extern Π (device: Device, create_info: DescriptorPoolCreateInfo) {IO} Result(DescriptorPool, VkResult) from "volute_vk__create_descriptor_pool";
+create_descriptor_pool = extern Pi (device: Device, create_info: DescriptorPoolCreateInfo) {IO} Result(DescriptorPool, VkResult) from "volute_vk__create_descriptor_pool";
 
-allocate_descriptor_sets = extern Π (device: Device, allocate_info: DescriptorSetAllocateInfo) {IO} Result(Span(DescriptorSet), VkResult) from "volute_vk__allocate_descriptor_sets";
+allocate_descriptor_sets = extern Pi (device: Device, allocate_info: DescriptorSetAllocateInfo) {IO} Result(Span(DescriptorSet), VkResult) from "volute_vk__allocate_descriptor_sets";
 
-update_descriptor_sets = extern Π (device: Device, descriptor_writes: Span(WriteDescriptorSet), descriptor_copies: Span(CopyDescriptorSet)) {IO} unit from "volute_vk__update_descriptor_sets";
+update_descriptor_sets = extern Pi (device: Device, descriptor_writes: Span(WriteDescriptorSet), descriptor_copies: Span(CopyDescriptorSet)) {IO} unit from "volute_vk__update_descriptor_sets";
 
-create_buffer = extern Π (device: Device, create_info: BufferCreateInfo) {IO} Result(Buffer, VkResult) from "volute_vk__create_buffer";
+create_buffer = extern Pi (device: Device, create_info: BufferCreateInfo) {IO} Result(Buffer, VkResult) from "volute_vk__create_buffer";
 
-get_buffer_memory_requirements = extern Π (device: Device, buffer: Buffer) MemoryRequirements from "volute_vk__get_buffer_memory_requirements";
+get_buffer_memory_requirements = extern Pi (device: Device, buffer: Buffer) MemoryRequirements from "volute_vk__get_buffer_memory_requirements";
 
-allocate_memory = extern Π (device: Device, allocate_info: MemoryAllocateInfo) {IO} Result(DeviceMemory, VkResult) from "volute_vk__allocate_memory";
+allocate_memory = extern Pi (device: Device, allocate_info: MemoryAllocateInfo) {IO} Result(DeviceMemory, VkResult) from "volute_vk__allocate_memory";
 
-bind_buffer_memory = extern Π (device: Device, buffer: Buffer, memory: DeviceMemory, memory_offset: u64) {IO} Result(unit, VkResult) from "volute_vk__bind_buffer_memory";
+bind_buffer_memory = extern Pi (device: Device, buffer: Buffer, memory: DeviceMemory, memory_offset: u64) {IO} Result(unit, VkResult) from "volute_vk__bind_buffer_memory";
 
-create_command_pool = extern Π (device: Device, create_info: CommandPoolCreateInfo) {IO} Result(CommandPool, VkResult) from "volute_vk__create_command_pool";
+create_command_pool = extern Pi (device: Device, create_info: CommandPoolCreateInfo) {IO} Result(CommandPool, VkResult) from "volute_vk__create_command_pool";
 
-allocate_command_buffers = extern Π (device: Device, allocate_info: CommandBufferAllocateInfo) {IO} Result(Span(CommandBuffer), VkResult) from "volute_vk__allocate_command_buffers";
+allocate_command_buffers = extern Pi (device: Device, allocate_info: CommandBufferAllocateInfo) {IO} Result(Span(CommandBuffer), VkResult) from "volute_vk__allocate_command_buffers";
 
-begin_command_buffer = extern Π (command_buffer: CommandBuffer, begin_info: CommandBufferBeginInfo) {IO} Result(unit, VkResult) from "volute_vk__begin_command_buffer";
+begin_command_buffer = extern Pi (command_buffer: CommandBuffer, begin_info: CommandBufferBeginInfo) {IO} Result(unit, VkResult) from "volute_vk__begin_command_buffer";
 
-end_command_buffer = extern Π (command_buffer: CommandBuffer) {IO} Result(unit, VkResult) from "volute_vk__end_command_buffer";
+end_command_buffer = extern Pi (command_buffer: CommandBuffer) {IO} Result(unit, VkResult) from "volute_vk__end_command_buffer";
 
-cmd_bind_pipeline = extern Π (command_buffer: CommandBuffer, pipeline_bind_point: PipelineBindPoint, pipeline: Pipeline) {IO} unit from "volute_vk__cmd_bind_pipeline";
+cmd_bind_pipeline = extern Pi (command_buffer: CommandBuffer, pipeline_bind_point: PipelineBindPoint, pipeline: Pipeline) {IO} unit from "volute_vk__cmd_bind_pipeline";
 
-cmd_bind_descriptor_sets = extern Π (command_buffer: CommandBuffer, pipeline_bind_point: PipelineBindPoint, layout: PipelineLayout, first_set: u32, descriptor_sets: Span(DescriptorSet), dynamic_offsets: Span(u32)) {IO} unit from "volute_vk__cmd_bind_descriptor_sets";
+cmd_bind_descriptor_sets = extern Pi (command_buffer: CommandBuffer, pipeline_bind_point: PipelineBindPoint, layout: PipelineLayout, first_set: u32, descriptor_sets: Span(DescriptorSet), dynamic_offsets: Span(u32)) {IO} unit from "volute_vk__cmd_bind_descriptor_sets";
 
-cmd_dispatch = extern Π (command_buffer: CommandBuffer, group_count_x: u32, group_count_y: u32, group_count_z: u32) {IO} unit from "volute_vk__cmd_dispatch";
+cmd_dispatch = extern Pi (command_buffer: CommandBuffer, group_count_x: u32, group_count_y: u32, group_count_z: u32) {IO} unit from "volute_vk__cmd_dispatch";
 
-enumerate_device_extension_properties = extern Π (physical_device: PhysicalDevice, layer_name: Text) {IO} Result(Span(ExtensionProperties), VkResult) from "volute_vk__enumerate_device_extension_properties";
+enumerate_device_extension_properties = extern Pi (physical_device: PhysicalDevice, layer_name: Text) {IO} Result(Span(ExtensionProperties), VkResult) from "volute_vk__enumerate_device_extension_properties";
 
-get_physical_device_features_2 = extern Π (physical_device: PhysicalDevice) PhysicalDeviceFeatures2 from "volute_vk__get_physical_device_features_2";
+get_physical_device_features_2 = extern Pi (physical_device: PhysicalDevice) PhysicalDeviceFeatures2 from "volute_vk__get_physical_device_features_2";
 
-get_physical_device_acceleration_structure_features_khr = extern Π (physical_device: PhysicalDevice) PhysicalDeviceAccelerationStructureFeaturesKHR from "volute_vk__get_physical_device_acceleration_structure_features_khr";
+get_physical_device_acceleration_structure_features_khr = extern Pi (physical_device: PhysicalDevice) PhysicalDeviceAccelerationStructureFeaturesKHR from "volute_vk__get_physical_device_acceleration_structure_features_khr";
 
-get_physical_device_ray_tracing_pipeline_features_khr = extern Π (physical_device: PhysicalDevice) PhysicalDeviceRayTracingPipelineFeaturesKHR from "volute_vk__get_physical_device_ray_tracing_pipeline_features_khr";
+get_physical_device_ray_tracing_pipeline_features_khr = extern Pi (physical_device: PhysicalDevice) PhysicalDeviceRayTracingPipelineFeaturesKHR from "volute_vk__get_physical_device_ray_tracing_pipeline_features_khr";
 
-get_physical_device_buffer_device_address_features = extern Π (physical_device: PhysicalDevice) PhysicalDeviceBufferDeviceAddressFeatures from "volute_vk__get_physical_device_buffer_device_address_features";
+get_physical_device_buffer_device_address_features = extern Pi (physical_device: PhysicalDevice) PhysicalDeviceBufferDeviceAddressFeatures from "volute_vk__get_physical_device_buffer_device_address_features";
 
-get_physical_device_synchronization_2_features = extern Π (physical_device: PhysicalDevice) PhysicalDeviceSynchronization2Features from "volute_vk__get_physical_device_synchronization_2_features";
+get_physical_device_synchronization_2_features = extern Pi (physical_device: PhysicalDevice) PhysicalDeviceSynchronization2Features from "volute_vk__get_physical_device_synchronization_2_features";
 
-get_physical_device_unified_image_layouts_features_khr = extern Π (physical_device: PhysicalDevice) PhysicalDeviceUnifiedImageLayoutsFeaturesKHR from "volute_vk__get_physical_device_unified_image_layouts_features_khr";
+get_physical_device_unified_image_layouts_features_khr = extern Pi (physical_device: PhysicalDevice) PhysicalDeviceUnifiedImageLayoutsFeaturesKHR from "volute_vk__get_physical_device_unified_image_layouts_features_khr";
 
-get_physical_device_dynamic_rendering_features = extern Π (physical_device: PhysicalDevice) PhysicalDeviceDynamicRenderingFeatures from "volute_vk__get_physical_device_dynamic_rendering_features";
+get_physical_device_dynamic_rendering_features = extern Pi (physical_device: PhysicalDevice) PhysicalDeviceDynamicRenderingFeatures from "volute_vk__get_physical_device_dynamic_rendering_features";
 
-get_physical_device_properties_2 = extern Π (physical_device: PhysicalDevice) PhysicalDeviceProperties2 from "volute_vk__get_physical_device_properties_2";
+get_physical_device_properties_2 = extern Pi (physical_device: PhysicalDevice) PhysicalDeviceProperties2 from "volute_vk__get_physical_device_properties_2";
 
-get_physical_device_acceleration_structure_properties_khr = extern Π (physical_device: PhysicalDevice) PhysicalDeviceAccelerationStructurePropertiesKHR from "volute_vk__get_physical_device_acceleration_structure_properties_khr";
+get_physical_device_acceleration_structure_properties_khr = extern Pi (physical_device: PhysicalDevice) PhysicalDeviceAccelerationStructurePropertiesKHR from "volute_vk__get_physical_device_acceleration_structure_properties_khr";
 
-get_physical_device_ray_tracing_pipeline_properties_khr = extern Π (physical_device: PhysicalDevice) PhysicalDeviceRayTracingPipelinePropertiesKHR from "volute_vk__get_physical_device_ray_tracing_pipeline_properties_khr";
+get_physical_device_ray_tracing_pipeline_properties_khr = extern Pi (physical_device: PhysicalDevice) PhysicalDeviceRayTracingPipelinePropertiesKHR from "volute_vk__get_physical_device_ray_tracing_pipeline_properties_khr";
 
-device_wait_idle = extern Π (device: Device) {IO} Result(unit, VkResult) from "volute_vk__device_wait_idle";
+device_wait_idle = extern Pi (device: Device) {IO} Result(unit, VkResult) from "volute_vk__device_wait_idle";
 
-create_image = extern Π (device: Device, create_info: ImageCreateInfo) {IO} Result(Image, VkResult) from "volute_vk__create_image";
+create_image = extern Pi (device: Device, create_info: ImageCreateInfo) {IO} Result(Image, VkResult) from "volute_vk__create_image";
 
-get_image_memory_requirements = extern Π (device: Device, image: Image) MemoryRequirements from "volute_vk__get_image_memory_requirements";
+get_image_memory_requirements = extern Pi (device: Device, image: Image) MemoryRequirements from "volute_vk__get_image_memory_requirements";
 
-bind_image_memory = extern Π (device: Device, image: Image, memory: DeviceMemory, memory_offset: u64) {IO} Result(unit, VkResult) from "volute_vk__bind_image_memory";
+bind_image_memory = extern Pi (device: Device, image: Image, memory: DeviceMemory, memory_offset: u64) {IO} Result(unit, VkResult) from "volute_vk__bind_image_memory";
 
-create_image_view = extern Π (device: Device, create_info: ImageViewCreateInfo) {IO} Result(ImageView, VkResult) from "volute_vk__create_image_view";
+create_image_view = extern Pi (device: Device, create_info: ImageViewCreateInfo) {IO} Result(ImageView, VkResult) from "volute_vk__create_image_view";
 
-create_sampler = extern Π (device: Device, create_info: SamplerCreateInfo) {IO} Result(Sampler, VkResult) from "volute_vk__create_sampler";
+create_sampler = extern Pi (device: Device, create_info: SamplerCreateInfo) {IO} Result(Sampler, VkResult) from "volute_vk__create_sampler";
 
-cmd_pipeline_barrier_2 = extern Π (command_buffer: CommandBuffer, dependency_info: DependencyInfo) {IO} unit from "volute_vk__cmd_pipeline_barrier_2";
+cmd_pipeline_barrier_2 = extern Pi (command_buffer: CommandBuffer, dependency_info: DependencyInfo) {IO} unit from "volute_vk__cmd_pipeline_barrier_2";
 
-cmd_copy_buffer = extern Π (command_buffer: CommandBuffer, src_buffer: Buffer, dst_buffer: Buffer, regions: Span(BufferCopy)) {IO} unit from "volute_vk__cmd_copy_buffer";
+cmd_copy_buffer = extern Pi (command_buffer: CommandBuffer, src_buffer: Buffer, dst_buffer: Buffer, regions: Span(BufferCopy)) {IO} unit from "volute_vk__cmd_copy_buffer";
 
-cmd_copy_image = extern Π (command_buffer: CommandBuffer, src_image: Image, src_image_layout: ImageLayout, dst_image: Image, dst_image_layout: ImageLayout, regions: Span(ImageCopy)) {IO} unit from "volute_vk__cmd_copy_image";
+cmd_copy_image = extern Pi (command_buffer: CommandBuffer, src_image: Image, src_image_layout: ImageLayout, dst_image: Image, dst_image_layout: ImageLayout, regions: Span(ImageCopy)) {IO} unit from "volute_vk__cmd_copy_image";
 
-cmd_copy_buffer_to_image = extern Π (command_buffer: CommandBuffer, src_buffer: Buffer, dst_image: Image, dst_image_layout: ImageLayout, regions: Span(BufferImageCopy)) {IO} unit from "volute_vk__cmd_copy_buffer_to_image";
+cmd_copy_buffer_to_image = extern Pi (command_buffer: CommandBuffer, src_buffer: Buffer, dst_image: Image, dst_image_layout: ImageLayout, regions: Span(BufferImageCopy)) {IO} unit from "volute_vk__cmd_copy_buffer_to_image";
 
-cmd_copy_image_to_buffer = extern Π (command_buffer: CommandBuffer, src_image: Image, src_image_layout: ImageLayout, dst_buffer: Buffer, regions: Span(BufferImageCopy)) {IO} unit from "volute_vk__cmd_copy_image_to_buffer";
+cmd_copy_image_to_buffer = extern Pi (command_buffer: CommandBuffer, src_image: Image, src_image_layout: ImageLayout, dst_buffer: Buffer, regions: Span(BufferImageCopy)) {IO} unit from "volute_vk__cmd_copy_image_to_buffer";
 
-create_graphics_pipelines = extern Π (device: Device, pipeline_cache: Option(PipelineCache), create_infos: Span(GraphicsPipelineCreateInfo)) {IO} Result(Span(Pipeline), VkResult) from "volute_vk__create_graphics_pipelines";
+create_graphics_pipelines = extern Pi (device: Device, pipeline_cache: Option(PipelineCache), create_infos: Span(GraphicsPipelineCreateInfo)) {IO} Result(Span(Pipeline), VkResult) from "volute_vk__create_graphics_pipelines";
 
-cmd_begin_rendering = extern Π (command_buffer: CommandBuffer, rendering_info: RenderingInfo) {IO} unit from "volute_vk__cmd_begin_rendering";
+cmd_begin_rendering = extern Pi (command_buffer: CommandBuffer, rendering_info: RenderingInfo) {IO} unit from "volute_vk__cmd_begin_rendering";
 
-cmd_end_rendering = extern Π (command_buffer: CommandBuffer) {IO} unit from "volute_vk__cmd_end_rendering";
+cmd_end_rendering = extern Pi (command_buffer: CommandBuffer) {IO} unit from "volute_vk__cmd_end_rendering";
 
-cmd_set_viewport = extern Π (command_buffer: CommandBuffer, first_viewport: u32, viewports: Span(Viewport)) {IO} unit from "volute_vk__cmd_set_viewport";
+cmd_set_viewport = extern Pi (command_buffer: CommandBuffer, first_viewport: u32, viewports: Span(Viewport)) {IO} unit from "volute_vk__cmd_set_viewport";
 
-cmd_set_scissor = extern Π (command_buffer: CommandBuffer, first_scissor: u32, scissors: Span(Rect2D)) {IO} unit from "volute_vk__cmd_set_scissor";
+cmd_set_scissor = extern Pi (command_buffer: CommandBuffer, first_scissor: u32, scissors: Span(Rect2D)) {IO} unit from "volute_vk__cmd_set_scissor";
 
-cmd_bind_vertex_buffers = extern Π (command_buffer: CommandBuffer, first_binding: u32, buffers: Span(Buffer), offsets: Span(u64)) {IO} unit from "volute_vk__cmd_bind_vertex_buffers";
+cmd_bind_vertex_buffers = extern Pi (command_buffer: CommandBuffer, first_binding: u32, buffers: Span(Buffer), offsets: Span(u64)) {IO} unit from "volute_vk__cmd_bind_vertex_buffers";
 
-cmd_bind_index_buffer = extern Π (command_buffer: CommandBuffer, buffer: Option(Buffer), offset: u64, index_type: IndexType) {IO} unit from "volute_vk__cmd_bind_index_buffer";
+cmd_bind_index_buffer = extern Pi (command_buffer: CommandBuffer, buffer: Option(Buffer), offset: u64, index_type: IndexType) {IO} unit from "volute_vk__cmd_bind_index_buffer";
 
-cmd_draw = extern Π (command_buffer: CommandBuffer, vertex_count: u32, instance_count: u32, first_vertex: u32, first_instance: u32) {IO} unit from "volute_vk__cmd_draw";
+cmd_draw = extern Pi (command_buffer: CommandBuffer, vertex_count: u32, instance_count: u32, first_vertex: u32, first_instance: u32) {IO} unit from "volute_vk__cmd_draw";
 
-cmd_draw_indexed = extern Π (command_buffer: CommandBuffer, index_count: u32, instance_count: u32, first_index: u32, vertex_offset: i32, first_instance: u32) {IO} unit from "volute_vk__cmd_draw_indexed";
+cmd_draw_indexed = extern Pi (command_buffer: CommandBuffer, index_count: u32, instance_count: u32, first_index: u32, vertex_offset: i32, first_instance: u32) {IO} unit from "volute_vk__cmd_draw_indexed";
 
-get_buffer_device_address = extern Π (device: Device, info: BufferDeviceAddressInfo) {IO} u64 from "volute_vk__get_buffer_device_address";
+get_buffer_device_address = extern Pi (device: Device, info: BufferDeviceAddressInfo) {IO} u64 from "volute_vk__get_buffer_device_address";
 
-create_acceleration_structure_khr = extern Π (device: Device, create_info: AccelerationStructureCreateInfoKHR) {IO} Result(AccelerationStructureKHR, VkResult) from "volute_vk__create_acceleration_structure_khr";
+create_acceleration_structure_khr = extern Pi (device: Device, create_info: AccelerationStructureCreateInfoKHR) {IO} Result(AccelerationStructureKHR, VkResult) from "volute_vk__create_acceleration_structure_khr";
 
-get_acceleration_structure_build_sizes_khr = extern Π (device: Device, build_type: AccelerationStructureBuildTypeKHR, build_info: AccelerationStructureBuildGeometryInfoKHR, max_primitive_counts: Span(u32)) AccelerationStructureBuildSizesInfoKHR from "volute_vk__get_acceleration_structure_build_sizes_khr";
+get_acceleration_structure_build_sizes_khr = extern Pi (device: Device, build_type: AccelerationStructureBuildTypeKHR, build_info: AccelerationStructureBuildGeometryInfoKHR, max_primitive_counts: Span(u32)) AccelerationStructureBuildSizesInfoKHR from "volute_vk__get_acceleration_structure_build_sizes_khr";
 
-cmd_build_acceleration_structures_khr = extern Π (command_buffer: CommandBuffer, infos: Span(AccelerationStructureBuildGeometryInfoKHR), build_range_infos: Span(Span(AccelerationStructureBuildRangeInfoKHR))) {IO} unit from "volute_vk__cmd_build_acceleration_structures_khr";
+cmd_build_acceleration_structures_khr = extern Pi (command_buffer: CommandBuffer, infos: Span(AccelerationStructureBuildGeometryInfoKHR), build_range_infos: Span(Span(AccelerationStructureBuildRangeInfoKHR))) {IO} unit from "volute_vk__cmd_build_acceleration_structures_khr";
 
-create_ray_tracing_pipelines_khr = extern Π (device: Device, deferred_operation: Option(DeferredOperationKHR), pipeline_cache: Option(PipelineCache), create_infos: Span(RayTracingPipelineCreateInfoKHR)) {IO} Result(Span(Pipeline), VkResult) from "volute_vk__create_ray_tracing_pipelines_khr";
+create_ray_tracing_pipelines_khr = extern Pi (device: Device, deferred_operation: Option(DeferredOperationKHR), pipeline_cache: Option(PipelineCache), create_infos: Span(RayTracingPipelineCreateInfoKHR)) {IO} Result(Span(Pipeline), VkResult) from "volute_vk__create_ray_tracing_pipelines_khr";
 
-get_ray_tracing_shader_group_handles_khr = extern Π (device: Device, pipeline: Pipeline, first_group: u32, group_count: u32, data_size: usize) {IO} Result(Span(u8), VkResult) from "volute_vk__get_ray_tracing_shader_group_handles_khr";
+get_ray_tracing_shader_group_handles_khr = extern Pi (device: Device, pipeline: Pipeline, first_group: u32, group_count: u32, data_size: usize) {IO} Result(Span(u8), VkResult) from "volute_vk__get_ray_tracing_shader_group_handles_khr";
 
-cmd_trace_rays_khr = extern Π (command_buffer: CommandBuffer, raygen_shader_binding_table: StridedDeviceAddressRegionKHR, miss_shader_binding_table: StridedDeviceAddressRegionKHR, hit_shader_binding_table: StridedDeviceAddressRegionKHR, callable_shader_binding_table: StridedDeviceAddressRegionKHR, width: u32, height: u32, depth: u32) {IO} unit from "volute_vk__cmd_trace_rays_khr";
+cmd_trace_rays_khr = extern Pi (command_buffer: CommandBuffer, raygen_shader_binding_table: StridedDeviceAddressRegionKHR, miss_shader_binding_table: StridedDeviceAddressRegionKHR, hit_shader_binding_table: StridedDeviceAddressRegionKHR, callable_shader_binding_table: StridedDeviceAddressRegionKHR, width: u32, height: u32, depth: u32) {IO} unit from "volute_vk__cmd_trace_rays_khr";
 
 #
 # Memory
@@ -5153,16 +5153,16 @@ cmd_trace_rays_khr = extern Π (command_buffer: CommandBuffer, raygen_shader_bin
 # In place of `vkMapMemory`, whose address Volute has no use for: copy
 # `values` to host-visible memory from the byte at `offset` on, and read
 # `count` values back from there.
-write_memory_f32 = extern Π (device: Device, memory: DeviceMemory, offset: u64, values: Span(f32)) {IO} Result(unit, VkResult) from "volute_vk__write_memory_f32";
+write_memory_f32 = extern Pi (device: Device, memory: DeviceMemory, offset: u64, values: Span(f32)) {IO} Result(unit, VkResult) from "volute_vk__write_memory_f32";
 
-read_memory_f32 = extern Π (device: Device, memory: DeviceMemory, offset: u64, count: usize) {IO} Result(Span(f32), VkResult) from "volute_vk__read_memory_f32";
+read_memory_f32 = extern Pi (device: Device, memory: DeviceMemory, offset: u64, count: usize) {IO} Result(Span(f32), VkResult) from "volute_vk__read_memory_f32";
 
-write_memory_u32 = extern Π (device: Device, memory: DeviceMemory, offset: u64, values: Span(u32)) {IO} Result(unit, VkResult) from "volute_vk__write_memory_u32";
+write_memory_u32 = extern Pi (device: Device, memory: DeviceMemory, offset: u64, values: Span(u32)) {IO} Result(unit, VkResult) from "volute_vk__write_memory_u32";
 
-read_memory_u32 = extern Π (device: Device, memory: DeviceMemory, offset: u64, count: usize) {IO} Result(Span(u32), VkResult) from "volute_vk__read_memory_u32";
+read_memory_u32 = extern Pi (device: Device, memory: DeviceMemory, offset: u64, count: usize) {IO} Result(Span(u32), VkResult) from "volute_vk__read_memory_u32";
 
-write_memory_u8 = extern Π (device: Device, memory: DeviceMemory, offset: u64, values: Span(u8)) {IO} Result(unit, VkResult) from "volute_vk__write_memory_u8";
+write_memory_u8 = extern Pi (device: Device, memory: DeviceMemory, offset: u64, values: Span(u8)) {IO} Result(unit, VkResult) from "volute_vk__write_memory_u8";
 
-read_memory_u8 = extern Π (device: Device, memory: DeviceMemory, offset: u64, count: usize) {IO} Result(Span(u8), VkResult) from "volute_vk__read_memory_u8";
+read_memory_u8 = extern Pi (device: Device, memory: DeviceMemory, offset: u64, count: usize) {IO} Result(Span(u8), VkResult) from "volute_vk__read_memory_u8";
 
-write_memory_acceleration_structure_instance_khr = extern Π (device: Device, memory: DeviceMemory, offset: u64, values: Span(AccelerationStructureInstanceKHR)) {IO} Result(unit, VkResult) from "volute_vk__write_memory_acceleration_structure_instance_khr";
+write_memory_acceleration_structure_instance_khr = extern Pi (device: Device, memory: DeviceMemory, offset: u64, values: Span(AccelerationStructureInstanceKHR)) {IO} Result(unit, VkResult) from "volute_vk__write_memory_acceleration_structure_instance_khr";

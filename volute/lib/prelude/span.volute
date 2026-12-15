@@ -7,28 +7,28 @@ import {
 }
 
 # An empty span of `T`, with no fill value or allocation.
-empty = intrinsic Π [T: Type] () Span(T) from "span_empty";
+empty = intrinsic Pi [T: Type] () Span(T) from "span_empty";
 
 # A span of `len` copies of `fill`.
-alloc = intrinsic Π [T: Type] (len: usize, fill: T) Span(T) from "span_alloc";
+alloc = intrinsic Pi [T: Type] (len: usize, fill: T) Span(T) from "span_alloc";
 
-len = intrinsic Π [T: Type] (it: Span(T)) usize from "span_len";
+len = intrinsic Pi [T: Type] (it: Span(T)) usize from "span_len";
 
 # The `len` values from `start` on, which trap if they run past the end.
-subspan = intrinsic Π [T: Type] (it: Span(T), start: usize, len: usize) Span(T) from "span_subspan";
+subspan = intrinsic Pi [T: Type] (it: Span(T), start: usize, len: usize) Span(T) from "span_subspan";
 
 # The span with `value` at `index`: written in place when nothing else
 # holds the span, and into a copy otherwise.
-set = intrinsic Π [T: Type] (it: Span(T), index: usize, value: T) Span(T) from "span_set";
+set = intrinsic Pi [T: Type] (it: Span(T), index: usize, value: T) Span(T) from "span_set";
 
 # The address of the first value, for the host.
-raw = intrinsic Π [T: Type] (it: Span(T)) Ptr(T) from "span_raw";
+raw = intrinsic Pi [T: Type] (it: Span(T)) Ptr(T) from "span_raw";
 
-at = intrinsic Π [T: Type] (it: Span(T), index: usize) T from "span_index";
+at = intrinsic Pi [T: Type] (it: Span(T), index: usize) T from "span_index";
 
-impl _ = λ [T: Type] => Index(Span(T), usize, T) { index = at };
+impl _ [T: Type] = Index(Span(T), usize, T) { index = at };
 
-eq_from = λ [T: Type] (a: Span(T), b: Span(T), index: usize) {Eq(T)} bool =>
+eq_from [T: Type] (a: Span(T), b: Span(T), index: usize) {Eq(T)} bool =
   if (index >= len(a))
     true
   else if (a[index] != b[index])
@@ -37,6 +37,6 @@ eq_from = λ [T: Type] (a: Span(T), b: Span(T), index: usize) {Eq(T)} bool =>
     eq_from(a, b, index + 1);
 
 # Spans are equal when their elements are, in order.
-impl _ = λ [T: Type] {Eq(T)} => Eq(Span(T)) {
-  eq = λ (a, b) => if (len(a) != len(b)) false else eq_from(a, b, 0),
+impl _ [T: Type] {Eq(T)} = Eq(Span(T)) {
+  eq (a, b) = if (len(a) != len(b)) false else eq_from(a, b, 0),
 };

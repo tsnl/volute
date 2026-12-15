@@ -1,10 +1,10 @@
-id = λ [T: Type] (x: T) T => x;
+id [T: Type] (x: T) T = x;
 
-value = λ () i32 => (
+value () i32 = (
   first = id(4);
   if (id(true)) first else 0
 );
 
-main = λ () {IO} => print(fmt("{}\n", value()));
+main () {IO} = print(fmt("{}\n", value()));
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

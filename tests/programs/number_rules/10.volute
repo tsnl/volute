@@ -1,10 +1,10 @@
-main = λ () {IO} => (
+main () {IO} = (
   x = the(i8, -128);
   show(x - 1);
   show(x % -1);
   show(x / 2)
 );
 
-show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

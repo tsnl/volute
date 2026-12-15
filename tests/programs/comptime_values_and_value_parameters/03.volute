@@ -1,28 +1,28 @@
-First = λ (n: i32) => struct { marker: Arr(unit, usize(n)) };
+First (n: i32) = struct { marker: Arr(unit, usize(n)) };
 
-count = λ () i32 => 1 + 1 + 5;
+count () i32 = 1 + 1 + 5;
 
-ok = λ (_: First(7)) i32 => 77;
+ok (_: First(7)) i32 = 77;
 
-make = λ () First(count()) => First(count()) { marker = array.fill(usize(count()), ()) };
+make () First(count()) = First(count()) { marker = array.fill(usize(count()), ()) };
 
 Frame = struct { tiles: Arr(u8, probe()) };
 
-four = λ () usize => 4;
+four () usize = 4;
 
-probe = λ () usize => four();
+probe () usize = four();
 
-Vec = λ (n: usize) => struct { data: Arr(i32, n) };
+Vec (n: usize) = struct { data: Arr(i32, n) };
 
 impl _ = Add(Vec(1 + 1), Vec(1 + 1), Vec(1 + 1)) {
-  add = λ (a, b) => Vec(2) { data = [a.data[0] + b.data[0], a.data[1] + b.data[1]] },
+  add (a, b) = Vec(2) { data = [a.data[0] + b.data[0], a.data[1] + b.data[1]] },
 };
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
-main = λ () {IO} => (
+main () {IO} = (
   f = the(First(7), make());
   frame = Frame { tiles = [1, 2, 3, 4] };
   v = Vec(2) { data = [10, 20] } + Vec(2) { data = [3, 4] };

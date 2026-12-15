@@ -6,46 +6,46 @@ export { Flags, Flags64, flags, flags64, none, has, absent, only, words, make_ap
 # What `vulkan` has that is not written from the registry: a typed set of
 # bits, a version number, and a `VkResult`.
 # A set of the bits of `Bit`, as a `VkFlags` is: `a | b` has the bits of both.
-Flags = λ (Bit: Type) => struct { bits: u32, of: Arr(Bit, 0) };
+Flags (Bit: Type) = struct { bits: u32, of: Arr(Bit, 0) };
 
-flags = λ (Bit: Type, bits: u32) Flags(Bit) => Flags(Bit) { bits = bits, of = [] };
+flags (Bit: Type, bits: u32) Flags(Bit) = Flags(Bit) { bits = bits, of = [] };
 
 # No bit, of the flags that are wanted where it is written.
-none = λ [Bit: Type] () Flags(Bit) => flags(Bit, 0);
+none [Bit: Type] () Flags(Bit) = flags(Bit, 0);
 
-impl _ = λ [Bit: Type] => BitOr(Flags(Bit), Flags(Bit), Flags(Bit)) {
-  bit_or = λ (a, b) => flags(Bit, a.bits | b.bits),
+impl _ [Bit: Type] = BitOr(Flags(Bit), Flags(Bit), Flags(Bit)) {
+  bit_or (a, b) = flags(Bit, a.bits | b.bits),
 };
 
-impl _ = λ [Bit: Type] => Eq(Flags(Bit)) { eq = λ (a, b) => a.bits == b.bits };
+impl _ [Bit: Type] = Eq(Flags(Bit)) { eq (a, b) = a.bits == b.bits };
 
 # Whether `set` has every bit of `wanted`.
-has = λ [Bit: Type] (set: Flags(Bit), wanted: Flags(Bit)) bool => set.bits & wanted.bits == wanted.bits;
+has [Bit: Type] (set: Flags(Bit), wanted: Flags(Bit)) bool = set.bits & wanted.bits == wanted.bits;
 
 # The same of 64 bits, as a `VkFlags64` is. The registry names the set of no
 # bit where it has such flags: `access_2_none`.
-Flags64 = λ (Bit: Type) => struct { bits: u64, of: Arr(Bit, 0) };
+Flags64 (Bit: Type) = struct { bits: u64, of: Arr(Bit, 0) };
 
-flags64 = λ (Bit: Type, bits: u64) Flags64(Bit) => Flags64(Bit) { bits = bits, of = [] };
+flags64 (Bit: Type, bits: u64) Flags64(Bit) = Flags64(Bit) { bits = bits, of = [] };
 
-impl _ = λ [Bit: Type] => BitOr(Flags64(Bit), Flags64(Bit), Flags64(Bit)) {
-  bit_or = λ (a, b) => flags64(Bit, a.bits | b.bits),
+impl _ [Bit: Type] = BitOr(Flags64(Bit), Flags64(Bit), Flags64(Bit)) {
+  bit_or (a, b) = flags64(Bit, a.bits | b.bits),
 };
 
-impl _ = λ [Bit: Type] => Eq(Flags64(Bit)) { eq = λ (a, b) => a.bits == b.bits };
+impl _ [Bit: Type] = Eq(Flags64(Bit)) { eq (a, b) = a.bits == b.bits };
 
 # Where Vulkan takes a pointer that may be null, or an array, `vulkan` takes a
 # span: `absent()` is none, and `only(it)` is one.
-absent = λ [T: Type] () Span(T) => array.span(the(Arr(T, 0), []));
+absent [T: Type] () Span(T) = array.span(the(Arr(T, 0), []));
 
-only = λ [T: Type] (it: T) Span(T) => array.span([it]);
+only [T: Type] (it: T) Span(T) = array.span([it]);
 
 # The 32-bit words that `bytes` are, the low byte of each first, as Vulkan
 # takes a SPIR-V module.
-words = λ (bytes: Span(u8)) Span(u32) => words_from(bytes, span.alloc(span.len(bytes) / 4, 0), 0);
+words (bytes: Span(u8)) Span(u32) = words_from(bytes, span.alloc(span.len(bytes) / 4, 0), 0);
 
 # `VK_MAKE_API_VERSION`, of variant 0.
-make_api_version = λ (major: u32, minor: u32, patch: u32) u32 => major << 22 | minor << 12 | patch;
+make_api_version (major: u32, minor: u32, patch: u32) u32 = major << 22 | minor << 12 | patch;
 
 # What a command gives when it fails, as the `Err` of a `Result`. The registry
 # names its values: `error_device_lost`, `error_out_of_pool_memory`. It keeps
@@ -54,7 +54,7 @@ derive(Eq)
 VkResult = struct { raw: i32 };
 
 # What a command made. A failure ends the program, naming its `VkResult`.
-check = λ [T: Type] (result: Result(T, VkResult)) T => match (result) {
+check [T: Type] (result: Result(T, VkResult)) T = match (result) {
   Result(T, VkResult).Ok { value } => value,
   Result(T, VkResult).Err { error } => fail(error),
 };
@@ -62,7 +62,7 @@ check = λ [T: Type] (result: Result(T, VkResult)) T => match (result) {
 #
 # Words, and failing
 #
-words_from = λ (bytes: Span(u8), found: Span(u32), index: usize) Span(u32) =>
+words_from (bytes: Span(u8), found: Span(u32), index: usize) Span(u32) =
   if (index >= span.len(found))
     found
   else words_from(
@@ -75,4 +75,4 @@ words_from = λ (bytes: Span(u8), found: Span(u32), index: usize) Span(u32) =>
     index + 1,
   );
 
-fail = extern Π (result: VkResult) never from "volute_vk__fail";
+fail = extern Pi (result: VkResult) never from "volute_vk__fail";

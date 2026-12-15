@@ -1,58 +1,58 @@
 # Where an instance is found, and what an `impl` field gives.
 
-Named = λ (T: Type) => struct { name: Π (it: T) Text };
+Named (T: Type) = struct { name: Pi (it: T) Text };
 
 Dog = struct { age: i32 };
 
-impl _ = Named(Dog) { name = λ (_) => "dog" };
+impl _ = Named(Dog) { name (_) = "dog" };
 
 # A named instance is found where its name is in scope, before an anonymous one.
-impl loud = Named(Dog) { name = λ (_) => "DOG" };
+impl loud = Named(Dog) { name (_) = "DOG" };
 
-name_of = λ [T: Type] (it: T) {n: Named(T)} Text => n.name(it);
+name_of [T: Type] (it: T) {n: Named(T)} Text = n.name(it);
 
 # A local instance is nearer still.
-whisper = λ (it: Dog) Text => (
-  impl quiet = Named(Dog) { name = λ (_) => "(dog)" };
+whisper (it: Dog) Text = (
+  impl quiet = Named(Dog) { name (_) = "(dog)" };
   name_of(it)
 );
 
 # An `impl` field holds another instance. Search fills it when a
 # construction leaves it out, and looks inside it wherever the outer
 # instance is in reach.
-Rank = λ (T: Type) => struct { rank: Π (it: T) i32 };
+Rank (T: Type) = struct { rank: Pi (it: T) i32 };
 
-Pet = λ (T: Type) => struct { impl named: Named(T), impl rank: Rank(T), toy: Π (it: T) Text };
+Pet (T: Type) = struct { impl named: Named(T), impl rank: Rank(T), toy: Pi (it: T) Text };
 
-impl _ = Rank(Dog) { rank = λ (it) => it.age };
+impl _ = Rank(Dog) { rank (it) = it.age };
 
-impl _ = Pet(Dog) { toy = λ (_) => "ball" };
+impl _ = Pet(Dog) { toy (_) = "ball" };
 
-describe = λ [T: Type] (it: T) {p: Pet(T)} Text => fmt("{} {} {}", name_of(it), rank_of(it), p.toy(it));
+describe [T: Type] (it: T) {p: Pet(T)} Text = fmt("{} {} {}", name_of(it), rank_of(it), p.toy(it));
 
-rank_of = λ [T: Type] (it: T) {r: Rank(T)} i32 => r.rank(it);
+rank_of [T: Type] (it: T) {r: Rank(T)} i32 = r.rank(it);
 
 # `<=`, `>` and `>=` are written with `Ord.lt` and `Eq.eq`, and `!=` with
 # `Eq.eq`; an `Ord` instance holds its `Eq`.
 derive(Eq)
 Score = struct { value: i32 };
 
-impl _ = Ord(Score) { lt = λ (a, b) => a.value < b.value };
+impl _ = Ord(Score) { lt (a, b) = a.value < b.value };
 
-compare = λ [T: Type] (a: T, b: T) {o: Ord(T)} Text => fmt("{} {} {} {} {} {}", a < b, a <= b, a > b, a >= b, a == b, a != b);
+compare [T: Type] (a: T, b: T) {o: Ord(T)} Text = fmt("{} {} {} {} {} {}", a < b, a <= b, a > b, a >= b, a == b, a != b);
 
 # An instance made from another, and one from two.
-Pair = λ (A: Type, B: Type) => struct { first: A, second: B };
+Pair (A: Type, B: Type) = struct { first: A, second: B };
 
-impl _ = λ [A: Type, B: Type] {a: Named(A), b: Named(B)} => Named(Pair(A, B)) {
-  name = λ (it) => fmt("{}+{}", a.name(it.first), b.name(it.second)),
+impl _ [A: Type, B: Type] {a: Named(A), b: Named(B)} = Named(Pair(A, B)) {
+  name (it) = fmt("{}+{}", a.name(it.first), b.name(it.second)),
 };
 
 Cat = struct {};
 
-impl _ = Named(Cat) { name = λ (_) => "cat" };
+impl _ = Named(Cat) { name (_) = "cat" };
 
-main = λ () {IO} => (
+main () {IO} = (
   dog = Dog { age = 3 };
   print(fmt("{}\n", name_of(dog)));
   print(fmt("{}\n", whisper(dog)));
@@ -63,4 +63,4 @@ main = λ () {IO} => (
   print(fmt("{}\n", name_of(Pair(Dog, Cat) { first = dog, second = Cat {} })))
 );
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

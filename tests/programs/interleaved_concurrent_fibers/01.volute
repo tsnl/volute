@@ -1,14 +1,14 @@
-start_b = λ (first_msg: Text, ka: Cont(Text)) {IO} => (
-  tb = task.start(λ () {IO} => fiber_b(ka, first_msg), task.default_stack_size);
+start_b (first_msg: Text, ka: Cont(Text)) {IO} = (
+  tb = task.start(lambda () {IO} => fiber_b(ka, first_msg), task.default_stack_size);
   task.run(tb)
 );
 
-fiber_b = λ (ka: Cont(Text), incoming: Text) {IO} => (
+fiber_b (ka: Cont(Text), incoming: Text) {IO} = (
   print(fmt("B got {}\n", incoming));
   cont.resume(ka, fmt("pong{}", 1))
 );
 
-fiber_a = λ (tag: i32) {IO} => (
+fiber_a (tag: i32) {IO} = (
   print("A start\n");
   r1 = await start_b(fmt("ping{}", tag));
   print(fmt("A got {}\n", r1));
@@ -16,6 +16,6 @@ fiber_a = λ (tag: i32) {IO} => (
   print(fmt("A done {}\n", r2))
 );
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-main = λ () {IO} => task.run(task.start(λ () {IO} => fiber_a(1), task.default_stack_size));
+main () {IO} = task.run(task.start(lambda () {IO} => fiber_a(1), task.default_stack_size));

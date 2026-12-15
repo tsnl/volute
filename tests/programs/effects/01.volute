@@ -1,8 +1,8 @@
 # A function says whether it requires `{IO}`: one with `{IO}` may print, and a pure one may not.
 
-main = λ () {IO} => (
+main () {IO} = (
   each(array.span([1, 2, 3]), 0, show);
-  each(array.span([4, 5]), 0, λ (x) {IO} => show(x * 10));
+  each(array.span([4, 5]), 0, lambda (x) {IO} => show(x * 10));
   each(array.span([6, 7]), 0, ignore);
   log = logger("log");
   log("from a function that has no effect");
@@ -11,7 +11,7 @@ main = λ () {IO} => (
   say(Quiet {}, "never printed");
   show(
     twice(
-      λ () {IO} => (
+      lambda () {IO} => (
         print("asked\n");
         20
       ),
@@ -20,7 +20,7 @@ main = λ () {IO} => (
 );
 
 # A function that is handed one with an effect, and calls it, has an effect.
-each = λ (values: Span(i32), index: usize, f: Π (x: i32) {IO} unit) {IO} unit =>
+each (values: Span(i32), index: usize, f: Pi (x: i32) {IO} unit) {IO} unit =
   if (index >= span.len(values))
     ()
   else (
@@ -29,35 +29,35 @@ each = λ (values: Span(i32), index: usize, f: Π (x: i32) {IO} unit) {IO} unit 
   );
 
 # A function with no effect goes where one that may have one is wanted.
-ignore = λ (_: i32) unit => ();
+ignore (_: i32) unit = ();
 
 # Making a function that has an effect is not one: nothing is printed until
 # what `logger` gives is called.
-logger = λ (prefix: Text) Π (line: Text) {IO} unit => λ (line: Text) {IO} => print(fmt("{}: {}\n", prefix, line));
+logger (prefix: Text) Pi (line: Text) {IO} unit = lambda (line: Text) {IO} => print(fmt("{}: {}\n", prefix, line));
 
 # What a function does on trust is not in its type.
-traced = λ (x: i32) i32 => trust(
-  λ () {IO} => (
+traced (x: i32) i32 = trust(
+  lambda () {IO} => (
     print("tracing\n");
     x + 1
   ),
 );
 
 # A typeclass says whether its functions have an effect, for every instance.
-Voice = λ (T: Type) => struct { speak: Π (it: T, line: Text) {IO} unit };
+Voice (T: Type) = struct { speak: Pi (it: T, line: Text) {IO} unit };
 
 Loud = struct {};
 
-impl _ = Voice(Loud) { speak = λ (_, line) {IO} => print(fmt("{}!\n", line)) };
+impl _ = Voice(Loud) { speak (_, line) {IO} = print(fmt("{}!\n", line)) };
 
 Quiet = struct {};
 
-impl _ = Voice(Quiet) { speak = λ (_, _) => () };
+impl _ = Voice(Quiet) { speak (_, _) = () };
 
-say = λ [T: Type] (it: T, line: Text) {v: Voice(T), IO} => v.speak(it, line);
+say [T: Type] (it: T, line: Text) {v: Voice(T), IO} = v.speak(it, line);
 
-twice = λ (ask: Π () {IO} i32) {IO} i32 => ask() + ask();
+twice (ask: Pi () {IO} i32) {IO} i32 = ask() + ask();
 
-show = λ (value: i32) {IO} => print(fmt("{}\n", value));
+show (value: i32) {IO} = print(fmt("{}\n", value));
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

@@ -91,8 +91,8 @@
   "extern"
   "intrinsic"
   "from"
-  "λ"
-  "Π"
+  "lambda"
+  "Pi"
 ] @keyword
 
 [

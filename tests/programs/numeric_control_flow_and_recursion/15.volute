@@ -1,5 +1,5 @@
-value = λ () i32 => i32(f64(7) / 2.0);
+value () i32 = i32(f64(7) / 2.0);
 
-main = λ () {IO} => print(fmt("{}\n", value()));
+main () {IO} = print(fmt("{}\n", value()));
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

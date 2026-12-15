@@ -1,8 +1,8 @@
-value = λ () i32 => (
+value () i32 = (
   x = if (true) 4 else 5;
   x * 2
 );
 
-main = λ () {IO} => print(fmt("{}\n", value()));
+main () {IO} = print(fmt("{}\n", value()));
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

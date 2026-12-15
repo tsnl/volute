@@ -19,15 +19,15 @@ class CoroutineTests(unittest.TestCase):
         src = textwrap.dedent("""\
             Ops = struct {};
 
-            step = λ (_: Ops, x: i32, k: Cont(i32)) {IO} => cont.resume(k, x + 1);
+            step = lambda (_: Ops, x: i32, k: Cont(i32)) {IO} => cont.resume(k, x + 1);
 
-            work = λ (ops: Ops) {IO} i32 => (
+            work = lambda (ops: Ops) {IO} i32 => (
               a = await step(ops, 10);
               b = await ops:step(a);
               b
             );
 
-            main = λ () => ();
+            main = lambda () => ();
             """)
         f = source.File(Path("coro.volute"), src)
         formatted = formatter.format_source(f)
@@ -44,30 +44,30 @@ class CoroutineTests(unittest.TestCase):
         # `await` calls a function whose last parameter is a `Cont(T)` and
         # whose result is unit.
         failures = {
-            "step = λ (_: i32) => ();\nbad = λ () {IO} => await step();": "type-mismatch",
-            "step = λ () => ();\nbad = λ () {IO} => await step();": "type-mismatch",
-            "step = λ (_: i32) => ();\nbad = λ () {IO} => await step(1);": "argument-count",
-            "step = λ (_: i32, _: i32) => ();\nbad = λ () {IO} => await step(1);": (
+            "step = lambda (_: i32) => ();\nbad = lambda () {IO} => await step();": "type-mismatch",
+            "step = lambda () => ();\nbad = lambda () {IO} => await step();": "type-mismatch",
+            "step = lambda (_: i32) => ();\nbad = lambda () {IO} => await step(1);": "argument-count",
+            "step = lambda (_: i32, _: i32) => ();\nbad = lambda () {IO} => await step(1);": (
                 "type-mismatch"
             ),
-            "step = λ (_: Cont(i32)) i32 => 0;\nbad = λ () {IO} i32 => await step();": (
+            "step = lambda (_: Cont(i32)) i32 => 0;\nbad = lambda () {IO} i32 => await step();": (
                 "type-mismatch"
             ),
             # A task is suspended only by a function that requires `IO`.
-            "step = λ (_: i32, _: Cont(i32)) => ();\n"
-            "bad = λ (x: i32) i32 => await step(x);": "missing-implementation",
+            "step = lambda (_: i32, _: Cont(i32)) => ();\n"
+            "bad = lambda (x: i32) i32 => await step(x);": "missing-implementation",
         }
         for text, id_ in failures.items():
             with self.subTest(text=text), self.assertRaises(UserError) as raised:
-                elaborate_text(text + "\nmain = λ () => ();")
+                elaborate_text(text + "\nmain = lambda () => ();")
             self.assertEqual(raised.exception.id, id_)
 
     def test_zero_cost_no_landingpad_where_nothing_suspends(self) -> None:
         src = main_program(
             "show(compute(10))",
             textwrap.dedent("""\
-                leaf = λ (x: i32) i32 => x + 1;
-                compute = λ (x: i32) i32 => leaf(x) * 2;
+                leaf = lambda (x: i32) i32 => x + 1;
+                compute = lambda (x: i32) i32 => leaf(x) * 2;
                 """),
         )
         ir_text = llvm.emit(compile_text(src)).ir
@@ -83,11 +83,11 @@ class CoroutineTests(unittest.TestCase):
         # A call that may suspend with a counted local live across it is an
         # `invoke`, whose landing pad drops the local when the task is cancelled.
         suspending = main_program(
-            "task.run(task.start(λ () {IO} => show(held(41)), task.default_stack_size))",
+            "task.run(task.start(lambda () {IO} => show(held(41)), task.default_stack_size))",
             textwrap.dedent("""\
-                step = λ (x: i32, k: Cont(i32)) {IO} => cont.resume(k, x + 1);
-                wait = λ (x: i32) {IO} i32 => await step(x);
-                held = λ (n: i32) {IO} i32 => (
+                step = lambda (x: i32, k: Cont(i32)) {IO} => cont.resume(k, x + 1);
+                wait = lambda (x: i32) {IO} i32 => await step(x);
+                held = lambda (n: i32) {IO} i32 => (
                   box = arc.new(n);
                   wait(1) + arc.get(box)
                 );
@@ -103,7 +103,7 @@ class CoroutineTests(unittest.TestCase):
 
         # Windows targets emit SEH personality (`__gcc_personality_seh0`).
         win_src = main_program(
-            "task.run(task.start(λ () {IO} => (), task.default_stack_size))"
+            "task.run(task.start(lambda () {IO} => (), task.default_stack_size))"
         )
         win_ir = llvm.emit(
             compile_text(
@@ -118,12 +118,12 @@ class CoroutineTests(unittest.TestCase):
 
         # `Cont` is built in, and an extern cannot take or return one.
         with self.assertRaises(UserError) as err:
-            elaborate_text("Cont = struct { x: i32 };\nmain = λ () => ();\n")
+            elaborate_text("Cont = struct { x: i32 };\nmain = lambda () => ();\n")
         self.assertEqual(err.exception.id, "duplicate-name")
-        for signature in ("Π (k: Cont(i32)) unit", "Π () Cont(i32)"):
+        for signature in ("Pi (k: Cont(i32)) unit", "Pi () Cont(i32)"):
             with self.subTest(signature=signature), self.assertRaises(UserError) as err:
                 elaborate_text(
-                    f'bad = extern {signature} from "bad_sym";\nmain = λ () => ();\n'
+                    f'bad = extern {signature} from "bad_sym";\nmain = lambda () => ();\n'
                 )
             self.assertEqual(err.exception.id, "extern-signature")
 
@@ -133,14 +133,14 @@ class CoroutineTests(unittest.TestCase):
         decls = GUARD + textwrap.dedent("""\
             List = enum { Nil, Cons { g: Guard, label: Text, n: i64, tail: Arc(List) } };
 
-            step = λ (n: i64, k: Cont(i64)) {IO} =>
+            step = lambda (n: i64, k: Cont(i64)) {IO} =>
               if (n == 3) (
                 _ = k;
                 print("abort_at_3\\n")
               ) else
                 cont.resume(k, n * 10);
 
-            build = λ (n: i64, acc: Arc(List)) Arc(List) =>
+            build = lambda (n: i64, acc: Arc(List)) Arc(List) =>
               if (n <= 0)
                 acc
               else
@@ -154,7 +154,7 @@ class CoroutineTests(unittest.TestCase):
                   }),
                 );
 
-            trmc_map = λ (xs: Arc(List)) {IO} Arc(List) =>
+            trmc_map = lambda (xs: Arc(List)) {IO} Arc(List) =>
               match (arc.get(xs)) {
                 List.Nil => arc.new(List.Nil),
                 List.Cons { g, label, n, tail } => (
@@ -169,7 +169,7 @@ class CoroutineTests(unittest.TestCase):
                 ),
               };
 
-            drive = λ () {IO} => (
+            drive = lambda () {IO} => (
               xs = build(4, arc.new(List.Nil));
               _ = trmc_map(xs);
               print("UNREACHABLE\\n")
@@ -183,17 +183,17 @@ class CoroutineTests(unittest.TestCase):
     def test_await_cont_resume_and_nested_task_run_suspending(self) -> None:
         # `await cont.resume(...)` lowers cleanly for `PrimValue` intrinsics.
         decls = textwrap.dedent("""\
-            handoff = λ (k: Cont(Cont(Cont(i32)))) => (
+            handoff = lambda (k: Cont(Cont(Cont(i32)))) => (
               _ = k;
               ()
             );
 
-            body = λ (other: Cont(Cont(i32))) {IO} => (
+            body = lambda (other: Cont(Cont(i32))) {IO} => (
               _ = await cont.resume(other);
               ()
             );
 
-            start = λ () {IO} => (
+            start = lambda () {IO} => (
               other = await handoff();
               body(other)
             );
@@ -206,11 +206,11 @@ class CoroutineTests(unittest.TestCase):
         # A helper calling `task.run` or `cont.resume` is marked suspending
         # (`never_suspends=False`) so callers emit unwind `invoke` landing pads.
         nested_decls = GUARD + textwrap.dedent("""\
-            run_helper = λ (t: Task) {IO} => task.run(t);
+            run_helper = lambda (t: Task) {IO} => task.run(t);
 
-            outer = λ () {IO} => (
+            outer = lambda () {IO} => (
               g = guard_make(1);
-              run_helper(task.start(λ () => (), task.default_stack_size));
+              run_helper(task.start(lambda () => (), task.default_stack_size));
               _ = guard_id(g);
               ()
             );
@@ -242,9 +242,9 @@ class CoroutineTests(unittest.TestCase):
 GUARD = textwrap.dedent("""\
     Guard = extern struct;
 
-    guard_make = extern Π (id: i32) Guard from "test_guard";
+    guard_make = extern Pi (id: i32) Guard from "test_guard";
 
-    guard_id = extern Π (it: Guard) i32 from "test_guard_id";
+    guard_id = extern Pi (it: Guard) i32 from "test_guard_id";
 
     """)
 

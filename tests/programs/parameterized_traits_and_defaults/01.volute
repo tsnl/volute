@@ -1,18 +1,18 @@
-Convert = λ (T: Type, To: Type) => struct { convert: Π (it: T) To };
+Convert (T: Type, To: Type) = struct { convert: Pi (it: T) To };
 
-impl _ = Convert(i32, f32) { convert = λ (it) => f32(it) };
+impl _ = Convert(i32, f32) { convert (it) = f32(it) };
 
-impl _ = Convert(i32, Text) { convert = λ (it) => fmt("int({})", it) };
+impl _ = Convert(i32, Text) { convert (it) = fmt("int({})", it) };
 
-impl _ = Convert(i32, i64) { convert = λ (it) => i64(it) };
+impl _ = Convert(i32, i64) { convert (it) = i64(it) };
 
-convert = λ [T: Type, To: Type] (it: T) {c: Convert(T, To)} To => c.convert(it);
+convert [T: Type, To: Type] (it: T) {c: Convert(T, To)} To = c.convert(it);
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
-main = λ () {IO} => (
+main () {IO} = (
   f1 = the(f32, convert(7));
   f2 = the(f32, convert(8));
   t1 = the(Text, convert(9));

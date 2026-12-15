@@ -125,29 +125,35 @@ class Formatter:
     def _format_binding(self, node: tree_sitter.Node) -> str:
         """A binding at the top of a file or in a block: `name = value;`,
         `impl name = value;`, or an expression run for its effect."""
-        value_node = self._required(node, "value")
         match node.type:
             case "discard":
-                text = f"{self._format_expr(value_node)};"
+                text = f"{self._format_expr(self._required(node, 'value'))};"
             case "binding":
                 prefix = self._format_cfgs(node) + self._format_derives(node)
-                head = f"{self._field_text(node, 'name')} ="
-                text = f"{prefix}{self._after(head, value_node)};"
+                head = self._field_text(node, "name")
+                text = f"{prefix}{self._definition(node, head)};"
             case "impl_binding":
-                head = f"impl {self._field_text(node, 'name')} ="
-                text = f"{self._format_cfgs(node)}{self._after(head, value_node)};"
+                head = f"impl {self._field_text(node, 'name')}"
+                text = f"{self._format_cfgs(node)}{self._definition(node, head)};"
             case "local_impl_binding":
-                head = f"impl {self._field_text(node, 'name')} ="
-                text = f"{self._after(head, value_node)};"
+                head = f"impl {self._field_text(node, 'name')}"
+                text = f"{self._definition(node, head)};"
             case "local_binding":
-                head = f"{self._field_text(node, 'name')} ="
-                text = f"{self._after(head, value_node)};"
+                text = f"{self._definition(node, self._field_text(node, 'name'))};"
             case _:
                 raise InternalError(
                     f"unexpected binding node {node.type!r}",
                     node_loc(self.file, node, self.data),
                 )
         return commented(self._node_comments(node), text)
+
+    def _definition(self, node: tree_sitter.Node, head: str) -> str:
+        """`head = value`, or `head (params) Result = body` for a function."""
+        value = self._required(node, "value")
+        if value.type != "function_definition":
+            return self._after(f"{head} =", value)
+        signature = self._format_signature(value)
+        return self._after(f"{head} {signature} =", self._required(value, "body"))
 
     def _after(self, head: str, node: tree_sitter.Node) -> str:
         """`head` and then the expression `node`: on the same line when the
@@ -215,14 +221,11 @@ class Formatter:
             case "block_expr":
                 text = self._format_block(node)
             case "lambda_expr":
-                result = node.child_by_field_name("result")
-                head = f"λ {self._format_packs(node)}" + (
-                    f" {self._format_expr(result)}" if result is not None else ""
-                )
-                text = self._after(f"{head} =>", self._required(node, "body"))
+                head = f"lambda {self._format_signature(node)} =>"
+                text = self._after(head, self._required(node, "body"))
             case "pi_expr":
                 result = self._format_expr(self._required(node, "result"))
-                text = f"Π {self._format_packs(node)} {result}"
+                text = f"Pi {self._format_packs(node)} {result}"
             case "if_expr":
                 text = self._format_if(node)
             case "extern_expr" | "intrinsic_expr":
@@ -334,6 +337,11 @@ class Formatter:
         lines.extend(comment_line(line) for line in trailing)
         return f"(\n{indent('\n'.join(lines))}\n)"
 
+    def _format_signature(self, node: tree_sitter.Node) -> str:
+        result = node.child_by_field_name("result")
+        packs = self._format_packs(node)
+        return packs if result is None else f"{packs} {self._format_expr(result)}"
+
     def _format_packs(self, node: tree_sitter.Node) -> str:
         packs: list[str] = []
         for name, opening, closing in (
@@ -381,10 +389,8 @@ class Formatter:
         return commented(self._node_comments(node), text)
 
     def _format_field_init(self, node: tree_sitter.Node) -> str:
-        head = f"{self._field_text(node, 'name')} ="
-        return commented(
-            self._node_comments(node), self._after(head, self._required(node, "value"))
-        )
+        text = self._definition(node, self._field_text(node, "name"))
+        return commented(self._node_comments(node), text)
 
     def _format_if(self, node: tree_sitter.Node, *, multiline: bool = False) -> str:
         """An `if` on one line when all of it fits on one; otherwise each arm
@@ -666,6 +672,15 @@ def starts_a_line(
         return False
     match (node.type, field_name):
         case (
+            "binding"
+            | "impl_binding"
+            | "local_binding"
+            | "local_impl_binding"
+            | "field_init",
+            "value",
+        ) if child.type == "function_definition":
+            return False
+        case (
             ("file", "export" | "import" | "item")
             | ("import", "group")
             | ("block_expr", "statement" | "result")
@@ -677,7 +692,7 @@ def starts_a_line(
                 | "field_init",
                 "value",
             )
-            | ("lambda_expr", "body")
+            | ("lambda_expr" | "function_definition", "body")
             | ("match_expr", "arm")
             | ("match_arm", "body")
             | ("if_expr", "consequence" | "alternative")

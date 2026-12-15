@@ -15,11 +15,17 @@ export default grammar({
 
     word: $ => $.name,
 
+    // In a block, `f (x) ... = body;` defines a function and `f(x);` calls
+    // one: what follows the parentheses tells them apart.
+    conflicts: $ => [
+        [$.local_binding, $.name_expr],
+    ],
+
     reserved: {
         global: _ => [
             "struct", "enum", "impl", "export", "import", "derive", "cfg", "fmt",
             "include_str", "include_bytes", "match", "and", "or", "await", "if",
-            "else", "true", "false", "extern", "intrinsic", "from",
+            "else", "true", "false", "extern", "intrinsic", "from", "lambda", "Pi",
         ],
     },
 
@@ -63,8 +69,7 @@ export default grammar({
             optional(field("cfg", $.cfg_list)),
             repeat(field("derive", $.derive_attribute)),
             field("name", $.name),
-            "=",
-            field("value", $._expr),
+            $._definition,
             ";",
         ),
 
@@ -74,9 +79,22 @@ export default grammar({
             optional(field("cfg", $.cfg_list)),
             "impl",
             field("name", choice($.name, $.hole)),
-            "=",
-            field("value", $._expr),
+            $._definition,
             ";",
+        ),
+
+        // `= value`, or a function's packs and result type before `= body`:
+        // `fibonacci (n: i32) i32 = ...` is `fibonacci = lambda (n: i32) i32 => ...`.
+        _definition: $ => choice(
+            seq("=", field("value", $._expr)),
+            field("value", $.function_definition),
+        ),
+
+        function_definition: $ => seq(
+            $._packs,
+            optional(field("result", $._type)),
+            "=",
+            field("body", $._expr),
         ),
 
         derive_attribute: $ => seq(
@@ -123,21 +141,21 @@ export default grammar({
             $.intrinsic_expr,
         ),
 
-        // `λ [T: Type] (x: T) {Display(T)} Text => display(x)`: a square pack's
+        // `lambda [T: Type] (x: T) {Display(T)} Text => display(x)`: a square pack's
         // arguments are inferred while compiling, a round pack's are written at
         // the call, and a curly pack's are resolved from scope by `impl` search.
         // The result type may be left out.
         lambda_expr: $ => seq(
-            "λ",
+            "lambda",
             $._packs,
             optional(field("result", $._type)),
             "=>",
             field("body", $._expr),
         ),
 
-        // `Π (a: T, b: T) {Eq(T)} bool`: the type of a function.
+        // `Pi (a: T, b: T) {Eq(T)} bool`: the type of a function.
         pi_expr: $ => seq(
-            "Π",
+            "Pi",
             $._packs,
             field("result", $._type),
         ),
@@ -310,8 +328,7 @@ export default grammar({
 
         field_init: $ => seq(
             field("name", $.name),
-            "=",
-            field("value", $._expr),
+            $._definition,
         ),
 
         // `struct { x: f32, y: f32 }` is a type. A field marked `impl` holds
@@ -413,7 +430,9 @@ export default grammar({
 
         // Parentheses make a block: bindings and expressions run in order,
         // each ended by `;`, and the block is its last expression. An empty
-        // pair, or a block that ends in `;`, is the unit value.
+        // pair, or a block that ends in `;`, is the unit value. A value
+        // binding sees only the names before it; a function definition also
+        // sees itself, so it may call itself.
         block_expr: $ => seq(
             "(",
             repeat(field("statement", choice($.local_binding, $.local_impl_binding, $.discard))),
@@ -423,16 +442,14 @@ export default grammar({
 
         local_binding: $ => seq(
             field("name", choice($.name, $.hole)),
-            "=",
-            field("value", $._expr),
+            $._definition,
             ";",
         ),
 
         local_impl_binding: $ => seq(
             "impl",
             field("name", choice($.name, $.hole)),
-            "=",
-            field("value", $._expr),
+            $._definition,
             ";",
         ),
 

@@ -1,42 +1,42 @@
-Shape = λ (T: Type) => struct { area: Π (it: T) i32 };
+Shape (T: Type) = struct { area: Pi (it: T) i32 };
 
-area = λ [T: Type] (it: T) {s: Shape(T)} i32 => s.area(it);
+area [T: Type] (it: T) {s: Shape(T)} i32 = s.area(it);
 
 # The default method of the trait.
-twice = λ [T: Type] (it: T) {s: Shape(T)} i32 => s.area(it) * 2;
+twice [T: Type] (it: T) {s: Shape(T)} i32 = s.area(it) * 2;
 
-Describe = λ (T: Type) => struct { size: Π (it: T) i32 };
+Describe (T: Type) = struct { size: Pi (it: T) i32 };
 
-size = λ [T: Type] (it: T) {d: Describe(T)} i32 => d.size(it);
+size [T: Type] (it: T) {d: Describe(T)} i32 = d.size(it);
 
 Square = struct { side: i32 };
 
 Rect = struct { w: i32, h: i32 };
 
-square_rect = λ (side: i32) Rect => Rect { w = side, h = side };
+square_rect (side: i32) Rect = Rect { w = side, h = side };
 
 # The type's own function is a different one from the typeclass's.
-rect_twice = λ (_: Rect) i32 => 7;
+rect_twice (_: Rect) i32 = 7;
 
-Box = λ (T: Type) => struct { value: T };
+Box (T: Type) = struct { value: T };
 
-box_area = λ [T: Type] (it: Box(T)) {s: Shape(T)} i32 => s.area(it.value);
+box_area [T: Type] (it: Box(T)) {s: Shape(T)} i32 = s.area(it.value);
 
-impl _ = Shape(Square) { area = λ (it) => it.side * it.side };
+impl _ = Shape(Square) { area (it) = it.side * it.side };
 
-impl _ = Shape(Rect) { area = λ (it) => it.w * it.h };
+impl _ = Shape(Rect) { area (it) = it.w * it.h };
 
 # A blanket impl: every Shape describes itself.
-impl _ = λ [T: Type] {s: Shape(T)} => Describe(T) { size = λ (it) => s.area(it) + 1 };
+impl _ [T: Type] {s: Shape(T)} = Describe(T) { size (it) = s.area(it) + 1 };
 
-Sized = λ (T: Type) => struct { impl shape: Shape(T) };
+Sized (T: Type) = struct { impl shape: Shape(T) };
 
 impl _ = Sized(Square) {};
 
-total = λ [S: Type] (shape: S) {s: Shape(S)} i32 => twice(shape);
+total [S: Type] (shape: S) {s: Shape(S)} i32 = twice(shape);
 
-sized = λ [S: Type] (shape: S) {z: Sized(S)} i32 => area(shape) + 1;
+sized [S: Type] (shape: S) {z: Sized(S)} i32 = area(shape) + 1;
 
-main = λ () {IO} => print(fmt("{}\n", total(Square { side = 3 })));
+main () {IO} = print(fmt("{}\n", total(Square { side = 3 })));
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

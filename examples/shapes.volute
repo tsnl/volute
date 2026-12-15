@@ -1,6 +1,6 @@
 # Enums and pattern matching.
 
-main = λ () {IO} => (
+main () {IO} = (
   shapes = [
     Shape.Circle { radius = 2 },
     Shape.Rect { width = 3, height = 4 },
@@ -9,7 +9,7 @@ main = λ () {IO} => (
   print(fmt("total area {}\n", total(shapes, 0, 0)))
 );
 
-total = λ (shapes: Arr(Shape, 3), index: usize, sum: i32) i32 => if (index >= array.len(shapes)) sum else total(shapes, index + 1, sum + area(shapes[index]));
+total (shapes: Arr(Shape, 3), index: usize, sum: i32) i32 = if (index >= array.len(shapes)) sum else total(shapes, index + 1, sum + area(shapes[index]));
 
 Shape = enum {
   Circle { radius: i32 },
@@ -18,10 +18,10 @@ Shape = enum {
 };
 
 # Areas in whole units, with pi taken as 3.
-area = λ (shape: Shape) i32 => match (shape) {
+area (shape: Shape) i32 = match (shape) {
   Shape.Circle { radius } => 3 * radius * radius,
   Shape.Rect { width, height } => width * height,
   Shape.Empty => 0,
 };
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

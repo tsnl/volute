@@ -1,28 +1,28 @@
-Combine = λ (T: Type, Rhs: Type, Out: Type) => struct { combine: Π (it: T, other: Rhs) Out };
+Combine (T: Type, Rhs: Type, Out: Type) = struct { combine: Pi (it: T, other: Rhs) Out };
 
 Vec2 = struct { x: f32, y: f32 };
 
-impl _ = Combine(i32, i32, i32) { combine = λ (a, b) => a + b };
+impl _ = Combine(i32, i32, i32) { combine (a, b) = a + b };
 
 impl _ = Combine(Vec2, f32, Vec2) {
-  combine = λ (a, b) => Vec2 { x = a.x * b, y = a.y * b },
+  combine (a, b) = Vec2 { x = a.x * b, y = a.y * b },
 };
 
 impl _ = Combine(Vec2, Vec2, f32) {
-  combine = λ (a, b) => a.x * b.x + a.y * b.y,
+  combine (a, b) = a.x * b.x + a.y * b.y,
 };
 
-combine = λ [T: Type, Rhs: Type, Out: Type] (it: T, other: Rhs) {c: Combine(T, Rhs, Out)} Out => c.combine(it, other);
+combine [T: Type, Rhs: Type, Out: Type] (it: T, other: Rhs) {c: Combine(T, Rhs, Out)} Out = c.combine(it, other);
 
-double_combine = λ [T: Type] (x: T) {c: Combine(T, T, T)} T => combine(x, x);
+double_combine [T: Type] (x: T) {c: Combine(T, T, T)} T = combine(x, x);
 
-scale = λ [T: Type] (x: T, s: f32) {c: Combine(T, f32, T)} T => combine(x, s);
+scale [T: Type] (x: T, s: f32) {c: Combine(T, f32, T)} T = combine(x, s);
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
-main = λ () {IO} => (
+main () {IO} = (
   v = Vec2 { x = 2.0, y = 3.0 };
   scaled = combine(v, 4.0);
   ufcs = combine(v, 3.0);

@@ -49,13 +49,13 @@ class FormatterTests(unittest.TestCase):
             export { Pair, Flat, }
             import { prelude.core { Eq, Ord, } prelude.text { Text } prelude.span }
             derive(Eq,)
-            Pair = λ (T: Type,) => struct { first: T, second: T, };
+            Pair = lambda (T: Type,) => struct { first: T, second: T, };
             Flat = struct {
               first: i32,
               second: i32
             };
             Shape = enum { Dot, Box { width: f32, height: f32, } };
-            area = λ [T: Type,] (shape: T, scale: f64,) {s: Shape(T),} f64 => s.area(shape,) * scale;
+            area = lambda [T: Type,] (shape: T, scale: f64,) {s: Shape(T),} f64 => s.area(shape,) * scale;
             xs = [1, 2,];
             p = Pair(i32) { first = 1, second = 2, };
             t = fmt("{} {}", 1, 2,);
@@ -78,7 +78,7 @@ class FormatterTests(unittest.TestCase):
             derive(
               Eq,
             )
-            Pair = λ (
+            Pair = lambda (
               T: Type,
             ) => struct {
               first: T,
@@ -95,7 +95,7 @@ class FormatterTests(unittest.TestCase):
               },
             };
 
-            area = λ [
+            area = lambda [
               T: Type,
             ] (
               shape: T,
@@ -130,54 +130,54 @@ class FormatterTests(unittest.TestCase):
             """
             Marker=struct{};
             Handle  =  extern   struct;
-            Shape = λ (T: Type) => struct { area: Π (it: T) f64, impl eq: Eq(T) };
+            Shape = lambda (T: Type) => struct { area: Pi (it: T) f64, impl eq: Eq(T) };
             impl _ = Shape(Marker) {};
-            impl named = λ [T: Type] {s: Shape(T)} => Shape(Box(T)) { area = λ (it) => s.area(it.value) };
-            print = extern Π (text: Text) unit from "print";
-            new = intrinsic Π [T: Type] (value: T) Arc(T) from "arc_new";
-            main = λ () => ();
-            get = λ [T: Type] (it: Box(T)) T => it.value;
-            call = λ () => f():g(1)[0].h;
+            impl named = lambda [T: Type] {s: Shape(T)} => Shape(Box(T)) { area = lambda (it) => s.area(it.value) };
+            print = extern Pi (text: Text) unit from "print";
+            new = intrinsic Pi [T: Type] (value: T) Arc(T) from "arc_new";
+            main = lambda () => ();
+            get = lambda [T: Type] (it: Box(T)) T => it.value;
+            call = lambda () => f():g(1)[0].h;
             """,
             """
             Marker = struct {};
 
             Handle = extern struct;
 
-            Shape = λ (T: Type) => struct { area: Π (it: T) f64, impl eq: Eq(T) };
+            Shape = lambda (T: Type) => struct { area: Pi (it: T) f64, impl eq: Eq(T) };
 
             impl _ = Shape(Marker) {};
 
-            impl named = λ [T: Type] {s: Shape(T)} => Shape(Box(T)) { area = λ (it) => s.area(it.value) };
+            impl named = lambda [T: Type] {s: Shape(T)} => Shape(Box(T)) { area = lambda (it) => s.area(it.value) };
 
-            print = extern Π (text: Text) unit from "print";
+            print = extern Pi (text: Text) unit from "print";
 
-            new = intrinsic Π [T: Type] (value: T) Arc(T) from "arc_new";
+            new = intrinsic Pi [T: Type] (value: T) Arc(T) from "arc_new";
 
-            main = λ () => ();
+            main = lambda () => ();
 
-            get = λ [T: Type] (it: Box(T)) T => it.value;
+            get = lambda [T: Type] (it: Box(T)) T => it.value;
 
-            call = λ () => f():g(1)[0].h;
+            call = lambda () => f():g(1)[0].h;
             """,
         )
 
     def test_blocks_and_control_flow(self) -> None:
         self.assert_formats(
             """
-            f = λ (n: i32) i32 => (a = n + 1; g(a); impl s = t; _ = h(); a * 2);
-            unit = λ () => (g(); h(););
-            paren = λ (a: i32) i32 => (a + 1) * 2;
-            short = λ (c: bool) i32 => if (c) 1 else 2;
-            chain = λ (n: i32) i32 => if (n < 0) 0 - 1 else if (n == 0) 0 else 1;
-            blocks = λ (n: i32) i32 => if (n <= 1) n else (a = f(n - 1); a + 1);
-            both = λ (c: bool) => if (c) (g(); h()) else (h(); g());
-            area = λ (shape: Shape) f64 => match (shape) { Shape.Circle { radius } => 3.0 * radius, Shape.Empty => 0.0, _ => (a = 1.0; a) };
-            long = λ (o: Option(i32)) i32 => match (o) { Option(i32).Some { value } => if (value > 0) value else if (value == 0) 0 else 0 - value, Option(i32).None => 0 };
+            f = lambda (n: i32) i32 => (a = n + 1; g(a); impl s = t; _ = h(); a * 2);
+            unit = lambda () => (g(); h(););
+            paren = lambda (a: i32) i32 => (a + 1) * 2;
+            short = lambda (c: bool) i32 => if (c) 1 else 2;
+            chain = lambda (n: i32) i32 => if (n < 0) 0 - 1 else if (n == 0) 0 else 1;
+            blocks = lambda (n: i32) i32 => if (n <= 1) n else (a = f(n - 1); a + 1);
+            both = lambda (c: bool) => if (c) (g(); h()) else (h(); g());
+            area = lambda (shape: Shape) f64 => match (shape) { Shape.Circle { radius } => 3.0 * radius, Shape.Empty => 0.0, _ => (a = 1.0; a) };
+            long = lambda (o: Option(i32)) i32 => match (o) { Option(i32).Some { value } => if (value > 0) value else if (value == 0) 0 else 0 - value, Option(i32).None => 0 };
             value = if (a) b else if (c) d else e;
             """,
             """
-            f = λ (n: i32) i32 => (
+            f = lambda (n: i32) i32 => (
               a = n + 1;
               g(a);
               impl s = t;
@@ -185,16 +185,16 @@ class FormatterTests(unittest.TestCase):
               a * 2
             );
 
-            unit = λ () => (
+            unit = lambda () => (
               g();
               h();
             );
 
-            paren = λ (a: i32) i32 => (a + 1) * 2;
+            paren = lambda (a: i32) i32 => (a + 1) * 2;
 
-            short = λ (c: bool) i32 => if (c) 1 else 2;
+            short = lambda (c: bool) i32 => if (c) 1 else 2;
 
-            chain = λ (n: i32) i32 =>
+            chain = lambda (n: i32) i32 =>
               if (n < 0)
                 0 - 1
               else if (n == 0)
@@ -202,7 +202,7 @@ class FormatterTests(unittest.TestCase):
               else
                 1;
 
-            blocks = λ (n: i32) i32 =>
+            blocks = lambda (n: i32) i32 =>
               if (n <= 1)
                 n
               else (
@@ -210,7 +210,7 @@ class FormatterTests(unittest.TestCase):
                 a + 1
               );
 
-            both = λ (c: bool) =>
+            both = lambda (c: bool) =>
               if (c) (
                 g();
                 h()
@@ -219,7 +219,7 @@ class FormatterTests(unittest.TestCase):
                 g()
               );
 
-            area = λ (shape: Shape) f64 => match (shape) {
+            area = lambda (shape: Shape) f64 => match (shape) {
               Shape.Circle { radius } => 3.0 * radius,
               Shape.Empty => 0.0,
               _ => (
@@ -228,7 +228,7 @@ class FormatterTests(unittest.TestCase):
               ),
             };
 
-            long = λ (o: Option(i32)) i32 => match (o) {
+            long = lambda (o: Option(i32)) i32 => match (o) {
               Option(i32).Some { value } =>
                 if (value > 0)
                   value
@@ -271,7 +271,7 @@ class FormatterTests(unittest.TestCase):
               # No shape.
               Empty, Dot };
 
-            f = λ (x: i32, # After x.
+            f = lambda (x: i32, # After x.
               y: i32) i32 => ( # After the parenthesis.
               a = g(x); # After a.
               # Above b.
@@ -290,7 +290,7 @@ class FormatterTests(unittest.TestCase):
                 b
             );
 
-            g = λ (x: i32) i32 =>
+            g = lambda (x: i32) i32 =>
               # Above a body.
               x;
 
@@ -326,7 +326,7 @@ class FormatterTests(unittest.TestCase):
               Dot,
             };
 
-            f = λ (
+            f = lambda (
               # After x.
               x: i32,
               y: i32,
@@ -350,7 +350,7 @@ class FormatterTests(unittest.TestCase):
                 b
             );
 
-            g = λ (x: i32) i32 =>
+            g = lambda (x: i32) i32 =>
               # Above a body.
               x;
 
@@ -367,16 +367,16 @@ class FormatterTests(unittest.TestCase):
     def test_curly_packs_format_cleanly(self) -> None:
         self.assert_formats(
             """
-            each = λ [T: Type, E: Type] (f: Π (x: T) { E | IO } unit, x: T) { E | IO } => f(x);
-            main = λ () { IO } => each(λ (x) => print(x), "a");
-            not = λ (x: bool) => ! x;
+            each = lambda [T: Type, E: Type] (f: Pi (x: T) { E | IO } unit, x: T) { E | IO } => f(x);
+            main = lambda () { IO } => each(lambda (x) => print(x), "a");
+            not = lambda (x: bool) => ! x;
             """,
             """
-            each = λ [T: Type, E: Type] (f: Π (x: T) {E | IO} unit, x: T) {E | IO} => f(x);
+            each = lambda [T: Type, E: Type] (f: Pi (x: T) {E | IO} unit, x: T) {E | IO} => f(x);
 
-            main = λ () {IO} => each(λ (x) => print(x), "a");
+            main = lambda () {IO} => each(lambda (x) => print(x), "a");
 
-            not = λ (x: bool) => !x;
+            not = lambda (x: bool) => !x;
             """,
         )
 
@@ -390,15 +390,15 @@ class FormatterTests(unittest.TestCase):
     def test_literals_and_escapes(self) -> None:
         self.assert_formats(
             r"""
-            f = λ () => fmt("{{a}} {} {} {} {}\n\"q\" \u{e9}\t\\", 2.5e2, 1e-7, 007, "\0");
-            g = λ (p: Box) i32 => match (p) { Box { a = -1 } => -1, Box { a = 007 } => 7, _ => 0 };
+            f = lambda () => fmt("{{a}} {} {} {} {}\n\"q\" \u{e9}\t\\", 2.5e2, 1e-7, 007, "\0");
+            g = lambda (p: Box) i32 => match (p) { Box { a = -1 } => -1, Box { a = 007 } => 7, _ => 0 };
             shader = include_str("a.wgsl",);
             kernel = include_bytes ( "a.spv" );
             """,
             r"""
-            f = λ () => fmt("{{a}} {} {} {} {}\n\"q\" é\t\\", 250.0, 1e-07, 7, "\0");
+            f = lambda () => fmt("{{a}} {} {} {} {}\n\"q\" é\t\\", 250.0, 1e-07, 7, "\0");
 
-            g = λ (p: Box) i32 => match (p) {
+            g = lambda (p: Box) i32 => match (p) {
               Box { a = -1 } => -1,
               Box { a = 7 } => 7,
               _ => 0,
@@ -417,7 +417,7 @@ class FormatterTests(unittest.TestCase):
             """
             import { cfg(os = linux) cfg(arch = x86_64,) host.linux { now } }
             cfg(os=linux,arch=x86_64) cfg(os = linux)
-            derive(Eq) now = extern Π () f64 from "linux_now";
+            derive(Eq) now = extern Pi () f64 from "linux_now";
             cfg(os = macos) impl _ = Clock(Mac) {};
             """,
             """
@@ -430,7 +430,7 @@ class FormatterTests(unittest.TestCase):
             cfg(os = linux, arch = x86_64)
             cfg(os = linux)
             derive(Eq)
-            now = extern Π () f64 from "linux_now";
+            now = extern Pi () f64 from "linux_now";
 
             cfg(os = macos)
             impl _ = Clock(Mac) {};
@@ -487,7 +487,7 @@ class FormatterTests(unittest.TestCase):
             import {}
 
             ## Heading
-            f = λ (e: Empty) never => (
+            f = lambda (e: Empty) never => (
               # Inside block before end.
               match (e) {}
               # At end of block.
@@ -501,7 +501,7 @@ class FormatterTests(unittest.TestCase):
             import {}
 
             ## Heading
-            f = λ (e: Empty) never => (
+            f = lambda (e: Empty) never => (
               # Inside block before end.
               match (e) {}
               # At end of block.

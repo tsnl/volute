@@ -1,62 +1,62 @@
-Buf = λ (T: Type, n: usize) => struct { data: Arr(T, n) };
+Buf (T: Type, n: usize) = struct { data: Arr(T, n) };
 
-size = λ [T: Type, n: usize] (_: Buf(T, n)) usize => n;
+size [T: Type, n: usize] (_: Buf(T, n)) usize = n;
 
-data_len = λ [T: Type, n: usize] (it: Buf(T, n)) usize => array.len(it.data);
+data_len [T: Type, n: usize] (it: Buf(T, n)) usize = array.len(it.data);
 
-first = λ [T: Type, n: usize] (it: Buf(T, n)) T => it.data[0];
+first [T: Type, n: usize] (it: Buf(T, n)) T = it.data[0];
 
 # A type differs by `k` when a field's type mentions it. An array of `k`
 # units mentions it and takes no room.
 derive(Eq)
-Tagged = λ (T: Type, k: i32) => struct { value: T, tag: Arr(unit, usize(k)) };
+Tagged (T: Type, k: i32) = struct { value: T, tag: Arr(unit, usize(k)) };
 
-tagged = λ (T: Type, k: i32, value: T) Tagged(T, k) => Tagged(T, k) { value = value, tag = array.fill(usize(k), ()) };
+tagged (T: Type, k: i32, value: T) Tagged(T, k) = Tagged(T, k) { value = value, tag = array.fill(usize(k), ()) };
 
-tag = λ [T: Type, k: i32] (_: Tagged(T, k)) i32 => k;
+tag [T: Type, k: i32] (_: Tagged(T, k)) i32 = k;
 
-MaybeArr = λ (n: usize) => enum { Full { data: Arr(i32, n) }, Empty };
+MaybeArr (n: usize) = enum { Full { data: Arr(i32, n) }, Empty };
 
-total = λ [n: usize] (it: MaybeArr(n)) i32 => match (it) {
+total [n: usize] (it: MaybeArr(n)) i32 = match (it) {
   MaybeArr(n).Empty => 0,
   MaybeArr(n).Full { data } => sum(data),
 };
 
 # A typeclass for each factor, and one for each bias.
-Scale = λ (T: Type, factor: i32) => struct { scaled: Π (it: T) i32, tag: Arr(unit, usize(factor)) };
+Scale (T: Type, factor: i32) = struct { scaled: Pi (it: T) i32, tag: Arr(unit, usize(factor)) };
 
-AddBias = λ (T: Type, bias: i32, Out: Type) => struct { biased: Π (it: T) Out, tag: Arr(unit, usize(bias)) };
+AddBias (T: Type, bias: i32, Out: Type) = struct { biased: Pi (it: T) Out, tag: Arr(unit, usize(bias)) };
 
-impl _ = λ [k: i32] => Scale(i32, k) { scaled = λ (it) => it * k, tag = array.fill(usize(k), ()) };
+impl _ [k: i32] = Scale(i32, k) { scaled (it) = it * k, tag = array.fill(usize(k), ()) };
 
-impl _ = λ [b: i32] => AddBias(i32, b, i32) { biased = λ (it) => it + b, tag = array.fill(usize(b), ()) };
+impl _ [b: i32] = AddBias(i32, b, i32) { biased (it) = it + b, tag = array.fill(usize(b), ()) };
 
 # The factor is given first, and the instance for it is then found.
-scaled = λ (k: i32) => λ [T: Type] {s: Scale(T, k)} => λ (it: T) i32 => s.scaled(it);
+scaled (k: i32) = lambda [T: Type] {s: Scale(T, k)} => lambda (it: T) i32 => s.scaled(it);
 
-biased = λ (b: i32) => λ [T: Type, Out: Type] {s: AddBias(T, b, Out)} => λ (it: T) Out => s.biased(it);
+biased (b: i32) = lambda [T: Type, Out: Type] {s: AddBias(T, b, Out)} => lambda (it: T) Out => s.biased(it);
 
-Flag = λ (on: bool) => struct { tag: Phantom(on) };
+Flag (on: bool) = struct { tag: Phantom(on) };
 
-is_on = λ (on: bool) bool => on;
+is_on (on: bool) bool = on;
 
-add_const = λ (_: Flag(true), k: i32) i32 => k;
+add_const (_: Flag(true), k: i32) i32 = k;
 
-static_const = λ (k: i32) i32 => k;
+static_const (k: i32) i32 = k;
 
-sum_from = λ [n: usize] (xs: Arr(i32, n), i: usize, total: i32) i32 => if (i >= n) total else sum_from(xs, i + 1, total + xs[i]);
+sum_from [n: usize] (xs: Arr(i32, n), i: usize, total: i32) i32 = if (i >= n) total else sum_from(xs, i + 1, total + xs[i]);
 
-sum = λ [n: usize] (xs: Arr(i32, n)) i32 => sum_from(xs, 0, 0);
+sum [n: usize] (xs: Arr(i32, n)) i32 = sum_from(xs, 0, 0);
 
-dot_from = λ [n: usize] (a: Buf(i32, n), b: Buf(i32, n), i: usize, total: i32) i32 => if (i >= n) total else dot_from(a, b, i + 1, total + a.data[i] * b.data[i]);
+dot_from [n: usize] (a: Buf(i32, n), b: Buf(i32, n), i: usize, total: i32) i32 = if (i >= n) total else dot_from(a, b, i + 1, total + a.data[i] * b.data[i]);
 
-dot = λ [n: usize] (a: Buf(i32, n), b: Buf(i32, n)) i32 => dot_from(a, b, 0, 0);
+dot [n: usize] (a: Buf(i32, n), b: Buf(i32, n)) i32 = dot_from(a, b, 0, 0);
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
-main = λ () {IO} => (
+main () {IO} = (
   a = Buf(i32, 3) { data = [1, 2, 3] };
   b = Buf(i32, 1 + 2) { data = [4, 5, 6] };
   t1 = tagged(i32, 9, 5);

@@ -107,23 +107,27 @@ All advice applies to both Python and Volute unless explicitly specified or inap
     );
     ```
 
+-   (Volute) Define a function, a type function or a field that holds a function with its packs before `=`:
+    `twice (x: i32) i32 = x * 2;`, `Box (T: Type) = struct { value: T };`. Write `lambda` only for a function
+    that is passed or given as a value.
+
 -   (Volute) A function on a type is a plain function that takes it first, bound near the type. A `match` opens
-    on the line of its `=>`, with one arm on each line:
+    on the line of its `=` or `=>`, with one arm on each line:
 
     ```volute
     Shape = enum { Circle { radius: f64 }, Rect { width: f64, height: f64 } };
 
-    area = λ (shape: Shape) f64 => match (shape) {
+    area (shape: Shape) f64 = match (shape) {
       Shape.Circle { radius } => 3.14159 * radius * radius,
       Shape.Rect { width, height } => width * height,
     };
     ```
 
--   (Volute) Write an instance as `impl _ =` and its typeclass applied. An instance for many types is a function
-    with a square pack and optional curly pack:
+-   (Volute) Write an instance as `impl _ =` and its typeclass applied. An instance for many types writes a
+    square pack, and optionally a curly pack, before its `=`:
 
     ```volute
-    impl _ = λ [T: Type] {Named(T)} => Shout(T) { shout = λ (it) => name(it) };
+    impl _ [T: Type] {Named(T)} = Shout(T) { shout (it) = name(it) };
     ```
 
 -   (Volute) Write a struct on one line when it fits: `Vec3f = struct { x: f32, y: f32, z: f32 };`, and

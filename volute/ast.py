@@ -154,8 +154,10 @@ class Param:
 
 @dataclass(frozen=True, kw_only=True)
 class LambdaExpr:
-    """`λ [square] (round) {curly} Result => body`. `curly` is `None` when no
-    curly pack is written, so an expected `Π` type may supply its context."""
+    """`lambda [square] (round) {curly} Result => body`. `curly` is `None` when no
+    curly pack is written, so an expected `Pi` type may supply its context.
+    `self_name` is the name the body calls it by: a function defined in a
+    block, as `f (x: i32) i32 = ...;`, sees itself."""
 
     loc: Loc
     square: tuple[Param, ...] = ()
@@ -163,11 +165,12 @@ class LambdaExpr:
     curly: tuple[Param, ...] | None = None
     result: ExprNode | None = None
     body: ExprNode
+    self_name: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
 class PiExpr:
-    """`Π [square] (round) {curly} Result`."""
+    """`Pi [square] (round) {curly} Result`."""
 
     loc: Loc
     square: tuple[Param, ...] = ()

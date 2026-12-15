@@ -47,7 +47,7 @@ def cases(seed: int, count: int) -> list[Made[str]]:
 
 def program_of(made: list[Made[str]]) -> tuple[str, str, str]:
     defs = "\n".join(
-        f"c{i} = λ () {{IO}} => {source};" for i, (source, _) in enumerate(made)
+        f"c{i} () {{IO}} = {source};" for i, (source, _) in enumerate(made)
     )
     calls = ";\n".join(f"c{i}()" for i in range(len(made)))
     expected = "".join(f"{text}\n" for _, text in made)
@@ -65,56 +65,56 @@ List = enum { Nil, Cons { head: Text, tail: Arc(List) } };
 
 W = struct { n: i32, v: Span(Text), t: Text };
 
-mk_fill = λ (buf: Span(Text), i: usize, tag: i32) Span(Text) =>
+mk_fill (buf: Span(Text), i: usize, tag: i32) Span(Text) =
   if (i >= span.len(buf))
     buf
   else
     mk_fill(span.set(buf, i, fmt("{}s{}", tag, i)), i + 1, tag);
 
-mk = λ (n: usize, tag: i32) Span(Text) => mk_fill(span.alloc(n, ""), 0, tag);
+mk (n: usize, tag: i32) Span(Text) = mk_fill(span.alloc(n, ""), 0, tag);
 
-all = λ (xs: Span(Text), i: usize, acc: Text) Text =>
+all (xs: Span(Text), i: usize, acc: Text) Text =
   if (i == span.len(xs)) acc else all(xs, i + 1, text.concat(acc, xs[i]));
 
-cat = λ (a: Text, b: Text) Text => text.concat(a, b);
+cat (a: Text, b: Text) Text = text.concat(a, b);
 
-idt = λ (a: Text) Text => a;
+idt (a: Text) Text = a;
 
-ids = λ (a: Span(Text)) Span(Text) => a;
+ids (a: Span(Text)) Span(Text) = a;
 
-pick = λ (c: bool, a: Span(Text), b: Span(Text)) Span(Text) => if (c) a else b;
+pick (c: bool, a: Span(Text), b: Span(Text)) Span(Text) = if (c) a else b;
 
-pickt = λ (c: bool, a: Text, b: Text) Text => if (c) b else a;
+pickt (c: bool, a: Text, b: Text) Text = if (c) b else a;
 
-first = λ (a: Span(Text)) Text => a[0];
+first (a: Span(Text)) Text = a[0];
 
-eqt = λ (a: Text, b: Text) bool => text.len(a) == text.len(b);
+eqt (a: Text, b: Text) bool = text.len(a) == text.len(b);
 
-w = λ (v: Span(Text), t: Text) W => W { n = 1, v = v, t = t };
+w (v: Span(Text), t: Text) W = W { n = 1, v = v, t = t };
 
-wv = λ (it: W) Span(Text) => it.v;
+wv (it: W) Span(Text) = it.v;
 
-wt = λ (it: W) Text => it.t;
+wt (it: W) Text = it.t;
 
-sets = λ (a: Span(Text), x: Text) Span(Text) => span.set(a, 0, x);
+sets (a: Span(Text), x: Text) Span(Text) = span.set(a, 0, x);
 
-cons = λ (h: Text, t: Arc(List)) Arc(List) =>
+cons (h: Text, t: Arc(List)) Arc(List) =
   arc.new(List.Cons { head = h, tail = t });
 
-lcat = λ (xs: Arc(List), acc: Text) Text =>
+lcat (xs: Arc(List), acc: Text) Text =
   match (arc.get(xs)) {
     List.Nil => acc,
     List.Cons { head, tail } => lcat(tail, text.concat(acc, head)),
   };
 
-lmap = λ (xs: Arc(List), x: Text) Arc(List) =>
+lmap (xs: Arc(List), x: Text) Arc(List) =
   match (arc.get(xs)) {
     List.Nil => arc.new(List.Nil),
     List.Cons { head, tail } =>
       arc.new(List.Cons { head = text.concat(head, x), tail = lmap(tail, x) }),
   };
 
-ltail = λ (xs: Arc(List)) Arc(List) =>
+ltail (xs: Arc(List)) Arc(List) =
   match (arc.get(xs)) {
     List.Nil => arc.new(List.Nil),
     List.Cons { head = _, tail } => tail,

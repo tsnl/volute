@@ -1,12 +1,12 @@
 # Fibonacci numbers by plain recursion.
 
-main = λ () {IO} => (
+main () {IO} = (
   f0 = fibonacci(42);
   f1 = fibonacci(44);
   print(fmt("{}\n", f0 + f1))
 );
 
-fibonacci = λ (n: i32) i32 =>
+fibonacci (n: i32) i32 =
   if (n <= 1)
     n
   else (
@@ -15,4 +15,4 @@ fibonacci = λ (n: i32) i32 =>
     f0 + f1
   );
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

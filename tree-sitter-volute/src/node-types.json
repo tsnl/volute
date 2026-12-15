@@ -654,6 +654,10 @@
             "named": true
           },
           {
+            "type": "function_definition",
+            "named": true
+          },
+          {
             "type": "if_expr",
             "named": true
           },
@@ -2042,6 +2046,10 @@
             "named": true
           },
           {
+            "type": "function_definition",
+            "named": true
+          },
+          {
             "type": "if_expr",
             "named": true
           },
@@ -2327,6 +2335,238 @@
           {
             "type": ",",
             "named": false
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "function_definition",
+    "named": true,
+    "fields": {
+      "body": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "array_expr",
+            "named": true
+          },
+          {
+            "type": "await_expr",
+            "named": true
+          },
+          {
+            "type": "binary_expr",
+            "named": true
+          },
+          {
+            "type": "block_expr",
+            "named": true
+          },
+          {
+            "type": "bool_expr",
+            "named": true
+          },
+          {
+            "type": "call_expr",
+            "named": true
+          },
+          {
+            "type": "colon_call_expr",
+            "named": true
+          },
+          {
+            "type": "construction_expr",
+            "named": true
+          },
+          {
+            "type": "enum_expr",
+            "named": true
+          },
+          {
+            "type": "extern_expr",
+            "named": true
+          },
+          {
+            "type": "extern_struct_expr",
+            "named": true
+          },
+          {
+            "type": "field_expr",
+            "named": true
+          },
+          {
+            "type": "float_expr",
+            "named": true
+          },
+          {
+            "type": "fmt_expr",
+            "named": true
+          },
+          {
+            "type": "if_expr",
+            "named": true
+          },
+          {
+            "type": "include_bytes_expr",
+            "named": true
+          },
+          {
+            "type": "include_str_expr",
+            "named": true
+          },
+          {
+            "type": "index_expr",
+            "named": true
+          },
+          {
+            "type": "int_expr",
+            "named": true
+          },
+          {
+            "type": "intrinsic_expr",
+            "named": true
+          },
+          {
+            "type": "lambda_expr",
+            "named": true
+          },
+          {
+            "type": "match_expr",
+            "named": true
+          },
+          {
+            "type": "name_expr",
+            "named": true
+          },
+          {
+            "type": "pi_expr",
+            "named": true
+          },
+          {
+            "type": "string_expr",
+            "named": true
+          },
+          {
+            "type": "struct_expr",
+            "named": true
+          },
+          {
+            "type": "unary_expr",
+            "named": true
+          }
+        ]
+      },
+      "curly": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "curly_pack",
+            "named": true
+          }
+        ]
+      },
+      "result": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "array_expr",
+            "named": true
+          },
+          {
+            "type": "block_expr",
+            "named": true
+          },
+          {
+            "type": "bool_expr",
+            "named": true
+          },
+          {
+            "type": "call_expr",
+            "named": true
+          },
+          {
+            "type": "colon_call_expr",
+            "named": true
+          },
+          {
+            "type": "construction_expr",
+            "named": true
+          },
+          {
+            "type": "enum_expr",
+            "named": true
+          },
+          {
+            "type": "field_expr",
+            "named": true
+          },
+          {
+            "type": "float_expr",
+            "named": true
+          },
+          {
+            "type": "fmt_expr",
+            "named": true
+          },
+          {
+            "type": "include_bytes_expr",
+            "named": true
+          },
+          {
+            "type": "include_str_expr",
+            "named": true
+          },
+          {
+            "type": "index_expr",
+            "named": true
+          },
+          {
+            "type": "int_expr",
+            "named": true
+          },
+          {
+            "type": "match_expr",
+            "named": true
+          },
+          {
+            "type": "name_expr",
+            "named": true
+          },
+          {
+            "type": "pi_expr",
+            "named": true
+          },
+          {
+            "type": "string_expr",
+            "named": true
+          },
+          {
+            "type": "struct_expr",
+            "named": true
+          }
+        ]
+      },
+      "round": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "round_pack",
+            "named": true
+          }
+        ]
+      },
+      "square": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "square_pack",
+            "named": true
           }
         ]
       }
@@ -2766,6 +3006,10 @@
           },
           {
             "type": "fmt_expr",
+            "named": true
+          },
+          {
+            "type": "function_definition",
             "named": true
           },
           {
@@ -3619,6 +3863,10 @@
             "named": true
           },
           {
+            "type": "function_definition",
+            "named": true
+          },
+          {
             "type": "if_expr",
             "named": true
           },
@@ -3750,6 +3998,10 @@
           },
           {
             "type": "fmt_expr",
+            "named": true
+          },
+          {
+            "type": "function_definition",
             "named": true
           },
           {
@@ -4714,6 +4966,10 @@
     "named": false
   },
   {
+    "type": "Pi",
+    "named": false
+  },
+  {
     "type": "[",
     "named": false
   },
@@ -4811,6 +5067,10 @@
     "named": false
   },
   {
+    "type": "lambda",
+    "named": false
+  },
+  {
     "type": "match",
     "named": false
   },
@@ -4848,14 +5108,6 @@
   },
   {
     "type": "~",
-    "named": false
-  },
-  {
-    "type": "Π",
-    "named": false
-  },
-  {
-    "type": "λ",
     "named": false
   }
 ]

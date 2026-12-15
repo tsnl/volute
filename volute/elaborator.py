@@ -73,6 +73,8 @@ class Local:
     is_instance: bool = False
     is_context: bool = False
     term: core.Term | None = None
+    # A function in a block that calls itself, with no result type written.
+    is_untyped_self: bool = False
 
 
 type Scope = tuple[Local, Scope] | None
@@ -138,7 +140,7 @@ class Context:
         return replace(self, scope=(local, self.scope))
 
     def without_local_implicits(self) -> Context:
-        """Scope for a nested `λ`: keep ordinary locals, drop local `impl`s
+        """Scope for a nested `lambda`: keep ordinary locals, drop local `impl`s
         and `{...}` context bindings so effects can never be captured."""
         kept: list[Local] = []
         scope = self.scope
@@ -736,9 +738,9 @@ class Elaborator:
         call_args = (*square_terms, *(core.Var(n) for n in round_names))
         if isinstance(term, core.Var | core.Def):
             direct_body = core.App(term, call_args, expr.loc)
-            return core.Lam(sig, direct_body, f"{ctx.name}.λ", expr.loc), waiting
+            return core.Lam(sig, direct_body, f"{ctx.name}.lambda", expr.loc), waiting
         body = core.App(core.Var(fn_name), call_args, expr.loc)
-        eta = core.Lam(sig, body, f"{ctx.name}.λ", expr.loc)
+        eta = core.Lam(sig, body, f"{ctx.name}.lambda", expr.loc)
         return core.Let(fn_name, term, eta), waiting
 
     def infer(
@@ -881,6 +883,13 @@ class Elaborator:
         unqualified fields of lexical `{...}` / `impl` context objects."""
         local = ctx.find(text)
         if local is not None:
+            if local.is_untyped_self:
+                raise UserError(
+                    loc,
+                    "missing-annotation",
+                    f"{text} is used in its own definition, so its type must be"
+                    " written: state the result type of the function",
+                )
             if local.is_context:
                 raise UserError(
                     loc,
@@ -940,7 +949,7 @@ class Elaborator:
     def peek_open_context_field(
         self, text: str, open_ctx: OpenContext, loc: Loc
     ) -> tuple[core.Value, core.Term, int, core.Value] | None:
-        """When an inline `λ` inherits an open context `?E`, an unqualified
+        """When an inline `lambda` inherits an open context `?E`, an unqualified
         operation from the enclosing scope's implicits pulls its capability
         type into `?E` instead of capturing the outer handler."""
         scope = open_ctx.outer_ctx.scope
@@ -1089,8 +1098,8 @@ class Elaborator:
         ctx: Context,
         loc: Loc,
     ) -> tuple[core.Term, core.Value]:
-        """Turn `log.write : Π (s: Text) unit` (from `log: Log`) into
-        `λ (s: Text) {$c: Log} => $c.write(s)` of type `Π (s: Text) {Log} unit`."""
+        """Turn `log.write : Pi (s: Text) unit` (from `log: Log`) into
+        `lambda (s: Text) {$c: Log} => $c.write(s)` of type `Pi (s: Text) {Log} unit`."""
         regular, inner_impl = core.split_params(field_pi.node.params)
         env = field_pi.env
         lam_params: list[core.Param] = []
@@ -1174,6 +1183,9 @@ class Elaborator:
         expected = fitting_function_type(expr, hint)
         if expected is None and hint is not None:
             require_written_types(expr, hint)
+        self_name = None
+        if expr.self_name is not None:
+            ctx, self_name = self.with_self(expr, expr.self_name, ctx)
         base_ctx = ctx if inherit_context else ctx.without_local_implicits()
         params, inner, expected_env, wrap = self.header(
             expr.square,
@@ -1190,7 +1202,7 @@ class Elaborator:
             ast.LambdaExpr | ast.StructExpr | ast.EnumExpr | ast.ExternStructExpr,
         ):
             # A function written inside this one's body is named after it.
-            inner = replace(inner, name=f"{ctx.name}.λ")
+            inner = replace(inner, name=f"{ctx.name}.lambda")
         has_round_pack = expr.round is not None
         result: core.Value | None = None
         result_term: core.Term | None = None
@@ -1271,10 +1283,26 @@ class Elaborator:
             body,
             ctx_core,
         )
-        function = core.Lam(signature, wrap(body), ctx.name, expr.loc)
+        function = core.Lam(
+            signature, wrap(body), ctx.name, expr.loc, self_name=self_name
+        )
         if isinstance(body, core.Lam | core.Data) and body.maker is None:
             body.maker = function
         return function, core.PiValue(signature, ctx.env)
+
+    def with_self(
+        self, expr: ast.LambdaExpr, text: str, ctx: Context
+    ) -> tuple[Context, core.Name]:
+        """`ctx` with the name a function defined in a block calls itself by,
+        of the type its first line shows."""
+        name = core.Name(text)
+        predicted = self.predict(expr, ctx)
+        local = (
+            Local(text, name, predicted)
+            if predicted is not None
+            else Local(text, name, core.UNIT, is_untyped_self=True)
+        )
+        return ctx.bind(local, core.NVar(name)), name
 
     def function_type(
         self, expr: ast.PiExpr, ctx: Context
@@ -1390,7 +1418,7 @@ class Elaborator:
             if hinted is not None:
                 expected_env = core.bind(expected_env, hinted.name, variable)
             built.append(core.Param(name, type_term, is_square, False))
-        # Curly context pack (explicit `{...}` or inherited from expected `Π`).
+        # Curly context pack (explicit `{...}` or inherited from expected `Pi`).
         if curly is not None:
             entries: list[tuple[ast.Param, core.Value]] = []
             for cparam in curly:
@@ -1488,7 +1516,7 @@ class Elaborator:
         apply_result: bool = True,
     ) -> tuple[core.Term, core.Value]:
         """A call. Where the function has only a square pack and gives a
-        function, as `λ (k: i32) => λ [T: Type] {s: Scale(T, k)} => λ (it: T) …`
+        function, as `lambda (k: i32) => lambda [T: Type] {s: Scale(T, k)} => lambda (it: T) …`
         does once `k` is given, the call's arguments are what the square
         pack is inferred from."""
         callee = expr.function
@@ -2563,12 +2591,12 @@ class Elaborator:
         )
         if isinstance(term, core.Var | core.Def | core.Prim):
             return core.Lam(
-                sig, core.App(term, tuple(call_args), loc), f"{ctx.name}.λ", loc
+                sig, core.App(term, tuple(call_args), loc), f"{ctx.name}.lambda", loc
             )
         fn_name = core.Name("$fn")
         self.binders[fn_name] = LetBinder(term)
         body = core.App(core.Var(fn_name), tuple(call_args), loc)
-        return core.Let(fn_name, term, core.Lam(sig, body, f"{ctx.name}.λ", loc))
+        return core.Let(fn_name, term, core.Lam(sig, body, f"{ctx.name}.lambda", loc))
 
     def make_in_written_order(
         self,
@@ -3364,12 +3392,12 @@ class Elaborator:
         )
         if isinstance(term, core.Var | core.Def | core.Prim):
             return core.Lam(
-                sig, core.App(term, tuple(call_args), loc), f"{ctx.name}.λ", loc
+                sig, core.App(term, tuple(call_args), loc), f"{ctx.name}.lambda", loc
             )
         fn_name = core.Name("$fn")
         self.binders[fn_name] = LetBinder(term)
         body = core.App(core.Var(fn_name), tuple(call_args), loc)
-        return core.Let(fn_name, term, core.Lam(sig, body, f"{ctx.name}.λ", loc))
+        return core.Let(fn_name, term, core.Lam(sig, body, f"{ctx.name}.lambda", loc))
 
     def same(self, actual: core.Value, expected: core.Value, loc: Loc) -> Wrap:
         """Require two types to be the same. Where that is stuck on a value
@@ -3437,7 +3465,9 @@ class Elaborator:
             case core.Join(left_type=lt, right_type=rt, left=left, right=right):
                 for part in (lt, rt, left, right):
                     self.demand_term(part, bound, loc)
-            case core.Lam(signature=signature, body=body):
+            case core.Lam(signature=signature, body=body, self_name=self_name):
+                if self_name is not None:
+                    bound = bound | {self_name}
                 inner = self.demand_params(signature.params, bound, loc)
                 self.demand_term(signature.result, inner, loc)
                 self.demand_term(body, inner, loc)

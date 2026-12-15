@@ -7,41 +7,41 @@ import {
 
 Guard = extern struct;
 
-guard_make = extern Π (id: i32) Guard from "test_guard";
+guard_make = extern Pi (id: i32) Guard from "test_guard";
 
-guard_id = extern Π (it: Guard) i32 from "test_guard_id";
+guard_id = extern Pi (it: Guard) i32 from "test_guard_id";
 
-Box = λ (T: Type) => struct { value: T };
+Box (T: Type) = struct { value: T };
 
-Tagged = λ (T: Type) => struct { raw: i32, tag: Phantom(T) };
+Tagged (T: Type) = struct { raw: i32, tag: Phantom(T) };
 
-Sized = λ (n: usize) => struct { raw: i32, tag: Phantom(n) };
+Sized (n: usize) = struct { raw: i32, tag: Phantom(n) };
 
-mk_arc = λ (x: i32) Arc(i32) => arc.new(x);
+mk_arc (x: i32) Arc(i32) = arc.new(x);
 
-expect = λ (cond: bool) => if (cond) () else trap();
+expect (cond: bool) = if (cond) () else trap();
 
 # Deep diamond DAG: without memoization, depth 30 would take 2^30 steps.
-diamond = λ (x: Sym, depth: usize) Sym => if (depth == 0) x else diamond(x + x, depth - 1);
+diamond (x: Sym, depth: usize) Sym = if (depth == 0) x else diamond(x + x, depth - 1);
 
 # Nested task.run inside a helper must propagate `suspending` to its caller so
 # forced unwind drops the caller's live `Guard` with zero leaks.
-outer_suspend = λ (k: Cont(i32)) => (
+outer_suspend (k: Cont(i32)) = (
   _ = k;
   ()
 );
 
-run_nested_helper = λ (t: Task) {IO} => task.run(t);
+run_nested_helper (t: Task) {IO} = task.run(t);
 
-outer_work = λ () {IO} => (
+outer_work () {IO} = (
   g = guard_make(99);
-  inner = task.start(λ () => (), task.default_stack_size);
+  inner = task.start(lambda () => (), task.default_stack_size);
   run_nested_helper(inner);
   v = await outer_suspend();
   print(fmt("unreachable {} {}\n", guard_id(g), v))
 );
 
-main = λ () {IO} => (
+main () {IO} = (
   # 1. Prelude `print`, `Phantom(T)` / `Phantom(n)`, `span.empty`, `text.join_span`, `arc.ptr_eq`, `Ord(Text)`.
   t1 = Tagged(i32) { raw = 7, tag = phantom };
   t2 = Tagged(i64) { raw = 7, tag = phantom };
@@ -57,9 +57,9 @@ main = λ () {IO} => (
   b = mk_arc(123);
   expect(arc.ptr_eq(a, a) and !arc.ptr_eq(a, b) and a == b);
   expect(arc.ptr_eq(arc.new(123), arc.new(123)));
-  # 2. `Box(Π (i32) i32)` vs `Box(Π (i64) i64)` closure dispatch soundness.
-  b32 = Box(Π (x: i32) i32) { value = λ (x) => x + 1 };
-  b64 = Box(Π (x: i64) i64) { value = λ (x) => x + 10000000000 };
+  # 2. `Box(Pi (i32) i32)` vs `Box(Pi (i64) i64)` closure dispatch soundness.
+  b32 = Box(Pi (x: i32) i32) { value (x) = x + 1 };
+  b64 = Box(Pi (x: i64) i64) { value (x) = x + 10000000000 };
   expect(b32.value(41) == 42 and b64.value(5) == 10000000005);
   # 3. `sym.volute` 30-deep diamond DAG: O(V) `node_count`, `grad`, `eval_one`, `fmt`.
   tr = new_tracer();

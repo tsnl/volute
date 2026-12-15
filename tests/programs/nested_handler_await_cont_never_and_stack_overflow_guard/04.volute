@@ -1,17 +1,17 @@
 Guard = extern struct;
 
-make = extern Π (id: i32) Guard from "test_guard";
+make = extern Pi (id: i32) Guard from "test_guard";
 
-guard_id = extern Π (it: Guard) i32 from "test_guard_id";
+guard_id = extern Pi (it: Guard) i32 from "test_guard_id";
 
 Held = struct { guard: Guard, label: Text };
 
-outer_abandon = λ (k: Cont(i32)) {IO} => (
+outer_abandon (k: Cont(i32)) {IO} = (
   _ = k;
   print("abandoned\n")
 );
 
-resume_then_abandon = λ (use_bind: bool, ki: Cont(Held)) {IO} => (
+resume_then_abandon (use_bind: bool, ki: Cont(Held)) {IO} = (
   payload = Held { guard = make(7), label = fmt("res{}", 7) };
   if (use_bind) (
     task.run(cont.bind(ki, payload));
@@ -24,17 +24,17 @@ resume_then_abandon = λ (use_bind: bool, ki: Cont(Held)) {IO} => (
   )
 );
 
-inner = λ (use_bind: bool) {IO} => (
+inner (use_bind: bool) {IO} = (
   gi = make(1);
   r = await resume_then_abandon(use_bind);
   print(fmt("UNREACHABLE {} {}\n", guard_id(gi), r.label))
 );
 
-outer = λ (use_bind: bool) {IO} => task.run(task.start(λ () {IO} => inner(use_bind), task.default_stack_size));
+outer (use_bind: bool) {IO} = task.run(task.start(lambda () {IO} => inner(use_bind), task.default_stack_size));
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-main = λ () {IO} => (
-  task.run(task.start(λ () {IO} => outer(false), task.default_stack_size));
-  task.run(task.start(λ () {IO} => outer(true), task.default_stack_size))
+main () {IO} = (
+  task.run(task.start(lambda () {IO} => outer(false), task.default_stack_size));
+  task.run(task.start(lambda () {IO} => outer(true), task.default_stack_size))
 );
