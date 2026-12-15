@@ -42,7 +42,6 @@ export {
   reshaped,
   transposed,
   filled,
-  mapped_with,
   folded,
   tensor,
   numbers,
@@ -179,23 +178,23 @@ matmul (it: Flow(f32), other: Flow(f32)) Flow(f32) = (
 
 ones_like [T: Type] (it: Flow(T)) Flow(T) = flow(like(it.node, 1.0));
 
-impl _ [T: Type] = Add(Flow(T), Flow(T), Flow(T)) { add (a, b) = flow(mapped_with(Function.Add, a.node, b.node)) };
+impl _ [T: Type] = Add(Flow(T), Flow(T), Flow(T)) { add (a, b) = flow(a.node + b.node) };
 
-impl _ [T: Type] = Add(Flow(T), f32, Flow(T)) { add (a, b) = flow(mapped_with(Function.Add, a.node, like(a.node, b))) };
+impl _ [T: Type] = Add(Flow(T), f32, Flow(T)) { add (a, b) = flow(a.node + like(a.node, b)) };
 
-impl _ [T: Type] = Sub(Flow(T), Flow(T), Flow(T)) { sub (a, b) = flow(mapped_with(Function.Sub, a.node, b.node)) };
+impl _ [T: Type] = Sub(Flow(T), Flow(T), Flow(T)) { sub (a, b) = flow(a.node - b.node) };
 
-impl _ [T: Type] = Sub(Flow(T), f32, Flow(T)) { sub (a, b) = flow(mapped_with(Function.Sub, a.node, like(a.node, b))) };
+impl _ [T: Type] = Sub(Flow(T), f32, Flow(T)) { sub (a, b) = flow(a.node - like(a.node, b)) };
 
-impl _ [T: Type] = Mul(Flow(T), Flow(T), Flow(T)) { mul (a, b) = flow(mapped_with(Function.Mul, a.node, b.node)) };
+impl _ [T: Type] = Mul(Flow(T), Flow(T), Flow(T)) { mul (a, b) = flow(a.node * b.node) };
 
-impl _ [T: Type] = Mul(Flow(T), f32, Flow(T)) { mul (a, b) = flow(mapped_with(Function.Mul, a.node, like(a.node, b))) };
+impl _ [T: Type] = Mul(Flow(T), f32, Flow(T)) { mul (a, b) = flow(a.node * like(a.node, b)) };
 
-impl _ [T: Type] = Div(Flow(T), Flow(T), Flow(T)) { div (a, b) = flow(mapped_with(Function.Div, a.node, b.node)) };
+impl _ [T: Type] = Div(Flow(T), Flow(T), Flow(T)) { div (a, b) = flow(a.node / b.node) };
 
-impl _ [T: Type] = Div(Flow(T), f32, Flow(T)) { div (a, b) = flow(mapped_with(Function.Div, a.node, like(a.node, b))) };
+impl _ [T: Type] = Div(Flow(T), f32, Flow(T)) { div (a, b) = flow(a.node / like(a.node, b)) };
 
-impl _ [T: Type] = Neg(Flow(T), Flow(T)) { neg (a) = flow(mapped(Function.Neg, a.node)) };
+impl _ [T: Type] = Neg(Flow(T), Flow(T)) { neg (a) = flow(-a.node) };
 
 #
 # Numbers
@@ -284,6 +283,16 @@ Value = struct { held: Arc(Node) };
 impl _ = Hash(Value) { hash = stored_hash };
 
 impl _ = Eq(Value) { eq (a, b) = arc.ptr_eq(a.held, b.held) or made_alike(look(a), look(b)) };
+
+impl _ = Add(Value, Value, Value) { add (a, b) = mapped_with(Function.Add, a, b) };
+
+impl _ = Sub(Value, Value, Value) { sub (a, b) = mapped_with(Function.Sub, a, b) };
+
+impl _ = Mul(Value, Value, Value) { mul (a, b) = mapped_with(Function.Mul, a, b) };
+
+impl _ = Div(Value, Value, Value) { div (a, b) = mapped_with(Function.Div, a, b) };
+
+impl _ = Neg(Value, Value) { neg (a) = mapped(Function.Neg, a) };
 
 # The node that a value is.
 look (value: Value) Node = arc.get(value.held);
@@ -446,19 +455,19 @@ scalar (f: Function) Scalar = match (f) {
   Function.Sub => Scalar {
     name = "sub",
     apply = lambda (a: f32, b: f32) => a - b,
-    slopes = lambda (_: Span(Value), _: Value, adjoint: Value) => array.span([adjoint, mapped(Function.Neg, adjoint)]),
+    slopes = lambda (_: Span(Value), _: Value, adjoint: Value) => array.span([adjoint, -adjoint]),
   },
   Function.Mul => Scalar {
     name = "mul",
     apply = lambda (a: f32, b: f32) => a * b,
-    slopes = lambda (inputs: Span(Value), _: Value, adjoint: Value) => array.span([mapped_with(Function.Mul, adjoint, inputs[1]), mapped_with(Function.Mul, adjoint, inputs[0])]),
+    slopes = lambda (inputs: Span(Value), _: Value, adjoint: Value) => array.span([adjoint * inputs[1], adjoint * inputs[0]]),
   },
   Function.Div => Scalar {
     name = "div",
     apply = lambda (a: f32, b: f32) => a / b,
     slopes = lambda (inputs: Span(Value), out: Value, adjoint: Value) => (
-      over = mapped_with(Function.Div, adjoint, inputs[1]);
-      array.span([over, mapped(Function.Neg, mapped_with(Function.Mul, over, out))])
+      over = adjoint / inputs[1];
+      array.span([over, -(over * out)])
     ),
   },
   # The greater of two, and what is no number where either is none. All of
@@ -468,7 +477,7 @@ scalar (f: Function) Scalar = match (f) {
     apply = lambda (a: f32, b: f32) => if (a < b or b != b) b else a,
     slopes = lambda (inputs: Span(Value), _: Value, adjoint: Value) => (
       second = mapped_with(Function.Gt, inputs[1], inputs[0]);
-      array.span([mapped_with(Function.Mul, adjoint, mapped_with(Function.Sub, like(second, 1.0), second)), mapped_with(Function.Mul, adjoint, second)])
+      array.span([adjoint * (like(second, 1.0) - second), adjoint * second])
     ),
   },
   Function.Gt => Scalar {
@@ -484,29 +493,27 @@ scalar (f: Function) Scalar = match (f) {
   Function.Neg => Scalar {
     name = "neg",
     apply = lambda (a: f32, _: f32) => -a,
-    slopes = lambda (_: Span(Value), _: Value, adjoint: Value) => span.only(mapped(Function.Neg, adjoint)),
+    slopes = lambda (_: Span(Value), _: Value, adjoint: Value) => span.only(-adjoint),
   },
   Function.Exp => Scalar {
     name = "exp",
     apply = lambda (a: f32, _: f32) => math.expf(a),
-    slopes = lambda (_: Span(Value), out: Value, adjoint: Value) => span.only(mapped_with(Function.Mul, adjoint, out)),
+    slopes = lambda (_: Span(Value), out: Value, adjoint: Value) => span.only(adjoint * out),
   },
   Function.Log => Scalar {
     name = "log",
     apply = lambda (a: f32, _: f32) => math.logf(a),
-    slopes = lambda (inputs: Span(Value), _: Value, adjoint: Value) => span.only(mapped_with(Function.Div, adjoint, inputs[0])),
+    slopes = lambda (inputs: Span(Value), _: Value, adjoint: Value) => span.only(adjoint / inputs[0]),
   },
   Function.Sqrt => Scalar {
     name = "sqrt",
     apply = lambda (a: f32, _: f32) => math.sqrtf(a),
-    slopes = lambda (_: Span(Value), out: Value, adjoint: Value) => span.only(mapped_with(Function.Div, adjoint, mapped_with(Function.Mul, out, like(out, 2.0)))),
+    slopes = lambda (_: Span(Value), out: Value, adjoint: Value) => span.only(adjoint / (out * like(out, 2.0))),
   },
   Function.Tanh => Scalar {
     name = "tanh",
     apply = lambda (a: f32, _: f32) => math.tanhf(a),
-    slopes = lambda (_: Span(Value), out: Value, adjoint: Value) => span.only(
-      mapped_with(Function.Mul, adjoint, mapped_with(Function.Sub, like(out, 1.0), mapped_with(Function.Mul, out, out))),
-    ),
+    slopes = lambda (_: Span(Value), out: Value, adjoint: Value) => span.only(adjoint * (like(out, 1.0) - out * out)),
   },
 };
 
@@ -525,8 +532,8 @@ fold_of (f: Folder) Fold = match (f) {
     slope = lambda (input: Value, out: Value, adjoint: Value, axis: usize) => (
       dims = look(input).shape;
       greatest = mapped_with(Function.Eq, input, stretched(out, dims));
-      share = mapped_with(Function.Div, greatest, stretched(folded(Folder.Sum, greatest, axis), dims));
-      mapped_with(Function.Mul, stretched(adjoint, dims), share)
+      share = greatest / stretched(folded(Folder.Sum, greatest, axis), dims);
+      stretched(adjoint, dims) * share
     ),
   },
 };

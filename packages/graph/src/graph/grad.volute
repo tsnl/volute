@@ -1,7 +1,7 @@
 export { grad, grads }
 
 import {
-  graph { Flow, Value, Node, Op, Function, Folder, flow, look, reshaped, transposed, filled, mapped_with, folded, scalar, fold_of }
+  graph { Flow, Value, Node, Op, Folder, flow, look, reshaped, transposed, filled, folded, scalar, fold_of }
   graph.shape { numel, stretched_at }
   std.list
   std.list { List }
@@ -69,7 +69,7 @@ added (slopes: Map(Value, Value), to: Value, slope: Value) Map(Value, Value) = m
   slopes,
   to,
   match (map.get(slopes, to)) {
-    Option(Value).Some { value } => mapped_with(Function.Add, value, slope),
+    Option(Value).Some { value } => value + slope,
     Option(Value).None => slope,
   },
 );
