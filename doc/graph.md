@@ -102,8 +102,8 @@ A function of numbers says its slope where it is written, and so does a fold.
 ## On a GPU
 
 `graph_vulkan.open()` finds a GPU that renders without a render pass, and
-`graph_vulkan.compile(gpu, program, operators)` makes a buffer of the program
-on it for each of the program's, and records every step into one command
+`graph_vulkan.compile(gpu, program, operators)` makes a buffer on it for each
+of the program's, and records every step into one command
 buffer, a kernel as a compute pipeline, with a barrier after each step.
 `graph_vulkan.run(compiled, params)` writes the params, runs the command
 buffer and reads back what was wanted.
@@ -121,12 +121,13 @@ host alone links no Vulkan. Its tests need a driver, which
 An operator that a program brings is a `graph.Custom` in the graph, made by
 `graph.custom`, with what the host makes of its inputs where it has a form
 there. `graph_vulkan.compile` is given an `Operator` of the same name for each,
-which is given the buffers of its inputs and of its value, and records its
-passes into the command buffer: as many as it needs.
+whose `record` is given the buffers of its inputs and of its value, and
+records its passes into the command buffer: as many as it needs.
 
 `graph_vulkan.raster` is such an operator: triangles drawn as a picture.
-`drawing(V, name, vertex, fragment)` is a way of drawing corners that are
-`V`s, whose fields are the inputs of the vertex shader in order.
+`drawing(V, name, vertex, fragment)` is a `Drawing(V)`, a way of drawing
+corners that are `V`s with the two shaders, as SPIR-V, whose vertex shader
+takes the fields of a `V` as its inputs in order.
 `drawn(how, corners, order, width, height)` is the picture, whose pixels are
 each a red, a green, a blue and an alpha, and `operator(how)` is how Vulkan
 draws it. It takes two passes, one that draws into an image and

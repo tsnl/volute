@@ -894,7 +894,7 @@ uses of it:
 
 | Module | What it has |
 | --- | --- |
-| `std.span` | The prelude's `span`, and `build(count, item)`, which makes a span from a function of the index, `map`, `fold`, `each`, `position`, `find`, `any`, `all`, `contains` and `appended` |
+| `std.span` | The prelude's `span`, and `only(it)`, a span of one value, `build(count, item)`, which makes a span from a function of the index, `map`, `fold`, `each`, `position`, `find`, `any`, `all`, `contains` and `appended` |
 | `std.text` | The prelude's `text`, and `part`, `drop`, `starts_with`, `ends_with`, `find`, `find_from`, `contains`, `before`, `after`, `trimmed`, `split`, `lines`, `joined`, `lower`, `upper`, `parse_int`, `parse_base`, and a `Builder` that a text is written into with `put`, `put_text` and `put_char` |
 | `std.list` | `List(T)`, a list that is added to at its front: `empty`, `cons`, `of`, `to_span`, `is_empty`, `length`, `at`, `fold`, `map`, `keep`, `find`, `any`, `reversed` and `appended` |
 | `std.option`, `std.result` | `unwrap`, `unwrap_or`, `map` and `then` for an `Option` and for a `Result`, with `is_some`, `is_ok`, `map_error`, and `result.all` for the values of a span of results |

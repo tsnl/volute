@@ -67,7 +67,7 @@ import {
 # A value that a program works out when it runs: numbers on a grid of a shape
 # that is known when the graph is made. A graph is such values, each made
 # from others. Nothing is worked out as it is made: `graph.program` lowers
-# the values that are wanted to a program, and `graph.cpu` or `graph.vulkan`
+# the values that are wanted to a program, and `graph.cpu` or `graph_vulkan`
 # runs it.
 #
 # Each place of the grid holds a `T`: a number, or an array or a struct of
@@ -327,7 +327,7 @@ Fold = struct {
 
 # An operator that a program brings: its name, `key` for whatever else tells
 # two uses of it apart, and how the host works it out, where it can. How
-# Vulkan does is given to `graph.vulkan` under the same name.
+# Vulkan does is given to `graph_vulkan` under the same name.
 Custom = struct { name: Text, key: u64, run: Option(Host) };
 
 impl _ = Eq(Custom) { eq (a, b) = a.name == b.name and a.key == b.key };
