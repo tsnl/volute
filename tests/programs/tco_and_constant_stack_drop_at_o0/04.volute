@@ -6,8 +6,6 @@ build_even (n: i32, acc: Arc(EvenNode)) Arc(EvenNode) = if (n == 0) acc else bui
 
 build_odd (n: i32, acc: Arc(OddNode)) Arc(EvenNode) = if (n == 0) arc.new(EvenNode.More { v = 0, next = acc }) else build_even(n - 1, arc.new(EvenNode.More { v = n, next = acc }));
 
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
-
 show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
 main () {IO} = (

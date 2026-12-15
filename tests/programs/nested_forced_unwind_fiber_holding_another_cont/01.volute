@@ -27,6 +27,4 @@ fiber_x (ky: Cont(i32)) {IO} = (
   print(fmt("UNREACHABLE {} {}\n", guard_id(gx), label))
 );
 
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
-
 main () {IO} = task.run(task.start(fiber_y, task.default_stack_size));

@@ -93,5 +93,3 @@ shape (it: Shape) Text = match (it) {
   Shape.Rect { width, height } => fmt("rect {} by {}", width, height),
   Shape.Empty => "empty",
 };
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

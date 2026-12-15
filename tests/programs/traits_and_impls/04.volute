@@ -38,5 +38,3 @@ total [S: Type] (shape: S) {s: Shape(S)} i32 = twice(shape);
 sized [S: Type] (shape: S) {z: Sized(S)} i32 = area(shape) + 1;
 
 main () {IO} = print(fmt("{}\n", total(square_rect(2))));
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

@@ -1926,5 +1926,3 @@ number (it: Text) i64 =
     i64(option.unwrap(text.parse_base(it, 10)));
 
 read_input = extern Fn () {IO} Text from "volute_runtime__read_input";
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

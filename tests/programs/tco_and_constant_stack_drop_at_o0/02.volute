@@ -2,8 +2,6 @@ even (n: i64, buf: Span(i64)) i64 = if (n == 0) buf[0] else odd(n - 1, buf, 1, 2
 
 odd (n: i64, buf: Span(i64), a: i64, b: i64) i64 = if (n == 0) a + b else even(n - 1, span.set(buf, 0, buf[0] + a));
 
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
-
 show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
 main () {IO} = (

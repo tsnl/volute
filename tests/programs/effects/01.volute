@@ -59,5 +59,3 @@ say [T: Type] (it: T, line: Text) {v: Voice(T), IO} = v.speak(it, line);
 twice (ask: Fn () {IO} i32) {IO} i32 = ask() + ask();
 
 show (value: i32) {IO} = print(fmt("{}\n", value));
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

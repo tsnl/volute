@@ -37,5 +37,3 @@ main () {IO} = (
   show(sum_below(5));
   show(shadowed(4))
 );
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

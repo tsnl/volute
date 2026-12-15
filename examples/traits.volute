@@ -24,5 +24,3 @@ Point = struct { x: i32, y: i32 };
 
 # A type displays itself through its parts.
 impl _ = Display(Point) { display (it) = fmt("({}, {})", it.x, it.y) };
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

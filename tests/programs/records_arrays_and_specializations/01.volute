@@ -1,5 +1,3 @@
 value () i32 = [4, 8][1];
 
 main () {IO} = print(fmt("{}\n", value()));
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

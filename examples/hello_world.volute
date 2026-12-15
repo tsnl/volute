@@ -1,5 +1,3 @@
 # The smallest program.
 
 main () {IO} = print("Hello, world!\n");
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

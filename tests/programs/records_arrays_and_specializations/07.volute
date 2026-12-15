@@ -5,5 +5,3 @@ sum (it: Pair) i32 = it.left + it.right;
 value () i32 = sum(Pair { right = 4, left = 3 });
 
 main () {IO} = print(fmt("{}\n", value()));
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

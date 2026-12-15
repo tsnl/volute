@@ -34,5 +34,3 @@ shown (found: Option(i64)) Text = match (found) {
   Option(i64).Some { value } => fmt("found {}", value),
   Option(i64).None => "found none",
 };
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

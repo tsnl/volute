@@ -13,8 +13,6 @@ read [C: Type] (m: C, key: Text) {i: Index(C, Text, Option(i32))} i32 = match (m
   Option(i32).None => -1,
 };
 
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
-
 show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
 main () {IO} = (

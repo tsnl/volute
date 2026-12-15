@@ -29,8 +29,6 @@ zero_bools () Pair(bool, bool) = Pair(bool, bool) { a = false, b = false };
 
 Plain = struct {};
 
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
-
 show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
 main () {IO} = show(value_or(tree_node(1), 0));

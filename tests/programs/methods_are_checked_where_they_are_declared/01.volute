@@ -21,8 +21,6 @@ impl _ = Pick(S) { pick [V: Type] (_: S, value: V) = value };
 
 twice [T: Type] (x: T) {l: Loud(T)} Text = fmt("{}{}", shout(x), name(x));
 
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
-
 show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
 main () {IO} = (

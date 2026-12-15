@@ -15,5 +15,3 @@ main () {IO} = (
   b = maybe_open(0);
   print(fmt("{}\n", read(h) + probe(a) + probe(b)))
 );
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

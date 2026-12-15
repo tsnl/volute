@@ -24,5 +24,3 @@ described (found: Found) Text = match (found.handle) {
   Option(Handle).Some { value } => fmt("code {} with {}", found.code, read(value)),
   Option(Handle).None => fmt("code {} with none", found.code),
 };
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

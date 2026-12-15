@@ -17,5 +17,3 @@ main () {IO} = (
   print(fmt("{}\n", halvings(10, 64)));
   print(fmt("{}\n", last(array.span([1, 2, 3]))))
 );
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

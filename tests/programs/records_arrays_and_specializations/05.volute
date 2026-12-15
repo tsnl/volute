@@ -7,5 +7,3 @@ copy [T: Type] (_: Box(T), value: T) Box(T) = Box(T) { value = value };
 value () i32 = Box(i32) { value = 1 }:copy(2):get();
 
 main () {IO} = print(fmt("{}\n", value()));
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

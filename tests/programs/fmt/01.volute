@@ -2,8 +2,6 @@ P = struct { x: i32, y: i32 };
 
 impl _ = Display(P) { display (it) = fmt("({}, {})", it.x, it.y) };
 
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
-
 main () {IO} = (
   small = the(u8, 255);
   big = the(u64, 18446744073709551615);

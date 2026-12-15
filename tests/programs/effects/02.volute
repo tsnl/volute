@@ -21,5 +21,3 @@ the_answer = double(21);
 double (x: i32) i32 = x * 2;
 
 show (value: i32) {IO} = print(fmt("{}\n", value));
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

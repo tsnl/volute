@@ -18,8 +18,6 @@ double_combine [T: Type] (x: T) {c: Combine(T, T, T)} T = combine(x, x);
 
 scale [T: Type] (x: T, s: f32) {c: Combine(T, f32, T)} T = combine(x, s);
 
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
-
 show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
 main () {IO} = (

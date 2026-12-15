@@ -62,5 +62,3 @@ main () {IO} = (
   print(fmt("{}\n", compare(2.5, 1.5)));
   print(fmt("{}\n", name_of(Pair(Dog, Cat) { first = dog, second = Cat {} })))
 );
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

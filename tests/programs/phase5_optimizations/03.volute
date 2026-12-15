@@ -5,8 +5,6 @@ mix (borrowed: Span(i64), owned: Span(i64)) i64 = (
   borrowed[0] + updated[0]
 );
 
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
-
 show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
 main () {IO} = (

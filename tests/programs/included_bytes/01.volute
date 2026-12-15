@@ -6,5 +6,3 @@ main () {IO} = (
 );
 
 listed (bytes: Span(u8), index: usize, written: Text) Text = if (index >= span.len(bytes)) written else listed(bytes, index + 1, fmt("{} {}", written, bytes[index]));
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

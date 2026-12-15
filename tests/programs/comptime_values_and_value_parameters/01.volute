@@ -52,8 +52,6 @@ dot_from [n: usize] (a: Buf(i32, n), b: Buf(i32, n), i: usize, total: i32) i32 =
 
 dot [n: usize] (a: Buf(i32, n), b: Buf(i32, n)) i32 = dot_from(a, b, 0, 0);
 
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
-
 show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
 main () {IO} = (

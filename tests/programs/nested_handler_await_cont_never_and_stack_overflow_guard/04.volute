@@ -32,8 +32,6 @@ inner (use_bind: bool) {IO} = (
 
 outer (use_bind: bool) {IO} = task.run(task.start(lambda () {IO} => inner(use_bind), task.default_stack_size));
 
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
-
 main () {IO} = (
   task.run(task.start(lambda () {IO} => outer(false), task.default_stack_size));
   task.run(task.start(lambda () {IO} => outer(true), task.default_stack_size))
