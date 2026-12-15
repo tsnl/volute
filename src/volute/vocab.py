@@ -104,7 +104,7 @@ INT_BITS: Mapping[PrimitiveType, int] = {
 }
 
 # Maximum element count of a fixed array; keeps compile-time `array.fill`
-# materialization and LLVM aggregate layouts bounded before MIR layout.
+# materialization and LLVM aggregate layouts bounded before ANF layout.
 MAX_ARRAY_LENGTH = 1 << 20
 
 SIGNED: tuple[PrimitiveType, ...] = ("i8", "i16", "i32", "i64")
