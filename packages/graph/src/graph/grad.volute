@@ -81,17 +81,16 @@ added (slopes: Map(Value, Value), to: Value, slope: Value) Map(Value, Value) = m
   },
 );
 
-# The slope of each value that `it` is made of, from the slope of `it`: none
-# for a value made of no other.
+# The slope of each value that `it` is made of, from the slope of `it`. A
+# slice and an operator of a program's own pass none back, and a value made of
+# no other is never walked back from.
 passed_back (it: Node, value: Value, slope: Value) Span(Value) = match (it.op) {
   Op.Map { f } => scalar(f).slopes(it.inputs, value, slope),
   Op.Reduce { f, axis } => span.only(fold_of(f).slope(it.inputs[0], value, slope, axis)),
   Op.Reshape => span.only(reshaped(slope, look(it.inputs[0]).shape)),
   Op.Transpose { first, second } => span.only(transposed(slope, first, second)),
   Op.Broadcast => span.only(unstretched(slope, look(it.inputs[0]).shape)),
-  Op.Slice => trap(),
-  Op.Custom => trap(),
-  _ => span.empty(),
+  _ => trap(),
 };
 
 # A slope of a stretched value, for the value before it was stretched to the
