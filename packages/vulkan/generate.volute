@@ -94,6 +94,10 @@ bound = [
   "vkCreateRayTracingPipelinesKHR",
   "vkGetRayTracingShaderGroupHandlesKHR",
   "vkCmdTraceRaysKHR",
+  "vkCmdPushConstants",
+  "vkCmdFillBuffer",
+  "vkCmdSetCullMode",
+  "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR",
 ];
 
 # Those that only read what cannot change, and so have no effect.
@@ -107,6 +111,7 @@ pure = [
   "vkGetImageMemoryRequirements",
   "vkGetAccelerationStructureBuildSizesKHR",
   "vkGetDeviceQueue",
+  "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR",
 ];
 
 # The structs that are bound of those that go in another's `pNext`. The
@@ -118,8 +123,16 @@ chained = [
   "VkPhysicalDeviceAccelerationStructureFeaturesKHR",
   "VkPhysicalDeviceRayTracingPipelineFeaturesKHR",
   "VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR",
+  "VkPhysicalDeviceDescriptorIndexingFeatures",
+  "VkPhysicalDeviceScalarBlockLayoutFeatures",
+  "VkPhysicalDevice16BitStorageFeatures",
+  "VkPhysicalDeviceShaderFloat16Int8Features",
+  "VkPhysicalDeviceVulkanMemoryModelFeatures",
+  "VkPhysicalDeviceCooperativeMatrixFeaturesKHR",
+  "VkPhysicalDeviceShaderBfloat16FeaturesKHR",
   "VkPhysicalDeviceAccelerationStructurePropertiesKHR",
   "VkPhysicalDeviceRayTracingPipelinePropertiesKHR",
+  "VkPhysicalDeviceSubgroupProperties",
   "VkPipelineRenderingCreateInfo",
   "VkMemoryAllocateFlagsInfo",
   "VkWriteDescriptorSetAccelerationStructureKHR",
@@ -1754,14 +1767,16 @@ output_code (registry: Registry, command: Command, output: Output, fails: bool) 
     [
       fmt("    uint32_t count = 0;\n    {} *made = NULL;\n", made.type),
       if (fails) fmt(
-        "    VkResult result;\n    do {{\n        result = {};\n        if (result < 0) break;\n        made = call_allocate(call, count, sizeof *made);\n        result = {};\n    }} while (result == VK_INCOMPLETE);\n{} else {{\n        out->ok.tag = VOLUTE_OK;\n{}    }}\n",
+        "    VkResult result;\n    do {{\n        result = {};\n        if (result < 0) break;\n        made = call_allocate(call, count, sizeof *made);\n{}        result = {};\n    }} while (result == VK_INCOMPLETE);\n{} else {{\n        out->ok.tag = VOLUTE_OK;\n{}    }}\n",
         call_text(command, output, "NULL", "&count"),
+        indented(stamp_each(registry, made.type)),
         call_text(command, output, "made", "&count"),
         failed,
         counted_code(registry, command, made, "&out->ok.value"),
       ) else fmt(
-        "    {};\n    made = call_allocate(call, count, sizeof *made);\n    {};\n    {{\n{}    }}\n",
+        "    {};\n    made = call_allocate(call, count, sizeof *made);\n{}    {};\n    {{\n{}    }}\n",
         call_text(command, output, "NULL", "&count"),
+        stamp_each(registry, made.type),
         call_text(command, output, "made", "&count"),
         counted_code(registry, command, made, "out"),
       ),
@@ -1773,6 +1788,12 @@ output_code (registry: Registry, command: Command, output: Output, fails: bool) 
 stamp (registry: Registry, record: Text, variable: Text) Text = each(
   list.keep(members(registry, record), lambda (member: Field) => member.values != ""),
   lambda (member: Field) => fmt("    {}.{} = {};\n", variable, member.c_name, member.values),
+);
+
+# The same, of each of the `count` records that `made` points to.
+stamp_each (registry: Registry, record: Text) Text = each(
+  list.keep(members(registry, record), lambda (member: Field) => member.values != ""),
+  lambda (member: Field) => fmt("    for (uint32_t i = 0; i < count; ++i) made[i].{} = {};\n", member.c_name, member.values),
 );
 
 # What the C of a command writes where Vulkan's `result` is an error: the

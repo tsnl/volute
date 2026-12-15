@@ -1,6 +1,6 @@
 # What `vulkan` has of the registry that it takes no driver to look at: bits
-# past the 32nd, a value that an extension numbers, and the numbers that
-# Vulkan names.
+# past the 32nd, a value that an extension numbers, one that an extension adds
+# to another's enumeration, and the numbers that Vulkan names.
 
 import {
   vulkan
@@ -18,5 +18,6 @@ main () {IO} = (
     ),
   );
   print(fmt("{} {}\n", vulkan.error_out_of_date_khr.raw, vulkan.error_out_of_date_khr == vulkan.error_device_lost));
+  print(fmt("{} {}\n", vulkan.component_type_float16_khr.raw, vulkan.component_type_bfloat16_khr.raw));
   print(fmt("{} {} {}\n", vulkan.queue_family_ignored, vulkan.whole_size, vulkan.max_memory_types))
 );

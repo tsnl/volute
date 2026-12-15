@@ -396,28 +396,29 @@ Vulkan at all.
 ## What is bound, and what is not yet
 
 Enough to run a compute shader, to render into an image, and to trace rays:
-57 of Vulkan's commands, with the 105 records, 25 handles, 34 enumerations, 47
-flag sets and 37 constants they reach, and 11 structs that extend a record.
+61 of Vulkan's commands, with the 114 records, 25 handles, 36 enumerations, 48
+flag sets and 37 constants they reach, and 19 structs that extend a record.
 
 | | |
 | --- | --- |
 | Instances | `create_instance` |
-| Physical devices | `enumerate_physical_devices`, `enumerate_device_extension_properties`, `get_physical_device_properties`, `get_physical_device_properties_2`, `get_physical_device_features_2`, `get_physical_device_queue_family_properties`, `get_physical_device_memory_properties`, and a `get_…` for each struct of features and properties that is bound |
+| Physical devices | `enumerate_physical_devices`, `enumerate_device_extension_properties`, `get_physical_device_properties`, `get_physical_device_properties_2`, `get_physical_device_features_2`, `get_physical_device_queue_family_properties`, `get_physical_device_memory_properties`, `get_physical_device_cooperative_matrix_properties_khr`, and a `get_…` for each struct of features and properties that is bound |
 | Devices and queues | `create_device`, `device_wait_idle`, `get_device_queue`, `queue_submit`, `queue_wait_idle` |
 | Shaders and pipelines | `create_shader_module`, `create_descriptor_set_layout`, `create_pipeline_layout`, `create_compute_pipelines`, `create_graphics_pipelines`, `create_ray_tracing_pipelines_khr`, `get_ray_tracing_shader_group_handles_khr` |
 | Descriptors | `create_descriptor_pool`, `allocate_descriptor_sets`, `update_descriptor_sets` |
 | Buffers and memory | `create_buffer`, `get_buffer_memory_requirements`, `get_buffer_device_address`, `allocate_memory`, `bind_buffer_memory`, and `write_memory_…` and `read_memory_…` of `f32`, `u32` and `u8` |
 | Images | `create_image`, `get_image_memory_requirements`, `bind_image_memory`, `create_image_view`, `create_sampler` |
 | Acceleration structures | `create_acceleration_structure_khr`, `get_acceleration_structure_build_sizes_khr`, `cmd_build_acceleration_structures_khr`, `write_memory_acceleration_structure_instance_khr` |
-| Commands | `create_command_pool`, `allocate_command_buffers`, `begin_command_buffer`, `end_command_buffer`, `cmd_bind_pipeline`, `cmd_bind_descriptor_sets`, `cmd_pipeline_barrier_2` |
+| Commands | `create_command_pool`, `allocate_command_buffers`, `begin_command_buffer`, `end_command_buffer`, `cmd_bind_pipeline`, `cmd_bind_descriptor_sets`, `cmd_push_constants`, `cmd_pipeline_barrier_2` |
 | Compute | `cmd_dispatch` |
-| Copies | `cmd_copy_buffer`, `cmd_copy_image`, `cmd_copy_buffer_to_image`, `cmd_copy_image_to_buffer` |
-| Drawing | `cmd_begin_rendering`, `cmd_end_rendering`, `cmd_set_viewport`, `cmd_set_scissor`, `cmd_bind_vertex_buffers`, `cmd_bind_index_buffer`, `cmd_draw`, `cmd_draw_indexed` |
+| Copies and fills | `cmd_copy_buffer`, `cmd_copy_image`, `cmd_copy_buffer_to_image`, `cmd_copy_image_to_buffer`, `cmd_fill_buffer` |
+| Drawing | `cmd_begin_rendering`, `cmd_end_rendering`, `cmd_set_viewport`, `cmd_set_scissor`, `cmd_set_cull_mode`, `cmd_bind_vertex_buffers`, `cmd_bind_index_buffer`, `cmd_draw`, `cmd_draw_indexed` |
 | Rays | `cmd_trace_rays_khr` |
 
-The examples run these, but for `create_sampler`, `device_wait_idle` and
-`cmd_draw`, and for most of what asks a physical device about itself. Of that
-they call `enumerate_device_extension_properties`,
+The examples run these, but for `create_sampler`, `device_wait_idle`,
+`cmd_push_constants`, `cmd_fill_buffer`, `cmd_set_cull_mode` and `cmd_draw`,
+and for most of what asks a physical device about itself. Of that they call
+`enumerate_device_extension_properties`,
 `get_physical_device_queue_family_properties`,
 `get_physical_device_memory_properties`, and the `get_…` of the features of
 dynamic rendering and of the two structs of properties that ray tracing has.
