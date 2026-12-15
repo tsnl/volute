@@ -442,8 +442,6 @@ And what is not bound at all:
   semaphores that go with them. The records have their handles, which a
   program writes as none.
 - Render passes and framebuffers, which rendering has no use for.
-- Tensors. `tensor` runs on the CPU until it has a backend written with this
-  module.
 
 ## Building and running
 

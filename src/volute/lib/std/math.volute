@@ -1,7 +1,7 @@
 # Numbers: the lesser and the greater of two, and the functions of C's
 # `<math.h>` under the names it gives them, each with an `f` for `f32`.
 
-export { min, max, clamp, sqrt, sqrtf, exp, expf, log, logf, pow, powf, sin, sinf, cos, cosf, tanh, tanhf, floor, floorf, ceil, ceilf }
+export { min, max, clamp, f32_bits, f32_of_bits, sqrt, sqrtf, exp, expf, log, logf, pow, powf, sin, sinf, cos, cosf, tanh, tanhf, floor, floorf, ceil, ceilf }
 
 import {
   prelude.core { Ord }
@@ -14,7 +14,12 @@ max [T: Type] (a: T, b: T) {Ord(T)} T = if (a < b) b else a;
 # `it`, or the nearer of `least` and `most` where it is outside them.
 clamp [T: Type] (it: T, least: T, most: T) {Ord(T)} T = max(least, min(it, most));
 
-sqrt = extern Fn (x: f64) f64 from "sqrt";
+# The 32 bits that an `f32` is, as a number, and the `f32` that 32 bits are.
+f32_bits = extern Pi (x: f32) u32 from "volute_f32_bits";
+
+f32_of_bits = extern Pi (bits: u32) f32 from "volute_f32_of_bits";
+
+sqrt = extern Pi (x: f64) f64 from "sqrt";
 
 sqrtf = extern Fn (x: f32) f32 from "sqrtf";
 

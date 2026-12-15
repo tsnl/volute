@@ -35,12 +35,20 @@ main () {IO} = (
   # A value used twice is worked out once.
   shared = graph.exp(a - a);
   print(fmt("{}\n", program.shown(program.of(graph.only((shared * shared + shared).node)))));
+  # A grid of structs is numbers, and a field of each is a view of them.
+  corners = graph.cast(
+    Corner,
+    graph.constant(array.span([the(f32, 1.0), 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]), array.span([the(usize, 2), 5])),
+  );
+  print(fmt("{} {}\n", worked(graph.cast(f32, graph.field(Arr(f32, 2), corners, "color"))), worked(graph.field(f32, corners, "weight"))));
   # What a program is given when it runs.
   x = graph.param(f32, 0, array.span([the(usize, 3)]));
   doubled = program.of(graph.only((x + x).node));
   print(fmt("{}\n", ran(cpu.run(doubled, graph.only(graph.tensor(array.span([the(f32, 1.5), 2.0, -4.0]), array.span([the(usize, 3)])))))));
   print(fmt("{}\n", ran(cpu.run(doubled, span.empty()))))
 );
+
+Corner = struct { position: Arr(f32, 2), weight: f32, color: Arr(f32, 2) };
 
 # What `it` is, worked out on the host.
 worked (it: Flow(f32)) Text = ran(cpu.run(program.of(graph.only(it.node)), span.empty()));

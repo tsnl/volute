@@ -103,6 +103,10 @@ void volute_format_u64(VoluteSpan *out, uint64_t value);
 void volute_format_f32(VoluteSpan *out, float value);
 void volute_format_f64(VoluteSpan *out, double value);
 
+/* The bits of an `f32`, and the `f32` of bits, behind `std.math`. */
+uint32_t volute_f32_bits(float value);
+float volute_f32_of_bits(uint32_t bits);
+
 /* Files, behind `std.fs`: the bytes of the whole of one, a `Result(Span(u8),
    Text)`, and one made the whole of `bytes`, a `Result(unit, Text)`. A text
    says why the host refused. */

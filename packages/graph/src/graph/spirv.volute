@@ -1,0 +1,370 @@
+export { kernel }
+
+import {
+  graph { Scalar, Emit }
+  graph { scalar }
+  graph.program { View, Expr, Folding }
+  graph.shape { numel, strides }
+  std.list
+  std.list { List }
+  std.math
+  std.span
+}
+
+#
+# Public API
+#
+# The compute shader that works a kernel out, as the words of a SPIR-V
+# module. Its storage buffers are, in order, those of `loads` and then the
+# one it fills, each an array of 32-bit words in set 0. Every shape and every
+# place a view starts at is a constant of the shader. Its `main` takes 64
+# places of the grid to a workgroup, along x.
+kernel (domain: Span(usize), loads: Span(View), expr: Expr, fold: Option(Folding)) Span(u32) = (
+  dims = match (fold) {
+    Option(Folding).Some { value } => span.set(domain, value.axis, 1),
+    Option(Folding).None => domain,
+  };
+  filled = u32(span.len(loads));
+  start = Writer { next = buffers + filled + 1, globals = list.empty(u32), body = list.empty(u32) };
+  place = op_after(op(start, 65, in_uint, i2(gid, zero)), 61, uint, i1(last_id));
+  limit = constant(place.writer, uint, u32(numel(dims)));
+  inside = op(limit.writer, 176, truth, i2(place.id, limit.id));
+  entered = stmt(stmt(stmt(inside.writer, 247, i2(merge, 0)), 250, i3(inside.id, inner, merge)), 248, i1(inner));
+  at = coords_from(Coords { writer = entered, ids = span.alloc(span.len(dims), the(u32, 0)) }, place.id, dims, strides(dims), 0);
+  scope = Scope { loads = loads, coords = at.ids, along = 0, axis = 0 };
+  written = match (fold) {
+    Option(Folding).Some { value } => stored(folded(at.writer, expr, scope, value, domain[value.axis]), filled, place.id),
+    Option(Folding).None => match (expr) {
+      Expr.Load { input } => (
+        word = word_of(at.writer, loads[input], scope);
+        loaded = op_after(op(word.writer, 65, block_uint, i3(buffers + u32(input), zero, word.id)), 61, uint, i1(last_id));
+        target = op(loaded.writer, 65, block_uint, i3(buffers + filled, zero, place.id));
+        stmt(target.writer, 62, i2(target.id, loaded.id))
+      ),
+      _ => stored(value_of(at.writer, expr, scope), filled, place.id),
+    },
+  };
+  done = stmt(stmt(stmt(stmt(written, 249, i1(merge)), 248, i1(merge)), 253, span.empty()), 56, span.empty());
+  span.appended(
+    span.appended(header(done.next, filled), list.to_span(list.reversed(done.globals))),
+    span.appended(function_start(), list.to_span(list.reversed(done.body))),
+  )
+);
+
+#
+# Writing a module
+#
+# Ids are numbers from 1 up. Those that every kernel has are fixed, the
+# buffers come after them, and the rest are given out as they are needed.
+# Constants are among the globals, which a module has before its function:
+# both are kept last word first until the module is done.
+Writer = struct { next: u32, globals: List(u32), body: List(u32) };
+
+Made = struct { writer: Writer, id: u32 };
+
+glsl = the(u32, 1);
+
+entry_point = the(u32, 2);
+
+gid = the(u32, 3);
+
+void = the(u32, 4);
+
+function_type = the(u32, 5);
+
+uint = the(u32, 6);
+
+float = the(u32, 7);
+
+truth = the(u32, 8);
+
+uint3 = the(u32, 9);
+
+in_uint3 = the(u32, 10);
+
+in_uint = the(u32, 11);
+
+words = the(u32, 12);
+
+block = the(u32, 13);
+
+in_block = the(u32, 14);
+
+block_uint = the(u32, 15);
+
+local_float = the(u32, 16);
+
+local_uint = the(u32, 17);
+
+folding = the(u32, 18);
+
+along_axis = the(u32, 19);
+
+entry = the(u32, 20);
+
+inner = the(u32, 21);
+
+merge = the(u32, 22);
+
+loop_head = the(u32, 23);
+
+loop_check = the(u32, 24);
+
+loop_body = the(u32, 25);
+
+loop_continue = the(u32, 26);
+
+loop_done = the(u32, 27);
+
+zero = the(u32, 28);
+
+one = the(u32, 29);
+
+buffers = the(u32, 30);
+
+# In `op`'s operands: the id of the instruction before it.
+last_id = the(u32, 0);
+
+i1 (a: u32) Span(u32) = array.span([a]);
+
+i2 (a: u32, b: u32) Span(u32) = array.span([a, b]);
+
+i3 (a: u32, b: u32, c: u32) Span(u32) = array.span([a, b, c]);
+
+i4 (a: u32, b: u32, c: u32, d: u32) Span(u32) = array.span([a, b, c, d]);
+
+# An instruction: its length and what it is in one word, then its operands.
+put (so_far: List(u32), opcode: u32, operands: Span(u32)) List(u32) = span.fold(
+  operands,
+  list.cons(u32(span.len(operands) + 1) << 16 | opcode, so_far),
+  lambda (before: List(u32), word: u32) => list.cons(word, before),
+);
+
+# An instruction of the function that gives a value of the type `of`, under
+# a new id. An operand of `last_id` is the id that was given out last.
+op (writer: Writer, opcode: u32, of: u32, operands: Span(u32)) Made = match (writer) {
+  Writer { next, globals, body = so_far } => Made {
+    writer = Writer {
+      next = next + 1,
+      globals = globals,
+      body = put(
+        so_far,
+        opcode,
+        span.appended(i2(of, next), span.map(operands, lambda (operand: u32) => if (operand == last_id) next - 1 else operand)),
+      ),
+    },
+    id = next,
+  },
+};
+
+# The same, after the instruction that made `made`.
+op_after (made: Made, opcode: u32, of: u32, operands: Span(u32)) Made = op(made.writer, opcode, of, operands);
+
+# An instruction of the function that gives no value.
+stmt (writer: Writer, opcode: u32, operands: Span(u32)) Writer = match (writer) {
+  Writer { next, globals, body = so_far } => Writer { next = next, globals = globals, body = put(so_far, opcode, operands) },
+};
+
+constant (writer: Writer, of: u32, word: u32) Made = match (writer) {
+  Writer { next, globals, body = so_far } => Made {
+    writer = Writer { next = next + 1, globals = put(globals, 43, i3(of, next, word)), body = so_far },
+    id = next,
+  },
+};
+
+# What a module has before its constants, for a kernel of `filled` loads:
+# that it is a shader with a `main` for compute, what its ids are decorated
+# with, and its types and variables.
+header (bound: u32, filled: u32) Span(u32) = flat(
+  span.appended(
+    array.span(
+      [
+        array.span([the(u32, 119734787), 65536, 0, bound, 0]),
+        ins(17, i1(1)),
+        ins(11, span.appended(i1(glsl), string("GLSL.std.450"))),
+        ins(14, i2(0, 1)),
+        ins(15, span.appended(span.appended(i2(5, entry_point), string("main")), i1(gid))),
+        ins(16, span.appended(i2(entry_point, 17), i3(64, 1, 1))),
+        ins(71, i3(gid, 11, 28)),
+        ins(71, i3(words, 6, 4)),
+        ins(72, i4(block, 0, 35, 0)),
+        ins(71, i2(block, 3)),
+      ],
+    ),
+    span.appended(
+      flat_pairs(span.build(usize(filled) + 1, lambda (index: usize) => bound_at(u32(index)))),
+      span.appended(
+        array.span(
+          [
+            ins(19, i1(void)),
+            ins(33, i2(function_type, void)),
+            ins(21, i3(uint, 32, 0)),
+            ins(22, i2(float, 32)),
+            ins(20, i1(truth)),
+            ins(23, i3(uint3, uint, 3)),
+            ins(32, i3(in_uint3, 1, uint3)),
+            ins(32, i3(in_uint, 1, uint)),
+            ins(29, i2(words, uint)),
+            ins(30, i2(block, words)),
+            ins(32, i3(in_block, 2, block)),
+            ins(32, i3(block_uint, 2, uint)),
+            ins(32, i3(local_float, 7, float)),
+            ins(32, i3(local_uint, 7, uint)),
+            ins(43, i3(uint, zero, 0)),
+            ins(43, i3(uint, one, 1)),
+            ins(59, i3(in_uint3, gid, 1)),
+          ],
+        ),
+        span.build(usize(filled) + 1, lambda (index: usize) => ins(59, i3(in_block, buffers + u32(index), 2))),
+      ),
+    ),
+  ),
+);
+
+# How a function starts: its `main`, and the two variables of a fold.
+function_start () Span(u32) = flat(
+  array.span(
+    [
+      ins(54, i4(void, entry_point, 0, function_type)),
+      ins(248, i1(entry)),
+      ins(59, i3(local_float, folding, 7)),
+      ins(59, i3(local_uint, along_axis, 7)),
+    ],
+  ),
+);
+
+# A buffer is in set 0, at the binding of its place.
+bound_at (index: u32) Span(Span(u32)) = array.span([ins(71, i3(buffers + index, 34, 0)), ins(71, i3(buffers + index, 33, index))]);
+
+ins (opcode: u32, operands: Span(u32)) Span(u32) = span.appended(i1(u32(span.len(operands) + 1) << 16 | opcode), operands);
+
+flat (parts: Span(Span(u32))) Span(u32) = span.fold(parts, the(Span(u32), span.empty()), span.appended);
+
+flat_pairs (parts: Span(Span(Span(u32)))) Span(Span(u32)) = span.fold(parts, the(Span(Span(u32)), span.empty()), span.appended);
+
+# A text as SPIR-V has one: its bytes four to a word, the first lowest, and
+# a zero byte after them.
+string (text: Text) Span(u32) = span.build(
+  span.len(text.bytes) / 4 + 1,
+  lambda (index: usize) => byte_at(text, 4 * index) | byte_at(text, 4 * index + 1) << 8 | byte_at(text, 4 * index + 2) << 16 | byte_at(text, 4 * index + 3) << 24,
+);
+
+byte_at (text: Text, index: usize) u32 = if (index < span.len(text.bytes)) u32(text.bytes[index]) else 0;
+
+#
+# A kernel
+#
+# Where a place is along each axis: the id of the number, or 0 where the
+# place is at 0 along it, as it is along an axis of extent 1.
+Coords = struct { writer: Writer, ids: Span(u32) };
+
+coords_from (so_far: Coords, place: u32, dims: Span(usize), steps: Span(usize), axis: usize) Coords =
+  if (axis >= span.len(dims))
+    so_far
+  else if (dims[axis] <= 1)
+    coords_from(so_far, place, dims, steps, axis + 1)
+  else (
+    step = constant(so_far.writer, uint, u32(steps[axis]));
+    over = if (steps[axis] == 1) Made { writer = step.writer, id = place } else op(step.writer, 134, uint, i2(place, step.id));
+    extent = constant(over.writer, uint, u32(dims[axis]));
+    along = if (axis == 0) Made { writer = extent.writer, id = over.id } else op(extent.writer, 137, uint, i2(over.id, extent.id));
+    coords_from(Coords { writer = along.writer, ids = span.set(so_far.ids, axis, along.id) }, place, dims, steps, axis + 1)
+  );
+
+# What a number is loaded by: the views, where the place is, and, in a fold,
+# how far along the folded axis it is.
+Scope = struct { loads: Span(View), coords: Span(u32), along: u32, axis: usize };
+
+# Which word of its buffer `view` has at the place.
+word_of (writer: Writer, view: View, scope: Scope) Made = (
+  based = word_from(constant(writer, uint, u32(view.offset)), view, scope, 0);
+  if (scope.along == 0 or view.pitch[scope.axis] == 0) based else moved(based, scope.along, view.pitch[scope.axis])
+);
+
+word_from (so_far: Made, view: View, scope: Scope, axis: usize) Made =
+  if (axis >= span.len(view.dims))
+    so_far
+  else if (scope.coords[axis] == 0 or view.pitch[axis] == 0)
+    word_from(so_far, view, scope, axis + 1)
+  else
+    word_from(moved(so_far, scope.coords[axis], view.pitch[axis]), view, scope, axis + 1);
+
+# `word`, and `pitch` for each of `count`.
+moved (word: Made, count: u32, pitch: usize) Made = (
+  by = constant(word.writer, uint, u32(pitch));
+  op_after(op(by.writer, 132, uint, i2(count, by.id)), 128, uint, i2(word.id, last_id))
+);
+
+# The number that `expr` is at the place.
+value_of (writer: Writer, expr: Expr, scope: Scope) Made = match (expr) {
+  Expr.Load { input } => (
+    word = word_of(writer, scope.loads[input], scope);
+    op_after(op_after(op(word.writer, 65, block_uint, i3(buffers + u32(input), zero, word.id)), 61, uint, i1(last_id)), 124, float, i1(last_id))
+  ),
+  Expr.Number { value } => constant(writer, float, math.f32_bits(value)),
+  Expr.Apply { f, operands } => (
+    first = value_of(writer, operands[0], scope);
+    if (span.len(operands) == 1)
+      applied(first.writer, f, i1(first.id))
+    else (
+      second = value_of(first.writer, operands[1], scope);
+      applied(second.writer, f, i2(first.id, second.id))
+    )
+  ),
+};
+
+applied (writer: Writer, f: Scalar, operands: Span(u32)) Made = match (f.emit) {
+  Emit.Instruction { opcode } => op(writer, opcode, float, operands),
+  Emit.Glsl { number } => op(writer, 12, float, span.appended(i2(glsl, number), operands)),
+  Emit.Compare { opcode } => (
+    holds = op(writer, opcode, truth, operands);
+    yes = constant(holds.writer, float, math.f32_bits(1.0));
+    no = constant(yes.writer, float, math.f32_bits(0.0));
+    op(no.writer, 169, float, i3(holds.id, yes.id, no.id))
+  ),
+};
+
+# `expr` at each of `extent` places along the folded axis, folded into one
+# number: a loop, with what it has folded so far in a variable.
+folded (writer: Writer, expr: Expr, scope: Scope, fold: Folding, extent: usize) Made = (
+  start = constant(writer, float, math.f32_bits(fold.f.start));
+  count = constant(start.writer, uint, u32(extent));
+  begun = stmt(
+    stmt(
+      stmt(
+        stmt(stmt(stmt(stmt(count.writer, 62, i2(folding, start.id)), 62, i2(along_axis, zero)), 249, i1(loop_head)), 248, i1(loop_head)),
+        246,
+        i3(loop_done, loop_continue, 0),
+      ),
+      249,
+      i1(loop_check),
+    ),
+    248,
+    i1(loop_check),
+  );
+  along = op(begun, 61, uint, i1(along_axis));
+  more = op(along.writer, 176, truth, i2(along.id, count.id));
+  inside = stmt(stmt(more.writer, 250, i3(more.id, loop_body, loop_done)), 248, i1(loop_body));
+  next = value_of(inside, expr, Scope { loads = scope.loads, coords = scope.coords, along = along.id, axis = fold.axis });
+  so_far = op(next.writer, 61, float, i1(folding));
+  stepped = applied(so_far.writer, scalar(fold.f.step), i2(so_far.id, next.id));
+  further = op(
+    stmt(stmt(stmt(stepped.writer, 62, i2(folding, stepped.id)), 249, i1(loop_continue)), 248, i1(loop_continue)),
+    128,
+    uint,
+    i2(along.id, one),
+  );
+  op(
+    stmt(stmt(stmt(further.writer, 62, i2(along_axis, further.id)), 249, i1(loop_head)), 248, i1(loop_done)),
+    61,
+    float,
+    i1(folding),
+  )
+);
+
+# The number `value` as the word at `place` of the buffer that is filled.
+stored (value: Made, filled: u32, place: u32) Writer = (
+  word = op(value.writer, 124, uint, i1(value.id));
+  target = op(word.writer, 65, block_uint, i3(buffers + filled, zero, place));
+  stmt(target.writer, 62, i2(target.id, word.id))
+);

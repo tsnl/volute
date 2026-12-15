@@ -51,11 +51,7 @@ placed_from [K: Type, V: Type] (
   index: usize,
 ) {Eq(K)} Map(K, V) = match (slots[index]) {
   Slot(K, V).Empty => Map(K, V) { slots = span.set(slots, index, Slot(K, V).Full { key = key, value = value }), count = count + 1 },
-  Slot(K, V).Full { key = held } =>
-    if (held == key)
-      Map(K, V) { slots = span.set(slots, index, Slot(K, V).Full { key = key, value = value }), count = count }
-    else
-      placed_from(slots, count, key, value, index + 1 & span.len(slots) - 1),
+  Slot(K, V).Full { key = held } => if (held == key) Map(K, V) { slots = span.set(slots, index, Slot(K, V).Full { key = key, value = value }), count = count } else placed_from(slots, count, key, value, index + 1 & span.len(slots) - 1),
 };
 
 found_from [K: Type, V: Type] (slots: Span(Slot(K, V)), key: K, index: usize) {Eq(K)} Option(V) = match (slots[index]) {

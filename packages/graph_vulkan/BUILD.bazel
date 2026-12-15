@@ -1,0 +1,52 @@
+load("//bazel:defs.bzl", "volute_library", "volute_test")
+
+filegroup(
+    name = "sources",
+    srcs = glob(["**/*.volute"]),
+    visibility = ["//tests:__pkg__"],
+)
+
+# A program of `graph`, run on a GPU. It is a package of its own, so that a
+# program that runs on the host alone links no Vulkan.
+volute_library(
+    name = "graph_vulkan",
+    srcs = glob(["src/**/*.volute"]),
+    visibility = ["//visibility:public"],
+    deps = [
+        "//packages/graph",
+        "//packages/vulkan",
+    ],
+)
+
+# A GPU works out what the host does. It runs where there is a Vulkan
+# driver, which `bazelisk test //...` does not ask for: name the test to run
+# it.
+volute_test(
+    name = "numbers_test",
+    src = "numbers.volute",
+    out = "numbers.out",
+    tags = ["manual"],
+    deps = [
+        ":graph_vulkan",
+        "//packages/graph",
+    ],
+)
+
+# Triangles drawn by an operator that only a GPU has, in a program whose
+# other steps any program has. Its shaders are compiled with
+# `glslc --target-env=vulkan1.3 corner.vert -o corner.vert.spv` and its like.
+volute_test(
+    name = "picture_test",
+    src = "picture.volute",
+    out = "picture.out",
+    data = [
+        "shaders/corner.vert.spv",
+        "shaders/pixel.frag.spv",
+    ],
+    tags = ["manual"],
+    deps = [
+        ":graph_vulkan",
+        "//packages/graph",
+        "//packages/vulkan",
+    ],
+)

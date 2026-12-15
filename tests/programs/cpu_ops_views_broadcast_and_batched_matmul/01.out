@@ -14,5 +14,6 @@ true
 %2 = made of 6
 %1 <- exp(sub(%0, %0)) over [2, 3]
 %2 <- add(mul(%1, %1), %1) over [2, 3]
+[2, 2]: 4 5 9 10 [2]: 3 8
 [3]: 3 4 -8
 a program is given a tensor of the kind and size of each of its params

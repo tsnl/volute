@@ -20,6 +20,8 @@ main () {IO} = (
   print(fmt("{} {}\n", told(result.map(ok, lambda (it: i32) => it + 1)), told(result.map(lost, lambda (it: i32) => it + 1))));
   print(fmt("{} {}\n", told(result.map_error(ok, text.len)), told(result.map_error(lost, text.len))));
   print(fmt("{} {} {}\n", told(result.then(ok, even_half)), told(result.then(result.then(result.then(ok, even_half), even_half), even_half)), told(result.then(lost, even_half))));
+  # Every value of several results, or the first error among them.
+  print(fmt("{} {}\n", sizes(result.all(array.span([ok, ok]))), sizes(result.all(array.span([ok, lost, even_half(3)])))));
   # A function that has an effect is called where there is a value, and only
   # there.
   _ = option.map(some, lambda (it: i32) {IO} => print(fmt("saw {}\n", it)));
@@ -39,6 +41,11 @@ half (it: i32) Option(i32) = if (it % 2 == 0) Option(i32).Some { value = it / 2 
 halved (it: Option(i32), times: i32) Option(i32) = if (times == 0) it else halved(option.then(it, half), times - 1);
 
 even_half (it: i32) Result(i32, Text) = if (it % 2 == 0) Result(i32, Text).Ok { value = it / 2 } else Result(i32, Text).Err { error = fmt("{} is odd", it) };
+
+sizes (it: Result(Span(i32), Text)) Text = match (it) {
+  Result(Span(i32), Text).Ok { value } => fmt("ok {}", span.len(value)),
+  Result(Span(i32), Text).Err { error } => fmt("err {}", error),
+};
 
 shown (it: Option(i32)) Text = match (it) {
   Option(i32).Some { value } => fmt("some {}", value),

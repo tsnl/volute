@@ -897,9 +897,11 @@ uses of it:
 | `std.span` | The prelude's `span`, and `build(count, item)`, which makes a span from a function of the index, `map`, `fold`, `each`, `position`, `find`, `any`, `all`, `contains` and `appended` |
 | `std.text` | The prelude's `text`, and `part`, `drop`, `starts_with`, `ends_with`, `find`, `find_from`, `contains`, `before`, `after`, `trimmed`, `split`, `lines`, `joined`, `lower`, `upper`, `parse_int`, `parse_base`, and a `Builder` that a text is written into with `put`, `put_text` and `put_char` |
 | `std.list` | `List(T)`, a list that is added to at its front: `empty`, `cons`, `of`, `to_span`, `is_empty`, `length`, `at`, `fold`, `map`, `keep`, `find`, `any`, `reversed` and `appended` |
-| `std.option`, `std.result` | `unwrap`, `unwrap_or`, `map` and `then` for an `Option` and for a `Result`, with `is_some`, `is_ok` and `map_error` |
-| `std.math` | `min`, `max` and `clamp` of anything that has an `Ord`, and the functions of C's `<math.h>` under its names: `sqrt` of an `f64`, `sqrtf` of an `f32` |
+| `std.option`, `std.result` | `unwrap`, `unwrap_or`, `map` and `then` for an `Option` and for a `Result`, with `is_some`, `is_ok`, `map_error`, and `result.all` for the values of a span of results |
+| `std.math` | `min`, `max` and `clamp` of anything that has an `Ord`, the functions of C's `<math.h>` under its names (`sqrt` of an `f64`, `sqrtf` of an `f32`), and `f32_bits` and `f32_of_bits` |
 | `std.ascii` | What character a byte is: `is_upper`, `is_lower`, `is_letter`, `is_digit`, `is_space`, `lower`, `upper` and `digit` |
+| `std.map`, `std.hash` | `Map(K, V)`, a map from keys to values that is added to in place where nothing else holds it: `empty`, `put`, `get`, `has` and `len`. A key has an `Eq` and a `Hash`, which the numbers and `Text` have, and `hash.mix` makes one for a value of several parts |
+| `std.reflect` | What a type is made of, below |
 | `std.fs` | Files, below |
 
 A module that imports `std.span` has it as `span`, with everything the
@@ -916,6 +918,35 @@ import {
 # `1, 4, 9` for `[1, 2, 3]`.
 squares (numbers: Span(i64)) Text = text.joined(span.map(numbers, lambda (n: i64) => fmt("{}", n * n)), ", ");
 ```
+
+### What a type is made of: `std.reflect`
+
+`reflect.of(T)` is an `Info`, a value that says what the type `T` is made of:
+
+```volute
+Info = enum {
+  Number { name: Text, size: usize },
+  Array { element: Arc(Info), count: usize, size: usize },
+  Struct { name: Text, fields: List(Field), size: usize },
+  Other { size: usize },
+};
+
+Field = struct { name: Text, offset: usize, info: Info };
+```
+
+A size and an offset are in bytes, as the type is laid out in memory, which is
+as C lays it out. A library that is given a type can so lay out a buffer of
+them, or name a struct's fields to a shader, as `graph` does:
+
+```volute
+Corner = struct { position: Arr(f32, 2), color: Arr(f32, 3) };
+
+# 20: a corner is five `f32`s, and its `color` is 8 bytes into it.
+stride = reflect.size_of(Corner);
+```
+
+The compiler says all of it. `of` is an ordinary function over a few
+intrinsics, and is compiled once for each type it is asked about.
 
 ### Files: `std.fs`
 

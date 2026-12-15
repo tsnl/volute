@@ -15,6 +15,7 @@ DATA = {
         "//benches:sources",
         "//examples:sources",
         "//packages/graph:sources",
+        "//packages/graph_vulkan:sources",
         "//packages/images:sources",
         "//packages/vulkan:sources",
         "//packages/xml:sources",

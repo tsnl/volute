@@ -1,7 +1,7 @@
-export { Program, Buffer, Source, View, Step, Folding, Expr, of, is_dense, shown }
+export { Program, Buffer, Source, View, Step, Folding, Expr, of, is_dense, is_given, length, kind_of, gathered, word_from, shown }
 
 import {
-  graph { Value, Node, Op, Scalar, Fold, Function, Custom, Kind, Data, alike, look, scalar, fold_of }
+  graph { Value, Node, Op, Scalar, Fold, Function, Custom, Kind, Data, Tensor, alike, look, scalar, fold_of }
   graph.shape
   graph.shape { numel, strides, swapped }
   std.list
@@ -73,6 +73,53 @@ of (outputs: Span(Value)) Program = (
 
 # Whether the numbers of a view are one after another in its buffer.
 is_dense (view: View) bool = view.pitch == strides(view.dims);
+
+# Whether `params` has a tensor of the kind and size of each param.
+is_given (program: Program, params: Span(Tensor)) bool = span.all(
+  program.buffers,
+  lambda (buffer: Buffer) => match (buffer.source) {
+    Source.Param { slot } => slot < span.len(params) and length(params[slot].data) == buffer.words and kind_of(params[slot].data) == buffer.kind,
+    _ => true,
+  },
+);
+
+length (data: Data) usize = match (data) {
+  Data.F32 { values } => span.len(values),
+  Data.I32 { values } => span.len(values),
+  Data.U32 { values } => span.len(values),
+};
+
+kind_of (data: Data) Kind = match (data) {
+  Data.F32 => Kind.F32,
+  Data.I32 => Kind.I32,
+  Data.U32 => Kind.U32,
+};
+
+# The numbers that `view` has of `data`, one after another.
+gathered (data: Data, view: View) Data = match (data) {
+  Data.F32 { values } => Data.F32 { values = gathered_of(values, view) },
+  Data.I32 { values } => Data.I32 { values = gathered_of(values, view) },
+  Data.U32 { values } => Data.U32 { values = gathered_of(values, view) },
+};
+
+gathered_of [T: Type] (values: Span(T), view: View) Span(T) =
+  if (view.offset == 0 and is_dense(view) and span.len(values) == numel(view.dims))
+    values
+  else (
+    steps = strides(view.dims);
+    span.build(numel(view.dims), lambda (index: usize) => values[word_from(view, view.dims, steps, index, 0, view.offset)])
+  );
+
+# Where in its buffer `view` has the number at the place `index` of a grid of
+# the shape `dims`, which passes over `steps` numbers along each axis.
+word_from (
+  view: View,
+  dims: Span(usize),
+  steps: Span(usize),
+  index: usize,
+  axis: usize,
+  word: usize,
+) usize = if (axis >= span.len(dims)) word else word_from(view, dims, steps, index, axis + 1, word + index / steps[axis] % dims[axis] * view.pitch[axis]);
 
 # A program as text, a line for each buffer and each step.
 shown (program: Program) Text = text.joined(
