@@ -23,7 +23,7 @@ from .llvm_abi import (
     byte_gep,
     emit_call,
     incompatible_extern,
-    llvm_return,
+    llvm_fn_return,
     llvm_scalar,
     param_types,
     stack_padding,
@@ -72,7 +72,7 @@ class Runtime:
     def declare_functions(self) -> None:
         for fn in self.program.functions:
             params = param_types(fn) + [I64] * self.win64_pad.get(fn.name, 0)
-            ret = llvm_return(fn.result_scalar)
+            ret = llvm_fn_return(fn)
             if fn.export is None:
                 params += stack_padding(params, self.program.config)
             ir_fn = VoluteFunction(

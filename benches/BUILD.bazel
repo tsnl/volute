@@ -4,6 +4,9 @@ exports_files(["run_bench.py"])
 
 filegroup(
     name = "sources",
-    srcs = ["//benches/fibonacci:sources"],
+    srcs = [
+        "//benches/fibonacci:sources",
+        "//benches/list:sources",
+    ],
     visibility = ["//tests:__pkg__"],
 )
