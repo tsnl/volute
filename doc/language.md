@@ -900,7 +900,7 @@ uses of it:
 | `std.option`, `std.result` | `unwrap`, `unwrap_or`, `map` and `then` for an `Option` and for a `Result`, with `is_some`, `is_ok`, `map_error`, and `result.all` for the values of a span of results |
 | `std.math` | `min`, `max` and `clamp` of anything that has an `Ord`, the functions of C's `<math.h>` under its names (`sqrt` of an `f64`, `sqrtf` of an `f32`), and `f32_bits` and `f32_of_bits` |
 | `std.ascii` | What character a byte is: `is_upper`, `is_lower`, `is_letter`, `is_digit`, `is_space`, `lower`, `upper` and `digit` |
-| `std.map`, `std.hash` | `Map(K, V)`, a map from keys to values that is added to in place where nothing else holds it: `empty`, `put`, `get`, `has` and `len`. A key has an `Eq` and a `Hash`, which the numbers and `Text` have, and `hash.mix` makes one for a value of several parts |
+| `std.map`, `std.hash` | `Map(K, V)`, a map from keys to values that is added to in place where nothing else holds it: `empty`, `put`, `get`, `has` and `len`. A key has an `Eq` and a `Hash`, which the numbers and `Text` have, and `hash.mix` makes one for a value of several parts, and `hash.of_bytes` one for a span of bytes |
 | `std.reflect` | What a type is made of, below |
 | `std.fs` | Files, below |
 

@@ -64,8 +64,9 @@ corners in is.
 
 ## Programs
 
-`graph.program.of(values)` lowers the values that are wanted, and all they
-are made of, to a `Program`: buffers, and the steps that fill them in order.
+`graph.program.of(nodes)` lowers the values that are wanted, the `.node` of
+each flow, and all they are made of, to a `Program`: buffers, and the steps
+that fill them in order.
 
 - A value that only places numbers otherwise is a view of the buffer they are
   in: an offset, and a pitch for each axis, of 0 along an axis that is
@@ -89,7 +90,15 @@ buffer and each step:
 `graph.cpu.run(program, params)` runs a program on the host, where `params`
 are a `Tensor` for each param, in order, and gives a `Tensor` for each value
 that was wanted. It gives an error where the params are not of the kinds and
-sizes of the program's, or a step has no form on the host.
+sizes of the program's, or a step has no form on the host. `graph.tensor`
+makes a tensor of numbers in a shape, and `graph.numbers` gives back the
+`f32`s of one. For `y` above:
+
+```volute
+lowered = program.of(span.only(y.node));
+given = span.only(graph.tensor(array.span([the(f32, 1.0), 2.0, 3.0, 4.0, 5.0, 6.0]), array.span([the(usize, 2), 3])));
+worked = graph.numbers(result.unwrap(cpu.run(lowered, given))[0].data);
+```
 
 ## Slopes
 
@@ -98,6 +107,9 @@ with each number of `x`, and `grads(loss, xs)` the same for each of `xs`, in
 one walk back. A slope is a value of the same graph: it is lowered and run as
 any other, with the values it is worked out with, and has a slope of its own.
 A function of numbers says its slope where it is written, and so does a fold.
+A value made by `slice` or `field`, or by an operator of a program's own, has
+no slope: `grad` of a loss made of one ends the program, whatever it is taken
+with respect to.
 
 ## On a GPU
 
