@@ -705,21 +705,16 @@ def fold_intrinsic(primitive: Supplied, arguments: tuple[Value, ...]) -> Value |
             if at >= len(items):
                 raise StaticTrap(f"index {at} is past the end of {len(items)} items")
             return items[at]
-        case "type_kind" | "type_name" | "type_count", (type_,):
-            made = made_of(type_)
-            if made is None:
-                return None
-            match primitive.name:
-                case "type_kind":
-                    return Lit(made.kind, "usize")
-                case "type_name":
-                    return Lit(made.name.encode(), BYTES)
-                case _:
-                    return Lit(made.count, "usize")
-        case "type_part" | "type_part_name", (type_, Lit(value=int() as at)):
-            made = made_of(type_)
-            if made is None:
-                return None
+        case "type_kind", (type_,) if (made := made_of(type_)) is not None:
+            return Lit(made.kind, "usize")
+        case "type_name", (type_,) if (made := made_of(type_)) is not None:
+            return Lit(made.name.encode(), BYTES)
+        case "type_count", (type_,) if (made := made_of(type_)) is not None:
+            return Lit(made.count, "usize")
+        case "type_part" | "type_part_name", (
+            type_,
+            Lit(value=int() as at),
+        ) if (made := made_of(type_)) is not None:
             if at >= len(made.parts):
                 raise StaticTrap(f"{describe(type_)} has no part {at}")
             name, part = made.parts[at]
@@ -731,13 +726,17 @@ def fold_intrinsic(primitive: Supplied, arguments: tuple[Value, ...]) -> Value |
 @dataclass(frozen=True, slots=True)
 class MadeOf:
     """What a type is made of, as `std.reflect` tells a program: the kind of
-    type it is, its name, how many elements or fields it has, and each
-    field's name and type. An array has one part, which every element is."""
+    type it is, the name of a number or a struct, the length of an array, and
+    each part's name and type. An array has one part, which every element is."""
 
     kind: int
-    name: str
-    count: int
-    parts: tuple[tuple[str, Value], ...]
+    name: str = ""
+    parts: tuple[tuple[str, Value], ...] = ()
+    length: int = 0
+
+    @property
+    def count(self) -> int:
+        return self.length if self.kind == AN_ARRAY else len(self.parts)
 
 
 # The kinds of type that `std.reflect` tells apart.
@@ -750,20 +749,20 @@ def made_of(type_: Value) -> MadeOf | None:
         case PrimValue(primitive=TypeFormer(name=name), arguments=()) if (
             name in SCALARS
         ):
-            return MadeOf(A_NUMBER, name, 0, ())
+            return MadeOf(A_NUMBER, name)
         case PrimValue(primitive=TypeFormer(name="Arr"), arguments=(element, length)):
             match force(length):
                 case Lit(value=int() as count):
-                    return MadeOf(AN_ARRAY, "Arr", count, (("", element),))
+                    return MadeOf(AN_ARRAY, parts=(("", element),), length=count)
                 case _:
                     return None
         case DataValue(node=Data(kind="struct", name=name)):
             parts = tuple((decl.text, part) for decl, part, _ in field_types(type_, 0))
-            return MadeOf(A_STRUCT, name, len(parts), parts)
+            return MadeOf(A_STRUCT, name, parts)
         case _ if is_neutral(type_):
             return None
         case _:
-            return MadeOf(ANOTHER, describe(type_), 0, ())
+            return MadeOf(ANOTHER)
 
 
 def fold_binary(primitive: BinaryOperation, left: Lit, right: Lit) -> Lit:
