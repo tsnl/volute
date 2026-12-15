@@ -82,7 +82,8 @@ that fill them in order.
   product of stretched views, summed along one axis: one step.
 
 `graph.program.shown(program)` writes a program as text, a line for each
-buffer and each step:
+buffer and each step. For `graph.matmul(a, b)`, where `a` is param 0, of
+shape [2, 3], and `b` is param 1, of shape [3, 2]:
 
 ```
 %0 = param 0 of 6
