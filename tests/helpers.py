@@ -130,15 +130,10 @@ def parse(text: str) -> ast.File:
 
 
 def run_unittest() -> None:
-    """Run `unittest.main()`, honoring Bazel's `TEST_SHARD_INDEX` / `TEST_TOTAL_SHARDS`."""
+    """`unittest.main()`, running only this shard's tests when Bazel shards them."""
     if status_file := os.environ.get("TEST_SHARD_STATUS_FILE"):
         Path(status_file).touch()
-    total = int(os.environ.get("TEST_TOTAL_SHARDS", "1"))
-    index = int(os.environ.get("TEST_SHARD_INDEX", "0"))
-    loader: unittest.TestLoader = (
-        ShardedTestLoader(index, total) if total > 1 else unittest.defaultTestLoader
-    )
-    unittest.main(testLoader=loader)
+    unittest.main(testLoader=ShardTestLoader())
 
 
 #
@@ -146,19 +141,13 @@ def run_unittest() -> None:
 #
 
 
-class ShardedTestLoader(unittest.TestLoader):
-    def __init__(self, shard_index: int, total_shards: int) -> None:
-        super().__init__()
-        self._shard_index = shard_index
-        self._total_shards = total_shards
+class ShardTestLoader(unittest.TestLoader):
+    """Every `TEST_TOTAL_SHARDS`th test of each class, from `TEST_SHARD_INDEX`."""
 
     def getTestCaseNames(self, testCaseClass: type[unittest.TestCase]) -> list[str]:
-        names = list(super().getTestCaseNames(testCaseClass))
-        return [
-            name
-            for i, name in enumerate(names)
-            if i % self._total_shards == self._shard_index
-        ]
+        index = int(os.environ.get("TEST_SHARD_INDEX", "0"))
+        total = int(os.environ.get("TEST_TOTAL_SHARDS", "1"))
+        return list(super().getTestCaseNames(testCaseClass))[index::total]
 
 
 PARSER = cst_gen.Parser()
