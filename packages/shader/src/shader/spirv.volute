@@ -332,14 +332,7 @@ no_leaves (writer: Writer) Wrote = Wrote { writer = writer, written = Written.Le
 # The numbers and vectors that a value of `ty` is made of, in order: what
 # the writer keeps it as. A part with no layout is one, which the writer
 # reports where it declares its type.
-leaves_of (ty: Ty) Span(Ty) = match (ty) {
-  Ty.Scalar => span.only(ty),
-  Ty.Vector => span.only(ty),
-  Ty.Array { element, count } => flat(span.build(count, lambda (_: usize) => leaves_of(element[0]))),
-  Ty.Struct { parts } => flat(span.map(parts, leaves_of)),
-  Ty.Unstaged => span.only(ty),
-  _ => span.empty(),
-};
+leaves_of (ty: Ty) Span(Ty) = span.map(placed_of(ty, 0), lambda (it: Placed) => it.ty);
 
 # The leaves of the input `index` of `it`, read where they are not yet.
 input_ids (writer: Writer, it: Node, inputs: Span(Written), index: usize) Many = ids_of(writer, inputs[index], look(it.inputs[index]).ty);
