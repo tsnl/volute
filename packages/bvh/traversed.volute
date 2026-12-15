@@ -1,0 +1,236 @@
+# The walks of a built tree find what testing every triangle finds: the
+# same triangle at the same place, over seeded triangles and over a box,
+# with a cut, with single-sided triangles met from both sides, and where
+# triangles meet.
+
+import {
+  bvh
+  bvh { Ray, Hit, tested, single_sided, none, built, closest_here, occluded_here, brute_closest }
+  std.span
+}
+
+main () {IO} = (
+  keep = lambda (_: u32, _: f32, _: f32) => false;
+  triangles = seeded(1000);
+  rays = span.build(10000, seeded_ray);
+  print(fmt("seeded triangles: {}\n", compared(triangles, rays, keep)));
+  print(fmt("seeded triangles, cut where u is below 0.5: {}\n", compared(triangles, rays, lambda (_: u32, u: f32, _: f32) => u < 0.5)));
+  box = boxed(0);
+  one_sided = boxed(single_sided);
+  outside = span.build(10000, from_outside);
+  inside = span.build(10000, from_inside);
+  print(fmt("a box from outside: {}\n", compared(box, outside, keep)));
+  print(fmt("a box from inside: {}\n", compared(box, inside, keep)));
+  print(fmt("a single-sided box from outside: {}\n", compared(one_sided, outside, keep)));
+  print(fmt("a single-sided box from inside: {}\n", compared(one_sided, inside, keep)));
+  print(fmt("a box at its corners and edges from outside: {}\n", compared(box, span.build(10000, at_edge), keep)));
+  outward = span.build(26, from_middle_through);
+  inward = span.build(26, from_outside_through);
+  print(fmt("a box from its middle through its corners, edges and faces: {}\n", compared(box, outward, keep)));
+  print(fmt("a single-sided box from its middle through its corners, edges and faces: {}\n", compared(one_sided, outward, keep)));
+  print(fmt("a box from outside through its corners, edges and faces: {}\n", compared(box, inward, keep)));
+  print(fmt("a single-sided box from outside through its corners, edges and faces: {}\n", compared(one_sided, inward, keep)))
+);
+
+#
+# Hits, compared
+#
+Scene = struct { positions: Span(f32), corners: Span(u32), flags: Span(u32) };
+
+Cut = Fn (triangle: u32, u: f32, v: f32) bool;
+
+# How many of `rays` hit; whether the walks find what testing each triangle
+# finds; whether each hit is where its `t`, `u` and `v` say; and whether
+# every hit counts, which a hit on a single-sided triangle from behind, or
+# on a tested one where `cut` cuts it, does not.
+compared (scene: Scene, rays: Span(Ray), cut: Cut) Text = (
+  tree = built(scene.positions, scene.corners, scene.flags);
+  brute = span.map(rays, lambda (ray: Ray) => brute_closest(scene.positions, scene.corners, scene.flags, ray, cut));
+  fmt(
+    "{} of {} rays hit; the walks find the same: {}; each hit is where t, u and v say: {}; every hit counts: {}",
+    hit_count(brute),
+    span.len(rays),
+    each_holds(
+      span.len(rays),
+      lambda (index: usize) => closest_here(tree, rays[index], cut) == brute[index] and occluded_here(tree, rays[index], cut) == (brute[index].triangle != none),
+    ),
+    each_holds(span.len(rays), lambda (index: usize) => is_placed(scene, rays[index], brute[index])),
+    each_holds(span.len(rays), lambda (index: usize) => counts(scene, rays[index], brute[index], cut)),
+  )
+);
+
+hit_count (found: Span(Hit)) usize = span.fold(found, 0, lambda (so_far: usize, hit: Hit) => if (hit.triangle == none) so_far else so_far + 1);
+
+# Whether `holds` holds for each index below `count`.
+each_holds (count: usize, holds: Fn (index: usize) bool) bool = count == 0 or holds(count - 1) and each_holds(count - 1, holds);
+
+# Whether `hit` is a miss, or its place at `u` and `v` on its triangle is
+# within a hundred-thousandth of its place at `t` along the ray.
+is_placed (scene: Scene, ray: Ray, hit: Hit) bool =
+  hit.triangle == none or (
+    a = corner(scene, 3 * usize(hit.triangle));
+    e = from_to(a, corner(scene, 3 * usize(hit.triangle) + 1));
+    f = from_to(a, corner(scene, 3 * usize(hit.triangle) + 2));
+    on_triangle = [a[0] + hit.u * e[0] + hit.v * f[0], a[1] + hit.u * e[1] + hit.v * f[1], a[2] + hit.u * e[2] + hit.v * f[2]];
+    along_ray = [ray.origin[0] + hit.t * ray.direction[0], ray.origin[1] + hit.t * ray.direction[1], ray.origin[2] + hit.t * ray.direction[2]];
+    off = from_to(on_triangle, along_ray);
+    magnitude(off[0]) < 1e-05 and magnitude(off[1]) < 1e-05 and magnitude(off[2]) < 1e-05
+  );
+
+# Whether `hit` is a miss, or meets a single-sided triangle against its
+# normal, and is not cut where its triangle is tested.
+counts (scene: Scene, ray: Ray, hit: Hit, cut: Cut) bool =
+  hit.triangle == none or (
+    flags = scene.flags[usize(hit.triangle)];
+    (flags & single_sided == 0 or facing(scene, ray, usize(hit.triangle)) < 0.0) and (flags & tested == 0 or !cut(hit.triangle, hit.u, hit.v))
+  );
+
+# The direction of `ray` dotted with (b - a) × (c - a) of the scene's
+# triangle `triangle`.
+facing (scene: Scene, ray: Ray, triangle: usize) f32 = (
+  a = corner(scene, 3 * triangle);
+  e = from_to(a, corner(scene, 3 * triangle + 1));
+  f = from_to(a, corner(scene, 3 * triangle + 2));
+  d = ray.direction;
+  d[0] * (e[1] * f[2] - e[2] * f[1]) + d[1] * (e[2] * f[0] - e[0] * f[2]) + d[2] * (e[0] * f[1] - e[1] * f[0])
+);
+
+corner (scene: Scene, index: usize) Arr(f32, 3) = (
+  at = 3 * usize(scene.corners[index]);
+  [scene.positions[at], scene.positions[at + 1], scene.positions[at + 2]]
+);
+
+#
+# Scenes and rays
+#
+# `count` triangles, each a tenth wide at most, at seeded places in the
+# unit cube, flagged by their index: none, tested, single-sided, or both.
+seeded (count: usize) Scene = Scene {
+  positions = span.build(
+    9 * count,
+    lambda (index: usize) => random(u32(index / 9 * 3 + index % 3)) * 0.9 + random(u32(16 * count + index)) * 0.1,
+  ),
+  corners = span.build(3 * count, lambda (index: usize) => u32(index)),
+  flags = span.build(count, lambda (index: usize) => u32(index % 4)),
+};
+
+# The cube of the glTF sample Box, whose corner `i` is at 0.5 along the
+# axes of the bits of `i` and at -0.5 along the others, with each face's
+# corners counter-clockwise seen from outside.
+boxed (flags: u32) Scene = Scene {
+  positions = span.build(24, lambda (index: usize) => f32(index / 3 >> index % 3 & 1) - 0.5),
+  corners = array.span([the(u32, 0), 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5]),
+  flags = span.alloc(12, flags),
+};
+
+# A ray from a seeded place about the unit cube toward one in it. Some run
+# along an axis, some start after 0, some end, and some are of no length.
+seeded_ray (index: usize) Ray = (
+  seed = u32(8 * index);
+  origin = seeded_point(seed, -0.5, 2.0);
+  t_min = if (index % 3 == 0) random(seed + 6) * 0.5 else 0.0;
+  Ray {
+    origin = origin,
+    t_min = t_min,
+    direction = aimed(index, from_to(origin, seeded_point(seed + 3, 0.0, 1.0))),
+    t_max =
+      if (index % 50 == 0)
+        t_min
+      else if (index % 4 == 0)
+        random(seed + 7) * 1.5
+      else
+        infinity,
+  }
+);
+
+# A ray from a seeded place outside the box toward one about its middle.
+from_outside (index: usize) Ray = (
+  seed = u32(8 * index + 100000);
+  origin = seeded_outside(seed);
+  Ray { origin = origin, t_min = 0.0, direction = aimed(index, from_to(origin, seeded_point(seed + 3, -0.6, 1.2))), t_max = infinity }
+);
+
+# A ray from a seeded place inside the box.
+from_inside (index: usize) Ray = (
+  seed = u32(8 * index + 200000);
+  Ray { origin = seeded_point(seed, -0.4, 0.8), t_min = 0.0, direction = aimed(index, seeded_point(seed + 3, -0.5, 1.0)), t_max = infinity }
+);
+
+# A ray from a seeded place outside the box toward a seeded place on one of
+# its edges, or for every other ray, toward one of its corners.
+at_edge (index: usize) Ray = (
+  seed = u32(8 * index + 300000);
+  origin = seeded_outside(seed);
+  point = seeded_point(seed + 3, -0.5, 1.0);
+  free = if (index % 2 == 1) index / 2 % 3 else 3;
+  Ray { origin = origin, t_min = 0.0, direction = from_to(origin, [edged(point, 0, free), edged(point, 1, free), edged(point, 2, free)]), t_max = infinity }
+);
+
+# The coordinate `axis` of `point`, moved out to the box's nearer face
+# across it unless the axis is `free`.
+edged (point: Arr(f32, 3), axis: usize, free: usize) f32 =
+  if (axis == free)
+    point[axis]
+  else if (point[axis] < 0.0)
+    -0.5
+  else
+    0.5;
+
+# A ray from the box's middle through `toward(index)`.
+from_middle_through (index: usize) Ray = Ray { origin = [0.0, 0.0, 0.0], t_min = 0.0, direction = toward(index), t_max = infinity };
+
+# A ray from twice as far out as `toward(index)`, through it toward the
+# box's middle.
+from_outside_through (index: usize) Ray = (
+  point = toward(index);
+  Ray { origin = [2.0 * point[0], 2.0 * point[1], 2.0 * point[2]], t_min = 0.0, direction = [-point[0], -point[1], -point[2]], t_max = infinity }
+);
+
+# Each of the 27 points whose coordinates are -0.5, 0 or 0.5, by `index` in
+# base 3, but the middle: the box's corners, and the middles of its edges
+# and of its faces, where triangles meet.
+toward (index: usize) Arr(f32, 3) = (
+  point = if (index < 13) index else index + 1;
+  [f32(point % 3) * 0.5 - 0.5, f32(point / 3 % 3) * 0.5 - 0.5, f32(point / 9) * 0.5 - 0.5]
+);
+
+# A seeded place on the cube of side 3 about the box.
+seeded_outside (seed: u32) Arr(f32, 3) = (
+  start = seeded_point(seed, -1.0, 2.0);
+  out = 1.5 / magnitude(start[longest_axis(start)]);
+  [start[0] * out, start[1] * out, start[2] * out]
+);
+
+# A seeded point of the cube from `low` to `low + width` on each axis.
+seeded_point (seed: u32, low: f32, width: f32) Arr(f32, 3) = [low + random(seed) * width, low + random(seed + 1) * width, low + random(seed + 2) * width];
+
+from_to (a: Arr(f32, 3), b: Arr(f32, 3)) Arr(f32, 3) = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+
+# `direction`, or for every tenth ray, its part along the axis it runs most
+# along.
+aimed (index: usize, direction: Arr(f32, 3)) Arr(f32, 3) = if (index % 10 != 0) direction else along(direction, longest_axis(direction));
+
+along (direction: Arr(f32, 3), axis: usize) Arr(f32, 3) = [if (axis == 0) direction[0] else 0.0, if (axis == 1) direction[1] else 0.0, if (axis == 2) direction[2] else 0.0];
+
+longest_axis (direction: Arr(f32, 3)) usize = (
+  x = magnitude(direction[0]);
+  y = magnitude(direction[1]);
+  z = magnitude(direction[2]);
+  if (x >= y and x >= z)
+    0
+  else if (y >= z)
+    1
+  else
+    2
+);
+
+magnitude (x: f32) f32 = if (x < 0.0) -x else x;
+
+infinity = the(f32, 1.0 / 0.0);
+
+# A number in [0, 1) from `seed`, by the PCG hash.
+random (seed: u32) f32 = (
+  state = seed * 747796405 + 2891336453;
+  word = (state >> (state >> 28) + 4 ^ state) * 277803737;
+  f32((word >> 22 ^ word) >> 8) / 16777216.0
+);

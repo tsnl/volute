@@ -22,3 +22,11 @@ volute_test(
     out = "built.out",
     deps = [":bvh"],
 )
+
+# The walks find what testing every triangle finds.
+volute_test(
+    name = "traversed_test",
+    src = "traversed.volute",
+    out = "traversed.out",
+    deps = [":bvh"],
+)
