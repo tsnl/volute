@@ -1,0 +1,74 @@
+load("@rules_cc//cc:defs.bzl", "cc_binary")
+load("@rules_python//python:defs.bzl", "py_binary")
+load("//bazel:defs.bzl", "volute_binary", "volute_test")
+
+filegroup(
+    name = "sources",
+    srcs = glob(["*.volute"]),
+    visibility = ["//benches:__pkg__"],
+)
+
+BENCHMARKS = [
+    ("iter", "bench_iter", 1),
+    ("fast", "bench_fast", 2),
+    ("fast_iter", "bench_fast_iter", 3),
+    ("naive", "bench_naive", 4),
+]
+
+[
+    volute_binary(
+        name = name + "_volute",
+        src = "fibonacci.volute",
+        entry = entry,
+    )
+    for name, entry, _ in BENCHMARKS
+]
+
+config_setting(
+    name = "opt_mode",
+    values = {"compilation_mode": "opt"},
+)
+
+[
+    cc_binary(
+        name = name + "_c",
+        srcs = ["fibonacci.c"],
+        copts = [
+            "-std=c11",
+            "-DBENCH_MODE=%d" % mode,
+        ] + select({
+            ":opt_mode": ["-O3"],
+            "//conditions:default": [],
+        }),
+    )
+    for name, _, mode in BENCHMARKS
+]
+
+# Fast correctness check run by `bazelisk test //...`.
+volute_test(
+    name = "verify_test",
+    src = "fibonacci.volute",
+    entry = "verify",
+    out = "verify.out",
+)
+
+# `bazelisk run -c opt //benches/fibonacci:run` times every Volute vs C pair.
+py_binary(
+    name = "run",
+    srcs = ["//benches:run_bench.py"],
+    args = [
+        arg
+        for name, _, _ in BENCHMARKS
+        for arg in (
+            name,
+            "$(rootpath :%s_volute)" % name,
+            "$(rootpath :%s_c)" % name,
+        )
+    ],
+    data = [
+        ":%s_%s" % (name, lang)
+        for name, _, _ in BENCHMARKS
+        for lang in ("volute", "c")
+    ],
+    main = "//benches:run_bench.py",
+)
