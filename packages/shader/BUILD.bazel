@@ -74,3 +74,13 @@ volute_error_test(
     error = "missing-implementation",
     deps = [":shader"],
 )
+
+# Schedules as text: what moves before a loop or a branch and what stays
+# where it is used, and a chain of states that forks, or that an arm takes
+# from before its branch, refused.
+volute_test(
+    name = "schedule_test",
+    src = "schedule.volute",
+    out = "schedule.out",
+    deps = [":shader"],
+)

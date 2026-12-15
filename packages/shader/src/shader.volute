@@ -3,7 +3,8 @@
 # the shader works out; arithmetic, comparisons and parts of one make the
 # nodes of the graph, folding what is known as they are made. Effects take
 # a `State` and give the next, and regions are functions that `branch` and
-# `loop` call.
+# `loop` call. A stage, such as `compute`, gives a `Shader`: what it works
+# out, from its entry.
 
 export {
   Kind,
@@ -81,6 +82,17 @@ export {
   read,
   store,
   unpacked,
+  Invocation,
+  Workgroups,
+  Subgroups,
+  Compute,
+  Stage,
+  Shader,
+  compute,
+  entry_of,
+  arm_of,
+  top_of,
+  carried_of,
 }
 
 import {
@@ -301,10 +313,10 @@ Next (S: Type) = struct { state: State, next: Rep(S), again: Rep(bool) };
 # from a state of its own, with it as its region's. A loop gives a state of
 # its own, so no two loops' bodies start from one state.
 loop [S: Type, E: Type] (state: State, start: Rep(S), step: Fn (State, Rep(S)) {E | Scope} Next(S)) {E} After(S) = (
-  top = State { node = node(Op.Top, array.span([state.node, start.node]), Ty.State) };
+  top = State { node = top_value(state.node, start.node) };
   stepped = (
     impl _ = Scope { here = top };
-    step(top, rep(node(Op.Carried, span.only(top.node), look(start.node).ty)))
+    step(top, rep(carried_value(top.node, look(start.node).ty)))
   );
   made = node(Op.Loop, array.span([state.node, start.node, stepped.state.node, stepped.next.node, stepped.again.node]), look(start.node).ty);
   After(S) { state = state_of(made), value = rep(made) }
@@ -341,6 +353,63 @@ store [T: Type] (state: State, to: Rep(Writable(T)), at: Rep(u32), value: Rep(T)
 # word that its offset puts it at, as `std.reflect` lays `T` out. Its
 # numbers are `f32`s, `i32`s and `u32`s, a word each.
 unpacked [T: Type] (words: Rep(Address(u32)), at: Rep(u32)) Rep(T) = rep(unpacked_value(words, at, ty_of(T)));
+
+# Where an invocation of a compute stage is: its number, counting along x
+# and then y; its place on the 2-D grid of a batch; its workgroup's number
+# and place, whose z counts a batch; its number in the workgroup; and its
+# subgroup and its lane in it.
+Invocation = struct {
+  index: u32,
+  global: Arr(u32, 2),
+  group_index: u32,
+  group: Arr(u32, 3),
+  local_index: u32,
+  subgroup: u32,
+  lane: u32,
+};
+
+# A compute stage's workgroup: its size, and the bytes of workgroup memory it
+# may have.
+Workgroups = struct { size: Arr(u32, 2), shared_bytes: u32 };
+
+# How many invocations a subgroup of the device has.
+Subgroups = struct { size: u32 };
+
+# What the code of a compute stage may ask of where it runs.
+Compute = struct { impl workgroups: Workgroups, impl subgroups: Subgroups };
+
+# What runs a shader, with what its pipeline must know of it: a compute
+# stage's workgroup size.
+Stage = enum { Compute { size: Arr(u32, 2) } };
+
+# A stage and what it works out: of a compute stage, its last state.
+Shader = struct { stage: Stage, results: Span(Value) };
+
+# The compute stage of `body` in workgroups of `size`, from the stage's
+# entry, given the invocation, which takes the entry as every input of a
+# stage does, and the push constants, an `R`, which every stage is given.
+compute (R: Type, size: Arr(u32, 2), device: Subgroups, body: Fn (State, Rep(Invocation), Rep(R)) {Compute, Scope} State) Shader = (
+  stage = Stage.Compute { size = size };
+  entry = entry_of(stage);
+  impl _ = Compute { workgroups = Workgroups { size = size, shared_bytes = least_shared_bytes }, subgroups = device };
+  impl _ = Scope { here = entry };
+  done = body(entry, rep(node(Op.Input { slot = 0 }, span.only(entry.node), ty_of(Invocation))), rep(node(Op.Pushed, span.empty(), ty_of(R))));
+  Shader { stage = stage, results = span.only(done.node) }
+);
+
+# The state that a stage starts from.
+entry_of (stage: Stage) State = match (stage) {
+  Stage.Compute => State { node = node(Op.Entry { stage = 0 }, span.empty(), Ty.State) },
+};
+
+# The state that the arm `side` of the branch `made` starts from.
+arm_of (made: Value, side: u32) Value = arm_value(look(made).inputs[1], look(made).inputs[0], side);
+
+# The state that the body of the loop `made` starts from, and its value
+# there.
+top_of (made: Value) Value = top_value(look(made).inputs[0], look(made).inputs[1]);
+
+carried_of (made: Value) Value = carried_value(top_of(made), look(made).ty);
 
 #
 # Operators
@@ -439,7 +508,13 @@ unary [T: Type] (f: Function, it: Rep(T)) Rep(T) = rep(applied(f, span.only(it.n
 impl _ = Eq(State) { eq (a, b) = a.node == b.node };
 
 # The state that an arm of a branch starts from: the first arm's `side` is 0.
-arm_start (state: State, condition: Rep(bool), side: u32) State = State { node = node(Op.Arm { side = side }, array.span([condition.node, state.node]), Ty.State) };
+arm_start (state: State, condition: Rep(bool), side: u32) State = State { node = arm_value(state.node, condition.node, side) };
+
+arm_value (state: Value, condition: Value, side: u32) Value = node(Op.Arm { side = side }, array.span([condition, state]), Ty.State);
+
+top_value (state: Value, start: Value) Value = node(Op.Top, array.span([state, start]), Ty.State);
+
+carried_value (top: Value, ty: Ty) Value = node(Op.Carried, span.only(top), ty);
 
 in_arm [T: Type, E: Type] (start: State, body: Fn (State) {E | Scope} After(T)) {E} After(T) = (
   impl _ = Scope { here = start };
@@ -448,6 +523,12 @@ in_arm [T: Type, E: Type] (start: State, body: Fn (State) {E | Scope} After(T)) 
 
 # The state after a region or an effect that gives a value.
 state_of (made: Value) State = State { node = node(Op.StateOf, span.only(made), Ty.State) };
+
+#
+# Stages
+#
+# The workgroup memory that every Vulkan device has.
+least_shared_bytes = the(u32, 16384);
 
 #
 # Walks of a layout

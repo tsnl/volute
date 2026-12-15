@@ -26,6 +26,7 @@ export {
   ordered,
   evaluated,
   shown,
+  shown_line,
   shown_ty,
   shown_known,
 }
@@ -59,8 +60,11 @@ Node = struct { op: Op, inputs: Span(Value), ty: Ty, hash: u64 };
 
 derive(Eq)
 Op = enum {
-  # The `slot`th value that the stage is given.
+  # The `slot`th value that the stage is given: a stage's own input takes
+  # its entry.
   Input { slot: u32 },
+  # The push constants, which every stage of a pipeline is given.
+  Pushed,
   # A number, as the bits of its kind.
   Constant { bits: u64 },
   # A function of the table, of the inputs.
@@ -252,7 +256,16 @@ evaluated [E: Type] (order: Order, given: Fn (node: Node) {E} Known) {E} Span(Kn
 # made of: `%2 = add(%0, %1)`.
 shown (roots: Span(Value)) Text = (
   order = ordered(roots);
-  text.joined(span.build(span.len(order.nodes), lambda (at: usize) => line(at, order.nodes[at], order.inputs[at])), "\n")
+  text.joined(span.build(span.len(order.nodes), lambda (at: usize) => shown_line(at, order.nodes[at], order.inputs[at])), "\n")
+);
+
+# The line of the `at`th node, `it`, of the nodes at `inputs`:
+# `%2 = add(%0, %1)`.
+shown_line (at: usize, it: Node, inputs: Span(usize)) Text = fmt(
+  "%{} = {}{}",
+  at,
+  op_text(it),
+  if (span.len(inputs) == 0) "" else fmt("({})", text.joined(span.map(inputs, lambda (input: usize) => fmt("%{}", input)), ", ")),
 );
 
 shown_ty (ty: Ty) Text = match (ty) {
@@ -307,6 +320,7 @@ key (op: Op) u64 = match (op) {
   Op.Load => 17,
   Op.Read => 18,
   Op.Store => 19,
+  Op.Pushed => 20,
 };
 
 # An op's tag, stirred before what it holds is mixed in: `hash.mix(1, 4)`
@@ -467,13 +481,6 @@ worked_at [E: Type] (it: Node, inputs: Span(Known), given: Fn (node: Node) {E} K
 #
 # Text
 #
-line (at: usize, it: Node, inputs: Span(usize)) Text = fmt(
-  "%{} = {}{}",
-  at,
-  op_text(it),
-  if (span.len(inputs) == 0) "" else fmt("({})", text.joined(span.map(inputs, lambda (input: usize) => fmt("%{}", input)), ", ")),
-);
-
 op_text (it: Node) Text = match (it.op) {
   Op.Input { slot } => fmt("input {}: {}", slot, shown_ty(it.ty)),
   Op.Constant { bits } => shown_known(Known.Number { kind = kind_of(it.ty), bits = bits }),
@@ -494,6 +501,7 @@ op_text (it: Node) Text = match (it.op) {
   Op.Load => "load",
   Op.Read => "read",
   Op.Store => "store",
+  Op.Pushed => fmt("pushed: {}", shown_ty(it.ty)),
 };
 
 # `-0` for the `f32` below zero that the runtime writes as `0`.
