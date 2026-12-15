@@ -27,25 +27,35 @@ impl _ = Area(Shape) {
 
 List (T: Type) = enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
 
-total [T: Type] (items: Arc(List(T)), acc: f32) {Area(T)} f32 = match (arc.get(items)) {
-  List(T).Nil => acc,
-  List(T).Cons { head, tail } => total(tail, acc + area(head)),
-};
+cons [T: Type] (head: T, tail: Arc(List(T))) Arc(List(T)) = arc.new(
+  List(T).Cons { head = head, tail = tail },
+);
+
+total [T: Type] (items: Arc(List(T))) {Area(T)} f32 = (
+  go (rest: Arc(List(T)), acc: f32) {Area(T)} f32 = match (arc.get(rest)) {
+    List(T).Nil => acc,
+    List(T).Cons { head, tail } => go(tail, acc + area(head)),
+  };
+  go(items, 0.0)
+);
 
 main () {IO} = (
   size = Vec2 { x = 3.0, y = 4.0 }:scale(2.0);
-  rest = arc.new(List(Shape).Cons { head = Shape.Rect { size = size }, tail = arc.new(List(Shape).Nil) });
-  shapes = arc.new(List(Shape).Cons { head = Shape.Circle { radius = 2.0 }, tail = rest });
-  print(fmt("size={} total={}\n", size, total(shapes, 0.0)))
+  shapes = cons(
+    Shape.Circle { radius = 2.0 },
+    cons(Shape.Rect { size = size }, arc.new(List(Shape).Nil)),
+  );
+  print(fmt("size={} total={}\n", size, total(shapes)))
 );
 ```
 
-- **Everything is a value**: a function, a type and a typeclass are all bound
-  with `name = value;`, and a function may put its parameters before the `=`.
-  `Box (T: Type) = struct { value: T };` is a function from a type to a type, and `Box(i32)` is a type, written as the
-  call it is. A typeclass is a function from a type to a struct of functions,
-  an instance is a value offered with `impl`, and a curly parameter `{...}` is
-  found by search.
+- **Everything is a value**: values and types are bound with `name = value;`,
+  and functions put their parameters and result type before `=`:
+  `scale (v: Vec2, k: f32) Vec2 = ...;` (with `lambda` for anonymous function
+  values and `Pi` for function types). In a block, a function defined this way
+  sees its own name and may call itself. `Box (T: Type) = struct { value: T };`
+  is a function from a type to a type, so `Box(i32)` is a type written as a
+  call, and a typeclass is a function from a type to a struct of functions.
 - **Static values**: a type may mention a value, as `Arr(f32, n)` does, and
   what a type mentions is known while compiling. A function is compiled once
   for each combination of static arguments, and checked once, where it is
@@ -60,10 +70,10 @@ main () {IO} = (
   and recursion that ends in a constructor, such as `map` over a list, runs in
   O(1) stack. A function is a value too, holding what it mentions.
 - **Unified implicits & effects**: typeclass instances and effect handlers share
-  one mechanism — second-class curly parameters `{...}`, `|` context
-  combination, and `impl` providers. Host effects require `{IO}` (erased at run
-  time); pure functions need none and may run while compiling; `trust`
-  discharges `IO` while forwarding user effects.
+  one mechanism: values offered with `impl`, requested in second-class curly
+  parameters `{...}` found by search, and combined with `|`. Host effects
+  require `{IO}` (erased at run time); pure functions need none and may run
+  while compiling; `trust` discharges `IO` while forwarding user effects.
 - **Static guarantees**: generic code is held to what its `{...}` implicits
   give it; `match` is exhaustive; `perceus.verify` statically checks ownership
   balance on every path; the grammar is LR(1) but for one conflict, a
@@ -142,8 +152,9 @@ Bazel's platform sets the `cfg(os = ..., arch = ...)` a program is compiled
 for, and `select()` picks a C library for a platform. The toolchain
 cross-compiles from any of them: `bazelisk build
 --platforms=@llvm//platforms:windows_x86_64 //examples:hello_world` writes a
-Windows executable. CI builds and runs programs on x86-64 Linux, aarch64 Linux
-and aarch64 macOS; Windows executables build, but have never run.
+Windows executable. CI builds and runs programs on x86-64 Linux, aarch64 Linux,
+aarch64 macOS, and x86-64 Windows; aarch64 Windows executables cross-compile,
+with no CI runner.
 
 `bazelisk run //src/volute:volutec -- compile FILE.volute -o OUT` writes
 `OUT.ast`, `OUT.ll`, `OUT_ffi.c` and `OUT.h`; `--target <triple>` picks the
