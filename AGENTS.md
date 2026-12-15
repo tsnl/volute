@@ -186,8 +186,9 @@ library (the prelude and `std`), and the packages listed in its `deps`:
 -   `tests/test_backend.py` — end-to-end elaboration, specialization, ANF, LLVM IR, and ABI tests (4-way sharded).
 -   `tests/helpers.py`, `tests/fuzz.py` (`//tests:fuzz`) — shared test helpers and random program fuzzer.
 -   `tests/programs/` — end-to-end native `volute_test` programs covering language features, Perceus/TRMC, fibers,
-    packages, and C FFI (`counter.c`, `enum_abi.c`, `guard.c`, `host_ref.c`, `narrow_ints.c`), and the
-    `volute_error_test` programs listed in its `ERRORS`, each with the diagnostic code it must fail to compile with.
+    packages, and C FFI (`counter.c`, `enum_abi.c`, `guard.c`, `half_floats.c`, `host_ref.c`, `narrow_ints.c`), and
+    the `volute_error_test` programs listed in its `ERRORS`, each with the diagnostic code it must fail to compile
+    with.
 -   `tests/c/` — C-to-Volute interop test (`caller.c` calling `volute_cc_library` target `quotient`).
 -   `examples/` — runnable tutorial programs (`hello_world`, `fibonacci`, `arrays_records`, `generics`, `shapes`,
     `traits`), each with a golden `.out` `volute_test`.
