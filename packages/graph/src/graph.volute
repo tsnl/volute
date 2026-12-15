@@ -295,6 +295,12 @@ impl _ = Neg(Value, Value) { neg (a) = mapped(Function.Neg, a) };
 # The node that a value is.
 look (value: Value) Node = arc.get(value.held);
 
+# The node of a value that arithmetic is on, which is of `f32`s.
+operand (value: Value) Node = (
+  it = look(value);
+  if (it.kind != Kind.F32) trap() else it
+);
+
 Node = struct { op: Op, inputs: Span(Value), shape: Span(usize), kind: Kind, hash: u64 };
 
 derive(Eq)
@@ -393,18 +399,18 @@ sliced (it: Value, axis: usize, start: usize, count: usize) Value = (
 like (it: Value, value: f32) Value = node(Op.Fill { value = value }, span.empty(), look(it).shape, Kind.F32);
 
 # `f` of each number.
-mapped (f: Function, it: Value) Value = if (look(it).kind != Kind.F32) trap() else node(Op.Map { f = f }, span.only(it), look(it).shape, Kind.F32);
+mapped (f: Function, it: Value) Value = node(Op.Map { f = f }, span.only(it), operand(it).shape, Kind.F32);
 
 # `f` of each number of `a` and the one of `b` in its place, each stretched
 # to the shape of both.
 mapped_with (f: Function, a: Value, b: Value) Value = (
-  dims = broadcast(look(a).shape, look(b).shape);
-  if (look(a).kind != Kind.F32 or look(b).kind != Kind.F32) trap() else node(Op.Map { f = f }, array.span([stretched(a, dims), stretched(b, dims)]), dims, Kind.F32)
+  dims = broadcast(operand(a).shape, operand(b).shape);
+  node(Op.Map { f = f }, array.span([stretched(a, dims), stretched(b, dims)]), dims, Kind.F32)
 );
 
 folded (f: Folder, it: Value, axis: usize) Value = (
-  whole = look(it);
-  if (whole.kind != Kind.F32 or axis >= span.len(whole.shape)) trap() else node(Op.Reduce { f = f, axis = axis }, span.only(it), span.set(whole.shape, axis, 1), Kind.F32)
+  whole = operand(it);
+  if (axis >= span.len(whole.shape)) trap() else node(Op.Reduce { f = f, axis = axis }, span.only(it), span.set(whole.shape, axis, 1), Kind.F32)
 );
 
 key (op: Op) u64 = match (op) {
