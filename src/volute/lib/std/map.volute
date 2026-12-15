@@ -5,6 +5,7 @@ export { Map, empty, len, put, get, has }
 import {
   prelude.core { Option, Eq }
   std.hash { Hash }
+  std.option
   std.span
 }
 
@@ -28,10 +29,7 @@ put [K: Type, V: Type] (it: Map(K, V), key: K, value: V) {Hash(K), Eq(K)} Map(K,
 # What is under `key`.
 get [K: Type, V: Type] (it: Map(K, V), key: K) {Hash(K), Eq(K)} Option(V) = if (it.count == 0) Option(V).None else found_from(it.slots, key, home(it.slots, key));
 
-has [K: Type, V: Type] (it: Map(K, V), key: K) {Hash(K), Eq(K)} bool = match (get(it, key)) {
-  Option(V).Some => true,
-  Option(V).None => false,
-};
+has [K: Type, V: Type] (it: Map(K, V), key: K) {Hash(K), Eq(K)} bool = option.is_some(get(it, key));
 
 #
 # Slots
