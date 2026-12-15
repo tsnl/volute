@@ -1,4 +1,4 @@
-export { Gpu, open, Operator, Bound, Compiled, compile, run, memory_type, shader_stage }
+export { Gpu, open, Operator, Bound, Compiled, compile, run, memory_for, shader_stage }
 
 import {
   graph { Tensor, Data, Kind }
@@ -120,12 +120,17 @@ run (compiled: Compiled, params: Span(Tensor)) {IO} Result(Span(Tensor), Text) =
   ),
 );
 
-# The first memory type among `allowed` that is all of `wanted`.
-memory_type (gpu: Gpu, allowed: u32, wanted: vulkan.MemoryPropertyFlags) u32 = memory_type_from(
-  vulkan.get_physical_device_memory_properties(gpu.physical_device),
-  allowed,
-  wanted,
-  0,
+# Memory that is what `needed` asks for, of the first type that is all of
+# `wanted`.
+memory_for (gpu: Gpu, needed: vulkan.MemoryRequirements, wanted: vulkan.MemoryPropertyFlags) {IO} vulkan.DeviceMemory = check(
+  vulkan.allocate_memory(
+    gpu.device,
+    vulkan.MemoryAllocateInfo {
+      next = vulkan.absent(),
+      allocation_size = needed.size,
+      memory_type_index = memory_type_from(vulkan.get_physical_device_memory_properties(gpu.physical_device), needed.memory_type_bits, wanted, 0),
+    },
+  ),
 );
 
 # A stage of a pipeline that runs the SPIR-V `code` from its `main`.
@@ -217,21 +222,11 @@ held_for (gpu: Gpu, of: Buffer) {IO} Held = (
       },
     ),
   );
-  needed = vulkan.get_buffer_memory_requirements(gpu.device, buffer);
-  memory = check(
-    vulkan.allocate_memory(
-      gpu.device,
-      vulkan.MemoryAllocateInfo {
-        next = vulkan.absent(),
-        allocation_size = needed.size,
-        # The host maps it, and need not flush what it writes.
-        memory_type_index = memory_type(
-          gpu,
-          needed.memory_type_bits,
-          vulkan.memory_property_host_visible | vulkan.memory_property_host_coherent,
-        ),
-      },
-    ),
+  # The host maps it, and need not flush what it writes.
+  memory = memory_for(
+    gpu,
+    vulkan.get_buffer_memory_requirements(gpu.device, buffer),
+    vulkan.memory_property_host_visible | vulkan.memory_property_host_coherent,
   );
   check(vulkan.bind_buffer_memory(gpu.device, buffer, memory, 0));
   held = Held { buffer = buffer, memory = memory };

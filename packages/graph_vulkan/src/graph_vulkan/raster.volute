@@ -4,7 +4,7 @@ import {
   graph
   graph { Flow, Custom }
   graph.shape { numel }
-  graph_vulkan { Gpu, Operator, Bound, memory_type, shader_stage }
+  graph_vulkan { Gpu, Operator, Bound, memory_for, shader_stage }
   std.list
   std.reflect
   std.reflect { Info }
@@ -223,17 +223,7 @@ image_of (gpu: Gpu, extent: vulkan.Extent2D) {IO} vulkan.Image = (
       },
     ),
   );
-  needed = vulkan.get_image_memory_requirements(gpu.device, image);
-  memory = check(
-    vulkan.allocate_memory(
-      gpu.device,
-      vulkan.MemoryAllocateInfo {
-        next = vulkan.absent(),
-        allocation_size = needed.size,
-        memory_type_index = memory_type(gpu, needed.memory_type_bits, vulkan.memory_property_device_local),
-      },
-    ),
-  );
+  memory = memory_for(gpu, vulkan.get_image_memory_requirements(gpu.device, image), vulkan.memory_property_device_local);
   check(vulkan.bind_image_memory(gpu.device, image, memory, 0));
   image
 );
