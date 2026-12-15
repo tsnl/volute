@@ -1,0 +1,15 @@
+# Numbers of two types compared are an error while compiling: no instance of
+# `Compare(Rep(f32), Rep(u32))`.
+
+import {
+  shader
+  shader { Op, Rep, field, lt }
+  std.span
+}
+
+Sums = struct { total: f32, count: u32 };
+
+main () {IO} = (
+  given = the(Rep(Sums), shader.rep(shader.node(Op.Input { slot = 0 }, span.empty(), shader.ty_of(Sums))));
+  print(shader.shown(span.only(lt(field(given, "total"), field(given, "count")).node)))
+);

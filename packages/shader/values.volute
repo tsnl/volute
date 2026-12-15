@@ -1,0 +1,40 @@
+# Staged values as text: what folds as it is made, a value made twice as one
+# node, vectors one node a function, parts by name, and `mixed`.
+
+import {
+  shader
+  shader { Op, Rep, Value, constant, field, with, zero, select, lt, eq, mixed, dot, normalized, array_of, joined, single }
+  std.span
+}
+
+Particle = struct { position: Arr(f32, 3), weight: f32, id: u32 };
+
+main () {IO} = (
+  x = input(f32, 0);
+  print(shown("a function of constants, and x times 1", constant(the(f32, 2.0)) * 3.0 + x * 1.0));
+  print(fmt("x times 2, made twice, is one value: {}\n", (x * 2.0).node == (x * 2.0).node));
+  doubled = x * 2.0;
+  print(shown("a value used twice is one node", doubled * doubled + doubled));
+  print(shown("a host number beside a staged one takes its type", lt(x, 2.0)));
+  print(shown("x + 0.0 and x * 0.0 are kept", x + 0.0 + x * 0.0));
+  i = input(u32, 1);
+  print(shown("of integers, i + 0, 0 + i, i * 0 and i / 1 fold", (i + 0) * (0 + i) + i * 0 + i / 1));
+  print(shown("a choice on a constant is its arm", select(eq(constant(the(u32, 3)), 3), x, x * 4.0)));
+  print(shown("a choice on a staged condition", select(lt(x, 1.0), x, -x)));
+  v = input(Arr(f32, 3), 2);
+  w = input(Arr(f32, 3), 3);
+  print(shown("vectors, a node a function", normalized(v + w * 2.0) * dot(v, w) * x));
+  print(shown("a vector of constants folds", array_of(3, span.build(3, lambda (at: usize) => constant(f32(at)))) * 2.0 + v));
+  print(shown("joined, and a part of what was just made", joined(v, single(x))[3] + joined(v, single(x))[0]));
+  print(shown("an element at a staged place, read as a buffer's is", v[i]));
+  made = with(with(zero(Particle), "weight", x), "id", i);
+  print(shown("a field just put in, and a part of a field of zeros", field(made, "weight") + (field(made, "position") + v)[1]));
+  a = input(Particle, 4);
+  b = input(Particle, 5);
+  print(shown("particles mixed: the position as one vector, the weight, and a's id", mixed(a, b, x)))
+);
+
+# The `slot`th value given, a `T`.
+input (T: Type, slot: u32) Rep(T) = shader.rep(shader.node(Op.Input { slot = slot }, span.empty(), shader.ty_of(T)));
+
+shown [T: Type] (title: Text, it: Rep(T)) Text = fmt("{}:\n{}\n\n", title, shader.shown(span.only(it.node)));

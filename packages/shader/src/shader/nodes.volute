@@ -2,10 +2,32 @@
 # it is laid out; and the graph of them in order, as text, and worked out on
 # the host.
 
-export { Value, Node, Op, Ty, node, look, ty_of, Order, ordered, evaluated, shown, shown_ty, shown_known }
+export {
+  Value,
+  Node,
+  Op,
+  Ty,
+  node,
+  look,
+  ty_of,
+  applied,
+  part_value,
+  with_value,
+  zero_value,
+  select_value,
+  arrayed,
+  element_value,
+  replaced_value,
+  Order,
+  ordered,
+  evaluated,
+  shown,
+  shown_ty,
+  shown_known,
+}
 
 import {
-  shader.functions { Kind, Function, Known, kind_name, name_of, worked_out }
+  shader.functions { Kind, Function, Known, kind_name, name_of, worked_out, parts_of, bits_of }
   std.hash
   std.hash { Hash }
   std.list
@@ -39,6 +61,19 @@ Op = enum {
   Constant { bits: u64 },
   # A function of the table, of the inputs.
   Apply { f: Function },
+  # A part of a vector, an array or a struct, at a place the host knows.
+  Part { index: usize },
+  # The first input with its part at `index` the second.
+  With { index: usize },
+  # The value of the node's type that is all zeros.
+  Zero,
+  # A vector, an array or a struct of the inputs, in order.
+  Composite,
+  # An array's element at the place the second input is, which is in it.
+  Element,
+  # An array with its element at the place the second input is, which is in
+  # it, the third input.
+  Replaced,
 };
 
 # How a value is laid out, which the writer declares. An array of two to
@@ -73,6 +108,70 @@ look (value: Value) Node = arc.get(value.held);
 # How a `T` is laid out: what `std.reflect` says of it. An enum, `Span`,
 # `Text`, `Arc`, `Ptr`, a function or a number no shader has is `Unstaged`.
 ty_of (T: Type) Ty = ty_in(reflect.of(T), "it");
+
+# `f` of `inputs`, giving a value of `ty`. Only what is exact folds: a
+# function of constants, by the table; `x * 1`, `1 * x` and `x / 1`; and of
+# integers, `x + 0`, `0 + x` and `x * 0`. `x + 0.0` is not `x` at `-0.0`, nor
+# `x * 0.0` zero at infinity.
+applied (f: Function, inputs: Span(Value), ty: Ty) Value =
+  if (span.all(inputs, is_constant))
+    constant_of(worked_out(f, span.map(inputs, known_of)), ty)
+  else if ((f == Function.Mul or f == Function.Div) and is_one(inputs[1]))
+    inputs[0]
+  else if (f == Function.Mul and is_one(inputs[0]))
+    inputs[1]
+  else if (f == Function.Add and is_integer(ty) and is_zero(inputs[1]))
+    inputs[0]
+  else if (f == Function.Add and is_integer(ty) and is_zero(inputs[0]))
+    inputs[1]
+  else if (f == Function.Mul and is_integer(ty) and (is_zero(inputs[0]) or is_zero(inputs[1])))
+    zero_value(ty)
+  else
+    node(Op.Apply { f = f }, inputs, ty);
+
+# The part at `index` of `whole`: what was put there, where `whole` was just
+# made of its parts.
+part_value (whole: Value, index: usize) Value = match (look(whole).op) {
+  Op.With { index = at } => if (at == index) look(whole).inputs[1] else part_value(look(whole).inputs[0], index),
+  Op.Composite => look(whole).inputs[index],
+  Op.Zero => zero_value(part_ty(look(whole).ty, index)),
+  _ => node(Op.Part { index = index }, span.only(whole), part_ty(look(whole).ty, index)),
+};
+
+# `whole` with `part` at `index`, whose type it takes there.
+with_value (whole: Value, index: usize, part: Value) Value = node(Op.With { index = index }, array.span([whole, part]), with_part(look(whole).ty, index, look(part).ty));
+
+# All zeros: a number is the constant 0.
+zero_value (ty: Ty) Value = match (ty) {
+  Ty.Scalar => node(Op.Constant { bits = 0 }, span.empty(), ty),
+  _ => node(Op.Zero, span.empty(), ty),
+};
+
+# `yes` where `condition` holds and `no` where it does not, both worked out.
+select_value (condition: Value, yes: Value, no: Value) Value = match (look(condition).op) {
+  Op.Constant { bits } => if (bits == 0) no else yes,
+  _ => applied(Function.Select, array.span([yes, no, condition]), look(yes).ty),
+};
+
+# An array of `parts`, of their type: a vector, where they are numbers.
+arrayed (parts: Span(Value)) Value = node(Op.Composite, parts, vector_or_array(look(parts[0]).ty, span.len(parts)));
+
+# The element of `whole`, an array of `count`, at `at`: read at `min(at,
+# count - 1)`, and zero past the end.
+element_value (whole: Value, at: Value, count: usize) Value = (
+  read = match (look(last_in(at, count)).op) {
+    Op.Constant { bits } => part_value(whole, usize(bits)),
+    _ => node(Op.Element, array.span([whole, last_in(at, count)]), part_ty(look(whole).ty, 0)),
+  };
+  select_value(is_in(at, count), read, zero_value(look(read).ty))
+);
+
+# `whole`, an array of `count`, with `value` at `at`, where `at` is in it.
+replaced_value (whole: Value, at: Value, value: Value, count: usize) Value = select_value(
+  is_in(at, count),
+  node(Op.Replaced, array.span([whole, last_in(at, count), value]), look(whole).ty),
+  whole,
+);
 
 # The nodes that some values are made of, each once and after the nodes it
 # is made of; where among them each node's inputs are, and the values.
@@ -137,6 +236,12 @@ key (op: Op) u64 = match (op) {
   Op.Input { slot } => tagged(1, u64(slot)),
   Op.Constant { bits } => tagged(2, bits),
   Op.Apply { f } => tagged(3, hash.of_bytes(name_of(f).bytes)),
+  Op.Part { index } => tagged(4, u64(index)),
+  Op.With { index } => tagged(5, u64(index)),
+  Op.Zero => 6,
+  Op.Composite => 7,
+  Op.Element => 8,
+  Op.Replaced => 9,
 };
 
 # An op's tag, stirred before what it holds is mixed in: `hash.mix(1, 4)`
@@ -150,6 +255,71 @@ ty_hash (ty: Ty) u64 = match (ty) {
   Ty.Struct { parts, size } => span.fold(parts, tagged(3, u64(size)), lambda (so_far: u64, part: Ty) => hash.mix(so_far, ty_hash(part))),
   _ => hash.of_bytes(shown_ty(ty).bytes),
 };
+
+#
+# Folding
+#
+# Whether a value is known when the shader is built: a constant, zeros, or
+# made of such values.
+is_constant (value: Value) bool = match (look(value).op) {
+  Op.Constant => true,
+  Op.Zero => true,
+  Op.Composite => span.all(look(value).inputs, is_constant),
+  _ => false,
+};
+
+# A constant value, as the host holds it.
+known_of (value: Value) Known = match (look(value).op) {
+  Op.Constant { bits } => Known.Number { kind = scalar_kind(look(value).ty), bits = bits },
+  Op.Zero => zero_known(look(value).ty),
+  Op.Composite => Known.Parts { parts = span.map(look(value).inputs, known_of) },
+  _ => trap(),
+};
+
+# The constant of `ty` that the host holds as `it`.
+constant_of (it: Known, ty: Ty) Value = match (it) {
+  Known.Number { bits } => node(Op.Constant { bits = bits }, span.empty(), ty),
+  Known.Parts { parts } => node(Op.Composite, span.build(span.len(parts), lambda (at: usize) => constant_of(parts[at], part_ty(ty, at))), ty),
+};
+
+zero_known (ty: Ty) Known = match (ty) {
+  Ty.Scalar { kind } => Known.Number { kind = kind, bits = 0 },
+  Ty.Vector { kind, count } => Known.Parts { parts = span.alloc(count, Known.Number { kind = kind, bits = 0 }) },
+  Ty.Array { element, count } => Known.Parts { parts = span.alloc(count, zero_known(element[0])) },
+  Ty.Struct { parts } => Known.Parts { parts = span.map(parts, zero_known) },
+  _ => Known.Parts { parts = span.empty() },
+};
+
+# A number 1, of its kind.
+is_one (value: Value) bool = match (look(value).op) {
+  Op.Constant { bits } => match (look(value).ty) {
+    Ty.Scalar { kind = Kind.F32 } => bits == 1065353216,
+    Ty.Scalar { kind = Kind.I32 } => bits == 1,
+    Ty.Scalar { kind = Kind.U32 } => bits == 1,
+    _ => false,
+  },
+  _ => false,
+};
+
+is_zero (value: Value) bool = match (look(value).op) {
+  Op.Constant { bits } => bits == 0,
+  _ => false,
+};
+
+# Numbers or vectors of `i32` or `u32`.
+is_integer (ty: Ty) bool = match (ty) {
+  Ty.Scalar { kind } => kind == Kind.I32 or kind == Kind.U32,
+  Ty.Vector { kind } => kind == Kind.I32 or kind == Kind.U32,
+  _ => false,
+};
+
+# Whether `at` is a place of an array of `count`; and the place that it is
+# read at, which is.
+is_in (at: Value, count: usize) Value = applied(Function.Lt, array.span([at, u32_value(count)]), Ty.Scalar { kind = Kind.Bool });
+
+last_in (at: Value, count: usize) Value = applied(Function.Min, array.span([at, u32_value(count - 1)]), Ty.Scalar { kind = Kind.U32 });
+
+u32_value (it: usize) Value = node(Op.Constant { bits = u64(it) }, span.empty(), Ty.Scalar { kind = Kind.U32 });
 
 #
 # Types
@@ -189,6 +359,20 @@ scalar_kind (ty: Ty) Kind = match (ty) {
   _ => trap(),
 };
 
+part_ty (whole: Ty, index: usize) Ty = match (whole) {
+  Ty.Struct { parts } => parts[index],
+  Ty.Vector { kind } => Ty.Scalar { kind = kind },
+  Ty.Array { element } => element[0],
+  _ => trap(),
+};
+
+# A struct's type with the part at `index` of the type `part`, which may be
+# one that only an operation makes.
+with_part (whole: Ty, index: usize, part: Ty) Ty = match (whole) {
+  Ty.Struct { parts, offsets, size } => if (parts[index] == part) whole else Ty.Struct { parts = span.set(parts, index, part), offsets = offsets, size = size },
+  _ => whole,
+};
+
 #
 # Order
 #
@@ -218,6 +402,12 @@ known_from [E: Type] (order: Order, given: Fn (node: Node) {E} Known, at: usize,
 worked_at [E: Type] (it: Node, inputs: Span(Known), given: Fn (node: Node) {E} Known) {E} Known = match (it.op) {
   Op.Constant { bits } => Known.Number { kind = scalar_kind(it.ty), bits = bits },
   Op.Apply { f } => worked_out(f, inputs),
+  Op.Part { index } => parts_of(inputs[0])[index],
+  Op.With { index } => Known.Parts { parts = span.set(parts_of(inputs[0]), index, inputs[1]) },
+  Op.Zero => zero_known(it.ty),
+  Op.Composite => Known.Parts { parts = inputs },
+  Op.Element => parts_of(inputs[0])[usize(bits_of(inputs[1]))],
+  Op.Replaced => Known.Parts { parts = span.set(parts_of(inputs[0]), usize(bits_of(inputs[1])), inputs[2]) },
   _ => given(it),
 };
 
@@ -235,6 +425,12 @@ op_text (it: Node) Text = match (it.op) {
   Op.Input { slot } => fmt("input {}: {}", slot, shown_ty(it.ty)),
   Op.Constant { bits } => shown_known(Known.Number { kind = scalar_kind(it.ty), bits = bits }),
   Op.Apply { f } => name_of(f),
+  Op.Part { index } => fmt("part {}", index),
+  Op.With { index } => fmt("with {}", index),
+  Op.Zero => fmt("zero: {}", shown_ty(it.ty)),
+  Op.Composite => "composite",
+  Op.Element => "element",
+  Op.Replaced => "replaced",
 };
 
 # `-0` for the `f32` below zero that the runtime writes as `0`.

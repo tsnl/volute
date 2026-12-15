@@ -2,7 +2,7 @@
 # each out: what folds constants, `shader.evaluated` and `graph.cpu` use.
 # Where GPUs leave a result undefined, it is defined here once.
 
-export { Kind, Function, Known, kind_name, name_of, worked_out }
+export { Kind, Function, Known, kind_name, name_of, worked_out, parts_of, bits_of }
 
 import {
   std.math
