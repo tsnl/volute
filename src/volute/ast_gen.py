@@ -2,7 +2,6 @@
 
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
-from pathlib import Path
 from typing import cast
 
 import tree_sitter
@@ -77,19 +76,14 @@ def lower_file(file: cst.File) -> File:
 
 
 #
-# Cfg filtering and include_str/include_bytes resolution
+# Cfg filtering
 #
 
 
 def select_file(file: File, config: vocab.BuildConfig) -> File:
-    """Validate all `cfg(...)` predicates in `file`, drop inactive imports and
-    bindings, and load `include_str(...)` files referenced by active bindings."""
+    """Validate all `cfg(...)` predicates in `file` and drop inactive imports and bindings."""
     imports = tuple(imp for imp in file.imports if cfg_matches(imp.cfgs, config))
-    bindings = tuple(
-        replace(b, value=resolve_includes(b.value, file.loc.source))
-        for b in file.bindings
-        if cfg_matches(b.cfgs, config)
-    )
+    bindings = tuple(b for b in file.bindings if cfg_matches(b.cfgs, config))
     return replace(file, imports=imports, bindings=bindings)
 
 
@@ -125,185 +119,6 @@ def cfg_matches(cfgs: tuple[CfgPredicate, ...], config: vocab.BuildConfig) -> bo
                     f"unknown cfg key {pred.key!r}; expected 'os' or 'arch'",
                 )
     return matched
-
-
-def resolve_includes(expr: ExprNode, file: source.File) -> ExprNode:
-    match expr:
-        case IncludeStrExpr(path=path, text=None):
-            return replace(expr, text=load_included_str(file, path, expr.loc))
-        case IncludeBytesExpr(path=path, data=None):
-            return replace(expr, data=load_included(file, path, expr.loc))
-        case (
-            LiteralExpr()
-            | NameExpr()
-            | ExternStructExpr()
-            | IncludeStrExpr()
-            | IncludeBytesExpr()
-        ):
-            return expr
-        case LambdaExpr(
-            square=square, round=round_, curly=curly, result=result, body=body
-        ):
-            return replace(
-                expr,
-                square=resolve_params(square, file),
-                round=resolve_params(round_, file) if round_ is not None else None,
-                curly=resolve_params(curly, file) if curly is not None else None,
-                result=resolve_includes(result, file) if result is not None else None,
-                body=resolve_includes(body, file),
-            )
-        case PiExpr(square=square, round=round_, curly=curly, result=result):
-            return replace(
-                expr,
-                square=resolve_params(square, file),
-                round=resolve_params(round_, file) if round_ is not None else None,
-                curly=resolve_params(curly, file),
-                result=resolve_includes(result, file),
-            )
-        case CallExpr(function=function, arguments=arguments):
-            return replace(
-                expr,
-                function=resolve_includes(function, file),
-                arguments=tuple(resolve_includes(a, file) for a in arguments),
-            )
-        case FieldExpr(receiver=receiver):
-            return replace(expr, receiver=resolve_includes(receiver, file))
-        case IndexExpr(receiver=receiver, index=index):
-            return replace(
-                expr,
-                receiver=resolve_includes(receiver, file),
-                index=resolve_includes(index, file),
-            )
-        case ConstructionExpr(type=type_, fields=fields):
-            return replace(
-                expr,
-                type=resolve_includes(type_, file),
-                fields=tuple(
-                    replace(f, value=resolve_includes(f.value, file)) for f in fields
-                ),
-            )
-        case StructExpr(fields=fields):
-            return replace(
-                expr,
-                fields=tuple(
-                    replace(f, type=resolve_includes(f.type, file)) for f in fields
-                ),
-            )
-        case EnumExpr(cases=cases):
-            return replace(
-                expr,
-                cases=tuple(
-                    replace(
-                        c,
-                        fields=tuple(
-                            replace(f, type=resolve_includes(f.type, file))
-                            for f in c.fields
-                        ),
-                    )
-                    for c in cases
-                ),
-            )
-        case ExternExpr(type=type_):
-            return replace(expr, type=resolve_includes(type_, file))
-        case IfExpr(condition=cond, consequence=cons, alternative=alt):
-            return replace(
-                expr,
-                condition=resolve_includes(cond, file),
-                consequence=resolve_includes(cons, file),
-                alternative=resolve_includes(alt, file),
-            )
-        case MatchExpr(subject=subject, arms=arms):
-            return replace(
-                expr,
-                subject=resolve_includes(subject, file),
-                arms=tuple(
-                    replace(
-                        arm,
-                        pattern=resolve_pattern_includes(arm.pattern, file),
-                        body=resolve_includes(arm.body, file),
-                    )
-                    for arm in arms
-                ),
-            )
-        case LetExpr(value=value, body=body):
-            return replace(
-                expr,
-                value=resolve_includes(value, file),
-                body=resolve_includes(body, file),
-            )
-        case ArrayExpr(elements=elements):
-            return replace(
-                expr, elements=tuple(resolve_includes(e, file) for e in elements)
-            )
-        case UnaryExpr(operand=operand):
-            return replace(expr, operand=resolve_includes(operand, file))
-        case BinaryExpr(left=left, right=right):
-            return replace(
-                expr,
-                left=resolve_includes(left, file),
-                right=resolve_includes(right, file),
-            )
-        case AwaitExpr(call=call):
-            resolved = resolve_includes(call, file)
-            assert isinstance(resolved, CallExpr)
-            return replace(expr, call=resolved)
-        case FmtExpr(arguments=arguments):
-            return replace(
-                expr, arguments=tuple(resolve_includes(a, file) for a in arguments)
-            )
-
-
-def resolve_params(params: tuple[Param, ...], file: source.File) -> tuple[Param, ...]:
-    return tuple(
-        replace(p, type=resolve_includes(p.type, file) if p.type is not None else None)
-        for p in params
-    )
-
-
-def resolve_pattern_includes(pattern: PatternNode, file: source.File) -> PatternNode:
-    match pattern:
-        case DataPattern(type=type_, fields=fields):
-            return replace(
-                pattern,
-                type=resolve_includes(type_, file),
-                fields=(
-                    tuple(
-                        replace(f, pattern=resolve_pattern_includes(f.pattern, file))
-                        for f in fields
-                    )
-                    if fields is not None
-                    else None
-                ),
-            )
-        case _:
-            return pattern
-
-
-def load_included_str(file: source.File, path_str: str, loc: source.Loc) -> str:
-    try:
-        return load_included(file, path_str, loc).decode("utf-8")
-    except UnicodeDecodeError as error:
-        raise UserError(
-            loc, "include-failed", f"{path_str} is not valid UTF-8: {error.reason}"
-        ) from None
-
-
-def load_included(file: source.File, path_str: str, loc: source.Loc) -> bytes:
-    """The bytes of the file that `include_str` or `include_bytes` names."""
-    rel = Path(path_str)
-    if not path_str or rel.is_absolute() or rel.anchor:
-        raise UserError(
-            loc,
-            "include-failed",
-            f"an included path must be relative to the source file: {path_str!r}",
-        )
-    target = file.path.parent / rel
-    try:
-        return target.read_bytes()
-    except OSError as error:
-        raise UserError(
-            loc, "include-failed", f"cannot read {target}: {error.strerror or error}"
-        ) from None
 
 
 #

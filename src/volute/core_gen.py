@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import cast
 
 from . import ast, vocab
@@ -411,11 +412,9 @@ class Elaborator:
             case ast.FmtExpr():
                 return self.ops.fmt(expr, ctx)
             case ast.IncludeStrExpr():
-                assert expr.text is not None
-                return self.literal(expr.text, None, expr.loc)
+                return self.literal(included_text(expr), None, expr.loc)
             case ast.IncludeBytesExpr():
-                assert expr.data is not None
-                return Lit(expr.data, BYTES), BYTE_SPAN
+                return Lit(included(expr), BYTES), BYTE_SPAN
 
     def literal(
         self, value: ast.LiteralValue, hint: Value | None, loc: Loc
@@ -832,6 +831,37 @@ class Elaborator:
 #
 # Helpers
 #
+
+
+def included_text(expr: ast.IncludeStrExpr) -> str:
+    try:
+        return included(expr).decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise UserError(
+            expr.loc,
+            "include-failed",
+            f"{expr.path} is not valid UTF-8: {error.reason}",
+        ) from None
+
+
+def included(expr: ast.IncludeStrExpr | ast.IncludeBytesExpr) -> bytes:
+    """The bytes of the file that `expr` names, beside the file it is written in."""
+    relative = Path(expr.path)
+    if not expr.path or relative.is_absolute() or relative.anchor:
+        raise UserError(
+            expr.loc,
+            "include-failed",
+            f"an included path must be relative to the source file: {expr.path!r}",
+        )
+    target = expr.loc.source.path.parent / relative
+    try:
+        return target.read_bytes()
+    except OSError as error:
+        raise UserError(
+            expr.loc,
+            "include-failed",
+            f"cannot read {target}: {error.strerror or error}",
+        ) from None
 
 
 def array_element(hint: Value | None) -> Value | None:
