@@ -71,9 +71,10 @@ inputs_of (info: Info) Span(vulkan.VertexInputAttributeDescription) = match (inf
 };
 
 floats_in (info: Info) usize = match (info) {
-  Info.Number => 1,
-  Info.Array { count } => count,
-  _ => trap(),
+  Info.Number { size } => size / 4,
+  Info.Array { size } => size / 4,
+  Info.Struct { size } => size / 4,
+  Info.Other => trap(),
 };
 
 # The format of an input of one `f32` and of two, three and four.
