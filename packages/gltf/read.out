@@ -1,3 +1,15 @@
+models/Box/Box.glb
+  24 vertices and 12 triangles of material 0, from (-0.5, -0.5, -0.5) to (0.5, 0.5, 0.5)
+    normal (0, 1, 0) and tangent (0, 0, 1, 1) first, facing its normals: true, its tangents along u: true
+  base colour (0.8, 0, 0, 1), metallic 0, roughness 1, emissive (0, 0, 0), normals scaled by 1, opaque, textures - - - -
+  base colour (1, 1, 1, 1), metallic 1, roughness 1, emissive (0, 0, 0), normals scaled by 1, opaque, textures - - - -
+models/BoxTextured/BoxTextured.gltf
+  24 vertices and 12 triangles of material 0, from (-0.5, -0.5, -0.5) to (0.5, 0.5, 0.5)
+    normal (0, 1, 0) and tangent (-1, 0, 0, 1) first, facing its normals: true, its tangents along u: true
+  base colour (1, 1, 1, 1), metallic 0, roughness 1, emissive (0, 0, 0), normals scaled by 1, opaque, textures 0 - - -
+  base colour (1, 1, 1, 1), metallic 1, roughness 1, emissive (0, 0, 0), normals scaled by 1, opaque, textures - - - -
+  texture of image 0, wrapping repeat and repeat
+  image of 256 by 256, its first pixel 220 220 220 255
 models/quads.gltf
   4 vertices and 2 triangles of material 0, from (0, 0, -4) to (0, 2, -2)
     normal (1, 0, 0) and tangent (0, 0, -1, 1) first, facing its normals: true, its tangents along u: true

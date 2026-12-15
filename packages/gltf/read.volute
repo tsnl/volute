@@ -20,6 +20,8 @@ main () {IO} = (
     },
     write_file (_, _) = Result(unit, Text).Err { error = "nowhere to write" },
   };
+  print(read("models/Box/Box.glb"));
+  print(read("models/BoxTextured/BoxTextured.gltf"));
   print(read("models/quads.gltf"))
 );
 
@@ -27,6 +29,10 @@ main () {IO} = (
 File = struct { path: Text, bytes: Span(u8) };
 
 files = [
+  File { path = "models/Box/Box.glb", bytes = include_bytes("models/Box/Box.glb") },
+  File { path = "models/BoxTextured/BoxTextured.gltf", bytes = include_bytes("models/BoxTextured/BoxTextured.gltf") },
+  File { path = "models/BoxTextured/BoxTextured0.bin", bytes = include_bytes("models/BoxTextured/BoxTextured0.bin") },
+  File { path = "models/BoxTextured/CesiumLogoFlat.png", bytes = include_bytes("models/BoxTextured/CesiumLogoFlat.png") },
   File { path = "models/quads.gltf", bytes = include_bytes("models/quads.gltf") },
 ];
 
