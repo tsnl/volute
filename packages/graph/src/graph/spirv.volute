@@ -21,25 +21,19 @@ import {
 kernel (grid: Span(usize), loads: Span(View), expr: Expr, fold: Option(Folding)) Span(u32) = (
   filled = u32(span.len(loads));
   start = Writer { next = buffers + filled + 1, globals = list.empty(u32), body = list.empty(u32) };
-  place = op_after(op(start, 65, in_uint, i2(gid, zero)), 61, uint, i1(last_id));
-  limit = constant(place.writer, uint, u32(numel(grid)));
-  inside = op(limit.writer, 176, truth, i2(place.id, limit.id));
+  place = loaded(start, in_uint, i2(gid, zero));
+  inside = op_with_constant(place.writer, 176, truth, place.id, u32(numel(grid)));
   entered = stmt(stmt(stmt(inside.writer, 247, i2(merge, 0)), 250, i3(inside.id, inner, merge)), 248, i1(inner));
   at = coords_from(Coords { writer = entered, ids = span.alloc(span.len(grid), the(u32, 0)) }, place.id, grid, strides(grid), 0);
   scope = Scope { loads = loads, coords = at.ids, along = 0, axis = 0 };
-  written = match (fold) {
-    Option(Folding).Some { value } => stored(folded(at.writer, expr, scope, value), filled, place.id),
+  word = match (fold) {
+    Option(Folding).Some { value } => bits_of(folded(at.writer, expr, scope, value)),
     Option(Folding).None => match (expr) {
-      Expr.Load { input } => (
-        word = word_of(at.writer, loads[input], scope);
-        loaded = op_after(op(word.writer, 65, block_uint, i3(buffers + u32(input), zero, word.id)), 61, uint, i1(last_id));
-        target = op(loaded.writer, 65, block_uint, i3(buffers + filled, zero, place.id));
-        stmt(target.writer, 62, i2(target.id, loaded.id))
-      ),
-      _ => stored(value_of(at.writer, expr, scope), filled, place.id),
+      Expr.Load { input } => word_loaded(at.writer, input, scope),
+      _ => bits_of(value_of(at.writer, expr, scope)),
     },
   };
-  done = stmt(stmt(stmt(stmt(written, 249, i1(merge)), 248, i1(merge)), 253, span.empty()), 56, span.empty());
+  done = stmt(stmt(jumped(stored(word.writer, in_buffer(filled, place.id), word.id), merge), 253, span.empty()), 56, span.empty());
   span.appended(
     span.appended(header(done.next, filled), list.to_span(list.reversed(done.globals))),
     span.appended(function_start(), list.to_span(list.reversed(done.body))),
@@ -103,22 +97,15 @@ merge = the(u32, 22);
 
 loop_head = the(u32, 23);
 
-loop_check = the(u32, 24);
+loop_body = the(u32, 24);
 
-loop_body = the(u32, 25);
+loop_done = the(u32, 25);
 
-loop_continue = the(u32, 26);
+zero = the(u32, 26);
 
-loop_done = the(u32, 27);
+one = the(u32, 27);
 
-zero = the(u32, 28);
-
-one = the(u32, 29);
-
-buffers = the(u32, 30);
-
-# In `op`'s operands: the id of the instruction before it.
-last_id = the(u32, 0);
+buffers = the(u32, 28);
 
 i1 (a: u32) Span(u32) = array.span([a]);
 
@@ -130,35 +117,48 @@ i4 (a: u32, b: u32, c: u32, d: u32) Span(u32) = array.span([a, b, c, d]);
 
 # An instruction: its length and what it is in one word, then its operands.
 put (so_far: List(u32), opcode: u32, operands: Span(u32)) List(u32) = span.fold(
-  operands,
-  list.cons(u32(span.len(operands) + 1) << 16 | opcode, so_far),
+  ins(opcode, operands),
+  so_far,
   lambda (before: List(u32), word: u32) => list.cons(word, before),
 );
 
 # An instruction of the function that gives a value of the type `of`, under
-# a new id. An operand of `last_id` is the id that was given out last.
+# a new id.
 op (writer: Writer, opcode: u32, of: u32, operands: Span(u32)) Made = match (writer) {
   Writer { next, globals, body = so_far } => Made {
-    writer = Writer {
-      next = next + 1,
-      globals = globals,
-      body = put(
-        so_far,
-        opcode,
-        span.appended(i2(of, next), span.map(operands, lambda (operand: u32) => if (operand == last_id) next - 1 else operand)),
-      ),
-    },
+    writer = Writer { next = next + 1, globals = globals, body = put(so_far, opcode, span.appended(i2(of, next), operands)) },
     id = next,
   },
 };
 
-# The same, after the instruction that made `made`.
-op_after (made: Made, opcode: u32, of: u32, operands: Span(u32)) Made = op(made.writer, opcode, of, operands);
+# The same, of `operand` and the unsigned constant `word`.
+op_with_constant (writer: Writer, opcode: u32, of: u32, operand: u32, word: u32) Made = (
+  made = constant(writer, uint, word);
+  op(made.writer, opcode, of, i2(operand, made.id))
+);
 
 # An instruction of the function that gives no value.
 stmt (writer: Writer, opcode: u32, operands: Span(u32)) Writer = match (writer) {
   Writer { next, globals, body = so_far } => Writer { next = next, globals = globals, body = put(so_far, opcode, operands) },
 };
+
+# The end of a block, and the start of the block `label` after it.
+jumped (writer: Writer, label: u32) Writer = stmt(stmt(writer, 249, i1(label)), 248, i1(label));
+
+# The word that the access chain `chain` of the pointer type `pointer` ends at.
+loaded (writer: Writer, pointer: u32, chain: Span(u32)) Made = (
+  target = op(writer, 65, pointer, chain);
+  op(target.writer, 61, uint, i1(target.id))
+);
+
+# `word` as the word that the access chain `chain` of a buffer ends at.
+stored (writer: Writer, chain: Span(u32), word: u32) Writer = (
+  target = op(writer, 65, block_uint, chain);
+  stmt(target.writer, 62, i2(target.id, word))
+);
+
+# The access chain to the word `index` of the buffer at `binding`.
+in_buffer (binding: u32, index: u32) Span(u32) = i3(buffers + binding, zero, index);
 
 constant (writer: Writer, of: u32, word: u32) Made = match (writer) {
   Writer { next, globals, body = so_far } => Made {
@@ -187,7 +187,7 @@ header (bound: u32, filled: u32) Span(u32) = flat(
       ],
     ),
     span.appended(
-      flat_pairs(span.build(usize(filled) + 1, lambda (index: usize) => bound_at(u32(index)))),
+      flat(span.build(usize(filled) + 1, lambda (index: usize) => bound_at(u32(index)))),
       span.appended(
         array.span(
           [
@@ -233,9 +233,7 @@ bound_at (index: u32) Span(Span(u32)) = array.span([ins(71, i3(buffers + index, 
 
 ins (opcode: u32, operands: Span(u32)) Span(u32) = span.appended(i1(u32(span.len(operands) + 1) << 16 | opcode), operands);
 
-flat (parts: Span(Span(u32))) Span(u32) = span.fold(parts, the(Span(u32), span.empty()), span.appended);
-
-flat_pairs (parts: Span(Span(Span(u32)))) Span(Span(u32)) = span.fold(parts, the(Span(Span(u32)), span.empty()), span.appended);
+flat [T: Type] (parts: Span(Span(T))) Span(T) = span.fold(parts, the(Span(T), span.empty()), span.appended);
 
 # A text as SPIR-V has one: its bytes four to a word, the first lowest, and
 # a zero byte after them.
@@ -259,10 +257,8 @@ coords_from (so_far: Coords, place: u32, dims: Span(usize), steps: Span(usize), 
   else if (dims[axis] <= 1)
     coords_from(so_far, place, dims, steps, axis + 1)
   else (
-    step = constant(so_far.writer, uint, u32(steps[axis]));
-    over = if (steps[axis] == 1) Made { writer = step.writer, id = place } else op(step.writer, 134, uint, i2(place, step.id));
-    extent = constant(over.writer, uint, u32(dims[axis]));
-    along = if (axis == 0) Made { writer = extent.writer, id = over.id } else op(extent.writer, 137, uint, i2(over.id, extent.id));
+    over = if (steps[axis] == 1) Made { writer = so_far.writer, id = place } else op_with_constant(so_far.writer, 134, uint, place, u32(steps[axis]));
+    along = if (axis == 0) over else op_with_constant(over.writer, 137, uint, over.id, u32(dims[axis]));
     coords_from(Coords { writer = along.writer, ids = span.set(so_far.ids, axis, along.id) }, place, dims, steps, axis + 1)
   );
 
@@ -286,15 +282,21 @@ word_from (so_far: Made, view: View, scope: Scope, axis: usize) Made =
 
 # `word`, and `pitch` for each of `count`.
 moved (word: Made, count: u32, pitch: usize) Made = (
-  by = constant(word.writer, uint, u32(pitch));
-  op_after(op(by.writer, 132, uint, i2(count, by.id)), 128, uint, i2(word.id, last_id))
+  by = op_with_constant(word.writer, 132, uint, count, u32(pitch));
+  op(by.writer, 128, uint, i2(word.id, by.id))
+);
+
+# The word that load `input` has at the place.
+word_loaded (writer: Writer, input: usize, scope: Scope) Made = (
+  word = word_of(writer, scope.loads[input], scope);
+  loaded(word.writer, block_uint, in_buffer(u32(input), word.id))
 );
 
 # The number that `expr` is at the place.
 value_of (writer: Writer, expr: Expr, scope: Scope) Made = match (expr) {
   Expr.Load { input } => (
-    word = word_of(writer, scope.loads[input], scope);
-    op_after(op_after(op(word.writer, 65, block_uint, i3(buffers + u32(input), zero, word.id)), 61, uint, i1(last_id)), 124, float, i1(last_id))
+    word = word_loaded(writer, input, scope);
+    op(word.writer, 124, float, i1(word.id))
   ),
   Expr.Number { value } => constant(writer, float, math.f32_bits(value)),
   Expr.Apply { f, operands } => (
@@ -342,43 +344,16 @@ emitted (f: Function) Emit = match (f) {
 # loop, with what it has folded so far in a variable.
 folded (writer: Writer, expr: Expr, scope: Scope, fold: Folding) Made = (
   start = constant(writer, float, math.f32_bits(fold.f.start));
-  count = constant(start.writer, uint, u32(fold.extent));
-  begun = stmt(
-    stmt(
-      stmt(
-        stmt(stmt(stmt(stmt(count.writer, 62, i2(folding, start.id)), 62, i2(along_axis, zero)), 249, i1(loop_head)), 248, i1(loop_head)),
-        246,
-        i3(loop_done, loop_continue, 0),
-      ),
-      249,
-      i1(loop_check),
-    ),
-    248,
-    i1(loop_check),
-  );
+  begun = jumped(stmt(stmt(start.writer, 62, i2(folding, start.id)), 62, i2(along_axis, zero)), loop_head);
   along = op(begun, 61, uint, i1(along_axis));
-  more = op(along.writer, 176, truth, i2(along.id, count.id));
-  inside = stmt(stmt(more.writer, 250, i3(more.id, loop_body, loop_done)), 248, i1(loop_body));
+  more = op_with_constant(along.writer, 176, truth, along.id, u32(fold.extent));
+  inside = stmt(stmt(stmt(more.writer, 246, i3(loop_done, loop_body, 0)), 250, i3(more.id, loop_body, loop_done)), 248, i1(loop_body));
   next = value_of(inside, expr, Scope { loads = scope.loads, coords = scope.coords, along = along.id, axis = fold.axis });
   so_far = op(next.writer, 61, float, i1(folding));
   stepped = applied(so_far.writer, fold.f.step, i2(so_far.id, next.id));
-  further = op(
-    stmt(stmt(stmt(stepped.writer, 62, i2(folding, stepped.id)), 249, i1(loop_continue)), 248, i1(loop_continue)),
-    128,
-    uint,
-    i2(along.id, one),
-  );
-  op(
-    stmt(stmt(stmt(further.writer, 62, i2(along_axis, further.id)), 249, i1(loop_head)), 248, i1(loop_done)),
-    61,
-    float,
-    i1(folding),
-  )
+  further = op(stmt(stepped.writer, 62, i2(folding, stepped.id)), 128, uint, i2(along.id, one));
+  op(stmt(stmt(stmt(further.writer, 62, i2(along_axis, further.id)), 249, i1(loop_head)), 248, i1(loop_done)), 61, float, i1(folding))
 );
 
-# The number `value` as the word at `place` of the buffer that is filled.
-stored (value: Made, filled: u32, place: u32) Writer = (
-  word = op(value.writer, 124, uint, i1(value.id));
-  target = op(word.writer, 65, block_uint, i3(buffers + filled, zero, place));
-  stmt(target.writer, 62, i2(target.id, word.id))
-);
+# The number `value` as a word.
+bits_of (value: Made) Made = op(value.writer, 124, uint, i1(value.id));
