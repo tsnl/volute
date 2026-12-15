@@ -1109,5 +1109,5 @@ A single native C11 runtime lives under `src/volute/runtime/`:
   AArch64 under the System V / AAPCS64 and Windows ABIs.
 
 CI runs every Bazel test, and the programs again optimized, on x86-64 Linux,
-aarch64 Linux and aarch64 macOS, and cross-compiles the runtime for the Windows
-targets, where no program has run yet.
+aarch64 Linux, aarch64 macOS and x86-64 Windows, and cross-compiles the runtime
+for aarch64 Windows, where no program has run yet.
