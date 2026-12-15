@@ -62,7 +62,7 @@ from .core_search import (
     require_distinct,
 )
 from .excepts import UserError
-from .modules import Item, Module
+from .modules import Item, Module, is_stdlib_module
 from .source import Loc
 
 __all__ = ["DataElaborator"]
@@ -569,6 +569,12 @@ class DataElaborator:
 
     def extern(self, expr: ast.ExternExpr, ctx: Context) -> tuple[Term, Value]:
         what = "an intrinsic" if expr.is_intrinsic else "an extern"
+        if expr.is_intrinsic and not is_stdlib_module(ctx.module.name):
+            raise UserError(
+                expr.loc,
+                "intrinsic-outside-stdlib",
+                "only the standard library binds a compiler intrinsic",
+            )
         type_term = self.host.check(expr.type, TYPE, ctx)
         type_ = force(self.host.evaluate(type_term, ctx, expr.type.loc))
         if not isinstance(type_, PiValue) or free_names(type_term):
