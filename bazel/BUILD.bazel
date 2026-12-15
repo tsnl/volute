@@ -2,7 +2,10 @@ load("@rules_python//python:defs.bzl", "py_binary")
 
 package(default_visibility = ["//visibility:public"])
 
-exports_files(["run_program.py"])
+exports_files([
+    "compile_error.py",
+    "run_program.py",
+])
 
 # `bazelisk run //bazel:check` checks the source tree; `//bazel:format` formats it.
 [

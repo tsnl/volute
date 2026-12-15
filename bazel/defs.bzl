@@ -79,6 +79,36 @@ def volute_test(name, src, out = None, entry = "main", deps = [], data = [], arg
         **kwargs
     )
 
+def volute_error_test(name, src, error, deps = [], data = [], **kwargs):
+    """A test that compiles a program like `volute_binary`'s when it runs.
+
+    It passes where the compiler stops with the error `error`, such as
+    `missing-field`: a program that a `volute_test` runs must compile, or its
+    build fails. `deps` and `data` are as `volute_binary`'s, and `**kwargs`
+    what every test takes.
+    """
+    command = name + "_command"
+    _volute_command(
+        name = command,
+        src = src,
+        deps = deps,
+        data = data,
+        testonly = True,
+        tags = kwargs.get("tags", []),
+        visibility = ["//visibility:private"],
+    )
+    runner = Label("//bazel:compile_error.py")
+    py_test(
+        name = name,
+        size = "small",
+        srcs = [runner],
+        main = runner,
+        args = ["$(rootpath :%s)" % command, error],
+        data = [":" + command],
+        deps = [Label("//src/volute")],
+        **kwargs
+    )
+
 #
 # Libraries
 #
@@ -163,24 +193,12 @@ def _volute_compile_impl(ctx):
         suffix: ctx.actions.declare_file(ctx.label.name + suffix)
         for suffix in (".ast", ".ll", "_ffi.c", ".h")
     }
-    args = ctx.actions.args()
-    args.add("compile", ctx.file.src)
+    args, inputs = _compile_command(ctx)
     args.add("-o", outputs[".ll"].path.removesuffix(".ll"))
-    args.add("--entry", ctx.attr.entry)
-    args.add("--target", _target_triple(ctx))
-    libraries = _volute_libraries(ctx.attr.deps)
-    args.add_all([library.name for library in libraries], before_each = "--dependency")
-    args.add_all(
-        depset(transitive = [library.packages for library in libraries]),
-        map_each = _package_arguments,
-    )
     ctx.actions.run(
         executable = ctx.executable._compiler,
         arguments = [args],
-        inputs = depset(
-            [ctx.file.src] + ctx.files.data,
-            transitive = [library.srcs for library in libraries],
-        ),
+        inputs = inputs,
         outputs = outputs.values(),
         mnemonic = "VoluteCompile",
         progress_message = "Compiling Volute %{label}",
@@ -194,6 +212,34 @@ def _volute_compile_impl(ctx):
             header = depset([outputs[".h"]]),
         ),
     ]
+
+def _volute_command_impl(ctx):
+    """The command line that compiles the program, one argument on each
+    line, among the files that it reads."""
+    args, inputs = _compile_command(ctx)
+    args.set_param_file_format("multiline")
+    command = ctx.actions.declare_file(ctx.label.name + ".args")
+    ctx.actions.write(command, args)
+    return [DefaultInfo(files = depset([command]), runfiles = ctx.runfiles(transitive_files = inputs))]
+
+def _compile_command(ctx):
+    """The arguments of `volutec` that compile the program `src` begins, but
+    for where it writes, and the files that it reads."""
+    libraries = _volute_libraries(ctx.attr.deps)
+    args = ctx.actions.args()
+    args.add("compile", ctx.file.src)
+    args.add("--entry", ctx.attr.entry)
+    args.add("--target", _target_triple(ctx))
+    args.add_all([library.name for library in libraries], before_each = "--dependency")
+    args.add_all(
+        depset(transitive = [library.packages for library in libraries]),
+        map_each = _package_arguments,
+    )
+    inputs = depset(
+        [ctx.file.src] + ctx.files.data,
+        transitive = [library.srcs for library in libraries],
+    )
+    return args, inputs
 
 def _package_arguments(package):
     return ["--package"] + list(package)
@@ -276,28 +322,39 @@ _TARGET_LLVM_FLAGS = {
     "x86_64-w64-windows-gnu": ["-mllvm", "-enable-tail-merge=false"],
 }
 
+# What a program is: the file that begins it, the function it runs, and what
+# it reads; and the target it is compiled for.
+_PROGRAM_ATTRS = {
+    "src": attr.label(mandatory = True, allow_single_file = [".volute"]),
+    "entry": attr.string(default = "main"),
+    "deps": attr.label_list(providers = [[VoluteInfo], [CcInfo]]),
+    "data": attr.label_list(allow_files = True),
+    "_os": attr.label_keyed_string_dict(default = {
+        "@platforms//os:linux": "linux",
+        "@platforms//os:macos": "macos",
+        "@platforms//os:windows": "windows",
+    }),
+    "_cpu": attr.label_keyed_string_dict(default = {
+        "@platforms//cpu:x86_64": "x86_64",
+        "@platforms//cpu:aarch64": "aarch64",
+    }),
+}
+
 _volute_compile = rule(
     implementation = _volute_compile_impl,
-    attrs = {
-        "src": attr.label(mandatory = True, allow_single_file = [".volute"]),
-        "entry": attr.string(default = "main"),
-        "deps": attr.label_list(providers = [[VoluteInfo], [CcInfo]]),
-        "data": attr.label_list(allow_files = True),
-        "_compiler": attr.label(
+    attrs = dict(
+        _PROGRAM_ATTRS,
+        _compiler = attr.label(
             default = Label("//src/volute:volutec"),
             executable = True,
             cfg = "exec",
         ),
-        "_os": attr.label_keyed_string_dict(default = {
-            "@platforms//os:linux": "linux",
-            "@platforms//os:macos": "macos",
-            "@platforms//os:windows": "windows",
-        }),
-        "_cpu": attr.label_keyed_string_dict(default = {
-            "@platforms//cpu:x86_64": "x86_64",
-            "@platforms//cpu:aarch64": "aarch64",
-        }),
-    },
+    ),
     toolchains = use_cc_toolchain(),
     fragments = ["cpp"],
+)
+
+_volute_command = rule(
+    implementation = _volute_command_impl,
+    attrs = _PROGRAM_ATTRS,
 )
