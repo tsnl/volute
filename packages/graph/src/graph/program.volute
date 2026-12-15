@@ -1,7 +1,7 @@
 export { Program, Buffer, Source, View, Step, Folding, Expr, of, starts, outputs_from, word_at, shown }
 
 import {
-  graph { Value, Node, Op, Fold, Function, Custom, Kind, Data, Tensor, look, scalar, fold_of, length, kind_of }
+  graph { Value, Node, Op, Folder, Function, Custom, Kind, Data, Tensor, look, scalar, fold_of, length, kind_of }
   graph.shape
   graph.shape { numel, strides, swapped, stretched_at }
   std.list
@@ -44,7 +44,7 @@ Step = enum {
 };
 
 # `extent` places along `axis`, folded into one by `f`.
-Folding = struct { f: Fold, axis: usize, extent: usize };
+Folding = struct { f: Folder, axis: usize, extent: usize };
 
 # A number at a place: the one that the view `input` of the step has there, a
 # number that is the same everywhere, or a function of others.
@@ -227,7 +227,7 @@ made_view (state: Lowering, value: Value) With(Lowering, View) = (
     Op.Reduce { f, axis } => kernel(
       expr_of(fusing(state), it.inputs[0]),
       it,
-      Option(Folding).Some { value = Folding { f = fold_of(f), axis = axis, extent = look(it.inputs[0]).shape[axis] } },
+      Option(Folding).Some { value = Folding { f = f, axis = axis, extent = look(it.inputs[0]).shape[axis] } },
     ),
     Op.Custom { op } => (
       inputs = threaded(state, it.inputs, whole_view);
@@ -357,7 +357,7 @@ shown_step (step: Step) Text = match (step) {
     "%{} <- {}{} over {}",
     buffer,
     match (fold) {
-      Option(Folding).Some { value } => fmt("{} of {} along {} of ", value.f.name, value.extent, value.axis),
+      Option(Folding).Some { value } => fmt("{} of {} along {} of ", fold_of(value.f).name, value.extent, value.axis),
       Option(Folding).None => "",
     },
     shown_expr(expr, loads),

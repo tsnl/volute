@@ -1,7 +1,7 @@
 export { run }
 
 import {
-  graph { Tensor, Data, scalar }
+  graph { Tensor, Data, scalar, fold_of }
   graph.program { Program, View, Step, Folding, Expr, starts, outputs_from, word_at }
   graph.shape { numel, strides }
   std.result
@@ -87,9 +87,10 @@ evaluated (expr: Expr, sources: Span(Span(f32))) Place = match (expr) {
 folded_where (number: Place, loads: Span(View), fold: Option(Folding)) Place = match (fold) {
   Option(Folding).None => number,
   Option(Folding).Some { value = folding } => (
-    step = scalar(folding.f.step).apply;
+    fold = fold_of(folding.f);
+    step = scalar(fold.step).apply;
     pitches = span.map(loads, lambda (view: View) => view.pitch[folding.axis]);
-    lambda (words: Span(usize)) f32 => folded_from(step, number, words, pitches, folding.extent, 0, folding.f.start)
+    lambda (words: Span(usize)) f32 => folded_from(step, number, words, pitches, folding.extent, 0, fold.start)
   ),
 };
 

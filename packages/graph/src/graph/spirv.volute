@@ -1,7 +1,7 @@
 export { kernel }
 
 import {
-  graph { Function }
+  graph { Function, fold_of }
   graph.program { View, Expr, Folding }
   graph.shape { numel, strides }
   std.list
@@ -343,14 +343,15 @@ emitted (f: Function) Emit = match (f) {
 # `expr` at each place along the folded axis, folded into one number: a
 # loop, with what it has folded so far in a variable.
 folded (writer: Writer, expr: Expr, scope: Scope, fold: Folding) Made = (
-  start = constant(writer, float, math.f32_bits(fold.f.start));
+  by = fold_of(fold.f);
+  start = constant(writer, float, math.f32_bits(by.start));
   begun = jumped(stmt(stmt(start.writer, 62, i2(folding, start.id)), 62, i2(along_axis, zero)), loop_head);
   along = op(begun, 61, uint, i1(along_axis));
   more = op_with_constant(along.writer, 176, truth, along.id, u32(fold.extent));
   inside = stmt(stmt(stmt(more.writer, 246, i3(loop_done, loop_body, 0)), 250, i3(more.id, loop_body, loop_done)), 248, i1(loop_body));
   next = value_of(inside, expr, Scope { loads = scope.loads, coords = scope.coords, along = along.id, axis = fold.axis });
   so_far = op(next.writer, 61, float, i1(folding));
-  stepped = applied(so_far.writer, fold.f.step, i2(so_far.id, next.id));
+  stepped = applied(so_far.writer, by.step, i2(so_far.id, next.id));
   further = op(stmt(stepped.writer, 62, i2(folding, stepped.id)), 128, uint, i2(along.id, one));
   op(stmt(stmt(stmt(further.writer, 62, i2(along_axis, further.id)), 249, i1(loop_head)), 248, i1(loop_done)), 61, float, i1(folding))
 );
