@@ -254,25 +254,6 @@ class Runtime:
         gv = self.constant(raw, desc.header)
         return byte_gep(b, gv, desc.header)
 
-    def internal_fn(
-        self,
-        name: str,
-        params: list[ir.Type],
-        *,
-        tailcc: bool = True,
-        nounwind: bool = True,
-    ) -> ir.Function:
-        """A function the module keeps to itself, which returns nothing and can
-        be unwound through."""
-        fn = ir.Function(self.module, ir.FunctionType(VOID, params), name)
-        fn.linkage = "internal"
-        fn.attributes.add("uwtable")
-        if nounwind:
-            fn.attributes.add("nounwind")
-        if tailcc:
-            fn.calling_convention = "tailcc"
-        return fn
-
     def call(
         self, b: ir.IRBuilder, callee: str, values: list[ir.Value]
     ) -> ir.CallInstr:

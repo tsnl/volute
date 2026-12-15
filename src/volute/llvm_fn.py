@@ -23,6 +23,7 @@ from .llvm_abi import (
     element_ptr,
     emit_call,
     emit_counted_loop,
+    emit_dec_rc,
     emit_inc_scalar_rc,
     emit_unary,
     int_width,
@@ -401,24 +402,8 @@ class FunctionEmitter:
         b = self.b
         payload_rc = self.rt.program.boxes[box_id].payload.rc
         p = self._val(src)
-        rc_ptr = byte_gep(b, p, -anf.PTR_SIZE)
-        rc = b.load_atomic(rc_ptr, "monotonic", anf.PTR_SIZE, typ=I64)
-        unique_bb = self.ir_fn.append_basic_block("reuse_unique")
-        not_one_bb = self.ir_fn.append_basic_block("reuse_not_one")
-        dec_bb = self.ir_fn.append_basic_block("reuse_dec")
-        shared_bb = self.ir_fn.append_basic_block("reuse_shared")
+        shared_bb = emit_dec_rc(self.ir_fn, b, p, nullable=False, immortal=True)
         done_bb = self.ir_fn.append_basic_block("reuse_done")
-        b.cbranch(b.icmp_unsigned("==", rc, I64(1)), unique_bb, not_one_bb)
-
-        b.position_at_end(not_one_bb)
-        b.cbranch(b.icmp_signed(">", rc, I64(1)), dec_bb, shared_bb)
-
-        b.position_at_end(dec_bb)
-        old = b.atomic_rmw("sub", rc_ptr, I64(1), "release")
-        b.cbranch(b.icmp_unsigned("==", old, I64(1)), unique_bb, shared_bb)
-
-        b.position_at_end(unique_bb)
-        b.fence("acquire")
         if payload_rc is not None:
             b.call(self.rc.rc_helper(payload_rc, False), [p], cconv="tailcc")
         self._store_local(tok, p)

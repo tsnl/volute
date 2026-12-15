@@ -39,6 +39,7 @@ __all__ = [
     "element_ptr",
     "emit_call",
     "emit_counted_loop",
+    "emit_dec_rc",
     "emit_inc_rc",
     "emit_inc_scalar_rc",
     "emit_unary",
@@ -586,6 +587,38 @@ def emit_inc_rc(
     if done_bb is not None:
         b.branch(done_bb)
         b.position_at_end(done_bb)
+
+
+def emit_dec_rc(
+    fn: ir.Function,
+    b: ir.IRBuilder,
+    box: ir.Value,
+    *,
+    nullable: bool,
+    immortal: bool = False,
+) -> ir.Block:
+    """Give up one reference to `box`. Leaves `b` where that was the last one,
+    and returns the block that goes on where it was not."""
+    last_bb = fn.append_basic_block("rc_last")
+    kept_bb = fn.append_basic_block("rc_kept")
+    if nullable:
+        dec_bb = fn.append_basic_block("rc_dec")
+        b.cbranch(b.icmp_unsigned("!=", box, NULL_PTR), dec_bb, kept_bb)
+        b.position_at_end(dec_bb)
+    rc_ptr = byte_gep(b, box, -anf.PTR_SIZE)
+    if immortal:
+        rc = b.load_atomic(rc_ptr, "monotonic", anf.PTR_SIZE, typ=I64)
+        many_bb = fn.append_basic_block("rc_many")
+        sub_bb = fn.append_basic_block("rc_sub")
+        b.cbranch(b.icmp_unsigned("==", rc, I64(1)), last_bb, many_bb)
+        b.position_at_end(many_bb)
+        b.cbranch(b.icmp_signed(">", rc, I64(1)), sub_bb, kept_bb)
+        b.position_at_end(sub_bb)
+    old = b.atomic_rmw("sub", rc_ptr, I64(1), "release")
+    b.cbranch(b.icmp_unsigned("==", old, I64(1)), last_bb, kept_bb)
+    b.position_at_end(last_bb)
+    b.fence("acquire")
+    return kept_bb
 
 
 def c_extern_type(abi: anf.ExternDirect) -> ir.Type:
