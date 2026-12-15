@@ -114,7 +114,7 @@ contained (bytes: Span(u8)) Result(Container, Text) =
 # there.
 chunk_at (bytes: Span(u8), at: usize, kind: Text) Option(Span(u8)) = (
   length = usize(u32_at(bytes, at));
-  if (starts(bytes, at + 4, kind.bytes) and at + 8 + length <= span.len(bytes)) Option(Span(u8)).Some { value = span.subspan(bytes, at + 8, length) } else Option(Span(u8)).None
+  if (starts(bytes, at + 4, kind.bytes) and is_within(bytes, at + 8, length)) Option(Span(u8)).Some { value = span.subspan(bytes, at + 8, length) } else Option(Span(u8)).None
 );
 
 # A file of glTF: its JSON, and the bytes of each of its buffers.
@@ -476,15 +476,27 @@ layout_of (asset: Asset, index: usize, width: usize) Result(Layout, Text) = (
   )
 );
 
-# `layout` of accessor `index`, where its last element is all in its bytes.
-laid_out (index: usize, layout: Layout) Result(Layout, Text) = if (layout.count == 0 or layout.start + (layout.count - 1) * layout.stride + layout.width * component_size(layout.component_type) <= span.len(layout.bytes)) ok(layout) else failed(fmt("accessor {} is not all in its buffer view", index));
+# `layout` of accessor `index`, where its elements are all in its bytes.
+laid_out (index: usize, layout: Layout) Result(Layout, Text) =
+  if (layout.stride == 0)
+    failed(fmt("accessor {} is in a buffer view of stride 0", index))
+  else if (layout.count > room_for(layout))
+    failed(fmt("accessor {} is not all in its buffer view", index))
+  else
+    ok(layout);
+
+# How many elements of `layout` its bytes have room for, from its start on.
+room_for (layout: Layout) usize = (
+  element = layout.width * component_size(layout.component_type);
+  if (is_within(layout.bytes, layout.start, element)) (span.len(layout.bytes) - layout.start - element) / layout.stride + 1 else 0
+);
 
 # The bytes of the buffer view `view`, and none for null.
 view_bytes (asset: Asset, view: Json) Result(Span(u8), Text) = (
   buffer = item(asset.buffers, index_of(view, "buffer"), span.empty());
   start = index_or(view, "byteOffset", 0);
   length = index_or(view, "byteLength", 0);
-  if (start + length <= span.len(buffer)) ok(span.subspan(buffer, start, length)) else failed("a buffer view that is not all in its buffer")
+  if (is_within(buffer, start, length)) ok(span.subspan(buffer, start, length)) else failed("a buffer view that is not all in its buffer")
 );
 
 # The `at`th component of `layout`'s elements, whose components are one
@@ -624,7 +636,11 @@ u16_at (bytes: Span(u8), at: usize) u16 = u16(byte_at(bytes, at)) | u16(byte_at(
 u32_at (bytes: Span(u8), at: usize) u32 = u32(u16_at(bytes, at)) | u32(u16_at(bytes, at + 2)) << 16;
 
 # Whether `prefix` is in `bytes` at `at`.
-starts (bytes: Span(u8), at: usize, prefix: Span(u8)) bool = at + span.len(prefix) <= span.len(bytes) and span.subspan(bytes, at, span.len(prefix)) == prefix;
+starts (bytes: Span(u8), at: usize, prefix: Span(u8)) bool = is_within(bytes, at, span.len(prefix)) and span.subspan(bytes, at, span.len(prefix)) == prefix;
+
+# Whether the `length` bytes from `start` are all in `bytes`, however large a
+# file makes the two.
+is_within (bytes: Span(u8), start: usize, length: usize) bool = start <= span.len(bytes) and length <= span.len(bytes) - start;
 
 # The items of each of `parts`, one part after another.
 flattened [T: Type] (parts: Span(Span(T))) Span(T) = list.to_span(list.reversed(span.fold(parts, list.empty(T), lambda (so_far: List(T), part: Span(T)) => span.fold(part, so_far, lambda (rest: List(T), it: T) => list.cons(it, rest)))));

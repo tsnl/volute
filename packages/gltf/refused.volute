@@ -35,6 +35,9 @@ files = [
   File { path = "models/refused/lines.gltf", bytes = include_bytes("models/refused/lines.gltf") },
   File { path = "models/refused/bitmap.gltf", bytes = include_bytes("models/refused/bitmap.gltf") },
   File { path = "models/refused/short.gltf", bytes = include_bytes("models/refused/short.gltf") },
+  File { path = "models/refused/countless.gltf", bytes = include_bytes("models/refused/countless.gltf") },
+  File { path = "models/refused/unstrided.gltf", bytes = include_bytes("models/refused/unstrided.gltf") },
+  File { path = "models/refused/far.gltf", bytes = include_bytes("models/refused/far.gltf") },
   File { path = "models/refused/stray.gltf", bytes = include_bytes("models/refused/stray.gltf") },
 ];
 

@@ -3,6 +3,9 @@ models/refused/draco.gltf: the file requires KHR_draco_mesh_compression, which i
 models/refused/lines.gltf: a primitive of mode 1, where only triangles, mode 4, are read
 models/refused/bitmap.gltf: image 0 is neither a PNG nor a JPEG
 models/refused/short.gltf: accessor 0 is not all in its buffer view
+models/refused/countless.gltf: accessor 0 is not all in its buffer view
+models/refused/unstrided.gltf: accessor 0 is in a buffer view of stride 0
+models/refused/far.gltf: a buffer view that is not all in its buffer
 models/refused/stray.gltf: accessor 1 has an index past the 3 vertices
 a file that is not there: models/refused/nowhere.gltf: no such file
 a buffer whose file is not there: models/nowhere.bin: no such file
