@@ -74,7 +74,7 @@ Compiled = struct { gpu: Gpu, program: Program, held: Span(Held), commands: vulk
 # order. An error where it has an operator of its own that none of
 # `operators` is for.
 compile (gpu: Gpu, program: Program, operators: Span(Operator)) {IO} Result(Compiled, Text) = (
-  held = span.map(program.buffers, lambda (buffer: Buffer) {IO} => held_for(gpu, buffer));
+  held = span.build(span.len(program.buffers), lambda (index: usize) {IO} => held_for(gpu, program, index));
   commands = begun(gpu);
   result.map(
     result.all(span.map(program.steps, lambda (step: Step) {IO} => recorded(gpu, commands, held, operators, step))),
@@ -202,13 +202,13 @@ open_device (physical_device: vulkan.PhysicalDevice, queue_family: u32) {IO} Gpu
 #
 # Buffers
 #
-# A buffer of the program on the GPU, in memory that the host reads and
-# writes. A step reads and fills it as storage, and an operator may draw from
-# it or copy to it.
+# A buffer of the program on the GPU. A step reads and fills it as storage,
+# and an operator may draw from it or copy to it.
 Held = struct { buffer: vulkan.Buffer, memory: vulkan.DeviceMemory };
 
 # A buffer has a word at least: Vulkan has none of no size.
-held_for (gpu: Gpu, of: Buffer) {IO} Held = (
+held_for (gpu: Gpu, program: Program, index: usize) {IO} Held = (
+  of = program.buffers[index];
   buffer = check(
     vulkan.create_buffer(
       gpu.device,
@@ -221,11 +221,12 @@ held_for (gpu: Gpu, of: Buffer) {IO} Held = (
       },
     ),
   );
-  # The host maps it, and need not flush what it writes.
+  # The host need not flush what it writes to a buffer it maps. Any other
+  # is in memory of the device's own, which a step reads and fills fastest.
   memory = memory_for(
     gpu,
     vulkan.get_buffer_memory_requirements(gpu.device, buffer),
-    vulkan.memory_property_host_visible | vulkan.memory_property_host_coherent,
+    if (is_mapped(program, index)) vulkan.memory_property_host_visible | vulkan.memory_property_host_coherent else vulkan.memory_property_device_local,
   );
   check(vulkan.bind_buffer_memory(gpu.device, buffer, memory, 0));
   held = Held { buffer = buffer, memory = memory };
@@ -235,6 +236,13 @@ held_for (gpu: Gpu, of: Buffer) {IO} Held = (
   };
   held
 );
+
+# Whether the host maps the buffer at `index`: it writes a param's and a
+# constant's, and reads back an output's.
+is_mapped (program: Program, index: usize) bool = match (program.buffers[index].source) {
+  Source.Made => span.any(program.outputs, lambda (view: View) => view.buffer == index),
+  _ => true,
+};
 
 memory_type_from (
   memory: vulkan.PhysicalDeviceMemoryProperties,
