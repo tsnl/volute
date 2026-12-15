@@ -1199,10 +1199,15 @@ class FunctionEmitter:
     b: ir.IRBuilder = field(init=False)
     param_vals: dict[int, ir.Value] = field(default_factory=dict)
     allocas: dict[int, ir.AllocaInstr] = field(default_factory=dict)
+    # Where the body starts, in a function that calls itself in tail position.
+    again: ir.Block | None = None
 
     def emit(self) -> None:
         entry = self.ir_fn.append_basic_block("entry")
         self.b = ir.IRBuilder(entry)
+        # A function that calls itself in tail position is a loop: it keeps
+        # every parameter where the next turn can give it a new value.
+        is_loop = self.fn.name in tail_callees(self.fn.body)
         arg_idx = 0
         if self.fn.ret_slot is not None:
             self.param_vals[self.fn.ret_slot] = self.ir_fn.args[arg_idx]
@@ -1212,7 +1217,7 @@ class FunctionEmitter:
             decl = self.fn.locals[pid]
             ir_arg = self.ir_fn.args[arg_idx]
             arg_idx += 1
-            if decl.storage == "scalar":
+            if decl.storage == "scalar" and not is_loop:
                 self.param_vals[pid] = ir_arg
             else:
                 slot_params.append((pid, ir_arg))
@@ -1236,8 +1241,11 @@ class FunctionEmitter:
             self.allocas[decl.id] = al
 
         for pid, ir_arg in slot_params:
-            decl = self.fn.locals[pid]
-            self.b.store(ir_arg, self.allocas[pid], align=decl.layout.align)
+            self._store_param(pid, ir_arg)
+        if is_loop:
+            self.again = self.ir_fn.append_basic_block("again")
+            self.b.branch(self.again)
+            self.b.position_at_end(self.again)
 
         self._statements(self.fn.body)
         if not self._terminated():
@@ -1260,9 +1268,17 @@ class FunctionEmitter:
         _, align = local_scalar(self.fn.locals[lid])
         self.b.store(value, self.allocas[lid], align=align)
 
+    def _store_param(self, pid: int, value: ir.Value) -> None:
+        decl = self.fn.locals[pid]
+        align = local_scalar(decl)[1] if decl.storage == "scalar" else decl.layout.align
+        self.b.store(value, self.allocas[pid], align=align)
+
     def _slot(self, lid: int) -> ir.Value:
         if lid in self.param_vals:
             return self.param_vals[lid]
+        if self.fn.locals[lid].storage == "scalar" and lid in self.fn.param_locals:
+            # A pointer that a loop was handed, as it is on this turn.
+            return self._val(lid)
         if self.fn.locals[lid].storage == "view":
             return self.b.load(self.allocas[lid], typ=PTR, align=mir.PTR_SIZE)
         return self.allocas[lid]
@@ -1844,6 +1860,9 @@ class FunctionEmitter:
         live_rc: tuple[int, ...] = (),
     ) -> None:
         b = self.b
+        if tail and callee == self.fn.name:
+            self._emit_again(args)
+            return
         is_extern = callee in self.emitter.extern_names
         values = self._marshal_call_args(args, is_extern=is_extern)
         if callee in self.emitter.aggregate_results:
@@ -1876,6 +1895,25 @@ class FunctionEmitter:
             b.unreachable()
         elif dst is not None and callee not in self.emitter.aggregate_results:
             self._store_local(dst, res)
+
+    def _emit_again(self, args: tuple[int, ...]) -> None:
+        """A call of the function by itself, in tail position: the parameters
+        take their new values and the body runs again. Nothing is passed, so a
+        parameter that is handed on as itself is not copied, and stays where
+        it is. Every new value is read before any is written, since one may be
+        read from where another goes."""
+        assert self.again is not None
+        changed = [
+            (pid, arg)
+            for pid, arg in zip(self.fn.param_locals, args, strict=True)
+            if arg != pid
+        ]
+        values = self._marshal_call_args(
+            tuple(arg for _, arg in changed), is_extern=False
+        )
+        for (pid, _), value in zip(changed, values, strict=True):
+            self._store_param(pid, value)
+        self.b.branch(self.again)
 
     def _emit_call_into(
         self,

@@ -1941,7 +1941,8 @@ class BackendTests(unittest.TestCase):
         self.assertNotIn('define tailcc i32 @"volute_main"', unit.ir)
 
         # A tail call, in a function or a drop helper, is `musttail`: LLVM makes
-        # it a jump or refuses to compile it.
+        # it a jump or refuses to compile it. A function's tail call of itself
+        # is no call: it is a jump back to the top of its body.
         tail_ir = llvm.emit(
             compile_text(
                 textwrap.dedent("""\
@@ -1949,15 +1950,19 @@ class BackendTests(unittest.TestCase):
 
                     down = λ (n: i32, chain: Arc(Chain)) i32 =>
                       if (n == 0)
-                        0
+                        over(chain)
                       else
                         down(n - 1, arc.new(Chain.Link { rest = chain }));
+
+                    over = λ (_: Arc(Chain)) i32 => 0;
 
                     main = λ () i32 => down(3, arc.new(Chain.End));
                     """)
             )
         ).ir
-        self.assertIn("musttail call tailcc i32", tail_ir)
+        self.assertIn('musttail call tailcc i32 @"volute_over"', tail_ir)
+        self.assertNotIn('musttail call tailcc i32 @"volute_down"', tail_ir)
+        self.assertIn('br label %"again"', tail_ir)
         self.assertIn("musttail call tailcc void", tail_ir)
         self.assertNotIn(" tail call ", tail_ir)
 
@@ -2079,6 +2084,34 @@ class BackendTests(unittest.TestCase):
         )
         self.assertIn("unreachable", never_unit.ir)
         self.assertIn("volute_main_result", never_unit.header)
+
+    def test_a_function_that_calls_itself_last_is_a_loop(self) -> None:
+        # A tail call of a function by itself passes nothing. The parameters
+        # take their new values where they are and the body runs again, so one
+        # that is handed on as itself is neither read nor written.
+        ir = llvm.emit(
+            compile_text(
+                textwrap.dedent("""\
+                    Wide = struct { a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64 };
+                    seed = extern Π! () u64 from "host_seed";
+                    count = λ (wide: Wide, left: u64, sum: u64) u64 =>
+                      if (left == 0) sum else count(wide, left - 1, sum + wide.a + wide.i);
+                    main = λ! () u64 => (
+                      n = seed();
+                      count(Wide { a = n, b = n, c = n, d = n, e = n, f = n, g = n, h = n, i = n }, n, 0)
+                    );
+                    """)
+            )
+        ).ir
+        body = ir.split('define internal tailcc i64 @"volute_count"')[1].split("\n}\n")[
+            0
+        ]
+        entry, turns = body.split("\nagain:\n")
+        self.assertNotIn('@"volute_count"', turns)
+        self.assertIn('br label %"again"', turns)
+        # The record arrives once, and no turn of the loop moves it.
+        self.assertIn("store [9 x i64]", entry)
+        self.assertNotIn("[9 x i64]", turns)
 
     def test_stack_arguments_end_at_a_multiple_of_16_bytes(self) -> None:
         # A `tailcc` function pops its stack arguments rounded up to 16 bytes

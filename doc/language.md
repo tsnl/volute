@@ -276,7 +276,9 @@ Volute functions use LLVM's `tailcc` calling convention, and calls in tail
 position (including through `if`/`match` arms and across mutually recursive
 functions of different arities) are promoted to `musttail call tailcc`, which
 LLVM compiles to a jump or refuses to compile, for guaranteed O(1)-stack
-execution even at `-O0`:
+execution even at `-O0`. A function's tail call of itself is no call at all:
+its parameters take their new values where they are and its body runs again,
+so an argument that is the parameter itself is not copied:
 
 ```volute
 sum_up_to = λ (n: i64, total: i64) i64 => if (n == 0) total else sum_up_to(n - 1, total + n);
