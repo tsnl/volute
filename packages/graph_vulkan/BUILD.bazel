@@ -18,14 +18,14 @@ volute_library(
     ],
 )
 
-# A GPU works out what the host does. It runs where there is a Vulkan
-# driver, which `bazelisk test //...` does not ask for: name the test to run
-# it.
+# A GPU works out what the host does. A test tagged `gpu` needs a Vulkan
+# driver, which `bazelisk test //...` does not ask for: AGENTS.md finds them
+# by the tag.
 volute_test(
     name = "numbers_test",
     src = "numbers.volute",
     out = "numbers.out",
-    tags = ["manual"],
+    tags = ["manual", "gpu"],
     deps = [
         ":graph_vulkan",
         "//packages/graph",
@@ -43,7 +43,7 @@ volute_test(
         "shaders/corner.vert.spv",
         "shaders/pixel.frag.spv",
     ],
-    tags = ["manual"],
+    tags = ["manual", "gpu"],
     deps = [
         ":graph_vulkan",
         "//packages/graph",
