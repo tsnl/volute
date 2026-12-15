@@ -367,7 +367,7 @@ The writer is a visitor in dependency-injection style.
 | Group | Functions | Kinds | SPIR-V (opcode, or GLSL.std.450 number) |
 | --- | --- | --- | --- |
 | Arithmetic | `Add Sub Mul Div Neg` | all | `OpFAdd` 129, `OpFSub` 131, `OpFMul` 133, `OpFDiv` 136, `OpFNegate` 127; `OpIAdd` 128, `OpISub` 130, `OpIMul` 132, `OpUDiv` 134, `OpSDiv` 135, `OpSNegate` 126 |
-| Remainder | `Rem` | i32, u32 | `OpUMod` 137, `OpSRem` 138 |
+| Remainder | `Rem` | i32, u32 | `OpUMod` 137; for i32 `a − (a / b) × b` by `OpSDiv`, since the 5090's `OpSRem` 138 takes a negative divisor as unsigned |
 | Order | `Min Max Abs` | all | floats: a comparison and `OpSelect` 169; `UMin` 38, `SMin` 39, `UMax` 41, `SMax` 42; `FAbs` 4, `SAbs` 5 |
 | Of floats | `Floor Sqrt Exp Log Sin Cos Tanh Pow` | floats | `Floor` 8, `Sqrt` 31, `Exp` 27, `Log` 28, `Sin` 13, `Cos` 14, `Tanh` 21, `Pow` 26 |
 | Comparison | `Lt Le Gt Ge Eq Ne`, giving a `bool` | all | `OpFOrd*` 180–190 (`Ne` is `OpFUnordNotEqual` 183), `OpIEqual` 170 to `OpSLessThanEqual` 179 |
@@ -377,7 +377,7 @@ The writer is a visitor in dependency-injection style.
 | Reinterpretation | `Bitcast { to }` | kinds of one size | `OpBitcast` 124 |
 | Vectors | `Dot Cross Normalize Length`, vector times number | f32 vectors | `OpDot` 148, `Cross` 68, `Normalize` 69, `Length` 66; `OpVectorTimesScalar` 142 |
 
-Where GPUs leave a result undefined it is defined once, and the host and the writer both give it: an integer divided by 0, and its remainder, are 0, and the i32 `MIN / −1` is `MIN`, the writer guarding the divisor with selects and the host evaluation guarding it before Volute's `/` and `%`, which trap there (doc/language.md); shift counts are taken `& 31`; a float converts to an integer truncating and saturating, NaN to 0; `LeadingZeros(0)` is 32; float `Min` and `Max` keep a NaN, written as a comparison and a select, and of two equal numbers give the first, so `min(−0, 0)` is −0; an `f32`'s `Abs` clears its sign, so `abs(−0)` is 0, and an `i32`'s keeps `MIN`, as a `u32`'s `Neg` wraps. `functions_test` checks each function against Volute's operators where Volute defines it, and these cases against the values stated here. Division, square roots and transcendentals keep Vulkan's precision (doc/renderer.md §8.1).
+Where GPUs leave a result undefined it is defined once, and the host and the writer both give it: an integer divided by 0, and its remainder, are 0, and the i32 `MIN / −1` is `MIN`, the writer guarding the divisor with selects and the host evaluation guarding it before Volute's `/` and `%`, which trap there (doc/language.md); shift counts are taken `& 31`; a float converts to an integer truncating and saturating, NaN to 0; `LeadingZeros(0)` is 32; float `Min` and `Max` keep a NaN, written as a comparison and a select, and of two equal numbers give the first, so `min(−0, 0)` is −0; an `f32`'s `Abs` clears its sign, so `abs(−0)` is 0, and an `i32`'s keeps `MIN`, as a `u32`'s `Neg` wraps. `functions_test` checks each function against Volute's operators where Volute defines it, and these cases against the values stated here; S2b's `kernels_test` checks them on the device against values worked out by hand. Division, square roots and transcendentals keep Vulkan's precision (doc/renderer.md §8.1).
 
 ### Functions
 
