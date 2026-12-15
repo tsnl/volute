@@ -2685,10 +2685,10 @@ class BackendTests(unittest.TestCase):
                 spin = lambda (n: i64, box: Arc(i64)) never =>
                   spin(n + arc.get(box), arc.new(n));
 
-                main = lambda () => (
+                main = lambda () Arc(i64) => (
                   a = arc.new(the(i64, 1));
                   b = a;
-                  if (a == b) spin(0, a) else ()
+                  if (a == b) spin(0, a) else b
                 );
                 """)
         )
@@ -3123,6 +3123,168 @@ class BackendTests(unittest.TestCase):
         # 4-word aggregates (> 24 bytes) and exported `volute_main` keep slot returns.
         self.assertIn('define internal tailcc void @"volute_mk_quad"(ptr ', unit.ir)
         self.assertIn('define void @"volute_main"(ptr ', unit.ir)
+
+    def test_escape_analysis_stack_arcs_and_non_atomic_rc(self) -> None:
+        # 1. Local capturing helper, direct `arc.new`, `Arc` inside structs/enums/
+        #    arrays/nested `Arc`s, and non-mutated `Span`s all promote to stack
+        #    allocation; thread-local `Arc` and `Span` drop atomic RC completely.
+        prog = compile_text(
+            textwrap.dedent("""\
+            Node = enum { Nil, Cons { head: i32, tail: Arc(Node) } };
+            Pair = struct { a: Arc(i32), b: Arc(i32) };
+            Tagged = enum { Empty, One { item: Arc(i32) }, Two { x: i32, y: Arc(i32) } };
+
+            sum_with (n: i32) i32 = (
+              step (k: i32, acc: i32) i32 =
+                if (k == 0) acc else step(k - 1, acc + n);
+              step(4, 0)
+            );
+            read_box (b: Arc(i32)) i32 = arc.get(b);
+            read_pair (p: Pair) i32 = arc.get(p.a) + arc.get(p.b);
+            read_opt (o: Option(Arc(i32))) i32 =
+              match (o) {
+                Option(Arc(i32)).None => 0,
+                Option(Arc(i32)).Some { value } => arc.get(value),
+              };
+            read_tagged (t: Tagged) i32 =
+              match (t) {
+                Tagged.Empty => 0,
+                Tagged.One { item } => arc.get(item),
+                Tagged.Two { x, y } => x + arc.get(y),
+              };
+            sum_span (s: Span(i32)) i32 = s[0] + s[1];
+
+            use_local_arc (x: i32) i32 = read_box(arc.new(x));
+            use_struct (x: i32) i32 =
+              read_pair(Pair { a = arc.new(x), b = arc.new(x + 1) });
+            use_nullable_enum (x: i32) i32 =
+              read_opt(Option(Arc(i32)).Some { value = arc.new(x) });
+            use_tagged_enum (x: i32) i32 =
+              read_tagged(Tagged.Two { x = x, y = arc.new(x + 2) });
+            use_array_and_nested (x: i32) i32 = (
+              arr = [arc.new(x), arc.new(x + 1)];
+              nested = arc.new(arc.new(x + 2));
+              arc.get(arr[0]) + arc.get(arr[1]) + arc.get(arc.get(nested))
+            );
+            use_local_list (x: i32) i32 = (
+              xs = arc.new(Node.Cons { head = x, tail = arc.new(Node.Nil) });
+              ys = xs;
+              match (arc.get(ys)) {
+                Node.Nil => 0,
+                Node.Cons { head, tail } => (
+                  _ = tail;
+                  head
+                ),
+              }
+            );
+            use_stack_spans (x: i32) i32 = (
+              s1 = array.span([x, x + 1, x + 2]);
+              s2 = span.alloc(4, x);
+              sub = span.subspan(s1, 1, 2);
+              sum_span(sub) + sum_span(s2)
+            );
+            use_mutated_span (x: i32) i32 = (
+              s = span.alloc(4, x);
+              t = span.set(s, 0, x + 1);
+              t[0]
+            );
+            main () i32 =
+              sum_with(3)
+              + use_local_arc(4)
+              + use_struct(5)
+              + use_nullable_enum(6)
+              + use_tagged_enum(7)
+              + use_array_and_nested(8)
+              + use_local_list(9)
+              + use_stack_spans(10)
+              + use_mutated_span(11);
+            """)
+        )
+        fn_by_name = {fn.name: fn for fn in prog.functions}
+        for name in (
+            "sum_with",
+            "use_local_arc",
+            "use_struct",
+            "use_nullable_enum",
+            "use_tagged_enum",
+            "use_array_and_nested",
+            "use_local_list",
+        ):
+            allocs = [
+                s
+                for s in anf.statements(fn_by_name[name].body)
+                if isinstance(s, anf.AllocArc)
+            ]
+            self.assertTrue(allocs, f"expected AllocArc in {name}")
+            self.assertTrue(
+                all(s.stack for s in allocs),
+                f"expected all AllocArc in {name} to be stack-allocated",
+            )
+        stack_span_stmts = list(anf.statements(fn_by_name["use_stack_spans"].body))
+        self.assertTrue(
+            any(isinstance(s, anf.ArrayToSpan) and s.stack for s in stack_span_stmts)
+        )
+        self.assertTrue(
+            any(
+                isinstance(s, anf.SpanAlloc) and s.stack_len == 4
+                for s in stack_span_stmts
+            )
+        )
+        mut_span_stmts = list(anf.statements(fn_by_name["use_mutated_span"].body))
+        self.assertTrue(
+            all(
+                s.stack_len is None
+                for s in mut_span_stmts
+                if isinstance(s, anf.SpanAlloc)
+            )
+        )
+        self.assertTrue(all(not box.atomic for box in prog.boxes))
+        self.assertTrue(all(not buf.atomic for buf in prog.span_bufs))
+        ir_text = llvm_gen.emit(prog).ir
+        self.assertNotIn("atomicrmw", ir_text)
+        self.assertNotIn("fence acquire", ir_text)
+
+        # 2. Soundness: when a callee projects and returns a field of a struct or
+        #    enum, allocations stored into that container must stay heap-allocated.
+        field_escape = compile_text(
+            textwrap.dedent("""\
+            Pair = struct { a: Arc(i32), b: Arc(i32) };
+            get_a (p: Pair) Arc(i32) = p.a;
+            unwrap_or (o: Option(Arc(i32)), fallback: Arc(i32)) Arc(i32) =
+              match (o) {
+                Option(Arc(i32)).None => fallback,
+                Option(Arc(i32)).Some { value } => value,
+              };
+            call_escaping_field (x: i32) i32 = (
+              a = get_a(Pair { a = arc.new(x), b = arc.new(x + 1) });
+              b = unwrap_or(Option(Arc(i32)).Some { value = arc.new(x + 2) }, arc.new(0));
+              arc.get(a) + arc.get(b)
+            );
+            main () i32 = call_escaping_field(5);
+            """)
+        )
+        fn_field = next(
+            fn for fn in field_escape.functions if fn.name == "call_escaping_field"
+        )
+        self.assertTrue(
+            all(
+                not s.stack
+                for s in anf.statements(fn_field.body)
+                if isinstance(s, anf.AllocArc)
+            )
+        )
+
+        # 3. Allocations escaping to `volute_main`'s return, `extern`, or `Task`
+        #    keep atomic RC (including nested child boxes).
+        escaping = compile_text(
+            textwrap.dedent("""\
+            Inner = struct { v: i32 };
+            Outer = struct { inner: Arc(Inner) };
+            main () Arc(Outer) = arc.new(Outer { inner = arc.new(Inner { v = 7 }) });
+            """)
+        )
+        self.assertTrue(all(box.atomic for box in escaping.boxes))
+        self.assertIn("atomicrmw", llvm_gen.emit(escaping).ir)
 
 
 if __name__ == "__main__":

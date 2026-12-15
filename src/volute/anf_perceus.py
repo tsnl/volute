@@ -38,9 +38,11 @@ from .anf_ops import (
     join_branches,
     live_rc_of,
     map_tails,
+    order_drops,
     owning_locals,
     ret_shape,
     scan_raw_owners,
+    stack_locals_of,
     stmt_diverges,
     tails,
     with_live_rc,
@@ -87,6 +89,7 @@ class FnPerceus:
     locals: list[LocalDecl] = field(init=False)
     borrowed_lids: tuple[int, ...] = field(init=False)
     owning: set[int] = field(init=False)
+    stack_locals: frozenset[int] = field(init=False)
 
     def __post_init__(self) -> None:
         self.locals = list(self.fn.locals)
@@ -95,6 +98,7 @@ class FnPerceus:
             pid for idx, pid in enumerate(self.fn.param_locals) if idx in b_indices
         )
         self.owning = owning_locals(self.fn, frozenset(self.borrowed_lids))
+        self.stack_locals = stack_locals_of(self.fn)
 
     def run(self) -> Function:
         body, live_entry = self._transform_block(self.fn.body, frozenset(), EMPTY_RAW)
@@ -145,7 +149,7 @@ class FnPerceus:
                     tok = self._fresh_reuse(bid)
                     out.append(DropReuse(tok, lid, bid))
                     avail.append((tok, box_size_key(self.boxes, bid)))
-                case AllocArc(reuse=None, box_id=bid):
+                case AllocArc(reuse=None, stack=False, box_id=bid):
                     key = box_size_key(self.boxes, bid)
                     matched: int | None = None
                     for idx in range(len(avail) - 1, -1, -1):
@@ -175,7 +179,9 @@ class FnPerceus:
         return tuple(out), used
 
     def _box_of(self, lid: int) -> int | None:
-        """The box of local `lid`, if it is an `Arc(T)` that is never null."""
+        """The heap box of local `lid`, if it is a non-null, non-stack `Arc(T)`."""
+        if lid in self.stack_locals:
+            return None
         decl = self.locals[lid]
         match decl.layout.rc:
             case RcArc(box_id=bid, nullable=False) if decl.storage == "scalar":
@@ -216,9 +222,7 @@ class FnPerceus:
                     if stmt_diverges(stmt):
                         live.clear()
                     rev.append(
-                        with_live_rc(stmt, tuple(sorted((*held, *live))))
-                        if live
-                        else stmt
+                        with_live_rc(stmt, (*held, *sorted(live))) if live else stmt
                     )
                 case _:
                     rev.append(stmt)
@@ -231,7 +235,9 @@ class FnPerceus:
         live_out: frozenset[int],
         outer_raw: RawOwners,
     ) -> tuple[tuple[Stmt, ...], frozenset[int]]:
-        raw_owners, _ = scan_raw_owners(stmts, outer_raw, self.owning)
+        raw_owners, _ = scan_raw_owners(
+            stmts, outer_raw, self.owning, self.stack_locals
+        )
 
         live: set[int] = set(live_out)
         rev: list[Stmt] = []
@@ -252,6 +258,7 @@ class FnPerceus:
                         cond,
                         *self._transform_block(then_body, after_if, raw_owners),
                         *self._transform_block(else_body, after_if, raw_owners),
+                        raw_owners,
                     )
                     rev.append(joined)
                 case _:
@@ -267,26 +274,30 @@ class FnPerceus:
         rev: list[Stmt],
         raw_owners: RawOwners,
     ) -> None:
-        eff = effect(stmt, self.extern_names, self.borrowed)
+        eff = effect(stmt, self.extern_names, self.borrowed, self.stack_locals)
         diverges = stmt_diverges(stmt)
         if diverges:
             live.clear()
+        dead_defs: list[int] = []
         for d in eff.defs:
             # What nothing reads dies as soon as it is made.
             if d in self.owning and d not in live and not diverges:
-                rev.append(Drop(d))
+                dead_defs.append(d)
             live.discard(d)
 
-        # What the statement reads, and what a raw pointer it reads points
-        # into, stays owned across it, and dies after it if nothing reads it later.
+        # What the statement reads, and what a raw pointer or stack allocation
+        # it references points into, stays owned across it, and dies after it
+        # (and after any dead defs referencing it) if nothing reads it later.
         borrows = [u for u in eff.borrowed if u in self.owning]
         for u in eff.uses:
             borrows.extend(sorted(raw_owners.of(u)))
         borrows = list(dict.fromkeys(borrows))
         if not diverges:
-            rev.extend(Drop(u) for u in reversed(borrows) if u not in live)
+            dying = [u for u in borrows if u not in live]
+            dying.extend(dead_defs)
+            rev.extend(Drop(u) for u in reversed(order_drops(dying, raw_owners)))
         live.update(borrows)
-        live_across = tuple(sorted(live))
+        live_across = tuple(reversed(order_drops(live, raw_owners)))
 
         # The last statement to take a local moves it; an earlier one takes a
         # reference of its own first.
@@ -341,6 +352,13 @@ def compute_borrowed_params(
 
     borrowed: dict[str, set[int]] = {}
     tail_calls_by_fn: dict[str, list[Call]] = {}
+    stack_locals_by_fn = {fn.name: stack_locals_of(fn) for fn in program.functions}
+    raw_owners_by_fn = {
+        fn.name: scan_raw_owners(
+            fn.body, EMPTY_RAW, owning_locals(fn), stack_locals_by_fn[fn.name]
+        )[0]
+        for fn in program.functions
+    }
 
     for fn in program.functions:
         stmts = all_stmts_by_fn[fn.name]
@@ -350,7 +368,7 @@ def compute_borrowed_params(
         alloc_keys = {
             box_size_key(program.boxes, stmt.box_id)
             for stmt in stmts
-            if isinstance(stmt, AllocArc)
+            if isinstance(stmt, AllocArc) and not stmt.stack
         }
         cand: set[int] = set()
         for idx, pid in enumerate(fn.param_locals):
@@ -383,18 +401,26 @@ def compute_borrowed_params(
                 {fn.param_locals[i]: i for i in fn_borrowed} if fn_borrowed else {}
             )
             if fn_borrowed:
+                fn_stack = stack_locals_by_fn[fn.name]
                 for stmt in all_stmts_by_fn[fn.name]:
-                    for u in effect(stmt, extern_names, borrowed).owned:
+                    for u in effect(stmt, extern_names, borrowed, fn_stack).owned:
                         idx = lid_to_idx.get(u)
                         if idx is not None and idx in fn_borrowed:
                             fn_borrowed.remove(idx)
                             changed = True
             # Preserve TCO: never borrow a callee parameter if any tail call passes
-            # an owned local (not a borrowed parameter of the caller) to it.
+            # an owned local (not a borrowed parameter or stack-allocated value) to it.
             fn_shape = tailcc_shapes.get(fn.name)
             if fn_shape is not None:
+                fn_stack = stack_locals_by_fn[fn.name]
+                fn_raw = raw_owners_by_fn[fn.name]
                 for tc in tail_calls_by_fn[fn.name]:
                     if tailcc_shapes.get(tc.callee) != fn_shape:
+                        continue
+                    if any(
+                        arg in fn_stack or (fn_raw.of(arg) & fn_stack)
+                        for arg in tc.args
+                    ):
                         continue
                     callee_b = borrowed.get(tc.callee)
                     if not callee_b:

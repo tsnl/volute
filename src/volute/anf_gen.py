@@ -67,6 +67,7 @@ from .anf import (
     pointer_layout,
     statements,
 )
+from .anf_escape import analyze_escape
 from .anf_perceus import apply_perceus
 from .excepts import InternalError, UserError
 from .source import Loc
@@ -81,7 +82,7 @@ __all__ = ["lower"]
 
 def lower(program: mono.Program) -> Program:
     """Lower each copy into verified, Perceus-managed ANF."""
-    return apply_perceus(Lowerer(program).lower())
+    return apply_perceus(analyze_escape(Lowerer(program).lower()))
 
 
 #

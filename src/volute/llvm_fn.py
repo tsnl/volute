@@ -73,6 +73,21 @@ class FunctionEmitter:
     b: ir.IRBuilder = field(init=False)
     param_vals: dict[int, ir.Value] = field(default_factory=dict)
     allocas: dict[int, ir.AllocaInstr] = field(default_factory=dict)
+    stack_arcs: dict[int, int] = field(init=False)
+    stack_spans: dict[int, int] = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.stack_arcs = {
+            stmt.dst: stmt.box_id
+            for stmt in anf.statements(self.fn.body)
+            if isinstance(stmt, anf.AllocArc) and stmt.stack
+        }
+        self.stack_spans = {
+            stmt.dst: stmt.span_id
+            for stmt in anf.statements(self.fn.body)
+            if (isinstance(stmt, anf.ArrayToSpan) and stmt.stack)
+            or (isinstance(stmt, anf.SpanAlloc) and stmt.stack_len is not None)
+        }
 
     def emit(self) -> None:
         entry = self.ir_fn.append_basic_block("entry")
@@ -184,10 +199,18 @@ class FunctionEmitter:
                             ],
                         )
                 case anf.Retain(s):
+                    if s in self.stack_arcs or s in self.stack_spans:
+                        continue
                     plan = loc[s].layout.rc
                     assert plan is not None
                     if loc[s].storage == "scalar":
-                        emit_inc_scalar_rc(self.ir_fn, b, self._val(s), plan)
+                        emit_inc_scalar_rc(
+                            self.ir_fn,
+                            b,
+                            self._val(s),
+                            plan,
+                            boxes=self.rt.program.boxes,
+                        )
                     else:
                         b.call(
                             self.rc.rc_helper(plan, True),
@@ -239,7 +262,13 @@ class FunctionEmitter:
                             self._store_local(d, val)
                             dst_rc = loc[d].layout.rc
                             if dst_rc is not None:
-                                emit_inc_scalar_rc(self.ir_fn, b, val, dst_rc)
+                                emit_inc_scalar_rc(
+                                    self.ir_fn,
+                                    b,
+                                    val,
+                                    dst_rc,
+                                    boxes=self.rt.program.boxes,
+                                )
                         else:
                             self._copy_and_retain(d, byte_gep(b, self._slot(s), off))
                 case anf.IndexLoad(d, s, idx_lid, stride, arr_len):
@@ -273,16 +302,16 @@ class FunctionEmitter:
                             b.store(I32(tag), base, align=4)
                         for off, src in fields:
                             self._store_value(byte_gep(b, base, off), src)
-                case anf.AllocArc(d, src, box_id, reuse):
-                    self._emit_alloc_arc(d, src, box_id, reuse)
+                case anf.AllocArc(d, src, box_id, reuse, stack):
+                    self._emit_alloc_arc(d, src, box_id, reuse, stack)
                 case anf.BorrowArc(d, src):
                     b.store(self._val(src), self.allocas[d], align=anf.PTR_SIZE)
                 case anf.DropReuse(tok, src, box_id):
                     self._emit_drop_reuse(tok, src, box_id)
-                case anf.ArrayToSpan(d, src, length, span_id):
-                    self._emit_array_to_span(d, src, length, span_id)
-                case anf.SpanAlloc(d, count_lid, fill, span_id):
-                    self._emit_span_alloc(d, count_lid, fill, span_id)
+                case anf.ArrayToSpan(d, src, length, span_id, stack):
+                    self._emit_array_to_span(d, src, length, span_id, stack)
+                case anf.SpanAlloc(d, count_lid, fill, span_id, stack_len):
+                    self._emit_span_alloc(d, count_lid, fill, span_id, stack_len)
                 case anf.SpanLen(d, s):
                     self._store_local(d, span_len(b, self._slot(s)))
                 case anf.SpanRaw(d, s):
@@ -348,6 +377,34 @@ class FunctionEmitter:
                     b.unreachable()
 
     def _emit_drop_local(self, lid: int) -> None:
+        if lid in self.stack_arcs:
+            payload_rc = self.rt.program.boxes[self.stack_arcs[lid]].payload.rc
+            if payload_rc is not None:
+                self.b.call(
+                    self.rc.rc_helper(payload_rc, False),
+                    [self._val(lid)],
+                    cconv="tailcc",
+                )
+            return
+        if lid in self.stack_spans:
+            desc = self.rt.program.span_bufs[self.stack_spans[lid]]
+            if desc.element.rc is not None and desc.element.size > 0:
+                b = self.b
+                span = self._slot(lid)
+                data = span_data(b, span)
+                length = span_len(b, span)
+                elem_drop = self.rc.rc_helper(desc.element.rc, False)
+                emit_counted_loop(
+                    self.ir_fn,
+                    b,
+                    length,
+                    lambda index: b.call(
+                        elem_drop,
+                        [element_ptr(b, data, index, desc.element.size)],
+                        cconv="tailcc",
+                    ),
+                )
+            return
         decl = self.fn.locals[lid]
         plan = decl.layout.rc
         assert plan is not None
@@ -394,9 +451,28 @@ class FunctionEmitter:
         return payload_ptr
 
     def _emit_alloc_arc(
-        self, dst: int, src: int | None, box_id: int, reuse: int | None
+        self,
+        dst: int,
+        src: int | None,
+        box_id: int,
+        reuse: int | None,
+        stack: bool,
     ) -> None:
-        payload_ptr = self._emit_alloc_arc_ptr(box_id, reuse)
+        if stack:
+            desc = self.rt.program.boxes[box_id]
+            base = self._entry_alloca(
+                ir.ArrayType(I8, desc.header + desc.payload.size),
+                desc.header,
+                f"sarc{dst}",
+            )
+            payload_ptr = byte_gep(self.b, base, desc.header)
+            self.b.store(
+                I64(-1),
+                byte_gep(self.b, payload_ptr, -anf.PTR_SIZE),
+                align=anf.PTR_SIZE,
+            )
+        else:
+            payload_ptr = self._emit_alloc_arc_ptr(box_id, reuse)
         if src is not None:
             self._store_value(payload_ptr, src)
         self._store_local(dst, payload_ptr)
@@ -404,9 +480,12 @@ class FunctionEmitter:
     def _emit_drop_reuse(self, tok: int, src: int, box_id: int) -> None:
         """Release `src`; `tok` is its box, emptied, if nothing else held it."""
         b = self.b
-        payload_rc = self.rt.program.boxes[box_id].payload.rc
+        desc = self.rt.program.boxes[box_id]
+        payload_rc = desc.payload.rc
         p = self._val(src)
-        shared_bb = emit_dec_rc(self.ir_fn, b, p, nullable=False, immortal=True)
+        shared_bb = emit_dec_rc(
+            self.ir_fn, b, p, nullable=False, immortal=True, atomic=desc.atomic
+        )
         done_bb = self.ir_fn.append_basic_block("reuse_done")
         if payload_rc is not None:
             b.call(self.rc.rc_helper(payload_rc, False), [p], cconv="tailcc")
@@ -428,7 +507,9 @@ class FunctionEmitter:
                 val = b.load(src_ptr, typ=PTR, align=anf.PTR_SIZE)
                 self._store_local(dst, val)
                 if layout.rc is not None:
-                    emit_inc_scalar_rc(self.ir_fn, b, val, layout.rc)
+                    emit_inc_scalar_rc(
+                        self.ir_fn, b, val, layout.rc, boxes=self.rt.program.boxes
+                    )
             else:
                 self._store_local(dst, load_packed_value(b, src_ptr, layout))
         else:
@@ -485,27 +566,57 @@ class FunctionEmitter:
         self.b.store(box, byte_gep(self.b, base, anf.PTR_SIZE * 2), align=anf.PTR_SIZE)
 
     def _emit_array_to_span(
-        self, dst: int, src: int | None, length: int, span_id: int
+        self,
+        dst: int,
+        src: int | None,
+        length: int,
+        span_id: int,
+        stack: bool,
     ) -> None:
         desc = self.rt.program.span_bufs[span_id]
         if length == 0 or desc.element.size == 0 or src is None:
             self._write_span_desc(dst, NULL_PTR, I64(length), NULL_PTR)
             return
+        byte_len = length * desc.element.size
+        if stack:
+            buf: ir.Value = self._entry_alloca(
+                ir.ArrayType(I8, byte_len), desc.element.align, f"sspan{dst}"
+            )
+            self.b.call(
+                self.rt.linked("llvm.memcpy.p0.p0.i64"),
+                [buf, self._slot(src), I64(byte_len), I1(0)],
+            )
+            self._write_span_desc(dst, buf, I64(length), NULL_PTR)
+            return
         box = self._alloc_span_buf(I64(length), desc)
         self.b.call(
             self.rt.linked("llvm.memcpy.p0.p0.i64"),
-            [box, self._slot(src), I64(length * desc.element.size), I1(0)],
+            [box, self._slot(src), I64(byte_len), I1(0)],
         )
         self._write_span_desc(dst, box, I64(length), box)
 
     def _emit_span_alloc(
-        self, dst: int, count_lid: int, fill: int | None, span_id: int
+        self,
+        dst: int,
+        count_lid: int,
+        fill: int | None,
+        span_id: int,
+        stack_len: int | None,
     ) -> None:
         b = self.b
         desc = self.rt.program.span_bufs[span_id]
         count = self._val(count_lid)
         if desc.element.size == 0 or fill is None:
             self._write_span_desc(dst, NULL_PTR, count, NULL_PTR)
+            return
+        if stack_len is not None:
+            buf: ir.Value = self._entry_alloca(
+                ir.ArrayType(I8, stack_len * desc.element.size),
+                desc.element.align,
+                f"sspan{dst}",
+            )
+            self._fill_span_buf(buf, I64(stack_len), fill, desc)
+            self._write_span_desc(dst, buf, I64(stack_len), NULL_PTR)
             return
         empty_bb = self.ir_fn.append_basic_block("salloc_empty")
         alloc_bb = self.ir_fn.append_basic_block("salloc_nonempty")
@@ -518,9 +629,23 @@ class FunctionEmitter:
 
         b.position_at_end(alloc_bb)
         box = self._alloc_span_buf(count, desc)
+        self._fill_span_buf(box, count, fill, desc)
+        self._write_span_desc(dst, box, count, box)
+        b.branch(done_bb)
+
+        b.position_at_end(done_bb)
+
+    def _fill_span_buf(
+        self,
+        buf: ir.Value,
+        count: ir.Value,
+        fill: int,
+        desc: anf.SpanBufDesc,
+    ) -> None:
+        b = self.b
 
         def fill_element(index: ir.Value) -> None:
-            element = element_ptr(b, box, index, desc.element.size)
+            element = element_ptr(b, buf, index, desc.element.size)
             self._store_value(element, fill)
             if desc.element.rc is not None:
                 b.call(
@@ -530,10 +655,6 @@ class FunctionEmitter:
                 )
 
         emit_counted_loop(self.ir_fn, b, count, fill_element)
-        self._write_span_desc(dst, box, count, box)
-        b.branch(done_bb)
-
-        b.position_at_end(done_bb)
 
     def _emit_span_subspan(
         self, dst: int, src: int, start_lid: int, len_lid: int, span_id: int
@@ -590,8 +711,11 @@ class FunctionEmitter:
         b.cbranch(b.icmp_unsigned("!=", box, NULL_PTR), check_rc_bb, cow_bb)
 
         b.position_at_end(check_rc_bb)
-        rc = b.load_atomic(
-            byte_gep(b, box, -anf.PTR_SIZE), "acquire", anf.PTR_SIZE, typ=I64
+        rc_ptr = byte_gep(b, box, -anf.PTR_SIZE)
+        rc = (
+            b.load_atomic(rc_ptr, "acquire", anf.PTR_SIZE, typ=I64)
+            if desc.atomic
+            else b.load(rc_ptr, typ=I64, align=anf.PTR_SIZE)
         )
         b.cbranch(b.icmp_unsigned("==", rc, I64(1)), unique_bb, cow_bb)
 

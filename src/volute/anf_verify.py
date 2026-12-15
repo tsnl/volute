@@ -21,6 +21,7 @@ from .anf_ops import (
     live_rc_of,
     owning_locals,
     scan_raw_owners,
+    stack_locals_of,
     stmt_diverges,
 )
 from .excepts import InternalError
@@ -58,6 +59,7 @@ def verify_function(
 ) -> None:
     borrowed_lids = frozenset(fn.borrowed_params)
     owning = owning_locals(fn, borrowed_lids)
+    stack_locals = stack_locals_of(fn)
 
     def fail(msg: str) -> None:
         raise InternalError(f"ANF verifier ({fn.name}): {msg}")
@@ -85,10 +87,10 @@ def verify_function(
         outer_raw: RawOwners,
     ) -> Counter[int] | None:
         """The references held after `stmts`, or nothing if control does not get there."""
-        raw_owners, _ = scan_raw_owners(stmts, outer_raw, owning)
+        raw_owners, _ = scan_raw_owners(stmts, outer_raw, owning, stack_locals)
         cur = Counter(owned)
         for stmt in stmts:
-            eff = effect(stmt, extern_names, borrowed_by_fn)
+            eff = effect(stmt, extern_names, borrowed_by_fn, stack_locals)
             # Owned operands go first, so that one local cannot be both handed
             # over and lent in the same statement.
             for u in eff.owned:

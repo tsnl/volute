@@ -89,7 +89,9 @@ class RcEmitter:
 
         def body(fn: ir.Function, b: ir.IRBuilder) -> None:
             payload_ptr = fn.args[0]
-            kept_bb = emit_dec_rc(fn, b, payload_ptr, nullable=True, immortal=True)
+            kept_bb = emit_dec_rc(
+                fn, b, payload_ptr, nullable=True, immortal=True, atomic=desc.atomic
+            )
             base = byte_gep(b, payload_ptr, -desc.header)
             self._emit_drop_then_free(fn, b, payload_ptr, desc.payload.rc, base)
             b.position_at_end(kept_bb)
@@ -210,7 +212,7 @@ class RcEmitter:
 
         def body(fn: ir.Function, b: ir.IRBuilder) -> None:
             box = fn.args[0]
-            kept_bb = emit_dec_rc(fn, b, box, nullable=True)
+            kept_bb = emit_dec_rc(fn, b, box, nullable=True, atomic=desc.atomic)
             if desc.element.rc is not None and desc.element.size > 0:
                 elem_drop = self.rc_helper(desc.element.rc, False)
                 backing_len = b.load(
@@ -325,7 +327,9 @@ class RcEmitter:
                 case anf.RcArc(offset=off) | anf.RcHandle(offset=off):
                     ptr = b.load(byte_gep(b, base, off), typ=PTR, align=anf.PTR_SIZE)
                     if retain:
-                        emit_inc_scalar_rc(fn, b, ptr, plan)
+                        emit_inc_scalar_rc(
+                            fn, b, ptr, plan, boxes=self.rt.program.boxes
+                        )
                     else:
                         b.call(
                             self.scalar_drop_fn(plan),
@@ -344,7 +348,13 @@ class RcEmitter:
                 case anf.RcSpan(offset=off, span_id=sid):
                     box = span_box(b, byte_gep(b, base, off))
                     if retain:
-                        emit_inc_rc(fn, b, box, nullable=True)
+                        emit_inc_rc(
+                            fn,
+                            b,
+                            box,
+                            nullable=True,
+                            atomic=self.rt.program.span_bufs[sid].atomic,
+                        )
                     else:
                         b.call(
                             self.drop_span_fn(sid),

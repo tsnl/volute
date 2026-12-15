@@ -214,6 +214,7 @@ class BoxDesc:
     name: str
     payload: Layout
     header: int
+    atomic: bool = True
 
 
 @dataclass(frozen=True)
@@ -223,6 +224,7 @@ class SpanBufDesc:
     name: str
     element: Layout
     header: int
+    atomic: bool = True
 
 
 @dataclass(frozen=True)
@@ -410,6 +412,7 @@ class AllocArc:
     src: int | None
     box_id: int
     reuse: int | None = None
+    stack: bool = False
 
 
 @dataclass(frozen=True)
@@ -437,6 +440,7 @@ class ArrayToSpan:
     src: int | None
     length: int
     span_id: int
+    stack: bool = False
 
 
 @dataclass(frozen=True)
@@ -447,6 +451,7 @@ class SpanAlloc:
     count: int
     fill: int | None
     span_id: int
+    stack_len: int | None = None
 
 
 @dataclass(frozen=True)
