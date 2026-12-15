@@ -1,0 +1,32 @@
+# Mip levels: their sizes, and a halving in sRGB, in linear light and weighed
+# by alpha.
+
+import {
+  images { Image, halved, mipmapped }
+  std.span
+  std.text
+}
+
+main () {IO} = (
+  # Each level is half the one above it, down to 1 by 1.
+  print(fmt("{}\n", sizes(mipmapped(grey(5, 3, span.alloc(15, 0)), false))));
+  print(fmt("{}\n", sizes(mipmapped(grey(16, 4, span.alloc(64, 0)), false))));
+  print(fmt("{}\n", sizes(mipmapped(grey(1, 1, span.alloc(1, 0)), false))));
+  # Black and white are half of white's light, which sRGB writes as 188.
+  print(fmt("{}\n", shown(halved(grey(2, 2, array.span([the(u8, 0), 255, 255, 0])), true).samples)));
+  print(fmt("{}\n", shown(halved(grey(2, 2, array.span([the(u8, 10), 20, 30, 41])), false).samples)));
+  # Of a red texel that shows and three green ones that do not, red.
+  red_among_clear = Image(u8) {
+    width = 2,
+    height = 2,
+    channels = 4,
+    samples = array.span([the(u8, 255), 0, 0, 255, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0]),
+  };
+  print(fmt("{}\n", shown(halved(red_among_clear, true).samples)))
+);
+
+grey (width: usize, height: usize, samples: Span(u8)) Image(u8) = Image(u8) { width = width, height = height, channels = 1, samples = samples };
+
+sizes (levels: Span(Image(u8))) Text = text.joined(span.map(levels, lambda (level: Image(u8)) => fmt("{}x{}", level.width, level.height)), " ");
+
+shown (samples: Span(u8)) Text = text.joined(span.map(samples, lambda (sample: u8) => fmt("{}", sample)), " ");

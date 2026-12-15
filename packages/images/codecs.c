@@ -1,5 +1,5 @@
 /* The externs of images.volute: stb_image reads a picture from the bytes of a
-   file, and stb_image_write writes one as them. */
+   file, stb_image_write writes one as them, and stb_image_resize2 halves one. */
 
 #include <limits.h>
 #include <stdio.h>
@@ -18,6 +18,10 @@
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #define STB_IMAGE_WRITE_STATIC
 #include "stb_image_write.h"
+
+#define STB_IMAGE_RESIZE_IMPLEMENTATION
+#define STB_IMAGE_RESIZE_STATIC
+#include "stb_image_resize2.h"
 
 /* `Image(T)`. */
 typedef struct {
@@ -92,15 +96,16 @@ void volute_images__decode_linear(Decoded *out, const VoluteSpan *bytes) {
  * Encoding
  */
 
-/* stb_image_write counts in ints, and adds a byte to each row of a PNG. */
+/* stb_image_write and stb_image_resize2 count in ints, and the first adds a
+   byte to each row of a PNG. */
 enum { MOST_SAMPLES = 1 << 29 };
 
-static void check_encodable(const Image *image) {
+static void check_shape(const Image *image) {
     size_t most = MOST_SAMPLES;
     if (image->channels < 1 || image->channels > 4) die("a picture has from 1 to 4 channels");
-    if (!image->width || !image->height) die("a picture to encode has a pixel");
+    if (!image->width || !image->height) die("a picture to encode or halve has a pixel");
     if (image->width > most || image->height > most || image->samples.len > most) {
-        die("a picture to encode has at most 2^29 samples");
+        die("a picture to encode or halve has at most 2^29 samples");
     }
     if (image->width * image->height * image->channels != image->samples.len) {
         die("a picture has a sample for each channel of each pixel");
@@ -134,7 +139,7 @@ static void encoded(VoluteSpan *out, Written *written, int is_written) {
 }
 
 void volute_images__encode(VoluteSpan *out, const Image *image, const Format *format) {
-    check_encodable(image);
+    check_shape(image);
     Written written = { 0 };
     int width = (int)image->width, height = (int)image->height, channels = (int)image->channels;
     const void *samples = image->samples.data;
@@ -156,9 +161,38 @@ void volute_images__encode(VoluteSpan *out, const Image *image, const Format *fo
 }
 
 void volute_images__encode_hdr(VoluteSpan *out, const Image *image) {
-    check_encodable(image);
+    check_shape(image);
     Written written = { 0 };
     int is_written = stbi_write_hdr_to_func(append, &written, (int)image->width, (int)image->height,
                                             (int)image->channels, (const float *)image->samples.data);
     encoded(out, &written, is_written);
+}
+
+/*
+ * Halving
+ */
+
+/* How stb_image_resize2 takes a picture's channels: as colour in sRGB, with
+   an alpha in linear light that weighs it, or as numbers that stand alone. */
+static stbir_pixel_layout layout_of(size_t channels, bool srgb) {
+    static const stbir_pixel_layout colours[] = { STBIR_1CHANNEL, STBIR_RA, STBIR_RGB, STBIR_RGBA };
+    static const stbir_pixel_layout numbers[] = { STBIR_1CHANNEL, STBIR_2CHANNEL, STBIR_RGB, STBIR_4CHANNEL };
+    return (srgb ? colours : numbers)[channels - 1];
+}
+
+static size_t half(size_t length) {
+    return length > 1 ? length / 2 : 1;
+}
+
+void volute_images__halved(Image *out, const Image *image, bool srgb) {
+    check_shape(image);
+    out->width = half(image->width);
+    out->height = half(image->height);
+    out->channels = image->channels;
+    void *samples = volute_alloc_span(&out->samples, out->width * out->height * out->channels, 1, "Span(u8)");
+    if (!stbir_resize(image->samples.data, (int)image->width, (int)image->height, 0, samples, (int)out->width,
+                      (int)out->height, 0, layout_of(image->channels, srgb),
+                      srgb ? STBIR_TYPE_UINT8_SRGB : STBIR_TYPE_UINT8, STBIR_EDGE_CLAMP, STBIR_FILTER_BOX)) {
+        die("out of host memory");
+    }
 }

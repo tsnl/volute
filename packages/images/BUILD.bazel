@@ -14,13 +14,16 @@ volute_library(
     deps = [":codecs"],
 )
 
-# The externs of images.volute, over stb_image and stb_image_write, whose
-# functions are this file's own: it calls a few of them.
+# The externs of images.volute, over stb_image, stb_image_write and
+# stb_image_resize2, whose functions are this file's own: it calls a few of
+# them. A multiply and an add are not fused, so that every machine halves a
+# picture to the same samples.
 cc_library(
     name = "codecs",
     srcs = ["codecs.c"],
     copts = [
         "-std=c11",
+        "-ffp-contract=off",
         "-Wno-unused-function",
     ],
     deps = [
@@ -39,6 +42,14 @@ volute_test(
         "gradient.ppm",
         "pixels.png",
     ],
+    deps = [":images"],
+)
+
+# Mip levels, halved in sRGB, in linear light and weighed by alpha.
+volute_test(
+    name = "mips_test",
+    src = "mips.volute",
+    out = "mips.out",
     deps = [":images"],
 )
 
