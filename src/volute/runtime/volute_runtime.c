@@ -11,8 +11,10 @@
 #include <string.h>
 
 #if defined(_WIN32)
+#include <locale.h>
 #include <windows.h>
 #else
+#include <langinfo.h>
 #include <pthread.h>
 #endif
 
@@ -180,6 +182,44 @@ void volute_format_u64(VoluteSpan *out, uint64_t value) {
     volute_write_text_span(out, buf, (size_t)n);
 }
 
+/* The point that snprintf writes and strtod reads, where a number in Volute's
+   text has a `.`: the locale's, which a C host may have set. But on Windows,
+   `localeconv` is not safe on two threads at once. */
+static const char *volute_locale_point(void) {
+#if defined(_WIN32)
+    return localeconv()->decimal_point;
+#else
+    return nl_langinfo(RADIXCHAR);
+#endif
+}
+
+static size_t volute_locale_point_as_dot(char *buf, size_t len) {
+    const char *point = volute_locale_point();
+    char *at = strstr(buf, point);
+    if (!at) return len;
+    size_t point_len = strlen(point);
+    *at = '.';
+    memmove(at + 1, at + point_len, strlen(at + point_len) + 1);
+    return len - point_len + 1;
+}
+
+static char *volute_dot_as_locale_point(const VoluteSpan *decimal) {
+    const char *point = volute_locale_point();
+    size_t point_len = strlen(point);
+    char *written = calloc(decimal->len + point_len + 1, 1);
+    if (!written) abort();
+    char *at = written;
+    for (size_t i = 0; i < decimal->len; ++i) {
+        if (decimal->data[i] == '.') {
+            memcpy(at, point, point_len);
+            at += point_len;
+        } else {
+            *at++ = (char)decimal->data[i];
+        }
+    }
+    return written;
+}
+
 static void volute_format_float(VoluteSpan *out, double value, int precision) {
     if (isnan(value)) {
         volute_write_text_span(out, "NaN", 3);
@@ -200,10 +240,7 @@ static void volute_format_float(VoluteSpan *out, double value, int precision) {
     char buf[64];
     int n = snprintf(buf, sizeof buf, "%.*g", precision, value);
     if (n < 0 || (size_t)n >= sizeof buf) abort();
-    for (int i = 0; i < n; ++i) {
-        if (buf[i] == ',') buf[i] = '.';
-    }
-    volute_write_text_span(out, buf, (size_t)n);
+    volute_write_text_span(out, buf, volute_locale_point_as_dot(buf, (size_t)n));
 }
 
 void volute_format_f32(VoluteSpan *out, float value) {
@@ -215,18 +252,15 @@ void volute_format_f64(VoluteSpan *out, double value) {
 }
 
 /* On Windows, gdtoa's strtod, which MinGW links into the program, so that no
-   version of the system's C library rounds otherwise. No locale is ever set,
-   so the point is a `.`. */
+   version of the system's C library rounds otherwise. */
 double volute_parse_f64(const VoluteSpan *decimal) {
-    char *terminated = calloc(decimal->len + 1, 1);
-    if (!terminated) abort();
-    if (decimal->len) memcpy(terminated, decimal->data, decimal->len);
+    char *localized = volute_dot_as_locale_point(decimal);
 #if defined(_WIN32)
-    double value = __mingw_strtod(terminated, NULL);
+    double value = __mingw_strtod(localized, NULL);
 #else
-    double value = strtod(terminated, NULL);
+    double value = strtod(localized, NULL);
 #endif
-    free(terminated);
+    free(localized);
     return value;
 }
 

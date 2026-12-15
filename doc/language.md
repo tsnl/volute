@@ -844,6 +844,9 @@ An entry that gives a scalar returns it. Where that is a reference, an
 `Arc(T)` or a handle, the drop takes the pointer itself; a number has none.
 `tests/c` is a C program that does this.
 
+A locale that the C program sets changes no number in Volute's text: `fmt`
+writes a number's point as `.`, and `text.parse_f64` reads it as one.
+
 ## Modules, exports, and imports
 
 Each `.volute` file is a module:
