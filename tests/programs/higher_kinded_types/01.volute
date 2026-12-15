@@ -1,7 +1,7 @@
 # A typeclass over a function from a type to a type.
 
-Functor (F: Pi (A: Type) Type) = struct {
-  map: Pi [A: Type, B: Type] (xs: F(A), f: Pi (a: A) B) F(B),
+Functor (F: Fn (A: Type) Type) = struct {
+  map: Fn [A: Type, B: Type] (xs: F(A), f: Fn (a: A) B) F(B),
 };
 
 Box (T: Type) = struct { value: T };
@@ -29,9 +29,9 @@ impl _ [E: Type] = Functor(Either(E)) {
 };
 
 # `F` is found from the argument: `Box(i32)` is `Box` applied to `i32`.
-map [F: Pi (A: Type) Type, A: Type, B: Type] (xs: F(A), f: Pi (a: A) B) {functor: Functor(F)} F(B) = functor.map(xs, f);
+map [F: Fn (A: Type) Type, A: Type, B: Type] (xs: F(A), f: Fn (a: A) B) {functor: Functor(F)} F(B) = functor.map(xs, f);
 
-twice [F: Pi (A: Type) Type] (xs: F(i32)) {functor: Functor(F)} F(i32) = xs:map(lambda (x) => x + 1):map(lambda (x) => x * 2);
+twice [F: Fn (A: Type) Type] (xs: F(i32)) {functor: Functor(F)} F(i32) = xs:map(lambda (x) => x + 1):map(lambda (x) => x * 2);
 
 or_zero (it: Option(i32)) i32 = match (it) {
   Option(i32).None => 0,
@@ -57,4 +57,4 @@ main () {IO} = (
 
 show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

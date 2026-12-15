@@ -15,7 +15,7 @@ deep_non_tail (x: i32) i32 = if (x == 0) 0 else 1 + deep_non_tail(x - 1);
 # nothing.
 known (n: usize) usize = array.len(array.fill(n, ()));
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
 show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 

@@ -7,9 +7,9 @@ import {
 
 Guard = extern struct;
 
-guard_make = extern Pi (id: i32) Guard from "test_guard";
+guard_make = extern Fn (id: i32) Guard from "test_guard";
 
-guard_id = extern Pi (it: Guard) i32 from "test_guard_id";
+guard_id = extern Fn (it: Guard) i32 from "test_guard_id";
 
 Box (T: Type) = struct { value: T };
 
@@ -57,9 +57,9 @@ main () {IO} = (
   b = mk_arc(123);
   expect(arc.ptr_eq(a, a) and !arc.ptr_eq(a, b) and a == b);
   expect(arc.ptr_eq(arc.new(123), arc.new(123)));
-  # 2. `Box(Pi (i32) i32)` vs `Box(Pi (i64) i64)` closure dispatch soundness.
-  b32 = Box(Pi (x: i32) i32) { value (x) = x + 1 };
-  b64 = Box(Pi (x: i64) i64) { value (x) = x + 10000000000 };
+  # 2. `Box(Fn (i32) i32)` vs `Box(Fn (i64) i64)` closure dispatch soundness.
+  b32 = Box(Fn (x: i32) i32) { value (x) = x + 1 };
+  b64 = Box(Fn (x: i64) i64) { value (x) = x + 10000000000 };
   expect(b32.value(41) == 42 and b64.value(5) == 10000000005);
   # 3. `sym.volute` 30-deep diamond DAG: O(V) `node_count`, `grad`, `eval_one`, `fmt`.
   tr = new_tracer();

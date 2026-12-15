@@ -75,4 +75,4 @@ words_from (bytes: Span(u8), found: Span(u32), index: usize) Span(u32) =
     index + 1,
   );
 
-fail = extern Pi (result: VkResult) never from "volute_vk__fail";
+fail = extern Fn (result: VkResult) never from "volute_vk__fail";

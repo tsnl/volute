@@ -122,7 +122,7 @@ class CoroutineTests(unittest.TestCase):
         with self.assertRaises(UserError) as err:
             elaborate_text("Cont = struct { x: i32 };\nmain = lambda () => ();\n")
         self.assertEqual(err.exception.id, "duplicate-name")
-        for signature in ("Pi (k: Cont(i32)) unit", "Pi () Cont(i32)"):
+        for signature in ("Fn (k: Cont(i32)) unit", "Fn () Cont(i32)"):
             with self.subTest(signature=signature), self.assertRaises(UserError) as err:
                 elaborate_text(
                     f'bad = extern {signature} from "bad_sym";\nmain = lambda () => ();\n'
@@ -244,9 +244,9 @@ class CoroutineTests(unittest.TestCase):
 GUARD = textwrap.dedent("""\
     Guard = extern struct;
 
-    guard_make = extern Pi (id: i32) Guard from "test_guard";
+    guard_make = extern Fn (id: i32) Guard from "test_guard";
 
-    guard_id = extern Pi (it: Guard) i32 from "test_guard_id";
+    guard_id = extern Fn (it: Guard) i32 from "test_guard_id";
 
     """)
 

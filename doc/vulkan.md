@@ -126,7 +126,7 @@ A command that returns a `VkResult` gives a `Result` of what it makes, with
 the `VkResult` for its error:
 
 ```volute
-create_buffer = extern Pi (device: Device, create_info: BufferCreateInfo) {IO} Result(Buffer, VkResult) from "volute_vk__create_buffer";
+create_buffer = extern Fn (device: Device, create_info: BufferCreateInfo) {IO} Result(Buffer, VkResult) from "volute_vk__create_buffer";
 ```
 
 `VkResult` has the registry's values: `error_device_lost`,

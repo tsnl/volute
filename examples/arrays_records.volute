@@ -11,4 +11,4 @@ summarize (values: Arr(i32, 3)) Summary = Summary { first = values[0], total = s
 # Add each value to the total so far, from the first to the last.
 sum_from (values: Arr(i32, 3), index: usize, total: i32) i32 = if (index >= array.len(values)) total else sum_from(values, index + 1, total + values[index]);
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

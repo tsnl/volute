@@ -25,7 +25,7 @@ export default grammar({
         global: _ => [
             "struct", "enum", "impl", "export", "import", "derive", "cfg", "fmt",
             "include_str", "include_bytes", "match", "and", "or", "await", "if",
-            "else", "true", "false", "extern", "intrinsic", "from", "lambda", "Pi",
+            "else", "true", "false", "extern", "intrinsic", "from", "lambda", "Fn",
         ],
     },
 
@@ -134,7 +134,7 @@ export default grammar({
 
         _open_expr: $ => choice(
             $.lambda_expr,
-            $.pi_expr,
+            $.fn_expr,
             $.if_expr,
             $.extern_expr,
             $.extern_struct_expr,
@@ -153,11 +153,67 @@ export default grammar({
             field("body", $._expr),
         ),
 
-        // `Pi (a: T, b: T) {Eq(T)} bool`: the type of a function.
-        pi_expr: $ => seq(
-            "Pi",
-            $._packs,
+        // `Fn (T, T) {Eq(T)} bool` or `Fn (n: usize, T) Arr(T, n)`: the type of a function.
+        fn_expr: $ => seq(
+            "Fn",
+            $._fn_packs,
             field("result", $._type),
+        ),
+
+        _fn_packs: $ => choice(
+            prec.right(seq(
+                field("square", $.square_pack),
+                optional(field("round", alias($.fn_round_pack, $.round_pack))),
+                optional(field("curly", $.curly_pack)),
+            )),
+            prec.right(seq(
+                field("round", alias($.fn_round_pack, $.round_pack)),
+                optional(field("curly", $.curly_pack)),
+            )),
+        ),
+
+        fn_round_pack: $ => seq("(", comma(field("param", alias($.fn_param, $.param))), ")"),
+
+        // `(n: usize, T)` or `(Fn (A) B, A)`: an optional parameter name, or a
+        // type expression without top-level `x:f(a)` so `name:` stays LR(1).
+        fn_param: $ => choice(
+            seq(
+                field("name", choice($.name, $.hole)),
+                ":",
+                field("type", $._expr),
+            ),
+            field("type", $._param_type),
+        ),
+
+        _param_type: $ => choice(
+            $.fn_expr,
+            $.if_expr,
+            $._param_atom,
+        ),
+        _param_atom: $ => choice(
+            $.name_expr,
+            $.block_expr,
+            $.struct_expr,
+            $.enum_expr,
+            $.match_expr,
+            alias($.param_call_expr, $.call_expr),
+            alias($.param_field_expr, $.field_expr),
+            alias($.param_index_expr, $.index_expr),
+        ),
+        param_call_expr: $ => seq(
+            field("function", $._param_atom),
+            field("arguments", $.argument_list),
+        ),
+        param_field_expr: $ => seq(
+            field("receiver", $._param_atom),
+            ".",
+            field("member", $.name),
+        ),
+        param_index_expr: $ => seq(
+            field("receiver", $._param_atom),
+            "[",
+            field("index", $._expr),
+            "]",
         ),
 
         _packs: $ => choice(
@@ -216,7 +272,7 @@ export default grammar({
 
         // What follows a pack as a result type: a function type or a postfix
         // expression (no infix operators), so that `=>`, `,` or `from` ends it.
-        _type: $ => choice($.pi_expr, $._postfix_expr),
+        _type: $ => choice($.fn_expr, $._postfix_expr),
 
         if_expr: $ => seq(
             "if",

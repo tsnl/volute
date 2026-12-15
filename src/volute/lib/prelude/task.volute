@@ -13,7 +13,7 @@ Task = extern struct;
 default_stack_size = the(usize, 262144);
 
 # A task that runs `body` on a stack of `stack_size` bytes.
-start = intrinsic Pi (body: Pi () {IO} unit, stack_size: usize) {IO} Task from "task_start";
+start = intrinsic Fn (body: Fn () {IO} unit, stack_size: usize) {IO} Task from "task_start";
 
 # Run the task until it finishes or suspends.
-run = intrinsic Pi (it: Task) {IO} unit from "task_run";
+run = intrinsic Fn (it: Task) {IO} unit from "task_run";

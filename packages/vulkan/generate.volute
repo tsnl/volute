@@ -17,7 +17,7 @@ bridge () {IO} = printed(registry_of(xml.parse(read_input())), bridge_of);
 
 # What `write` gives for the registry. Where a command that is bound has what
 # the generator cannot write, that is said instead, and the program fails.
-printed (registry: Registry, write: Pi (registry: Registry) Text) {IO} = (
+printed (registry: Registry, write: Fn (registry: Registry) Text) {IO} = (
   problems = problems_of(registry);
   if (text.len(problems) == 0)
     print(write(registry))
@@ -897,7 +897,7 @@ fields (registry: Registry) List(Field) = list.reversed(
 with_field (all: List(Field), field: Field) List(Field) = if (field.c_name == "sType") all else list.cons(field, all);
 
 # The names of the types of one kind that the fields have, each once.
-of_kind (registry: Registry, wanted: Pi (kind: Kind) bool, name_of: Pi (name: Text) Text) List(Text) = list.reversed(
+of_kind (registry: Registry, wanted: Fn (kind: Kind) bool, name_of: Fn (name: Text) Text) List(Text) = list.reversed(
   list.fold(
     fields(registry),
     list.empty(Text),
@@ -997,7 +997,7 @@ module_of (registry: Registry) Text = text.join(
     each(
       list.of(array.span(memory_scalars)),
       lambda (kind: Text) => fmt(
-        "write_memory_{} = extern Pi (device: Device, memory: DeviceMemory, offset: u64, values: Span({})) {{IO}} Result(unit, VkResult) from \"volute_vk__write_memory_{}\";\n\nread_memory_{} = extern Pi (device: Device, memory: DeviceMemory, offset: u64, count: usize) {{IO}} Result(Span({}), VkResult) from \"volute_vk__read_memory_{}\";\n\n",
+        "write_memory_{} = extern Fn (device: Device, memory: DeviceMemory, offset: u64, values: Span({})) {{IO}} Result(unit, VkResult) from \"volute_vk__write_memory_{}\";\n\nread_memory_{} = extern Fn (device: Device, memory: DeviceMemory, offset: u64, count: usize) {{IO}} Result(Span({}), VkResult) from \"volute_vk__read_memory_{}\";\n\n",
         kind,
         kind,
         kind,
@@ -1009,7 +1009,7 @@ module_of (registry: Registry) Text = text.join(
     each(
       list.of(array.span(copied)),
       lambda (record: Text) => fmt(
-        "write_memory_{} = extern Pi (device: Device, memory: DeviceMemory, offset: u64, values: Span({})) {{IO}} Result(unit, VkResult) from \"volute_vk__write_memory_{}\";\n\n",
+        "write_memory_{} = extern Fn (device: Device, memory: DeviceMemory, offset: u64, values: Span({})) {{IO}} Result(unit, VkResult) from \"volute_vk__write_memory_{}\";\n\n",
         snake(drop(record, 2)),
         drop(record, 2),
         snake(drop(record, 2)),
@@ -1153,14 +1153,14 @@ command_text (registry: Registry, command: Command) Text = (
   params = separated(taken, lambda (param: Field) => fmt("{}: {}", field_name(param), volute_type(shape_of(registry, param, inputs))));
   made = made_type(registry, command);
   if (command.returns != "VkResult") fmt(
-    "{} = extern Pi ({}){} {} from \"volute_vk__{}\";\n\n",
+    "{} = extern Fn ({}){} {} from \"volute_vk__{}\";\n\n",
     command.name,
     params,
     if (is_in(list.of(array.span(pure)), command.c_name)) "" else " {IO}",
     made,
     command.name,
   ) else fmt(
-    "{} = extern Pi ({}) {{IO}} Result({}, VkResult) from \"volute_vk__{}\";\n\n",
+    "{} = extern Fn ({}) {{IO}} Result({}, VkResult) from \"volute_vk__{}\";\n\n",
     command.name,
     params,
     made,
@@ -1861,10 +1861,10 @@ is_in (names: List(Text), name: Text) bool = list.any(names, lambda (it: Text) =
 # Text
 #
 # What `f` writes for each of `items`, one after another.
-each [T: Type] (items: List(T), f: Pi (item: T) Text) Text = joined(list.map(items, f), "");
+each [T: Type] (items: List(T), f: Fn (item: T) Text) Text = joined(list.map(items, f), "");
 
 # What `f` writes for each of `items` and its place among them.
-each_at [T: Type] (items: List(T), f: Pi (index: usize, item: T) Text) Text = list.fold(
+each_at [T: Type] (items: List(T), f: Fn (index: usize, item: T) Text) Text = list.fold(
   items,
   Placed { written = "", next = 0 },
   lambda (so_far: Placed, item: T) => Placed { written = text.concat(so_far.written, f(so_far.next, item)), next = so_far.next + 1 },
@@ -1873,7 +1873,7 @@ each_at [T: Type] (items: List(T), f: Pi (index: usize, item: T) Text) Text = li
 Placed = struct { written: Text, next: usize };
 
 # The same, with a comma between one and the next.
-separated [T: Type] (items: List(T), f: Pi (item: T) Text) Text = joined(list.map(items, f), ", ");
+separated [T: Type] (items: List(T), f: Fn (item: T) Text) Text = joined(list.map(items, f), ", ");
 
 # The texts one after another, with `separator` between one and the next. How
 # long they are together is known before any is written, so the room for them
@@ -1955,7 +1955,7 @@ is_number (it: Text) bool = text.len(it) > 0 and all_bytes(it.bytes, is_digit, 0
 # Whether `it` is one name, as against a path or a sum.
 is_name (it: Text) bool = text.len(it) > 0 and all_bytes(it.bytes, lambda (byte: u8) => is_upper(byte) or is_lower(byte) or is_digit(byte) or byte == 95, 0);
 
-all_bytes (bytes: Span(u8), wanted: Pi (byte: u8) bool, index: usize) bool =
+all_bytes (bytes: Span(u8), wanted: Fn (byte: u8) bool, index: usize) bool =
   if (index >= span.len(bytes))
     true
   else if (wanted(bytes[index]))
@@ -2012,6 +2012,6 @@ digit (byte: u8) i64 =
   else
     i64(byte) - 55;
 
-read_input = extern Pi () {IO} Text from "volute_runtime__read_input";
+read_input = extern Fn () {IO} Text from "volute_runtime__read_input";
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

@@ -239,7 +239,7 @@ class CallElaborator:
         )
         return ctx.bind(local, NVar(name)), name
 
-    def function_type(self, expr: ast.PiExpr, ctx: Context) -> tuple[Term, Value]:
+    def function_type(self, expr: ast.FnExpr, ctx: Context) -> tuple[Term, Value]:
         params, inner, _, _ = self.header(
             expr.square, expr.round, expr.curly or None, ctx, None, None, expr.loc
         )
@@ -249,7 +249,7 @@ class CallElaborator:
 
     def signature(
         self,
-        expr: ast.LambdaExpr | ast.PiExpr,
+        expr: ast.LambdaExpr | ast.FnExpr,
         params: tuple[Param, ...],
         result: Term,
         result_type: Value,

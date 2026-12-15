@@ -206,9 +206,9 @@ class Formatter:
             case "lambda_expr":
                 head = f"lambda {self._format_signature(node)} =>"
                 text = self._after(head, required_child(node, "body"))
-            case "pi_expr":
+            case "fn_expr":
                 result = self._format_expr(required_child(node, "result"))
-                text = f"Pi {self._format_packs(node)} {result}"
+                text = f"Fn {self._format_packs(node)} {result}"
             case "if_expr":
                 text = self._format_if(node)
             case "extern_expr" | "intrinsic_expr":
@@ -334,24 +334,21 @@ class Formatter:
         ):
             pack = node.child_by_field_name(name)
             if pack is not None:
-                fmt = (
-                    self._format_curly_param if name == "curly" else self._format_param
-                )
-                params = [fmt(p) for p in pack.children_by_field_name("param")]
+                params = [
+                    self._format_param(p) for p in pack.children_by_field_name("param")
+                ]
                 packs.append(listed(opening, params, closing, has_trailing(pack)))
         return " ".join(packs)
 
     def _format_param(self, node: tree_sitter.Node) -> str:
-        text = field_text(node, "name")
-        type_ = node.child_by_field_name("type")
-        if type_ is not None:
-            text += f": {self._format_expr(type_)}"
-        return commented(self._node_comments(node), text)
-
-    def _format_curly_param(self, node: tree_sitter.Node) -> str:
         name = node.child_by_field_name("name")
-        type_ = self._format_expr(required_child(node, "type"))
-        text = f"{node_text(name)}: {type_}" if name is not None else type_
+        type_ = node.child_by_field_name("type")
+        if name is None:
+            text = self._format_expr(required_child(node, "type"))
+        elif type_ is None:
+            text = node_text(name)
+        else:
+            text = f"{node_text(name)}: {self._format_expr(type_)}"
         return commented(self._node_comments(node), text)
 
     def _format_field_decl(self, node: tree_sitter.Node) -> str:
@@ -481,12 +478,12 @@ HUGGING = frozenset(
         "enum_expr",
         "field_expr",
         "fmt_expr",
+        "fn_expr",
         "include_bytes_expr",
         "include_str_expr",
         "index_expr",
         "lambda_expr",
         "match_expr",
-        "pi_expr",
         "struct_expr",
     )
 )

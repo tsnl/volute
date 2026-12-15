@@ -1,8 +1,8 @@
-Named (T: Type) = struct { name: Pi (it: T) Text };
+Named (T: Type) = struct { name: Fn (it: T) Text };
 
 Loud (T: Type) = struct { impl named: Named(T) };
 
-Pick (T: Type) = struct { pick: Pi [U: Type] (it: T, value: U) U };
+Pick (T: Type) = struct { pick: Fn [U: Type] (it: T, value: U) U };
 
 S = struct { n: i32 };
 
@@ -21,7 +21,7 @@ impl _ = Pick(S) { pick [V: Type] (_: S, value: V) = value };
 
 twice [T: Type] (x: T) {l: Loud(T)} Text = fmt("{}{}", shout(x), name(x));
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
 show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 

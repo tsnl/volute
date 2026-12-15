@@ -23,9 +23,9 @@ total [n: usize] (it: MaybeArr(n)) i32 = match (it) {
 };
 
 # A typeclass for each factor, and one for each bias.
-Scale (T: Type, factor: i32) = struct { scaled: Pi (it: T) i32, tag: Arr(unit, usize(factor)) };
+Scale (T: Type, factor: i32) = struct { scaled: Fn (it: T) i32, tag: Arr(unit, usize(factor)) };
 
-AddBias (T: Type, bias: i32, Out: Type) = struct { biased: Pi (it: T) Out, tag: Arr(unit, usize(bias)) };
+AddBias (T: Type, bias: i32, Out: Type) = struct { biased: Fn (it: T) Out, tag: Arr(unit, usize(bias)) };
 
 impl _ [k: i32] = Scale(i32, k) { scaled (it) = it * k, tag = array.fill(usize(k), ()) };
 
@@ -52,7 +52,7 @@ dot_from [n: usize] (a: Buf(i32, n), b: Buf(i32, n), i: usize, total: i32) i32 =
 
 dot [n: usize] (a: Buf(i32, n), b: Buf(i32, n)) i32 = dot_from(a, b, 0, 0);
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
 show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 

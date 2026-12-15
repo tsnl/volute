@@ -14,66 +14,66 @@ derive(Eq)
 Result (T: Type, E: Type) = enum { Ok { value: T }, Err { error: E } };
 
 # Zero-sized witness of a static type or value (`Phantom(T)` / `Phantom(n)`).
-phantom = intrinsic Pi [A: Type, value: A] Phantom(value) from "phantom";
+phantom = intrinsic Fn [A: Type, value: A] Phantom(value) from "phantom";
 
 # Abort the program.
-trap = intrinsic Pi () never from "trap";
+trap = intrinsic Fn () never from "trap";
 
 # `x` as a `T`, which says what type a literal has: `the(usize, 0)`.
 the (T: Type, x: T) T = x;
 
 # What `action` gives, discharging `IO` while forwarding all other implicits `E`:
 # an unchecked promise that only its result tells a run of `action` from no run.
-trust = intrinsic Pi [T: Type, E: Type] (action: Pi () {E | IO} T) {E} T from "trust";
+trust = intrinsic Fn [T: Type, E: Type] (Fn () {E | IO} T) {E} T from "trust";
 
 # `c[key]`.
-Index (C: Type, K: Type, O: Type) = struct { index: Pi (c: C, key: K) O };
+Index (C: Type, K: Type, O: Type) = struct { index: Fn (C, K) O };
 
 # `==`, and `!=` as its opposite.
-Eq (T: Type) = struct { eq: Pi (a: T, b: T) bool };
+Eq (T: Type) = struct { eq: Fn (T, T) bool };
 
 impl _ = Eq(unit) { eq (_, _) = true };
 
 impl _ [A: Type, value: A] = Eq(Phantom(value)) { eq (_, _) = true };
 
 # `<`. `a > b` is `b < a`, and `<=` and `>=` also hold where `==` does.
-Ord (T: Type) = struct { impl eq: Eq(T), lt: Pi (a: T, b: T) bool };
+Ord (T: Type) = struct { impl eq: Eq(T), lt: Fn (T, T) bool };
 
 # `a + b`. The operands and the result may be three different types.
-Add (L: Type, R: Type, O: Type) = struct { add: Pi (a: L, b: R) O };
+Add (L: Type, R: Type, O: Type) = struct { add: Fn (L, R) O };
 
 # `a - b`.
-Sub (L: Type, R: Type, O: Type) = struct { sub: Pi (a: L, b: R) O };
+Sub (L: Type, R: Type, O: Type) = struct { sub: Fn (L, R) O };
 
 # `a * b`.
-Mul (L: Type, R: Type, O: Type) = struct { mul: Pi (a: L, b: R) O };
+Mul (L: Type, R: Type, O: Type) = struct { mul: Fn (L, R) O };
 
 # `a / b`.
-Div (L: Type, R: Type, O: Type) = struct { div: Pi (a: L, b: R) O };
+Div (L: Type, R: Type, O: Type) = struct { div: Fn (L, R) O };
 
 # `a % b`.
-Rem (L: Type, R: Type, O: Type) = struct { rem: Pi (a: L, b: R) O };
+Rem (L: Type, R: Type, O: Type) = struct { rem: Fn (L, R) O };
 
 # `-a`.
-Neg (T: Type, O: Type) = struct { neg: Pi (a: T) O };
+Neg (T: Type, O: Type) = struct { neg: Fn (T) O };
 
 # `!a`.
-Not (T: Type, O: Type) = struct { not: Pi (a: T) O };
+Not (T: Type, O: Type) = struct { not: Fn (T) O };
 
 # `~a`.
-BitNot (T: Type, O: Type) = struct { bit_not: Pi (a: T) O };
+BitNot (T: Type, O: Type) = struct { bit_not: Fn (T) O };
 
 # `a & b`.
-BitAnd (L: Type, R: Type, O: Type) = struct { bit_and: Pi (a: L, b: R) O };
+BitAnd (L: Type, R: Type, O: Type) = struct { bit_and: Fn (L, R) O };
 
 # `a | b`.
-BitOr (L: Type, R: Type, O: Type) = struct { bit_or: Pi (a: L, b: R) O };
+BitOr (L: Type, R: Type, O: Type) = struct { bit_or: Fn (L, R) O };
 
 # `a ^ b`.
-BitXor (L: Type, R: Type, O: Type) = struct { bit_xor: Pi (a: L, b: R) O };
+BitXor (L: Type, R: Type, O: Type) = struct { bit_xor: Fn (L, R) O };
 
 # `a << b`.
-Shl (L: Type, R: Type, O: Type) = struct { shl: Pi (a: L, b: R) O };
+Shl (L: Type, R: Type, O: Type) = struct { shl: Fn (L, R) O };
 
 # `a >> b`.
-Shr (L: Type, R: Type, O: Type) = struct { shr: Pi (a: L, b: R) O };
+Shr (L: Type, R: Type, O: Type) = struct { shr: Fn (L, R) O };

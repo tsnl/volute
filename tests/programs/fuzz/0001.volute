@@ -459,7 +459,7 @@ c24 () {IO} = (
   show(lcat(lmap(l1, text.concat(t1, (w1).t)), ""))
 );
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
 show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 

@@ -1,4 +1,4 @@
-print_utf8 = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print_utf8 = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
 main () {IO} = (
   print_utf8("héllo 🌍\n");

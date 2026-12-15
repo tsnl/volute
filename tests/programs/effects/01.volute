@@ -20,7 +20,7 @@ main () {IO} = (
 );
 
 # A function that is handed one with an effect, and calls it, has an effect.
-each (values: Span(i32), index: usize, f: Pi (x: i32) {IO} unit) {IO} unit =
+each (values: Span(i32), index: usize, f: Fn (x: i32) {IO} unit) {IO} unit =
   if (index >= span.len(values))
     ()
   else (
@@ -33,7 +33,7 @@ ignore (_: i32) unit = ();
 
 # Making a function that has an effect is not one: nothing is printed until
 # what `logger` gives is called.
-logger (prefix: Text) Pi (line: Text) {IO} unit = lambda (line: Text) {IO} => print(fmt("{}: {}\n", prefix, line));
+logger (prefix: Text) Fn (line: Text) {IO} unit = lambda (line: Text) {IO} => print(fmt("{}: {}\n", prefix, line));
 
 # What a function does on trust is not in its type.
 traced (x: i32) i32 = trust(
@@ -44,7 +44,7 @@ traced (x: i32) i32 = trust(
 );
 
 # A typeclass says whether its functions have an effect, for every instance.
-Voice (T: Type) = struct { speak: Pi (it: T, line: Text) {IO} unit };
+Voice (T: Type) = struct { speak: Fn (it: T, line: Text) {IO} unit };
 
 Loud = struct {};
 
@@ -56,8 +56,8 @@ impl _ = Voice(Quiet) { speak (_, _) = () };
 
 say [T: Type] (it: T, line: Text) {v: Voice(T), IO} = v.speak(it, line);
 
-twice (ask: Pi () {IO} i32) {IO} i32 = ask() + ask();
+twice (ask: Fn () {IO} i32) {IO} i32 = ask() + ask();
 
 show (value: i32) {IO} = print(fmt("{}\n", value));
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

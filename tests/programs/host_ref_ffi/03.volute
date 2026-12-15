@@ -3,15 +3,15 @@ Handle = extern struct;
 
 Found = struct { code: i32, handle: Option(Handle) };
 
-find = extern Pi (id: i32) Found from "host_find";
+find = extern Fn (id: i32) Found from "host_find";
 
-open_all = extern Pi (count: i32) Span(Handle) from "host_open_all";
+open_all = extern Fn (count: i32) Span(Handle) from "host_open_all";
 
 Tagged = struct { handle: Handle, bonus: i32 };
 
-read_tagged = extern Pi (tagged: Tagged) i32 from "host_read_tagged";
+read_tagged = extern Fn (tagged: Tagged) i32 from "host_read_tagged";
 
-read = extern Pi (it: Handle) i32 from "host_read";
+read = extern Fn (it: Handle) i32 from "host_read";
 
 main () {IO} = (
   print(fmt("{} {}\n", described(find(7)), described(find(0))));
@@ -25,4 +25,4 @@ described (found: Found) Text = match (found.handle) {
   Option(Handle).None => fmt("code {} with none", found.code),
 };
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

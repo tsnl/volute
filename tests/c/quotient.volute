@@ -7,4 +7,4 @@ main () {IO} Quotient = (
 
 Quotient = Result(Text, i32);
 
-divisor = extern Pi () {IO} i32 from "caller_divisor";
+divisor = extern Fn () {IO} i32 from "caller_divisor";

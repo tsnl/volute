@@ -7,12 +7,12 @@ import {
   prelude.text { Display }
 }
 
-new = intrinsic Pi [T: Type] (value: T) Arc(T) from "arc_new";
+new = intrinsic Fn [T: Type] (value: T) Arc(T) from "arc_new";
 
-get = intrinsic Pi [T: Type] (it: Arc(T)) T from "arc_get";
+get = intrinsic Fn [T: Type] (it: Arc(T)) T from "arc_get";
 
 # Whether two `Arc(T)` handles point to the same allocation.
-ptr_eq = intrinsic Pi [T: Type] (a: Arc(T), b: Arc(T)) bool from "arc_ptr_eq";
+ptr_eq = intrinsic Fn [T: Type] (a: Arc(T), b: Arc(T)) bool from "arc_ptr_eq";
 
 impl _ [T: Type] {Eq(T)} = Eq(Arc(T)) {
   eq (a, b) = ptr_eq(a, b) or get(a) == get(b),

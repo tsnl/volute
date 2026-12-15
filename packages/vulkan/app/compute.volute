@@ -327,4 +327,4 @@ host_memory = vulkan.memory_property_host_visible | vulkan.memory_property_host_
 #
 spaced (values: Span(f32), index: usize, written: Text) Text = if (index >= span.len(values)) written else spaced(values, index + 1, fmt("{}{}{}", written, if (index == 0) "" else " ", values[index]));
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

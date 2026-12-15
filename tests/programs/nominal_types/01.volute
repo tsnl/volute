@@ -36,4 +36,4 @@ main () {IO} = (
   print(fmt("{} {}\n", swapped.first, swapped.second))
 );
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

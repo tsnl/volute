@@ -1,8 +1,8 @@
 Guard = extern struct;
 
-make = extern Pi (id: i32) Guard from "test_guard";
+make = extern Fn (id: i32) Guard from "test_guard";
 
-guard_id = extern Pi (it: Guard) i32 from "test_guard_id";
+guard_id = extern Fn (it: Guard) i32 from "test_guard_id";
 
 handoff_to_x (ky: Cont(i32)) {IO} = task.run(task.start(lambda () {IO} => fiber_x(ky), task.default_stack_size));
 
@@ -27,6 +27,6 @@ fiber_x (ky: Cont(i32)) {IO} = (
   print(fmt("UNREACHABLE {} {}\n", guard_id(gx), label))
 );
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
 main () {IO} = task.run(task.start(fiber_y, task.default_stack_size));

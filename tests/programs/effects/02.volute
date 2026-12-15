@@ -11,7 +11,7 @@ sum (values: Span(i32), index: usize, total: i32) i32 = if (index >= span.len(va
 
 read (values: Span(i32), index: usize) {IO} i32 = values[index];
 
-counted (ask: Pi () {IO} i32) i32 = trust(ask) + 1;
+counted (ask: Fn () {IO} i32) i32 = trust(ask) + 1;
 
 next () {IO} i32 = 41;
 
@@ -22,4 +22,4 @@ double (x: i32) i32 = x * 2;
 
 show (value: i32) {IO} = print(fmt("{}\n", value));
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

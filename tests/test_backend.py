@@ -45,19 +45,19 @@ class BackendTests(unittest.TestCase):
         # The host supplies one function for an import, not one per type.
         with self.assertRaises(UserError) as raised:
             compile_text(
-                main_program("()", 'f = extern Pi [T: Type] (x: T) unit from "f";')
+                main_program("()", 'f = extern Fn [T: Type] (x: T) unit from "f";')
             )
         self.assertEqual(raised.exception.id, "extern-signature")
         # Only the standard library binds a compiler intrinsic.
         with self.assertRaises(UserError) as raised:
             compile_text(
-                main_program("()", 'f = intrinsic Pi () usize from "heap_base";')
+                main_program("()", 'f = intrinsic Fn () usize from "heap_base";')
             )
         self.assertEqual(raised.exception.id, "intrinsic-outside-stdlib")
 
     def test_rule_diagnostics(self) -> None:
         typeclass = (
-            "I = lambda (T: Type) => struct { f: Pi (it: T) i32 };\nS = struct {};\n"
+            "I = lambda (T: Type) => struct { f: Fn (it: T) i32 };\nS = struct {};\n"
         )
         choice = "C = enum { A, B { value: i32 } };\n"
         point = "P = struct { a: i32 };\n"
@@ -206,7 +206,7 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(too_long.exception.loc.span.beg.line, 0)
 
     def test_static_values_and_stuck_comparisons(self) -> None:
-        read = 'read = extern Pi () usize from "read";\n'
+        read = 'read = extern Fn () usize from "read";\n'
         cases = {
             # Only what is known while compiling can be in a type.
             read + "main = lambda () => (n = read(); xs = array.fill(n, 0); ());": (
@@ -219,7 +219,7 @@ class BackendTests(unittest.TestCase):
             "wrong = lambda [n: usize] (xs: Arr(i32, n)) Span(i32) => xs;\n"
             "main = lambda () => ();": "type-mismatch",
             # A function type says which of its parameters are static.
-            "f = lambda (_: Pi (n: usize) Arr(i32, n)) i32 => 0;\n"
+            "f = lambda (_: Fn (n: usize) Arr(i32, n)) i32 => 0;\n"
             "h = lambda (_: usize) Arr(i32, 2) => [1, 2];\n"
             "main = lambda () => (x = f(h); ());": "type-mismatch",
         }
@@ -252,9 +252,9 @@ class BackendTests(unittest.TestCase):
 
     def test_a_function_says_whether_it_has_an_effect(self) -> None:
         declarations = textwrap.dedent("""\
-            print = extern Pi (text: Text) {IO} unit from "print";
-            read = extern Pi () {IO} usize from "read";
-            Sink = lambda (T: Type) => struct { put: Pi (it: T) unit };
+            print = extern Fn (text: Text) {IO} unit from "print";
+            read = extern Fn () {IO} usize from "read";
+            Sink = lambda (T: Type) => struct { put: Fn (it: T) unit };
             S = struct {};
             """)
         cases = {
@@ -262,31 +262,31 @@ class BackendTests(unittest.TestCase):
             # `IO`: not an extern, not a function it is handed, and not
             # where a typeclass says that its function has none.
             'f = lambda (x: i32) i32 => (print("x"); x);': "missing-implementation",
-            "f = lambda (g: Pi () {IO} unit) unit => g();": "missing-implementation",
+            "f = lambda (g: Fn () {IO} unit) unit => g();": "missing-implementation",
             'f = lambda (x: i32) i32 => if (x == 0) 0 else (print("x"); f(x - 1));': (
                 "missing-implementation"
             ),
             'impl _ = Sink(S) { put = lambda (_) => print("x") };': "missing-implementation",
             # A function with an effect is not one with none, wherever a
             # value goes: an argument, a field, a result.
-            "apply = lambda (f: Pi (x: i32) i32) i32 => f(1);\n"
+            "apply = lambda (f: Fn (x: i32) i32) i32 => f(1);\n"
             'noisy = lambda (x: i32) {IO} i32 => (print("x"); x);\n'
             "y = lambda () {IO} i32 => apply(noisy);": "type-mismatch",
             'impl _ = Sink(S) { put = lambda (_) {IO} => print("x") };': "type-mismatch",
-            'f = lambda () Pi () unit => lambda () {IO} => print("x");': "type-mismatch",
+            'f = lambda () Fn () unit => lambda () {IO} => print("x");': "type-mismatch",
             # A parameter is not a value that goes somewhere: what a function
             # says it takes is what it is handed.
-            "each = lambda (f: Pi (g: Pi () {IO} unit) {IO} unit) {IO} unit => f(lambda () {IO} => ());\n"
-            "y = lambda () {IO} => each(lambda (g: Pi () unit) => g());": "type-mismatch",
+            "each = lambda (f: Fn (g: Fn () {IO} unit) {IO} unit) {IO} unit => f(lambda () {IO} => ());\n"
+            "y = lambda () {IO} => each(lambda (g: Fn () unit) => g());": "type-mismatch",
             # Nor does a type that holds a function type stand for another.
-            "f = lambda (fs: Span(Pi () unit)) Span(Pi () {IO} unit) => fs;": "type-mismatch",
+            "f = lambda (fs: Span(Fn () unit)) Span(Fn () {IO} unit) => fs;": "type-mismatch",
             # Nothing has an effect while compiling: not a top-level binding,
             # not what a type mentions, and not a function that runs then.
             'x = print("x");': "missing-implementation",
             "f = lambda () {IO} => (n = read(); xs = array.fill(n, 0); ());": "not-comptime",
             "f = lambda [T: Type] {IO} => 1;": "signature-mismatch",
             "F = lambda (T: Type) {IO} Type => T;": "signature-mismatch",
-            "F = Pi [T: Type] {IO} T;": "signature-mismatch",
+            "F = Fn [T: Type] {IO} T;": "signature-mismatch",
             # Nor does what is taken on trust run then.
             "n = trust(lambda () {IO} => read());\n"
             "f = lambda () => (xs = array.fill(n, 0); ());": "not-comptime",
@@ -304,12 +304,12 @@ class BackendTests(unittest.TestCase):
         with self.assertRaises(UserError) as raised:
             elaborate_text(
                 "f = lambda (x: i32) {IO} i32 => x;\n"
-                "g = lambda (h: Pi (x: i32) i32) i32 => h(1);\n"
+                "g = lambda (h: Fn (x: i32) i32) i32 => h(1);\n"
                 "main = lambda () => (y = g(f); ());"
             )
         self.assertEqual(
             raised.exception.message,
-            "expected Pi (x: i32) i32, found Pi (x: i32) {IO} i32",
+            "expected Fn (x: i32) i32, found Fn (x: i32) {IO} i32",
         )
         # A function with an effect is a value like any other: a function
         # with none may make one, pass one on, and hold one. A function need
@@ -317,20 +317,20 @@ class BackendTests(unittest.TestCase):
         program = compile_text(
             declarations
             + textwrap.dedent("""\
-            logger = lambda (prefix: Text) Pi (line: Text) {IO} unit =>
+            logger = lambda (prefix: Text) Fn (line: Text) {IO} unit =>
               lambda (line: Text) {IO} => print(text.concat(prefix, line));
-            each = lambda (f: Pi (x: i32) {IO} unit, n: i32) {IO} unit =>
+            each = lambda (f: Fn (x: i32) {IO} unit, n: i32) {IO} unit =>
               if (n == 0) () else (f(n); each(f, n - 1));
-            Pair = struct { first: Pi (line: Text) {IO} unit, second: Pi () {IO} usize };
+            Pair = struct { first: Fn (line: Text) {IO} unit, second: Fn () {IO} usize };
             idle = lambda () {IO} => ();
             traced = lambda (x: i32) i32 => trust(lambda () {IO} => (print("traced"); x + 1));
             # A function with no effect goes where one that may have one is
             # wanted: named, written there, a field, a result, an intrinsic.
             quiet = lambda (_: i32) unit => ();
-            Voice = lambda (T: Type) => struct { speak: Pi (it: T) {IO} unit };
+            Voice = lambda (T: Type) => struct { speak: Fn (it: T) {IO} unit };
             impl _ = Voice(S) { speak = lambda (_) => () };
-            still = lambda () Pi (x: i32) {IO} unit => quiet;
-            sized = lambda (measure: Pi (it: Span(i32)) {IO} usize) {IO} usize =>
+            still = lambda () Fn (x: i32) {IO} unit => quiet;
+            sized = lambda (measure: Fn (it: Span(i32)) {IO} usize) {IO} usize =>
               measure(span.alloc(2, 0));
             main = lambda () {IO} => (
               pair = Pair { first = logger("a"), second = read };
@@ -377,7 +377,7 @@ class BackendTests(unittest.TestCase):
 
     def test_static_calls_and_extern_signatures(self) -> None:
         file = parse(
-            'print = extern Pi (text: Text) {IO} unit from "print";\n'
+            'print = extern Fn (text: Text) {IO} unit from "print";\n'
             'main = lambda () {IO} => print("hello");'
         )
         print_binding, main_binding = file.bindings
@@ -388,19 +388,19 @@ class BackendTests(unittest.TestCase):
         self.assertIsInstance(main_binding.value.body, ast.CallExpr)
         src = llvm_gen.emit(
             compile_text(
-                'print = extern Pi (text: Text) {IO} unit from "print";\n'
+                'print = extern Fn (text: Text) {IO} unit from "print";\n'
                 'main = lambda () {IO} => print("hello");'
             )
         ).ir
         self.assertIn('declare void @"print"(ptr', src)
         # An extern is a type and a link name, ended by `;`.
         for text in (
-            'f = extern Pi () unit from "f"',
-            'f = extern Pi () unit "f";',
-            "f = extern Pi () unit from f;",
-            'f = extern Pi (x: i32) from "f";',
+            'f = extern Fn () unit from "f"',
+            'f = extern Fn () unit "f";',
+            "f = extern Fn () unit from f;",
+            'f = extern Fn (x: i32) from "f";',
             'f = extern lambda (x: i32) unit => () from "f";',
-            "f = intrinsic Pi () unit;",
+            "f = intrinsic Fn () unit;",
             "f = extern;",
             "extern Print = print(text: Text)",
         ):
@@ -408,24 +408,44 @@ class BackendTests(unittest.TestCase):
                 parse(text)
         # The host supplies one function for an import, not one per type.
         for text in (
-            'f = extern Pi [T: Type] (x: T) unit from "f";',
-            'f = extern Pi [T: Type] (x: T) unit from "volute_intrinsic__id";',
+            'f = extern Fn [T: Type] (x: T) unit from "f";',
+            'f = extern Fn [T: Type] (x: T) unit from "volute_intrinsic__id";',
         ):
             with self.subTest(text=text), self.assertRaises(UserError) as raised:
                 compile_text(main_program("()", text))
             self.assertEqual(raised.exception.id, "extern-signature")
         # `intrinsic` is reserved for the standard library.
         for text in (
-            'f = intrinsic Pi () usize from "heap_base";',
-            'f = intrinsic Pi [T: Type] () usize from "size_of";',
+            'f = intrinsic Fn () usize from "heap_base";',
+            'f = intrinsic Fn [T: Type] () usize from "size_of";',
         ):
             with self.subTest(text=text), self.assertRaises(UserError) as raised:
                 compile_text(main_program("()", text))
             self.assertEqual(raised.exception.id, "intrinsic-outside-stdlib")
-        # A function value that is not the extern itself is not one.
+        # In `Fn (...)`, a bare identifier is an unnamed parameter's type, not an
+        # unannotated parameter name; `missing-annotation` applies to square
+        # packs and `lambda` parameters without an expected type.
         with self.assertRaises(UserError) as raised:
-            compile_text(main_program("()", 'f = extern Pi (x) unit from "f";'))
+            compile_text(main_program("()", 'f = extern Fn (x) unit from "f";'))
+        self.assertEqual(raised.exception.id, "missing-symbol")
+        with self.assertRaises(UserError) as raised:
+            compile_text(main_program("()", 'f = extern Fn [x] () unit from "f";'))
         self.assertEqual(raised.exception.id, "missing-annotation")
+        # Unnamed parameters in `Fn` work for externs, typeclasses, higher-order
+        # functions, and mixed named/unnamed dependent signatures.
+        compile_text(
+            textwrap.dedent("""\
+            f = extern Fn (i32, f64) unit from "f";
+            Area (T: Type) = struct { area: Fn (T) f32 };
+            apply [A: Type, B: Type] (g: Fn (A) B, x: A) B = g(x);
+            use_fill (mk: Fn (n: usize, i32) Arr(i32, n)) Arr(i32, 3) = mk(3, 0);
+            main () {IO} = (
+              f(1, 2.0);
+              _ = apply(lambda (x: i32) => x + 1, 2);
+              _ = use_fill(lambda (n: usize, v: i32) Arr(i32, n) => array.fill(n, v));
+            );
+            """)
+        )
 
     def test_a_struct_that_holds_a_handle_is_a_struct_to_the_host(self) -> None:
         # A struct with one handle in it is counted as that handle is, and
@@ -437,9 +457,9 @@ class BackendTests(unittest.TestCase):
                 Handle = extern struct;
                 Tagged = struct { handle: Handle, bonus: i32 };
                 Found = struct { code: i32, handle: Option(Handle) };
-                open = extern Pi (id: i32) Handle from "host_open";
-                find = extern Pi (id: i32) Found from "host_find";
-                read = extern Pi (tagged: Tagged) i32 from "host_read_tagged";
+                open = extern Fn (id: i32) Handle from "host_open";
+                find = extern Fn (id: i32) Found from "host_find";
+                read = extern Fn (tagged: Tagged) i32 from "host_read_tagged";
                 main = lambda () i32 => (
                   found = find(1);
                   read(Tagged { handle = open(2), bonus = found.code })
@@ -458,16 +478,16 @@ class BackendTests(unittest.TestCase):
         # It may take `it`, satisfy a typeclass, and be called through a
         # function that asks for the instance.
         declarations = textwrap.dedent("""\
-            Sink = lambda (T: Type) => struct { write: Pi (it: T, text: Text) {IO} unit };
+            Sink = lambda (T: Type) => struct { write: Fn (it: T, text: Text) {IO} unit };
             line = lambda [T: Type] (it: T, text: Text) {s: Sink(T), IO} =>
               s.write(it, fmt("{}\\n", text));
             Console = struct { tag: i32 };
             impl _ = Sink(Console) {
-              write = extern Pi (it: Console, text: Text) {IO} unit from "volute_runtime__write_to",
+              write = extern Fn (it: Console, text: Text) {IO} unit from "volute_runtime__write_to",
             };
             Null = struct {};
             impl _ = Sink(Null) {
-              write = extern Pi (it: Null, text: Text) {IO} unit from "volute_runtime__print_utf8",
+              write = extern Fn (it: Null, text: Text) {IO} unit from "volute_runtime__print_utf8",
             };
             twice = lambda [S: Type] (sink: S, text: Text) {s: Sink(S), IO} => (
               line(sink, text);
@@ -492,12 +512,12 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(len(null_write.params), 1)
         # An extern is held to the typeclass's signature like any function.
         failures = {
-            "Tr = lambda (T: Type) => struct { f: Pi (it: T) i32 };\n"
+            "Tr = lambda (T: Type) => struct { f: Fn (it: T) i32 };\n"
             "S = struct {};\n"
-            'impl _ = Tr(S) { f = extern Pi (it: S) Text from "f" };': "type-mismatch",
-            "Tr = lambda (T: Type) => struct { f: Pi (it: T) i32 };\n"
+            'impl _ = Tr(S) { f = extern Fn (it: S) Text from "f" };': "type-mismatch",
+            "Tr = lambda (T: Type) => struct { f: Fn (it: T) i32 };\n"
             "S = struct {};\n"
-            'impl _ = Tr(S) { f = extern Pi [U: Type] (it: S) i32 from "f" };': (
+            'impl _ = Tr(S) { f = extern Fn [U: Type] (it: S) i32 from "f" };': (
                 "extern-signature"
             ),
         }
@@ -594,7 +614,7 @@ class BackendTests(unittest.TestCase):
                 parse(main_program(f"print({literal})"))
             self.assertEqual(raised.exception.id, "invalid-escape")
         with self.assertRaises(UserError) as raised:
-            parse(r'f = extern Pi () unit from "\x";')
+            parse(r'f = extern Fn () unit from "\x";')
         self.assertEqual(raised.exception.id, "invalid-escape")
 
     def test_number_rules(self) -> None:
@@ -624,7 +644,7 @@ class BackendTests(unittest.TestCase):
                 Point = struct { x: i32, y: i32 };
                 sum = lambda (it: Point) i32 => it.x + it.y;
                 Hidden = struct {};
-                Area = lambda (T: Type) => struct { area: Pi (it: T) i32 };
+                Area = lambda (T: Type) => struct { area: Fn (it: T) i32 };
                 impl _ = Area(Point) { area = lambda (it) => it.x * it.y };
                 area_of = lambda [T: Type] (shape: T) {a: Area(T)} i32 => a.area(shape);
                 """,
@@ -805,7 +825,7 @@ class BackendTests(unittest.TestCase):
             ):
                 load_program(
                     {
-                        reserved: 'stop = intrinsic Pi () never from "trap";\n'
+                        reserved: 'stop = intrinsic Fn () never from "trap";\n'
                         "main = lambda () => ();"
                     },
                     entry=reserved,
@@ -943,8 +963,8 @@ class BackendTests(unittest.TestCase):
 
     def test_two_typeclasses_may_share_a_field_name(self) -> None:
         declarations = textwrap.dedent("""\
-            A = lambda (T: Type) => struct { name: Pi (it: T) Text };
-            B = lambda (T: Type) => struct { name: Pi (it: T) Text };
+            A = lambda (T: Type) => struct { name: Fn (it: T) Text };
+            B = lambda (T: Type) => struct { name: Fn (it: T) Text };
             S = struct {};
             impl _ = A(S) { name = lambda (_) => "a" };
             impl _ = B(S) { name = lambda (_) => "b" };
@@ -986,9 +1006,9 @@ class BackendTests(unittest.TestCase):
 
     def test_functions_are_checked_where_they_are_written(self) -> None:
         # Nothing here is called by `main`, which only prints.
-        shape = "Shape = lambda (T: Type) => struct { area: Pi (it: T) i32 };\nSq = struct {};\n"
-        tr = "Tr = lambda (T: Type) => struct { f: Pi (it: T) i32 };\nS = struct {};\n"
-        pick = "Tr = lambda (T: Type) => struct { pick: Pi [U: Type] (it: T, x: U) U };\nS = struct {};\n"
+        shape = "Shape = lambda (T: Type) => struct { area: Fn (it: T) i32 };\nSq = struct {};\n"
+        tr = "Tr = lambda (T: Type) => struct { f: Fn (it: T) i32 };\nS = struct {};\n"
+        pick = "Tr = lambda (T: Type) => struct { pick: Fn [U: Type] (it: T, x: U) U };\nS = struct {};\n"
         failures = {
             'broken = lambda () i32 => "text";': "type-mismatch",
             "name_of = lambda [T: Type] (x: T) Text => x.name();": "missing-field",
@@ -1011,7 +1031,7 @@ class BackendTests(unittest.TestCase):
                 "type-mismatch"
             ),
             # Instances that fit one type overlap, once something asks for it.
-            "Show = lambda (T: Type) => struct { show: Pi (it: T) Text };\n"
+            "Show = lambda (T: Type) => struct { show: Fn (it: T) Text };\n"
             'impl _ = Show(i32) { show = lambda (_) => "int" };\n'
             'impl _ = lambda [T: Type] => Show(T) { show = lambda (_) => "any" };\n'
             "use = lambda [T: Type] (x: T) {s: Show(T)} Text => s.show(x);\n"
@@ -1058,8 +1078,8 @@ class BackendTests(unittest.TestCase):
         # parameter gives its typeclass's functions and those of the
         # instances it holds.
         declarations = textwrap.dedent("""\
-            Named = lambda (T: Type) => struct { name: Pi (it: T) Text };
-            Loud = lambda (T: Type) => struct { impl named: Named(T), shout: Pi (it: T) Text };
+            Named = lambda (T: Type) => struct { name: Fn (it: T) Text };
+            Loud = lambda (T: Type) => struct { impl named: Named(T), shout: Fn (it: T) Text };
             S = struct { n: i32 };
             impl _ = Named(S) { name = lambda (_) => "s" };
             impl _ = Loud(S) { shout = lambda (it) => fmt("{}!", name(it)) };
@@ -1340,7 +1360,7 @@ class BackendTests(unittest.TestCase):
 
     def test_typeclasses_with_several_parameters_and_the_orphan_rule(self) -> None:
         cls = (
-            "C = lambda (S: Type, T: Type) => struct { get: Pi (it: S) T };\n"
+            "C = lambda (S: Type, T: Type) => struct { get: Fn (it: S) T };\n"
             "get = lambda [S: Type, T: Type] (it: S) {c: C(S, T)} T => c.get(it);\n"
         )
         two = (
@@ -1402,7 +1422,7 @@ class BackendTests(unittest.TestCase):
         # a type it is for, so no two modules can offer the same one.
         foreign = textwrap.dedent("""\
             export { Foreign }
-            Foreign = lambda (S: Type, T: Type) => struct { tag: Pi (it: S, x: T) i32 };
+            Foreign = lambda (S: Type, T: Type) => struct { tag: Fn (it: S, x: T) i32 };
             """)
         ok_files = {
             "src/ext.volute": foreign,
@@ -1488,7 +1508,7 @@ class BackendTests(unittest.TestCase):
             kind = lambda () Text => "other_arch";
 
             cfg(os = {other_os})
-            kind = extern Pi () Text from "other_os_kind";
+            kind = extern Fn () Text from "other_os_kind";
             """)
         prog = compile_text(
             main_program(
@@ -1506,11 +1526,11 @@ class BackendTests(unittest.TestCase):
             "(_ = kind(); ())",
             textwrap.dedent("""\
                 cfg(os = linux)
-                kind = extern Pi () Text from "linux_kind";
+                kind = extern Fn () Text from "linux_kind";
                 cfg(os = macos)
-                kind = extern Pi () Text from "macos_kind";
+                kind = extern Fn () Text from "macos_kind";
                 cfg(os = windows)
-                kind = extern Pi () Text from "windows_kind";
+                kind = extern Fn () Text from "windows_kind";
                 """),
         )
         mac_ir = llvm_gen.emit(
@@ -1709,7 +1729,7 @@ class BackendTests(unittest.TestCase):
     def test_builtin_generics_arc_span_and_ptr(self) -> None:
         program = compile_text(
             textwrap.dedent("""\
-                pass_ptr = extern Pi (p: Ptr(f32)) Ptr(f32) from "ffi_pass_ptr";
+                pass_ptr = extern Fn (p: Ptr(f32)) Ptr(f32) from "ffi_pass_ptr";
 
                 inspect = lambda (a: Arc(i64), s: Span(f32)) Ptr(f32) => (
                   _ = the(i64, arc.get(a));
@@ -1758,14 +1778,14 @@ class BackendTests(unittest.TestCase):
             ("f = lambda () => (_ = arc.get(); ());", "argument-count"),
             ("f = lambda () => (_ = arc.eq(1, 2); ());", "missing-symbol"),
             (
-                "Tag = lambda (T: Type) => struct { tag: Pi (it: T) i32 };\n"
+                "Tag = lambda (T: Type) => struct { tag: Fn (it: T) i32 };\n"
                 "impl _ = lambda [T: Type] => Tag(Ptr(T)) { tag = lambda (_) => 1 };\n"
                 "tag = lambda [T: Type] (it: T) {t: Tag(T)} i32 => t.tag(it);\n"
                 "f = lambda () => (_ = tag(); ());",
                 "argument-count",
             ),
             (
-                "Tag = lambda (T: Type) => struct { tag: Pi (it: T) i32 };\n"
+                "Tag = lambda (T: Type) => struct { tag: Fn (it: T) i32 };\n"
                 "impl _ = lambda [T: Type] => Tag(Ptr(T)) { tag = lambda (_) => 1 };\n"
                 "tag = lambda [T: Type] (it: T) {t: Tag(T)} i32 => t.tag(it);\n"
                 "f = lambda () => (_ = tag(123); ());",
@@ -1809,14 +1829,14 @@ class BackendTests(unittest.TestCase):
         # and `Option(Ptr(T))`, lower cleanly through ANF and C.
         ptr_prog = compile_text(
             textwrap.dedent("""\
-                Tag = lambda (T: Type) => struct { tag: Pi (it: T) i32 };
+                Tag = lambda (T: Type) => struct { tag: Fn (it: T) i32 };
                 impl _ = lambda [T: Type] => Tag(Ptr(T)) { tag = lambda (_) => 7 };
                 tag = lambda [T: Type] (it: T) {t: Tag(T)} i32 => t.tag(it);
 
                 Wrap = struct { p: Ptr(f32), opt: Option(Ptr(f32)) };
 
-                make_ptr = extern Pi () Ptr(f32) from "ffi_make_ptr";
-                take_ptr = extern Pi (p: Ptr(f32)) unit from "ffi_take_ptr";
+                make_ptr = extern Fn () Ptr(f32) from "ffi_make_ptr";
+                take_ptr = extern Fn (p: Ptr(f32)) unit from "ffi_take_ptr";
 
                 main = lambda () => (
                   p = make_ptr();
@@ -2108,10 +2128,10 @@ class BackendTests(unittest.TestCase):
         ffi_prog = compile_text(
             textwrap.dedent("""\
                 Handle = extern struct;
-                open = extern Pi (id: i32) Handle from "host_open";
-                maybe_open = extern Pi (id: i32) Option(Handle) from "host_maybe_open";
-                read = extern Pi (it: Handle) i32 from "host_read";
-                probe = extern Pi (h: Option(Handle)) i32 from "host_probe";
+                open = extern Fn (id: i32) Handle from "host_open";
+                maybe_open = extern Fn (id: i32) Option(Handle) from "host_maybe_open";
+                read = extern Fn (it: Handle) i32 from "host_read";
+                probe = extern Fn (h: Option(Handle)) i32 from "host_probe";
 
                 main = lambda () i32 => (
                   h = open(10);
@@ -2131,8 +2151,8 @@ class BackendTests(unittest.TestCase):
             compile_text(
                 textwrap.dedent("""\
                     Handle = extern struct;
-                    open = extern Pi (id: i32) Handle from "same_open";
-                    try_open = extern Pi (id: i32) Option(Handle) from "same_open";
+                    open = extern Fn (id: i32) Handle from "same_open";
+                    try_open = extern Fn (id: i32) Option(Handle) from "same_open";
                     main = lambda () => (
                       _ = open(1);
                       _ = try_open(2);
@@ -2145,20 +2165,20 @@ class BackendTests(unittest.TestCase):
         self.assertNotIn("volute_ffi_1", dedup_unit.ffi)
 
         bad_externs = (
-            'f = extern Pi (x: i32) unit from "dup";\n'
-            'g = extern Pi (x: i64) unit from "dup";\n'
+            'f = extern Fn (x: i32) unit from "dup";\n'
+            'g = extern Fn (x: i64) unit from "dup";\n'
             "main = lambda () => (f(1); g(1));",
             "H = extern struct;\n"
-            'f = extern Pi () H from "dup";\n'
-            'g = extern Pi () i32 from "dup";\n'
+            'f = extern Fn () H from "dup";\n'
+            'g = extern Fn () i32 from "dup";\n'
             "main = lambda () => (_ = f(); _ = g(); ());",
             "H = extern struct;\n"
-            'f = extern Pi (x: i32) H from "dup";\n'
-            'g = extern Pi (x: i64) H from "dup";\n'
+            'f = extern Fn (x: i32) H from "dup";\n'
+            'g = extern Fn (x: i64) H from "dup";\n'
             "main = lambda () => (_ = f(1); _ = g(1); ());",
-            'f = extern Pi () unit from "return";\nmain = lambda () => f();',
-            'f = extern Pi () unit from "volute_main";\nmain = lambda () => f();',
-            'f = extern Pi () unit from "volute_ffi_0";\nmain = lambda () => f();',
+            'f = extern Fn () unit from "return";\nmain = lambda () => f();',
+            'f = extern Fn () unit from "volute_main";\nmain = lambda () => f();',
+            'f = extern Fn () unit from "volute_ffi_0";\nmain = lambda () => f();',
         )
         for bad in bad_externs:
             with self.subTest(bad_extern=bad), self.assertRaises(UserError) as raised:
@@ -2170,7 +2190,7 @@ class BackendTests(unittest.TestCase):
         collide_unit = llvm_gen.emit(
             compile_text(
                 textwrap.dedent("""\
-                    call = extern Pi () unit from "volute_bar";
+                    call = extern Fn () unit from "volute_bar";
                     bar = lambda () => call();
                     main = lambda () => bar();
                     """)
@@ -2183,7 +2203,7 @@ class BackendTests(unittest.TestCase):
         never_unit = llvm_gen.emit(
             compile_text(
                 textwrap.dedent("""\
-                    die = extern Pi () never from "host_die";
+                    die = extern Fn () never from "host_die";
                     S = struct { x: i32 };
                     wrap = lambda () never => die();
                     pick = lambda (c: bool) S => if (c) wrap() else S { x = 1 };
@@ -2201,7 +2221,7 @@ class BackendTests(unittest.TestCase):
         # therefore end with an `i128`, which the stack has at a multiple of 16.
         program = textwrap.dedent("""\
             Wide = struct { a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64 };
-            seed = extern Pi () {IO} u64 from "host_seed";
+            seed = extern Fn () {IO} u64 from "host_seed";
             ends = lambda (it: Wide) {IO} u64 => it.a + it.i + seed();
             both = lambda (a: u64, b: u64) {IO} u64 => a + b + seed();
             main = lambda () {IO} u64 => (
@@ -2641,12 +2661,12 @@ class BackendTests(unittest.TestCase):
                 "array-too-long",
             ),
             (
-                'f = extern Pi () Arr(i64, 10000000000000000000) from "f";\n'
+                'f = extern Fn () Arr(i64, 10000000000000000000) from "f";\n'
                 "main = lambda () => (_ = f(); ());",
                 "array-too-long",
             ),
             (
-                'f = extern Pi (x: Arc(i32)) unit from "f";\nmain = lambda () => f(arc.new(1));',
+                'f = extern Fn (x: Arc(i32)) unit from "f";\nmain = lambda () => f(arc.new(1));',
                 "extern-signature",
             ),
             (
@@ -2697,10 +2717,10 @@ class BackendTests(unittest.TestCase):
 
     def test_unified_implicits_and_effects(self) -> None:
         header = textwrap.dedent("""\
-            Log = struct { write: Pi (message: Text) unit };
-            Clock = struct { now: Pi () i32 };
-            Read = lambda (n: usize) => struct { read: Pi () Arr(u8, n) };
-            BoxFn = struct { inner: Pi () unit };
+            Log = struct { write: Fn (message: Text) unit };
+            Clock = struct { now: Fn () i32 };
+            Read = lambda (n: usize) => struct { read: Fn () Arr(u8, n) };
+            BoxFn = struct { inner: Fn () unit };
             Wrap = struct { b: BoxFn };
             """)
         negative_cases = (
@@ -2725,7 +2745,7 @@ class BackendTests(unittest.TestCase):
             ),
             # Taking an operation field as a value preserves `{Log}` in its type.
             (
-                "pick = lambda () {log: Log} Pi (s: Text) unit => log.write;\n"
+                "pick = lambda () {log: Log} Fn (s: Text) unit => log.write;\n"
                 "main = lambda () => ();",
                 "type-mismatch",
             ),
@@ -2737,7 +2757,7 @@ class BackendTests(unittest.TestCase):
             # Closures never capture local `impl` handlers.
             (
                 'greet = lambda () {Log} unit => write("hi");\n'
-                "escape = lambda () Pi () unit => (\n"
+                "escape = lambda () Fn () unit => (\n"
                 "  impl _ = Log { write = lambda (_) => () };\n"
                 "  lambda () => greet()\n"
                 ");\n"
@@ -2760,7 +2780,7 @@ class BackendTests(unittest.TestCase):
             ("main = lambda () {Log} unit => ();", "invalid-entry"),
             # `extern` accepts at most `{IO}`.
             (
-                'ext = extern Pi () {Log} unit from "ext";\nmain = lambda () => ();',
+                'ext = extern Fn () {Log} unit from "ext";\nmain = lambda () => ();',
                 "extern-signature",
             ),
             # `trust` discharges only `IO`, never user effects like `Log`.
@@ -2771,7 +2791,7 @@ class BackendTests(unittest.TestCase):
             ),
             # Global anonymous `impl` does not pollute module scope with field names.
             (
-                "Named = struct { who: Pi () Text };\n"
+                "Named = struct { who: Fn () Text };\n"
                 'impl _ = Named { who = lambda () => "volute" };\n'
                 "main = lambda () => (_ = who(); ());",
                 "missing-symbol",
@@ -2794,14 +2814,14 @@ class BackendTests(unittest.TestCase):
             + textwrap.dedent("""\
                 # Pure closure resolves global `impl Display(i32)`.
                 show_val = lambda [T: Type] (it: T) {Display(T)} Text => display(it);
-                show_int = lambda () Pi (x: i32) Text => lambda (x) => show_val(x);
+                show_int = lambda () Fn (x: i32) Text => lambda (x) => show_val(x);
 
                 # `Pure | Log == Log` and `Log | Pure == Log`.
                 f_left = lambda () {Pure | Log} unit => write("a");
                 f_right = lambda () {Log | Pure} unit => write("b");
-                takes_log = lambda (g: Pi () {Log} unit) {Log} unit => g();
+                takes_log = lambda (g: Fn () {Log} unit) {Log} unit => g();
 
-                both = lambda [E: Type] (f: Pi () {E} unit, g: Pi () {E} unit) {E} unit => (
+                both = lambda [E: Type] (f: Fn () {E} unit, g: Fn () {E} unit) {E} unit => (
                   f();
                   g()
                 );
@@ -2844,7 +2864,7 @@ class BackendTests(unittest.TestCase):
         #    local `impl` capturing run-time values) compile cleanly.
         compile_text(
             textwrap.dedent("""\
-                Named = lambda (T: Type) => struct { who: Pi (it: T) Text };
+                Named = lambda (T: Type) => struct { who: Fn (it: T) Text };
                 Dog = struct { tag: i32 };
                 Pair = lambda (A: Type, B: Type) => struct { first: A, second: B };
                 impl _ = lambda [A: Type, B: Type] {a: Named(A), b: Named(B)} => Named(Pair(A, B)) {
@@ -2852,7 +2872,7 @@ class BackendTests(unittest.TestCase):
                 };
                 name_of = lambda [T: Type] (x: T) {n: Named(T)} Text => n.who(x);
 
-                apply_map = lambda [A: Type, B: Type, E: Type] (x: A, f: Pi (a: A) {E} B) {E} B => f(x);
+                apply_map = lambda [A: Type, B: Type, E: Type] (x: A, f: Fn (a: A) {E} B) {E} B => f(x);
                 show_arc = lambda [T: Type] (x: Arc(T)) {Display(T)} Text => apply_map(x, lambda (v) => fmt("{}", v));
 
                 run_local = lambda (prefix: Text) Text => (
@@ -2872,12 +2892,12 @@ class BackendTests(unittest.TestCase):
         #    `{Log, IO}` curly pack after `Cont(i32)`.
         compile_text(
             textwrap.dedent("""\
-                Log = struct { write: Pi (message: Text) unit };
+                Log = struct { write: Fn (message: Text) unit };
                 step = lambda (x: i32, k: Cont(i32)) {Log, IO} => (
                   write("s");
                   cont.resume(k, x + 1)
                 );
-                via_closure = lambda (cb: Pi (x: i32, k: Cont(i32)) {Log, IO} unit) {Log, IO} i32 =>
+                via_closure = lambda (cb: Fn (x: i32, k: Cont(i32)) {Log, IO} unit) {Log, IO} i32 =>
                   await cb(1);
                 main = lambda () {IO} => (
                   task.run(
@@ -2914,15 +2934,15 @@ class BackendTests(unittest.TestCase):
         # 4. Mixed static-only capability (`Functor(F)`) beside a run-time handler (`Log`).
         compile_text(
             textwrap.dedent("""\
-                Log = struct { write: Pi (message: Text) unit };
+                Log = struct { write: Fn (message: Text) unit };
                 Box = lambda (T: Type) => struct { value: T };
-                Functor = lambda (F: Pi (A: Type) Type) => struct {
-                  fmap: Pi [A: Type, B: Type] (xs: F(A), f: Pi (a: A) B) F(B),
+                Functor = lambda (F: Fn (A: Type) Type) => struct {
+                  fmap: Fn [A: Type, B: Type] (xs: F(A), f: Fn (a: A) B) F(B),
                 };
                 impl _ = Functor(Box) {
                   fmap = lambda [A: Type, B: Type] (xs, f) => Box(B) { value = f(xs.value) },
                 };
-                traverse = lambda [F: Pi (A: Type) Type, A: Type] (xs: F(A)) {Functor(F), Log} F(A) => (
+                traverse = lambda [F: Fn (A: Type) Type, A: Type] (xs: F(A)) {Functor(F), Log} F(A) => (
                   write("traversing");
                   fmap(xs, lambda (x) => x)
                 );
@@ -2936,7 +2956,7 @@ class BackendTests(unittest.TestCase):
 
         # 5. Pure typeclass leaf beside `IO` can size a type; `IO` leaf beside it cannot.
         sized_header = textwrap.dedent("""\
-            Sized = lambda (T: Type) => struct { size: Pi (it: T) usize };
+            Sized = lambda (T: Type) => struct { size: Fn (it: T) usize };
             Tag = struct {};
             impl _ = Sized(Tag) { size = lambda (_) => 4 };
             get_io = lambda () {IO} usize => 4;
@@ -2972,7 +2992,7 @@ class BackendTests(unittest.TestCase):
         with self.assertRaises(UserError) as raised:
             compile_text(
                 textwrap.dedent("""\
-                    Reader = lambda (n: usize) => struct { read: Pi () {IO} Arr(u8, n) };
+                    Reader = lambda (n: usize) => struct { read: Fn () {IO} Arr(u8, n) };
                     fetch = lambda () {IO} Arr(u8, 4) => [the(u8, 1), 2, 3, 4];
                     use_reader = lambda (n: usize) {IO} Arr(u8, n) => (
                       impl r = Reader(n) { read = fetch };
@@ -2992,22 +3012,22 @@ class BackendTests(unittest.TestCase):
         compile_text(
             textwrap.dedent("""\
                 show2 = lambda [T: Type] (x: Arc(Arc(T))) {Display(Arc(Arc(T)))} Text => display(x);
-                apply = lambda [A: Type, E: Type] (x: A, f: Pi (a: A) {E} Text) {E} Text => f(x);
+                apply = lambda [A: Type, E: Type] (x: A, f: Fn (a: A) {E} Text) {E} Text => f(x);
                 f = lambda [T: Type] (x: Arc(Arc(T))) {Display(T)} Text => apply(x, show2);
                 main = lambda () => (_ = f(arc.new(arc.new(5))); ());
                 """)
         )
 
-        # 9. `key_of_at` assigns the same key to `Pi () {E} Pi (n: usize) Arr(u8, n)`
-        #    at `E = Pure` and `Pi () Pi (n: usize) Arr(u8, n)`.
+        # 9. `key_of_at` assigns the same key to `Fn () {E} Fn (n: usize) Arr(u8, n)`
+        #    at `E = Pure` and `Fn () Fn (n: usize) Arr(u8, n)`.
         key_prog = compile_text(
             textwrap.dedent("""\
                 id_ty = lambda (T: Type, x: i32) i32 => (
                   _ = the(Phantom(T), phantom);
                   x
                 );
-                with_e = lambda (E: Type) => Pi () {E} Pi (n: usize) Arr(u8, n);
-                plain = Pi () Pi (n: usize) Arr(u8, n);
+                with_e = lambda (E: Type) => Fn () {E} Fn (n: usize) Arr(u8, n);
+                plain = Fn () Fn (n: usize) Arr(u8, n);
                 main = lambda () => (
                   _ = id_ty(with_e(Pure), 1);
                   _ = id_ty(plain, 2);
@@ -3031,7 +3051,7 @@ class BackendTests(unittest.TestCase):
                   eq = Eq(Box(T)) { eq = lambda (a, b) => o.eq.eq(a.value, b.value) },
                   lt = lambda (a, b) => o.lt(a.value, b.value),
                 };
-                apply_eq = lambda [A: Type, E: Type] (x: A, f: Pi (a: A) {E} bool) {E} bool => f(x);
+                apply_eq = lambda [A: Type, E: Type] (x: A, f: Fn (a: A) {E} bool) {E} bool => f(x);
                 check_box = lambda (a: Box(OnlyEq), b: Box(OnlyEq)) bool => apply_eq(a, lambda (x) => x == b);
                 main = lambda () => (_ = check_box(Box(OnlyEq) { value = OnlyEq { v = 1 } }, Box(OnlyEq) { value = OnlyEq { v = 1 } }); ());
                 """)

@@ -32,4 +32,4 @@ shown (found: Option(i64)) Text = match (found) {
   Option(i64).None => "found none",
 };
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
