@@ -344,11 +344,7 @@ part_written (writer: Writer, it: Node, index: usize, whole: Written) Wrote = (
   whole_ty = look(it.inputs[0]).ty;
   match (whole) {
     Written.Invocation => leaf(invocation_field(writer, index)),
-    Written.Pushed { first } =>
-      if (is_leaf(it.ty))
-        leaf(push_loaded(writer, first + leaves_before(whole_ty, index), it.ty))
-      else
-        Wrote { writer = writer, written = Written.Pushed { first = first + leaves_before(whole_ty, index) } },
+    Written.Pushed { first } => if (is_leaf(it.ty)) leaf(push_loaded(writer, first + leaves_before(whole_ty, index), it.ty)) else Wrote { writer = writer, written = Written.Pushed { first = first + leaves_before(whole_ty, index) } },
     Written.Leaves { ids } => match (whole_ty) {
       Ty.Vector => leaf(op_of(writer, 81, it.ty, array.span([ids[0], u32(index)]))),
       _ => Wrote { writer = writer, written = Written.Leaves { ids = span.subspan(ids, leaves_before(whole_ty, index), span.len(leaves_of(it.ty))) } },
@@ -454,11 +450,7 @@ kind_of (ty: Ty) Kind = match (ty) {
   _ => trap(),
 };
 
-arithmetic (writer: Writer, it: Node, ids: Span(u32), float: u32, integer: u32) Made =
-  if (kind_of(it.ty) == Kind.F32)
-    exact(op_of(writer, float, it.ty, ids))
-  else
-    op_of(writer, integer, it.ty, ids);
+arithmetic (writer: Writer, it: Node, ids: Span(u32), float: u32, integer: u32) Made = if (kind_of(it.ty) == Kind.F32) exact(op_of(writer, float, it.ty, ids)) else op_of(writer, integer, it.ty, ids);
 
 compared (writer: Writer, it: Node, ids: Span(u32), float: u32, signed: u32, unsigned: u32) Made = match (kind_of(look(it.inputs[0]).ty)) {
   Kind.F32 => op_of(writer, float, it.ty, ids),
@@ -536,12 +528,10 @@ converted (writer: Writer, ty: Ty, x: u32, source: Kind, to: Kind) Made =
       Kind.Bool => nonzero(writer, x, Ty.Scalar { kind = source }, 171),
       Kind.U64 => op_of(writer, if (source == Kind.I32) 114 else 113, ty, array.span([x])),
       _ =>
-        if (source == Kind.U64)
-          (
-            narrowed = op_of(writer, 113, Ty.Scalar { kind = Kind.U32 }, array.span([x]));
-            if (to == Kind.U32) narrowed else op_of(narrowed.writer, 124, ty, array.span([narrowed.id]))
-          )
-        else
+        if (source == Kind.U64) (
+          narrowed = op_of(writer, 113, Ty.Scalar { kind = Kind.U32 }, array.span([x]));
+          if (to == Kind.U32) narrowed else op_of(narrowed.writer, 124, ty, array.span([narrowed.id]))
+        ) else
           op_of(writer, 124, ty, array.span([x])),
     },
   };
@@ -678,16 +668,16 @@ push_block (writer: Writer, variable: u32, placed: Span(Placed)) Writer =
   if (span.any(placed, lambda (it: Placed) => is_bool(it.ty)))
     failed(writer, "a bool crosses to the host: make it a u32")
   else (
-  members = made_each(writer, span.len(placed), lambda (so_far: Writer, index: usize) => type_of(so_far, placed[index].ty));
-  block = fresh(members.writer);
-  offsets = span.fold(
-    span.build(span.len(placed), lambda (index: usize) => index),
-    annotated(block.writer, ins(71, [block.id, 2])),
-    lambda (so_far: Writer, index: usize) => annotated(so_far, ins(72, [block.id, u32(index), 35, u32(placed[index].offset)])),
-  );
-  typed = global(offsets, ins_span(30, span.appended(span.only(block.id), members.ids)));
-  pointer = pointer_to_id(typed, 9, block.id);
-  interfaced(global(pointer.writer, ins(59, [pointer.id, variable, 9])), variable)
+    members = made_each(writer, span.len(placed), lambda (so_far: Writer, index: usize) => type_of(so_far, placed[index].ty));
+    block = fresh(members.writer);
+    offsets = span.fold(
+      span.build(span.len(placed), lambda (index: usize) => index),
+      annotated(block.writer, ins(71, [block.id, 2])),
+      lambda (so_far: Writer, index: usize) => annotated(so_far, ins(72, [block.id, u32(index), 35, u32(placed[index].offset)])),
+    );
+    typed = global(offsets, ins_span(30, span.appended(span.only(block.id), members.ids)));
+    pointer = pointer_to_id(typed, 9, block.id);
+    interfaced(global(pointer.writer, ins(59, [pointer.id, variable, 9])), variable)
   );
 
 # The leaf `index` of the push constants.
@@ -706,8 +696,7 @@ invocation_field (writer: Writer, index: usize) Made =
   else if (index == 1) (
     global = built_in(writer, 28, uint3);
     op_of(global.writer, 79, Ty.Vector { kind = Kind.U32, count = 2 }, array.span([global.id, global.id, 0, 1]))
-  )
-  else if (index == 2)
+  ) else if (index == 2)
     group_index(writer)
   else if (index == 3)
     built_in(writer, 26, uint3)
