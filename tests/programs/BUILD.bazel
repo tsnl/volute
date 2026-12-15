@@ -73,6 +73,7 @@ ARGS = {
     "std_process/01": [
         "one",
         "'two words'",
+        "ünïcødé",
     ],
 }
 

@@ -122,7 +122,8 @@ void volute_runtime__write_file(VoluteUnitOrText *out, const VoluteSpan *path, c
 
 /* The command line, behind `std.process`, which `main` hands the runtime
    before it runs the program: how many arguments there are, the program's own
-   name the first, and each one. */
+   name the first, and each one as UTF-8. On Windows the runtime reads the
+   UTF-16 command line instead of what `main` hands it. */
 void volute_set_arguments(int argc, char **argv);
 size_t volute_runtime__argument_count(void);
 void volute_runtime__argument(VoluteSpan *out, size_t index);

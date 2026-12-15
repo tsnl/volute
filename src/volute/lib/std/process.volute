@@ -7,7 +7,7 @@ import {
   std.span
 }
 
-# The program's command line, its own name first.
+# The program's command line, its own name first, each as UTF-8.
 arguments () {IO} Span(Text) = span.build(argument_count(), argument);
 
 argument_count = extern Fn () {IO} usize from "volute_runtime__argument_count";

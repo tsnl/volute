@@ -908,7 +908,7 @@ uses of it:
 | `std.map`, `std.hash` | `Map(K, V)`, a map from keys to values that is added to in place where nothing else holds it: `empty`, `put`, `get`, `has` and `len`. A key has an `Eq` and a `Hash`, which `u64`, `usize`, `u32`, `i64`, `i32` and `Text` have, and `hash.mix` makes one for a value of several parts, and `hash.of_bytes` one for a span of bytes |
 | `std.reflect` | What a type is made of, below |
 | `std.fs` | Files, below |
-| `std.process` | `arguments()`, which needs `{IO}`: the command line the program was started with, its own name first |
+| `std.process` | `arguments()`, which needs `{IO}`: the command line the program was started with, its own name first, each as UTF-8 |
 
 A module that imports `std.span` has it as `span`, with everything the
 prelude's `span` has, and `std.text` likewise as `text`. A function that these
@@ -1098,7 +1098,9 @@ A single native C11 runtime lives under `src/volute/runtime/`:
   `VoluteHostRef` release, `snprintf`-backed number formatting,
   `strtod`-backed number reading, UTF-8 text concatenation and stdout output.
 - `main.c` is the `main()` of an executable, which a library for C has none
-  of. It hands the runtime `argc` and `argv`.
+  of. It hands the runtime `argc` and `argv`. On Windows the runtime reads the
+  UTF-16 command line instead, with `CommandLineToArgvW`, so that an argument
+  that the ANSI code page cannot hold still reaches the program as UTF-8.
 - `volute_fiber.h` and `volute_fiber.c` provide tasks and continuations: a pool
   of guard-paged stacks, the queue that runs resumed tasks in constant stack,
   and cancellation, which unwinds a suspended task's stack with
