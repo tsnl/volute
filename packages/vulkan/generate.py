@@ -1,8 +1,9 @@
 """Write `vulkan` from vk.xml, or check that what is committed is current.
 
-`bazelisk run //src/vulkan:generate` writes src/vulkan.volute and
-src/vulkan/commands.c; `bazelisk test //src/vulkan:generated_test` fails when
-they differ from what generate.volute writes from the registry.
+`bazelisk run //packages/vulkan:generate` writes src/vulkan.volute and
+commands.c in packages/vulkan; `bazelisk test
+//packages/vulkan:generated_test` fails when they differ from what
+generate.volute writes from the registry.
 """
 
 import os
@@ -24,12 +25,12 @@ def main(
     registry: str, write_module: str, write_bridge: str, *flags: str
 ) -> str | None:
     """What is out of date, or nothing."""
-    module = Path("src/vulkan.volute")
+    module = Path("packages/vulkan/src/vulkan.volute")
     written = {
         module: formatter.format_source(
             source.File(module, generated(write_module, registry))
         ),
-        Path("src/vulkan/commands.c"): generated(write_bridge, registry),
+        Path("packages/vulkan/commands.c"): generated(write_bridge, registry),
     }
     if flags != ("--check",):
         root = Path(os.environ["BUILD_WORKSPACE_DIRECTORY"])
@@ -44,7 +45,7 @@ def main(
     if stale:
         return (
             f"{', '.join(stale)} differ from what the registry gives:"
-            " run `bazelisk run //src/vulkan:generate`"
+            " run `bazelisk run //packages/vulkan:generate`"
         )
     return None
 

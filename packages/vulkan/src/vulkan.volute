@@ -1468,8 +1468,8 @@ import {
 #
 # Public API
 #
-# Vulkan, as vk.xml has it. src/vulkan/generate.volute writes this file, and
-# doc/vulkan.md says how a name and a type here follow from one there.
+# Vulkan, as vk.xml has it. packages/vulkan/generate.volute writes this file,
+# and doc/vulkan.md says how a name and a type here follow from one there.
 #
 #
 # Constants

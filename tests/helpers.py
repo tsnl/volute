@@ -6,6 +6,7 @@ import os
 import subprocess
 import tempfile
 import textwrap
+from collections.abc import Mapping
 from pathlib import Path
 from unittest import mock
 
@@ -74,15 +75,33 @@ def load_program(
     files: dict[str, str],
     entry: str = "app/main.volute",
     config: vocab.BuildConfig | None = None,
+    dependencies: tuple[str, ...] | None = None,
+    packages: Mapping[str, tuple[str, ...]] | None = None,
 ) -> mir.Program:
-    """Write the files to a workspace (`src/` + entry), then lower to MIR."""
+    """Write the files to a workspace (`src/` + entry), then lower to MIR.
+
+    `packages` are those under `src/`, each with the packages it depends on,
+    and `dependencies` those the entry depends on. Without them, every module
+    directly under `src/` is a package that depends on none, and the entry
+    depends on them all.
+    """
     cfg = vocab.build_config() if config is None else config
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         for name, text in files.items():
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             (root / name).write_text(textwrap.dedent(text), encoding="utf-8")
-        parsed = parser.Parser().parse_program(root / entry, root / "src", cfg)
+        if packages is None:
+            packages = {path.stem: () for path in (root / "src").glob("*")}
+        parsed = parser.Parser().parse_program(
+            root / entry,
+            tuple(packages) if dependencies is None else dependencies,
+            {
+                name: parser.Package(root / "src", needed)
+                for name, needed in packages.items()
+            },
+            cfg,
+        )
         checked = elaborator.elaborate(parsed, "main")
         return perceus.apply(mir.lower(tir.specialize(checked)))
 

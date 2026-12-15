@@ -522,9 +522,9 @@ holds none.
 
 ### Perceus ownership
 
-The compiler inserts exact Perceus reference counting (`volute/perceus.py`) and
-statically verifies balanced ownership on every control-flow path before code
-generation:
+The compiler inserts exact Perceus reference counting (`src/volute/perceus.py`)
+and statically verifies balanced ownership on every control-flow path before
+code generation:
 
 - **Move-by-default**: a local's last use moves ownership without touching the
   reference count; an earlier use takes a reference of its own first
@@ -675,7 +675,7 @@ a build once an array holds thousands of elements. Data that large belongs in a
 
 ### Text and formatting
 
-`Text` (defined in `volute/lib/prelude/text.volute`) is an immutable UTF-8
+`Text` (defined in `src/volute/lib/prelude/text.volute`) is an immutable UTF-8
 wrapper over `Span(u8)`. String literals live in static data with zero heap
 allocation (`box = null`). `text.len(t)` and `text.byte(t, i)` inspect bytes
 without copying, `text.concat(a, b)` joins two texts, `text.join([a, b, c])`
@@ -798,7 +798,7 @@ The C that defines an extern is not named in Volute. Bazel builds it: a
 `cc_library` in the `deps` of the program's `volute_binary`, or of a
 `volute_library` it imports, is compiled and linked into the program, and
 `select()` chooses one for a platform. Its C can include `volute_runtime.h`
-from the `//volute/runtime` target.
+from the `//src/volute/runtime` target.
 
 Compiler-supplied intrinsics use the parallel `intrinsic <function type> from
 "<name>"` form (allowed only in the standard library namespaces `prelude` and
@@ -845,17 +845,16 @@ An entry that gives a scalar returns it. Where that is a reference, an
 
 Each `.volute` file is a module:
 
-- **Library modules** live under `src/` relative to the current working
-  directory (the workspace root, under Bazel), named by path without
-  `.volute`: `src/geo/points.volute` is `geo.points`, and `src/geo.volute` is
-  `geo` (with submodules under `src/geo/`). Under Bazel, a `volute_library`
-  lists each module, and the libraries it imports in its `deps`.
-- **Entry-point scripts** (such as `examples/*.volute` or `app/*.volute`) are
-  the `src` of a `volute_binary`, or passed by path to `volute compile`, and
-  cannot be imported.
+- **Library modules** belong to a package, a directory under `packages/`. They
+  are under the package's `src/`, named by path without `.volute`, and under
+  the package's own name: in the package `geo`, `packages/geo/src/geo.volute`
+  is `geo`, and `packages/geo/src/geo/points.volute` is `geo.points`.
+- **Entry-point scripts** (such as `examples/*.volute` or
+  `packages/tensor/app/demo.volute`) are the `src` of a `volute_binary`, or
+  passed by path to `volute compile`, and cannot be imported.
 - **Standard library namespaces** (`prelude`, `std`, and their submodules) are
-  reserved and loaded from `volute/lib/`. The prelude
-  (`volute/lib/prelude.volute`) is imported automatically by every module.
+  reserved and loaded from `src/volute/lib/`. The prelude
+  (`src/volute/lib/prelude.volute`) is imported automatically by every module.
 
 A file begins with an optional `export` list (which may re-export imported
 names), an optional `import` block, and then its bindings:
@@ -890,55 +889,91 @@ The prelude gives every module:
 their names; a parameter or a local binding may take one, as it may take any
 outer name.
 
+### Packages
+
+A package names the packages it depends on. Its modules import from those,
+from one another and from the standard library, and from no other package: an
+import from one is an `undeclared-dependency` error, even where a package that
+is depended on reaches it. A program names the packages its entry imports
+from in the same way. Every package is in the repository: none is fetched, and
+none has a version.
+
+Under Bazel a package is a `volute_library` of the package's name, in the
+`BUILD.bazel` beside its `src/`, and what it depends on is its `deps`. A
+program's are the `deps` of its `volute_binary`:
+
+```starlark
+volute_library(
+    name = "xml",
+    srcs = glob(["src/**/*.volute"]),
+    deps = ["//packages/list"],
+)
+
+volute_test(
+    name = "xml_test",
+    src = "tests/xml.volute",
+    out = "tests/xml.out",
+    deps = [
+        ":xml",
+        "//packages/list",
+    ],
+)
+```
+
+Bazel tells the compiler, which is what checks an import. `volute compile`
+takes `--package NAME ROOT [DEPENDENCY ...]` for each package the program
+reaches, where `ROOT` is the package's `src/`, and `--dependency NAME` for
+each package the entry imports from.
+
 ## Compiler passes and runtime
 
 ### Compiler pipeline
 
-- `volute/parser.py` — parses a module graph (including the prelude) from
-  Tree-sitter parse trees into the syntax tree `ast.Program` (`volute/ast.py`),
-  writing blocks as nested bindings, `x:f(a)` as a call, and each `derive` as
-  the instance it stands for.
-- `volute/formatter.py` — formats `.volute` source directly from Tree-sitter
+- `src/volute/parser.py` — parses a module graph (including the prelude) from
+  Tree-sitter parse trees into the syntax tree `ast.Program`
+  (`src/volute/ast.py`), writing blocks as nested bindings, `x:f(a)` as a call,
+  and each `derive` as the instance it stands for.
+- `src/volute/formatter.py` — formats `.volute` source directly from Tree-sitter
   CSTs, preserving comments and magic trailing commas without polluting `ast.py`.
-- `volute/core.py` — core terms and values, and the evaluator that the next
+- `src/volute/core.py` — core terms and values, and the evaluator that the next
   two passes run: normalization by evaluation, where a call unfolds, a binding
   substitutes, and an unknown is carried along. Comparing two values answers
   the same, different, or stuck.
-- `volute/elaborator.py` — elaborates `ast.Program -> core.Program`: resolves
-  names and unqualified implicit operations, infers square arguments and open
-  effect variables, searches for instances and handlers, enforces second-class
-  context rules, compiles patterns to decision trees, and checks each binding
-  once, evaluating types as it goes. It marks what is static and leaves each
-  stuck comparison in the term.
-- `volute/tir.py` — writes one closed function for each copy
+- `src/volute/elaborator.py` — elaborates `ast.Program -> core.Program`:
+  resolves names and unqualified implicit operations, infers square arguments
+  and open effect variables, searches for instances and handlers, enforces
+  second-class context rules, compiles patterns to decision trees, and checks
+  each binding once, evaluating types as it goes. It marks what is static and
+  leaves each stuck comparison in the term.
+- `src/volute/tir.py` — writes one closed function for each copy
   (`core.Program -> tir.Program`): static code and static `impl`s specialize
   away, zero-sized `IO`/`Pure` context parameters are erased, and the rest is
   written down as a typed expression with every type closed. A function passed
   as a value becomes a case of an enum, one enum for each function type, and a
   call of such a value a match on the case.
-- `volute/mir.py` — computes natural C11-aligned layouts, structural
+- `src/volute/mir.py` — computes natural C11-aligned layouts, structural
   `RcPlan`s, and resolved extern ABIs, and lowers function bodies to raw
   value-level ANF MIR (`mir.Program`, no RC ops).
-- `volute/perceus.py` — runs 2-fact backward liveness (`last` / `dead`), inserts
-  exact Perceus `Retain`/`Drop` (keeping a `Span(T)` alive across uses of its
-  `span.raw` pointer, and an `Arc(T)` across reads of its payload in place),
-  infers borrowed parameters, pairs a dying `Arc(T)` with the allocation
-  that can reuse it, promotes tail calls to `TailCall`, splits tail-constructor
-  recursion into an `$into` variant that fills its caller's box, annotates each
-  call with the owned locals live across it (`live_rc`), and statically verifies
-  balanced ownership on every path (`perceus.verify`).
-- `volute/llvm.py` — emits LLVM 18+ opaque-pointer IR (`<entry>.ll`) via
+- `src/volute/perceus.py` — runs 2-fact backward liveness (`last` / `dead`),
+  inserts exact Perceus `Retain`/`Drop` (keeping a `Span(T)` alive across uses
+  of its `span.raw` pointer, and an `Arc(T)` across reads of its payload in
+  place), infers borrowed parameters, pairs a dying `Arc(T)` with the
+  allocation that can reuse it, promotes tail calls to `TailCall`, splits
+  tail-constructor recursion into an `$into` variant that fills its caller's
+  box, annotates each call with the owned locals live across it (`live_rc`),
+  and statically verifies balanced ownership on every path (`perceus.verify`).
+- `src/volute/llvm.py` — emits LLVM 18+ opaque-pointer IR (`<entry>.ll`) via
   `llvmlite.ir` using `tailcc` for internal functions and `ccc` for exports and
   externs, plus thin C FFI wrappers (`<entry>_ffi.c`) and a C ABI header
   (`<entry>.h`). A call that can suspend with owned locals live across it is an
   `invoke` whose landing pad drops them, which is what cancelling a task runs;
   calls to externs and to functions that never `await` need none.
-- `volute/cli.py` — `volute compile` writes the program's syntax tree
+- `src/volute/cli.py` — `volute compile` writes the program's syntax tree
   (`.ast`), `.ll`, `_ffi.c`, and `.h`.
 - `bazel/defs.bzl` — `volute_library`, `volute_binary` and `volute_test`. Bazel
   runs `volute compile` with its own Python, compiles the `.ll` with
   the C toolchain's clang and its flags (`-c opt` gives `-O2`), and links it
-  with `_ffi.c`, the runtime (`//volute/runtime`) and the C libraries in
+  with `_ffi.c`, the runtime (`//src/volute/runtime`) and the C libraries in
   `deps`. The `.ll` is always compiled with `-mllvm -optimize-regalloc`: the
   register allocator that LLVM uses at `-O0` miscompiles, on aarch64, a
   `tailcc` call that passes arguments on the stack. The C toolchain is the
@@ -949,7 +984,7 @@ outer name.
 
 ### C runtime
 
-A single native C11 runtime lives under `volute/runtime/`:
+A single native C11 runtime lives under `src/volute/runtime/`:
 
 - `volute_runtime.h` and `volute_runtime.c` provide tracked aligned heap
   allocation (`volute_alloc`, `volute_free`, `volute_report_leaks`), spans
