@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from typing import Protocol
+from typing import TYPE_CHECKING
 
 from . import ast
 from .core import (
@@ -64,6 +64,9 @@ from .core_search import (
 from .excepts import UserError
 from .source import Loc
 
+if TYPE_CHECKING:
+    from .core_gen import Elaborator
+
 __all__ = ["Coercer", "Wrap", "bind_wrapper_context", "compose"]
 
 
@@ -75,25 +78,11 @@ __all__ = ["Coercer", "Wrap", "bind_wrapper_context", "compose"]
 type Wrap = Callable[[Term], Term]
 
 
-class CoerceHost(Protocol):
-    """Callback into call elaboration for applying square-only functions."""
-
-    def apply_function(
-        self,
-        function: Term,
-        type_: PiValue,
-        arguments: tuple[ast.ExprNode, ...],
-        ctx: Context,
-        loc: Loc,
-        expected: Expected | None,
-    ) -> tuple[Term, Value]: ...
-
-
 @dataclass
 class Coercer:
     """Handles type expectation, context subtyping coercions, and eta-wrapping."""
 
-    host: CoerceHost
+    elaborator: Elaborator
     search: InstanceSearcher
     binders: dict[Name, Binder]
 
@@ -113,7 +102,7 @@ class Coercer:
             if isinstance(expected, PiValue) and not expected.node.has_round_pack:
                 return term, actual
             required = Expected(expected, True)
-            term, actual = self.host.apply_function(
+            term, actual = self.elaborator.calls.apply_function(
                 term, actual, (), ctx, expr.loc, required
             )
             actual = force(actual)

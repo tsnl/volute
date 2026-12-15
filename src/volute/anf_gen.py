@@ -68,11 +68,10 @@ from .anf import (
     statements,
 )
 from .anf_perceus import apply_perceus
-from .anf_verify import verify
 from .excepts import InternalError, UserError
 from .source import Loc
 
-__all__ = ["lower", "verify"]
+__all__ = ["lower"]
 
 
 #

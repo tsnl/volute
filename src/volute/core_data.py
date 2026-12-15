@@ -1,7 +1,7 @@
 """Data type (`struct`/`enum`/`extern`), construction, and field selection for Core."""
 
 from dataclasses import dataclass, replace
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal
 
 from . import ast
 from .core import (
@@ -10,7 +10,6 @@ from .core import (
     Data,
     DataValue,
     Def,
-    Definition,
     Env,
     FieldDecl,
     Incomplete,
@@ -62,8 +61,11 @@ from .core_search import (
     require_distinct,
 )
 from .excepts import UserError
-from .modules import Item, Module
+from .modules import Module, is_stdlib_module
 from .source import Loc
+
+if TYPE_CHECKING:
+    from .core_gen import Elaborator
 
 __all__ = ["DataElaborator"]
 
@@ -73,74 +75,14 @@ __all__ = ["DataElaborator"]
 #
 
 
-class DataHost(Protocol):
-    def exported(self, module: Module, name: str, loc: Loc) -> Definition | Module: ...
-
-    def type_of(self, definition: Definition, loc: Loc) -> Value: ...
-
-    def check(self, expr: ast.ExprNode, expected: Value, ctx: Context) -> Term: ...
-
-    def infer(
-        self,
-        expr: ast.ExprNode,
-        ctx: Context,
-        expected: Expected | None = None,
-    ) -> tuple[Term, Value]: ...
-
-    def value_ref(
-        self, expr: ast.NameExpr | ast.FieldExpr, ctx: Context
-    ) -> tuple[Term, Value]: ...
-
-    def apply_square(
-        self,
-        term: Term,
-        type_: Value,
-        ctx: Context,
-        loc: Loc,
-        expected: Expected | None,
-    ) -> tuple[Term, Value]: ...
-
-    def function(
-        self,
-        expr: ast.LambdaExpr,
-        ctx: Context,
-        hint: Value | None,
-        owner: Item | None,
-        *,
-        inherit_context: bool = False,
-        is_impl_provider: bool = False,
-    ) -> tuple[Term, Value]: ...
-
-    def evaluate(self, term: Term, ctx: Context, loc: Loc) -> Value: ...
-
-    def context_field_matches(
-        self,
-        term: Term,
-        type_: Value,
-        member: str,
-        loc: Loc,
-        *,
-        skip_impl_fields: bool = False,
-    ) -> list[tuple[Value, Term, int, Value]]: ...
-
-
 @dataclass
 class DataElaborator:
     """Elaborates `struct`/`enum`/`extern` types, constructions, and `.field` access."""
 
-    host: DataHost
+    elaborator: Elaborator
     search: InstanceSearcher
     coerce: Coercer
     binders: dict[Name, Binder]
-
-    def _require_static(
-        self,
-        term: Term,
-        loc: Loc,
-        *,
-        allow_runtime: frozenset[Name] = frozenset(),
-    ) -> None:
-        require_static(self.binders, term, loc, allow_runtime=allow_runtime)
 
     def data(
         self,
@@ -158,8 +100,8 @@ class DataElaborator:
         require_distinct(((f.name, f.loc) for f in fields), "field")
         built: list[FieldDecl] = []
         for decl in fields:
-            type_term = self.host.check(decl.type, TYPE, ctx)
-            self._require_static(type_term, decl.type.loc)
+            type_term = self.elaborator.check(decl.type, TYPE, ctx)
+            require_static(self.binders, type_term, decl.type.loc)
 
             def eval_field_type(
                 t: Term = type_term, env: Env = ctx.env, n: str = decl.name
@@ -187,8 +129,8 @@ class DataElaborator:
             found = self.case_of(type_expr, ctx)
             if found is not None:
                 return found
-        term = self.host.check(type_expr, TYPE, ctx)
-        value = force(self.host.evaluate(term, ctx, type_expr.loc))
+        term = self.elaborator.check(type_expr, TYPE, ctx)
+        value = force(self.elaborator.evaluate(term, ctx, type_expr.loc))
         if not isinstance(value, DataValue) or value.node.kind == "enum":
             raise UserError(
                 type_expr.loc,
@@ -209,10 +151,10 @@ class DataElaborator:
     ) -> tuple[Term, DataValue, int] | None:
         if self.module_named(expr.receiver, ctx) is not None:
             return None
-        term, type_ = self.host.infer(expr.receiver, ctx)
+        term, type_ = self.elaborator.infer(expr.receiver, ctx)
         if unify(type_, TYPE) is not Verdict.EQUAL:
             return None
-        value = force(self.host.evaluate(term, ctx, expr.receiver.loc))
+        value = force(self.elaborator.evaluate(term, ctx, expr.receiver.loc))
         if not isinstance(value, DataValue) or value.node.kind != "enum":
             return None
         return term, value, self.case_index(value, expr.member, expr.loc)
@@ -274,7 +216,7 @@ class DataElaborator:
                         made_term, made_type, field_type, named, init.value.loc
                     )
                 else:
-                    term = self.host.check(init.value, field_type, named)
+                    term = self.elaborator.check(init.value, field_type, named)
             elif decl.is_impl:
                 term = self.search.find_instance(field_type, ctx, loc)
             else:
@@ -284,7 +226,7 @@ class DataElaborator:
                     f"{describe(data)} needs its field {decl.text}",
                 )
             if decl.name.is_static:
-                self._require_static(term, loc)
+                require_static(self.binders, term, loc)
             fields.append(term)
             env = bind(
                 env,
@@ -313,17 +255,17 @@ class DataElaborator:
         assert isinstance(expected, PiValue)
         if isinstance(expr, ast.LambdaExpr):
             if expr.curly is None:
-                term, actual = self.host.function(
+                term, actual = self.elaborator.calls.function(
                     expr, ctx, expected, None, inherit_context=True
                 )
             else:
-                term, actual = self.host.function(expr, ctx, expected, None)
+                term, actual = self.elaborator.calls.function(expr, ctx, expected, None)
             return self.coerce.expect(term, actual, expected, ctx, expr.loc)
         if isinstance(expr, ast.NameExpr | ast.FieldExpr):
-            term, actual = self.host.value_ref(expr, ctx)
+            term, actual = self.elaborator.value_ref(expr, ctx)
             term, actual = self.coerce.as_value(expr, term, actual, expected, ctx)
         else:
-            term, actual = self.host.infer(expr, ctx, Expected(expected, True))
+            term, actual = self.elaborator.infer(expr, ctx, Expected(expected, True))
             term, actual = self.coerce.as_value(expr, term, actual, expected, ctx)
         actual = force(actual)
         if isinstance(actual, PiValue):
@@ -413,13 +355,17 @@ class DataElaborator:
     ) -> tuple[Term, Value]:
         module = self.module_named(expr.receiver, ctx)
         if module is not None:
-            found = self.host.exported(module, expr.member, expr.loc)
+            found = self.elaborator.graph.exported(module, expr.member, expr.loc)
             if isinstance(found, Module):
                 raise UserError(
                     expr.loc, "missing-symbol", f"{expr.member} is a module"
                 )
-            return self.host.apply_square(
-                Def(found), self.host.type_of(found, expr.loc), ctx, expr.loc, expected
+            return self.elaborator.apply_square(
+                Def(found),
+                self.elaborator.type_of(found, expr.loc),
+                ctx,
+                expr.loc,
+                expected,
             )
         ctx_recv = self.context_receiver(expr.receiver, ctx)
         if ctx_recv is not None:
@@ -430,7 +376,7 @@ class DataElaborator:
             return self.coerce.lift_context_field(
                 owner_type, recv, idx, ftype, ctx, expr.loc, as_callee=as_callee
             )
-        receiver, type_ = self.host.infer(expr.receiver, ctx)
+        receiver, type_ = self.elaborator.infer(expr.receiver, ctx)
         type_ = force(type_)
         if unify(type_, TYPE) is Verdict.EQUAL:
             return self.case_value(receiver, expr, ctx)
@@ -441,7 +387,9 @@ class DataElaborator:
                 if decl.text == expr.member:
                     for needed in free_names(decl.type):
                         if needed in earlier_terms:
-                            self._require_static(earlier_terms[needed], expr.loc)
+                            require_static(
+                                self.binders, earlier_terms[needed], expr.loc
+                            )
                     field_type = run_eval(
                         lambda decl=decl, env=env: evaluate(decl.type, env),
                         expr.loc,
@@ -496,7 +444,7 @@ class DataElaborator:
         member: str,
         loc: Loc,
     ) -> tuple[Value, Term, int, Value]:
-        matches = self.host.context_field_matches(term, type_, member, loc)
+        matches = self.elaborator.context_field_matches(term, type_, member, loc)
         if not matches:
             raise UserError(
                 loc,
@@ -550,7 +498,7 @@ class DataElaborator:
         self, receiver: Term, expr: ast.FieldExpr, ctx: Context
     ) -> tuple[Term, Value]:
         """`Enum.Case` for a case with no fields."""
-        value = force(self.host.evaluate(receiver, ctx, expr.receiver.loc))
+        value = force(self.elaborator.evaluate(receiver, ctx, expr.receiver.loc))
         if not isinstance(value, DataValue) or value.node.kind != "enum":
             raise UserError(
                 expr.loc,
@@ -569,8 +517,14 @@ class DataElaborator:
 
     def extern(self, expr: ast.ExternExpr, ctx: Context) -> tuple[Term, Value]:
         what = "an intrinsic" if expr.is_intrinsic else "an extern"
-        type_term = self.host.check(expr.type, TYPE, ctx)
-        type_ = force(self.host.evaluate(type_term, ctx, expr.type.loc))
+        if expr.is_intrinsic and not is_stdlib_module(ctx.module.name):
+            raise UserError(
+                expr.loc,
+                "intrinsic-outside-stdlib",
+                "only the standard library binds a compiler intrinsic",
+            )
+        type_term = self.elaborator.check(expr.type, TYPE, ctx)
+        type_ = force(self.elaborator.evaluate(type_term, ctx, expr.type.loc))
         if not isinstance(type_, PiValue) or free_names(type_term):
             raise UserError(
                 expr.type.loc,

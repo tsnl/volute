@@ -75,7 +75,7 @@ main () {IO} = (
   require `{IO}` (erased at run time); pure functions need none and may run
   while compiling; `trust` discharges `IO` while forwarding user effects.
 - **Static guarantees**: generic code is held to what its `{...}` implicits
-  give it; `match` is exhaustive; `perceus.verify` statically checks ownership
+  give it; `match` is exhaustive; `anf_verify` statically checks ownership
   balance on every path; the grammar is LR(1) but for one conflict, a
   function defined in a block against a call.
 - **Stackful coroutines**: `await f(args)` suspends the running `Task` from any

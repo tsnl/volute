@@ -16,6 +16,7 @@ from tests.helpers import (
 from volute import (
     anf,
     anf_gen,
+    anf_verify,
     ast,
     ast_gen,
     core_gen,
@@ -47,21 +48,12 @@ class BackendTests(unittest.TestCase):
                 main_program("()", 'f = extern Pi [T: Type] (x: T) unit from "f";')
             )
         self.assertEqual(raised.exception.id, "extern-signature")
-        # User code can alias a compiler intrinsic directly (both at comptime and runtime).
-        compile_text(
-            main_program(
-                "show(my_add(20, 22))",
-                'my_add = intrinsic Pi (a: i32, b: i32) i32 from "add";',
-            )
-        )
+        # Only the standard library binds a compiler intrinsic.
         with self.assertRaises(UserError) as raised:
             compile_text(
-                main_program(
-                    'bad_add("a", "b")',
-                    'bad_add = intrinsic Pi (a: Text, b: Text) Text from "add";',
-                )
+                main_program("()", 'f = intrinsic Pi () usize from "heap_base";')
             )
-        self.assertEqual(raised.exception.id, "type-mismatch")
+        self.assertEqual(raised.exception.id, "intrinsic-outside-stdlib")
 
     def test_rule_diagnostics(self) -> None:
         typeclass = (
@@ -422,6 +414,14 @@ class BackendTests(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(UserError) as raised:
                 compile_text(main_program("()", text))
             self.assertEqual(raised.exception.id, "extern-signature")
+        # `intrinsic` is reserved for the standard library.
+        for text in (
+            'f = intrinsic Pi () usize from "heap_base";',
+            'f = intrinsic Pi [T: Type] () usize from "size_of";',
+        ):
+            with self.subTest(text=text), self.assertRaises(UserError) as raised:
+                compile_text(main_program("()", text))
+            self.assertEqual(raised.exception.id, "intrinsic-outside-stdlib")
         # A function value that is not the extern itself is not one.
         with self.assertRaises(UserError) as raised:
             compile_text(main_program("()", 'f = extern Pi (x) unit from "f";'))
@@ -798,6 +798,19 @@ class BackendTests(unittest.TestCase):
                 }
             )
         self.assertEqual(raised.exception.id, "missing-symbol")
+        for reserved in ("src/prelude.volute", "src/std/webgpu.volute"):
+            with (
+                self.subTest(reserved=reserved),
+                self.assertRaises(UserError) as raised,
+            ):
+                load_program(
+                    {
+                        reserved: 'stop = intrinsic Pi () never from "trap";\n'
+                        "main = lambda () => ();"
+                    },
+                    entry=reserved,
+                )
+            self.assertEqual(raised.exception.id, "intrinsic-outside-stdlib")
         for reserved_name in ("prelude", "prelude.extra", "std", "std.webgpu"):
             with (
                 self.subTest(reserved_name=reserved_name),
@@ -1223,7 +1236,7 @@ class BackendTests(unittest.TestCase):
         )
         for label, fn, expected in cases:
             with self.subTest(case=label), self.assertRaises(InternalError) as raised:
-                anf_gen.verify(anf.Program((fn,), (), vocab.build_config()))
+                anf_verify.verify(anf.Program((fn,), (), vocab.build_config()))
             self.assertIn(expected, str(raised.exception))
 
         # Passing the same owned local to both an owned and a borrowed param must fail
@@ -1265,7 +1278,9 @@ class BackendTests(unittest.TestCase):
                 (*make_zero, call_stmt, anf.Return(None)),
             )
             with self.subTest(case=label), self.assertRaises(InternalError) as raised:
-                anf_gen.verify(anf.Program((callee, caller), (), vocab.build_config()))
+                anf_verify.verify(
+                    anf.Program((callee, caller), (), vocab.build_config())
+                )
             self.assertIn("use/drop of unowned local", str(raised.exception))
 
     def test_static_calls_infer_type_arguments(self) -> None:
@@ -2545,6 +2560,16 @@ class BackendTests(unittest.TestCase):
             elaborate_text(
                 "Box = lambda (T: Type) => struct { value: T };\n"
                 "main = lambda () Box(Box(Type)) => Box(Box(Type)) { value = Box(Type) { value = i32 } };"
+            )
+        self.assertEqual(raised.exception.id, "invalid-entry")
+        # However many types come before it, a `Type` inside is found.
+        wide = "".join(f"N{i} = struct {{ a: i32 }};\n" for i in range(64))
+        fields = ", ".join(f"f{i}: N{i}" for i in range(64))
+        with self.assertRaises(UserError) as raised:
+            elaborate_text(
+                wide + "Box = lambda (T: Type) => struct { value: T };\n"
+                f"Wide = lambda (T: Type) => struct {{ {fields}, last: Box(T) }};\n"
+                "main = lambda () Wide(Type) => trap();"
             )
         self.assertEqual(raised.exception.id, "invalid-entry")
 

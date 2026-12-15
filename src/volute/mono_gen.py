@@ -1110,30 +1110,11 @@ class Body:
         """An intrinsic on run-time operands. Scalar operator intrinsics lower
         to `Binary`/`Unary`, and array length/fill use static lengths."""
         if (binary_op := core.INTRINSIC_BINARY.get(name)) is not None:
-            if (
-                len(operands) != 2
-                or not isinstance(operands[0].type, PrimitiveType)
-                or operands[0].type != operands[1].type
-                or vocab.binary_result(binary_op, operands[0].type.name) is None
-            ):
-                raise UserError(
-                    self.loc,
-                    "type-mismatch",
-                    f"intrinsic `{name}` does not apply to these operand types",
-                )
-            return Binary(binary_op, operands[0], operands[1], type_)
+            left, right = operands
+            return Binary(binary_op, left, right, type_)
         if (unary_op := core.INTRINSIC_UNARY.get(name)) is not None:
-            if (
-                len(operands) != 1
-                or not isinstance(operands[0].type, PrimitiveType)
-                or vocab.unary_result(unary_op, operands[0].type.name) is None
-            ):
-                raise UserError(
-                    self.loc,
-                    "type-mismatch",
-                    f"intrinsic `{name}` does not apply to this operand type",
-                )
-            return Unary(unary_op, operands[0], type_)
+            (operand,) = operands
+            return Unary(unary_op, operand, type_)
         match name, operands, type_:
             case "phantom", (), _:
                 return Const(None, UNIT)

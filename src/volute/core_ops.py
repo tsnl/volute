@@ -2,7 +2,7 @@
 
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Protocol
+from typing import TYPE_CHECKING
 
 from . import ast, vocab
 from .core import (
@@ -13,7 +13,6 @@ from .core import (
     App,
     DataValue,
     Def,
-    Definition,
     If,
     LamValue,
     Let,
@@ -40,6 +39,9 @@ from .core_search import (
 from .excepts import InternalError
 from .source import Loc
 
+if TYPE_CHECKING:
+    from .core_gen import Elaborator
+
 __all__ = ["OpElaborator"]
 
 
@@ -48,49 +50,19 @@ __all__ = ["OpElaborator"]
 #
 
 
-class OpHost(Protocol):
-    def prelude_definition(self, name: str) -> Definition: ...
-
-    def type_of(self, definition: Definition, loc: Loc) -> Value: ...
-
-    def value_of(self, definition: Definition, loc: Loc) -> Value: ...
-
-    def check(self, expr: ast.ExprNode, expected: Value, ctx: Context) -> Term: ...
-
-    def infer(
-        self,
-        expr: ast.ExprNode,
-        ctx: Context,
-        expected: Expected | None = None,
-    ) -> tuple[Term, Value]: ...
-
-    def literal(
-        self, value: ast.LiteralValue, hint: Value | None, loc: Loc
-    ) -> tuple[Term, Value]: ...
-
-
 @dataclass
 class OpElaborator:
     """Elaborates unary/binary operators, comparisons, indexing, and `fmt`."""
 
-    host: OpHost
+    elaborator: Elaborator
     search: InstanceSearcher
     binders: dict[Name, Binder]
-
-    def _require_static(
-        self,
-        term: Term,
-        loc: Loc,
-        *,
-        allow_runtime: frozenset[Name] = frozenset(),
-    ) -> None:
-        require_static(self.binders, term, loc, allow_runtime=allow_runtime)
 
     def unary(
         self, expr: ast.UnaryExpr, ctx: Context, hint: Expected | None
     ) -> tuple[Term, Value]:
         operator = expr.operator
-        operand, type_ = self.host.infer(expr.operand, ctx, hint)
+        operand, type_ = self.elaborator.infer(expr.operand, ctx, hint)
         if is_never(type_):
             return operand, NEVER
         class_name, field_name = vocab.UNARY_CLASSES[operator]
@@ -102,8 +74,8 @@ class OpElaborator:
         self, expr: ast.BinaryExpr, ctx: Context, hint: Expected | None
     ) -> tuple[Term, Value]:
         if expr.operator == "and" or expr.operator == "or":
-            left = self.host.check(expr.left, BOOL, ctx)
-            right = self.host.check(expr.right, BOOL, ctx)
+            left = self.elaborator.check(expr.left, BOOL, ctx)
+            right = self.elaborator.check(expr.right, BOOL, ctx)
             if expr.operator == "and":
                 return If(left, right, Lit(False, "bool")), BOOL
             return If(left, Lit(True, "bool"), right), BOOL
@@ -114,7 +86,7 @@ class OpElaborator:
             return left
         if isinstance(right, tuple) and is_never(right[1]):
             if not isinstance(left, tuple):
-                left = self.host.infer(left, ctx, operand_hint)
+                left = self.elaborator.infer(left, ctx, operand_hint)
             return Let(Name("_"), left[0], right[0]), NEVER
         if (
             isinstance(left, tuple)
@@ -123,8 +95,8 @@ class OpElaborator:
             and self.search.unify(left[1], TYPE, expr.loc) is Verdict.EQUAL
             and self.search.unify(right[1], TYPE, expr.loc) is Verdict.EQUAL
         ):
-            self._require_static(left[0], expr.left.loc)
-            self._require_static(right[0], expr.right.loc)
+            require_static(self.binders, left[0], expr.left.loc)
+            require_static(self.binders, right[0], expr.right.loc)
             return (
                 App(
                     Prim(TYPE_PRIMITIVES["And"]),
@@ -152,19 +124,19 @@ class OpElaborator:
         left_number = is_numeric_literal_expr(expr.left)
         right_number = is_numeric_literal_expr(expr.right)
         if left_number == right_number:
-            return self.host.infer(expr.left, ctx, hint), self.host.infer(
+            return self.elaborator.infer(expr.left, ctx, hint), self.elaborator.infer(
                 expr.right, ctx, hint
             )
         typed_expr, number = (
             (expr.right, expr.left) if left_number else (expr.left, expr.right)
         )
-        typed = self.host.infer(typed_expr, ctx, hint)
+        typed = self.elaborator.infer(typed_expr, ctx, hint)
         scalar = scalar_name(typed[1])
         operand: tuple[Term, Value] | ast.ExprNode = number
         if scalar is not None and numeric_literal_matches(number, scalar):
-            operand = self.host.infer(number, ctx, likely(typed[1]))
+            operand = self.elaborator.infer(number, ctx, likely(typed[1]))
         elif scalar is not None:
-            operand = self.host.infer(number, ctx)
+            operand = self.elaborator.infer(number, ctx)
         return (operand, typed) if left_number else (typed, operand)
 
     def comparison(
@@ -178,9 +150,9 @@ class OpElaborator:
         """`==` is `Eq.eq` and `<` is `Ord.lt`; the other four are written
         with those, and run their operands once, left first."""
         if not isinstance(left, tuple):
-            left = self.host.infer(left, ctx)
+            left = self.elaborator.infer(left, ctx)
         if not isinstance(right, tuple):
-            right = self.host.infer(right, ctx)
+            right = self.elaborator.infer(right, ctx)
         a, b = Name("a"), Name("b")
         self.binders[a], self.binders[b] = LetBinder(left[0]), LetBinder(right[0])
         first: tuple[Term, Value] = (Var(a), left[1])
@@ -194,8 +166,8 @@ class OpElaborator:
 
         def less_or_equal(x: tuple[Term, Value], y: tuple[Term, Value]) -> Term:
             """Use `Ord`'s own `eq` field so `<=`/`>=` stay consistent with `<`."""
-            ord_def = self.host.prelude_definition("Ord")
-            maker = force(self.host.value_of(ord_def, loc))
+            ord_def = self.elaborator.graph.prelude_definition("Ord")
+            maker = force(self.elaborator.value_of(ord_def, loc))
             assert isinstance(maker, LamValue)
             goal = run_eval(lambda: apply(maker, (x[1],)), loc)
             assert isinstance(goal, DataValue)
@@ -233,10 +205,10 @@ class OpElaborator:
         return Let(a, left[0], Let(b, right[0], test)), BOOL
 
     def index(self, expr: ast.IndexExpr, ctx: Context) -> tuple[Term, Value]:
-        receiver = self.host.infer(expr.receiver, ctx)
+        receiver = self.elaborator.infer(expr.receiver, ctx)
         key: tuple[Term, Value] | ast.ExprNode = expr.index
         if not is_numeric_literal_expr(expr.index):
-            key = self.host.infer(expr.index, ctx)
+            key = self.elaborator.infer(expr.index, ctx)
         return self.search.class_method(
             "Index", "index", [receiver, key], ctx, expr.loc
         )
@@ -244,25 +216,25 @@ class OpElaborator:
     def fmt(self, expr: ast.FmtExpr, ctx: Context) -> tuple[Term, Value]:
         """The format's pieces and each value's `Display.display`, joined."""
         parts = tuple(self.fmt_parts(expr, ctx))
-        text = self.host.prelude_definition("Text")
-        text_type = self.host.value_of(text, expr.loc)
+        text = self.elaborator.graph.prelude_definition("Text")
+        text_type = self.elaborator.value_of(text, expr.loc)
         if not parts:
-            return self.host.literal("", None, expr.loc)
+            return self.elaborator.literal("", None, expr.loc)
         if len(parts) == 1:
             return parts[0], text_type
         length = Lit(len(parts), "usize")
         array = App(Prim(TYPE_PRIMITIVES["Arr"]), (Def(text), length))
-        join = self.host.prelude_definition("text.join")
-        _ = self.host.type_of(join, expr.loc)
+        join = self.elaborator.graph.prelude_definition("text.join")
+        _ = self.elaborator.type_of(join, expr.loc)
         joined = App(Def(join), (length, Make(array, 0, parts)), expr.loc)
         return joined, text_type
 
     def fmt_parts(self, expr: ast.FmtExpr, ctx: Context) -> Iterator[Term]:
         for piece, argument in zip(expr.pieces, (*expr.arguments, None), strict=True):
             if piece:
-                yield self.host.literal(piece, None, expr.loc)[0]
+                yield self.elaborator.literal(piece, None, expr.loc)[0]
             if argument is not None:
-                shown = self.host.infer(argument, ctx)
+                shown = self.elaborator.infer(argument, ctx)
                 yield self.search.class_method(
                     "Display", "display", [shown], ctx, argument.loc
                 )[0]

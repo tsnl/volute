@@ -96,9 +96,9 @@ __all__ = ["elaborate"]
 def elaborate(program: ast.Program, graph: ModuleGraph, entry: str) -> Program:
     """Check every binding of every module, and name the one that `entry` is."""
     elaborator = Elaborator(program, graph)
-    for item in list(elaborator.items.values()):
+    for item in list(elaborator.graph.items.values()):
         _ = elaborator.type_of(item.definition, item.definition.loc)
-    for item in elaborator.anonymous:
+    for item in elaborator.graph.anonymous:
         elaborator.check_orphan(item)
     return Program(elaborator.entry(entry), program.config)
 
@@ -128,26 +128,8 @@ class Elaborator:
         )
         self.ops = OpElaborator(self, self.search, self.binders)
 
-    @property
-    def modules(self) -> dict[str, Module]:
-        return self.graph.modules
-
-    @property
-    def items(self) -> dict[Definition, Item]:
-        return self.graph.items
-
-    @property
-    def anonymous(self) -> list[Item]:
-        return self.graph.anonymous
-
-    def exported(self, module: Module, name: str, loc: Loc) -> Definition | Module:
-        return self.graph.exported(module, name, loc)
-
-    def prelude_definition(self, name: str) -> Definition:
-        return self.graph.prelude_definition(name)
-
     def entry(self, name: str) -> Definition:
-        module = self.modules[self.program.entry]
+        module = self.graph.modules[self.program.entry]
         definition = module.own.get(name)
         if definition is None:
             raise UserError(
@@ -190,7 +172,7 @@ class Elaborator:
     def type_of(self, definition: Definition, loc: Loc) -> Value:
         """The type of a binding, which is checked on first use. Inside its
         own definition, that is the type its first line promises."""
-        item = self.items[definition]
+        item = self.graph.items[definition]
         if item.state == "new":
             self.search.settled(lambda: self.check_item(item))
         elif item.state == "running":
@@ -212,11 +194,11 @@ class Elaborator:
 
         def checked() -> tuple[Term, Value]:
             if isinstance(value, ast.LambdaExpr):
-                return self.function(
+                return self.calls.function(
                     value, ctx, None, item, is_impl_provider=syntax.is_impl
                 )
             if syntax.is_impl and isinstance(value, ast.ConstructionExpr):
-                type_term, data, case = self.constructed(value.type, ctx)
+                type_term, data, case = self.data_elab.constructed(value.type, ctx)
                 return self.data_elab.make(
                     type_term,
                     data,
@@ -229,11 +211,12 @@ class Elaborator:
             return self.infer(value, ctx)
 
         term, type_ = run_eval(checked, value.loc)
-        self.require_static(term, value.loc)
+        require_static(self.binders, term, value.loc)
         if (
             item.observed
             and definition.type is not None
-            and self.unify(type_, definition.type, value.loc) is Verdict.DIFFERENT
+            and self.search.unify(type_, definition.type, value.loc)
+            is Verdict.DIFFERENT
         ):
             raise UserError(
                 value.loc,
@@ -270,7 +253,7 @@ class Elaborator:
             ):
                 return TYPE
             case ast.ConstructionExpr():
-                _, data, _ = self.constructed(expr.type, ctx)
+                _, data, _ = self.data_elab.constructed(expr.type, ctx)
                 return data
             case ast.LambdaExpr():
                 params, inner, _, _ = self.calls.header(
@@ -346,7 +329,7 @@ class Elaborator:
             return self.name(expr, ctx, None, apply_square=False, as_callee=False)
         module = self.data_elab.module_named(expr.receiver, ctx)
         if module is not None:
-            found = self.exported(module, expr.member, expr.loc)
+            found = self.graph.exported(module, expr.member, expr.loc)
             if isinstance(found, Definition):
                 return Def(found), self.type_of(found, expr.loc)
         return self.data_elab.field(expr, ctx, None, as_callee=False)
@@ -363,7 +346,7 @@ class Elaborator:
             case ast.NameExpr():
                 return self.name(expr, ctx, expected, apply_square=True)
             case ast.LambdaExpr():
-                return self.function(expr, ctx, hint, None)
+                return self.calls.function(expr, ctx, hint, None)
             case ast.PiExpr():
                 return self.calls.function_type(expr, ctx)
             case ast.CallExpr():
@@ -373,7 +356,7 @@ class Elaborator:
             case ast.IndexExpr():
                 return self.ops.index(expr, ctx)
             case ast.ConstructionExpr():
-                type_term, data, case = self.constructed(expr.type, ctx)
+                type_term, data, case = self.data_elab.constructed(expr.type, ctx)
                 return self.data_elab.make(
                     type_term, data, case, expr.fields, ctx, expr.loc
                 )
@@ -426,7 +409,7 @@ class Elaborator:
             case bool():
                 return Lit(value, "bool"), BOOL
             case str():
-                text = self.prelude_definition("Text")
+                text = self.graph.prelude_definition("Text")
                 bytes_ = Lit(value.encode("utf-8"), BYTES)
                 return Make(Def(text), 0, (bytes_,)), self.value_of(text, loc)
             case float():
@@ -663,7 +646,7 @@ class Elaborator:
         """A function with only a square pack is applied where it is named."""
         type_ = force(type_)
         while isinstance(type_, PiValue) and not type_.node.has_round_pack:
-            term, type_ = self.apply_function(term, type_, (), ctx, loc, expected)
+            term, type_ = self.calls.apply_function(term, type_, (), ctx, loc, expected)
             type_ = force(type_)
         return term, type_
 
@@ -698,7 +681,7 @@ class Elaborator:
         """The name and value that a binding binds, and the context of
         what follows it."""
         if expr.is_impl and isinstance(expr.value, ast.ConstructionExpr):
-            type_term, data, case = self.constructed(expr.value.type, ctx)
+            type_term, data, case = self.data_elab.constructed(expr.value.type, ctx)
             value, value_type = self.data_elab.make(
                 type_term,
                 data,
@@ -777,55 +760,8 @@ class Elaborator:
     def evaluate(self, term: Term, ctx: Context, loc: Loc) -> Value:
         """The value of a term that a type depends on, which makes every
         name the term mentions static."""
-        self.require_static(term, loc)
+        require_static(self.binders, term, loc)
         return run_eval(lambda: evaluate(term, ctx.env), loc)
-
-    def function(
-        self,
-        expr: ast.LambdaExpr,
-        ctx: Context,
-        hint: Value | None,
-        owner: Item | None,
-        *,
-        inherit_context: bool = False,
-        is_impl_provider: bool = False,
-    ) -> tuple[Term, Value]:
-        return self.calls.function(
-            expr,
-            ctx,
-            hint,
-            owner,
-            inherit_context=inherit_context,
-            is_impl_provider=is_impl_provider,
-        )
-
-    def apply_function(
-        self,
-        function: Term,
-        type_: PiValue,
-        arguments: tuple[ast.ExprNode, ...],
-        ctx: Context,
-        loc: Loc,
-        expected: Expected | None,
-    ) -> tuple[Term, Value]:
-        return self.calls.apply_function(function, type_, arguments, ctx, loc, expected)
-
-    def constructed(
-        self, type_expr: ast.ExprNode, ctx: Context
-    ) -> tuple[Term, DataValue, int]:
-        return self.data_elab.constructed(type_expr, ctx)
-
-    def unify(self, left: Value, right: Value, loc: Loc) -> Verdict:
-        return self.search.unify(left, right, loc)
-
-    def require_static(
-        self,
-        term: Term,
-        loc: Loc,
-        *,
-        allow_runtime: frozenset[Name] = frozenset(),
-    ) -> None:
-        require_static(self.binders, term, loc, allow_runtime=allow_runtime)
 
 
 #

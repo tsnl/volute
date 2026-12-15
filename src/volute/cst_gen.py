@@ -35,7 +35,7 @@ class Parser:
     """Reuse one Tree-sitter parser across source files and module graphs."""
 
     tree_sitter_parser: tree_sitter.Parser = field(default_factory=make_ts_parser)
-    _prelude_cache: dict[vocab.BuildConfig, dict[str, File]] = field(
+    preludes: dict[vocab.BuildConfig, dict[str, File]] = field(
         default_factory=dict, init=False, repr=False
     )
 
@@ -87,12 +87,12 @@ class Parser:
             ) from None
 
     def _prelude(self, config: vocab.BuildConfig) -> Mapping[str, File]:
-        cached = self._prelude_cache.get(config)
+        cached = self.preludes.get(config)
         if cached is None:
             cached = load_graph(
                 self, STDLIB, "prelude", module_path("prelude", STDLIB), config
             )
-            self._prelude_cache[config] = cached
+            self.preludes[config] = cached
         return cached
 
 

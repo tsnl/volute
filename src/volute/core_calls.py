@@ -1,7 +1,7 @@
 """Function headers, lambdas, calls, pack opening, and `await` elaboration for Core."""
 
 from dataclasses import dataclass, replace
-from typing import Protocol
+from typing import TYPE_CHECKING
 
 from . import ast
 from .core import (
@@ -75,8 +75,11 @@ from .core_search import (
     require_distinct,
 )
 from .excepts import UserError
-from .modules import Item, Module
+from .modules import Item
 from .source import Loc
+
+if TYPE_CHECKING:
+    from .core_gen import Elaborator
 
 __all__ = ["CallElaborator"]
 
@@ -86,62 +89,15 @@ __all__ = ["CallElaborator"]
 #
 
 
-class CallHost(Protocol):
-    def exported(self, module: Module, name: str, loc: Loc) -> Definition | Module: ...
-
-    def type_of(self, definition: Definition, loc: Loc) -> Value: ...
-
-    def predict(self, expr: ast.ExprNode, ctx: Context) -> Value | None: ...
-
-    def check(self, expr: ast.ExprNode, expected: Value, ctx: Context) -> Term: ...
-
-    def infer(
-        self,
-        expr: ast.ExprNode,
-        ctx: Context,
-        expected: Expected | None = None,
-    ) -> tuple[Term, Value]: ...
-
-    def name(
-        self,
-        expr: ast.NameExpr,
-        ctx: Context,
-        expected: Expected | None,
-        *,
-        apply_square: bool,
-        as_callee: bool = False,
-    ) -> tuple[Term, Value]: ...
-
-    def apply_square(
-        self,
-        term: Term,
-        type_: Value,
-        ctx: Context,
-        loc: Loc,
-        expected: Expected | None,
-    ) -> tuple[Term, Value]: ...
-
-    def evaluate(self, term: Term, ctx: Context, loc: Loc) -> Value: ...
-
-
 @dataclass
 class CallElaborator:
     """Elaborates function definitions, `Pi` types, calls, pack inference, and `await`."""
 
-    host: CallHost
+    elaborator: Elaborator
     search: InstanceSearcher
     coerce: Coercer
     data_elab: DataElaborator
     binders: dict[Name, Binder]
-
-    def _require_static(
-        self,
-        term: Term,
-        loc: Loc,
-        *,
-        allow_runtime: frozenset[Name] = frozenset(),
-    ) -> None:
-        require_static(self.binders, term, loc, allow_runtime=allow_runtime)
 
     def function(
         self,
@@ -180,8 +136,8 @@ class CallElaborator:
         result: Value | None = None
         result_term: Term | None = None
         if expr.result is not None:
-            result_term = self.host.check(expr.result, TYPE, inner)
-            result = self.host.evaluate(result_term, inner, expr.result.loc)
+            result_term = self.elaborator.check(expr.result, TYPE, inner)
+            result = self.elaborator.evaluate(result_term, inner, expr.result.loc)
         elif expected is not None:
             promised = expected.node.result
             result = run_eval(lambda: evaluate(promised, expected_env), expr.loc)
@@ -219,7 +175,7 @@ class CallElaborator:
                     body_term, body_type, result, inner, expr.body.loc
                 )
             else:
-                body = self.host.check(expr.body, result, inner)
+                body = self.elaborator.check(expr.body, result, inner)
         else:
             if isinstance(expr.body, ast.LambdaExpr):
                 body, result = self.function(
@@ -244,11 +200,11 @@ class CallElaborator:
                     is_impl_provider=True,
                 )
             else:
-                body, result = self.host.infer(expr.body, inner)
+                body, result = self.elaborator.infer(expr.body, inner)
             signature = self.signature(expr, params, quote(result), result, inner)
         regular_core, ctx_core = split_params(params)
         if run_eval(lambda: is_static_only(result), expr.body.loc):
-            self._require_static(body, expr.body.loc)
+            require_static(self.binders, body, expr.body.loc)
         elif not has_round_pack:
             # Square-only functions with a curly pack may receive a run-time
             # instance, so only outer names and static-only results are forced
@@ -256,7 +212,7 @@ class CallElaborator:
             allow: frozenset[Name] = (
                 frozenset({ctx_core.name}) if ctx_core is not None else frozenset()
             )
-            self._require_static(body, expr.body.loc, allow_runtime=allow)
+            require_static(self.binders, body, expr.body.loc, allow_runtime=allow)
         check_used_params(
             (*expr.square, *(expr.round or ())),
             regular_core,
@@ -275,7 +231,7 @@ class CallElaborator:
         """`ctx` with the name a function defined in a block calls itself by,
         of the type its first line shows."""
         name = Name(text)
-        predicted = self.host.predict(expr, ctx)
+        predicted = self.elaborator.predict(expr, ctx)
         local = (
             Local(text, name, predicted)
             if predicted is not None
@@ -287,8 +243,8 @@ class CallElaborator:
         params, inner, _, _ = self.header(
             expr.square, expr.round, expr.curly or None, ctx, None, None, expr.loc
         )
-        result = self.host.check(expr.result, TYPE, inner)
-        result_type = self.host.evaluate(result, inner, expr.result.loc)
+        result = self.elaborator.check(expr.result, TYPE, inner)
+        result_type = self.elaborator.evaluate(result, inner, expr.result.loc)
         return self.signature(expr, params, result, result_type, inner), TYPE
 
     def signature(
@@ -364,8 +320,8 @@ class CallElaborator:
                     param.loc,
                 )
             if param.type is not None:
-                type_term = self.host.check(param.type, TYPE, ctx)
-                type_ = self.host.evaluate(type_term, ctx, param.type.loc)
+                type_term = self.elaborator.check(param.type, TYPE, ctx)
+                type_ = self.elaborator.evaluate(type_term, ctx, param.type.loc)
                 if hinted_type is not None:
                     wraps.append(self.coerce.same(type_, hinted_type, param.loc))
             elif hinted_type is not None:
@@ -396,8 +352,8 @@ class CallElaborator:
             entries: list[tuple[ast.Param, Value]] = []
             for cparam in curly:
                 assert cparam.type is not None
-                ct_term = self.host.check(cparam.type, TYPE, ctx)
-                ct_val = self.host.evaluate(ct_term, ctx, cparam.type.loc)
+                ct_term = self.elaborator.check(cparam.type, TYPE, ctx)
+                ct_val = self.elaborator.evaluate(ct_term, ctx, cparam.type.loc)
                 if not is_unit(ct_val):
                     entries.append((cparam, ct_val))
             if entries:
@@ -499,7 +455,9 @@ class CallElaborator:
             self.settle(pending, result, expected)
             called = App(function, as_terms(terms), expr.loc)
             if apply_result:
-                return self.host.apply_square(called, result, ctx, expr.loc, expected)
+                return self.elaborator.apply_square(
+                    called, result, ctx, expr.loc, expected
+                )
             return called, result
         if self.search.unify(type_, TYPE, callee.loc) is Verdict.EQUAL:
             return self.conversion(function, expr, ctx)
@@ -510,23 +468,25 @@ class CallElaborator:
     def callee(self, expr: ast.ExprNode, ctx: Context) -> tuple[Term, Value]:
         """The function of a call, whose square pack the call fills in."""
         if isinstance(expr, ast.NameExpr):
-            return self.host.name(expr, ctx, None, apply_square=False, as_callee=True)
+            return self.elaborator.name(
+                expr, ctx, None, apply_square=False, as_callee=True
+            )
         if isinstance(expr, ast.CallExpr):
             return self.call(expr, ctx, None, apply_result=False)
         if isinstance(expr, ast.FieldExpr):
             module = self.data_elab.module_named(expr.receiver, ctx)
             if module is not None:
-                found = self.host.exported(module, expr.member, expr.loc)
+                found = self.elaborator.graph.exported(module, expr.member, expr.loc)
                 if isinstance(found, Definition):
-                    return Def(found), self.host.type_of(found, expr.loc)
+                    return Def(found), self.elaborator.type_of(found, expr.loc)
             return self.data_elab.field(expr, ctx, None, as_callee=True)
-        return self.host.infer(expr, ctx)
+        return self.elaborator.infer(expr, ctx)
 
     def conversion(
         self, type_term: Term, expr: ast.CallExpr, ctx: Context
     ) -> tuple[Term, Value]:
         """`i64(n)`: a number type applied to a number converts it."""
-        target_type = self.host.evaluate(type_term, ctx, expr.function.loc)
+        target_type = self.elaborator.evaluate(type_term, ctx, expr.function.loc)
         target = scalar_name(target_type)
         if target is None or target == "bool" or len(expr.arguments) != 1:
             raise UserError(
@@ -536,7 +496,7 @@ class CallElaborator:
                 " number type converts the one number it is applied to",
             )
         (argument,) = expr.arguments
-        operand, operand_type = self.host.infer(argument, ctx)
+        operand, operand_type = self.elaborator.infer(argument, ctx)
         source = scalar_name(operand_type)
         if source is None or source == "bool":
             raise UserError(
@@ -643,10 +603,10 @@ class CallElaborator:
                 )
                 terms.append(None)
             else:
-                term = self.host.check(argument, param_type, ctx)
+                term = self.elaborator.check(argument, param_type, ctx)
                 terms.append(term)
                 if is_static:
-                    self._require_static(term, argument.loc)
+                    require_static(self.binders, term, argument.loc)
                     value = Thunk(lambda term=term: evaluate(term, ctx.env))
             env = bind(env, param.name, value)
         result = run_eval(lambda: evaluate(node.result, env), loc)
@@ -688,7 +648,7 @@ class CallElaborator:
         numbers = [d for d in pending.deferred if d.rank == 0]
         self.search.solve_goals(pending.goals, ctx, loc, numbers, final=False)
         for late in sorted(pending.deferred, key=lambda d: d.rank):
-            late.terms[late.slot] = self.host.check(late.argument, late.type, ctx)
+            late.terms[late.slot] = self.elaborator.check(late.argument, late.type, ctx)
         if expected is not None and not expected.is_required:
             mark = self.search.mark()
             if self.search.unify(result, expected.type, loc) is Verdict.DIFFERENT:
