@@ -1,4 +1,4 @@
-export { Gpu, open, Operator, Bound, Compiled, compile, run, memory_for, shader_stage }
+export { Gpu, open, Operator, Bound, compile, run, memory_for, shader_stage }
 
 import {
   graph { Tensor, Data, Kind }
