@@ -105,9 +105,10 @@ nearest_in_node (walk: Walk, node: usize, best: Hit) Hit = (
 # `best`, or a nearer hit under `slot`, where the ray is in its box before
 # `best`. Where it leaves the box, and where it meets `best`, are put later
 # by `widened`, so that rounding does not lead the walk past a box that
-# holds a hit as near.
+# holds a hit as near. The test fails on a NaN, so that not even a ray of a
+# NaN enters an empty slot, which links back to the root.
 nearest_in_slot (walk: Walk, slot: Slot, passage: Passage, best: Hit) Hit =
-  if (is_done(walk, best) or passage.enter > math.min(passage.leave, best.t) * widened)
+  if (is_done(walk, best) or !(passage.enter <= math.min(passage.leave, best.t) * widened))
     best
   else if (slot.count == 0)
     nearest_in_node(walk, usize(slot.link), best)
@@ -224,7 +225,7 @@ passage_through (aim: Aim, slot: Slot) Passage = (
 # Where the ray is between the two faces of `slot`'s box across `axis`. A
 # ray that runs along them, or so nearly that the inverse of its direction
 # is infinite, is between them everywhere if its origin is, and else
-# nowhere.
+# nowhere, so that no slab of a finite ray is 0 times infinity.
 passage_across (aim: Aim, slot: Slot, axis: usize) Passage = (
   origin = aim.ray.origin[axis];
   inverse = aim.inverse[axis];
