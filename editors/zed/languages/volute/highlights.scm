@@ -1,15 +1,5 @@
 ; Of the patterns that capture a node, the last one colors it.
 
-; A type is a value like any other, so only its name tells it apart: the
-; builtin ones are known, and the rest begin with a capital by convention.
-((name) @type
-  (#match? @type "^[A-Z]"))
-
-((name) @type.builtin
-  (#any-of? @type.builtin
-    "i8" "i16" "i32" "i64" "u8" "u16" "u32" "u64" "usize" "f32" "f64" "bool" "unit"
-    "never" "Type" "Arr" "Arc" "Span" "Ptr" "Cont" "Phantom"))
-
 (module_path
   (name) @module)
 
@@ -33,6 +23,7 @@
 (binding
   name: (name) @function
   value: [
+    (function_definition)
     (lambda_expr)
     (extern_expr)
     (intrinsic_expr)
@@ -41,9 +32,17 @@
 (local_binding
   name: (name) @function
   value: [
+    (function_definition)
     (lambda_expr)
     (extern_expr)
     (intrinsic_expr)
+  ])
+
+(field_init
+  name: (name) @function
+  value: [
+    (function_definition)
+    (lambda_expr)
   ])
 
 (call_expr
@@ -56,6 +55,16 @@
 
 (colon_call_expr
   function: (name) @function.method)
+
+; A type is a value like any other, so only its name tells it apart: the
+; builtin ones are known, and the rest begin with a capital by convention.
+((name) @type
+  (#match? @type "^[A-Z]"))
+
+((name) @type.builtin
+  (#any-of? @type.builtin
+    "i8" "i16" "i32" "i64" "u8" "u16" "u32" "u64" "usize" "f32" "f64" "bool" "unit"
+    "never" "Type" "Arr" "Arc" "Span" "Ptr" "Cont" "Phantom"))
 
 (comment) @comment
 
