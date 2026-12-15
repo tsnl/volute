@@ -583,7 +583,7 @@ sum_fold () Fold = Fold {
 # The slope of a greatest number goes to it, shared among those that tie.
 max_fold () Fold = Fold {
   name = "max",
-  start = -3.4028234663852886e+38,
+  start = math.f32_of_bits(4286578688),
   step = Function.Max,
   slope = lambda (input: Value, out: Value, adjoint: Value, axis: usize) => (
     dims = look(input).shape;
