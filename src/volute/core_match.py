@@ -1,7 +1,7 @@
 """Pattern-match decision-tree compilation and exhaustiveness checking for Core."""
 
 from dataclasses import dataclass, field, replace
-from typing import Protocol
+from typing import TYPE_CHECKING
 
 from . import ast
 from .core import (
@@ -21,11 +21,13 @@ from .core import (
     Var,
     Verdict,
 )
-from .core_demand import ArmBinder, Binder, is_never, run_eval
+from .core_demand import ArmBinder, is_never, run_eval
 from .core_nbe import bind, describe, evaluate, force, free_names, is_type_former, quote
 from .core_search import Context, Expected, Local, require_distinct
 from .excepts import InternalError, UserError
-from .source import Loc
+
+if TYPE_CHECKING:
+    from .core_gen import Elaborator
 
 __all__ = ["compile_match"]
 
@@ -35,38 +37,15 @@ __all__ = ["compile_match"]
 #
 
 
-class MatchHost(Protocol):
-    """The elaborator callbacks that pattern compilation invokes."""
-
-    binders: dict[Name, Binder]
-
-    def bind_let(self, ctx: Context, local: Local, value: Term) -> Context: ...
-
-    def check(self, expr: ast.ExprNode, expected: Value, ctx: Context) -> Term: ...
-
-    def constructed(
-        self, type_expr: ast.ExprNode, ctx: Context
-    ) -> tuple[Term, DataValue, int]: ...
-
-    def infer(
-        self,
-        expr: ast.ExprNode,
-        ctx: Context,
-        expected: Expected | None = None,
-    ) -> tuple[Term, Value]: ...
-
-    def unify(self, left: Value, right: Value, loc: Loc) -> Verdict: ...
-
-
 def compile_match(
-    host: MatchHost,
+    elaborator: Elaborator,
     expr: ast.MatchExpr,
     ctx: Context,
     expected: Expected | None,
 ) -> tuple[Term, Value]:
     """Compile a `match` into nested tests of one case or literal each,
     checking that the arms cover every value and that each can be reached."""
-    return Matcher(host, expr, expected).compile(ctx)
+    return Matcher(elaborator, expr, expected).compile(ctx)
 
 
 #
@@ -90,7 +69,7 @@ class Matcher:
     """Compile a `match` into nested tests of one case or literal each,
     checking that the arms cover every value and that each can be reached."""
 
-    host: MatchHost
+    elaborator: Elaborator
     expr: ast.MatchExpr
     # The type the match is expected to have. Where it must have it, each
     # arm is held to that type on its own.
@@ -101,10 +80,10 @@ class Matcher:
     reached: set[int] = field(default_factory=set)
 
     def compile(self, ctx: Context) -> tuple[Term, Value]:
-        subject, subject_type = self.host.infer(self.expr.subject, ctx)
+        subject, subject_type = self.elaborator.infer(self.expr.subject, ctx)
         name = Name("$subject")
         self.types[name] = subject_type
-        inner = self.host.bind_let(
+        inner = self.elaborator.bind_let(
             ctx, Local(occurrence_text(name), name, subject_type), subject
         )
         rows = [
@@ -158,7 +137,7 @@ class Matcher:
         match pattern:
             case ast.LiteralPattern(value=None):
                 if (
-                    self.host.unify(subject_type, UNIT, pattern.loc)
+                    self.elaborator.search.unify(subject_type, UNIT, pattern.loc)
                     is not Verdict.EQUAL
                 ):
                     raise UserError(
@@ -172,7 +151,7 @@ class Matcher:
                 )
             case ast.LiteralPattern(value=bool()):
                 if (
-                    self.host.unify(subject_type, BOOL, pattern.loc)
+                    self.elaborator.search.unify(subject_type, BOOL, pattern.loc)
                     is not Verdict.EQUAL
                 ):
                     raise UserError(
@@ -187,7 +166,7 @@ class Matcher:
                     self.rows(self.literal_rows(rows, occurrence, False), ctx, "false"),
                 )
             case ast.LiteralPattern(value=value):
-                test = self.host.check(
+                test = self.elaborator.check(
                     ast.BinaryExpr(
                         loc=pattern.loc,
                         operator="==",
@@ -253,7 +232,7 @@ class Matcher:
             )
             name = Name(decl.text, is_static=decl.name.is_static)
             self.types[name] = field_type
-            self.host.binders[name] = ArmBinder(scrutinee)
+            self.elaborator.binders[name] = ArmBinder(scrutinee)
             variable = NVar(name, pending=not is_type_former(field_type))
             field_env = bind(field_env, decl.name, variable)
             inner = inner.bind(Local(occurrence_text(name), name, field_type), variable)
@@ -317,10 +296,10 @@ class Matcher:
         """Which case of `data` the pattern names, having checked that it
         names `data` at all."""
         if id(pattern) not in self.named:
-            _, named, case = self.host.constructed(pattern.type, ctx)
+            _, named, case = self.elaborator.data_elab.constructed(pattern.type, ctx)
             self.named[id(pattern)] = named, case
         named, case = self.named[id(pattern)]
-        if self.host.unify(named, data, pattern.loc) is not Verdict.EQUAL:
+        if self.elaborator.search.unify(named, data, pattern.loc) is not Verdict.EQUAL:
             raise UserError(
                 pattern.loc,
                 "pattern-mismatch",
@@ -395,9 +374,9 @@ class Matcher:
             )
         body = self.expr.arms[row.arm].body
         if self.expected is not None and self.expected.is_required:
-            return self.host.check(body, self.expected.type, ctx)
+            return self.elaborator.check(body, self.expected.type, ctx)
         if self.result is None or is_never(self.result):
-            term, type_ = self.host.infer(body, ctx, self.expected)
+            term, type_ = self.elaborator.infer(body, ctx, self.expected)
             escaping = {occurrence for _, occurrence in row.bound}
             if escaping & set(free_names(quote(type_))):
                 raise UserError(
@@ -407,7 +386,7 @@ class Matcher:
                 )
             self.result = type_
             return term
-        return self.host.check(body, self.result, ctx)
+        return self.elaborator.check(body, self.result, ctx)
 
 
 @dataclass(frozen=True)

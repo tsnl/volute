@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
-from typing import Protocol, cast
+from typing import TYPE_CHECKING, cast
 
 from . import ast, vocab
 from .core import (
@@ -10,7 +10,6 @@ from .core import (
     Data,
     DataValue,
     Def,
-    Definition,
     Env,
     Incomplete,
     Join,
@@ -32,7 +31,7 @@ from .core import (
     Var,
     Verdict,
 )
-from .core_demand import Binder, context_leaves, require_static, run_eval
+from .core_demand import context_leaves, require_static, run_eval
 from .core_nbe import (
     apply,
     bind,
@@ -52,6 +51,9 @@ from .core_nbe import (
 from .excepts import UserError
 from .modules import Item, Module
 from .source import Loc
+
+if TYPE_CHECKING:
+    from .core_gen import Elaborator
 
 __all__ = [
     "Context",
@@ -240,32 +242,12 @@ type Snapshot = tuple[
 ]
 
 
-class SearchHost(Protocol):
-    """The elaborator callbacks that implicit/instance search invokes."""
-
-    @property
-    def items(self) -> Mapping[Definition, Item]: ...
-
-    @property
-    def binders(self) -> Mapping[Name, Binder]: ...
-
-    def prelude_definition(self, name: str) -> Definition: ...
-
-    def type_of(self, definition: Definition, loc: Loc) -> Value: ...
-
-    def value_of(self, definition: Definition, loc: Loc) -> Value: ...
-
-    def predict(self, expr: ast.ExprNode, ctx: Context) -> Value | None: ...
-
-    def check(self, expr: ast.ExprNode, expected: Value, ctx: Context) -> Term: ...
-
-
 @dataclass
 class InstanceSearcher:
     """Owns the unification/open-context backtracking trail and the indexed
     table of anonymous `impl` instances."""
 
-    host: SearchHost
+    elaborator: Elaborator
     unindexed: list[Item] = field(default_factory=list)
     offers: dict[Data, list[Candidate]] = field(default_factory=dict)
     # Metas assigned during an instance probe, so an abandoned probe can undo them.
@@ -353,7 +335,7 @@ class InstanceSearcher:
                 if len(fits) == 1:
                     found = fits[0]()
                     if goal.is_static:
-                        require_static(self.host.binders, found, loc)
+                        require_static(self.elaborator.binders, found, loc)
                     self.fill(goal.meta, found, ctx, loc)
                     progress = True
                 elif final:
@@ -575,8 +557,8 @@ class InstanceSearcher:
         `field_name`, for the instance that the operands' types select. An
         operand that is still syntax is a number, whose type the instance
         gives."""
-        definition = self.host.prelude_definition(class_name)
-        maker = force(self.host.value_of(definition, loc))
+        definition = self.elaborator.graph.prelude_definition(class_name)
+        maker = force(self.elaborator.value_of(definition, loc))
         assert isinstance(maker, LamValue)
         maker_env = maker.env
         metas_list: list[MetaValue] = []
@@ -633,7 +615,9 @@ class InstanceSearcher:
             raise self.no_instance(goal, len(fits), loc)
         instance = fits[0]()
         for number in numbers:
-            terms[number.slot] = self.host.check(number.argument, number.type, ctx)
+            terms[number.slot] = self.elaborator.check(
+                number.argument, number.type, ctx
+            )
         result = run_eval(lambda: evaluate(method.node.result, env), loc)
         return App(Project(instance, index), as_terms(terms), loc), result
 
@@ -673,10 +657,14 @@ class InstanceSearcher:
         named = [
             Candidate(Def(definition), type_, path)
             for definition in ctx.module.named_instances
-            if (type_ := self._instance_type(self.host.items[definition], loc))
+            if (
+                type_ := self._instance_type(
+                    self.elaborator.graph.items[definition], loc
+                )
+            )
             is not None
             for found, path, _ in self.offered(
-                type_, self.host.items[definition].syntax, loc
+                type_, self.elaborator.graph.items[definition].syntax, loc
             )
             if found is head
         ]
@@ -712,14 +700,14 @@ class InstanceSearcher:
         syntax = item.syntax
         if definition.type is None and syntax is not None:
             ctx = Context(item.module, definition.name)
-            predicted = self.settled(lambda: self.host.predict(syntax.value, ctx))
+            predicted = self.settled(lambda: self.elaborator.predict(syntax.value, ctx))
             if predicted is not None:
                 item.observed = True
                 definition.type = predicted
         if definition.type is None:
             if item.state == "running":
                 return None
-            return self.host.type_of(definition, loc)
+            return self.elaborator.type_of(definition, loc)
         return definition.type
 
     def _offered_by(
@@ -811,7 +799,7 @@ class InstanceSearcher:
                 if len(fits) == 1:
                     found = fits[0]()
                     if subgoal.is_static:
-                        require_static(self.host.binders, found, loc)
+                        require_static(self.elaborator.binders, found, loc)
                     self.fill(subgoal.meta, found, ctx, loc)
                     progress = True
         if any(subgoal.meta.term is None for subgoal in goals):
@@ -819,7 +807,7 @@ class InstanceSearcher:
         if any(hole.term is None for hole in holes):
             return None
         if isinstance(candidate.term, Def):
-            _ = self.host.type_of(candidate.term.definition, loc)
+            _ = self.elaborator.type_of(candidate.term.definition, loc)
         return term
 
 
