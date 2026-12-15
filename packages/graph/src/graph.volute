@@ -389,7 +389,7 @@ stretched (it: Value, dims: Span(usize)) Value = (
 
 sliced (it: Value, axis: usize, start: usize, count: usize) Value = (
   whole = look(it);
-  if (axis >= span.len(whole.shape) or start + count > whole.shape[axis]) trap() else viewed(Op.Slice { axis = axis, start = start }, it, span.set(whole.shape, axis, count))
+  if (start + count > whole.shape[axis]) trap() else viewed(Op.Slice { axis = axis, start = start }, it, span.set(whole.shape, axis, count))
 );
 
 # The numbers of `it`, placed otherwise by `op` in the shape `dims`. A fill
@@ -415,10 +415,7 @@ mapped_with (f: Function, a: Value, b: Value) Value = (
   node(Op.Map { f = f }, array.span([stretched(a, dims), stretched(b, dims)]), dims, Kind.F32)
 );
 
-folded (f: Folder, it: Value, axis: usize) Value = (
-  whole = operand(it);
-  if (axis >= span.len(whole.shape)) trap() else node(Op.Reduce { f = f, axis = axis }, span.only(it), span.set(whole.shape, axis, 1), Kind.F32)
-);
+folded (f: Folder, it: Value, axis: usize) Value = node(Op.Reduce { f = f, axis = axis }, span.only(it), span.set(operand(it).shape, axis, 1), Kind.F32);
 
 key (op: Op) u64 = match (op) {
   Op.Param { slot } => hash.mix(1, u64(slot)),
