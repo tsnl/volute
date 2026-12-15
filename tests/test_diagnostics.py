@@ -5,8 +5,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from volute import cli, source
+from volute.cst_gen import Parser
 from volute.excepts import CompilerError, InternalError, UserError
-from volute.parser import Parser
 
 __all__ = ["DiagnosticTests"]
 
@@ -42,7 +42,7 @@ class DiagnosticTests(unittest.TestCase):
             redirect_stderr(stderr),
             self.assertRaises(SystemExit) as raised,
         ):
-            cli.run()
+            cli.main()
         self.assertEqual(raised.exception.code, 1)
         self.assertEqual(
             stderr.getvalue(),
@@ -59,7 +59,7 @@ class DiagnosticTests(unittest.TestCase):
             redirect_stderr(stderr),
             self.assertRaises(SystemExit) as raised,
         ):
-            cli.run()
+            cli.main()
         self.assertEqual(raised.exception.code, 2)
         self.assertEqual(
             stderr.getvalue(),

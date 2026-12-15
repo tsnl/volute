@@ -6,9 +6,9 @@ import tree_sitter
 import tree_sitter_volute
 
 from tests.helpers import run_cli
-from volute import ast, source, vocab
+from volute import ast, ast_gen, source, vocab
+from volute.cst_gen import Package, Parser
 from volute.excepts import UserError
-from volute.parser import Package, Parser
 
 __all__ = ["ParserTests"]
 
@@ -24,10 +24,10 @@ class ParserTests(unittest.TestCase):
         engine = reusable.tree_sitter_parser
         first_source = source.File(Path("first.volute"), "first = 1;")
         second_source = source.File(Path("second.volute"), "second = 2;")
-        first = reusable.parse(first_source)
+        first = ast_gen.lower_file(reusable.parse(first_source))
         with self.assertRaises(UserError) as raised:
             reusable.parse(source.File(Path("broken.volute"), "f = lambda () => [;"))
-        second = reusable.parse(second_source)
+        second = ast_gen.lower_file(reusable.parse(second_source))
         self.assertIs(reusable.tree_sitter_parser, engine)
         self.assertIs(first.loc.source, first_source)
         self.assertIs(second.loc.source, second_source)
@@ -364,10 +364,10 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(file.export.names, ("Point", "area"))
         shapes, units, linux = file.imports
         self.assertEqual(
-            (shapes.module, shapes.names), ("geo.shapes", ("Circle", "area"))
+            (shapes.module, shapes.filter_names), ("geo.shapes", ("Circle", "area"))
         )
         # A module written alone is brought in under its last name.
-        self.assertEqual((units.module, units.names), ("geo.units", None))
+        self.assertEqual((units.module, units.filter_names), ("geo.units", None))
         self.assertEqual(
             [(c.key, c.value) for c in linux.cfgs],
             [("os", "linux"), ("arch", "x86_64")],
@@ -443,13 +443,17 @@ class ParserTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "input.volute"
             path.write_bytes(b"f =\r\n  lambda () => 1;\r\n")
-            file = parser.parse(source.File(path, path.read_bytes().decode("utf-8")))
+            file = ast_gen.lower_file(
+                parser.parse(source.File(path, path.read_bytes().decode("utf-8")))
+            )
             value = expect(file.bindings[0].value, ast.LambdaExpr).body
             self.assertEqual(value.loc.span.beg.line, 1)
             # Character column (0-based): `  lambda () => 1;` puts `1` at char 15.
             self.assertEqual(value.loc.span.beg.column, 15)
             self.assertEqual(file.loc.source.text.encode(), path.read_bytes())
-            self.assertEqual(parser.parse(source.File(path, "")).bindings, ())
+            self.assertEqual(
+                ast_gen.lower_file(parser.parse(source.File(path, ""))).bindings, ()
+            )
 
     def test_cli_compile_writes_every_stage(self) -> None:
         path = Path(__file__).parents[1] / "examples/fibonacci.volute"
@@ -530,8 +534,8 @@ class ParserTests(unittest.TestCase):
 
     def test_example_and_cli(self) -> None:
         path = Path(__file__).parents[1] / "examples/fibonacci.volute"
-        bindings = parser.parse(
-            source.File(path, path.read_bytes().decode("utf-8"))
+        bindings = ast_gen.lower_file(
+            parser.parse(source.File(path, path.read_bytes().decode("utf-8")))
         ).bindings
         self.assertEqual([b.name for b in bindings], ["main", "fibonacci", "print"])
         with tempfile.TemporaryDirectory() as directory:
@@ -641,7 +645,7 @@ parser = Parser()
 
 
 def parse_text(text: str) -> ast.File:
-    return parser.parse(source.File(Path("test.volute"), text))
+    return ast_gen.lower_file(parser.parse(source.File(Path("test.volute"), text)))
 
 
 def parse_expr(text: str) -> ast.ExprNode:

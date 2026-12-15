@@ -1,0 +1,340 @@
+"""Shared ANF statement traversal, liveness helpers, and operand effect queries."""
+
+from collections.abc import Mapping
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass, replace
+
+from .anf import (
+    AllocArc,
+    ArrayToSpan,
+    Assemble,
+    Await,
+    Binary,
+    BorrowArc,
+    BoxDesc,
+    Call,
+    CallInto,
+    ConstArc,
+    ConstBytes,
+    ConstScalar,
+    ContBind,
+    ContResume,
+    Convert,
+    Drop,
+    DropReuse,
+    Function,
+    If,
+    IndexLoad,
+    InitBytes,
+    LoadTag,
+    Move,
+    Program,
+    Project,
+    Retain,
+    Return,
+    SpanAlloc,
+    SpanLen,
+    SpanRaw,
+    SpanSet,
+    SpanSubspan,
+    Stmt,
+    StoreArc,
+    TailCall,
+    TaskRun,
+    TaskStart,
+    Unary,
+    Unreachable,
+    ValType,
+    WriteArcHole,
+)
+
+__all__ = [
+    "EMPTY_RAW",
+    "RawOwners",
+    "RetShape",
+    "block_terminates",
+    "box_size_key",
+    "call_facts",
+    "effect",
+    "iter_stmts",
+    "join_branches",
+    "owning_locals",
+    "ret_shape",
+    "scan_raw_owners",
+    "stmt_diverges",
+    "with_live_rc",
+]
+
+
+#
+# Public API
+#
+
+
+type RetShape = tuple[str, ValType | None]
+
+
+@dataclass(frozen=True)
+class RawOwners:
+    """Enclosing owning locals for `Ptr(T)` values (propagated) and `BorrowArc` views (non-propagated)."""
+
+    ptrs: Mapping[int, frozenset[int]]
+    views: Mapping[int, frozenset[int]]
+
+    def of(self, lid: int) -> frozenset[int]:
+        return self.ptrs.get(lid, frozenset()) | self.views.get(lid, frozenset())
+
+
+EMPTY_RAW = RawOwners({}, {})
+
+
+@dataclass(frozen=True)
+class Effect:
+    """The locals a statement defines, takes ownership of, and only reads."""
+
+    defs: tuple[int, ...] = ()
+    owned: tuple[int, ...] = ()
+    borrowed: tuple[int, ...] = ()
+
+    @property
+    def uses(self) -> tuple[int, ...]:
+        return (*self.owned, *self.borrowed)
+
+
+def iter_stmts(stmts: tuple[Stmt, ...]) -> list[Stmt]:
+    out: list[Stmt] = []
+    for stmt in stmts:
+        out.append(stmt)
+        if isinstance(stmt, If):
+            out.extend(iter_stmts(stmt.then))
+            out.extend(iter_stmts(stmt.otherwise))
+    return out
+
+
+def call_facts(program: Program) -> tuple[frozenset[str], frozenset[str]]:
+    """The names of the externs, and of every callee that never returns."""
+    callees = (*program.functions, *program.externs)
+    return (
+        frozenset(e.name for e in program.externs),
+        frozenset(c.name for c in callees if c.returns_never),
+    )
+
+
+def ret_shape(fn: Function) -> RetShape:
+    if fn.ret_slot is not None:
+        return ("slot", None)
+    return ("scalar", fn.result_scalar)
+
+
+def owning_locals(
+    fn: Function, borrowed_lids: AbstractSet[int] = frozenset()
+) -> set[int]:
+    return {
+        d.id
+        for d in fn.locals
+        if d.id != fn.ret_slot
+        and d.layout.has_rc
+        and d.storage != "view"
+        and d.id not in borrowed_lids
+    }
+
+
+def stmt_diverges(stmt: Stmt, never_callees: frozenset[str]) -> bool:
+    return (isinstance(stmt, Call) and stmt.callee in never_callees) or (
+        isinstance(stmt, Await) and stmt.returns_never
+    )
+
+
+def box_size_key(boxes: tuple[BoxDesc, ...], box_id: int) -> tuple[int, int]:
+    desc = boxes[box_id]
+    return (desc.header, desc.payload.size)
+
+
+def scan_raw_owners(
+    stmts: tuple[Stmt, ...],
+    outer: RawOwners,
+    owning: set[int],
+) -> tuple[RawOwners, set[int]]:
+    """Map `Ptr(T)` and `BorrowArc` view locals to their enclosing owning locals."""
+    ptrs = dict(outer.ptrs)
+    views = dict(outer.views)
+    defined: set[int] = set()
+    for stmt in stmts:
+        defined.update(defs_of(stmt))
+        match stmt:
+            case SpanRaw(dst=d, src=s):
+                owners = ptrs.get(s, frozenset[int]())
+                if s in owning:
+                    owners = owners | frozenset((s,))
+                if owners:
+                    ptrs[d] = owners
+            case BorrowArc(dst=d, src=s):
+                if s in owning:
+                    views[d] = frozenset((s,))
+                if s in ptrs:
+                    ptrs[d] = ptrs[s]
+            case (
+                Move(dst=d, src=s)
+                | Project(dst=d, src=s)
+                | IndexLoad(dst=d, src=s)
+                | AllocArc(dst=d, src=s)
+                | ArrayToSpan(dst=d, src=s)
+                | SpanAlloc(dst=d, fill=s)
+                | SpanSubspan(dst=d, src=s)
+            ) if d is not None and s is not None and s in ptrs:
+                ptrs[d] = ptrs[s]
+            case Assemble(dst=d, fields=fields):
+                owners = frozenset[int]().union(
+                    *(ptrs.get(src, frozenset[int]()) for _, src in fields)
+                )
+                if owners:
+                    ptrs[d] = owners
+            case SpanSet(dst=d, src=s, value=v):
+                owners = ptrs.get(s, frozenset[int]()) | (
+                    ptrs.get(v, frozenset[int]()) if v is not None else frozenset[int]()
+                )
+                if owners:
+                    ptrs[d] = owners
+            case If(then=yes, otherwise=no):
+                cur = RawOwners(ptrs, views)
+                yes_raw, yes_def = scan_raw_owners(yes, cur, owning)
+                no_raw, no_def = scan_raw_owners(no, cur, owning)
+                for k in yes_def | no_def:
+                    ext = (yes_raw.ptrs.get(k, frozenset()) - yes_def) | (
+                        no_raw.ptrs.get(k, frozenset()) - no_def
+                    )
+                    if ext:
+                        ptrs[k] = ext
+                    defined.add(k)
+            case _:
+                pass
+    return RawOwners(ptrs, views), defined
+
+
+def join_branches(
+    cond: int,
+    yes: tuple[Stmt, ...],
+    live_yes: frozenset[int],
+    no: tuple[Stmt, ...],
+    live_no: frozenset[int],
+) -> tuple[If, set[int]]:
+    """The `If` of two branches, each first dropping what only the other keeps
+    live, and what is live on entry to it."""
+    drop_yes = (Drop(lid) for lid in sorted(live_no - live_yes))
+    drop_no = (Drop(lid) for lid in sorted(live_yes - live_no))
+    return If(cond, (*drop_yes, *yes), (*drop_no, *no)), set(live_yes | live_no)
+
+
+def block_terminates(stmts: tuple[Stmt, ...], never_callees: frozenset[str]) -> bool:
+    for stmt in stmts:
+        match stmt:
+            case Unreachable() | Return() | TailCall():
+                return True
+            case _ if stmt_diverges(stmt, never_callees):
+                return True
+            case If(then=yes, otherwise=no):
+                if block_terminates(yes, never_callees) and block_terminates(
+                    no, never_callees
+                ):
+                    return True
+            case _:
+                pass
+    return False
+
+
+def effect(
+    stmt: Stmt,
+    extern_names: AbstractSet[str],
+    borrowed: Mapping[str, AbstractSet[int]],
+) -> Effect:
+    """What `stmt` does with its locals; scalar operands are left out."""
+    match stmt:
+        case (
+            ConstScalar(dst=d)
+            | ConstBytes(dst=d)
+            | ConstArc(dst=d)
+            | InitBytes(dst=d)
+            | Unary(dst=d)
+            | Convert(dst=d)
+        ):
+            return Effect((d,))
+        case Binary(dst=d, left=left, right=right):
+            return Effect((d,), borrowed=(left, right))
+        case Move(dst=d, src=s) | SpanSubspan(dst=d, src=s):
+            return Effect((d,), owned=(s,))
+        case Retain(local=s):
+            return Effect(borrowed=(s,))
+        case Drop(local=s) | StoreArc(src=s) | TaskRun(task=s):
+            return Effect(owned=(s,))
+        case DropReuse(token=tok, local=s):
+            return Effect((tok,), owned=(s,))
+        case (
+            LoadTag(dst=d, src=s)
+            | SpanLen(dst=d, src=s)
+            | SpanRaw(dst=d, src=s)
+            | BorrowArc(dst=d, src=s)
+        ):
+            return Effect((d,), borrowed=(s,))
+        case Project(dst=d, src=s):
+            return Effect(some(d), borrowed=(s,))
+        case IndexLoad(dst=d, src=s) | SpanAlloc(dst=d, fill=s):
+            return Effect(some(d), borrowed=some(s))
+        case Assemble(dst=d, fields=fields):
+            return Effect((d,), owned=tuple(src for _, src in fields))
+        case AllocArc(dst=d, src=s, reuse=tok):
+            return Effect((d,), owned=some(s, tok))
+        case ArrayToSpan(dst=d, src=s) | TaskStart(dst=d, body=s):
+            return Effect((d,), owned=some(s))
+        case SpanSet(dst=d, src=s, value=v) | ContBind(dst=d, cont=s, value=v):
+            return Effect((d,), owned=some(s, v))
+        case ContResume(cont=c, value=v):
+            return Effect(owned=some(c, v))
+        case Call(dst=d, callee=callee, args=args) if callee in extern_names:
+            return Effect(some(d), borrowed=args)
+        case Call(dst=d, callee=callee, args=args):
+            return Effect(some(d), *split_args(args, borrowed.get(callee, frozenset())))
+        case TailCall(callee=callee, args=args):
+            return Effect((), *split_args(args, borrowed.get(callee, frozenset())))
+        case CallInto(dst=d, callee=callee, args=args):
+            # `args` follow the out pointer, which is the callee's first parameter.
+            lent = {index - 1 for index in borrowed.get(callee, frozenset())}
+            return Effect((d,), *split_args(args, lent))
+        case WriteArcHole(next_out=d, fields=fields, reuse=tok):
+            return Effect((d,), owned=(*(src for _, src in fields), *some(tok)))
+        case Await(dst=d, args=args):
+            return Effect(some(d), owned=args)
+        case Return(value=v):
+            return Effect(owned=some(v))
+        case If() | Unreachable():
+            return Effect()
+
+
+def with_live_rc(stmt: Stmt, live_rc: tuple[int, ...]) -> Stmt:
+    match stmt:
+        case Call() | Await() | TaskRun() | ContResume():
+            return replace(stmt, live_rc=live_rc)
+        case _:
+            return stmt
+
+
+#
+# Helpers
+#
+
+
+def defs_of(stmt: Stmt) -> tuple[int, ...]:
+    return effect(stmt, frozenset(), {}).defs
+
+
+def some(*locals_: int | None) -> tuple[int, ...]:
+    return tuple(lid for lid in locals_ if lid is not None)
+
+
+def split_args(
+    args: tuple[int, ...], lent: AbstractSet[int]
+) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """`args` a callee takes ownership of, and those at `lent` positions it only reads."""
+    return (
+        tuple(a for index, a in enumerate(args) if index not in lent),
+        tuple(a for index, a in enumerate(args) if index in lent),
+    )

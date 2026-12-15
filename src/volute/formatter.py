@@ -18,8 +18,7 @@ from pathlib import Path
 import tree_sitter
 
 from . import source
-from .excepts import InternalError
-from .parser import (
+from .cst import (
     check_syntax,
     decode_format,
     decode_string,
@@ -27,6 +26,7 @@ from .parser import (
     node_loc,
     node_text,
 )
+from .excepts import InternalError
 
 __all__ = ["format_files", "format_source"]
 
