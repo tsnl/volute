@@ -131,6 +131,9 @@ library (the prelude and `std`), and the packages listed in its `deps`:
 -   `packages/gltf` (`//packages/gltf`, sample models under `models/`) — reads a glTF or GLB file, over `json` and
     `images`, into the triangles, materials, textures and cameras that its default scene places in the world, with
     transforms in `gltf.space`.
+-   `packages/renderer` (`//packages/renderer`, design in `doc/renderer.md`) — the renderer, so far a model's scene,
+    the words its shaders read (vertices, triangles, materials, the `bvh` tree, clusters and cards, and textures in
+    BCn with their mip levels, over `gltf`, `images` and `bcn`), and its camera.
 -   `packages/vulkan` (`//packages/vulkan`, docs in `doc/vulkan.md`) — Vulkan C API bindings generated from Khronos
     `vk.xml` by a Volute program (`generate.volute`, driven by `generate.py` via `//packages/vulkan:generate`), C
     bridge (`bridge.c`, `bridge.h`, generated `commands.c` over `@volk` and `@vulkan_headers`), driverless registry
@@ -187,7 +190,8 @@ library (the prelude and `std`), and the packages listed in its `deps`:
 -   `doc/vulkan.md` — Vulkan package design and usage guide.
 -   `doc/graph.md` — `graph` and `graph_vulkan` package design and usage guide.
 -   `doc/shader.md` — design of `shader`, typed per-thread code staged as values and compiled to SPIR-V when a program runs (planned).
--   `doc/renderer.md` — design of the renderer on `graph` and `shader`, and the stack of pull requests that builds it (planned).
+-   `doc/renderer.md` — design of the renderer on `graph` and `shader`, and the stack of pull requests that builds it
+    (a scene and a camera built, the rest planned).
 -   `README.md`, `.editorconfig`, `.vscode/`, `.zed/`, `.agents/`, `.claude/` — overview, editor defaults, and
     repository agent skills (`CLAUDE.md` is a symlink to `AGENTS.md`).
 
