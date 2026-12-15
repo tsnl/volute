@@ -1,11 +1,13 @@
 """LLVM IR function-body emitter (`anf.Function` statements and locals)."""
 
+import math
 from dataclasses import dataclass, field
 
 from llvmlite import ir
 
 from . import anf, vocab
 from .llvm_abi import (
+    BF16,
     F32,
     I1,
     I8,
@@ -997,6 +999,11 @@ class FunctionEmitter:
         b = self.b
         _, src_size = local_scalar(source)
         dst_ty, dst_size = local_scalar(target)
+        if (primitive(source), primitive(target)) == ("f64", "bf16"):
+            # Optimizing for AArch64, LLVM narrows a NaN whose payload fills a
+            # double to a zero.
+            is_nan = b.fcmp_unordered("uno", val, val)
+            return b.select(is_nan, ir.Constant(BF16, math.nan), b.fptrunc(val, BF16))
         if dst_size == src_size:
             # LLVM converts between `half` and `bfloat` only through a wider type.
             return b.fptrunc(b.fpext(val, F32), dst_ty)

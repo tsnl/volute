@@ -40,7 +40,8 @@ cc_library(
     deps = ["//src/volute/runtime"],
 )
 
-# The host of the program that hands `f16` and `bf16` to C.
+# The host of the programs that hand `f16` and `bf16` to C, and of the numbers
+# only the running program knows.
 cc_library(
     name = "half_floats",
     srcs = ["half_floats.c"],
@@ -51,6 +52,7 @@ DEPS = {
     "c_dependency/01": [":counter"],
     "enums_cross_to_c/01": [":enum_abi"],
     "half_floats/03": [":half_floats"],
+    "half_floats/04": [":half_floats"],
     "host_ref_ffi/01": [":host_ref"],
     "host_ref_ffi/02": [":host_ref"],
     "host_ref_ffi/03": [":host_ref"],

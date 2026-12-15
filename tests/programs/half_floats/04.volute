@@ -1,0 +1,44 @@
+# Numbers that only the host knows, so that neither the compiler nor LLVM
+# converts them while compiling. Each line shows a number worked out while
+# compiling, from literals, and then by the running program, from the host's.
+
+host_f64 = extern Fn (index: i32) f64 from "host_f64";
+
+host_f32 = extern Fn (index: i32) f32 from "host_f32";
+
+host_i64 = extern Fn (index: i32) i64 from "host_i64";
+
+main () {IO} = (
+  # Just past a tie, but a tie once rounded to `f32`: by way of an `f32` each
+  # would round twice, to 1.
+  each(bf16(1.0039062509313226), bf16(host_f64(0)));
+  each(f16(1.0004882821813226), f16(host_f64(1)));
+  each(bf16(1.0039062500009095), bf16(host_f64(2)));
+  each(f16(1.0004882812509095), f16(host_f64(3)));
+  each(bf16(f32(1.0039063692092896)), bf16(host_f32(0)));
+  # Just past half the least subnormal, which rounds up to it.
+  each(f16(2.9802322388562674e-08), f16(host_f64(4)));
+  each(bf16(4.591774876322337e-41), bf16(host_f64(5)));
+  each(f16(f32(2.980232594040899e-08)), f16(host_f32(1)));
+  each(bf16(f32(4.591914937745993e-41)), bf16(host_f32(2)));
+  # A negative zero, seen by dividing by it.
+  each(f16(1.0) / f16(-0.0), f16(1.0) / f16(host_f64(6)));
+  each(bf16(1.0) / bf16(-0.0), bf16(1.0) / bf16(host_f64(6)));
+  # The greatest `f16`, and past it an infinity.
+  each(f16(65519.0), f16(host_f64(7)));
+  each(f16(65520.0), f16(host_f64(8)));
+  # A NaN whose payload has every bit set, of either sign, is a NaN still.
+  each(bf16(0.0) / 0.0, bf16(host_f64(9)));
+  each(bf16(0.0) / 0.0, bf16(host_f64(10)));
+  each(f16(0.0) / 0.0, f16(host_f64(9)));
+  each(bf16(0.0) / 0.0, bf16(host_f32(3)));
+  each(f16(0.0) / 0.0, f16(host_f32(3)));
+  # An integer rounds once: 2^54 + 2^30 + 1 is just past a tie of `f32`, but a
+  # tie once rounded to `f64`.
+  each(f64(f32(i64(0) + 18014399583223809)), f64(f32(host_i64(0))));
+  each(bf16(i64(0) + 16842753), bf16(host_i64(1)));
+  each(f16(i64(0) + 2049), f16(host_i64(2)));
+  each(f16(i64(0) + 65520), f16(host_i64(3)))
+);
+
+each [T: Type] (compiled: T, run: T) {Display(T), IO} = print(fmt("{} {}\n", compiled, run));

@@ -11,6 +11,7 @@ from .excepts import InternalError, UserError
 from .source import Loc
 
 __all__ = [
+    "BF16",
     "C_SCALAR_TYPES",
     "DATA_LAYOUTS",
     "F32",
