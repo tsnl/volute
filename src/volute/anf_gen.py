@@ -872,7 +872,7 @@ class FnLowerer:
             case "offset_of":
                 assert dst is not None and node.of is not None
                 match self.layout_of(node.of).case_offsets, all_args:
-                    case (offsets,), (tir.Const(value=int() as at),) if at < len(
+                    case (offsets,), (mono.Const(value=int() as at),) if at < len(
                         offsets
                     ):
                         self.emit(ConstScalar(dst, offsets[at]))
@@ -880,7 +880,7 @@ class FnLowerer:
                         raise UserError(
                             self.loc,
                             "missing-field",
-                            f"{tir.describe(node.of)} is no struct with a field"
+                            f"{mono.describe(node.of)} is no struct with a field"
                             " at the index asked",
                         )
             case "span_alloc":

@@ -7,9 +7,11 @@ back into a `Term`, and `unify` compares two `Value`s while solving `Meta` holes
 import math
 import struct
 from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass
 
 from . import vocab
 from .core import (
+    BYTES,
     INTRINSIC_BINARY,
     INTRINSIC_UNARY,
     IO,
@@ -1421,8 +1423,64 @@ def fold_intrinsic(primitive: Supplied, arguments: tuple[Value, ...]) -> Value |
             if at >= len(items):
                 raise StaticTrap(f"index {at} is past the end of {len(items)} items")
             return items[at]
+        case "type_kind", (type_,) if (made := made_of(type_)) is not None:
+            return Lit(made.kind, "usize")
+        case "type_name", (type_,) if (made := made_of(type_)) is not None:
+            return Lit(made.name.encode(), BYTES)
+        case "type_count", (type_,) if (made := made_of(type_)) is not None:
+            return Lit(made.count, "usize")
+        case "type_part" | "type_part_name", (
+            type_,
+            Lit(value=int() as at),
+        ) if (made := made_of(type_)) is not None:
+            if at >= len(made.parts):
+                raise StaticTrap(f"{describe(type_)} has no part {at}")
+            name, part = made.parts[at]
+            return part if primitive.name == "type_part" else Lit(name.encode(), BYTES)
         case _:
             return None
+
+
+@dataclass(frozen=True, slots=True)
+class MadeOf:
+    """What a type is made of, as `std.reflect` tells a program: the kind of
+    type it is, the name of a number or a struct, the length of an array, and
+    each part's name and type. An array has one part, which every element is."""
+
+    kind: int
+    name: str = ""
+    parts: tuple[tuple[str, Value], ...] = ()
+    length: int = 0
+
+    @property
+    def count(self) -> int:
+        return self.length if self.kind == AN_ARRAY else len(self.parts)
+
+
+# The kinds of type that `std.reflect` tells apart.
+A_NUMBER, AN_ARRAY, A_STRUCT, ANOTHER = range(4)
+
+
+def made_of(type_: Value) -> MadeOf | None:
+    """What a type is made of, or nothing while it is not yet known."""
+    match force(type_):
+        case PrimValue(primitive=TypeFormer(name=name), arguments=()) if (
+            name in SCALARS
+        ):
+            return MadeOf(A_NUMBER, name)
+        case PrimValue(primitive=TypeFormer(name="Arr"), arguments=(element, length)):
+            match force(length):
+                case Lit(value=int() as count):
+                    return MadeOf(AN_ARRAY, parts=(("", element),), length=count)
+                case _:
+                    return None
+        case DataValue(node=Data(kind="struct", name=name)) as data:
+            parts = tuple((decl.text, part) for decl, part, _ in field_types(data, 0))
+            return MadeOf(A_STRUCT, name, parts)
+        case forced if is_neutral(forced):
+            return None
+        case _:
+            return MadeOf(ANOTHER)
 
 
 def fold_binary(
