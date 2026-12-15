@@ -1,0 +1,744 @@
+
+# Shaders as values
+
+`shader` (the package `packages/shader`) is staged code generation, as Scala's Lightweight Modular Staging (LMS) does it. The host program is the first stage. As it runs, it builds a graph of the values a GPU program works out, and that graph is the second stage. LMS has `Rep[T]`; `shader` has `Rep(T)`, a handle to a node that stands for a `T` the GPU works out when the shader runs. `T` is a Volute type, so staging code inspects it while it builds: `field(it, "normal")` has the type of `T`'s field `normal`, which `std.reflect` finds while compiling, and the shader's layout of `T` comes from the same `std.reflect`. LMS's smart constructors carry over: a function of constants folds as it is made; a value used twice is one node; effects are ordered by a state threaded through them; abstraction costs the shader nothing, because it ran on the host.
+
+`shader` replaces GLSL. Nothing is compiled ahead of time and no SPIR-V file is checked in. The host builds the shader it needs for the device and scene it has: the number and formats of the render targets, which material features are on, the device's subgroup size and cooperative-matrix shapes.
+
+The same values serve `graph`: a step of a `graph` program is a per-place value of `shader`, and the renderer's passes are steps of a graph program. `doc/renderer.md` is the renderer built on both. Its §9 is the one stack of pull requests for both documents; the ids here (L1, S1a, G1b and the rest) are its rows.
+
+Nothing here is built. *Checked* means the code compiled and ran in a sketch ([Sketches](#sketches)), with the `graph` branch's compiler plus L1's patch (`index_of`, the `std.reflect` exports, the `core_search.fill` fix). Where a later decision changed a sketch's code, this document says so, and that code is not checked.
+
+Staged code is written with combinators over today's `lambda (...) => ...`: a region is a lambda that `branch` or `loop` calls. A staged `if`, a loop form and shorter lambdas come later, in a language design of their own ([gap 7](#language-gaps)).
+
+## Values: `Rep(T)` and the graph
+
+```volute
+Rep (T: Type) = struct { node: Value, of: Phantom(T) };
+Value = struct { held: Arc(Node) };
+Node = struct { op: Op, inputs: Span(Value), ty: Ty, hash: u64 };
+```
+
+This is graph's node with a `Ty` in place of shape and kind; `shader` keeps its own copy. A hash is worked out when the node is made, from its op and its inputs' hashes. Two values are equal when they are one node, or when their hashes, ops, types and inputs' hashes are equal: one level down, then 64-bit hashes, as graph's. Checked: `(x * 2.0).node == (x * 2.0).node` printed `true`. A `Rep(T)` is a pointer on the host; the value it stands for has `T`'s layout.
+
+`Ty` is the layout the writer declares, from `std.reflect`:
+
+```volute
+Ty = enum {
+  Scalar { kind: Kind },
+  Vector { kind: Kind, count: usize },
+  Array { element: Span(Ty), count: usize },
+  Struct { parts: Span(Ty), offsets: Span(usize), size: usize },
+  Empty,
+  State,
+  Shared { element: Span(Ty), count: usize },
+  # A cooperative matrix: only the operations on tiles make one.
+  Tile { element: Span(Ty), rows: usize, columns: usize, role: u32 },
+  # A part with no layout in a shader, by its field's name: an error where the writer meets it.
+  Unstaged { name: Text },
+};
+
+ty_of (T: Type) Ty = ty_in(reflect.of(T));
+```
+
+An array of two to four numbers is a vector. A zero-size field is `Empty` and left out. Offsets are C's, as `std.reflect` lays them out, and every block is declared with scalar block layout, so an `Arr(f32, 3)` takes 12 bytes on both sides. A field that crosses to the host is a `u32`, never a `bool`.
+
+**What `T` can be.** Numbers (`f32`, `u32`, `i32`, `u64`, `bool`, and `f16` and `bf16` once Volute has them), fixed arrays and structs of them, and parts of no size. An enum, `Span`, `Text`, `Arc`, `Ptr` or function has no layout in a shader, so nothing staged is a sum: a staged choice is a `select` or a `branch`. Such a `Rep(T)` compiles; `ty_of` gives the part `Unstaged { name }` and the writer reports it when the host builds. A compile error would be better: `Rep` could carry `Phantom(Staged(T))`, a trap worked out while compiling (checked: `Rep(Surface)` holding an `Option(u32)` gives `error[not-comptime]: trap cannot run while compiling`), but it also refuses parts of no size, which kernels need, since `size_of` is worked out only when the program runs (checked, for a `Workgroup` handle and a `unit`; [gap 16](#language-gaps)).
+
+**A node's type.** The writer reads `ty`, never `T`. `ty` is `ty_of(T)` except where an operation put in a tile or a workgroup handle: `with` gives the struct the type of what it puts in, and a loop carries the type of its start. Where a value meets memory (a load, a store, push constants, a target) its `ty` must be `ty_of(T)`; a tile or handle there is an error when the host builds.
+
+**Smart constructors** fold only what is exact: a function of constants, by the [table of functions](#the-table-of-functions) that `graph.cpu` also uses; `x * 1`, `1 * x`, `x / 1`; for integers `x + 0`, `0 + x`, `x * 0`; `select` on a constant; a part just put in by `with` or `array_of`. `x + 0.0` is not `x` at `-0.0`, and `x * 0.0` is not `0` at infinity. Checked: `constant(2.0) * 3.0 + x * 1.0` is one addition of 6.0.
+
+**Numbers from the host** become constants through `Number(T) = struct { bits: Fn (T) u64 }`, with instances for `f32`, `u32`, `i32`, `bool`, and `f16` and `bf16` in H2. Arithmetic asks for `Arith(T)`, which numbers and arrays of numbers have. Each arithmetic class has three generic instances (two staged values, or a staged value with a host one on either side), and a vector is scaled by a number:
+
+```volute
+Arith (T: Type) = struct { constant_of: Fn (x: T) Value };
+
+impl _ [T: Type] {Arith(T)} = Add(Rep(T), Rep(T), Rep(T)) { add (a, b) = binary(Function.Add, a, b) };
+
+impl _ [T: Type] {s: Arith(T)} = Add(Rep(T), T, Rep(T)) { add (a, b) = binary(Function.Add, a, rep(s.constant_of(b))) };
+
+impl _ [N: Type, n: usize] {Number(N)} = Mul(Rep(Arr(N, n)), Rep(N), Rep(Arr(N, n))) { mul (v, x) = rep(applied(Function.Mul, array.span([v.node, x.node]), look(v.node).ty)) };
+```
+
+In `x * 2.0 + 1.0` the literals take `f32` from `x`; `v + w`, `v * x` and `v * 2.0` each find one instance (checked). Only `dot`, `cross` and `normalized` need names. `&` and `!` work on `Rep(bool)`. The prelude's `<` and `==` give a host `bool`, so comparisons are functions until comparison classes have an output type ([gap 6](#language-gaps)):
+
+```volute
+Compare (A: Type, B: Type) = struct { compared: Fn (f: Function, a: A, b: B) Rep(bool) };
+
+lt [A: Type, B: Type] (a: A, b: B) {c: Compare(A, B)} Rep(bool) = c.compared(Function.Lt, a, b);
+
+eq [A: Type, B: Type] (a: A, b: B) {c: Compare(A, B)} Rep(bool) = c.compared(Function.Eq, a, b);
+```
+
+### Interrogating `T`
+
+```volute
+FieldOf (T: Type, name: Text) Type = reflect.part_of(T, reflect.index_of(T, name));
+
+field [T: Type] (it: Rep(T), name: Text) Rep(FieldOf(T, name)) = rep(part_value(it.node, reflect.index_of(T, name)));
+
+with [T: Type] (it: Rep(T), name: Text, value: Rep(FieldOf(T, name))) Rep(T) = ...;
+```
+
+Mistakes are caught while compiling (checked): a wrong name gives `Sums has no field named inputs`, which L1 reports as `missing-field`; a field of the wrong type, `no instance of Compare(Rep(f32), Rep(u32))`. Beside them: `part(it, index)`; `x[i]` by a host `usize` or a `Rep(u32)`, checked as a buffer's is; `array_of`, `replaced`, `joined` (as GLSL's `vec4(position, 1.0)`), `single`, `zero(T)`, and `select(condition, yes, no)`, which works out both.
+
+Code also asks `T`: the number's name in `reflect.of(T)` (`Info.Number { name }`) picks a product's tiles, since `reflect.kind_of` tells a number from an array or a struct but not `f16` from `bf16`; `reflect.size_of(P)` checks that push constants fit 256 bytes; and a tile's shape is in its type, so a misfit product is a type error (checked: `expected Rep(Tile(f32, 8, 8, Accumulated)), found Rep(Tile(f32, 8, 16, Accumulated))`).
+
+Generic code walks `T`'s layout on the host over `ty_of(T)` and gives back a `Rep(T)`. `mixed(a, b, t)` mixes each `f32` part and keeps the rest of `a`; `unpacked(words, at)` loads a `T` from a buffer of words at the offsets `std.reflect` gives. Checked, for `Particle = struct { position: Arr(f32, 3), weight: f32, id: u32 }`: `mixed` mixes the position as one vector and the weight, and keeps `id`; `unpacked` loads five words. Such a walk cannot ask a class for each part: `named(part(it, index))` fails with `no instance of Named(type_part(T, index))` (checked), so v1's walks go by the layout's kind ([gap 15](#language-gaps)).
+
+## Control flow
+
+```volute
+branch [T: Type, E: Type] (
+  state: State,
+  condition: Rep(bool),
+  then: Fn (State) {E | Scope} After(T),
+  otherwise: Fn (State) {E | Scope} After(T),
+) {E} After(T) = ...;
+
+# What a loop's body gives: the state and value after one step, and whether to step again.
+Next (S: Type) = struct { state: State, next: Rep(S), again: Rep(bool) };
+
+loop [S: Type, E: Type] (state: State, start: Rep(S), step: Fn (State, Rep(S)) {E | Scope} Next(S)) {E} After(S) = ...;
+```
+
+An arm starts from an `Op.Arm { side }` node of the condition and the state; a loop's body from `Op.Top` of the state and the start, its value from `Op.Carried`. These keep each region's start unique. A branch whose arms do nothing to the state is a pure value. `loop` is a do-while; a while loop is a `branch` around a `loop`. The loop's state is a struct read and written by name:
+
+```volute
+Strided = struct { index: u32, total: f32 };
+
+summed = loop(
+  state,
+  with(with(zero(Strided), "index", field(it, "index")), "total", constant(the(f32, 0.0))),
+  lambda (inside: State, s: Rep(Strided)) => Next(Strided) {
+    state = inside,
+    next = with(with(s, "index", field(s, "index") + 64), "total", field(s, "total") + input[field(s, "index")]),
+    again = lt(field(s, "index") + 64, field(given, "count")),
+  },
+);
+```
+
+Nothing turns a `select` into a branch or back. A count the host knows unrolls by host recursion or `span.fold` (the à-trous taps, the workgroup sum's rounds); a count only the shader knows is a `loop`.
+
+## Effects
+
+```volute
+State = struct { node: Value };
+
+# What an effect or a region gives, and the state after it.
+After (T: Type) = struct { state: State, value: Rep(T) };
+
+store [T: Type] (state: State, to: Rep(Writable(T)), at: Rep(u32), value: Rep(T)) State = ...;
+
+read [T: Type] (state: State, source: Rep(Writable(T)), at: Rep(u32)) After(T) = ...;
+```
+
+A shader's state is a chain from its entry through every effect, and the scheduler walks it, so effects run in its order. Checked errors when the host builds: two effects from one state (`a state was used twice`), and an effect in an arm from a state outside it (`the effects of a region start from a state outside it`). A dropped state is silent until must-use types ([gap 10](#language-gaps)). Effects: stores, reads of a `Writable`, atomics; workgroup memory's making, puts, gets, atomics and barriers; tile loads and stores; ray-query operations and traced rays.
+
+A derivative, a sample at the derivatives' level, a subgroup operation and a tile's multiply-add are pure but depend on which invocations run them, so each takes the state its region starts from, through the implicit `Scope`:
+
+```volute
+Scope = struct { here: Fn () State };
+
+ddx (x: Rep(f32)) {Derivatives, s: Scope} Rep(f32) = rep(node(Op.Derivative { axis = 0 }, array.span([x.node, s.here().node]), ty_of(f32)));
+```
+
+`branch`, `loop` and each stage install a `Scope`. The scheduler works such an operation out in the region whose start it takes, before any branch or loop that uses it (checked: the workgroup sum's subgroup sums come before the branch that puts them). A load from an `Address` takes no state: nothing in the dispatch writes that buffer, so it is placed in each region that uses it.
+
+### Workgroup memory
+
+An array's handle carries its phase, and only a barrier changes it:
+
+```volute
+Workgroup (T: Type, P: Type) = struct { items: Phantom(T), phase: Phantom(P) };
+
+shared (state: State, T: Type, count: u32) {Workgroups} After(Workgroup(T, Writing)) = ...;
+put [T: Type] (state: State, into: Rep(Workgroup(T, Writing)), at: Rep(u32), value: Rep(T)) After(Workgroup(T, Writing)) = ...;
+get [T: Type] (state: State, source: Rep(Workgroup(T, Reading)), at: Rep(u32)) After(T) = ...;
+added_to [T: Type] (state: State, into: Rep(Workgroup(T, Updating)), at: Rep(u32), value: Rep(T)) After(T) = ...;
+synced [T: Type, P: Type] (state: State, it: Rep(Workgroup(T, P)), Q: Type) {Workgroups} After(Workgroup(T, Q)) = ...;
+phased [T: Type, P: Type] (at: State, it: Rep(Workgroup(T, P)), Q: Type) Rep(Workgroup(T, Q)) = ...;
+```
+
+`phased` gives a second array its phase at the same barrier, so two arrays pay one barrier (checked). A get before a barrier, and a product step that hands on a handle it read through without a barrier, are type errors (checked). Volute cannot stop code keeping an old handle, so the scheduler also walks phases on the chain, a loop's body twice: a get of an array put to since its last barrier, a put to one read since, and an atomic mixed with puts or gets are errors (checked: `a read of workgroup memory that was written since its last barrier`; `a put to workgroup memory that was read since its last barrier`). A barrier must be in workgroup-uniform control flow, and a subgroup or tile operation in subgroup-uniform flow; v1 leaves this to the author.
+
+## Stages and their interfaces
+
+```volute
+Workgroups = struct { size: Arr(u32, 2), shared_bytes: u32 };
+Subgroups = struct { size: u32 };
+Derivatives = struct {};
+Compute = struct { impl workgroups: Workgroups, impl subgroups: Subgroups };
+Fragment = struct { impl derivatives: Derivatives };
+
+compute (R: Type, size: Arr(u32, 2), device: Subgroups, body: Fn (State, Rep(Invocation), Rep(R)) {Compute, Scope} State) Shader = ...;
+vertex (P: Type, V: Type, body: Fn (Rep(Vertex), Rep(P)) {Scope} Placed(V)) Shader = ...;
+fragment (P: Type, V: Type, formats: Span(Format), body: Fn (State, Rep(V), Rep(Pixel), Rep(P)) {Fragment, Scope} Shaded) Result(Shader, Text) = ...;
+```
+
+`ddx` in compute is `no instance of Derivatives` while compiling (checked). Vertex shaders get no `Subgroups`: lavapipe offers subgroup operations only in fragment, compute, task and mesh shaders. These types guard against mistakes, not misuse: any module can install `Derivatives {}` (checked, from another package), so the writer rejects an op its stage cannot run ([Q17](#questions)).
+
+**Subgroup size.** A kernel with subgroup or tile operations is built for the device's size, asks for it with `requiredSubgroupSize` and full subgroups, and so needs its X size a multiple of the size (VUID-VkPipelineShaderStageCreateInfo-pNext-02757) and at most the size times `maxComputeWorkgroupSubgroups` invocations (pNext-02756): 8 × 32 = 256 on lavapipe, 32 × 32 = 1024 on the 5090. Both numbers come from `VkPhysicalDeviceSubgroupSizeControlProperties` (K1). A kernel without them asks for no size. The stage derives which it is from its graph.
+
+What a stage is given:
+
+```volute
+# Its place: as a number, on the 2-D grid of a batch, its workgroup (whose z
+# counts a batch), its index in the workgroup, its subgroup and lane.
+Invocation = struct {
+  index: u32,
+  global: Arr(u32, 2),
+  group_index: u32,
+  group: Arr(u32, 3),
+  local_index: u32,
+  subgroup: u32,
+  lane: u32,
+};
+
+Vertex = struct { index: u32, instance: u32 };
+
+Pixel = struct { position: Arr(f32, 4), primitive: u32, front: bool, sample: u32 };
+```
+
+- **Push constants** `R` or `P`: a struct the host sends as `bytes_of(it)`, laid out by `std.reflect` on both sides; every step of a graph program is given `Given`.
+- **`Invocation`**, in compute. A workgroup is 2-D; a dispatch has three dimensions, its z a batch, which H3's products use. Past 65535 workgroups along x, graph's kernels take a 2-D grid of workgroups, as graph_vulkan does now. `index` counts x, then y.
+- **`Vertex`**: Vulkan's `VertexIndex`, which for a draw without indices starts at the draw's `firstVertex`, and `InstanceIndex`. The shader pulls its own attributes, so a pipeline has no vertex input state.
+- **A fragment's** state, its `V`, and a `Pixel`; a field never read is not declared, and reading `sample` makes the shader run per sample.
+
+Compute gives its last state; a vertex shader `Placed(V)`; a fragment shader `Shaded`:
+
+```volute
+Placed (V: Type) = struct { position: Rep(Arr(f32, 4)), varyings: Rep(V) };
+
+Shaded = struct { state: State, kept: Rep(bool), outputs: Span(Value), depth: Option(Rep(f32)) };
+```
+
+**Outputs by format.** Vulkan leaves a target undefined when an output's kind differs from its format's, so `fragment` checks each output when the host builds: all numbers of the format's kind (`f32` for SFLOAT, UNORM, SNORM; `u32` for UINT; `i32` for SINT), as many as its channels. Checked: `output 0 is not 2 u32 numbers, as its target R32G32_UINT stores`.
+
+**Fates are results.** Where `kept` does not hold, the writer demotes with `OpDemoteToHelperInvocation` after the last effect, so derivatives stay right; with `kept` constant true and no depth, nothing is written and early depth testing stays. An any-hit gives whether it accepts the candidate; where not, the writer writes `OpIgnoreIntersectionKHR`. `f16` varyings are not allowed (`storageInputOutput16` is false on both devices). Intersection and callable stages wait.
+
+## Ray tracing that shares code
+
+One set of shading functions serves three tracers: a walk of a BVH in compute, a ray query in compute or fragment, and a ray-tracing pipeline. They live in `bvh`, over its records (doc/renderer.md §5); `shader` gives the stages and the operations of queries and pipelines.
+
+```volute
+# A ray meets what is more than `t_min` and less than `t_max` along it.
+Ray = struct { origin: Arr(f32, 3), t_min: f32, direction: Arr(f32, 3), t_max: f32 };
+
+# A hit at a + u (b − a) + v (c − a) of the scene's triangle `triangle`, `t` along
+# the ray; or a miss, of the triangle `bvh.none`, at `t_max`.
+Hit = struct { t: f32, u: f32, v: f32, triangle: u32 };
+```
+
+How a ray meets a triangle is the triangle's to say. `bvh`'s triangles carry `single_sided`, met only against its normal `(b − a) × (c − a)`, and `tested`, whose hits count only where `cut` does not hold: R5's polarity, which the host walks' `Cut` has. The host marks geometry once for all three tracers:
+
+- the walk reads the flags in each triangle;
+- an acceleration structure holds four instances, one for each pair of single- or double-sided and tested or not, each of one geometry, so a primitive's index counts within its group, and the scene's index is a table's entry at the instance's custom index (24 bits: a scene of more than 2^24 triangles is an error) plus the primitive's index;
+- the double-sided instances disable facing culling, only the tested geometry is not `OPAQUE`, and every ray is traced with `CullBackFacingTriangles`.
+
+Vulkan's facing is already glTF's: its Ray Traversal chapter makes a ray meet a triangle's front where it travels against `(b − a) × (c − a)`, exactly R5's `single_sided`, so no instance sets `FLIP_FACING`. `queries_test` checks it with a single-sided triangle from both sides, as `hits_test` checks the raster's `front_face`. So `cut` runs only on tested triangles, in every tracer. Whether any hit will do is the shading's `any`: the walk stops at the first hit that counts, and queries and pipelines trace with `TerminateOnFirstHit`.
+
+```volute
+Shading (P: Type) = struct {
+  any: bool,
+  # Whether a hit on a tested triangle does not count.
+  cut: Fn (hit: Rep(Hit), ray: Rep(Ray), sent: Rep(P)) {Sampling, Scope} Rep(bool),
+  hit: Fn (hit: Rep(Hit), ray: Rep(Ray), sent: Rep(P)) {Sampling, Scope} Rep(P),
+  missed: Fn (ray: Rep(Ray), sent: Rep(P)) {Scope} Rep(P),
+};
+
+Tracer (P: Type) = struct { traced: Fn (state: State, ray: Rep(Ray), sent: Rep(P)) {Scope} After(P) };
+
+trace [P: Type] (state: State, ray: Rep(Ray), sent: Rep(P)) {t: Tracer(P), Scope} After(P) = t.traced(state, ray, sent);
+
+Sampling = struct { sampled: Fn (texture: Rep(u32), uv: Rep(Arr(f32, 2))) {Scope} Rep(Arr(f32, 4)) };
+
+# glTF keeps a point whose alpha, the base color's times its factor's, is at least the cutoff.
+opaque_at (material: Rep(Material), uv: Rep(Arr(f32, 2))) {s: Sampling, Scope} Rep(bool) = (
+  alpha = s.sampled(field(material, "textures")[0], uv)[3] * field(material, "base_color")[3];
+  !lt(alpha, field(material, "cutoff"))
+);
+```
+
+Each function is given the payload `sent`, so a ray cone or a random state travels with the ray. Code that traces asks for a `Tracer` for each payload and does not know how tracing is done. A fragment shader samples by derivatives; everywhere else samples at a given level, so each stage installs its `Sampling`. `opaque_at` is the alpha test in the card raster, an any-hit, a query's candidate loop and the walk: a cut is `!opaque_at(...)`. Checked (in the sketch's records): the fragment shader samples by derivatives, pinned to its entry, and the any-hit and the walk at level 0.
+
+- **Walk** (B1). `with_walk(nodes, shading, action)` walks the tree in a compute shader ([the walk](#a-bvh-walk-with-an-alpha-test)). It installs level-0 `Sampling` for the functions it calls, since its loops are not uniform; inside, this shadows a fragment shader's own. The tree is one level: glTF's hierarchy is flattened to world-space triangles at load ([Q18](#questions)).
+- **Query** (S5). `with_queries(scene, shading, action)`: while `proceed` holds, a branch confirms the candidate where `cut` does not hold; then the committed hit gives `hit` or `missed`. Each query operation takes and gives the state. It installs level-0 `Sampling` too. Checked: 92 nodes for a color ray and a shadow ray in compute.
+- **Pipeline** (S6). In ray generation, `traced_in` installs a `Tracer(P)` for its action and adds a ray kind: a miss, a closest-hit and an any-hit built from a `Shading`, the any-hit accepting where `cut` does not hold. Kinds nest, one per payload:
+
+  ```volute
+  RayKind = struct { miss: Shader, closest: Shader, any: Shader };
+  Kinds = struct { kinds: Span(RayKind) };
+  Traced (A: Type) = struct { value: A, kinds: Kinds };
+
+  traced_in [P: Type, A: Type, E: Type] (
+    scene: Rep(Scene),
+    kinds: Kinds,
+    shading: Shading(P),
+    action: Fn (Kinds) {E | Tracer(P) | Scope} Traced(A),
+  ) {E, Tracing, Scope} Traced(A) = ...;
+  ```
+
+  A trace of kind `k` passes SBT offset `k`, stride 0 and miss index `k`, and `TerminateOnFirstHit` where its shading has `any`. Every instance has SBT offset 0. The table is the ray generation shader, the misses in kind order, then a hit group per kind. Only ray generation traces, so `maxPipelineRayRecursionDepth` is 1, and a path's bounces are a `loop`. Checked: two kinds; kind 0's any-hit is 12 nodes, its miss 1.
+
+`P` comes from the `Shading(P)` argument, never from an action's implicits, until L1 reports a row that splits two ways ([gap 5](#language-gaps)).
+
+## Specialization when the host runs
+
+**Targets by format.** The renderer's raster writes one target, a `Hit` as four `u32`s (doc/renderer.md §4.2, and §10 on this departure from the user's G-buffer). A G-buffer of several targets is the sketches' example, which S3 builds as its test of outputs by format:
+
+```volute
+Target = struct { format: Format, written: Fn (it: Surface) Value };
+
+targets = array.span([
+  Target { format = rgba32f, written = lambda (it: Surface) => joined(it.position, single(it.depth)).node },
+  Target { format = rg16_snorm, written = lambda (it: Surface) => octahedral(it.normal).node },
+  Target { format = rgba32f, written = lambda (it: Surface) => joined(it.uv, it.slope).node },
+  Target { format = rg32_uint, written = lambda (it: Surface) => array_of(2, array.span([it.primitive + 1, it.draw + 1])).node },
+]);
+```
+
+Checked: the outputs hold 4, 2, 4 and 2 numbers, the last `u32`s.
+
+**Vertex attributes.** The sketch decoded each encoding KHR_mesh_quantization allows (checked: four attributes in eight loads). The renderer needs none: `gltf` gives `f32`s and refuses that extension.
+
+**Material features.** `kept = if (features.masked) opaque_at(material, uv) else constant(true)`: an opaque material has no sample and no demote; a masked one a comparison and one sample (checked). The renderer's opaque pipeline is built with `masked` false, its card pipeline with it true.
+
+**Products from the device's cooperative-matrix shapes.** The device lists `Shape`s (m, n, k, input kind, sum kind). The kernel takes the largest on the package's menu that the device offers for `T` with `f32` sums, else the plain kernel:
+
+```volute
+matmul (T: Type, shapes: Span(Shape), device: Subgroups) Shader =
+  if (offered(shapes, T, 16, 16, 16))
+    cooperative_matmul(T, 16, 16, 16, device)
+  else if (offered(shapes, T, 8, 8, 8))
+    cooperative_matmul(T, 8, 8, 8, device)
+  else
+    plain_matmul(T, device);
+```
+
+A shape is in the tile's type, so each is a copy of the kernel by name. The menu: 16×16×16, 16×8×16, 16×8×8 (NVIDIA), 8×8×8 (lavapipe), 8×8×16, 8×16×16 (Intel). Neither device has `f32` tiles; NVIDIA has `bf16` only at 16×16×16, lavapipe none. Checked in the sketch's form (a `u16` standing in for `f16`).
+
+**Subgroup size** sets the workgroup sum's rounds (checked: three subgroup sums and two barriers in subgroups of 8, two and one in 32).
+
+**SVGF's spacing** is a constant of each à-trous level's kernel, its 25 taps unrolled; the renderer writes the levels as graph values (doc/renderer.md §4.6).
+
+**The cost.** Building every sketch kernel took 137 ms unoptimized; the largest sketch, a hand-written à-trous step, is 2,460 nodes. Pipelines cost the driver far more, so they are cached in `Pipelines`, a `Map` keyed by the shader's results as `Value`s, the stage's facts (local size, required subgroup size) and the fixed-function state (formats, depth, blending, topology, dynamic cull mode, samples). It holds the one pipeline layout and the texture set layout, keeps each module's words for tests (`graph_vulkan.modules`), passes through compiles, never frames, and evicts nothing.
+
+## Lowering
+
+Four passes, one question each, each reading only the tree before it:
+
+1. **Staging** builds the graph, folds and shares, makes each access its checked form, derives whether a kernel uses subgroups, and checks outputs against formats.
+2. **Link** asks what each stage of a pipeline takes from the others.
+3. **Schedule** asks where and in what order each value is worked out, and gives numbered instructions per region.
+4. **Write** asks what words say that.
+
+graph_vulkan then checks the device's limits as it makes a pipeline: 256 bytes of push constants, local size with the subgroup rules, eight color attachments. Every walk keeps a map of what it has seen.
+
+### Link
+
+Every input of a stage takes that stage's entry. Push constants and a launch's id and size are every stage's. A varying the fragment shader never reads is not written; the rest get locations in `V`'s field order, integers flat. A ray-tracing stage may use constants, push constants, the launch's id and size and pure values of them (such as a load from an `Address` the push constants give), which link works out again in that stage; a value needing another stage's inputs or effects is an error, and travels in the payload instead. Compute links alone.
+
+### Schedule
+
+What a region needs is worked out in it, after what it is made of. Arithmetic a loop needs that does not depend on its state goes before the loop, and arithmetic both arms need before the branch; a load is never hoisted so, and runs only where used. An operation that takes a region's start goes in that region before any branch or loop using it. Effects follow the chain; the scheduler checks the chain and the phases, and sums workgroup arrays against `Workgroups.shared_bytes` (32 KiB lavapipe, 48 KiB NVIDIA). Checked: `scale * 0.5` before the loop, the load in it; the product's ninety instructions of address arithmetic before its loop.
+
+### Write
+
+- SPIR-V 1.6, `PhysicalStorageBuffer64` addressing and the Vulkan memory model in every module. Capabilities and extensions follow from the instructions; an op its stage cannot run is an error found in the same table.
+- **Types** are declared twice where both are used: with offsets and strides for push constants and `PhysicalStorageBuffer`, and plain for Function, Private and Workgroup storage (checked, SPIRV-Tools 1.4.363: one declaration in both gives `VUID-StandaloneSpirv-None-10684`), joined by `OpCopyLogical`. `Empty` is left out; `Unstaged` is an error. `f16` is `OpTypeFloat 16`; `bf16` is `OpTypeFloat 16` with `BFloat16KHR`, only in tiles, elementwise a 16-bit integer widened by a shift. `Tile` is `OpTypeCooperativeMatrixKHR` (4456), Subgroup scope, use 0, 1 or 2; loads, stores, multiply-adds 4457, 4458, 4459.
+- **Values.** A struct or array is its leaves as SSA values, so a branch's value and a loop's state are an `OpPhi` per leaf. An array indexed at a staged place is kept in a Function variable.
+- **Workgroup arrays** resolve to their one `OpVariable`, never an `OpPhi` (checked: that needs `VariablePointers`). A choice between two arrays is an error.
+- **Exact arithmetic.** Every `OpFAdd`, `OpFSub` and `OpFMul` is decorated `NoContraction` (42), and every module declares the execution mode `SignedZeroInfNanPreserve` (4461, capability 4466) for 32-bit floats, so drivers fuse nothing and keep NaN, infinities and the sign of zero, which the table's defined cases need. `pipelines` refuses a device without `shaderSignedZeroInfNanPreserveFloat32` (`VkPhysicalDeviceFloatControlsProperties`, K1); lavapipe 26.2.5 and the 5090 have it. Vulkan rounds +, − and × correctly, so they agree with the host bit for bit, except at denormals: neither device offers `shaderDenormPreserveFloat32`, so a denormal operand or result may be flushed, and exact tests keep their numbers out of that range.
+- The entry point lists every global. Control flow is structured.
+- An address is a `PhysicalStorageBuffer` pointer by `OpConvertUToPtr` of a `u64` (`Int64`); every access carries `Aligned`.
+- **Memory model.** Accesses to memory other invocations of the dispatch use carry `NonPrivatePointer`: workgroup puts, gets, atomics, tile loads from it, and the LBVH refit's boxes. A workgroup barrier is `OpControlBarrier`, Workgroup scope, semantics `0x6108`; device-scope atomics use `0x6048` and need `vulkanMemoryModelDeviceScope`. A store only a later dispatch reads needs neither. spirv-val checks none of this.
+- Every index into the texture array that is not a constant is `NonUniform`. `PrimitiveId` in a fragment shader needs `Geometry` and `geometryShader`.
+
+The writer is a visitor in dependency-injection style.
+
+### The table of functions
+
+`shader` owns the functions of numbers: each has its SPIR-V and its host evaluation, which the smart constructors, `shader.evaluated` and `graph.cpu` use. graph keeps the slopes.
+
+| Group | Functions | Kinds | SPIR-V (opcode, or GLSL.std.450 number) |
+| --- | --- | --- | --- |
+| Arithmetic | `Add Sub Mul Div Neg` | all | `OpFAdd` 129, `OpFSub` 131, `OpFMul` 133, `OpFDiv` 136, `OpFNegate` 127; `OpIAdd` 128, `OpISub` 130, `OpIMul` 132, `OpUDiv` 134, `OpSDiv` 135, `OpSNegate` 126 |
+| Remainder | `Rem` | i32, u32 | `OpUMod` 137, `OpSRem` 138 |
+| Order | `Min Max Abs` | all | floats: a comparison and `OpSelect` 169; `UMin` 38, `SMin` 39, `UMax` 41, `SMax` 42; `FAbs` 4, `SAbs` 5 |
+| Of floats | `Floor Sqrt Exp Log Sin Cos Tanh Pow` | floats | `Floor` 8, `Sqrt` 31, `Exp` 27, `Log` 28, `Sin` 13, `Cos` 14, `Tanh` 21, `Pow` 26 |
+| Comparison | `Lt Le Gt Ge Eq Ne`, giving a `bool` | all | `OpFOrd*` 180–190 (`Ne` is `OpFUnordNotEqual` 183), `OpIEqual` 170 to `OpSLessThanEqual` 179 |
+| Choice | `Select` | any one type; a `bool` condition | `OpSelect` 169 |
+| Bits | `And Or Xor Not Shl Shr LeadingZeros` | i32, u32 | 199, 197, 198, 200, 196, 194 (u32) and 195 (i32); `FindUMsb` 75 |
+| Conversion | `Convert { to }` | any to any | `OpConvertFToU` 109, `OpConvertFToS` 110 after a clamp, 111, 112, `OpFConvert` 115; i32 and u32 by `OpBitcast` |
+| Reinterpretation | `Bitcast { to }` | kinds of one size | `OpBitcast` 124 |
+| Vectors | `Dot Cross Normalize Length`, vector times number | f32 vectors | `OpDot` 148, `Cross` 68, `Normalize` 69, `Length` 66; `OpVectorTimesScalar` 142 |
+
+Where GPUs leave a result undefined it is defined once, and the host and the writer both give it: an integer divided by 0, and its remainder, are 0, and the i32 `MIN / −1` is `MIN`, the writer guarding the divisor with selects and the host evaluation guarding it before Volute's `/` and `%`, which trap there (doc/language.md); shift counts are taken `& 31`; a float converts to an integer truncating and saturating, NaN to 0; `LeadingZeros(0)` is 32; float `Min` and `Max` keep a NaN, written as a comparison and a select. Tests check each function against Volute's operators where Volute defines it, and these cases against the values stated here. Division, square roots and transcendentals keep Vulkan's precision (doc/renderer.md §8.1).
+
+### Functions
+
+Every Volute function staging code calls runs on the host and inlines its nodes: one `OpFunction`, no `OpFunctionCall`. A function called at two sites with other arguments is written twice; the cost is size, not speed. A staged `called(f)` (RVSDG's lambda node) waits until compile time shows the need. By construction there is no recursion (nodes are made from nodes that exist) and no unbounded allocation; a `loop` whose `again` always holds still runs until the device is lost.
+
+## Resources
+
+**Buffers by device address.**
+
+```volute
+# A buffer the stage reads and does not write, and how many `T`s it has.
+Address (T: Type) = struct { raw: u64, count: u32, of: Phantom(T) };
+
+# A buffer the stage writes.
+Writable (T: Type) = struct { raw: u64, count: u32, of: Phantom(T) };
+```
+
+Addresses because lavapipe caps a storage-buffer descriptor at 128 MiB, and so no descriptor sets of buffers are updated. An address takes 16 bytes of push constants. A load from an `Address` assumes nothing in the dispatch writes it; a `Writable` is read with `read` and the state (checked: indexing one without it is `no instance of Index(Rep(Writable(f32)), Rep(u32), _)`). `as_records(T, words)` and `writable(words)` view a step's words as records.
+
+Every access is checked, always, by the function that makes it: a load reads at `min(at, count − 1)` and a select gives zero outside; a store is a branch on `at < count`; workgroup and local arrays alike; a tile load or store as a whole; an image fetch clamps its coordinates, a texture index to 4095; an empty buffer has one element. Lavapipe corrupts its process on an out-of-bounds store, and a check that can always be made is not a switch. Kernels use it: a number past a value's end loads as zero, so a sum's last workgroup needs no test. The count is the value's own, also when pooling shares its memory (doc/renderer.md §3.7).
+
+**Textures.** One set layout: one binding of 4096 combined image samplers, for every stage. A texture is its index, a `u32`. The scene owns its set: its textures first, white after them, so every element is written and no descriptor-indexing flag is needed but non-uniform indexing; samplers per pair of wrap modes; written at load and dropped after the last frame reading it. Passes that sample bind it; kernels bind nothing. Storage images wait. An acceleration structure is `Scene = struct { address: u64 }`, from `vkGetAccelerationStructureDeviceAddressKHR` (S5), made one by `OpConvertUToAccelerationStructureKHR`.
+
+**One pipeline layout**: the texture set's layout plus 256 bytes of push constants. **What changes each frame** is a param of the graph program, copied into its buffer each frame (doc/renderer.md §3.8), so no shader knows how many frames are in flight.
+
+**The vulkan package** gains doc/renderer.md §3.13's entries: R1's, as built; K1's demote, subgroup size control (features and properties), float controls properties, required subgroup size, ray query and the ray-tracing extensions; S5's acceleration structure address. Features are per-feature structs, as R1 built them: the spec forbids chaining them with `VkPhysicalDeviceVulkan11Features` and kin (VUID-VkDeviceCreateInfo-pNext-02830, pNext-06532).
+
+## Debugging and checking
+
+- **Text.** `shown` gives a line per node; a schedule prints as regions.
+- **`spirv_check`**, the one extern of the test-only `packages/spirv_check` over `spirv_tools` from the BCR, runs `spvValidateWithOptions` with scalar block layout for Vulkan 1.3. shader's tests check what the writer gives. A test that compiles a graph program checks every module of its `Pipelines` through `graph_vulkan.modules`, since graph_vulkan builds them inside `compile` and does not link SPIRV-Tools. Its tests are tagged as GPU tests are, so only CI's x86_64 Linux runner builds SPIRV-Tools (C1).
+- **Validation layers.** C1 runs every GPU test under Ubuntu's 1.3.275 layer; any message fails, since `volute_test` wants exact stdout and empty stderr. A message about what is not wrong is muted by its VUID (doc/renderer.md §10.24). Errors only NVIDIA's 32-wide subgroups show are found by hand on the 5090.
+- **GPU tests** are tagged `["manual", "gpu"]` and found by `bazelisk query` (C1).
+- **Error tests.** A mistake found while compiling is tested by `volute_error_test` (L1), which compiles a program when the test runs and passes where the compiler stops with the error it names, such as `missing-field` or `missing-implementation`. `volute_test` cannot: a program that does not compile fails the build.
+- **graph's elements.** `graph.cpu` takes a step's element once through `shader.ordered`, each node after what it is made of, and at each place works the nodes out in that order with `shader.evaluated`, one number per node, so a node used twice is worked out once at a place, as on a GPU.
+- **Host-tested math.** `Real(N, B)`, a class over a number type with instances for `f32` and `Rep(f32)`, would run math on the host and stage it alike (the workloads sketch's BRDF did). It is kept for shader-only math; the renderer's BRDF and SVGF are graph values, which run on the host through `graph.cpu`.
+- No interpreter of whole shaders; GPU tests compare with host results. Errors name no source location yet ([gap 9](#language-gaps)).
+
+| Mistake | Found | Message |
+| --- | --- | --- |
+| a field `T` does not have | compile | `missing-field` |
+| operands of two types | compile | `no instance of Compare(Rep(f32), Rep(u32))` |
+| an operation the stage cannot do | compile | `no instance of Derivatives` |
+| a `Writable` indexed without the state | compile | `no instance of Index(...)` |
+| a get before a barrier, a put to an array being read | compile | `expected Rep(Workgroup(f32, Reading)), found ...` |
+| tiles whose shapes do not fit | compile | `expected Rep(Tile(f32, 8, 8, Accumulated)), found ...` |
+| an output its target cannot store | host build: the stage | `output 0 is not 2 u32 numbers, ...` |
+| a value one stage uses from another | host build: link | |
+| two effects from one state; an effect from outside its region | host build: schedule | `a state was used twice`; `the effects of a region start from a state outside it` |
+| a stale workgroup handle; a phase at a state not a barrier's; workgroup memory over the device's | host build: schedule | `a read of workgroup memory that was written since its last barrier` |
+| a part with no layout; one of two workgroup arrays as one value; an op its stage cannot run | host build: write | |
+| push constants, local size or attachments over the device's; a device without float controls | host build: graph_vulkan | |
+| what the writer gets wrong | test: `spirv_check`, the layer | |
+
+## Kernels
+
+The code is the sketches' (`final/kernels.volute`, `revise/kernels2.volute`), comments cut; where a later decision changed it, it says so. Names not shown: `rep`, `node`, `binary`, `applied`, `part_value`, `nothing()` (a region giving none), `guarded(c, x)` (`select(c, x, zero(T))`), `invocations()`, `subgroup_size()`, and `from_bits`, `as_f32`, `as_word`, `abs`, `exp`, `sqrt`, `min`, `max`, `dot`, `cross`, `normalized`, `length`, `rgb`.
+
+### A fused map, as graph's steps are
+
+Every step, kernel or pass, is given the same push constants: the address of the program's table of buffers, written once at compile, and 60 words of slots (doc/renderer.md §3.5).
+
+```volute
+# Word 0 is the slot of the buffer filled, word 1 the number of places, and
+# the words from 2 on the slots of the inputs.
+Given = struct { table: Address(Address(u32)), words: Arr(u32, 60) };
+
+# Where a view's first number is, and how far apart its numbers are along each
+# axis of the grid. A pitch of 0 repeats a number along it.
+View = struct { offset: u32, pitch: Span(u32) };
+
+mapped (element: Value, loads: Span(View), grid: Span(u32), device: Subgroups) Shader = compute(
+  Given,
+  [the(u32, 64), 1],
+  device,
+  lambda (state: State, it: Rep(Invocation), given: Rep(Given)) => (
+    place = field(it, "index");
+    indices = indices_of(place, grid);
+    loaded = span.build(span.len(loads), lambda (i: usize) => input(given, i)[word_of(loads[i], indices)].node);
+    stored = branch(
+      state,
+      lt(place, stride_of(grid, 0) * grid[0]),
+      lambda (inside: State) => after(store(inside, filled(given), place, as_word(rep(substituted(element, loaded)))), nothing()),
+      lambda (outside: State) => after(outside, nothing()),
+    );
+    stored.state
+  ),
+);
+
+input (given: Rep(Given), i: usize) Rep(Address(u32)) = field(given, "table")[field(given, "words")[2 + i]];
+
+filled (given: Rep(Given)) Rep(Writable(u32)) = writable(field(given, "table")[field(given, "words")[0]]);
+
+word_of (view: View, indices: Span(Rep(u32))) Rep(u32) = span.fold(
+  span.build(span.len(indices), lambda (axis: usize) => indices[axis] * view.pitch[axis]),
+  constant(view.offset),
+  lambda (so_far: Rep(u32), it: Rep(u32)) => so_far + it,
+);
+```
+
+`substituted` rebuilds the element with each `Input` replaced by its load. Checked, in the sketch's form with constant buffer indexes: for `max(a * x + b, 0)` on a 4 × 3 grid, a pitch of 0 folds each repeated axis away. Slots from push words came later, so steps differing only in buffers share a pipeline; not checked.
+
+### A folded step
+
+graph's fold is a `loop` over the folded axis. `N` is the kind it runs in: `f32` for `F32`, `F16` and `BF16`, whose loads widen; `i32` or `u32` for theirs. `start` is the identity of `f` in `N`. The store writes the flow's kind, H2 rounding `so_far` once to a 16-bit kind there. This generic form changed after the sketch, which was `f32` alone; not checked.
+
+```volute
+Folding (N: Type) = struct { along: u32, so_far: N };
+
+folded [N: Type] (element: Value, loads: Span(View), grid: Span(u32), axis: usize, extent: u32, f: Function, start: N, device: Subgroups) {Number(N)} Shader = compute(
+  Given,
+  [the(u32, 64), 1],
+  device,
+  lambda (state: State, it: Rep(Invocation), given: Rep(Given)) => (
+    place = field(it, "index");
+    indices = indices_of(place, grid);
+    summed = loop(
+      state,
+      with(with(zero(Folding(N)), "along", constant(the(u32, 0))), "so_far", constant(start)),
+      lambda (inside: State, s: Rep(Folding(N))) => (
+        along = field(s, "along");
+        loaded = span.build(span.len(loads), lambda (i: usize) => input(given, i)[word_of(loads[i], span.set(indices, axis, along))].node);
+        Next(Folding(N)) {
+          state = inside,
+          next = with(with(s, "along", along + 1), "so_far", rep(applied(f, array.span([field(s, "so_far").node, substituted(element, loaded)]), ty_of(N)))),
+          again = lt(along + 1, extent),
+        }
+      ),
+    );
+    stored = branch(
+      summed.state,
+      lt(place, stride_of(grid, 0) * grid[0]),
+      lambda (inside: State) => after(store(inside, filled(given), place, as_word(field(summed.value, "so_far"))), nothing()),
+      lambda (outside: State) => after(outside, nothing()),
+    );
+    stored.state
+  ),
+);
+```
+
+A product is such a step: an `f32` sum of two loads multiplied, widened from `F16` or `BF16` where the flow is (doc/renderer.md §3.12), which takes the cooperative kernel where the device has tiles for its type (H3). Checked, in the sketch's form: a product over 5 places is one loop of 4 loads.
+
+### A workgroup's sum
+
+```volute
+Summing = struct { numbers: Address(f32), sums: Writable(f32) };
+
+workgroup_sum (state: State, it: Rep(Invocation), given: Rep(Summing)) {Compute, Scope} State = (
+  total = rounds(state, it, field(given, "numbers")[field(it, "index")], invocations());
+  stored = branch(
+    total.state,
+    eq(field(it, "local_index"), the(u32, 0)),
+    lambda (first: State) => after(store(first, field(given, "sums"), field(it, "group_index"), total.value), nothing()),
+    lambda (other: State) => after(other, nothing()),
+  );
+  stored.state
+);
+
+# The sum of the `x`s of `alive` invocations: each subgroup sums its own and
+# puts its sum where the next round takes it.
+rounds (state: State, it: Rep(Invocation), x: Rep(f32), alive: u32) {Compute, Scope} After(f32) = (
+  sum = subgroup_sum(x);
+  if (alive <= subgroup_size())
+    after(state, sum)
+  else (
+    slots = shared(state, f32, alive / subgroup_size());
+    written = branch(
+      slots.state,
+      eq(field(it, "lane"), the(u32, 0)),
+      lambda (first: State) => put(first, slots.value, field(it, "subgroup"), sum),
+      lambda (other: State) => after(other, slots.value),
+    );
+    seen = synced(written.state, written.value, Reading);
+    theirs = get(seen.state, seen.value, field(it, "local_index"));
+    rounds(theirs.state, it, theirs.value, alive / subgroup_size())
+  )
+);
+```
+
+Each round makes its own array; both arms give the same array, so no phi. An invocation past the last slot gets zero. Checked: three rounds in subgroups of 8, two in 32.
+
+### A prefix scan
+
+A level scans a workgroup's 256 numbers with a subgroup scan, puts each subgroup's total in workgroup memory, adds the totals before its own subgroup (`preceding`, one get per subgroup the host knows of; checked: 32 gets for 32 subgroups), stores, and has its last invocation store the workgroup's total. More numbers scan the totals with the same operator, recursing on the host, and add back: n numbers take 2⌈log₂₅₆ n⌉ − 1 passes, 3 up to 65,536 and 5 up to 16,777,216. Decoupled look-back would take one, but needs forward progress across workgroups, which Vulkan does not promise.
+
+### A matrix product, on cooperative matrices or without them
+
+```volute
+Role (U: Type) = struct { role: Fn () u32, of: Phantom(U) };
+
+Tile (T: Type, rows: usize, columns: usize, U: Type) = struct { items: Arr(T, rows * columns), role: Phantom(U) };
+
+tile_load [T: Type] (state: State, U: Type, rows: usize, columns: usize, source: Rep(Workgroup(T, Reading)), at: Rep(u32), stride: u32) {r: Role(U)} After(Tile(T, rows, columns, U)) = ...;
+
+multiply_add [T: Type, R: Type, m: usize, n: usize, k: usize] (
+  a: Rep(Tile(T, m, k, Left)),
+  b: Rep(Tile(T, k, n, Right)),
+  c: Rep(Tile(R, m, n, Accumulated)),
+) {s: Scope} Rep(Tile(R, m, n, Accumulated)) = ...;
+```
+
+Four subgroups, two by two, each sum two by two tiles of C: a `4m × 4n` block per workgroup, whose X size is four subgroups. Each step `k` deep stages the block's columns of A and rows of B into one workgroup array (one barrier for both; 4 KiB at 16×16×16 in `f16`), loads two tiles of each, does four multiply-adds, and ends with a barrier. The loop carries the array's handle, which resolves to the one `shared` made; numbers past the depth are staged as zero. Checked, 8×8×8 in subgroups of 8: 4 tile loads, 4 multiply-adds, 16 puts, 2 barriers, 4 tile stores, one loop.
+
+H3's kernel differs from the sketch at its edges and ends (doc/renderer.md §3.12), not checked: it stages zeros past the rows and columns too; it stores its tiles into a workgroup array of `f32`, from which each invocation writes its share of the block, guarded by the rows and columns, into the fold's `f32` buffer, so any shape takes tiles and nothing is a matrix in a storage buffer; it reads operands through the step's views and `Given`; and a batch is one dispatch, along `Invocation.group[2]`. The plain kernel is the folded step itself, with no subgroup size.
+
+### The G-buffer
+
+S3's test of outputs by format; the renderer's raster is its own. The sketch's vertex shader put each vertex in world space, moved the normal by the matrix's cofactors and projected it (checked: 253 nodes, eight loads). Its fragment shader builds a `Surface` (world position, depth from the camera, the depth's slope by derivatives, the shading normal, uv, primitive and draw) and writes each target with `written`, its `kept` by the material's features. The shading normal is a face's where there are no normals, the normal map's where the material has one and the primitive tangents, else the interpolated one:
+
+```volute
+mapped_normal (material: Rep(Material), drawn: Rep(Drawn)) {s: Sampling, Scope} Rep(Arr(f32, 3)) = (
+  n = normalized(field(drawn, "normal"));
+  tangent = field(drawn, "tangent");
+  t = normalized(rgb(tangent) - n * dot(n, rgb(tangent)));
+  b = cross(n, t) * tangent[3];
+  texel = s.sampled(field(material, "normals"), field(drawn, "uv"));
+  x = texel[0] * 2.0 - 1.0;
+  y = texel[1] * 2.0 - 1.0;
+  z = sqrt(max(1.0 - x * x - y * y, constant(the(f32, 0.0))));
+  scale = field(material, "normal_scale");
+  normalized(t * (x * scale) + b * (y * scale) + n * z)
+);
+
+# A unit vector as two numbers in [-1, 1]: where it meets the octahedron,
+# the lower half folded over.
+octahedral (n: Rep(Arr(f32, 3))) Rep(Arr(f32, 2)) = (
+  p = n * (1.0 / (abs(n[0]) + abs(n[1]) + abs(n[2])));
+  folded = array_of(2, array.span([(1.0 - abs(p[1])) * signed(p[0]), (1.0 - abs(p[0])) * signed(p[1])]));
+  select(lt(p[2], 0.0), folded, array_of(2, array.span([p[0], p[1]])))
+);
+
+# 1 at 0 and above, −1 below: never 0, so a normal on an axis folds too.
+signed (x: Rep(f32)) Rep(f32) = select(lt(x, 0.0), constant(the(f32, -1.0)), constant(the(f32, 1.0)));
+```
+
+Two changes since the sketch, not checked: `z` is rebuilt from `x` and `y` before they are scaled, as glTF's scale asks and as the renderer's two-channel BC5 normal maps need (doc/renderer.md §6.3), where the sketch read a third channel that BC5 does not have; and `signed` replaces `sign`, which is 0 at 0 and decoded `(0, 0, −1)` as `(0, 0, 1)`. Missing tangents are Lengyel's, as `gltf` makes them.
+
+### A BVH walk, with an alpha test
+
+The walk reads `bvh`'s tree as both builders write it (doc/renderer.md §5.1):
+
+```volute
+# A slot of `count` 0 is the node `link`, whose slots are `2 link` and `2 link + 1`;
+# one of `count` above 0 is a leaf of `count` triangles from `link` on. An empty
+# slot's box has `low` above `high`.
+Slot = struct { low: Arr(f32, 3), link: u32, high: Arr(f32, 3), count: u32 };
+Triangle = struct { a: Arr(f32, 3), id: u32, b: Arr(f32, 3), flags: u32, c: Arr(f32, 3), unused: u32 };
+Nodes = struct { slots: Address(Slot), triangles: Address(Triangle) };
+Walk = struct { stack: Arr(u32, 64), depth: u32, nearest: Hit };
+```
+
+- A `loop` pops a node and slab-tests both slots, clipped to `[t_min, nearest.t]`, the exit widened by 1.0000004 as the host walk's.
+- A leaf is tested in a second `loop` with Woop, Benthin and Wald's watertight test; an inner slot is pushed, the farther first.
+- A candidate counts where `t_min < t < nearest.t`, where the triangle is not `single_sided` or the ray meets it against its normal, and where it is not `tested` or `shading.cut` does not hold. Of hits as near, the highest triangle's is kept.
+- With `any`, both loops end at the first hit that counts. After the walk, `hit` or `missed` gives the payload.
+- 64 entries: both builders bound depth (SAH at 48 levels; the LBVH at 30 + ⌈log₂ n⌉, 50 for a million).
+
+The sketch's walk (one-slot nodes, Möller–Trumbore, ray flags) was checked: 269 nodes, two loops, one level-0 sample. This walk is B1's, checked against R5's host walk; not here.
+
+### One à-trous step of SVGF
+
+The sketch wrote one level by hand (`atrous(spacing, device)`): 25 taps unrolled by `span.fold`, each weighted by depth, normal (`max(n·n′, 0)^128` by seven squarings) and luminance, outside taps guarded, the color and the variance summed. Checked: 2,460 nodes, 76 loads, 50 `exp`s. The renderer's levels are graph values in `svgf` (doc/renderer.md §4.6) and differ: they read packed guides, take ∇z by central differences and prefilter variance 3×3. So the figure is one hand-written level's cost, not what graph's lowering makes of the renderer's.
+
+## What graph and shader share, and what changes
+
+| | graph | shader |
+| --- | --- | --- |
+| A value | `Flow(T)`: a grid of `T`s | `Rep(T)`: a `T` one invocation works out |
+| A node | `{ op, inputs, shape, kind, hash }` | `{ op, inputs, ty, hash }` |
+| Functions | shader's table, plus graph's slopes | the table and its host evaluation |
+| Lowered by | a program of buffers and steps | link, schedule, SPIR-V |
+| On the host | `graph.cpu` | `shader.ordered` and `shader.evaluated` |
+| Effects | none: buffers order steps | a chain of states |
+
+graph depends on shader, graph_vulkan on both; each keeps its own small helpers.
+
+**graph:** `Step.Kernel` holds `element: shader.Value` (G1b), its leaves `Input { slot }`, the same over coordinates for a gather, and `Place { axis }` (G2, G3b); `Expr` goes. A folded step keeps its `Folding`. `Function` is shader's table; graph keeps the slopes. `gt_mask` is `convert(T, gt(a, b))`. `graph.cpu` runs elements through `ordered` and `evaluated`. `matmul` stays a sum of products in one folded step; H2 makes it polymorphic and adds `F16` and `BF16`. A custom node may fill several values (G3c).
+
+**graph_vulkan:** `spirv.volute` goes (G1a); a kernel is a compute stage built from its element and views, keeping the 2-D dispatch. Buffers by address through the table (V1). `open()` turns on what the design uses (K1). One pipeline layout, the cache and `modules` (S2c). Params and outputs keep `write_memory_*` and `read_memory_*`, which gain `f16` and `bf16` (H2). A folded `f32` sum of two widened 16-bit loads takes the cooperative kernel where the device has tiles (H3).
+
+**raster:** V1 makes it an operator, keeping `Drawing(V)`. S3 makes `Drawing(V)`, which holds SPIR-V words, into `Drawing(C, V)`, which holds a vertex shader of a corner `C`, pulled by index, and a fragment shader of `V`; `inputs_of` and the vertex input state go; `shaders/corner.vert`, `shaders/pixel.frag`, their `.spv` files and the BUILD comment naming `glslc` go.
+
+### Passes in a graph program
+
+The hits raster, `surfaces`, the walk, the sort and the LBVH's passes are custom operators that graph_vulkan records with shaders `shader` builds. `Bound` gains the buffer's slot (V1). `graph_vulkan.pass(name, built)` makes an `Operator` from a function that builds one pass from the bound buffers: a `Shader`, its own push words, its places; graph_vulkan makes its pipeline through the cache, pushes `Given`, dispatches and puts a barrier after it. An algorithm of several passes is several steps, so what passes hand on is a value of the program, which owns all memory. A value of graph is a buffer; an image lives inside one operator. A custom node filling several values gets an `Op.Output { index }` per value, lowered to one step (G3c).
+
+## Language gaps
+
+1. **`std.reflect` does not export `part_of`, `count_of`, `part_name`, `offset_of` or `kind_of`.** Export them. L1.
+2. **Nothing finds a field's place by name while compiling.** An intrinsic `type_index_of`, folded in `core_nbe` as `type_part` is, exported as `reflect.index_of`; a missing name is `missing-field`, the kind carried by `StaticTrap`. L1.
+3. **Nothing gives a plain value's bytes.** `bytes_of [T] (it: T) Span(u8)`, for push constants. L1.
+4. **An instance field reducing to a primitive call with known arguments fails** (`span_empty cannot run while compiling`). `core_search.fill` catches `StaticTrap` beside `Incomplete`. L1. A local instance of a class built from the one its pack takes still fails (`a binding's value depends on itself`), so `Scope` holds a function, `here: Fn () State`.
+5. **An implicit row split two ways is chosen silently** (a sketch printed `f32 1 bool 1` for `f32 0 bool 1`). Report `cannot-infer`. L1, before any tracer.
+6. **`<` and `==` give a `bool`.** Later: comparison classes with an output type.
+7. **`if` takes a `bool`, and Volute has no `while`.** A staged `if` is an overload of `if`; a staged loop is new syntax. Both wait, with `|x|` lambdas and `Fn |T: Type| T`, for a language design once staging works (doc/renderer.md §10.29). Its questions, from the user's notes: `||` as an empty parameter list, when `|` is bit-or and the separator of an implicit row (`{E | IO}`); where square and curly packs go in the short form; whether parameter types may be left out where the expected `Fn` type is known. Its work: the grammar in `tree-sitter-volute`, the elaborator, the formatter, a migration, and once the parser lands on `main`, `bazelisk run //editors/zed:pin_grammar` and a pull request with the new `rev`.
+8. **No `f16` or `bf16`.** The `halves` branch, ported onto the `core_*` stage layout (H1); shaders also need VK_KHR_shader_bfloat16 and the writer's `BFloat16KHR` (H2, H3).
+9. **Nodes do not know their source location.** Later: a caller-location implicit, kept out of hashes.
+10. **Nothing is must-use.** Later.
+11. **A higher-kinded class cannot be asked of a host number** (`expected _(f32), found f32`, checked). `Real(N, B)` serves both; no change planned.
+12. **Square-pack arguments cannot be given at a call.** Code adds `the(...)`. Minor.
+13. **`from` is a keyword.** Parameters are named `source`.
+14. **An operator chain in a lambda whose result type is inferred fails** (`expected u32, found Rep(u32)`); a local works. Not confirmed; later.
+15. **An instance goal stuck on a static value fails where the function is checked.** Later: keep it with its instances in scope and search in each copy.
+16. **`size_of` is worked out only when the program runs.** Later: fold it while compiling; then `Rep` carries `Phantom(Staged(T))`.
+17. **No type can be made only by its module.** If wanted: a struct whose type is not exported cannot be made outside it ([Q17](#questions)).
+
+## The stack
+
+The rows of doc/renderer.md §9 that build `shader`, interleaved with the renderer's:
+
+- L1: gaps 1 to 5, and `volute_error_test`;
+- C1: `spirv_check`, GPU tests by tag, the validation layer in CI;
+- K1: the vulkan bindings, features and extensions the stages need;
+- S1a, S1b, S1c: nodes and the table of functions; staged values; regions, effects and buffers, on the host;
+- S2a, S2b, S2c: the compute stage and the schedule; the writer; the pipeline cache and graph_vulkan's use of a shader;
+- G1a, G1b: graph's kernels on shader, then its elements as shader values;
+- S3: vertex and fragment stages, and raster on shader;
+- S4: workgroup memory, subgroups and atomics;
+- S5, S6: ray queries and ray-tracing pipelines;
+- H1 to H3: `f16` and `bf16`, then cooperative matrices.
+
+After S6, no GLSL and no SPIR-V file is left in the repository or its documents. Later: the staged syntax, comparison classes, source locations, must-use, instance goals per copy, `size_of` while compiling, intersection and callable stages, SPIR-V functions, a two-level walk, storage images, quantized attributes, `DebugPrintf`, an on-disk `VkPipelineCache`.
+
+## Questions
+
+Each states the answer taken; doc/renderer.md §10 has the risks and the user's questions.
+
+1. **Name?** `shader`, at `packages/shader`.
+2. **Accesses always checked?** Yes: no switch, small cost, lavapipe needs it.
+3. **When does `Expr` go?** G1a builds graph_vulkan's kernels with shader and deletes `spirv.volute` right after V1; G1b replaces `Expr` in graph. Two writers coexist only from S2b to G1a.
+4. **Pipelines in graph_vulkan or a `shader_vulkan`?** graph_vulkan, which owns the device, buffers and raster.
+5. **Renderer code?** One `renderer` package; `bvh` and `svgf` their own.
+6. **First tracer?** The BVH walk (B1), which the frame uses.
+7. **An op for products?** No: graph_vulkan reads the product off the folded step.
+8. **On-disk pipeline cache?** Later.
+9. **SPIRV-Tools worth it?** Yes, built only for tests tagged `gpu`.
+10. **Source locations?** Later.
+11. **Uniformity checked around barriers?** Not in v1.
+12. **Texture set?** One array of 4096 combined image samplers, every element written.
+13. **Staged syntax?** A language design of its own once staging works (gap 7).
+14. **Vulkan memory model everywhere?** Yes: one form of module.
+15. **Full subgroups everywhere?** Only on kernels with subgroup or tile operations.
+16. **Integer targets?** Yes; the renderer's one target is `R32G32B32A32_UINT`.
+17. **Unforgeable capabilities?** Not in v1 (gap 17); the writer is the backstop.
+18. **Flattened or two-level BVH?** Flattened; two levels come with motion.
+19. **Images between graph's steps?** No; revisit for a swapchain.
+20. **GPU tests by tag?** Yes, from C1.
+
+## Sketches
+
+The sketches are scratch on the machine this was written on, under `/tmp/claude-1000/shader_sketches/` (`final/`, `revise/`, `critic/`), compiled with the patched compiler; they are not in the repository, and these lines are their record. L1's tests and S1a to S6's replace them.
+
+| Sketch | What it printed |
+| --- | --- |
+| `core.volute` | one add of 6.0 for `constant(2.0) * 3.0 + x * 1.0`; `shared: true`; an `f32` literal in `lt(x, 2.0)`; graphs of regions, a `ddx` taking `arm 0` |
+| `e_name`, `e_type`, `e_stage`, `e_written` | `Sums has no field named inputs`; `no instance of Compare(Rep(f32), Rep(u32))`; `no instance of Derivatives`; `no instance of Index(Rep(Writable(f32)), Rep(u32), _)` |
+| `sched.volute`, `ksched.volute`, `e_war_walk.volute` | lifting and loads in place; the chain's two errors; the phase walk's two errors |
+| `rt.volute` | ray generation 18 nodes, 2 kinds; any-hit 12, miss 1; queries 92; walk 84 |
+| `tiles`, `tiles_wrong`, `e_raw`, `e_war` | `mma 16x16x16`, `mma 8x8x8`; the tile and phase type errors |
+| `kernels.volute` | the fused map; sums 3 and 2 / 2 and 1; scan 32 gets; product on 8×8×8 tiles; built in 62 ms |
+| `kernels2.volute` | vectors one node each; vertex 253 nodes; opaque `kept` constant; masked one sample; outputs `4 2 4 u32`; the format error; walk 269 nodes; à-trous 2,460 nodes, 76 loads; folded product one loop of 4 loads; two arrays one barrier; built in 137 ms |
+| `staged_*`, `caps_*` | `Phantom(Staged(T))` refusing an `Option`, a handle and a `unit`; a capability forged through `reflect.part_of` |
+| `b_walk`, `vec_ops`, `hk_*`, `spv/*.spvasm` | `no instance of Named(type_part(T, index))`; vector operators; `expected _(f32), found f32`; `VUID-StandaloneSpirv-None-10684` and the `VariablePointers` error |
+| `p_chain1`, `p_chain2`, `scope_probe*` | gap 14; gap 4's two failures |
+
+The sketches that are meant to fail (the `e_*` errors, `tiles_wrong`, `staged_bad`, `caps_named`, `b_walk`, `hk_host`, nested `scope_probe`, the lambda form of `p_chain`) fail as listed; gaps 14 and 15 stay open after L1.
