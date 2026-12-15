@@ -4,6 +4,7 @@ export { written }
 
 import {
   shader { Kind, Ty, Function, Op, Value, Node, Stage, look, carried_of }
+  shader.nodes { kind_of }
   shader.schedule { Step, Scheduled }
   std.list
   std.list { List }
@@ -537,12 +538,6 @@ applied (operands: Many, f: Function, it: Node) Made = (
     Function.Length => extended(writer, 66, it.ty, ids),
   }
 );
-
-kind_of (ty: Ty) Kind = match (ty) {
-  Ty.Scalar { kind } => kind,
-  Ty.Vector { kind } => kind,
-  _ => trap(),
-};
 
 arithmetic (writer: Writer, it: Node, ids: Span(u32), float: u32, integer: u32) Made = if (kind_of(it.ty) == Kind.F32) exact(op_of(writer, float, it.ty, ids)) else op_of(writer, integer, it.ty, ids);
 
