@@ -4,6 +4,7 @@ import {
   graph.cpu
   graph.grad { grad }
   graph.program
+  std.result
   std.span
 }
 
@@ -28,10 +29,7 @@ expect (cond: bool) = if (cond) () else trap();
 diamond (x: Flow(f32), depth: usize) Flow(f32) = if (depth == 0) x else diamond(x + x, depth - 1);
 
 # The one number that `it` is, where its one param is `at`.
-item (it: Flow(f32), at: Span(Tensor)) f32 = match (cpu.run(program.of(span.only(it.node)), at)) {
-  Result(Span(Tensor), Text).Ok { value } => graph.numbers(value[0].data)[0],
-  Result(Span(Tensor), Text).Err => trap(),
-};
+item (it: Flow(f32), at: Span(Tensor)) f32 = graph.numbers(result.unwrap(cpu.run(program.of(span.only(it.node)), at))[0].data)[0];
 
 # Nested task.run inside a helper must propagate `suspending` to its caller so
 # forced unwind drops the caller's live `Guard` with zero leaks.

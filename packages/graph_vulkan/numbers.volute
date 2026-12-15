@@ -67,16 +67,14 @@ on_gpu (gpu: Gpu, lowered: Program, params: Span(Tensor)) {IO} Span(Tensor) = re
 agree (gpu: Gpu, lowered: Program, params: Span(Tensor), most: f32) {IO} bool = (
   there = on_gpu(gpu, lowered, params);
   here = result.unwrap(cpu.run(lowered, params));
-  span.len(there) == span.len(here) and span.all(
-    span.build(span.len(here), lambda (index: usize) => there[index].dims == here[index].dims and is_near(graph.numbers(there[index].data), graph.numbers(here[index].data), most)),
-    lambda (same: bool) => same,
-  )
+  span.len(there) == span.len(here) and !span.contains(span.build(span.len(here), lambda (index: usize) => is_near(there[index], here[index], most)), false)
 );
 
-is_near (a: Span(f32), b: Span(f32), most: f32) bool =
-  span.len(a) == span.len(b) and span.all(
-    span.build(span.len(a), lambda (index: usize) => a[index] - b[index]),
-    lambda (off: f32) => off <= most and off >= 0.0 - most,
+is_near (a: Tensor, b: Tensor, most: f32) bool =
+  a.dims == b.dims and (
+    x = graph.numbers(a.data);
+    y = graph.numbers(b.data);
+    span.all(span.build(span.len(x), lambda (index: usize) => x[index] - y[index]), lambda (off: f32) => off <= most and off >= 0.0 - most)
   );
 
 shown (it: Tensor) Text = fmt(

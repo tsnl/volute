@@ -8,6 +8,7 @@ import {
   graph.cpu
   graph.program
   graph.shape
+  std.result
   std.span
   std.text
 }
@@ -62,10 +63,7 @@ ran (made: Result(Span(Tensor), Text)) Text = match (made) {
   Result(Span(Tensor), Text).Err { error } => error,
 };
 
-is_near (it: Flow(f32), wanted: Span(f32)) bool = match (cpu.run(program.of(span.only(it.node)), span.empty())) {
-  Result(Span(Tensor), Text).Ok { value } => span.all(
-    span.build(span.len(wanted), lambda (index: usize) => graph.numbers(value[0].data)[index] - wanted[index]),
-    lambda (off: f32) => off < 0.0001 and off > -0.0001,
-  ),
-  Result(Span(Tensor), Text).Err => false,
-};
+is_near (it: Flow(f32), wanted: Span(f32)) bool = (
+  numbers = graph.numbers(result.unwrap(cpu.run(program.of(span.only(it.node)), span.empty()))[0].data);
+  span.all(span.build(span.len(wanted), lambda (index: usize) => numbers[index] - wanted[index]), lambda (off: f32) => off < 0.0001 and off > -0.0001)
+);

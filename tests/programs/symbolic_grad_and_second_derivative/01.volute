@@ -7,6 +7,7 @@ import {
   graph.cpu
   graph.grad { grad }
   graph.program
+  std.result
   std.span
   std.text
 }
@@ -34,21 +35,18 @@ main () {IO} = (
   loss = graph.sum_all(graph.log(graph.exp(x)) + graph.sqrt(x) + graph.relu(x) + graph.sigmoid(x));
   point = array.span([the(f32, 0.5), 1.5, 2.5]);
   slopes = worked(grad(loss, x), graph.tensor(point, three));
-  nudges = span.build(
+  offs = span.build(
     3,
     lambda (index: usize) => (
       up = worked(loss, graph.tensor(span.set(point, index, point[index] + 0.001), three))[0];
       down = worked(loss, graph.tensor(span.set(point, index, point[index] - 0.001), three))[0];
-      (up - down) / 0.002
+      slopes[index] - (up - down) / 0.002
     ),
   );
-  print(fmt("{}\n", span.all(span.build(3, lambda (index: usize) => slopes[index] - nudges[index]), lambda (off: f32) => off < 0.002 and off > -0.002)))
+  print(fmt("{}\n", span.all(offs, lambda (off: f32) => off < 0.002 and off > -0.002)))
 );
 
 # The numbers that `it` is, where its one param is `at`.
-worked (it: Flow(f32), at: Tensor) Span(f32) = match (cpu.run(program.of(span.only(it.node)), span.only(at))) {
-  Result(Span(Tensor), Text).Ok { value } => graph.numbers(value[0].data),
-  Result(Span(Tensor), Text).Err => trap(),
-};
+worked (it: Flow(f32), at: Tensor) Span(f32) = graph.numbers(result.unwrap(cpu.run(program.of(span.only(it.node)), span.only(at)))[0].data);
 
 shown (it: Flow(f32), at: Tensor) Text = text.joined(span.map(worked(it, at), lambda (number: f32) => fmt("{}", number)), " ");

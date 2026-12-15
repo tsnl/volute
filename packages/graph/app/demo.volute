@@ -52,10 +52,8 @@ forward (x: Flow(f32), w1: Flow(f32), b1: Flow(f32), w2: Flow(f32), b2: Flow(f32
   ) + b2;
 
 # `weight`, moved `rate` of its slope down it.
-downhill (weight: Tensor, slope: Tensor, rate: f32) Tensor = graph.tensor(
-  span.build(
-    span.len(graph.numbers(weight.data)),
-    lambda (index: usize) => graph.numbers(weight.data)[index] - rate * graph.numbers(slope.data)[index],
-  ),
-  weight.dims,
+downhill (weight: Tensor, slope: Tensor, rate: f32) Tensor = (
+  numbers = graph.numbers(weight.data);
+  slopes = graph.numbers(slope.data);
+  graph.tensor(span.build(span.len(numbers), lambda (index: usize) => numbers[index] - rate * slopes[index]), weight.dims)
 );
