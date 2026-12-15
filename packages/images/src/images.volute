@@ -1,4 +1,4 @@
-export { Image, Format, read, write, decode, decode_as, decode_linear, encode, encode_hdr, halved, mipmapped }
+export { Image, Format, read, write, decode, decode_as, decode_linear, encode, encode_hdr, halved, mipmapped, picked }
 
 import {
   std.fs { Files }
@@ -54,6 +54,21 @@ halved = extern Fn (image: Image(u8), srgb: bool) Image(u8) from "volute_images_
 
 # `image` and each level below it, as `halved` makes them, down to 1 by 1.
 mipmapped (image: Image(u8), srgb: bool) Span(Image(u8)) = with_levels_below(span.only(image), srgb);
+
+# The channels of `image` that `channels` name, in their order: `[1, 2]` makes
+# green and blue the first and the second.
+picked (image: Image(u8), channels: Span(usize)) Image(u8) = (
+  count = span.len(channels);
+  Image(u8) {
+    width = image.width,
+    height = image.height,
+    channels = count,
+    samples = span.build(
+      image.width * image.height * count,
+      lambda (index: usize) => image.samples[index / count * image.channels + channels[index % count]],
+    ),
+  }
+);
 
 #
 # Mip levels

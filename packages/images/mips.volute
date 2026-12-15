@@ -1,8 +1,8 @@
-# Mip levels: their sizes, and a halving in sRGB, in linear light and weighed
-# by alpha.
+# Mip levels: their sizes, a halving in sRGB, in linear light and weighed by
+# alpha, and channels picked from a picture.
 
 import {
-  images { Image, halved, mipmapped }
+  images { Image, halved, mipmapped, picked }
   std.span
   std.text
 }
@@ -22,7 +22,10 @@ main () {IO} = (
     channels = 4,
     samples = array.span([the(u8, 255), 0, 0, 255, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0]),
   };
-  print(fmt("{}\n", shown(halved(red_among_clear, true).samples)))
+  print(fmt("{}\n", shown(halved(red_among_clear, true).samples)));
+  # Green and blue, then grey as red, green and blue.
+  print(fmt("{}\n", shown(picked(red_among_clear, array.span([the(usize, 1), 2])).samples)));
+  print(fmt("{}\n", shown(picked(grey(2, 1, array.span([the(u8, 7), 9])), array.span([the(usize, 0), 0, 0])).samples)))
 );
 
 grey (width: usize, height: usize, samples: Span(u8)) Image(u8) = Image(u8) { width = width, height = height, channels = 1, samples = samples };
