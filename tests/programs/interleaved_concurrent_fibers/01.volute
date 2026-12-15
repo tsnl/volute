@@ -16,6 +16,6 @@ fiber_a (tag: i32) {IO} = (
   print(fmt("A done {}\n", r2))
 );
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
 main () {IO} = task.run(task.start(lambda () {IO} => fiber_a(1), task.default_stack_size));

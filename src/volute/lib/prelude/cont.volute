@@ -7,7 +7,7 @@ import {
 }
 
 # Resume the task, with `value` as the result of its `await`.
-resume = intrinsic Pi [T: Type] (it: Cont(T), value: T) {IO} unit from "cont_resume";
+resume = intrinsic Fn [T: Type] (it: Cont(T), value: T) {IO} unit from "cont_resume";
 
 # A task that resumes this one with `value` when it is run.
-bind = intrinsic Pi [T: Type] (it: Cont(T), value: T) {IO} Task from "cont_bind";
+bind = intrinsic Fn [T: Type] (it: Cont(T), value: T) {IO} Task from "cont_bind";

@@ -249,7 +249,7 @@ class Elaborator:
                 ast.StructExpr()
                 | ast.EnumExpr()
                 | ast.ExternStructExpr()
-                | ast.PiExpr()
+                | ast.FnExpr()
             ):
                 return TYPE
             case ast.ConstructionExpr():
@@ -347,7 +347,7 @@ class Elaborator:
                 return self.name(expr, ctx, expected, apply_square=True)
             case ast.LambdaExpr():
                 return self.calls.function(expr, ctx, hint, None)
-            case ast.PiExpr():
+            case ast.FnExpr():
                 return self.calls.function_type(expr, ctx)
             case ast.CallExpr():
                 return self.calls.call(expr, ctx, expected)

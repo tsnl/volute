@@ -6,7 +6,7 @@ ignore (_: Arc(Text), keep: i32) i32 = keep;
 
 fill_span (s: Span(i32), i: usize, n: usize) Span(i32) = if (i >= n) s else fill_span(span.set(s, i, i32(i * 10)), i + 1, n);
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
 show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 

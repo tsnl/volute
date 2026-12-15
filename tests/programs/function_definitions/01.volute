@@ -5,7 +5,7 @@ fibonacci (n: i32) i32 = if (n < 2) n else fibonacci(n - 1) + fibonacci(n - 2);
 
 first [T: Type] (values: Span(T)) T = values[0];
 
-Shape (T: Type) = struct { area: Pi (it: T) i32 };
+Shape (T: Type) = struct { area: Fn (it: T) i32 };
 
 Square = struct { side: i32 };
 
@@ -38,4 +38,4 @@ main () {IO} = (
   show(shadowed(4))
 );
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

@@ -467,8 +467,8 @@ class Coercer:
         ctx: Context,
         loc: Loc,
     ) -> tuple[Term, Value]:
-        """Turn `log.write : Pi (s: Text) unit` (from `log: Log`) into
-        `lambda (s: Text) {$c: Log} => $c.write(s)` of type `Pi (s: Text) {Log} unit`."""
+        """Turn `log.write : Fn (s: Text) unit` (from `log: Log`) into
+        `lambda (s: Text) {$c: Log} => $c.write(s)` of type `Fn (s: Text) {Log} unit`."""
         regular, inner_impl = split_params(field_pi.node.params)
         regular_params, env = self.open_eta_params(regular, field_pi.env, loc)
         regular_args = tuple(Var(p.name) for p in regular_params)

@@ -130,11 +130,13 @@ class FormatterTests(unittest.TestCase):
             """
             Marker=struct{};
             Handle  =  extern   struct;
-            Shape = lambda (T: Type) => struct { area: Pi (it: T) f64, impl eq: Eq(T) };
+            Shape = lambda (T: Type) => struct { area: Fn (T) f64, impl eq: Eq(T) };
+            Fill = Fn [T: Type] (n: usize, T) Arr(T, n);
+            Apply = Fn (Fn (A) B, A) B;
             impl _ = Shape(Marker) {};
             impl named = lambda [T: Type] {s: Shape(T)} => Shape(Box(T)) { area = lambda (it) => s.area(it.value) };
-            print = extern Pi (text: Text) unit from "print";
-            new = intrinsic Pi [T: Type] (value: T) Arc(T) from "arc_new";
+            print = extern Fn (text: Text) unit from "print";
+            new = intrinsic Fn [T: Type] (value: T) Arc(T) from "arc_new";
             main = lambda () => ();
             get = lambda [T: Type] (it: Box(T)) T => it.value;
             call = lambda () => f():g(1)[0].h;
@@ -144,15 +146,19 @@ class FormatterTests(unittest.TestCase):
 
             Handle = extern struct;
 
-            Shape = lambda (T: Type) => struct { area: Pi (it: T) f64, impl eq: Eq(T) };
+            Shape = lambda (T: Type) => struct { area: Fn (T) f64, impl eq: Eq(T) };
+
+            Fill = Fn [T: Type] (n: usize, T) Arr(T, n);
+
+            Apply = Fn (Fn (A) B, A) B;
 
             impl _ = Shape(Marker) {};
 
             impl named = lambda [T: Type] {s: Shape(T)} => Shape(Box(T)) { area = lambda (it) => s.area(it.value) };
 
-            print = extern Pi (text: Text) unit from "print";
+            print = extern Fn (text: Text) unit from "print";
 
-            new = intrinsic Pi [T: Type] (value: T) Arc(T) from "arc_new";
+            new = intrinsic Fn [T: Type] (value: T) Arc(T) from "arc_new";
 
             main = lambda () => ();
 
@@ -367,12 +373,12 @@ class FormatterTests(unittest.TestCase):
     def test_curly_packs_format_cleanly(self) -> None:
         self.assert_formats(
             """
-            each = lambda [T: Type, E: Type] (f: Pi (x: T) { E | IO } unit, x: T) { E | IO } => f(x);
+            each = lambda [T: Type, E: Type] (f: Fn (x: T) { E | IO } unit, x: T) { E | IO } => f(x);
             main = lambda () { IO } => each(lambda (x) => print(x), "a");
             not = lambda (x: bool) => ! x;
             """,
             """
-            each = lambda [T: Type, E: Type] (f: Pi (x: T) {E | IO} unit, x: T) {E | IO} => f(x);
+            each = lambda [T: Type, E: Type] (f: Fn (x: T) {E | IO} unit, x: T) {E | IO} => f(x);
 
             main = lambda () {IO} => each(lambda (x) => print(x), "a");
 
@@ -417,7 +423,7 @@ class FormatterTests(unittest.TestCase):
             """
             import { cfg(os = linux) cfg(arch = x86_64,) host.linux { now } }
             cfg(os=linux,arch=x86_64) cfg(os = linux)
-            derive(Eq) now = extern Pi () f64 from "linux_now";
+            derive(Eq) now = extern Fn () f64 from "linux_now";
             cfg(os = macos) impl _ = Clock(Mac) {};
             """,
             """
@@ -430,7 +436,7 @@ class FormatterTests(unittest.TestCase):
             cfg(os = linux, arch = x86_64)
             cfg(os = linux)
             derive(Eq)
-            now = extern Pi () f64 from "linux_now";
+            now = extern Fn () f64 from "linux_now";
 
             cfg(os = macos)
             impl _ = Clock(Mac) {};

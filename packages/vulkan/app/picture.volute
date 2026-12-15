@@ -1165,4 +1165,4 @@ joined_into [T: Type] (first: Span(T), second: Span(T), into: Span(T), index: us
     index + 1,
   );
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

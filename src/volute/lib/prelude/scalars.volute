@@ -4,35 +4,35 @@ import {
   prelude.core { Eq, Ord, Add, Sub, Mul, Div, Rem, Neg, Not, BitNot, BitAnd, BitOr, BitXor, Shl, Shr }
 }
 
-builtin_add = intrinsic Pi [T: Type] (a: T, b: T) T from "add";
+builtin_add = intrinsic Fn [T: Type] (T, T) T from "add";
 
-builtin_sub = intrinsic Pi [T: Type] (a: T, b: T) T from "sub";
+builtin_sub = intrinsic Fn [T: Type] (T, T) T from "sub";
 
-builtin_mul = intrinsic Pi [T: Type] (a: T, b: T) T from "mul";
+builtin_mul = intrinsic Fn [T: Type] (T, T) T from "mul";
 
-builtin_div = intrinsic Pi [T: Type] (a: T, b: T) T from "div";
+builtin_div = intrinsic Fn [T: Type] (T, T) T from "div";
 
-builtin_rem = intrinsic Pi [T: Type] (a: T, b: T) T from "rem";
+builtin_rem = intrinsic Fn [T: Type] (T, T) T from "rem";
 
-builtin_bit_and = intrinsic Pi [T: Type] (a: T, b: T) T from "bit_and";
+builtin_bit_and = intrinsic Fn [T: Type] (T, T) T from "bit_and";
 
-builtin_bit_or = intrinsic Pi [T: Type] (a: T, b: T) T from "bit_or";
+builtin_bit_or = intrinsic Fn [T: Type] (T, T) T from "bit_or";
 
-builtin_bit_xor = intrinsic Pi [T: Type] (a: T, b: T) T from "bit_xor";
+builtin_bit_xor = intrinsic Fn [T: Type] (T, T) T from "bit_xor";
 
-builtin_shl = intrinsic Pi [T: Type] (a: T, b: T) T from "shl";
+builtin_shl = intrinsic Fn [T: Type] (T, T) T from "shl";
 
-builtin_shr = intrinsic Pi [T: Type] (a: T, b: T) T from "shr";
+builtin_shr = intrinsic Fn [T: Type] (T, T) T from "shr";
 
-builtin_neg = intrinsic Pi [T: Type] (a: T) T from "neg";
+builtin_neg = intrinsic Fn [T: Type] (T) T from "neg";
 
-builtin_not = intrinsic Pi [T: Type] (a: T) T from "not";
+builtin_not = intrinsic Fn [T: Type] (T) T from "not";
 
-builtin_bit_not = intrinsic Pi [T: Type] (a: T) T from "bit_not";
+builtin_bit_not = intrinsic Fn [T: Type] (T) T from "bit_not";
 
-builtin_eq = intrinsic Pi [T: Type] (a: T, b: T) bool from "eq";
+builtin_eq = intrinsic Fn [T: Type] (T, T) bool from "eq";
 
-builtin_lt = intrinsic Pi [T: Type] (a: T, b: T) bool from "lt";
+builtin_lt = intrinsic Fn [T: Type] (T, T) bool from "lt";
 
 # bool
 impl _ = Not(bool, bool) { not = builtin_not };

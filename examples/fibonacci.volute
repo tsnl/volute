@@ -15,4 +15,4 @@ fibonacci (n: i32) i32 =
     f0 + f1
   );
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

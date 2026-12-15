@@ -1,17 +1,17 @@
-Sink (T: Type) = struct { write: Pi (it: T, text: Text) {IO} unit };
+Sink (T: Type) = struct { write: Fn (it: T, text: Text) {IO} unit };
 
 line [T: Type] (it: T, text: Text) {s: Sink(T), IO} = s.write(it, fmt("{}\n", text));
 
 Console = struct { tag: i32 };
 
 impl _ = Sink(Console) {
-  write = extern Pi (it: Console, text: Text) {IO} unit from "volute_runtime__write_to",
+  write = extern Fn (it: Console, text: Text) {IO} unit from "volute_runtime__write_to",
 };
 
 Null = struct {};
 
 impl _ = Sink(Null) {
-  write = extern Pi (it: Null, text: Text) {IO} unit from "volute_runtime__print_utf8",
+  write = extern Fn (it: Null, text: Text) {IO} unit from "volute_runtime__print_utf8",
 };
 
 twice [S: Type] (sink: S, text: Text) {s: Sink(S), IO} = (

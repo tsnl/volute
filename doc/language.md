@@ -35,7 +35,7 @@ Box (T: Type) = struct { value: T };
 
 `double` is a function. `Point` is a type. `Box` is a function from a type to a
 type, so `Box(i32)` is a type, written as the call it is. No syntax is special
-to types: `Arr(f32, 3)` is an array type and `Pi (x: i32) i32` a function type.
+to types: `Arr(f32, 3)` is an array type and `Fn (i32) i32` a function type.
 
 A binding states no type. The value says what it is: a function by its
 parameters and result type, a struct by `struct`, a value of a struct by the
@@ -50,9 +50,12 @@ dropped.
 
 ## Functions and function types
 
-`lambda (x: T) T => x` is a function, and `Pi (x: T) T` is the type of one. The
-result type follows the parameters, with no colon, and a function may leave it
-out to have it inferred from the body.
+`lambda (x: T) T => x` is a function, and `Fn (T) T` (or `Fn (x: T) T`, when a
+later type mentions `x`) is the type of one. The result type follows the
+parameters, with no colon, and a function may leave it out to have it inferred
+from the body. Parameter names in `Fn` are optional; write them when a later
+parameter or the result type depends on them (`Fn (n: usize, T) Arr(T, n)`), or
+for clarity.
 
 A binding whose value is a function puts the function's packs and result type
 before `=`, and leaves out `lambda` and `=>`:
@@ -103,11 +106,11 @@ A function is a value like any other. It can be passed, returned, and stored,
 and it holds the names it mentions:
 
 ```volute
-make_adder (n: i32) Pi (x: i32) i32 = lambda (x: i32) => x + n;
+make_adder (n: i32) Fn (i32) i32 = lambda (x: i32) => x + n;
 compose [A: Type, B: Type, C: Type] (
-  f: Pi (a: A) B,
-  g: Pi (b: B) C,
-) Pi (a: A) C = lambda (a: A) => g(f(a));
+  f: Fn (A) B,
+  g: Fn (B) C,
+) Fn (A) C = lambda (a: A) => g(f(a));
 ```
 
 Where the expected type gives a parameter's type, a function may leave it out:
@@ -130,11 +133,11 @@ Typeclass instances and effect handlers are the same mechanism in Volute:
 or its own `{...}` parameters:
 
 ```volute
-Log = struct { write: Pi (message: Text) unit };
+Log = struct { write: Fn (message: Text) unit };
 
 greet (name: Text) {Log} unit = write(fmt("hello, {}\n", name));
 
-console [A: Type, E: Type] (action: Pi () {E | Log} A) {E | IO} A = (
+console [A: Type, E: Type] (action: Fn () {E | Log} A) {E | IO} A = (
   impl _ = Log { write = print };
   action()
 );
@@ -164,13 +167,13 @@ console [A: Type, E: Type] (action: Pi () {E | Log} A) {E | IO} A = (
   of the same type, and are never captured by closures. Inside
   `impl _ = T { field = expr }`, direct function fields may use implicits from
   the enclosing scope (such as `Log { write = print }` in `console` above).
-- **Subtyping**: a function needing fewer implicits (such as a pure `Pi (x: A) B`)
-  fits wherever more implicits are available (such as `Pi (x: A) {E} B`), and
+- **Subtyping**: a function needing fewer implicits (such as a pure `Fn (x: A) B`)
+  fits wherever more implicits are available (such as `Fn (x: A) {E} B`), and
   inline lambdas without an explicit `{...}` pack inherit their expected
   context.
 - **Compile-time purity**: nothing worked out while compiling (top-level
   bindings, types, functions with only a square pack, or functions returning
-  types) may require `IO`. `main` may have type `Pi () R` or `Pi () {IO} R`.
+  types) may require `IO`. `main` may have type `Fn () R` or `Fn () {IO} R`.
 - **Externs**: an `extern` function may require at most `{IO}`, and the compiler
   trusts that declaration as it trusts the rest of the signature.
 
@@ -182,7 +185,7 @@ operations (a sum computed on the GPU, a buffer filled in place).
 `E`:
 
 ```volute
-trust : Pi [T: Type, E: Type] (action: Pi () {E | IO} T) {E} T
+trust : Fn [T: Type, E: Type] (action: Fn () {E | IO} T) {E} T
 ```
 
 ```volute
@@ -321,7 +324,7 @@ instance is a value of that struct. Both are ordinary values; `impl` is the
 only word they add.
 
 ```volute
-Shape (T: Type) = struct { area: Pi (it: T) f64, name: Pi (it: T) Text };
+Shape (T: Type) = struct { area: Fn (it: T) f64, name: Fn (it: T) Text };
 Square = struct { side: f64 };
 
 impl _ = Shape(Square) {
@@ -359,7 +362,7 @@ describe [T: Type] (shape: T) {Shape(T)} Text = fmt(
   leaves it out:
 
   ```volute
-  Ord (T: Type) = struct { impl eq: Eq(T), lt: Pi (a: T, b: T) bool };
+  Ord (T: Type) = struct { impl eq: Eq(T), lt: Fn (a: T, b: T) bool };
 
   impl _ = Ord(Score) { lt (a, b) = a.value < b.value };
   ```
@@ -375,17 +378,17 @@ A typeclass may take a function from a type to a type, such as `Box` or
 `Option`, and its functions may have square packs of their own:
 
 ```volute
-Functor (F: Pi (A: Type) Type) = struct {
-  map: Pi [A: Type, B: Type] (xs: F(A), f: Pi (a: A) B) F(B),
+Functor (F: Fn (A: Type) Type) = struct {
+  map: Fn [A: Type, B: Type] (xs: F(A), f: Fn (a: A) B) F(B),
 };
 
 impl _ = Functor(Box) {
   map [A: Type, B: Type] (xs, f) = Box(B) { value = f(xs.value) },
 };
 
-map [F: Pi (A: Type) Type, A: Type, B: Type] (
+map [F: Fn (A: Type) Type, A: Type, B: Type] (
   xs: F(A),
-  f: Pi (a: A) B,
+  f: Fn (a: A) B,
 ) {functor: Functor(F)} F(B) = functor.map(xs, f);
 ```
 
@@ -735,10 +738,10 @@ may be bound once for each build:
 
 ```volute
 cfg(os = linux)
-now = extern Pi () {IO} f64 from "linux_now";
+now = extern Fn () {IO} f64 from "linux_now";
 
 cfg(os = macos)
-now = extern Pi () {IO} f64 from "macos_now";
+now = extern Fn () {IO} f64 from "macos_now";
 ```
 
 The parser parses every alternative, validates every `cfg(...)` predicate,
@@ -748,8 +751,8 @@ active imports.
 `extern <function type> from "<symbol>"` is a function that the host supplies:
 
 ```volute
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
-sqrt = extern Pi (x: f32) f32 from "sqrtf";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
+sqrt = extern Fn (x: f32) f32 from "sqrtf";
 ```
 
 An extern has no square pack and may require at most `{IO}`; the compiler trusts
@@ -772,7 +775,7 @@ such number: it is laid out as a struct of that case's fields.
 and `VOLUTE_RESULT(T, E)`:
 
 ```volute
-divided = extern Pi (a: i32, b: i32) Result(i32, Text) from "host_divided";
+divided = extern Fn (a: i32, b: i32) Result(i32, Text) from "host_divided";
 ```
 
 ```c

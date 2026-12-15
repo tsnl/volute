@@ -396,7 +396,7 @@ class Specializer:
         if found is not None:
             return found
         written = ", ".join(map(describe, params))
-        decl = DataDecl(f"Pi ({written}) {describe(result)}", "closure", self.origin)
+        decl = DataDecl(f"Fn ({written}) {describe(result)}", "closure", self.origin)
         type_ = BuiltinType("Arc", DataType(decl))
         locals_ = (
             Local(0, "$closure", type_),

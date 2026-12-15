@@ -51,7 +51,7 @@ clamp [T: Type] (x: T, lo: T, hi: T) {o: Ord(T)} T =
 
 sum_negated (a: Vec2, b: Vec2) Vec2 = a + -b;
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
 show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 

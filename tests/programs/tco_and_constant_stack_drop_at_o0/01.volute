@@ -9,7 +9,7 @@ sum_and_cow (n: i64, acc: i64, buf: Span(i64)) i64 =
     a
   );
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
 show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 

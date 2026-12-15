@@ -5,7 +5,7 @@ scale (v: Vec2, k: f32) Vec2 = Vec2 { x = v.x * k, y = v.y * k };
 impl _ = Display(Vec2) { display (it) = fmt("({}, {})", it.x, it.y) };
 
 # A typeclass is a function from a type to a struct of functions.
-Area (T: Type) = struct { area: Pi (it: T) f32 };
+Area (T: Type) = struct { area: Fn (T) f32 };
 
 Shape = enum {
   Circle { radius: f32 },

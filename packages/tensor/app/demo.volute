@@ -123,4 +123,4 @@ fd_loop (
     fd_loop(cpu, x, y, dims, base, b1, w2, b2, eps, span.set(grad, i, (lp - lm) / (2.0 * eps)), i + 1)
   );
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

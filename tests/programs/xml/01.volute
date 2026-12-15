@@ -36,4 +36,4 @@ written (value: Option(Text)) Text = match (value) {
   Option(Text).None => "none",
 };
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

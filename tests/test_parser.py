@@ -140,10 +140,10 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(len(nullary.square), 1)
         # A function type's result follows its packs, with no colon, and
         # runs as far right as it can.
-        pi = expect(parse_expr("Pi (a: T, b: T) Pi (c: T) bool"), ast.PiExpr)
+        pi = expect(parse_expr("Fn (a: T, b: T) Fn (c: T) bool"), ast.FnExpr)
         assert pi.round is not None
         self.assertEqual([p.name for p in pi.round], ["a", "b"])
-        self.assertEqual(name_of(expect(pi.result, ast.PiExpr).result), "bool")
+        self.assertEqual(name_of(expect(pi.result, ast.FnExpr).result), "bool")
         curried = expect(
             parse_expr("lambda (E: Type) => lambda (A: Type) => E"), ast.LambdaExpr
         )
@@ -152,7 +152,7 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(pi.curly, ())
         effectful = expect(
             parse_expr(
-                "lambda [T: Type] (f: Pi (x: T) {E | IO} unit, x: T) {E | IO} => f(x)"
+                "lambda [T: Type] (f: Fn (x: T) {E | IO} unit, x: T) {E | IO} => f(x)"
             ),
             ast.LambdaExpr,
         )
@@ -162,8 +162,28 @@ class ParserTests(unittest.TestCase):
         self.assertEqual([p.name for p in effectful.square], ["T"])
         assert effectful.round is not None
         self.assertEqual([p.name for p in effectful.round], ["f", "x"])
-        handed = expect(effectful.round[0].type, ast.PiExpr)
+        handed = expect(effectful.round[0].type, ast.FnExpr)
         self.assertEqual(len(handed.curly), 1)
+        # Parameter names may be omitted in `Fn` round packs, and mixed with
+        # named dependent parameters.
+        unnamed = expect(
+            parse_expr(
+                "Fn [T: Type] (n: usize, T, Arr(T, n), Fn (A) B, struct { x: i32 }, if (b) i32 else f64) Arr(T, n)"
+            ),
+            ast.FnExpr,
+        )
+        assert unnamed.round is not None
+        self.assertEqual(
+            [p.name for p in unnamed.round], ["n", None, None, None, None, None]
+        )
+        self.assertEqual(name_of(unnamed.round[1].type), "T")
+        self.assertIsInstance(unnamed.round[2].type, ast.CallExpr)
+        nested_fn = expect(unnamed.round[3].type, ast.FnExpr)
+        assert nested_fn.round is not None
+        self.assertEqual([p.name for p in nested_fn.round], [None])
+        self.assertEqual(name_of(nested_fn.round[0].type), "A")
+        self.assertIsInstance(unnamed.round[4].type, ast.StructExpr)
+        self.assertIsInstance(unnamed.round[5].type, ast.IfExpr)
         # `!x` is still `not`.
         negated = expect(parse_expr("lambda (x: bool) => !x"), ast.LambdaExpr)
         self.assertIsNone(negated.curly)
@@ -171,7 +191,7 @@ class ParserTests(unittest.TestCase):
 
     def test_structs_enums_and_externs(self) -> None:
         struct = expect(
-            parse_expr("struct { impl eq: Eq(T), lt: Pi (a: T, b: T) bool }"),
+            parse_expr("struct { impl eq: Eq(T), lt: Fn (a: T, b: T) bool }"),
             ast.StructExpr,
         )
         self.assertEqual(
@@ -186,11 +206,11 @@ class ParserTests(unittest.TestCase):
         self.assertEqual([f.name for f in enum.cases[1].fields], ["head", "tail"])
         self.assertIsInstance(parse_expr("extern struct"), ast.ExternStructExpr)
         extern = expect(
-            parse_expr('extern Pi (text: Text) unit from "print"'), ast.ExternExpr
+            parse_expr('extern Fn (text: Text) unit from "print"'), ast.ExternExpr
         )
         self.assertEqual((extern.link_name, extern.is_intrinsic), ("print", False))
         intrinsic = expect(
-            parse_expr('intrinsic Pi [T: Type] (value: T) Arc(T) from "arc_new"'),
+            parse_expr('intrinsic Fn [T: Type] (value: T) Arc(T) from "arc_new"'),
             ast.ExternExpr,
         )
         self.assertTrue(intrinsic.is_intrinsic)
@@ -233,7 +253,7 @@ class ParserTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(shape_of(parse_expr(text)), shape)
         # A function, a function type and an `if` are no operand of an operator.
-        for text in ("1 + if (c) 1 else 2", "a * lambda (x) => x", "f == Pi (x: T) T"):
+        for text in ("1 + if (c) 1 else 2", "a * lambda (x) => x", "f == Fn (x: T) T"):
             with self.subTest(text=text), self.assertRaises(UserError):
                 parse_expr(text)
 
@@ -356,7 +376,7 @@ class ParserTests(unittest.TestCase):
             "  cfg(os = linux, arch = x86_64) host.linux { now }\n"
             "}\n"
             "cfg(os = linux)\n"
-            'now = extern Pi () f64 from "linux_now";\n'
+            'now = extern Fn () f64 from "linux_now";\n'
             "cfg(os = macos)\ncfg(arch = aarch64)\n"
             "derive(Eq)\nPoint = struct { x: i32 };\n"
         )

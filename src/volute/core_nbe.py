@@ -1137,13 +1137,17 @@ def describe_function_type(node: Pi, env: Env) -> str:
         elif param.is_square:
             square.append(f"{variable.name.text}: {describe(type_)}")
         else:
-            round_.append(f"{variable.name.text}: {describe(type_)}")
+            round_.append(
+                describe(type_)
+                if variable.name.text == "_"
+                else f"{variable.name.text}: {describe(type_)}"
+            )
     packs = (
         (f"[{', '.join(square)}] " if square else "")
         + (f"({', '.join(round_)}) " if node.has_round_pack else "")
         + (f"{{{', '.join(curly)}}} " if curly else "")
     )
-    return f"Pi {packs}{describe(evaluate(node.result, inner))}"
+    return f"Fn {packs}{describe(evaluate(node.result, inner))}"
 
 
 def describe_made(type_: Value, case: int, fields: tuple[Value, ...]) -> str:

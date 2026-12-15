@@ -1,4 +1,4 @@
-Convert (T: Type, To: Type) = struct { convert: Pi (it: T) To };
+Convert (T: Type, To: Type) = struct { convert: Fn (it: T) To };
 
 impl _ = Convert(i32, f32) { convert (it) = f32(it) };
 
@@ -8,7 +8,7 @@ impl _ = Convert(i32, i64) { convert (it) = i64(it) };
 
 convert [T: Type, To: Type] (it: T) {c: Convert(T, To)} To = c.convert(it);
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
 show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 

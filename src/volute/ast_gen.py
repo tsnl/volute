@@ -29,6 +29,7 @@ from .ast import (
     FieldPattern,
     File,
     FmtExpr,
+    FnExpr,
     IfExpr,
     Import,
     IncludeBytesExpr,
@@ -44,7 +45,6 @@ from .ast import (
     NameExpr,
     Param,
     PatternNode,
-    PiExpr,
     Program,
     StructExpr,
     UnaryExpr,
@@ -238,8 +238,8 @@ class Builder:
                 return self._block(node)
             case "lambda_expr":
                 return self._lambda(node, None)
-            case "pi_expr":
-                return PiExpr(
+            case "fn_expr":
+                return FnExpr(
                     loc=loc,
                     square=self._square_pack(node),
                     round=self._round_pack(node),
@@ -485,20 +485,11 @@ class Builder:
         pack = node.child_by_field_name("curly")
         if pack is None:
             return None
-        return tuple(self._curly_param(p) for p in pack.children_by_field_name("param"))
+        return tuple(self._param(p) for p in pack.children_by_field_name("param"))
 
     def _param(self, node: tree_sitter.Node) -> Param:
-        name_node = required_child(node, "name")
-        type_node = node.child_by_field_name("type")
-        return Param(
-            loc=self.loc(node),
-            name=node_text(name_node) if name_node.type == "name" else None,
-            type=self.build_expr(type_node) if type_node is not None else None,
-        )
-
-    def _curly_param(self, node: tree_sitter.Node) -> Param:
         name_node = node.child_by_field_name("name")
-        type_node = required_child(node, "type")
+        type_node = node.child_by_field_name("type")
         return Param(
             loc=self.loc(node),
             name=(
@@ -506,7 +497,7 @@ class Builder:
                 if name_node is not None and name_node.type == "name"
                 else None
             ),
-            type=self.build_expr(type_node),
+            type=self.build_expr(type_node) if type_node is not None else None,
         )
 
     def _field_decls(self, node: tree_sitter.Node) -> tuple[FieldDecl, ...]:

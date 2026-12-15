@@ -101,7 +101,7 @@
   "intrinsic"
   "from"
   "lambda"
-  "Pi"
+  "Fn"
 ] @keyword
 
 [

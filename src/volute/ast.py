@@ -34,6 +34,7 @@ __all__ = [
     "FieldPattern",
     "File",
     "FmtExpr",
+    "FnExpr",
     "IfExpr",
     "Import",
     "IncludeBytesExpr",
@@ -49,7 +50,6 @@ __all__ = [
     "NameExpr",
     "Param",
     "PatternNode",
-    "PiExpr",
     "Program",
     "StructExpr",
     "UnaryExpr",
@@ -154,7 +154,7 @@ class Param:
 @dataclass(frozen=True, kw_only=True)
 class LambdaExpr:
     """`lambda [square] (round) {curly} Result => body`. `curly` is `None` when no
-    curly pack is written, so an expected `Pi` type may supply its context.
+    curly pack is written, so an expected `Fn` type may supply its context.
     `self_name` is the name the body calls it by: a function defined in a
     block, as `f (x: i32) i32 = ...;`, sees itself."""
 
@@ -168,8 +168,8 @@ class LambdaExpr:
 
 
 @dataclass(frozen=True, kw_only=True)
-class PiExpr:
-    """`Pi [square] (round) {curly} Result`."""
+class FnExpr:
+    """`Fn [square] (round) {curly} Result`."""
 
     loc: Loc
     square: tuple[Param, ...] = ()
@@ -342,7 +342,7 @@ type ExprNode = (
     LiteralExpr
     | NameExpr
     | LambdaExpr
-    | PiExpr
+    | FnExpr
     | CallExpr
     | FieldExpr
     | IndexExpr

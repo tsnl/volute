@@ -6,11 +6,11 @@ import {
   list
 }
 
-Log = struct { write: Pi (message: Text) unit };
+Log = struct { write: Fn (message: Text) unit };
 
-Clock = struct { now: Pi () i32 };
+Clock = struct { now: Fn () i32 };
 
-Read (n: usize) = struct { read: Pi () Arr(u8, n) };
+Read (n: usize) = struct { read: Fn () Arr(u8, n) };
 
 App = Log | Clock | IO;
 
@@ -21,25 +21,25 @@ greet (name: Text) {Log} unit = write(fmt("Hello, {}\n", name));
 show_item [T: Type] (value: T) {Display(T), Log} unit = write(fmt("{}\n", display(value)));
 
 # Closures preserve `{Log}` and never capture local `impl` handlers.
-later (name: Text) Pi () {Log} unit = lambda () => greet(name);
+later (name: Text) Fn () {Log} unit = lambda () => greet(name);
 
 # Taking an operation as a first-class value keeps `{Log}`.
-pick_write () {log: Log} Pi (s: Text) {Log} unit = log.write;
+pick_write () {log: Log} Fn (s: Text) {Log} unit = log.write;
 
 # Reusable handlers: `console` discharges only `Log`, forwarding `E`.
-console [A: Type, E: Type] (action: Pi () {E | Log} A) {E | IO} A = (
+console [A: Type, E: Type] (action: Fn () {E | Log} A) {E | IO} A = (
   impl _ = Log { write = print };
   action()
 );
 
-with_silent [A: Type, E: Type] (action: Pi () {E | Log} A) {E} A = (
+with_silent [A: Type, E: Type] (action: Fn () {E | Log} A) {E} A = (
   impl _ = silent;
   action()
 );
 
 # Decorating handler: asks outer scope for `Clock` and `outer: Log`.
 with_timestamp [A: Type, E: Type] (
-  action: Pi () {E | Log} A,
+  action: Fn () {E | Log} A,
 ) {E, Clock, outer: Log} A = (
   impl _ = Log {
     write (msg) = outer.write(fmt("[{}] {}", now(), msg)),
@@ -48,13 +48,13 @@ with_timestamp [A: Type, E: Type] (
 );
 
 # Order-independent join of two callbacks with different effects.
-both [E: Type] (f: Pi () {E} unit, g: Pi () {E} unit) {E} unit = (
+both [E: Type] (f: Fn () {E} unit, g: Fn () {E} unit) {E} unit = (
   f();
   g()
 );
 
 # Rightward `|` prevents accidental handling when `E` also contains `Log`.
-run_with_cb [E: Type] (cb: Pi () {E} unit) {E} unit = with_silent(
+run_with_cb [E: Type] (cb: Fn () {E} unit) {E} unit = with_silent(
   lambda () => (
     greet("silenced");
     cb()
@@ -119,7 +119,7 @@ main () {IO} unit = (
       _ = list.map(names, greet);
     ),
   );
-  # 3. `pick_write` returns `Pi (Text) {Log} unit`, dispatched to caller's handler.
+  # 3. `pick_write` returns `Fn (Text) {Log} unit`, dispatched to caller's handler.
   w = (
     impl _ = silent;
     pick_write()

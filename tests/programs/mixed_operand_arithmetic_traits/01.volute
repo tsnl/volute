@@ -29,7 +29,7 @@ square [T: Type] (x: T) {m: Mul(T, T, T)} T = x * x;
 
 fma [A: Type, B: Type, P: Type, C: Type, Out: Type] (x: A, y: B, z: C) {m: Mul(A, B, P), a: Add(P, C, Out)} Out = x * y + z;
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
 show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 

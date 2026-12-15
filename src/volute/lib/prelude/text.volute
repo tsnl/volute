@@ -11,33 +11,33 @@ import {
 Text = struct { bytes: Span(u8) };
 
 # Write UTF-8 text to standard output.
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
 len (it: Text) usize = span.len(it.bytes);
 
 byte (it: Text, index: usize) u8 = it.bytes[index];
 
 # The texts of `parts`, one after another. `fmt` is written with it.
-join = intrinsic Pi [n: usize] (parts: Arr(Text, n)) Text from "text_join";
+join = intrinsic Fn [n: usize] (parts: Arr(Text, n)) Text from "text_join";
 
 # The texts of `parts`, joined in a single allocation.
-join_span = intrinsic Pi (parts: Span(Text)) Text from "text_join_span";
+join_span = intrinsic Fn (parts: Span(Text)) Text from "text_join_span";
 
 concat (a: Text, b: Text) Text = join([a, b]);
 
-text_eq = extern Pi (a: Text, b: Text) bool from "volute_text_eq";
+text_eq = extern Fn (Text, Text) bool from "volute_text_eq";
 
 impl _ = Eq(Text) { eq = text_eq };
 
 impl _ = Ord(Text) {
   eq = Eq(Text) { eq = text_eq },
-  lt = extern Pi (a: Text, b: Text) bool from "volute_text_lt",
+  lt = extern Fn (Text, Text) bool from "volute_text_lt",
 };
 
 # What `fmt` can hold: `fmt("n = {}\n", n)` puts `n`'s `display` where the
 # `{}` is. A type displays itself through its parts:
 # `display (it) = fmt("({}, {})", it.x, it.y)`.
-Display (T: Type) = struct { display: Pi (it: T) Text };
+Display (T: Type) = struct { display: Fn (T) Text };
 
 impl _ = Display(Text) { display (it) = it };
 
@@ -66,10 +66,10 @@ impl _ = Display(f32) { display = format_f32 };
 impl _ = Display(f64) { display = format_f64 };
 
 # The runtime's formatting, with C11's `snprintf`.
-format_i64 = extern Pi (value: i64) Text from "volute_format_i64";
+format_i64 = extern Fn (value: i64) Text from "volute_format_i64";
 
-format_u64 = extern Pi (value: u64) Text from "volute_format_u64";
+format_u64 = extern Fn (value: u64) Text from "volute_format_u64";
 
-format_f32 = extern Pi (value: f32) Text from "volute_format_f32";
+format_f32 = extern Fn (value: f32) Text from "volute_format_f32";
 
-format_f64 = extern Pi (value: f64) Text from "volute_format_f64";
+format_f64 = extern Fn (value: f64) Text from "volute_format_f64";

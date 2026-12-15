@@ -18,4 +18,4 @@ keep [T: Type, U: Type] (_: Box(T), other: U) U = other;
 
 identity [T: Type] (value: T) T = value;
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

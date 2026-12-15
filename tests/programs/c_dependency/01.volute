@@ -1,3 +1,3 @@
-next = extern Pi (count: i32) i32 from "host_counter_next";
+next = extern Fn (count: i32) i32 from "host_counter_next";
 
 main () = if (next(next(1)) == 5) () else trap();

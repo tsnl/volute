@@ -1,4 +1,4 @@
-Combine (T: Type, Rhs: Type, Out: Type) = struct { combine: Pi (it: T, other: Rhs) Out };
+Combine (T: Type, Rhs: Type, Out: Type) = struct { combine: Fn (it: T, other: Rhs) Out };
 
 Vec2 = struct { x: f32, y: f32 };
 
@@ -18,7 +18,7 @@ double_combine [T: Type] (x: T) {c: Combine(T, T, T)} T = combine(x, x);
 
 scale [T: Type] (x: T, s: f32) {c: Combine(T, f32, T)} T = combine(x, s);
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
 show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 

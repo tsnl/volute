@@ -13,6 +13,6 @@ work (count: i32) {IO} = (
   print(fmt("done={}\n", final_n))
 );
 
-print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
 main () {IO} = task.run(task.start(lambda () {IO} => work(100000), task.default_stack_size));

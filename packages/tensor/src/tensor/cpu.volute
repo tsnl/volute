@@ -543,10 +543,10 @@ format_items (
 #
 # libm
 #
-math_exp = extern Pi (x: f32) f32 from "expf";
+math_exp = extern Fn (x: f32) f32 from "expf";
 
-math_log = extern Pi (x: f32) f32 from "logf";
+math_log = extern Fn (x: f32) f32 from "logf";
 
-math_sqrt = extern Pi (x: f32) f32 from "sqrtf";
+math_sqrt = extern Fn (x: f32) f32 from "sqrtf";
 
-math_tanh = extern Pi (x: f32) f32 from "tanhf";
+math_tanh = extern Fn (x: f32) f32 from "tanhf";
