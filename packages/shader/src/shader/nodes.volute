@@ -174,19 +174,8 @@ vector_or_array (element: Ty, count: usize) Ty = match (element) {
   _ => Ty.Array { element = span.only(element), count = count },
 };
 
-kind_named (name: Text) Option(Kind) =
-  if (name == "bool")
-    Option(Kind).Some { value = Kind.Bool }
-  else if (name == "f32")
-    Option(Kind).Some { value = Kind.F32 }
-  else if (name == "i32")
-    Option(Kind).Some { value = Kind.I32 }
-  else if (name == "u32")
-    Option(Kind).Some { value = Kind.U32 }
-  else if (name == "u64")
-    Option(Kind).Some { value = Kind.U64 }
-  else
-    Option(Kind).None;
+# The kind that `kind_name` calls `name`.
+kind_named (name: Text) Option(Kind) = span.find(array.span([Kind.Bool, Kind.F32, Kind.I32, Kind.U32, Kind.U64]), lambda (kind: Kind) => kind_name(kind) == name);
 
 # The kind of a number.
 scalar_kind (ty: Ty) Kind = match (ty) {
