@@ -1,0 +1,15 @@
+# A buffer that the stage writes is read with `read` and the state: indexed
+# without it, it is an error while compiling, no instance of
+# `Index(Rep(Writable(f32)), Rep(u32), _)`.
+
+import {
+  shader
+  shader { Op, Rep, Writable }
+  std.span
+}
+
+main () {IO} = (
+  sums = the(Rep(Writable(f32)), shader.rep(shader.node(Op.Input { slot = 0 }, span.empty(), shader.ty_of(Writable(f32)))));
+  at = the(Rep(u32), shader.rep(shader.node(Op.Input { slot = 1 }, span.empty(), shader.ty_of(u32))));
+  print(shader.shown(span.only(sums[at].node)))
+);

@@ -1,0 +1,103 @@
+# Regions and effects as text: a kernel's loop and branch, a branch that does
+# nothing to the state, the state each region starts from, and reads,
+# stores and loads checked as every access is.
+
+import {
+  shader
+  shader {
+    Op,
+    Ty,
+    Rep,
+    State,
+    Scope,
+    Next,
+    Address,
+    Writable,
+    after,
+    branch,
+    loop,
+    nothing,
+    read,
+    store,
+    unpacked,
+    constant,
+    field,
+    with,
+    zero,
+    lt,
+  }
+  std.span
+}
+
+Sums = struct { input: Address(f32), output: Writable(f32), count: u32 };
+
+Strided = struct { index: u32, total: f32 };
+
+Particle = struct { position: Arr(f32, 3), weight: f32, id: u32 };
+
+main () {IO} = (
+  entry = State { node = shader.node(Op.Entry { stage = 0 }, span.empty(), Ty.State) };
+  print(shown("sums", sums(entry, input(u32, 0), input(Sums, 1)).node));
+  x = input(f32, 2);
+  kept = branch(entry, lt(x, 1.0), lambda (inside: State) => after(inside, x + 1.0), lambda (outside: State) => after(outside, x));
+  print(fmt("a branch that does nothing to the state gives it back: {}\n\n", kept.state == entry));
+  counted = loop(
+    entry,
+    constant(the(u32, 0)),
+    lambda (inside: State, at: Rep(u32)) => Next(u32) { state = inside, next = at + 1, again = lt(at + 1, 4) },
+  );
+  print(fmt("a loop that does nothing to the state gives one of its own: {}\n\n", counted.state != entry));
+  written = input(Writable(f32), 3);
+  at = input(u32, 4);
+  print(shown("a read in an arm, from the state its scope holds", reread(entry, written, at, x).state.node));
+  print(shown("in a loop's body", loop(entry, x, lambda (_: State, y: Rep(f32)) => stepped(written, at, y)).state.node));
+  print(shown("a store, after a read", store(read(entry, written, at).state, written, at, x).node));
+  numbers = input(Address(f32), 5);
+  print(shown("loads at a staged place and at a constant one", (numbers[at] + numbers[constant(the(u32, 7))]).node));
+  print(shown("a particle unpacked from words", the(Rep(Particle), unpacked(input(Address(u32), 6), at)).node))
+);
+
+# The `slot`th value given, a `T`.
+input (T: Type, slot: u32) Rep(T) = shader.rep(shader.node(Op.Input { slot = slot }, span.empty(), shader.ty_of(T)));
+
+shown (title: Text, it: shader.Value) Text = fmt("{}:\n{}\n\n", title, shader.shown(span.only(it)));
+
+# Each invocation sums every 64th number from its own on, and stores twice
+# the sum where it is positive.
+sums (state: State, index: Rep(u32), given: Rep(Sums)) State = (
+  numbers = field(given, "input");
+  summed = loop(
+    state,
+    with(with(zero(Strided), "index", index), "total", constant(the(f32, 0.0))),
+    lambda (inside: State, s: Rep(Strided)) => Next(Strided) {
+      state = inside,
+      next = with(with(s, "index", field(s, "index") + 64), "total", field(s, "total") + numbers[field(s, "index")]),
+      again = lt(field(s, "index") + 64, field(given, "count")),
+    },
+  );
+  total = field(summed.value, "total");
+  stored = branch(
+    summed.state,
+    lt(0.0, total),
+    lambda (positive: State) => after(store(positive, field(given, "output"), index, total * 2.0), nothing()),
+    lambda (other: State) => after(other, nothing()),
+  );
+  stored.state
+);
+
+# The number at `at`, read from the state the region starts from where `x`
+# is below 1.
+reread (state: State, source: Rep(Writable(f32)), at: Rep(u32), x: Rep(f32)) shader.After(f32) = branch(
+  state,
+  lt(x, 1.0),
+  lambda (_: State) => read(region_start(), source, at),
+  lambda (outside: State) => after(outside, x),
+);
+
+# A step of a loop that rereads its number in an arm.
+stepped (source: Rep(Writable(f32)), at: Rep(u32), y: Rep(f32)) {Scope} Next(f32) = (
+  it = reread(region_start(), source, at, y);
+  Next(f32) { state = it.state, next = it.value, again = lt(it.value, 2.0) }
+);
+
+region_start () {s: Scope} State = s.here;

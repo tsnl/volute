@@ -1,7 +1,9 @@
 # Shaders as values: the graph of what a GPU program works out, which the
 # host builds as it runs (doc/shader.md). A `Rep(T)` stands for a `T` that
 # the shader works out; arithmetic, comparisons and parts of one make the
-# nodes of the graph, folding what is known as they are made.
+# nodes of the graph, folding what is known as they are made. Effects take
+# a `State` and give the next, and regions are functions that `branch` and
+# `loop` call.
 
 export {
   Kind,
@@ -66,6 +68,19 @@ export {
   cross,
   normalized,
   length,
+  State,
+  After,
+  after,
+  Scope,
+  branch,
+  Next,
+  loop,
+  nothing,
+  Address,
+  Writable,
+  read,
+  store,
+  unpacked,
 }
 
 import {
@@ -87,6 +102,8 @@ import {
     arrayed,
     element_value,
     replaced_value,
+    place_in,
+    zero_outside,
     Order,
     ordered,
     evaluated,
@@ -246,6 +263,85 @@ normalized [n: usize] (it: Rep(Arr(f32, n))) Rep(Arr(f32, n)) = unary(Function.N
 
 length [n: usize] (it: Rep(Arr(f32, n))) Rep(f32) = rep(applied(Function.Length, span.only(it.node), ty_of(f32)));
 
+# What orders effects: a node of the chain from the stage's entry through
+# every effect, which the shader runs in its order.
+State = struct { node: Value };
+
+# What an effect or a region gives, and the state after it.
+After (T: Type) = struct { state: State, value: Rep(T) };
+
+after [T: Type] (state: State, value: Rep(T)) After(T) = After(T) { state = state, value = value };
+
+# The state that the region being built starts from, which an operation
+# that depends on which invocations run it takes.
+Scope = struct { here: State };
+
+# `then` where `condition` holds and `otherwise` where it does not, each
+# from a state of its own, with it as its region's. A branch whose arms do
+# nothing to the state gives back the state before it, and is a pure value.
+branch [T: Type, E: Type] (
+  state: State,
+  condition: Rep(bool),
+  then: Fn (State) {E | Scope} After(T),
+  otherwise: Fn (State) {E | Scope} After(T),
+) {E} After(T) = (
+  yes_start = arm_start(state, condition, 0);
+  no_start = arm_start(state, condition, 1);
+  yes = in_arm(yes_start, then);
+  no = in_arm(no_start, otherwise);
+  made = node(Op.Branch, array.span([condition.node, state.node, yes.state.node, yes.value.node, no.state.node, no.value.node]), look(yes.value.node).ty);
+  After(T) { state = if (yes.state == yes_start and no.state == no_start) state else state_of(made), value = rep(made) }
+);
+
+# What a loop's body gives: the state and value after one step, and whether
+# to step again.
+Next (S: Type) = struct { state: State, next: Rep(S), again: Rep(bool) };
+
+# `start`, stepped until `again` does not hold: the body runs at least once,
+# from a state of its own, with it as its region's. A loop gives a state of
+# its own, so no two loops' bodies start from one state.
+loop [S: Type, E: Type] (state: State, start: Rep(S), step: Fn (State, Rep(S)) {E | Scope} Next(S)) {E} After(S) = (
+  top = State { node = node(Op.Top, array.span([state.node, start.node]), Ty.State) };
+  stepped = (
+    impl _ = Scope { here = top };
+    step(top, rep(node(Op.Carried, span.only(top.node), look(start.node).ty)))
+  );
+  made = node(Op.Loop, array.span([state.node, start.node, stepped.state.node, stepped.next.node, stepped.again.node]), look(start.node).ty);
+  After(S) { state = state_of(made), value = rep(made) }
+);
+
+# What a region that gives nothing gives.
+nothing () Rep(unit) = zero(unit);
+
+# A buffer that the stage reads and does not write, by its device address,
+# and how many `T`s it has.
+Address (T: Type) = struct { raw: u64, count: u32, of: Phantom(T) };
+
+# A buffer that the stage writes.
+Writable (T: Type) = struct { raw: u64, count: u32, of: Phantom(T) };
+
+# The `T` at `at` of a buffer the stage writes, after `state`, read as every
+# access is.
+read [T: Type] (state: State, source: Rep(Writable(T)), at: Rep(u32)) After(T) = (
+  place = place_in(at.node, field(source, "count").node);
+  made = node(Op.Read, array.span([state.node, field(source, "raw").node, place.at]), ty_of(T));
+  After(T) { state = state_of(made), value = rep(zero_outside(place, made)) }
+);
+
+# `value` stored at `at` of a buffer, after `state`, where `at` is in it: a
+# branch on `at < count`.
+store [T: Type] (state: State, to: Rep(Writable(T)), at: Rep(u32), value: Rep(T)) State = branch(
+  state,
+  lt(at, field(to, "count")),
+  lambda (inside: State) => after(State { node = node(Op.Store, array.span([inside.node, field(to, "raw").node, at.node, value.node]), Ty.State) }, nothing()),
+  lambda (outside: State) => after(outside, nothing()),
+).state;
+
+# A `T` from a buffer of words, from the word `at` on: each number from the
+# word that its offset puts it at, as `std.reflect` lays `T` out. Its
+# numbers are `f32`s, `i32`s and `u32`s, a word each.
+unpacked [T: Type] (words: Rep(Address(u32)), at: Rep(u32)) Rep(T) = rep(unpacked_value(words, at, ty_of(T)));
+
 #
 # Operators
 #
@@ -319,14 +415,39 @@ impl _ [T: Type] {Number(T)} = Compare(T, Rep(T)) { compared (f, a, b) = rep(app
 # An element at a place the host knows, which is in the array.
 impl _ [T: Type, n: usize] = Index(Rep(Arr(T, n)), usize, Rep(T)) { index (it, at) = if (at >= n) trap() else rep(part_value(it.node, at)) };
 
-# An element at a place that only the shader knows, read as a buffer's is:
-# at `min(at, n - 1)`, and zero past the end.
+# An element at a place that only the shader knows, read as every access
+# is: at `at` where it is in the array, and else at 0, giving zero.
 impl _ [T: Type, n: usize] = Index(Rep(Arr(T, n)), Rep(u32), Rep(T)) { index (it, at) = rep(element_value(it.node, at.node, n)) };
+
+# A `T` of a buffer that nothing in the dispatch writes, a pure value, read
+# as every access is.
+impl _ [T: Type] = Index(Rep(Address(T)), Rep(u32), Rep(T)) {
+  index (source, at) = (
+    place = place_in(at.node, field(source, "count").node);
+    rep(zero_outside(place, node(Op.Load, array.span([field(source, "raw").node, place.at]), ty_of(T))))
+  ),
+};
 
 # `f` of `a` and `b`, a value of `a`'s type.
 binary [T: Type] (f: Function, a: Rep(T), b: Value) Rep(T) = rep(applied(f, array.span([a.node, b]), look(a.node).ty));
 
 unary [T: Type] (f: Function, it: Rep(T)) Rep(T) = rep(applied(f, span.only(it.node), look(it.node).ty));
+
+#
+# Regions
+#
+impl _ = Eq(State) { eq (a, b) = a.node == b.node };
+
+# The state that an arm of a branch starts from: the first arm's `side` is 0.
+arm_start (state: State, condition: Rep(bool), side: u32) State = State { node = node(Op.Arm { side = side }, array.span([condition.node, state.node]), Ty.State) };
+
+in_arm [T: Type, E: Type] (start: State, body: Fn (State) {E | Scope} After(T)) {E} After(T) = (
+  impl _ = Scope { here = start };
+  body(start)
+);
+
+# The state after a region or an effect that gives a value.
+state_of (made: Value) State = State { node = node(Op.StateOf, span.only(made), Ty.State) };
 
 #
 # Walks of a layout
@@ -346,3 +467,36 @@ lerped (a: Value, b: Value, t: Value) Value = (
 
 # A value of the type of `whole`, made of `count` parts.
 rebuilt (whole: Value, count: usize, part: Fn (index: usize) Value) Value = node(Op.Composite, span.build(count, part), look(whole).ty);
+
+unpacked_value (words: Rep(Address(u32)), at: Rep(u32), ty: Ty) Value = match (ty) {
+  Ty.Scalar { kind } => word_as(words[at].node, kind),
+  Ty.Vector { kind, count } => unpacked_parts(words, at, ty, span.alloc(count, Ty.Scalar { kind = kind }), span.build(count, lambda (index: usize) => index)),
+  Ty.Array { element, count } => unpacked_parts(words, at, ty, span.alloc(count, element[0]), span.build(count, lambda (index: usize) => words_in(element[0]) * index)),
+  Ty.Struct { parts, offsets } => unpacked_parts(words, at, ty, parts, span.map(offsets, lambda (offset: usize) => offset / 4)),
+  _ => zero_value(ty),
+};
+
+# A value of `ty` of `parts`, each from the word its offset puts it at.
+unpacked_parts (words: Rep(Address(u32)), at: Rep(u32), ty: Ty, parts: Span(Ty), offsets: Span(usize)) Value = node(
+  Op.Composite,
+  span.build(span.len(parts), lambda (index: usize) => unpacked_value(words, at + u32(offsets[index]), parts[index])),
+  ty,
+);
+
+# A word as a number of `kind`, whose bits it is: a `bool` or a `u64` is not
+# a word.
+word_as (word: Value, kind: Kind) Value = match (kind) {
+  Kind.U32 => word,
+  Kind.F32 => applied(Function.Bitcast { to = kind }, span.only(word), Ty.Scalar { kind = kind }),
+  Kind.I32 => applied(Function.Bitcast { to = kind }, span.only(word), Ty.Scalar { kind = kind }),
+  _ => trap(),
+};
+
+# How many words a value of `ty` takes.
+words_in (ty: Ty) usize = match (ty) {
+  Ty.Scalar => 1,
+  Ty.Vector { count } => count,
+  Ty.Array { element, count } => words_in(element[0]) * count,
+  Ty.Struct { size } => size / 4,
+  _ => 0,
+};
