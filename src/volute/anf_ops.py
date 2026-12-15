@@ -1,6 +1,6 @@
 """Shared ANF statement traversal, liveness helpers, and operand effect queries."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 
@@ -50,18 +50,22 @@ from .anf import (
 
 __all__ = [
     "EMPTY_RAW",
+    "Block",
     "RawOwners",
     "RetShape",
+    "Tail",
     "block_terminates",
     "box_size_key",
-    "call_facts",
     "effect",
-    "iter_stmts",
+    "extern_names_of",
     "join_branches",
+    "live_rc_of",
+    "map_tails",
     "owning_locals",
     "ret_shape",
     "scan_raw_owners",
     "stmt_diverges",
+    "tails",
     "with_live_rc",
 ]
 
@@ -71,7 +75,18 @@ __all__ = [
 #
 
 
+type Block = tuple[Stmt, ...]
 type RetShape = tuple[str, ValType | None]
+
+
+@dataclass(frozen=True)
+class Tail:
+    """The end of one path: the statements that ran before its last block, that
+    block, and the local that holds the function's result after it."""
+
+    before: Block
+    block: Block
+    target: int | None
 
 
 @dataclass(frozen=True)
@@ -101,23 +116,57 @@ class Effect:
         return (*self.owned, *self.borrowed)
 
 
-def iter_stmts(stmts: tuple[Stmt, ...]) -> list[Stmt]:
-    out: list[Stmt] = []
-    for stmt in stmts:
-        out.append(stmt)
-        if isinstance(stmt, If):
-            out.extend(iter_stmts(stmt.then))
-            out.extend(iter_stmts(stmt.otherwise))
-    return out
+def extern_names_of(program: Program) -> frozenset[str]:
+    return frozenset(e.name for e in program.externs)
 
 
-def call_facts(program: Program) -> tuple[frozenset[str], frozenset[str]]:
-    """The names of the externs, and of every callee that never returns."""
-    callees = (*program.functions, *program.externs)
-    return (
-        frozenset(e.name for e in program.externs),
-        frozenset(c.name for c in callees if c.returns_never),
-    )
+def map_tails(
+    body: Block,
+    ret_slot: int | None,
+    leaf: Callable[[Tail], Block],
+    *,
+    in_tail: bool,
+) -> Block:
+    """`body` with `leaf` applied to each of its tails. A `Return`, or a `Move`
+    into the result, is left out after a tail that now ends the function."""
+
+    def visit(before: Block, block: Block, target: int | None, in_tail: bool) -> Block:
+        match block[-1] if block else None:
+            case Return(value=value) as last:
+                result = ret_slot if ret_slot is not None else value
+                return ended(visit(before, block[:-1], result, True), last)
+            case _ if not in_tail:
+                return block
+            case If(cond=cond, then=yes, otherwise=no):
+                inner = (*before, *block[:-1])
+                return (
+                    *block[:-1],
+                    If(
+                        cond,
+                        visit(inner, yes, target, True),
+                        visit(inner, no, target, True),
+                    ),
+                )
+            case Move(dst=dst, src=src) as last if dst == target:
+                return ended(visit(before, block[:-1], src, True), last)
+            case _:
+                return leaf(Tail(before, block, target))
+
+    def ended(block: Block, last: Stmt) -> Block:
+        return block if block_terminates(block) else (*block, last)
+
+    return visit((), body, None, in_tail)
+
+
+def tails(body: Block, ret_slot: int | None, *, in_tail: bool) -> list[Tail]:
+    found: list[Tail] = []
+
+    def keep(tail: Tail) -> Block:
+        found.append(tail)
+        return tail.block
+
+    map_tails(body, ret_slot, keep, in_tail=in_tail)
+    return found
 
 
 def ret_shape(fn: Function) -> RetShape:
@@ -139,10 +188,8 @@ def owning_locals(
     }
 
 
-def stmt_diverges(stmt: Stmt, never_callees: frozenset[str]) -> bool:
-    return (isinstance(stmt, Call) and stmt.callee in never_callees) or (
-        isinstance(stmt, Await) and stmt.returns_never
-    )
+def stmt_diverges(stmt: Stmt) -> bool:
+    return isinstance(stmt, Call | Await) and stmt.returns_never
 
 
 def box_size_key(boxes: tuple[BoxDesc, ...], box_id: int) -> tuple[int, int]:
@@ -225,17 +272,15 @@ def join_branches(
     return If(cond, (*drop_yes, *yes), (*drop_no, *no)), set(live_yes | live_no)
 
 
-def block_terminates(stmts: tuple[Stmt, ...], never_callees: frozenset[str]) -> bool:
+def block_terminates(stmts: Block) -> bool:
     for stmt in stmts:
         match stmt:
             case Unreachable() | Return() | TailCall():
                 return True
-            case _ if stmt_diverges(stmt, never_callees):
+            case _ if stmt_diverges(stmt):
                 return True
             case If(then=yes, otherwise=no):
-                if block_terminates(yes, never_callees) and block_terminates(
-                    no, never_callees
-                ):
+                if block_terminates(yes) and block_terminates(no):
                     return True
             case _:
                 pass
@@ -309,12 +354,23 @@ def effect(
             return Effect()
 
 
-def with_live_rc(stmt: Stmt, live_rc: tuple[int, ...]) -> Stmt:
+def live_rc_of(stmt: Stmt) -> tuple[int, ...] | None:
+    """The locals `stmt` says it holds while it runs, if it can unwind."""
     match stmt:
-        case Call() | Await() | TaskRun() | ContResume():
-            return replace(stmt, live_rc=live_rc)
+        case (
+            Call(live_rc=live_rc)
+            | CallInto(live_rc=live_rc)
+            | Await(live_rc=live_rc)
+            | TaskRun(live_rc=live_rc)
+            | ContResume(live_rc=live_rc)
+        ):
+            return live_rc
         case _:
-            return stmt
+            return None
+
+
+def with_live_rc(stmt: Stmt, live_rc: tuple[int, ...]) -> Stmt:
+    return stmt if live_rc_of(stmt) is None else replace(stmt, live_rc=live_rc)
 
 
 #

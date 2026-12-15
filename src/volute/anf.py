@@ -1,5 +1,6 @@
 """ANF IR datatypes (`anf.Program`): layouts, RC plans, and ANF statements."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -68,6 +69,7 @@ __all__ = [
     "ValType",
     "WriteArcHole",
     "align_up",
+    "statements",
 ]
 
 
@@ -81,6 +83,15 @@ PTR_SIZE = 8
 
 def align_up(offset: int, align: int) -> int:
     return (offset + align - 1) & ~(align - 1) if align > 1 else offset
+
+
+def statements(body: Iterable[Stmt]) -> Iterable[Stmt]:
+    """Every statement in `body`, flattening nested `If` arms."""
+    for stmt in body:
+        yield stmt
+        if isinstance(stmt, If):
+            yield from statements(stmt.then)
+            yield from statements(stmt.otherwise)
 
 
 #
@@ -487,6 +498,7 @@ class Call:
     callee: str
     args: tuple[int, ...]
     live_rc: tuple[int, ...] = ()
+    returns_never: bool = False
 
 
 @dataclass(frozen=True)

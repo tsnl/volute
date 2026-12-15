@@ -65,14 +65,14 @@ from .anf import (
     Unreachable,
     ValType,
     align_up,
+    statements,
 )
-from .anf_ops import iter_stmts
 from .anf_perceus import apply_perceus
 from .anf_verify import verify
 from .excepts import InternalError, UserError
 from .source import Loc
 
-__all__ = ["iter_stmts", "lower", "verify"]
+__all__ = ["lower", "verify"]
 
 
 #
@@ -625,7 +625,14 @@ class FnLowerer:
             case mono.Call(callee=callee, arguments=arguments):
                 arg_ids = self._lower_arg_list(arguments)
                 is_never = node.type == mono.NEVER
-                self.emit(Call(None if is_never else dst, callee, arg_ids))
+                self.emit(
+                    Call(
+                        None if is_never else dst,
+                        callee,
+                        arg_ids,
+                        returns_never=is_never,
+                    )
+                )
                 if is_never:
                     raise Diverged
             case mono.Await(callee=callee, arguments=arguments):
@@ -970,14 +977,6 @@ def suspending_functions(functions: Iterable[Function]) -> frozenset[str]:
                 suspending.add(caller)
                 pending.append(caller)
     return frozenset(suspending)
-
-
-def statements(body: Iterable[Stmt]) -> Iterable[Stmt]:
-    for stmt in body:
-        yield stmt
-        if isinstance(stmt, If):
-            yield from statements(stmt.then)
-            yield from statements(stmt.otherwise)
 
 
 PRIM_LAYOUT: Mapping[vocab.PrimitiveType, tuple[ValType, int]] = {

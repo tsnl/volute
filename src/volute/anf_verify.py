@@ -3,10 +3,6 @@
 from collections import Counter
 
 from .anf import (
-    Await,
-    Call,
-    CallInto,
-    ContResume,
     Drop,
     Function,
     If,
@@ -15,14 +11,14 @@ from .anf import (
     Return,
     Stmt,
     TailCall,
-    TaskRun,
     Unreachable,
 )
 from .anf_ops import (
     EMPTY_RAW,
     RawOwners,
-    call_facts,
     effect,
+    extern_names_of,
+    live_rc_of,
     owning_locals,
     scan_raw_owners,
     stmt_diverges,
@@ -39,7 +35,7 @@ __all__ = ["verify"]
 
 def verify(program: Program) -> None:
     """Statically verify Perceus ownership balance on every path of every ANF function."""
-    extern_names, never_callees = call_facts(program)
+    extern_names = extern_names_of(program)
     borrowed_by_fn = {
         fn.name: frozenset(
             idx for idx, pid in enumerate(fn.param_locals) if pid in fn.borrowed_params
@@ -47,7 +43,7 @@ def verify(program: Program) -> None:
         for fn in program.functions
     }
     for fn in program.functions:
-        verify_function(fn, extern_names, never_callees, borrowed_by_fn)
+        verify_function(fn, extern_names, borrowed_by_fn)
 
 
 #
@@ -58,7 +54,6 @@ def verify(program: Program) -> None:
 def verify_function(
     fn: Function,
     extern_names: frozenset[str],
-    never_callees: frozenset[str],
     borrowed_by_fn: dict[str, frozenset[int]],
 ) -> None:
     borrowed_lids = frozenset(fn.borrowed_params)
@@ -137,19 +132,13 @@ def verify_function(
                     if s not in owning:
                         fail(f"Retain on non-owning local {s}")
                     cur[s] += 1
-                case (
-                    Call(live_rc=live_rc)
-                    | CallInto(live_rc=live_rc)
-                    | Await(live_rc=live_rc)
-                    | TaskRun(live_rc=live_rc)
-                    | ContResume(live_rc=live_rc)
-                ) if Counter(live_rc) != cur:
-                    fail(
-                        f"{type(stmt).__name__} live_rc={live_rc} != live={sorted(cur)}"
-                    )
+                case _ if (held := live_rc_of(stmt)) is not None and (
+                    Counter(held) != cur
+                ):
+                    fail(f"{type(stmt).__name__} live_rc={held} != live={sorted(cur)}")
                 case _:
                     pass
-            if stmt_diverges(stmt, never_callees):
+            if stmt_diverges(stmt):
                 return None
             for d in eff.defs:
                 produce(cur, d)

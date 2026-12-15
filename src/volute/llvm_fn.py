@@ -297,8 +297,15 @@ class FunctionEmitter:
                     self._emit_span_subspan(d, s, start_lid, len_lid, span_id)
                 case anf.SpanSet(d, s, idx_lid, val_lid, span_id):
                     self._emit_span_set(d, s, idx_lid, val_lid, span_id)
-                case anf.Call(d, callee, args, live_rc):
-                    self._emit_call(d, callee, args, tail=False, live_rc=live_rc)
+                case anf.Call(d, callee, args, live_rc, returns_never):
+                    self._emit_call(
+                        d,
+                        callee,
+                        args,
+                        tail=False,
+                        live_rc=live_rc,
+                        returns_never=returns_never,
+                    )
                 case anf.TailCall(callee, args):
                     self._emit_call(self.fn.ret_slot, callee, args, tail=True)
                 case anf.WriteArcHole(
@@ -710,6 +717,7 @@ class FunctionEmitter:
         *,
         tail: bool,
         live_rc: tuple[int, ...] = (),
+        returns_never: bool = False,
     ) -> None:
         b = self.b
         is_extern = callee in self.rt.extern_names
@@ -740,7 +748,7 @@ class FunctionEmitter:
                 cconv=cconv,
                 tail=self.rt.non_tail_marker(callee),
             )
-        if callee in self.rt.never_callees:
+        if returns_never:
             b.unreachable()
         elif dst is not None and callee not in self.rt.aggregate_results:
             self._store_local(dst, res)

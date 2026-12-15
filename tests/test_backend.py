@@ -553,7 +553,7 @@ class BackendTests(unittest.TestCase):
         )
         joins = [
             s
-            for s in anf_gen.iter_stmts(fmt_main.body)
+            for s in anf.statements(fmt_main.body)
             if isinstance(s, anf.Call) and s.callee == "$text_join"
         ]
         self.assertEqual(len(joins), 1)
@@ -1725,7 +1725,7 @@ class BackendTests(unittest.TestCase):
         # `array.span(arr)` of an `Arr(f32, 2)` made a `Span(f32)`.
         main = next(fn for fn in program.functions if fn.name == "main")
         to_span = next(
-            s for s in anf_gen.iter_stmts(main.body) if isinstance(s, anf.ArrayToSpan)
+            s for s in anf.statements(main.body) if isinstance(s, anf.ArrayToSpan)
         )
         self.assertIsInstance(main.locals[to_span.dst].layout.rc, anf.RcSpan)
         # Built-in generic arity, kind, opacity, reserved-name and orphan checks.
@@ -2446,7 +2446,7 @@ class BackendTests(unittest.TestCase):
         self.assertTrue(
             any(
                 isinstance(s, anf.ConstArc)
-                for s in anf_gen.iter_stmts(by_name["main"].body)
+                for s in anf.statements(by_name["main"].body)
             )
         )
         # TRMC `$into` variants generated with `WriteArcHole(..., reuse=...)` + `TailCall`.
@@ -2458,7 +2458,7 @@ class BackendTests(unittest.TestCase):
             "odd_map$into",
         ):
             self.assertIn(fn_name, by_name)
-            stmts = list(anf_gen.iter_stmts(by_name[fn_name].body))
+            stmts = list(anf.statements(by_name[fn_name].body))
             self.assertTrue(any(isinstance(s, anf.DropReuse) for s in stmts))
             self.assertTrue(
                 any(
@@ -2469,7 +2469,7 @@ class BackendTests(unittest.TestCase):
             self.assertTrue(any(isinstance(s, anf.TailCall) for s in stmts))
         # `inc_tree` also TRMC-specializes its right spine (`inc_tree$into`), reusing
         # `DropReuse` tokens via BOTH `AllocArc(reuse=...)` (Leaf) and `WriteArcHole(reuse=...)` (Node)!
-        inc_stmts = list(anf_gen.iter_stmts(by_name["inc_tree$into"].body))
+        inc_stmts = list(anf.statements(by_name["inc_tree$into"].body))
         self.assertTrue(any(isinstance(s, anf.DropReuse) for s in inc_stmts))
         self.assertTrue(
             any(isinstance(s, anf.AllocArc) and s.reuse is not None for s in inc_stmts)
@@ -2508,14 +2508,12 @@ class BackendTests(unittest.TestCase):
         mix_fn = b_fns["mix"]
         self.assertEqual(sum_fn.borrowed_params, (sum_fn.param_locals[0],))
         self.assertTrue(
-            any(isinstance(s, anf.TailCall) for s in anf_gen.iter_stmts(sum_fn.body))
+            any(isinstance(s, anf.TailCall) for s in anf.statements(sum_fn.body))
         )
         self.assertEqual(mix_fn.borrowed_params, (mix_fn.param_locals[0],))
         # Calling `sum_at(s, ...)` twice retains nothing; only `mix(s, s)` retains, once.
         main_retains = [
-            s
-            for s in anf_gen.iter_stmts(b_fns["main"].body)
-            if isinstance(s, anf.Retain)
+            s for s in anf.statements(b_fns["main"].body) if isinstance(s, anf.Retain)
         ]
         self.assertEqual(len(main_retains), 1)
 
@@ -2653,7 +2651,7 @@ class BackendTests(unittest.TestCase):
         self.assertTrue(
             any(
                 isinstance(s, anf.TailCall)
-                for s in anf_gen.iter_stmts(by_name["spin"].body)
+                for s in anf.statements(by_name["spin"].body)
             )
         )
         ir_text = llvm_gen.emit(never_prog).ir

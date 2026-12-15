@@ -342,7 +342,11 @@ def win64_tail_plan(program: anf.Program) -> tuple[dict[str, int], dict[str, int
         if fn.export is not None:
             continue
         slots[fn.name] = win64_arg_slots(fn)
-        edges[fn.name] = tail_callees(fn.body)
+        edges[fn.name] = {
+            stmt.callee
+            for stmt in anf.statements(fn.body)
+            if isinstance(stmt, anf.TailCall)
+        }
     pad: dict[str, int] = {}
     for scc in strongly_connected_components(edges):
         if len(scc) < 2:
@@ -363,20 +367,6 @@ def win64_arg_slots(fn: anf.Function) -> int:
         decl = fn.locals[pid]
         total += 1 if decl.storage == "scalar" else agg_param_slots(decl.layout)
     return total
-
-
-def tail_callees(stmts: tuple[anf.Stmt, ...]) -> set[str]:
-    callees: set[str] = set()
-    for stmt in stmts:
-        match stmt:
-            case anf.TailCall(callee=callee):
-                callees.add(callee)
-            case anf.If(then=then, otherwise=otherwise):
-                callees.update(tail_callees(then))
-                callees.update(tail_callees(otherwise))
-            case _:
-                pass
-    return callees
 
 
 def strongly_connected_components(

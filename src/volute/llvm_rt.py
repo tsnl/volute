@@ -50,7 +50,6 @@ class Runtime:
     constants: dict[tuple[bytes, int], ir.GlobalVariable] = field(default_factory=dict)
     aggregate_results: set[str] = field(default_factory=set)
     extern_names: set[str] = field(default_factory=set)
-    never_callees: set[str] = field(default_factory=set)
     calm_callees: set[str] = field(default_factory=set)
     win64_slots: dict[str, int] = field(default_factory=dict)
     win64_pad: dict[str, int] = field(default_factory=dict)
@@ -67,16 +66,12 @@ class Runtime:
         for fn in self.program.functions:
             if fn.ret_slot is not None:
                 self.aggregate_results.add(fn.name)
-            if fn.returns_never:
-                self.never_callees.add(fn.name)
             if fn.never_suspends:
                 self.calm_callees.add(fn.name)
         for ext in self.program.externs:
             self.extern_names.add(ext.name)
             if ext.returns_aggregate:
                 self.aggregate_results.add(ext.name)
-            if ext.returns_never:
-                self.never_callees.add(ext.name)
 
     def declare_functions(self) -> None:
         for fn in self.program.functions:

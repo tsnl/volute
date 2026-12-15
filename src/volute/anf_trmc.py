@@ -9,25 +9,25 @@ from .anf import (
     Call,
     CallInto,
     Function,
-    If,
     Layout,
     LocalDecl,
-    Move,
     RcArc,
     Return,
-    Stmt,
     StoreArc,
     TailCall,
     Unreachable,
     WriteArcHole,
+    statements,
 )
 from .anf_ops import (
     EMPTY_RAW,
-    RawOwners,
-    iter_stmts,
+    Block,
+    Tail,
+    map_tails,
     owning_locals,
     scan_raw_owners,
     stmt_diverges,
+    tails,
 )
 
 __all__ = ["specialize_trmc"]
@@ -38,10 +38,7 @@ __all__ = ["specialize_trmc"]
 #
 
 
-def specialize_trmc(
-    functions: tuple[Function, ...],
-    never_callees: frozenset[str],
-) -> tuple[Function, ...]:
+def specialize_trmc(functions: tuple[Function, ...]) -> tuple[Function, ...]:
     """Generate `$into` TRMC variants for recursive `Arc(T)`-returning tail-constructor functions."""
     eligible: dict[str, int] = {}
     for fn in functions:
@@ -58,14 +55,12 @@ def specialize_trmc(
     for name, bid in eligible.items():
         fn = by_name[name]
         owning = owning_locals(fn, frozenset(fn.borrowed_params))
-        hits = has_trmc_site(
-            fn, fn.body, None, bid, eligible, owning, EMPTY_RAW, in_tail=True
-        )
+        hits = trmc_callees(fn, bid, eligible, owning)
         if hits:
             trmc_edges[name] = hits
         tc_hits = {
             s.callee
-            for s in iter_stmts(fn.body)
+            for s in statements(fn.body)
             if isinstance(s, TailCall) and eligible.get(s.callee) == bid
         }
         edges = hits | tc_hits
@@ -112,9 +107,7 @@ def specialize_trmc(
         if fn.name not in trmc_fns:
             out.append(fn)
             continue
-        wrapper, into_fn = build_trmc_pair(
-            fn, trmc_fns[fn.name], trmc_fns, never_callees
-        )
+        wrapper, into_fn = build_trmc_pair(fn, trmc_fns[fn.name], trmc_fns)
         out.append(wrapper)
         extra.append(into_fn)
     return tuple(out + extra)
@@ -126,10 +119,7 @@ def specialize_trmc(
 
 
 def build_trmc_pair(
-    fn: Function,
-    box_id: int,
-    trmc_fns: dict[str, int],
-    never_callees: frozenset[str],
+    fn: Function, box_id: int, trmc_fns: dict[str, int]
 ) -> tuple[Function, Function]:
     """Split `fn` into an unwind-safe wrapper and an O(1)-stack `fn$into(out_ptr, ...)`."""
     into_name = f"{fn.name}$into"
@@ -153,82 +143,39 @@ def build_trmc_pair(
         owning.add(lid)
         return lid
 
-    def rewrite_tail(
-        stmts: tuple[Stmt, ...],
-        target: int | None,
-        raw_owners: RawOwners,
-        *,
-        in_tail: bool,
-        emit_store: bool,
-    ) -> tuple[Stmt, ...]:
-        if not stmts:
-            if emit_store and target is not None:
-                return (StoreArc(out_ptr, target), Return(None))
-            return stmts
-        last = stmts[-1]
-        if isinstance(last, Return):
-            assert last.value is not None
-            return rewrite_tail(
-                stmts[:-1],
-                last.value,
-                raw_owners,
-                in_tail=True,
-                emit_store=True,
-            )
-        if not in_tail:
-            return stmts
-        if isinstance(last, If):
-            raw_before, _ = scan_raw_owners(stmts[:-1], raw_owners, owning)
-            yes = rewrite_tail(
-                last.then, target, raw_before, in_tail=True, emit_store=emit_store
-            )
-            no = rewrite_tail(
-                last.otherwise, target, raw_before, in_tail=True, emit_store=emit_store
-            )
-            return (*stmts[:-1], If(last.cond, yes, no))
-        if isinstance(last, TailCall):
-            if trmc_fns.get(last.callee) == box_id:
+    def into_tail(tail: Tail) -> Block:
+        block, target = tail.block, tail.target
+        match block:
+            case (*before, TailCall(callee=callee, args=args)) if (
+                trmc_fns.get(callee) == box_id
+            ):
+                return (*before, TailCall(f"{callee}$into", (out_ptr, *args)))
+            case (*before, TailCall(callee=callee, args=args)):
+                tmp = fresh_res()
                 return (
-                    *stmts[:-1],
-                    TailCall(f"{last.callee}$into", (out_ptr, *last.args)),
+                    *before,
+                    Call(tmp, callee, args, live_rc=()),
+                    StoreArc(out_ptr, tmp),
+                    Return(None),
                 )
-            tmp = fresh_res()
-            return (
-                *stmts[:-1],
-                Call(tmp, last.callee, last.args, live_rc=()),
-                StoreArc(out_ptr, tmp),
-                Return(None),
-            )
-        if isinstance(last, Unreachable) or stmt_diverges(last, never_callees):
-            return stmts
-        if isinstance(last, Move) and target is not None and last.dst == target:
-            return rewrite_tail(
-                stmts[:-1],
-                last.src,
-                raw_owners,
-                in_tail=True,
-                emit_store=emit_store,
-            )
-        if target is not None and len(stmts) >= 3:
-            raw_before, _ = scan_raw_owners(stmts[:-3], raw_owners, owning)
-            matched = match_trmc_site(
-                fn, stmts, target, box_id, trmc_fns, owning, raw_before
-            )
-            if matched is not None:
-                call, tag, other_fields, hole_off, tok = matched
-                next_out = fresh_ptr()
-                return (
-                    *stmts[:-3],
-                    WriteArcHole(
-                        next_out, out_ptr, box_id, tag, other_fields, hole_off, tok
-                    ),
-                    TailCall(f"{call.callee}$into", (next_out, *call.args)),
-                )
-        if emit_store and target is not None:
-            return (*stmts, StoreArc(out_ptr, target), Return(None))
-        return stmts
+            case (*_, last) if isinstance(last, Unreachable) or stmt_diverges(last):
+                return block
+            case _:
+                pass
+        if target is None:
+            return block
+        matched = match_trmc_site(fn, tail, box_id, trmc_fns, owning)
+        if matched is None:
+            return (*block, StoreArc(out_ptr, target), Return(None))
+        call, tag, other_fields, hole_off, tok = matched
+        next_out = fresh_ptr()
+        return (
+            *block[:-3],
+            WriteArcHole(next_out, out_ptr, box_id, tag, other_fields, hole_off, tok),
+            TailCall(f"{call.callee}$into", (next_out, *call.args)),
+        )
 
-    into_body = rewrite_tail(fn.body, None, EMPTY_RAW, in_tail=True, emit_store=False)
+    into_body = map_tails(fn.body, fn.ret_slot, into_tail, in_tail=True)
     into_fn = Function(
         name=into_name,
         locals=tuple(locals_list),
@@ -276,78 +223,23 @@ def build_trmc_pair(
     return wrapper, into_fn
 
 
-def has_trmc_site(
-    fn: Function,
-    stmts: tuple[Stmt, ...],
-    target: int | None,
-    box_id: int,
-    eligible: dict[str, int],
-    owning: set[int],
-    raw_owners: RawOwners,
-    *,
-    in_tail: bool = False,
+def trmc_callees(
+    fn: Function, box_id: int, eligible: dict[str, int], owning: set[int]
 ) -> set[str]:
     """Return TRMC callee names used in box-last-field tail constructor positions."""
-    if not stmts:
-        return set()
-    last = stmts[-1]
-    if isinstance(last, Return):
-        if last.value is None:
-            return set()
-        return has_trmc_site(
-            fn,
-            stmts[:-1],
-            last.value,
-            box_id,
-            eligible,
-            owning,
-            raw_owners,
-            in_tail=True,
-        )
-    if not in_tail:
-        return set()
-    if isinstance(last, If):
-        raw_before, _ = scan_raw_owners(stmts[:-1], raw_owners, owning)
-        return has_trmc_site(
-            fn, last.then, target, box_id, eligible, owning, raw_before, in_tail=True
-        ) | has_trmc_site(
-            fn,
-            last.otherwise,
-            target,
-            box_id,
-            eligible,
-            owning,
-            raw_before,
-            in_tail=True,
-        )
-    if target is None:
-        return set()
-    if isinstance(last, Move) and last.dst == target:
-        return has_trmc_site(
-            fn,
-            stmts[:-1],
-            last.src,
-            box_id,
-            eligible,
-            owning,
-            raw_owners,
-            in_tail=True,
-        )
-    if len(stmts) < 3:
-        return set()
-    raw_before, _ = scan_raw_owners(stmts[:-3], raw_owners, owning)
-    matched = match_trmc_site(fn, stmts, target, box_id, eligible, owning, raw_before)
-    return {matched[0].callee} if matched is not None else set()
+    sites = (
+        match_trmc_site(fn, tail, box_id, eligible, owning)
+        for tail in tails(fn.body, fn.ret_slot, in_tail=True)
+    )
+    return {site[0].callee for site in sites if site is not None}
 
 
 def match_trmc_site(
     fn: Function,
-    stmts: tuple[Stmt, ...],
-    target: int,
+    tail: Tail,
     box_id: int,
     eligible: dict[str, int],
     owning: set[int],
-    raw_owners: RawOwners,
 ) -> (
     tuple[
         Call,
@@ -358,10 +250,10 @@ def match_trmc_site(
     ]
     | None
 ):
-    """Match trailing `(Call, Assemble, AllocArc)` forming a TRMC constructor into `target`."""
-    if len(stmts) < 3:
+    """Match trailing `(Call, Assemble, AllocArc)` forming a TRMC constructor into the result."""
+    if tail.target is None or len(tail.block) < 3:
         return None
-    call, asm, alloc = stmts[-3], stmts[-2], stmts[-1]
+    call, asm, alloc = tail.block[-3:]
     if not (
         isinstance(call, Call)
         and isinstance(asm, Assemble)
@@ -371,7 +263,7 @@ def match_trmc_site(
     if (
         call.dst is None
         or eligible.get(call.callee) != box_id
-        or alloc.dst != target
+        or alloc.dst != tail.target
         or alloc.src != asm.dst
         or alloc.box_id != box_id
         or fn.locals[asm.dst].layout.nullable_null_tag is not None
@@ -395,6 +287,7 @@ def match_trmc_site(
         return None
     if asm.dst in call.args or call.dst in call.args:
         return None
+    raw_owners, _ = scan_raw_owners((*tail.before, *tail.block[:-3]), EMPTY_RAW, owning)
     for a in call.args:
         if a in consumed or raw_owners.of(a) & consumed:
             return None
