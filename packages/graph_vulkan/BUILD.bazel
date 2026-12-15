@@ -32,6 +32,19 @@ volute_test(
     ],
 )
 
+# A device opens with the features that a program of `graph` needs, whether
+# or not it traces rays.
+volute_test(
+    name = "features_test",
+    src = "features.volute",
+    out = "features.out",
+    tags = ["manual", "gpu"],
+    deps = [
+        ":graph_vulkan",
+        "//packages/vulkan",
+    ],
+)
+
 # Triangles drawn by an operator that only a GPU has, in a program whose
 # other steps any program has. Its shaders are compiled with
 # `glslc --target-env=vulkan1.3 corner.vert -o corner.vert.spv` and its like.

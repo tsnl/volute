@@ -1,0 +1,3 @@
+the device has every required feature: true
+the subgroup size is a power of two: true
+f32 NaN, infinity and negative zero are kept: true

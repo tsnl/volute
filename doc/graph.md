@@ -120,7 +120,12 @@ weight.
 
 ## On a GPU
 
-`graph_vulkan.open()` finds a GPU that renders without a render pass, and
+`graph_vulkan.open()` finds a GPU that has every feature of
+`graph_vulkan.features.required` (64-bit and 16-bit integers, device addresses,
+scalar block layout, the Vulkan memory model, subgroup size control, 16-bit
+storage and float16, dynamic rendering, synchronization2), turns them on, and
+also turns on ray tracing, cooperative matrices and bfloat16 where the device
+lists them: a device without them opens all the same, and
 `graph_vulkan.compile(gpu, program, operators)` makes a buffer on it for each
 of the program's, and records every step into one command buffer, a kernel as
 a compute pipeline, with a barrier after each step.

@@ -404,8 +404,8 @@ Vulkan at all.
 ## What is bound, and what is not yet
 
 Enough to run a compute shader, to render into an image, to trace rays, and
-to run frame after frame: 64 of Vulkan's commands, with the 115 records, 25
-handles, 36 enumerations, 49 flag sets and 37 constants they reach, and 19
+to run frame after frame: 64 of Vulkan's commands, with the 121 records, 25
+handles, 37 enumerations, 49 flag sets and 37 constants they reach, and 25
 structs that extend a record.
 
 | | |
@@ -431,7 +431,9 @@ The examples and `packages/vulkan/fences.volute` run these, but for
 device about itself. Of that they call `enumerate_device_extension_properties`,
 `get_physical_device_queue_family_properties`,
 `get_physical_device_memory_properties`, and the `get_…` of the features of
-dynamic rendering and of the two structs of properties that ray tracing has.
+dynamic rendering and of the two structs of properties that ray tracing has;
+`packages/graph_vulkan/features.volute` also calls the `get_…` of the features
+and properties that `graph_vulkan.open` asks about.
 
 What the generator does not write yet. It leaves out of a record, with a
 `# Without` line above it, a member like these that may be null, and it

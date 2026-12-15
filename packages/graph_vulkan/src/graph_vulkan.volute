@@ -3,6 +3,7 @@ export { Gpu, open, Operator, Bound, compile, run, memory_for, shader_stage }
 import {
   graph { Tensor, Data, Kind }
   graph.program { Program, Buffer, Source, View, Step, starts, outputs_from }
+  graph_vulkan.features
   graph_vulkan.spirv
   std.math
   std.result
@@ -27,8 +28,8 @@ Gpu = struct {
   queue_family: u32,
 };
 
-# The first GPU that renders without a render pass, and has a queue for
-# graphics and compute.
+# The first GPU that has every feature of `graph_vulkan.features.required`
+# and a queue for graphics and compute.
 open () {IO} Gpu = open_from(
   check(
     vulkan.enumerate_physical_devices(
@@ -150,7 +151,7 @@ shader_stage (gpu: Gpu, stage: vulkan.ShaderStageFlags, code: Span(u32)) {IO} vu
 open_from (physical_devices: Span(vulkan.PhysicalDevice), index: usize) {IO} Gpu =
   if (index >= span.len(physical_devices))
     trap()
-  else if (!vulkan.get_physical_device_dynamic_rendering_features(physical_devices[index]).dynamic_rendering)
+  else if (!features.required(physical_devices[index]))
     open_from(physical_devices, index + 1)
   else match (span.position(
     vulkan.get_physical_device_queue_family_properties(physical_devices[index]),
@@ -160,24 +161,13 @@ open_from (physical_devices: Span(vulkan.PhysicalDevice), index: usize) {IO} Gpu
     Option(usize).Some { value } => open_device(physical_devices[index], u32(value)),
   };
 
-# A device asks in its `next` for what a program is run with: rendering
-# without a render pass, for an operator that draws, and the barriers of
-# synchronization2, which stand between one step and the next.
+# A device asks for the features and extensions of `graph_vulkan.features`.
 open_device (physical_device: vulkan.PhysicalDevice, queue_family: u32) {IO} Gpu = (
   device = check(
     vulkan.create_device(
       physical_device,
       vulkan.DeviceCreateInfo {
-        next = array.span(
-          [
-            vulkan.DeviceCreateInfoNext.PhysicalDeviceDynamicRenderingFeatures {
-              it = vulkan.PhysicalDeviceDynamicRenderingFeatures { dynamic_rendering = true },
-            },
-            vulkan.DeviceCreateInfoNext.PhysicalDeviceSynchronization2Features {
-              it = vulkan.PhysicalDeviceSynchronization2Features { synchronization_2 = true },
-            },
-          ],
-        ),
+        next = features.enabled_next(physical_device),
         flags = vulkan.none(),
         queue_create_infos = vulkan.only(
           vulkan.DeviceQueueCreateInfo {
@@ -187,8 +177,8 @@ open_device (physical_device: vulkan.PhysicalDevice, queue_family: u32) {IO} Gpu
           },
         ),
         enabled_layer_names = vulkan.absent(),
-        enabled_extension_names = vulkan.absent(),
-        enabled_features = vulkan.absent(),
+        enabled_extension_names = features.enabled_extensions(physical_device),
+        enabled_features = vulkan.only(features.enabled_core),
       },
     ),
   );
