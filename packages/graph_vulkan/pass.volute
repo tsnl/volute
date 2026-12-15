@@ -1,5 +1,5 @@
-# A pass of a program's own, between kernels, and two programs that share
-# their pipelines.
+# A pass of a program's own, built with `shader`, between kernels, and two
+# programs that share its pipeline.
 
 import {
   graph
@@ -8,9 +8,9 @@ import {
   graph.shape
   graph.shape { numel }
   graph_vulkan
-  graph_vulkan { Gpu, Bound, Pass, Operator }
-  graph_vulkan.spirv
-  shader { Shader }
+  graph_vulkan { Given, Bound, Pass, Operator }
+  shader
+  shader { State, Rep, Invocation, Subgroups, Shader, field, store, writable }
   std.result
   std.span
   std.text
@@ -24,8 +24,9 @@ main () {IO} = (
   raised = program.of(span.only((reversed(graph.param(f32, 0, two_by_three)) * 2.0 + 1.0).node));
   first = result.unwrap(graph_vulkan.compile(gpu, result.unwrap(graph_vulkan.pipelines(gpu)), raised, span.only(reversal)));
   print(fmt("{}\n", ran(first, given)));
-  # A kernel before them moves their buffers to other slots, and they keep
-  # their pipelines: one more is made.
+  # A kernel before them moves their buffers to other slots, and the pass
+  # keeps its pipeline. Until G1a builds kernels with `shader`, each kernel
+  # makes one of its own: two more are made.
   second = result.unwrap(
     graph_vulkan.compile(
       gpu,
@@ -62,10 +63,27 @@ reversal = reversing(0);
 reversing (more: usize) Operator = graph_vulkan.pass(
   "reversed",
   lambda (inputs: Span(Bound), filled: Span(Bound)) => Pass {
-    shader = Shader { words = spirv.reversal(), invocations = spirv.places_per_group },
+    shader = reversed_rows(),
     own = span.appended(span.only(u32(inputs[0].dims[1])), span.build(more, lambda (_: usize) => the(u32, 0))),
     places = numel(filled[0].dims),
   },
+);
+
+# Each place's word from the other end of its row, whose length is push word
+# 3, from the buffer of push word 2 into that of word 0. A place past the
+# end stores nothing, as every store past a buffer's count does. It asks
+# nothing of subgroups.
+reversed_rows () Shader = shader.compute(
+  Given,
+  [the(u32, 64), 1],
+  Subgroups { size = 1 },
+  lambda (state: State, it: Rep(Invocation), given: Rep(Given)) => (
+    place = field(it, "index");
+    words = field(given, "words");
+    table = field(given, "table");
+    column = place % words[3];
+    store(state, writable(table[words[0]]), place, table[words[2]][place - column + words[3] - 1 - column])
+  ),
 );
 
 why_not [T: Type] (made: Result(T, Text)) Text = match (made) {

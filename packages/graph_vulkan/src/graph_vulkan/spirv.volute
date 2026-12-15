@@ -1,4 +1,4 @@
-export { kernel, reversal, places_per_group, columns, rows }
+export { kernel, places_per_group }
 
 import {
   graph { Function, fold_of }
@@ -38,33 +38,6 @@ kernel (grid: Span(usize), loads: Span(View), expr: Expr, fold: Option(Folding))
   };
   module(stored(word.writer, in_buffer(filled, place.id), word.id))
 );
-
-# A pass that `shader` will build, written as a kernel is until then: rows of
-# as many words as push word 3 says, each row reversed. Its places are push
-# word 1. It reads the buffer of the slot of push word 2 and fills that of
-# word 0.
-reversal () Span(u32) = (
-  place = place_of(addressed(started(2), 1));
-  places = pushed_word(place.writer, 1);
-  inside = op(places.writer, 176, truth, i2(place.id, places.id));
-  entered = branched(stmt(inside.writer, 247, i2(merge, 0)), inside.id, inner, merge);
-  row = pushed_word(entered, 3);
-  column = op(row.writer, 137, uint, i2(place.id, row.id));
-  last = op(column.writer, 130, uint, i2(row.id, one));
-  row_end = op(last.writer, 128, uint, i2(place.id, last.id));
-  across = op(row_end.writer, 130, uint, i2(row_end.id, column.id));
-  source = op(across.writer, 130, uint, i2(across.id, column.id));
-  word = buffer_loaded(source.writer, in_buffer(0, source.id));
-  module(stored(word.writer, in_buffer(1, place.id), word.id))
-);
-
-# The workgroups that a shader whose workgroups are `invocations` along x is
-# run in over `places`: as many rows as it takes, of `groups_per_row` at most.
-columns (places: usize, invocations: u32) u32 = math.min(groups(places, invocations), groups_per_row);
-
-rows (places: usize, invocations: u32) u32 = (groups(places, invocations) + groups_per_row - 1) / groups_per_row;
-
-groups (places: usize, invocations: u32) u32 = u32((places + usize(invocations) - 1) / usize(invocations));
 
 places_per_group = the(u32, 64);
 
