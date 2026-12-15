@@ -1,7 +1,7 @@
 export { run }
 
 import {
-  graph { Tensor, Data, Kind, Host, scalar, numbers, length, kind_of }
+  graph { Tensor, Data, Host, scalar, length }
   graph.program { Program, Buffer, Source, View, Step, Folding, Expr, checked_params, outputs_from, word_from }
   graph.shape { numel, strides }
   std.result
@@ -46,12 +46,10 @@ given (program: Program, params: Span(Tensor)) Result(Span(Data), Text) = result
 #
 # The buffers after `step`.
 after (filled: Span(Data), step: Step) Result(Span(Data), Text) = match (step) {
-  Step.Kernel { buffer, grid, loads, expr, fold } =>
-    if (span.all(loads, lambda (view: View) => kind_of(filled[view.buffer]) == Kind.F32)) Result(Span(Data), Text).Ok {
-      value = span.set(filled, buffer, Data.F32 { values = worked(filled, grid, loads, expr, fold) }),
-    } else Result(Span(Data), Text).Err {
-      error = "numbers that are not f32 are moved on a GPU alone",
-    },
+  Step.Kernel { buffer, grid, loads, expr, fold } => result.map(
+    floats(filled, loads),
+    lambda (sources: Span(Span(f32))) => span.set(filled, buffer, Data.F32 { values = worked(sources, grid, loads, expr, fold) }),
+  ),
   Step.Custom { buffer, dims, op, inputs } => match (op.run) {
     Option(Host).Some { value = run_on_host } => (
       made = run_on_host(span.map(inputs, lambda (view: View) => Tensor { dims = view.dims, data = filled[view.buffer] }));
@@ -65,59 +63,80 @@ after (filled: Span(Data), step: Step) Result(Span(Data), Text) = match (step) {
   },
 };
 
-# What a kernel loads from, and the grid it fills: `dims`, with `steps`
-# numbers passed over along each axis, folded along `axis`.
-Site = struct { sources: Span(Span(f32)), loads: Span(View), dims: Span(usize), steps: Span(usize), axis: usize };
+# The numbers that each of `loads` reads: the host has arithmetic on `f32`
+# alone.
+floats (filled: Span(Data), loads: Span(View)) Result(Span(Span(f32)), Text) = result.all(
+  span.map(
+    loads,
+    lambda (view: View) Result(Span(f32), Text) => match (filled[view.buffer]) {
+      Data.F32 { values } => Result(Span(f32), Text).Ok { value = values },
+      _ => Result(Span(f32), Text).Err { error = "numbers that are not f32 are moved on a GPU alone" },
+    },
+  ),
+);
 
+# `expr` at each place of `grid`, folded where `fold` says.
 worked (
-  filled: Span(Data),
+  sources: Span(Span(f32)),
   grid: Span(usize),
   loads: Span(View),
   expr: Expr,
   fold: Option(Folding),
 ) Span(f32) = (
-  sources = span.map(loads, lambda (view: View) => numbers(filled[view.buffer]));
-  match (fold) {
-    Option(Folding).None => (
-      number = evaluated(expr, Site { sources = sources, loads = loads, dims = grid, steps = strides(grid), axis = 0 });
-      span.build(numel(grid), lambda (index: usize) => number(index, 0))
-    ),
-    Option(Folding).Some { value = folding } => (
-      number = evaluated(expr, Site { sources = sources, loads = loads, dims = grid, steps = strides(grid), axis = folding.axis });
-      step = scalar(folding.f.step).apply;
-      span.build(numel(grid), lambda (index: usize) => folded_from(step, number, index, folding.extent, 0, folding.f.start))
-    ),
-  }
+  steps = strides(grid);
+  number = folded_where(evaluated(expr, sources), loads, fold);
+  span.build(
+    numel(grid),
+    lambda (index: usize) => number(span.map(loads, lambda (view: View) => word_from(view, grid, steps, index, 0, view.offset))),
+  )
 );
 
-# A number at the place `index` of the grid, `along` places further along the
-# axis that is folded.
-Place = Pi (index: usize, along: usize) f32;
+# A number from the word that each load reads.
+Place = Pi (words: Span(usize)) f32;
 
-# `expr` at each place, with each function of numbers in it looked up once.
-evaluated (expr: Expr, at: Site) Place = match (expr) {
+# `expr`, with each function of numbers in it looked up once.
+evaluated (expr: Expr, sources: Span(Span(f32))) Place = match (expr) {
   Expr.Load { input } => (
-    view = at.loads[input];
-    source = at.sources[input];
-    lambda (index: usize, along: usize) f32 => (
-      word = word_from(view, at.dims, at.steps, index, 0, view.offset);
-      source[if (along == 0) word else word + along * view.pitch[at.axis]]
-    )
+    source = sources[input];
+    lambda (words: Span(usize)) f32 => source[words[input]]
   ),
-  Expr.Number { value } => lambda (_: usize, _: usize) f32 => value,
+  Expr.Number { value } => lambda (_: Span(usize)) f32 => value,
   Expr.Apply { f, operands } => (
     apply = scalar(f).apply;
-    first = evaluated(operands[0], at);
-    second = evaluated(if (span.len(operands) > 1) operands[1] else Expr.Number { value = 0.0 }, at);
-    lambda (index: usize, along: usize) f32 => apply(first(index, along), second(index, along))
+    first = evaluated(operands[0], sources);
+    second = evaluated(if (span.len(operands) > 1) operands[1] else Expr.Number { value = 0.0 }, sources);
+    lambda (words: Span(usize)) f32 => apply(first(words), second(words))
+  ),
+};
+
+# `number`, or where `fold` says, `number` at each place along its axis
+# folded into one.
+folded_where (number: Place, loads: Span(View), fold: Option(Folding)) Place = match (fold) {
+  Option(Folding).None => number,
+  Option(Folding).Some { value = folding } => (
+    step = scalar(folding.f.step).apply;
+    pitches = span.map(loads, lambda (view: View) => view.pitch[folding.axis]);
+    lambda (words: Span(usize)) f32 => folded_from(step, number, words, pitches, folding.extent, 0, folding.f.start)
   ),
 };
 
 folded_from (
   step: Pi (a: f32, b: f32) f32,
   number: Place,
-  index: usize,
+  words: Span(usize),
+  pitches: Span(usize),
   extent: usize,
   along: usize,
   so_far: f32,
-) f32 = if (along >= extent) so_far else folded_from(step, number, index, extent, along + 1, step(so_far, number(index, along)));
+) f32 =
+  if (along >= extent)
+    so_far
+  else folded_from(
+    step,
+    number,
+    words,
+    pitches,
+    extent,
+    along + 1,
+    step(so_far, number(span.build(span.len(words), lambda (load: usize) => words[load] + along * pitches[load]))),
+  );
