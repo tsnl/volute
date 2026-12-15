@@ -7,6 +7,7 @@ import {
   std.list { List }
   std.map
   std.map { Map }
+  std.option
   std.span
 }
 
@@ -31,12 +32,7 @@ grads [T: Type] (loss: Flow(f32), wrts: Span(Flow(T))) Span(Flow(T)) =
     );
     span.map(
       wrts,
-      lambda (wrt: Flow(T)) Flow(T) => flow(
-        match (map.get(slopes, wrt.node)) {
-          Option(Value).Some { value } => value,
-          Option(Value).None => filled(look(wrt.node).shape, 0.0),
-        },
-      ),
+      lambda (wrt: Flow(T)) Flow(T) => flow(option.unwrap_or(map.get(slopes, wrt.node), filled(look(wrt.node).shape, 0.0))),
     )
   );
 
@@ -61,14 +57,13 @@ back (slopes: Map(Value, Value), value: Value) Map(Value, Value) = match (map.ge
   Option(Value).None => slopes,
   Option(Value).Some { value = slope } => (
     it = look(value);
-    passed = passed_back(it, value, slope);
-    span.fold(
-      span.build(span.len(passed), lambda (index: usize) => index),
-      slopes,
-      lambda (so_far: Map(Value, Value), index: usize) => added(so_far, it.inputs[index], passed[index]),
-    )
+    all_added(slopes, it.inputs, passed_back(it, value, slope), 0)
   ),
 };
+
+# `slopes`, with each of `passed` added to the slope of the value of `to` at
+# the same index, from `index` on.
+all_added (slopes: Map(Value, Value), to: Span(Value), passed: Span(Value), index: usize) Map(Value, Value) = if (index >= span.len(passed)) slopes else all_added(added(slopes, to[index], passed[index]), to, passed, index + 1);
 
 added (slopes: Map(Value, Value), to: Value, slope: Value) Map(Value, Value) = map.put(
   slopes,
@@ -94,14 +89,8 @@ passed_back (it: Node, value: Value, slope: Value) Span(Value) = match (it.op) {
 
 # A slope of a stretched value, for the value before it was stretched to the
 # shape of `slope` from `dims`: what a number was repeated to is summed.
-unstretched (slope: Value, dims: Span(usize)) Value = (
-  whole = look(slope).shape;
-  reshaped(
-    span.fold(
-      span.build(span.len(whole), lambda (axis: usize) => axis),
-      slope,
-      lambda (so_far: Value, axis: usize) => if (stretched_at(dims, whole, axis)) folded(Folder.Sum, so_far, axis) else so_far,
-    ),
-    dims,
-  )
-);
+unstretched (slope: Value, dims: Span(usize)) Value = reshaped(summed_from(slope, dims, look(slope).shape, 0), dims);
+
+# `slope`, summed along each axis of `whole` from `axis` on that `dims` is
+# stretched along.
+summed_from (slope: Value, dims: Span(usize), whole: Span(usize), axis: usize) Value = if (axis >= span.len(whole)) slope else summed_from(if (stretched_at(dims, whole, axis)) folded(Folder.Sum, slope, axis) else slope, dims, whole, axis + 1);
