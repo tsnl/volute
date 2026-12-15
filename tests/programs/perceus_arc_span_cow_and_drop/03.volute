@@ -1,4 +1,4 @@
-main = λ () => (
+main = lambda () => (
   s = array.span([1, 2, 3]);
   _ = span.subspan(s, 1, 18446744073709551615);
   ()

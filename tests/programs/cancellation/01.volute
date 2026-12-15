@@ -1,16 +1,16 @@
 # A task is cancelled while it holds text: unwinding its stack drops the text,
 # and the program ends with nothing leaked.
-abandon = λ (k: Cont(i32)) => (
+abandon = lambda (k: Cont(i32)) => (
   _ = k;
   ()
 );
 
-holder = λ () {IO} => (
+holder = lambda () {IO} => (
   held = fmt("held {}", 1);
   resumed = await abandon();
   unreachable(fmt("{} {}", held, resumed))
 );
 
-unreachable = λ (_: Text) unit => trap();
+unreachable = lambda (_: Text) unit => trap();
 
-main = λ () {IO} => task.run(task.start(holder, task.default_stack_size));
+main = lambda () {IO} => task.run(task.start(holder, task.default_stack_size));

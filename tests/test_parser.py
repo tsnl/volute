@@ -26,7 +26,7 @@ class ParserTests(unittest.TestCase):
         second_source = source.File(Path("second.volute"), "second = 2;")
         first = reusable.parse(first_source)
         with self.assertRaises(UserError) as raised:
-            reusable.parse(source.File(Path("broken.volute"), "f = λ () => [;"))
+            reusable.parse(source.File(Path("broken.volute"), "f = lambda () => [;"))
         second = reusable.parse(second_source)
         self.assertIs(reusable.tree_sitter_parser, engine)
         self.assertIs(first.loc.source, first_source)
@@ -39,8 +39,8 @@ class ParserTests(unittest.TestCase):
     def test_bindings_and_instances(self) -> None:
         file = parse_text(
             "answer = 42;\n"
-            "impl _ = Shape(Square) { area = λ (it) => it.side };\n"
-            "impl named = Shape(Square) { area = λ (_) => 0.0 };\n"
+            "impl _ = Shape(Square) { area = lambda (it) => it.side };\n"
+            "impl named = Shape(Square) { area = lambda (_) => 0.0 };\n"
         )
         answer, anonymous, named = file.bindings
         self.assertEqual((answer.name, answer.is_impl), ("answer", False))
@@ -100,7 +100,7 @@ class ParserTests(unittest.TestCase):
     def test_functions_and_function_types(self) -> None:
         function = expect(
             parse_expr(
-                "λ [T: Type] (shape: T, _: i32) {s: Shape(T)} Text => s.area(shape)"
+                "lambda [T: Type] (shape: T, _: i32) {s: Shape(T)} Text => s.area(shape)"
             ),
             ast.LambdaExpr,
         )
@@ -121,13 +121,13 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(name_of(function.result), "Text")
         # A function with only a square pack is a value for each choice of
         # its arguments.
-        square_only = expect(parse_expr("λ [T: Type] => Box(T)"), ast.LambdaExpr)
+        square_only = expect(parse_expr("lambda [T: Type] => Box(T)"), ast.LambdaExpr)
         self.assertIsNone(square_only.round)
         self.assertIsNone(square_only.curly)
         self.assertIsNone(square_only.result)
         # Conditional global instance: square + curly pack, no round pack.
         conditional = expect(
-            parse_expr("λ [T: Type] {Shape(T)} => Shape(Box(T))"), ast.LambdaExpr
+            parse_expr("lambda [T: Type] {Shape(T)} => Shape(Box(T))"), ast.LambdaExpr
         )
         self.assertIsNone(conditional.round)
         assert conditional.curly is not None
@@ -135,22 +135,24 @@ class ParserTests(unittest.TestCase):
             [(p.name, p.type is not None) for p in conditional.curly], [(None, True)]
         )
         # After a square pack, a parenthesis opens the round pack.
-        nullary = expect(parse_expr("λ [T: Type] () => 1"), ast.LambdaExpr)
+        nullary = expect(parse_expr("lambda [T: Type] () => 1"), ast.LambdaExpr)
         self.assertEqual(nullary.round, ())
         self.assertEqual(len(nullary.square), 1)
         # A function type's result follows its packs, with no colon, and
         # runs as far right as it can.
-        pi = expect(parse_expr("Π (a: T, b: T) Π (c: T) bool"), ast.PiExpr)
+        pi = expect(parse_expr("Pi (a: T, b: T) Pi (c: T) bool"), ast.PiExpr)
         assert pi.round is not None
         self.assertEqual([p.name for p in pi.round], ["a", "b"])
         self.assertEqual(name_of(expect(pi.result, ast.PiExpr).result), "bool")
-        curried = expect(parse_expr("λ (E: Type) => λ (A: Type) => E"), ast.LambdaExpr)
+        curried = expect(
+            parse_expr("lambda (E: Type) => lambda (A: Type) => E"), ast.LambdaExpr
+        )
         self.assertIsInstance(curried.body, ast.LambdaExpr)
         # Curly packs carry implicit context requirements (traits and effects).
         self.assertEqual(pi.curly, ())
         effectful = expect(
             parse_expr(
-                "λ [T: Type] (f: Π (x: T) {E | IO} unit, x: T) {E | IO} => f(x)"
+                "lambda [T: Type] (f: Pi (x: T) {E | IO} unit, x: T) {E | IO} => f(x)"
             ),
             ast.LambdaExpr,
         )
@@ -163,13 +165,13 @@ class ParserTests(unittest.TestCase):
         handed = expect(effectful.round[0].type, ast.PiExpr)
         self.assertEqual(len(handed.curly), 1)
         # `!x` is still `not`.
-        negated = expect(parse_expr("λ (x: bool) => !x"), ast.LambdaExpr)
+        negated = expect(parse_expr("lambda (x: bool) => !x"), ast.LambdaExpr)
         self.assertIsNone(negated.curly)
         self.assertIsInstance(negated.body, ast.UnaryExpr)
 
     def test_structs_enums_and_externs(self) -> None:
         struct = expect(
-            parse_expr("struct { impl eq: Eq(T), lt: Π (a: T, b: T) bool }"),
+            parse_expr("struct { impl eq: Eq(T), lt: Pi (a: T, b: T) bool }"),
             ast.StructExpr,
         )
         self.assertEqual(
@@ -184,11 +186,11 @@ class ParserTests(unittest.TestCase):
         self.assertEqual([f.name for f in enum.cases[1].fields], ["head", "tail"])
         self.assertIsInstance(parse_expr("extern struct"), ast.ExternStructExpr)
         extern = expect(
-            parse_expr('extern Π (text: Text) unit from "print"'), ast.ExternExpr
+            parse_expr('extern Pi (text: Text) unit from "print"'), ast.ExternExpr
         )
         self.assertEqual((extern.link_name, extern.is_intrinsic), ("print", False))
         intrinsic = expect(
-            parse_expr('intrinsic Π [T: Type] (value: T) Arc(T) from "arc_new"'),
+            parse_expr('intrinsic Pi [T: Type] (value: T) Arc(T) from "arc_new"'),
             ast.ExternExpr,
         )
         self.assertTrue(intrinsic.is_intrinsic)
@@ -231,7 +233,7 @@ class ParserTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(shape_of(parse_expr(text)), shape)
         # A function, a function type and an `if` are no operand of an operator.
-        for text in ("1 + if (c) 1 else 2", "a * λ (x) => x", "f == Π (x: T) T"):
+        for text in ("1 + if (c) 1 else 2", "a * lambda (x) => x", "f == Pi (x: T) T"):
             with self.subTest(text=text), self.assertRaises(UserError):
                 parse_expr(text)
 
@@ -250,6 +252,31 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(name_of(parse_expr("(a)")), "a")
         hole = expect(parse_expr("(_ = f(); 1)"), ast.LetExpr)
         self.assertIsNone(hole.name)
+
+    def test_function_definitions_are_lambdas(self) -> None:
+        file = parse_text(
+            "impl _ [T: Type] (x: T) {Log} i32 = 1;\n"
+            "f (n: i32) i32 = (g (k: i32) = g(k); h = lambda () => 1; f(n));\n"
+            "s = S { area (it) = it.side };"
+        )
+        instance, top, made = file.bindings
+        signature = expect(instance.value, ast.LambdaExpr)
+        self.assertTrue(instance.is_impl)
+        self.assertEqual(len(signature.square), 1)
+        self.assertIsNotNone(signature.curly)
+        # A function in a block calls itself; one in a file or a field does not.
+        function = expect(top.value, ast.LambdaExpr)
+        self.assertIsNone(function.self_name)
+        local = expect(function.body, ast.LetExpr)
+        self.assertEqual(expect(local.value, ast.LambdaExpr).self_name, "g")
+        value = expect(local.body, ast.LetExpr)
+        self.assertIsNone(expect(value.value, ast.LambdaExpr).self_name)
+        # A call and a definition share their start; a call is not a binding.
+        with self.assertRaises(UserError):
+            parse_text("f () = (f(1) = 2; 3);")
+        construction = expect(made.value, ast.ConstructionExpr)
+        field = expect(construction.fields[0].value, ast.LambdaExpr)
+        self.assertIsNone(field.self_name)
 
     def test_conditions_and_matches(self) -> None:
         conditional = expect(parse_expr("if (a) 1 else if (b) 2 else 3"), ast.IfExpr)
@@ -293,7 +320,7 @@ class ParserTests(unittest.TestCase):
     def test_derive_writes_an_instance(self) -> None:
         file = parse_text(
             "derive(Eq)\nPoint = struct { x: i32, y: i32 };\n"
-            "derive(Eq)\nPair = λ (A: Type, n: usize) => struct { left: A };\n"
+            "derive(Eq)\nPair = lambda (A: Type, n: usize) => struct { left: A };\n"
             "derive(Eq)\nShape = enum { Empty, Circle { radius: f64 } };\n"
         )
         point, point_eq, pair, pair_eq, shape, shape_eq = file.bindings
@@ -329,7 +356,7 @@ class ParserTests(unittest.TestCase):
             "  cfg(os = linux, arch = x86_64) host.linux { now }\n"
             "}\n"
             "cfg(os = linux)\n"
-            'now = extern Π () f64 from "linux_now";\n'
+            'now = extern Pi () f64 from "linux_now";\n'
             "cfg(os = macos)\ncfg(arch = aarch64)\n"
             "derive(Eq)\nPoint = struct { x: i32 };\n"
         )
@@ -362,15 +389,15 @@ class ParserTests(unittest.TestCase):
         language = tree_sitter.Language(tree_sitter_volute.language())
         query = tree_sitter.Query(language, text)
         tree = tree_sitter.Parser(language).parse(
-            "impl _ = Shape(Square) { area = λ (it: f64) never => # spin\n"
-            ' (s = include_str("a.wgsl"); it:area() + 1) };'.encode()
+            b"impl _ = Shape(Square) { area = lambda (it: f64) never => # spin\n"
+            b' (s = include_str("a.wgsl"); it:area() + 1) };'
         )
         captures = tree_sitter.QueryCursor(query).captures(tree.root_node)
         spelled = {
             name: {(n.text or b"").decode() for n in nodes}
             for name, nodes in captures.items()
         }
-        self.assertLessEqual({"impl", "include_str", "λ"}, spelled["keyword"])
+        self.assertLessEqual({"impl", "include_str", "lambda"}, spelled["keyword"])
         self.assertLessEqual({"=", "+", "=>"}, spelled["operator"])
         self.assertEqual(spelled["comment"], {"# spin"})
         self.assertLessEqual({"f64", "never"}, spelled["type.builtin"])
@@ -381,20 +408,20 @@ class ParserTests(unittest.TestCase):
         for text in [
             # What the language no longer has.
             "struct A { x: i32 }",
-            "f = λ (x: i32) => let y = 1 in y;",
-            "f = λ (x: i32) => if x then 1 else 2;",
-            "f = λ (x: i32): i32 => x;",
+            "f = lambda (x: i32) => let y = 1 in y;",
+            "f = lambda (x: i32) => if x then 1 else 2;",
+            "f = lambda (x: i32): i32 => x;",
             "x: i32 = 1;",
-            "f = λ (s: Shape) => Shape::Empty;",
-            "f = λ (s: Shape) => match s with | _ -> 1;",
-            "f = λ (x: i32) => x.f::<i32>();",
+            "f = lambda (s: Shape) => Shape::Empty;",
+            "f = lambda (s: Shape) => match s with | _ -> 1;",
+            "f = lambda (x: i32) => x.f::<i32>();",
             "x = { a = 1 };",
             "x = 1",
             # What it never had.
-            "f = λ (x) => [1,,];",
-            "f = λ () => if (true) 1;",
+            "f = lambda (x) => [1,,];",
+            "f = lambda () => if (true) 1;",
             "x = y := 1;",
-            "λ = 1;",
+            "lambda = 1;",
             "impl = 1;",
         ]:
             with self.subTest(text=text), self.assertRaises(UserError) as raised:
@@ -402,9 +429,9 @@ class ParserTests(unittest.TestCase):
             self.assertEqual(raised.exception.loc.source.path, Path("test.volute"))
             self.assertEqual(raised.exception.id, "invalid-syntax")
         places = {
-            "f = λ () => (\n  x = 1\n  g(x)\n);\n": (2, "invalid syntax"),
-            "f = λ () =>\n  if (true || false) 1 else 2;": (2, "unexpected |"),
-            "f = λ () =>\n  g(1;": (2, "expected )"),
+            "f = lambda () => (\n  x = 1\n  g(x)\n);\n": (2, "invalid syntax"),
+            "f = lambda () =>\n  if (true || false) 1 else 2;": (2, "unexpected |"),
+            "f = lambda () =>\n  g(1;": (2, "expected )"),
         }
         for text, (line, message) in places.items():
             with self.subTest(text=text), self.assertRaises(UserError) as raised:
@@ -415,12 +442,12 @@ class ParserTests(unittest.TestCase):
     def test_file_reading_preserves_crlf_and_supplied_text(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "input.volute"
-            path.write_bytes("f =\r\n  λ () => 1;\r\n".encode())
+            path.write_bytes(b"f =\r\n  lambda () => 1;\r\n")
             file = parser.parse(source.File(path, path.read_bytes().decode("utf-8")))
             value = expect(file.bindings[0].value, ast.LambdaExpr).body
             self.assertEqual(value.loc.span.beg.line, 1)
-            # Character column (0-based): `  λ () => 1;` puts `1` at char 10.
-            self.assertEqual(value.loc.span.beg.column, 10)
+            # Character column (0-based): `  lambda () => 1;` puts `1` at char 15.
+            self.assertEqual(value.loc.span.beg.column, 15)
             self.assertEqual(file.loc.source.text.encode(), path.read_bytes())
             self.assertEqual(parser.parse(source.File(path, "")).bindings, ())
 
@@ -471,7 +498,7 @@ class ParserTests(unittest.TestCase):
             (root / "src/math").mkdir(parents=True)
             (root / "app").mkdir()
             (root / "src/math/add.volute").write_text(
-                "export { one }\none = λ (x: i32) i32 => x + 1;\n",
+                "export { one }\none = lambda (x: i32) i32 => x + 1;\n",
                 encoding="utf-8",
             )
             (root / "src/math.volute").write_text(
@@ -481,8 +508,8 @@ class ParserTests(unittest.TestCase):
             entry = root / "app/math.volute"
             entry.write_text(
                 "import { math { one, add } }\n"
-                "main = λ () i32 => one(41) + add.one(0);\n"
-                "other = λ () i32 => 0;\n",
+                "main = lambda () i32 => one(41) + add.one(0);\n"
+                "other = lambda () i32 => 0;\n",
                 encoding="utf-8",
             )
             for extra in ((), ("--entry", "other")):
@@ -500,7 +527,7 @@ class ParserTests(unittest.TestCase):
         self.assertEqual([b.name for b in bindings], ["main", "fibonacci", "print"])
         with tempfile.TemporaryDirectory() as directory:
             bad = Path(directory) / "bad.volute"
-            bad.write_text("f = λ () => [;", encoding="utf-8")
+            bad.write_text("f = lambda () => [;", encoding="utf-8")
             result = run_cli(
                 Path.cwd(), "compile", str(bad), "-o", str(Path(directory) / "bad")
             )
@@ -511,7 +538,7 @@ class ParserTests(unittest.TestCase):
 
     def test_frontend_regressions(self) -> None:
         # Bare `_` is a hole; `_0` and `_foo` are valid identifiers.
-        f = parse_text("f = λ (_: i32, _0: i32) i32 => _0; _foo = 1;")
+        f = parse_text("f = lambda (_: i32, _0: i32) i32 => _0; _foo = 1;")
         lam = expect(f.bindings[0].value, ast.LambdaExpr)
         assert lam.round is not None
         self.assertIsNone(lam.round[0].name)
@@ -519,7 +546,7 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(f.bindings[1].name, "_foo")
 
         # Empty `[]` square pack and empty `derive()` are syntax errors.
-        for bad in ("f = λ [] (x: i32) i32 => x;", "derive()\nA = struct {};"):
+        for bad in ("f = lambda [] (x: i32) i32 => x;", "derive()\nA = struct {};"):
             with self.subTest(bad=bad), self.assertRaises(UserError) as raised:
                 parse_text(bad)
             self.assertEqual(raised.exception.id, "invalid-syntax")
@@ -529,7 +556,9 @@ class ParserTests(unittest.TestCase):
         with self.assertRaises(UserError) as raised:
             parse_text("derive(Eq)\nderive(Eq)\nA = struct {};")
         self.assertEqual(raised.exception.id, "duplicate-name")
-        sq_derived = parse_text("derive(Eq)\nBox = λ [T: Type] => struct { value: T };")
+        sq_derived = parse_text(
+            "derive(Eq)\nBox = lambda [T: Type] => struct { value: T };"
+        )
         self.assertEqual(len(sq_derived.bindings), 2)
 
         # `-0` stays a unary `-` so unsigned types reject it, and >4300-digit ints
@@ -540,12 +569,12 @@ class ParserTests(unittest.TestCase):
             parse_expr("9" * 5000)
         self.assertEqual(raised.exception.id, "literal-out-of-range")
 
-        # Character columns (not UTF-8 byte columns) after multi-byte `λ` / `Π`.
-        utf_file = parse_text("f = λ (x: i32) i32 => x;")
-        lam = expect(utf_file.bindings[0].value, ast.LambdaExpr)
-        self.assertEqual(lam.loc.span.beg.column, 4)
+        # Character columns (not UTF-8 byte columns) after multi-byte text.
+        utf_file = parse_text('s = "λΠ"; f = lambda (x: i32) i32 => x;')
+        lam = expect(utf_file.bindings[1].value, ast.LambdaExpr)
+        self.assertEqual(lam.loc.span.beg.column, 14)
         assert lam.round is not None
-        self.assertEqual(lam.round[0].loc.span.beg.column, 7)
+        self.assertEqual(lam.round[0].loc.span.beg.column, 22)
 
         # Missing active `cfg`-guarded import raises `missing-module` (not `KeyError`),
         # and CLI rejects empty output stems (`-o .` / `-o /`) and supports `--src-root`.
@@ -553,7 +582,7 @@ class ParserTests(unittest.TestCase):
             root = Path(directory)
             entry = root / "app.volute"
             entry.write_text(
-                "import {\n  cfg(os = linux) missing.mod { x }\n}\nmain = λ () => ();\n",
+                "import {\n  cfg(os = linux) missing.mod { x }\n}\nmain = lambda () => ();\n",
                 encoding="utf-8",
             )
             with self.assertRaises(UserError) as raised:
@@ -568,7 +597,7 @@ class ParserTests(unittest.TestCase):
                 "export { n }\nn = 7;\n", encoding="utf-8"
             )
             ok_entry.write_text(
-                'import { m.v { n } }\nmain = λ () {IO} => print(fmt("{}\\n", n));\n',
+                'import { m.v { n } }\nmain = lambda () {IO} => print(fmt("{}\\n", n));\n',
                 encoding="utf-8",
             )
             bad_out = run_cli(root, "compile", str(ok_entry), "-o", ".")

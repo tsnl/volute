@@ -1,8 +1,8 @@
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show = lambda [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
 
-main = λ () {IO} => (
+main = lambda () {IO} => (
   c = true;
   x = the(i64, 1 + (if (c) 2 else 3));
   y = the(i64, if (c) 0 else 1 + trap());

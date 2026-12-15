@@ -1,4 +1,4 @@
-value = λ () i32 => (
+value = lambda () i32 => (
   x = 1;
   (
     if (false) (
@@ -9,6 +9,6 @@ value = λ () i32 => (
   ) + x
 );
 
-main = λ () {IO} => print(fmt("{}\n", value()));
+main = lambda () {IO} => print(fmt("{}\n", value()));
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

@@ -1,19 +1,19 @@
 # Signed narrow ints are sign-extended in the C ABI, and `bool` and narrow-int
 # returns from the host are normalized (including high-byte garbage on `_Bool`):
 # 1000 + 0 + 10 + 5 + (-2).
-dirty_bool = extern Π () bool from "host_dirty_bool";
+dirty_bool = extern Pi () bool from "host_dirty_bool";
 
-dirty_false_bool = extern Π () bool from "host_dirty_false_bool";
+dirty_false_bool = extern Pi () bool from "host_dirty_false_bool";
 
-dirty_i8 = extern Π () i8 from "host_dirty_i8";
+dirty_i8 = extern Pi () i8 from "host_dirty_i8";
 
-dirty_u8 = extern Π () u8 from "host_dirty_u8";
+dirty_u8 = extern Pi () u8 from "host_dirty_u8";
 
-dirty_i16 = extern Π () i16 from "host_dirty_i16";
+dirty_i16 = extern Pi () i16 from "host_dirty_i16";
 
-echo_i8 = extern Π (x: i8) i32 from "host_echo_i8";
+echo_i8 = extern Pi (x: i8) i32 from "host_echo_i8";
 
-main = λ () {IO} => (
+main = lambda () {IO} => (
   b = if (dirty_bool()) 1000 else 0;
   bf = if (dirty_false_bool()) 500 else 0;
   small = dirty_i8();

@@ -1,9 +1,9 @@
-main = λ () {IO} => (
+main = lambda () {IO} => (
   f = the(f32, -0.5);
   show(f);
   show(f * 3.0)
 );
 
-show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show = lambda [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

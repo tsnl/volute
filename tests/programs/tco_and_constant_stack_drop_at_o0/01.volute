@@ -1,4 +1,4 @@
-sum_and_cow = λ (n: i64, acc: i64, buf: Span(i64)) i64 =>
+sum_and_cow = lambda (n: i64, acc: i64, buf: Span(i64)) i64 =>
   if (n == 0)
     acc + buf[0]
   else (
@@ -9,11 +9,11 @@ sum_and_cow = λ (n: i64, acc: i64, buf: Span(i64)) i64 =>
     a
   );
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show = lambda [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
 
-main = λ () {IO} => (
+main = lambda () {IO} => (
   b = span.alloc(1, the(i64, 0));
   show(sum_and_cow(1000000, 0, b))
 );

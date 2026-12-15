@@ -1,17 +1,17 @@
 Guard = extern struct;
 
-make = extern Π (id: i32) Guard from "test_guard";
+make = extern Pi (id: i32) Guard from "test_guard";
 
-guard_id = extern Π (it: Guard) i32 from "test_guard_id";
+guard_id = extern Pi (it: Guard) i32 from "test_guard_id";
 
-outer_resume = λ (k: Cont(i32)) {IO} => cont.resume(k, 40);
+outer_resume = lambda (k: Cont(i32)) {IO} => cont.resume(k, 40);
 
-outer_abandon = λ (k: Cont(i32)) {IO} => (
+outer_abandon = lambda (k: Cont(i32)) {IO} => (
   _ = k;
   print("outer_abandoned\n")
 );
 
-inner_handler = λ (abandon: bool, ki: Cont(i32)) {IO} =>
+inner_handler = lambda (abandon: bool, ki: Cont(i32)) {IO} =>
   if (abandon) (
     v = await outer_abandon();
     cont.resume(ki, v)
@@ -20,23 +20,23 @@ inner_handler = λ (abandon: bool, ki: Cont(i32)) {IO} =>
     cont.resume(ki, v + 2)
   );
 
-inner = λ (abandon: bool) {IO} => (
+inner = lambda (abandon: bool) {IO} => (
   gi = make(1);
   label = fmt("inner{}", 1);
   res = await inner_handler(abandon);
   print(fmt("inner_res={} {} {}\n", res, guard_id(gi), label))
 );
 
-outer = λ (abandon: bool) {IO} => (
+outer = lambda (abandon: bool) {IO} => (
   go = make(2);
   label = fmt("outer{}", 2);
-  task.run(task.start(λ () {IO} => inner(abandon), task.default_stack_size));
+  task.run(task.start(lambda () {IO} => inner(abandon), task.default_stack_size));
   print(fmt("outer_done {} {}\n", guard_id(go), label))
 );
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-main = λ () {IO} => (
-  task.run(task.start(λ () {IO} => outer(false), task.default_stack_size));
-  task.run(task.start(λ () {IO} => outer(true), task.default_stack_size))
+main = lambda () {IO} => (
+  task.run(task.start(lambda () {IO} => outer(false), task.default_stack_size));
+  task.run(task.start(lambda () {IO} => outer(true), task.default_stack_size))
 );

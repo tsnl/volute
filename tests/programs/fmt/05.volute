@@ -1,5 +1,5 @@
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show = lambda [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
 
-main = λ () {IO} => show(text.len(fmt("a{}", 12)));
+main = lambda () {IO} => show(text.len(fmt("a{}", 12)));

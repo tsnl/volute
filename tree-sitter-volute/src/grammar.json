@@ -341,16 +341,8 @@
           }
         },
         {
-          "type": "STRING",
-          "value": "="
-        },
-        {
-          "type": "FIELD",
-          "name": "value",
-          "content": {
-            "type": "SYMBOL",
-            "name": "_expr"
-          }
+          "type": "SYMBOL",
+          "name": "_definition"
         },
         {
           "type": "STRING",
@@ -399,20 +391,79 @@
           }
         },
         {
+          "type": "SYMBOL",
+          "name": "_definition"
+        },
+        {
           "type": "STRING",
-          "value": "="
+          "value": ";"
+        }
+      ]
+    },
+    "_definition": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "STRING",
+              "value": "="
+            },
+            {
+              "type": "FIELD",
+              "name": "value",
+              "content": {
+                "type": "SYMBOL",
+                "name": "_expr"
+              }
+            }
+          ]
         },
         {
           "type": "FIELD",
           "name": "value",
           "content": {
             "type": "SYMBOL",
-            "name": "_expr"
+            "name": "function_definition"
           }
+        }
+      ]
+    },
+    "function_definition": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "_packs"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "FIELD",
+              "name": "result",
+              "content": {
+                "type": "SYMBOL",
+                "name": "_type"
+              }
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
         },
         {
           "type": "STRING",
-          "value": ";"
+          "value": "="
+        },
+        {
+          "type": "FIELD",
+          "name": "body",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_expr"
+          }
         }
       ]
     },
@@ -627,7 +678,7 @@
       "members": [
         {
           "type": "STRING",
-          "value": "λ"
+          "value": "lambda"
         },
         {
           "type": "SYMBOL",
@@ -668,7 +719,7 @@
       "members": [
         {
           "type": "STRING",
-          "value": "Π"
+          "value": "Pi"
         },
         {
           "type": "SYMBOL",
@@ -2182,16 +2233,8 @@
           }
         },
         {
-          "type": "STRING",
-          "value": "="
-        },
-        {
-          "type": "FIELD",
-          "name": "value",
-          "content": {
-            "type": "SYMBOL",
-            "name": "_expr"
-          }
+          "type": "SYMBOL",
+          "name": "_definition"
         }
       ]
     },
@@ -3069,16 +3112,8 @@
           }
         },
         {
-          "type": "STRING",
-          "value": "="
-        },
-        {
-          "type": "FIELD",
-          "name": "value",
-          "content": {
-            "type": "SYMBOL",
-            "name": "_expr"
-          }
+          "type": "SYMBOL",
+          "name": "_definition"
         },
         {
           "type": "STRING",
@@ -3111,16 +3146,8 @@
           }
         },
         {
-          "type": "STRING",
-          "value": "="
-        },
-        {
-          "type": "FIELD",
-          "name": "value",
-          "content": {
-            "type": "SYMBOL",
-            "name": "_expr"
-          }
+          "type": "SYMBOL",
+          "name": "_definition"
         },
         {
           "type": "STRING",
@@ -3564,7 +3591,12 @@
       "name": "comment"
     }
   ],
-  "conflicts": [],
+  "conflicts": [
+    [
+      "local_binding",
+      "name_expr"
+    ]
+  ],
   "precedences": [],
   "externals": [],
   "inline": [],
@@ -3654,6 +3686,14 @@
       {
         "type": "STRING",
         "value": "from"
+      },
+      {
+        "type": "STRING",
+        "value": "lambda"
+      },
+      {
+        "type": "STRING",
+        "value": "Pi"
       }
     ]
   }

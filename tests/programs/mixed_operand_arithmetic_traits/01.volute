@@ -3,37 +3,37 @@ Vec2 = struct { x: f32, y: f32 };
 Mat2 = struct { a: f32, b: f32, c: f32, d: f32 };
 
 impl _ = Add(Vec2, Vec2, Vec2) {
-  add = λ (a, b) => Vec2 { x = a.x + b.x, y = a.y + b.y },
+  add = lambda (a, b) => Vec2 { x = a.x + b.x, y = a.y + b.y },
 };
 
 impl _ = Mul(Vec2, f32, Vec2) {
-  mul = λ (a, b) => Vec2 { x = a.x * b, y = a.y * b },
+  mul = lambda (a, b) => Vec2 { x = a.x * b, y = a.y * b },
 };
 
 impl _ = Mul(f32, Vec2, Vec2) {
-  mul = λ (a, b) => Vec2 { x = a * b.x, y = a * b.y },
+  mul = lambda (a, b) => Vec2 { x = a * b.x, y = a * b.y },
 };
 
 impl _ = Mul(Vec2, Vec2, f32) {
-  mul = λ (a, b) => a.x * b.x + a.y * b.y,
+  mul = lambda (a, b) => a.x * b.x + a.y * b.y,
 };
 
 impl _ = Mul(Mat2, Vec2, Vec2) {
-  mul = λ (a, b) => Vec2 {
+  mul = lambda (a, b) => Vec2 {
     x = a.a * b.x + a.b * b.y,
     y = a.c * b.x + a.d * b.y,
   },
 };
 
-square = λ [T: Type] (x: T) {m: Mul(T, T, T)} T => x * x;
+square = lambda [T: Type] (x: T) {m: Mul(T, T, T)} T => x * x;
 
-fma = λ [A: Type, B: Type, P: Type, C: Type, Out: Type] (x: A, y: B, z: C) {m: Mul(A, B, P), a: Add(P, C, Out)} Out => x * y + z;
+fma = lambda [A: Type, B: Type, P: Type, C: Type, Out: Type] (x: A, y: B, z: C) {m: Mul(A, B, P), a: Add(P, C, Out)} Out => x * y + z;
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show = lambda [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
 
-main = λ () {IO} => (
+main = lambda () {IO} => (
   v = Vec2 { x = 2.0, y = 3.0 };
   u = Vec2 { x = 4.0, y = 5.0 };
   m = Mat2 { a = 1.0, b = 2.0, c = 3.0, d = 4.0 };

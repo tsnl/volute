@@ -1,0 +1,41 @@
+# A function is defined by its packs and result type before `=`. In a block,
+# a function sees itself and a value does not.
+
+fibonacci (n: i32) i32 = if (n < 2) n else fibonacci(n - 1) + fibonacci(n - 2);
+
+first [T: Type] (values: Span(T)) T = values[0];
+
+Shape (T: Type) = struct { area: Pi (it: T) i32 };
+
+Square = struct { side: i32 };
+
+impl _ = Shape(Square) { area (it) = it.side * it.side };
+
+area [T: Type] (it: T) {s: Shape(T)} i32 = s.area(it);
+
+# A function in a block calls itself, and reads what the block bound before it.
+sum_below (limit: i32) i32 = (
+  step = 1;
+  # `go` reads `limit` and `step` from around it.
+  go (n: i32, total: i32) i32 =
+    # It stops at `limit`.
+    if (n >= limit) total else go(n + step, total + n);
+  go(0, 0)
+);
+
+# A value in a block reads the name it shadows.
+shadowed (n: i32) i32 = (
+  n = n + 1;
+  n * 2
+);
+
+main () {IO} = (
+  show (value: i32) {IO} = print(fmt("{}\n", value));
+  show(fibonacci(10));
+  show(first(array.span([7, 8])));
+  show(area(Square { side = 3 }));
+  show(sum_below(5));
+  show(shadowed(4))
+);
+
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

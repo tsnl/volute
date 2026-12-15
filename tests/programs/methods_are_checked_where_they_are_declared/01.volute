@@ -1,31 +1,31 @@
-Named = λ (T: Type) => struct { name: Π (it: T) Text };
+Named = lambda (T: Type) => struct { name: Pi (it: T) Text };
 
-Loud = λ (T: Type) => struct { impl named: Named(T) };
+Loud = lambda (T: Type) => struct { impl named: Named(T) };
 
-Pick = λ (T: Type) => struct { pick: Π [U: Type] (it: T, value: U) U };
+Pick = lambda (T: Type) => struct { pick: Pi [U: Type] (it: T, value: U) U };
 
 S = struct { n: i32 };
 
-name = λ [T: Type] (it: T) {n: Named(T)} Text => n.name(it);
+name = lambda [T: Type] (it: T) {n: Named(T)} Text => n.name(it);
 
 # The default method of `Loud`.
-shout = λ [T: Type] (it: T) {l: Loud(T)} Text => fmt("{}!", name(it));
+shout = lambda [T: Type] (it: T) {l: Loud(T)} Text => fmt("{}!", name(it));
 
-pick = λ [T: Type, U: Type] (it: T, value: U) {p: Pick(T)} U => p.pick(it, value);
+pick = lambda [T: Type, U: Type] (it: T, value: U) {p: Pick(T)} U => p.pick(it, value);
 
-impl _ = Named(S) { name = λ (_) => "s" };
+impl _ = Named(S) { name = lambda (_) => "s" };
 
 impl _ = Loud(S) {};
 
-impl _ = Pick(S) { pick = λ [V: Type] (_: S, value: V) => value };
+impl _ = Pick(S) { pick = lambda [V: Type] (_: S, value: V) => value };
 
-twice = λ [T: Type] (x: T) {l: Loud(T)} Text => fmt("{}{}", shout(x), name(x));
+twice = lambda [T: Type] (x: T) {l: Loud(T)} Text => fmt("{}{}", shout(x), name(x));
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show = lambda [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
 
-main = λ () {IO} => (
+main = lambda () {IO} => (
   show(twice(S { n = 2 }));
   show(pick(S { n = 2 }, 3))
 );

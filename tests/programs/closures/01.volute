@@ -1,29 +1,29 @@
 # A function is a value: passed, returned, and holding what it mentions.
 
-main = λ () {IO} => (
+main = lambda () {IO} => (
   k = offset();
-  add_k = λ (x: i32) i32 => x + k;
+  add_k = lambda (x: i32) i32 => x + k;
   twice = compose(add_k, add_k);
   show(apply(add_k, 1));
   show(twice(1));
   show(apply(double, 21));
   show(make_adder(100)(5));
-  show(sum_with(λ (x) => x * x, 4, 0))
+  show(sum_with(lambda (x) => x * x, 4, 0))
 );
 
-offset = λ () i32 => 10;
+offset = lambda () i32 => 10;
 
-double = λ (x: i32) i32 => x * 2;
+double = lambda (x: i32) i32 => x * 2;
 
-apply = λ (f: Π (x: i32) i32, x: i32) i32 => f(x);
+apply = lambda (f: Pi (x: i32) i32, x: i32) i32 => f(x);
 
-compose = λ [A: Type, B: Type, C: Type] (f: Π (a: A) B, g: Π (b: B) C) Π (a: A) C => λ (a: A) => g(f(a));
+compose = lambda [A: Type, B: Type, C: Type] (f: Pi (a: A) B, g: Pi (b: B) C) Pi (a: A) C => lambda (a: A) => g(f(a));
 
-make_adder = λ (n: i32) Π (x: i32) i32 => λ (x: i32) => x + n;
+make_adder = lambda (n: i32) Pi (x: i32) i32 => lambda (x: i32) => x + n;
 
 # f(1) + ... + f(n).
-sum_with = λ (f: Π (x: i32) i32, n: i32, total: i32) i32 => if (n == 0) total else sum_with(f, n - 1, total + f(n));
+sum_with = lambda (f: Pi (x: i32) i32, n: i32, total: i32) i32 => if (n == 0) total else sum_with(f, n - 1, total + f(n));
 
-show = λ (value: i32) {IO} => print(fmt("{}\n", value));
+show = lambda (value: i32) {IO} => print(fmt("{}\n", value));
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

@@ -27,14 +27,14 @@ list of bindings, and `name = value;` is the one binding form:
 
 ```volute
 answer = 42;
-double = λ (x: i32) i32 => x * 2;
+double = lambda (x: i32) i32 => x * 2;
 Point = struct { x: i32, y: i32 };
-Box = λ (T: Type) => struct { value: T };
+Box = lambda (T: Type) => struct { value: T };
 ```
 
 `double` is a function. `Point` is a type. `Box` is a function from a type to a
 type, so `Box(i32)` is a type, written as the call it is. No syntax is special
-to types: `Arr(f32, 3)` is an array type and `Π (x: i32) i32` a function type.
+to types: `Arr(f32, 3)` is an array type and `Pi (x: i32) i32` a function type.
 
 A binding states no type. The value says what it is: a function by its
 parameters and result type, a struct by `struct`, a value of a struct by the
@@ -49,17 +49,31 @@ dropped.
 
 ## Functions and function types
 
-`λ (x: T) T => x` is a function, and `Π (x: T) T` is the type of one. The
+`lambda (x: T) T => x` is a function, and `Pi (x: T) T` is the type of one. The
 result type follows the parameters, with no colon, and a function may leave it
 out to have it inferred from the body:
 
 ```volute
-factorial = λ (n: i64) i64 => if (n <= 1) 1 else n * factorial(n - 1);
-square = λ (x: f64) => x * x;
+factorial = lambda (n: i64) i64 => if (n <= 1) 1 else n * factorial(n - 1);
+square = lambda (x: f64) => x * x;
 ```
 
 A function that calls itself states its result type, since its type must be
 known from its first line.
+
+A binding whose value is a function may put the function's packs and result
+type before `=` and leave out `lambda` and `=>`. This works wherever `name =
+value` does: at the top of a file, in a block, after `impl`, and for a field of
+a construction:
+
+```volute
+factorial (n: i64) i64 = if (n <= 1) 1 else n * factorial(n - 1);
+first [T: Type] (values: Span(T)) T = values[0];
+impl _ = Shape(Square) { area (it) = it.side * it.side };
+```
+
+`factorial (n: i64) i64 = ...` is `factorial = lambda (n: i64) i64 => ...`. The
+two forms differ only [in a block](#blocks), where a function sees its own name.
 
 A function may start with a **square pack** `[...]`, whose static arguments are
 never written at a call, and may end its parameters with a **curly pack**
@@ -67,8 +81,8 @@ never written at a call, and may end its parameters with a **curly pack**
 handlers), found by search:
 
 ```volute
-identity = λ [T: Type] (value: T) T => value;
-show = λ [T: Type] (value: T) {Display(T), IO} => print(fmt("{}\n", value));
+identity = lambda [T: Type] (value: T) T => value;
+show = lambda [T: Type] (value: T) {Display(T), IO} => print(fmt("{}\n", value));
 ```
 
 `identity(3)` passes `i32` for `T`. After a square pack, a parenthesis opens
@@ -83,7 +97,7 @@ square pack is inferred from, so a value can be given before the types and
 instances that depend on it:
 
 ```volute
-scaled = λ (k: i32) => λ [T: Type] {s: Scale(T, k)} => λ (it: T) i32 => s.scaled(it);
+scaled = lambda (k: i32) => lambda [T: Type] {s: Scale(T, k)} => lambda (it: T) i32 => s.scaled(it);
 
 six = scaled(3)(2);
 ```
@@ -92,15 +106,15 @@ A function is a value like any other. It can be passed, returned, and stored,
 and it holds the names it mentions:
 
 ```volute
-make_adder = λ (n: i32) Π (x: i32) i32 => λ (x: i32) => x + n;
-compose = λ [A: Type, B: Type, C: Type] (
-  f: Π (a: A) B,
-  g: Π (b: B) C,
-) Π (a: A) C => λ (a: A) => g(f(a));
+make_adder = lambda (n: i32) Pi (x: i32) i32 => lambda (x: i32) => x + n;
+compose = lambda [A: Type, B: Type, C: Type] (
+  f: Pi (a: A) B,
+  g: Pi (b: B) C,
+) Pi (a: A) C => lambda (a: A) => g(f(a));
 ```
 
 Where the expected type gives a parameter's type, a function may leave it out:
-`sum_with(λ (x) => x * x, 4)`.
+`sum_with(lambda (x) => x * x, 4)`.
 
 `x:f(a)` is `f(x, a)`, where `f` is the name of any function in scope:
 `box:get()`, `shape:area()`. There are no methods, and no two functions share
@@ -119,11 +133,11 @@ Typeclass instances and effect handlers are the same mechanism in Volute:
 or its own `{...}` parameters:
 
 ```volute
-Log = struct { write: Π (message: Text) unit };
+Log = struct { write: Pi (message: Text) unit };
 
-greet = λ (name: Text) {Log} unit => write(fmt("hello, {}\n", name));
+greet = lambda (name: Text) {Log} unit => write(fmt("hello, {}\n", name));
 
-console = λ [A: Type, E: Type] (action: Π () {E | Log} A) {E | IO} A => (
+console = lambda [A: Type, E: Type] (action: Pi () {E | Log} A) {E | IO} A => (
   impl _ = Log { write = print };
   action()
 );
@@ -153,13 +167,13 @@ console = λ [A: Type, E: Type] (action: Π () {E | Log} A) {E | IO} A => (
   of the same type, and are never captured by closures. Inside
   `impl _ = T { field = expr }`, direct function fields may use implicits from
   the enclosing scope (such as `Log { write = print }` in `console` above).
-- **Subtyping**: a function needing fewer implicits (such as a pure `Π (x: A) B`)
-  fits wherever more implicits are available (such as `Π (x: A) {E} B`), and
+- **Subtyping**: a function needing fewer implicits (such as a pure `Pi (x: A) B`)
+  fits wherever more implicits are available (such as `Pi (x: A) {E} B`), and
   inline lambdas without an explicit `{...}` pack inherit their expected
   context.
 - **Compile-time purity**: nothing worked out while compiling (top-level
   bindings, types, functions with only a square pack, or functions returning
-  types) may require `IO`. `main` may have type `Π () R` or `Π () {IO} R`.
+  types) may require `IO`. `main` may have type `Pi () R` or `Pi () {IO} R`.
 - **Externs**: an `extern` function may require at most `{IO}`, and the compiler
   trusts that declaration as it trusts the rest of the signature.
 
@@ -171,12 +185,12 @@ operations (a sum computed on the GPU, a buffer filled in place).
 `E`:
 
 ```volute
-trust : Π [T: Type, E: Type] (action: Π () {E | IO} T) {E} T
+trust : Pi [T: Type, E: Type] (action: Pi () {E | IO} T) {E} T
 ```
 
 ```volute
-squares = λ (gpu: Gpu, values: Span(f32)) Span(f32) => trust(
-  λ () => (
+squares = lambda (gpu: Gpu, values: Span(f32)) Span(f32) => trust(
+  lambda () => (
     target = buffer(gpu, span.len(values));
     run(gpu, square_kernel, upload(gpu, values), target);
     download(gpu, target)
@@ -231,10 +245,10 @@ that: `Maybe = Option(i32);`.
 `struct` and `enum` are expressions. Each makes the same type whenever it is
 evaluated with the same values for the outer names it mentions, so `Box(i32)`
 is one type wherever it is written. A parameter that the type never mentions makes no new type:
-`Id = λ (T: Type) => struct { raw: u64 }` gives one type for every `T` (and
+`Id = lambda (T: Type) => struct { raw: u64 }` gives one type for every `T` (and
 rejects the unused `T` parameter). Carry a phantom type or static value in a
 zero-sized `Phantom(T)` / `Phantom(k)` field, constructed with the prelude's
-`phantom`: `Id = λ (T: Type) => struct { raw: u64, tag: Phantom(T) }`. The same
+`phantom`: `Id = lambda (T: Type) => struct { raw: u64, tag: Phantom(T) }`. The same
 holds for a typeclass, which is a struct: `Scale(T, 3)` and `Scale(T, 7)` are
 two typeclasses only if a field of `Scale` mentions the number.
 
@@ -250,7 +264,7 @@ ignored, so `Shape.Circle` matches any circle. Matches must be exhaustive, and
 any arm made unreachable by earlier arms is an error.
 
 ```volute
-area = λ (shape: Shape) f32 => match (shape) {
+area = lambda (shape: Shape) f32 => match (shape) {
   Shape.Circle { radius } => 3.14159 * radius * radius,
   Shape.Rect { width, height } => width * height,
   Shape.Empty => 0.0,
@@ -264,15 +278,26 @@ Parentheses make a block. Bindings and expressions run in order, each ended by
 like the empty pair `()`, is the unit value:
 
 ```volute
-main = λ () {IO} => (
+main = lambda () {IO} => (
   point = Point { x = 2, y = 3 };
   print(fmt("{}\n", point.x + point.y));
   point.x * point.y
 );
 ```
 
-A local binding sees the bindings before it, and may reuse a name. An
-expression followed by `;` runs and its value is dropped at once.
+A local binding sees the bindings before it, and may reuse a name. A function
+defined in a block with the [short form](#functions-and-function-types) sees its
+own name too, so it may call itself; it states its result type to do so. A value
+binding does not see its own name, so `n = n + 1;` reads the `n` before it:
+
+```volute
+sum_below = lambda (limit: i32) i32 => (
+  go (n: i32, total: i32) i32 = if (n >= limit) total else go(n + 1, total + n);
+  go(0, 0)
+);
+```
+
+An expression followed by `;` runs and its value is dropped at once.
 
 ### `if`, tail recursion, and `never`
 
@@ -286,7 +311,7 @@ LLVM compiles to a jump or refuses to compile, for guaranteed O(1)-stack
 execution even at `-O0`:
 
 ```volute
-sum_up_to = λ (n: i64, total: i64) i64 => if (n == 0) total else sum_up_to(n - 1, total + n);
+sum_up_to = lambda (n: i64, total: i64) i64 => if (n == 0) total else sum_up_to(n - 1, total + n);
 ```
 
 `never` is the type of an expression that does not return, such as `trap()`.
@@ -299,15 +324,15 @@ instance is a value of that struct. Both are ordinary values; `impl` is the
 only word they add.
 
 ```volute
-Shape = λ (T: Type) => struct { area: Π (it: T) f64, name: Π (it: T) Text };
+Shape = lambda (T: Type) => struct { area: Pi (it: T) f64, name: Pi (it: T) Text };
 Square = struct { side: f64 };
 
 impl _ = Shape(Square) {
-  area = λ (it) => it.side * it.side,
-  name = λ (_) => "square",
+  area = lambda (it) => it.side * it.side,
+  name = lambda (_) => "square",
 };
 
-describe = λ [T: Type] (shape: T) {Shape(T)} Text => fmt(
+describe = lambda [T: Type] (shape: T) {Shape(T)} Text => fmt(
   "{}: {}",
   name(shape),
   area(shape),
@@ -324,11 +349,11 @@ describe = λ [T: Type] (shape: T) {Shape(T)} Text => fmt(
   curly pack, which search applies:
 
   ```volute
-  Box = λ (T: Type) => struct { value: T };
+  Box = lambda (T: Type) => struct { value: T };
 
-  impl _ = λ [T: Type] {s: Shape(T)} => Shape(Box(T)) {
-    area = λ (it) => s.area(it.value),
-    name = λ (it) => s.name(it.value),
+  impl _ = lambda [T: Type] {s: Shape(T)} => Shape(Box(T)) {
+    area = lambda (it) => s.area(it.value),
+    name = lambda (it) => s.name(it.value),
   };
   ```
 
@@ -337,9 +362,9 @@ describe = λ [T: Type] (shape: T) {Shape(T)} Text => fmt(
   leaves it out:
 
   ```volute
-  Ord = λ (T: Type) => struct { impl eq: Eq(T), lt: Π (a: T, b: T) bool };
+  Ord = lambda (T: Type) => struct { impl eq: Eq(T), lt: Pi (a: T, b: T) bool };
 
-  impl _ = Ord(Score) { lt = λ (a, b) => a.value < b.value };
+  impl _ = Ord(Score) { lt = lambda (a, b) => a.value < b.value };
   ```
 
   Wherever an `Ord(T)` parameter is in reach of search, its `eq` is too. An
@@ -353,24 +378,24 @@ A typeclass may take a function from a type to a type, such as `Box` or
 `Option`, and its functions may have square packs of their own:
 
 ```volute
-Functor = λ (F: Π (A: Type) Type) => struct {
-  map: Π [A: Type, B: Type] (xs: F(A), f: Π (a: A) B) F(B),
+Functor = lambda (F: Pi (A: Type) Type) => struct {
+  map: Pi [A: Type, B: Type] (xs: F(A), f: Pi (a: A) B) F(B),
 };
 
 impl _ = Functor(Box) {
-  map = λ [A: Type, B: Type] (xs, f) => Box(B) { value = f(xs.value) },
+  map = lambda [A: Type, B: Type] (xs, f) => Box(B) { value = f(xs.value) },
 };
 
-map = λ [F: Π (A: Type) Type, A: Type, B: Type] (
+map = lambda [F: Pi (A: Type) Type, A: Type, B: Type] (
   xs: F(A),
-  f: Π (a: A) B,
+  f: Pi (a: A) B,
 ) {functor: Functor(F)} F(B) => functor.map(xs, f);
 ```
 
 `F` is inferred from an argument: `Box(i32)` is `Box` applied to `i32`, the
 function that made the type and its last pack of arguments. A type of two
 arguments takes them one at a time to be used this way:
-`Either = λ (E: Type) => λ (A: Type) => enum { … }` makes `Either(Text)(i32)`
+`Either = lambda (E: Type) => lambda (A: Type) => enum { … }` makes `Either(Text)(i32)`
 the function `Either(Text)` applied to `i32`.
 
 ### Where an instance is found
@@ -409,7 +434,7 @@ typeclass, for the instance that the operand types select:
 - `c[key]` is `Index.index`, for an instance of `Index(C, K, O)`.
 
 The compiler supplies these instances for the number types and `bool`, so
-generic code can ask for them: `λ [T: Type] (a: T, b: T) {Add(T, T, T)} …`. The
+generic code can ask for them: `lambda [T: Type] (a: T, b: T) {Add(T, T, T)} …`. The
 prelude adds `Eq` for `unit`, `Phantom`, `Text`, and arrays, spans and `Arc`s
 of what has an `Eq`, plus `Ord` for `Text`.
 
@@ -423,7 +448,7 @@ takes arguments, the instance asks for an `Eq` of each `Type` argument.
 
 ```volute
 derive(Eq)
-Pair = λ (A: Type, B: Type) => struct { first: A, second: B };
+Pair = lambda (A: Type, B: Type) => struct { first: A, second: B };
 ```
 
 ## Static values and copies
@@ -436,10 +461,10 @@ the function's result is such a type, or when any type in the function
 mentions it:
 
 ```volute
-Buf = λ (T: Type, n: usize) => struct { data: Arr(T, n) };
+Buf = lambda (T: Type, n: usize) => struct { data: Arr(T, n) };
 
-size = λ [T: Type, n: usize] (buf: Buf(T, n)) usize => n;
-ones = λ (n: usize) Arr(i32, n) => array.fill(n, 1);
+size = lambda [T: Type, n: usize] (buf: Buf(T, n)) usize => n;
+ones = lambda (n: usize) Arr(i32, n) => array.fill(n, 1);
 ```
 
 `ones` takes `n` in its round pack, and `n` is static because the result type
@@ -462,9 +487,9 @@ called with. Each such **copy** knows its static values, so `ones(5)` and
   on a static number and end:
 
   ```volute
-  Nest = λ (n: usize) Type => if (n == 0) i32 else Box(Nest(n - 1));
+  Nest = lambda (n: usize) Type => if (n == 0) i32 else Box(Nest(n - 1));
 
-  nest = λ (n: usize, seed: i32) Nest(n) =>
+  nest = lambda (n: usize, seed: i32) Nest(n) =>
     if (n == 0)
       seed
     else Box(Nest(n - 1)) {
@@ -560,14 +585,14 @@ from a function of no arguments, and `task.run(t)` runs it until it finishes or
 suspends:
 
 ```volute
-add_one = λ (x: i32, k: Cont(i32)) {IO} => cont.resume(k, x + 1);
+add_one = lambda (x: i32, k: Cont(i32)) {IO} => cont.resume(k, x + 1);
 
-work = λ (seed: i32) {IO} => (
+work = lambda (seed: i32) {IO} => (
   v = await add_one(seed);
   print(fmt("{}\n", v))
 );
 
-main = λ () {IO} => task.run(task.start(λ () {IO} => work(5), task.default_stack_size));
+main = lambda () {IO} => task.run(task.start(lambda () {IO} => work(5), task.default_stack_size));
 ```
 
 Starting, running and resuming a task each require `{IO}`, as `await` does,
@@ -675,7 +700,9 @@ static `Span(u8)`.
 
 ## Grammar and operator precedence
 
-Volute's grammar is conflict-free LR(1) structured as a precedence ladder. Binary operators are
+Volute's grammar is LR(1) structured as a precedence ladder, with one conflict:
+in a block, `f (x) ... = body;` defines a function and `f(x);` calls one, and
+what follows the parentheses tells them apart. Binary operators are
 left-associative:
 
 | Tier | Operators | Notes |
@@ -711,10 +738,10 @@ may be bound once for each build:
 
 ```volute
 cfg(os = linux)
-now = extern Π () {IO} f64 from "linux_now";
+now = extern Pi () {IO} f64 from "linux_now";
 
 cfg(os = macos)
-now = extern Π () {IO} f64 from "macos_now";
+now = extern Pi () {IO} f64 from "macos_now";
 ```
 
 The parser parses every alternative, validates every `cfg(...)` predicate,
@@ -724,8 +751,8 @@ active imports.
 `extern <function type> from "<symbol>"` is a function that the host supplies:
 
 ```volute
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
-sqrt = extern Π (x: f32) f32 from "sqrtf";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
+sqrt = extern Pi (x: f32) f32 from "sqrtf";
 ```
 
 An extern has no square pack and may require at most `{IO}`; the compiler trusts
@@ -748,7 +775,7 @@ such number: it is laid out as a struct of that case's fields.
 and `VOLUTE_RESULT(T, E)`:
 
 ```volute
-divided = extern Π (a: i32, b: i32) Result(i32, Text) from "host_divided";
+divided = extern Pi (a: i32, b: i32) Result(i32, Text) from "host_divided";
 ```
 
 ```c
@@ -801,7 +828,7 @@ the C reads it as the type it is. What the entry gives is its caller's:
 `volute_main_result_drop` lets go of it, once, and of every reference in it.
 
 ```volute
-main = λ () {IO} Result(Text, i32) => ...;
+main = lambda () {IO} Result(Text, i32) => ...;
 ```
 
 ```c

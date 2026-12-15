@@ -6,7 +6,7 @@ import {
   vulkan
 }
 
-main = λ () {IO} => (
+main = lambda () {IO} => (
   print(fmt("{} {}\n", vulkan.pipeline_stage_2_copy.bits, vulkan.access_2_shader_storage_write.bits));
   print(fmt("{}\n", vulkan.access_2_transfer_read | vulkan.access_2_transfer_write == vulkan.access_2_transfer_read));
   print(
@@ -21,4 +21,4 @@ main = λ () {IO} => (
   print(fmt("{} {} {}\n", vulkan.queue_family_ignored, vulkan.whole_size, vulkan.max_memory_types))
 );
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

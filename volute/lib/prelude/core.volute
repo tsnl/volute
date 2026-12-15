@@ -8,73 +8,73 @@ Pure = unit;
 
 # A value, or none.
 derive(Eq)
-Option = λ (T: Type) => enum { None, Some { value: T } };
+Option = lambda (T: Type) => enum { None, Some { value: T } };
 
 # A value, or why there is none.
 derive(Eq)
-Result = λ (T: Type, E: Type) => enum { Ok { value: T }, Err { error: E } };
+Result = lambda (T: Type, E: Type) => enum { Ok { value: T }, Err { error: E } };
 
 # Zero-sized witness of a static type or value (`Phantom(T)` / `Phantom(n)`).
-phantom = intrinsic Π [A: Type, value: A] Phantom(value) from "phantom";
+phantom = intrinsic Pi [A: Type, value: A] Phantom(value) from "phantom";
 
 # Abort the program.
-trap = intrinsic Π () never from "trap";
+trap = intrinsic Pi () never from "trap";
 
 # `x` as a `T`, which says what type a literal has: `the(usize, 0)`.
-the = λ (T: Type, x: T) T => x;
+the = lambda (T: Type, x: T) T => x;
 
 # What `action` gives, discharging `IO` while forwarding all other implicits `E`:
 # an unchecked promise that only its result tells a run of `action` from no run.
-trust = intrinsic Π [T: Type, E: Type] (action: Π () {E | IO} T) {E} T from "trust";
+trust = intrinsic Pi [T: Type, E: Type] (action: Pi () {E | IO} T) {E} T from "trust";
 
 # `c[key]`.
-Index = λ (C: Type, K: Type, O: Type) => struct { index: Π (c: C, key: K) O };
+Index = lambda (C: Type, K: Type, O: Type) => struct { index: Pi (c: C, key: K) O };
 
 # `==`, and `!=` as its opposite.
-Eq = λ (T: Type) => struct { eq: Π (a: T, b: T) bool };
+Eq = lambda (T: Type) => struct { eq: Pi (a: T, b: T) bool };
 
-impl _ = Eq(unit) { eq = λ (_, _) => true };
+impl _ = Eq(unit) { eq = lambda (_, _) => true };
 
-impl _ = λ [A: Type, value: A] => Eq(Phantom(value)) { eq = λ (_, _) => true };
+impl _ = lambda [A: Type, value: A] => Eq(Phantom(value)) { eq = lambda (_, _) => true };
 
 # `<`. `a > b` is `b < a`, and `<=` and `>=` also hold where `==` does.
-Ord = λ (T: Type) => struct { impl eq: Eq(T), lt: Π (a: T, b: T) bool };
+Ord = lambda (T: Type) => struct { impl eq: Eq(T), lt: Pi (a: T, b: T) bool };
 
 # `a + b`. The operands and the result may be three different types.
-Add = λ (L: Type, R: Type, O: Type) => struct { add: Π (a: L, b: R) O };
+Add = lambda (L: Type, R: Type, O: Type) => struct { add: Pi (a: L, b: R) O };
 
 # `a - b`.
-Sub = λ (L: Type, R: Type, O: Type) => struct { sub: Π (a: L, b: R) O };
+Sub = lambda (L: Type, R: Type, O: Type) => struct { sub: Pi (a: L, b: R) O };
 
 # `a * b`.
-Mul = λ (L: Type, R: Type, O: Type) => struct { mul: Π (a: L, b: R) O };
+Mul = lambda (L: Type, R: Type, O: Type) => struct { mul: Pi (a: L, b: R) O };
 
 # `a / b`.
-Div = λ (L: Type, R: Type, O: Type) => struct { div: Π (a: L, b: R) O };
+Div = lambda (L: Type, R: Type, O: Type) => struct { div: Pi (a: L, b: R) O };
 
 # `a % b`.
-Rem = λ (L: Type, R: Type, O: Type) => struct { rem: Π (a: L, b: R) O };
+Rem = lambda (L: Type, R: Type, O: Type) => struct { rem: Pi (a: L, b: R) O };
 
 # `-a`.
-Neg = λ (T: Type, O: Type) => struct { neg: Π (a: T) O };
+Neg = lambda (T: Type, O: Type) => struct { neg: Pi (a: T) O };
 
 # `!a`.
-Not = λ (T: Type, O: Type) => struct { not: Π (a: T) O };
+Not = lambda (T: Type, O: Type) => struct { not: Pi (a: T) O };
 
 # `~a`.
-BitNot = λ (T: Type, O: Type) => struct { bit_not: Π (a: T) O };
+BitNot = lambda (T: Type, O: Type) => struct { bit_not: Pi (a: T) O };
 
 # `a & b`.
-BitAnd = λ (L: Type, R: Type, O: Type) => struct { bit_and: Π (a: L, b: R) O };
+BitAnd = lambda (L: Type, R: Type, O: Type) => struct { bit_and: Pi (a: L, b: R) O };
 
 # `a | b`.
-BitOr = λ (L: Type, R: Type, O: Type) => struct { bit_or: Π (a: L, b: R) O };
+BitOr = lambda (L: Type, R: Type, O: Type) => struct { bit_or: Pi (a: L, b: R) O };
 
 # `a ^ b`.
-BitXor = λ (L: Type, R: Type, O: Type) => struct { bit_xor: Π (a: L, b: R) O };
+BitXor = lambda (L: Type, R: Type, O: Type) => struct { bit_xor: Pi (a: L, b: R) O };
 
 # `a << b`.
-Shl = λ (L: Type, R: Type, O: Type) => struct { shl: Π (a: L, b: R) O };
+Shl = lambda (L: Type, R: Type, O: Type) => struct { shl: Pi (a: L, b: R) O };
 
 # `a >> b`.
-Shr = λ (L: Type, R: Type, O: Type) => struct { shr: Π (a: L, b: R) O };
+Shr = lambda (L: Type, R: Type, O: Type) => struct { shr: Pi (a: L, b: R) O };

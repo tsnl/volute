@@ -1,9 +1,9 @@
 Pair = struct { left: i32, right: i32 };
 
-sum = λ (it: Pair) i32 => it.left + it.right;
+sum = lambda (it: Pair) i32 => it.left + it.right;
 
-value = λ () i32 => sum(Pair { right = 4, left = 3 });
+value = lambda () i32 => sum(Pair { right = 4, left = 3 });
 
-main = λ () {IO} => print(fmt("{}\n", value()));
+main = lambda () {IO} => print(fmt("{}\n", value()));
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

@@ -9,17 +9,17 @@ Shape = enum {
 };
 
 derive(Eq)
-Pair = λ (A: Type, B: Type) => struct { left: A, right: B };
+Pair = lambda (A: Type, B: Type) => struct { left: A, right: B };
 
-same = λ [T: Type] (a: T, b: T) {e: Eq(T)} bool => a == b;
+same = lambda [T: Type] (a: T, b: T) {e: Eq(T)} bool => a == b;
 
-bit = λ (b: bool, place: i32) i32 => if (b) place else 0;
+bit = lambda (b: bool, place: i32) i32 => if (b) place else 0;
 
-value = λ () i32 => (
+value = lambda () i32 => (
   p = Point { x = 1, y = 2 };
   bit(p == Point { y = 2, x = 1 }, 1) + bit(p != Point { x = 1, y = 3 }, 2) + bit(Shape.Circle { center = p, radius = 1.5 } == Shape.Circle { radius = 1.5, center = p }, 4) + bit(Shape.Circle { center = p, radius = 1.5 } == Shape.Square { corner = p, side = 1 }, 8) + bit("héllo" == "héllo", 64) + bit("a" != "b", 128) + bit(same(Pair(Point, Text) { left = p, right = "x" }, Pair(Point, Text) { left = p, right = "x" }), 512) + bit(() == (), 1024) + bit(Shape.Empty == Shape.Empty, 2048)
 );
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-main = λ () {IO} => print(fmt("{}\n", value()));
+main = lambda () {IO} => print(fmt("{}\n", value()));

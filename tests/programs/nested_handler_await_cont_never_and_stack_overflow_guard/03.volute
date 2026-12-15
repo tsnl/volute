@@ -1,1 +1,1 @@
-main = λ () {IO} => task.run(task.start(λ () {IO} => (), 18446744073709551615));
+main = lambda () {IO} => task.run(task.start(lambda () {IO} => (), 18446744073709551615));

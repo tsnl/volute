@@ -1,27 +1,27 @@
-make = λ (n: i32) Span(i32) => span.set(span.set(span.alloc(3, n), 1, n + 10), 2, n + 20);
+make = lambda (n: i32) Span(i32) => span.set(span.set(span.alloc(3, n), 1, n + 10), 2, n + 20);
 
-both = λ (p: Ptr(i32), s: Span(i32)) i32 => (
+both = lambda (p: Ptr(i32), s: Span(i32)) i32 => (
   _ = p;
   s[0] + s[1] + s[2]
 );
 
-use_ptr = λ (p: Ptr(Text)) {IO} => (
+use_ptr = lambda (p: Ptr(Text)) {IO} => (
   _ = p;
   print("used\n")
 );
 
-branch_raw = λ (cond: bool) {IO} => (
+branch_raw = lambda (cond: bool) {IO} => (
   s1 = array.span([fmt("a{}", 1)]);
   s2 = array.span([fmt("b{}", 2)]);
   p = if (cond) span.raw(s1) else span.raw(s2);
   use_ptr(p)
 );
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show = lambda [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
 
-main = λ () {IO} => (
+main = lambda () {IO} => (
   s = make(5);
   show(both(span.raw(s), s));
   branch_raw(true)

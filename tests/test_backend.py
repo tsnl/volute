@@ -30,141 +30,151 @@ class BackendTests(unittest.TestCase):
         # The host supplies one function for an import, not one per type.
         with self.assertRaises(UserError) as raised:
             compile_text(
-                main_program("()", 'f = extern Π [T: Type] (x: T) unit from "f";')
+                main_program("()", 'f = extern Pi [T: Type] (x: T) unit from "f";')
             )
         self.assertEqual(raised.exception.id, "extern-signature")
         # Only the standard library binds a compiler intrinsic.
         with self.assertRaises(UserError) as raised:
             compile_text(
-                main_program("()", 'f = intrinsic Π () usize from "heap_base";')
+                main_program("()", 'f = intrinsic Pi () usize from "heap_base";')
             )
         self.assertEqual(raised.exception.id, "intrinsic-outside-stdlib")
 
     def test_rule_diagnostics(self) -> None:
-        typeclass = "I = λ (T: Type) => struct { f: Π (it: T) i32 };\nS = struct {};\n"
+        typeclass = (
+            "I = lambda (T: Type) => struct { f: Pi (it: T) i32 };\nS = struct {};\n"
+        )
         choice = "C = enum { A, B { value: i32 } };\n"
         point = "P = struct { a: i32 };\n"
         cases = {
             # The entry is a function of no arguments.
-            "main = λ (_: i32) => ();": "invalid-entry",
+            "main = lambda (_: i32) => ();": "invalid-entry",
             "main = 3;": "invalid-entry",
-            "other = λ () => ();": "invalid-entry",
+            "other = lambda () => ();": "invalid-entry",
             # An operator on other than two scalars of one type is an instance.
-            "main = λ () => 1.5 & 2.5;": "missing-implementation",
-            "main = λ () => -true;": "missing-implementation",
-            'main = λ () => "a" + "b";': "missing-implementation",
-            "main = λ () => (x = [1]; y = x[i32(0)]; ());": "missing-implementation",
-            "S = struct {};\nmain = λ () => (b = S {} == S {}; ());": (
+            "main = lambda () => 1.5 & 2.5;": "missing-implementation",
+            "main = lambda () => -true;": "missing-implementation",
+            'main = lambda () => "a" + "b";': "missing-implementation",
+            "main = lambda () => (x = [1]; y = x[i32(0)]; ());": "missing-implementation",
+            "S = struct {};\nmain = lambda () => (b = S {} == S {}; ());": (
                 "missing-implementation"
             ),
             # A type parameter is opaque: it has what its `impl` binders give.
-            "same = λ [T: Type] (a: T, b: T) bool => a == b;\nmain = λ () => ();": (
+            "same = lambda [T: Type] (a: T, b: T) bool => a == b;\nmain = lambda () => ();": (
                 "missing-implementation"
             ),
             typeclass
-            + "g = λ [T: Type] (v: T) {i: I(T)} i32 => v.x;\nmain = λ () => ();": (
+            + "g = lambda [T: Type] (v: T) {i: I(T)} i32 => v.x;\nmain = lambda () => ();": (
                 "missing-field"
             ),
             typeclass
-            + "g = λ [T: Type] (v: T) {i: I(T)} i32 => v;\nmain = λ () => ();": (
+            + "g = lambda [T: Type] (v: T) {i: I(T)} i32 => v;\nmain = lambda () => ();": (
                 "type-mismatch"
             ),
-            "id = λ [T: Type] (x: T) i32 => x;\nmain = λ () => ();": "type-mismatch",
+            "id = lambda [T: Type] (x: T) i32 => x;\nmain = lambda () => ();": "type-mismatch",
             typeclass
-            + "g = λ [T: Type] (_: T) {_: I(T)} => ();\nmain = λ () => g(S {});": (
+            + "g = lambda [T: Type] (_: T) {_: I(T)} => ();\nmain = lambda () => g(S {});": (
                 "missing-implementation"
             ),
             # Numbers and conversions.
-            "main = λ () => i32(true);": "invalid-conversion",
-            "main = λ () => (x = the(u8, 256); ());": "literal-out-of-range",
-            "main = λ () => [];": "cannot-infer",
-            "main = λ () => (x = if (true) 1 else false; ());": "type-mismatch",
-            "main = λ () => (a = the(Span(i32), [1, 2]); ());": "type-mismatch",
-            "main = λ () => (a = the(Arr(i32, 2), [1, 2, 3]); ());": "type-mismatch",
+            "main = lambda () => i32(true);": "invalid-conversion",
+            "main = lambda () => (x = the(u8, 256); ());": "literal-out-of-range",
+            "main = lambda () => [];": "cannot-infer",
+            "main = lambda () => (x = if (true) 1 else false; ());": "type-mismatch",
+            "main = lambda () => (a = the(Span(i32), [1, 2]); ());": "type-mismatch",
+            "main = lambda () => (a = the(Arr(i32, 2), [1, 2, 3]); ());": "type-mismatch",
             # Instances.
-            typeclass + "impl _ = I(S) {};\nmain = λ () => ();": "missing-field",
+            typeclass + "impl _ = I(S) {};\nmain = lambda () => ();": "missing-field",
             typeclass
-            + "impl _ = I(S) { f = λ (_) => 1, h = λ (_) => 2 };\nmain = λ () => ();": (
+            + "impl _ = I(S) { f = lambda (_) => 1, h = lambda (_) => 2 };\nmain = lambda () => ();": (
                 "field-mismatch"
             ),
-            typeclass + "impl _ = I(S) { f = λ (_) => () };\nmain = λ () => ();": (
+            typeclass
+            + "impl _ = I(S) { f = lambda (_) => () };\nmain = lambda () => ();": (
                 "type-mismatch"
             ),
             typeclass
-            + "impl _ = I(S) { f = λ (_) => 1 };\n"
-            + "impl _ = λ [T: Type] => I(T) { f = λ (_) => 2 };\n"
-            + "f = λ [T: Type] (it: T) {i: I(T)} i32 => i.f(it);\n"
-            + "main = λ () => (x = f(S {}); ());": "overlapping-impls",
-            "f = λ (impl x: i32) => ();\nmain = λ () => ();": "invalid-syntax",
-            "derive(Show)\nS = struct {};\nmain = λ () => ();": "not-derivable",
+            + "impl _ = I(S) { f = lambda (_) => 1 };\n"
+            + "impl _ = lambda [T: Type] => I(T) { f = lambda (_) => 2 };\n"
+            + "f = lambda [T: Type] (it: T) {i: I(T)} i32 => i.f(it);\n"
+            + "main = lambda () => (x = f(S {}); ());": "overlapping-impls",
+            "f = lambda (impl x: i32) => ();\nmain = lambda () => ();": "invalid-syntax",
+            "derive(Show)\nS = struct {};\nmain = lambda () => ();": "not-derivable",
             # Matches cover every value, and each arm can be reached.
             choice
-            + "f = λ (c: C) i32 => match (c) { C.A => 1 };\nmain = λ () => ();": (
+            + "f = lambda (c: C) i32 => match (c) { C.A => 1 };\nmain = lambda () => ();": (
                 "non-exhaustive-match"
             ),
             choice
-            + "f = λ (c: C) i32 => match (c) { C.A => 1, C.B { value = 0 } => 2 };\n"
-            + "main = λ () => ();": "non-exhaustive-match",
+            + "f = lambda (c: C) i32 => match (c) { C.A => 1, C.B { value = 0 } => 2 };\n"
+            + "main = lambda () => ();": "non-exhaustive-match",
             choice
-            + "f = λ (c: C) i32 => match (c) { C.A => 1, _ => 2, C.B => 3 };\n"
-            + "main = λ () => ();": "unreachable-arm",
-            choice + "main = λ () => (x = C.D; ());": "missing-case",
-            choice + "main = λ () => (x = C.B; ());": "missing-field",
-            choice + "main = λ () => match (1) { C.A => (), _ => () };": (
+            + "f = lambda (c: C) i32 => match (c) { C.A => 1, _ => 2, C.B => 3 };\n"
+            + "main = lambda () => ();": "unreachable-arm",
+            choice + "main = lambda () => (x = C.D; ());": "missing-case",
+            choice + "main = lambda () => (x = C.B; ());": "missing-field",
+            choice + "main = lambda () => match (1) { C.A => (), _ => () };": (
                 "pattern-mismatch"
             ),
-            point + "main = λ () => match (1) { P { a } => () };": "pattern-mismatch",
-            point + "main = λ () => match (P { a = 1 }) { P { z } => () };": (
+            point
+            + "main = lambda () => match (1) { P { a } => () };": "pattern-mismatch",
+            point + "main = lambda () => match (P { a = 1 }) { P { z } => () };": (
                 "field-mismatch"
             ),
             "P = struct { x: i32, y: i32 };\n"
-            "main = λ () => match (P { x = 1, y = 2 }) { P { x, y = x } => () };": (
+            "main = lambda () => match (P { x = 1, y = 2 }) { P { x, y = x } => () };": (
                 "duplicate-name"
             ),
             # A type that takes arguments is a function, applied before its
             # cases are named.
-            "L = λ (T: Type) => enum { E, N { value: T } };\n"
-            "main = λ () => (x = L.E; ());": "missing-field",
+            "L = lambda (T: Type) => enum { E, N { value: T } };\n"
+            "main = lambda () => (x = L.E; ());": "missing-field",
             # Constructions.
-            point + "main = λ () => (p = P { a = 1, b = 2 }; ());": "field-mismatch",
-            point + "main = λ () => (p = P {}; ());": "missing-field",
-            point + "main = λ () => (p = P { a = 1, a = 2 }; ());": "duplicate-name",
-            point + "main = λ () => (p = P { a = 1 }; q = p.z; ());": "missing-field",
-            "C = enum { A };\nmain = λ () => (p = C {}; ());": "not-a-struct",
-            "H = extern struct;\nmain = λ () => (h = H {}; ());": (
+            point
+            + "main = lambda () => (p = P { a = 1, b = 2 }; ());": "field-mismatch",
+            point + "main = lambda () => (p = P {}; ());": "missing-field",
+            point
+            + "main = lambda () => (p = P { a = 1, a = 2 }; ());": "duplicate-name",
+            point
+            + "main = lambda () => (p = P { a = 1 }; q = p.z; ());": "missing-field",
+            "C = enum { A };\nmain = lambda () => (p = C {}; ());": "not-a-struct",
+            "H = extern struct;\nmain = lambda () => (h = H {}; ());": (
                 "extern-struct-construction"
             ),
             # Names and calls.
-            "f = λ (x: i32, x: i32) i32 => x;\nmain = λ () => ();": "duplicate-name",
-            "a = 1;\na = 2;\nmain = λ () => ();": "duplicate-name",
-            "i32 = 1;\nmain = λ () => ();": "duplicate-name",
-            "main = λ () => missing(1);": "missing-symbol",
-            "main = λ () => (t = text; ());": "missing-symbol",
-            "main = λ () => (t = text.nothing; ());": "missing-symbol",
-            "f = λ (x: i32) i32 => x;\nmain = λ () => (y = f(1, 2); ());": (
+            "f = lambda (x: i32, x: i32) i32 => x;\nmain = lambda () => ();": "duplicate-name",
+            "a = 1;\na = 2;\nmain = lambda () => ();": "duplicate-name",
+            "i32 = 1;\nmain = lambda () => ();": "duplicate-name",
+            "main = lambda () => missing(1);": "missing-symbol",
+            "main = lambda () => (t = text; ());": "missing-symbol",
+            "main = lambda () => (t = text.nothing; ());": "missing-symbol",
+            "f = lambda (x: i32) i32 => x;\nmain = lambda () => (y = f(1, 2); ());": (
                 "argument-count"
             ),
-            "f = λ (x: i32) i32 => x;\nmain = λ () => (y = f(true); ());": (
+            "f = lambda (x: i32) i32 => x;\nmain = lambda () => (y = f(true); ());": (
                 "type-mismatch"
             ),
-            "main = λ () => (x = 1; x(2));": "type-mismatch",
-            "main = λ () => (xs = [1, 2]; ys = xs.len; ());": "missing-field",
-            "make = λ [_: Type] () i32 => 1;\nmain = λ () => (b = make(); ());": (
+            "main = lambda () => (x = 1; x(2));": "type-mismatch",
+            "main = lambda () => (xs = [1, 2]; ys = xs.len; ());": "missing-field",
+            "make = lambda [_: Type] () i32 => 1;\nmain = lambda () => (b = make(); ());": (
                 "cannot-infer"
             ),
             # What a function's first line must say.
-            "f = λ (x) => x;\nmain = λ () => ();": "missing-annotation",
-            "loop = λ (n: i32) => loop(n);\nmain = λ () => ();": "missing-annotation",
-            "x = y;\ny = x;\nmain = λ () => ();": "missing-annotation",
+            "f = lambda (x) => x;\nmain = lambda () => ();": "missing-annotation",
+            "loop = lambda (n: i32) => loop(n);\nmain = lambda () => ();": "missing-annotation",
+            "x = y;\ny = x;\nmain = lambda () => ();": "missing-annotation",
+            "main () = (loop (n: i32) = loop(n); loop(1));": "missing-annotation",
+            # A value in a block does not see itself; a function does.
+            "main () = (x = x; ());": "missing-symbol",
             # Copies and layouts.
-            "Box = λ (T: Type) => struct { value: T };\n"
-            "grow = λ [T: Type] (x: T) unit => grow(Box(T) { value = x });\n"
-            "main = λ () => grow(1);": "specialization-limit",
-            "main = λ () => (a = Option(Arr(i64, 1152921504606846976)).None; ());": (
+            "Box = lambda (T: Type) => struct { value: T };\n"
+            "grow = lambda [T: Type] (x: T) unit => grow(Box(T) { value = x });\n"
+            "main = lambda () => grow(1);": "specialization-limit",
+            "main = lambda () => (a = Option(Arr(i64, 1152921504606846976)).None; ());": (
                 "array-too-long"
             ),
             "Bad = struct { next: Bad };\n"
-            "main = λ () => (b = Option(Bad).None; ());": "infinite-size",
+            "main = lambda () => (b = Option(Bad).None; ());": "infinite-size",
         }
         for text, id_ in cases.items():
             with self.subTest(text=text):
@@ -174,29 +184,29 @@ class BackendTests(unittest.TestCase):
         # An array too long to lay out is reported at the function that needs it.
         with self.assertRaises(UserError) as too_long:
             compile_text(
-                "f = λ () => (a = Option(Arr(i64, 1152921504606846976)).None; ());\n"
-                "main = λ () => f();"
+                "f = lambda () => (a = Option(Arr(i64, 1152921504606846976)).None; ());\n"
+                "main = lambda () => f();"
             )
         self.assertEqual(too_long.exception.id, "array-too-long")
         self.assertEqual(too_long.exception.loc.span.beg.line, 0)
 
     def test_static_values_and_stuck_comparisons(self) -> None:
-        read = 'read = extern Π () usize from "read";\n'
+        read = 'read = extern Pi () usize from "read";\n'
         cases = {
             # Only what is known while compiling can be in a type.
-            read + "main = λ () => (n = read(); xs = array.fill(n, 0); ());": (
+            read + "main = lambda () => (n = read(); xs = array.fill(n, 0); ());": (
                 "not-comptime"
             ),
             # A top-level binding is worked out while compiling.
-            read + "n = read();\nmain = λ () => ();": "not-comptime",
+            read + "n = read();\nmain = lambda () => ();": "not-comptime",
             # Two types that differ whatever the static values are differ
             # where the function is written.
-            "wrong = λ [n: usize] (xs: Arr(i32, n)) Span(i32) => xs;\n"
-            "main = λ () => ();": "type-mismatch",
+            "wrong = lambda [n: usize] (xs: Arr(i32, n)) Span(i32) => xs;\n"
+            "main = lambda () => ();": "type-mismatch",
             # A function type says which of its parameters are static.
-            "f = λ (_: Π (n: usize) Arr(i32, n)) i32 => 0;\n"
-            "h = λ (_: usize) Arr(i32, 2) => [1, 2];\n"
-            "main = λ () => (x = f(h); ());": "type-mismatch",
+            "f = lambda (_: Pi (n: usize) Arr(i32, n)) i32 => 0;\n"
+            "h = lambda (_: usize) Arr(i32, 2) => [1, 2];\n"
+            "main = lambda () => (x = f(h); ());": "type-mismatch",
         }
         for text, id_ in cases.items():
             with self.subTest(text=text):
@@ -205,10 +215,10 @@ class BackendTests(unittest.TestCase):
                 self.assertEqual(raised.exception.id, id_)
         # A comparison that is stuck on a static value is asked in each copy,
         # and one that fails there is reported with that copy's values.
-        stuck = "grow = λ [n: usize] (xs: Arr(i32, n)) Arr(i32, n + 1) => xs;\n"
-        elaborate_text(stuck + "main = λ () => ();")
+        stuck = "grow = lambda [n: usize] (xs: Arr(i32, n)) Arr(i32, n + 1) => xs;\n"
+        elaborate_text(stuck + "main = lambda () => ();")
         with self.assertRaises(UserError) as raised:
-            compile_text(stuck + "main = λ () => (ys = grow([1, 2]); ());")
+            compile_text(stuck + "main = lambda () => (ys = grow([1, 2]); ());")
         self.assertEqual(raised.exception.id, "type-mismatch")
         self.assertEqual(
             raised.exception.message,
@@ -219,72 +229,72 @@ class BackendTests(unittest.TestCase):
         names = [
             fn.name
             for fn in compile_text(
-                "twice = λ (n: usize) Arr(i32, n + n) => array.fill(2 * n, 7);\n"
-                "main = λ () => (a = twice(1); b = twice(3); c = twice(1); ());"
+                "twice = lambda (n: usize) Arr(i32, n + n) => array.fill(2 * n, 7);\n"
+                "main = lambda () => (a = twice(1); b = twice(3); c = twice(1); ());"
             ).functions
         ]
         self.assertEqual(names, ["main", "twice(1)", "twice(3)"])
 
     def test_a_function_says_whether_it_has_an_effect(self) -> None:
         declarations = textwrap.dedent("""\
-            print = extern Π (text: Text) {IO} unit from "print";
-            read = extern Π () {IO} usize from "read";
-            Sink = λ (T: Type) => struct { put: Π (it: T) unit };
+            print = extern Pi (text: Text) {IO} unit from "print";
+            read = extern Pi () {IO} usize from "read";
+            Sink = lambda (T: Type) => struct { put: Pi (it: T) unit };
             S = struct {};
             """)
         cases = {
             # A function written without `{IO}` calls nothing that requires
             # `IO`: not an extern, not a function it is handed, and not
             # where a typeclass says that its function has none.
-            'f = λ (x: i32) i32 => (print("x"); x);': "missing-implementation",
-            "f = λ (g: Π () {IO} unit) unit => g();": "missing-implementation",
-            'f = λ (x: i32) i32 => if (x == 0) 0 else (print("x"); f(x - 1));': (
+            'f = lambda (x: i32) i32 => (print("x"); x);': "missing-implementation",
+            "f = lambda (g: Pi () {IO} unit) unit => g();": "missing-implementation",
+            'f = lambda (x: i32) i32 => if (x == 0) 0 else (print("x"); f(x - 1));': (
                 "missing-implementation"
             ),
-            'impl _ = Sink(S) { put = λ (_) => print("x") };': "missing-implementation",
+            'impl _ = Sink(S) { put = lambda (_) => print("x") };': "missing-implementation",
             # A function with an effect is not one with none, wherever a
             # value goes: an argument, a field, a result.
-            "apply = λ (f: Π (x: i32) i32) i32 => f(1);\n"
-            'noisy = λ (x: i32) {IO} i32 => (print("x"); x);\n'
-            "y = λ () {IO} i32 => apply(noisy);": "type-mismatch",
-            'impl _ = Sink(S) { put = λ (_) {IO} => print("x") };': "type-mismatch",
-            'f = λ () Π () unit => λ () {IO} => print("x");': "type-mismatch",
+            "apply = lambda (f: Pi (x: i32) i32) i32 => f(1);\n"
+            'noisy = lambda (x: i32) {IO} i32 => (print("x"); x);\n'
+            "y = lambda () {IO} i32 => apply(noisy);": "type-mismatch",
+            'impl _ = Sink(S) { put = lambda (_) {IO} => print("x") };': "type-mismatch",
+            'f = lambda () Pi () unit => lambda () {IO} => print("x");': "type-mismatch",
             # A parameter is not a value that goes somewhere: what a function
             # says it takes is what it is handed.
-            "each = λ (f: Π (g: Π () {IO} unit) {IO} unit) {IO} unit => f(λ () {IO} => ());\n"
-            "y = λ () {IO} => each(λ (g: Π () unit) => g());": "type-mismatch",
+            "each = lambda (f: Pi (g: Pi () {IO} unit) {IO} unit) {IO} unit => f(lambda () {IO} => ());\n"
+            "y = lambda () {IO} => each(lambda (g: Pi () unit) => g());": "type-mismatch",
             # Nor does a type that holds a function type stand for another.
-            "f = λ (fs: Span(Π () unit)) Span(Π () {IO} unit) => fs;": "type-mismatch",
+            "f = lambda (fs: Span(Pi () unit)) Span(Pi () {IO} unit) => fs;": "type-mismatch",
             # Nothing has an effect while compiling: not a top-level binding,
             # not what a type mentions, and not a function that runs then.
             'x = print("x");': "missing-implementation",
-            "f = λ () {IO} => (n = read(); xs = array.fill(n, 0); ());": "not-comptime",
-            "f = λ [T: Type] {IO} => 1;": "signature-mismatch",
-            "F = λ (T: Type) {IO} Type => T;": "signature-mismatch",
-            "F = Π [T: Type] {IO} T;": "signature-mismatch",
+            "f = lambda () {IO} => (n = read(); xs = array.fill(n, 0); ());": "not-comptime",
+            "f = lambda [T: Type] {IO} => 1;": "signature-mismatch",
+            "F = lambda (T: Type) {IO} Type => T;": "signature-mismatch",
+            "F = Pi [T: Type] {IO} T;": "signature-mismatch",
             # Nor does what is taken on trust run then.
-            "n = trust(λ () {IO} => read());\n"
-            "f = λ () => (xs = array.fill(n, 0); ());": "not-comptime",
+            "n = trust(lambda () {IO} => read());\n"
+            "f = lambda () => (xs = array.fill(n, 0); ());": "not-comptime",
         }
         for text, id_ in cases.items():
             with self.subTest(text=text):
                 with self.assertRaises(UserError) as raised:
-                    compile_text(f"{declarations}{text}\nmain = λ () => ();")
+                    compile_text(f"{declarations}{text}\nmain = lambda () => ();")
                 self.assertEqual(raised.exception.id, id_)
         # The error is at the call, and names the missing implicit (`IO`).
         with self.assertRaises(UserError) as raised:
-            elaborate_text(declarations + 'main = λ () => (\n  print("x")\n);')
+            elaborate_text(declarations + 'main = lambda () => (\n  print("x")\n);')
         self.assertEqual(raised.exception.message, "no instance of IO")
         self.assertEqual(raised.exception.loc.span.beg.line, 5)
         with self.assertRaises(UserError) as raised:
             elaborate_text(
-                "f = λ (x: i32) {IO} i32 => x;\n"
-                "g = λ (h: Π (x: i32) i32) i32 => h(1);\n"
-                "main = λ () => (y = g(f); ());"
+                "f = lambda (x: i32) {IO} i32 => x;\n"
+                "g = lambda (h: Pi (x: i32) i32) i32 => h(1);\n"
+                "main = lambda () => (y = g(f); ());"
             )
         self.assertEqual(
             raised.exception.message,
-            "expected Π (x: i32) i32, found Π (x: i32) {IO} i32",
+            "expected Pi (x: i32) i32, found Pi (x: i32) {IO} i32",
         )
         # A function with an effect is a value like any other: a function
         # with none may make one, pass one on, and hold one. A function need
@@ -292,29 +302,29 @@ class BackendTests(unittest.TestCase):
         program = compile_text(
             declarations
             + textwrap.dedent("""\
-            logger = λ (prefix: Text) Π (line: Text) {IO} unit =>
-              λ (line: Text) {IO} => print(text.concat(prefix, line));
-            each = λ (f: Π (x: i32) {IO} unit, n: i32) {IO} unit =>
+            logger = lambda (prefix: Text) Pi (line: Text) {IO} unit =>
+              lambda (line: Text) {IO} => print(text.concat(prefix, line));
+            each = lambda (f: Pi (x: i32) {IO} unit, n: i32) {IO} unit =>
               if (n == 0) () else (f(n); each(f, n - 1));
-            Pair = struct { first: Π (line: Text) {IO} unit, second: Π () {IO} usize };
-            idle = λ () {IO} => ();
-            traced = λ (x: i32) i32 => trust(λ () {IO} => (print("traced"); x + 1));
+            Pair = struct { first: Pi (line: Text) {IO} unit, second: Pi () {IO} usize };
+            idle = lambda () {IO} => ();
+            traced = lambda (x: i32) i32 => trust(lambda () {IO} => (print("traced"); x + 1));
             # A function with no effect goes where one that may have one is
             # wanted: named, written there, a field, a result, an intrinsic.
-            quiet = λ (_: i32) unit => ();
-            Voice = λ (T: Type) => struct { speak: Π (it: T) {IO} unit };
-            impl _ = Voice(S) { speak = λ (_) => () };
-            still = λ () Π (x: i32) {IO} unit => quiet;
-            sized = λ (measure: Π (it: Span(i32)) {IO} usize) {IO} usize =>
+            quiet = lambda (_: i32) unit => ();
+            Voice = lambda (T: Type) => struct { speak: Pi (it: T) {IO} unit };
+            impl _ = Voice(S) { speak = lambda (_) => () };
+            still = lambda () Pi (x: i32) {IO} unit => quiet;
+            sized = lambda (measure: Pi (it: Span(i32)) {IO} usize) {IO} usize =>
               measure(span.alloc(2, 0));
-            main = λ () {IO} => (
+            main = lambda () {IO} => (
               pair = Pair { first = logger("a"), second = read };
               pair.first("b");
-              each(λ (_) {IO} => print("x"), i32(pair.second()));
+              each(lambda (_) {IO} => print("x"), i32(pair.second()));
               each(quiet, 1);
-              each(λ (_) => (), 1);
+              each(lambda (_) => (), 1);
               each(still(), 1);
-              quieter = Pair { first = λ (_) => (), second = λ () => 2 };
+              quieter = Pair { first = lambda (_) => (), second = lambda () => 2 };
               n = sized(span.len);
               idle();
               y = traced(1);
@@ -329,7 +339,7 @@ class BackendTests(unittest.TestCase):
         marked, plain = (
             llvm.emit(
                 compile_text(
-                    f"f = λ (x: i32){pack} i32 => x + 1;\nmain = λ () {{IO}} => f(1);"
+                    f"f = lambda (x: i32){pack} i32 => x + 1;\nmain = lambda () {{IO}} => f(1);"
                 )
             ).ir
             for pack in (" {IO}", "")
@@ -339,11 +349,11 @@ class BackendTests(unittest.TestCase):
     def test_only_reachable_copies_are_lowered(self) -> None:
         program = compile_text(
             textwrap.dedent("""\
-            main = λ () => (
+            main = lambda () => (
               _ = identity(1) + identity(2);
             );
-            unused = λ () Text => identity("never lowered");
-            identity = λ [T: Type] (value: T) T => value;
+            unused = lambda () Text => identity("never lowered");
+            identity = lambda [T: Type] (value: T) T => value;
             """)
         )
         names = [fn.name for fn in program.functions]
@@ -352,8 +362,8 @@ class BackendTests(unittest.TestCase):
 
     def test_static_calls_and_extern_signatures(self) -> None:
         file = parse(
-            'print = extern Π (text: Text) {IO} unit from "print";\n'
-            'main = λ () {IO} => print("hello");'
+            'print = extern Pi (text: Text) {IO} unit from "print";\n'
+            'main = lambda () {IO} => print("hello");'
         )
         print_binding, main_binding = file.bindings
         assert isinstance(print_binding.value, ast.ExternExpr)
@@ -363,19 +373,19 @@ class BackendTests(unittest.TestCase):
         self.assertIsInstance(main_binding.value.body, ast.CallExpr)
         src = llvm.emit(
             compile_text(
-                'print = extern Π (text: Text) {IO} unit from "print";\n'
-                'main = λ () {IO} => print("hello");'
+                'print = extern Pi (text: Text) {IO} unit from "print";\n'
+                'main = lambda () {IO} => print("hello");'
             )
         ).ir
         self.assertIn('declare void @"print"(ptr', src)
         # An extern is a type and a link name, ended by `;`.
         for text in (
-            'f = extern Π () unit from "f"',
-            'f = extern Π () unit "f";',
-            "f = extern Π () unit from f;",
-            'f = extern Π (x: i32) from "f";',
-            'f = extern λ (x: i32) unit => () from "f";',
-            "f = intrinsic Π () unit;",
+            'f = extern Pi () unit from "f"',
+            'f = extern Pi () unit "f";',
+            "f = extern Pi () unit from f;",
+            'f = extern Pi (x: i32) from "f";',
+            'f = extern lambda (x: i32) unit => () from "f";',
+            "f = intrinsic Pi () unit;",
             "f = extern;",
             "extern Print = print(text: Text)",
         ):
@@ -383,23 +393,23 @@ class BackendTests(unittest.TestCase):
                 parse(text)
         # The host supplies one function for an import, not one per type.
         for text in (
-            'f = extern Π [T: Type] (x: T) unit from "f";',
-            'f = extern Π [T: Type] (x: T) unit from "volute_intrinsic__id";',
+            'f = extern Pi [T: Type] (x: T) unit from "f";',
+            'f = extern Pi [T: Type] (x: T) unit from "volute_intrinsic__id";',
         ):
             with self.subTest(text=text), self.assertRaises(UserError) as raised:
                 compile_text(main_program("()", text))
             self.assertEqual(raised.exception.id, "extern-signature")
         # `intrinsic` is reserved for the standard library.
         for text in (
-            'f = intrinsic Π () usize from "heap_base";',
-            'f = intrinsic Π [T: Type] () usize from "size_of";',
+            'f = intrinsic Pi () usize from "heap_base";',
+            'f = intrinsic Pi [T: Type] () usize from "size_of";',
         ):
             with self.subTest(text=text), self.assertRaises(UserError) as raised:
                 compile_text(main_program("()", text))
             self.assertEqual(raised.exception.id, "intrinsic-outside-stdlib")
         # A function value that is not the extern itself is not one.
         with self.assertRaises(UserError) as raised:
-            compile_text(main_program("()", 'f = extern Π (x) unit from "f";'))
+            compile_text(main_program("()", 'f = extern Pi (x) unit from "f";'))
         self.assertEqual(raised.exception.id, "missing-annotation")
 
     def test_a_struct_that_holds_a_handle_is_a_struct_to_the_host(self) -> None:
@@ -412,10 +422,10 @@ class BackendTests(unittest.TestCase):
                 Handle = extern struct;
                 Tagged = struct { handle: Handle, bonus: i32 };
                 Found = struct { code: i32, handle: Option(Handle) };
-                open = extern Π (id: i32) Handle from "host_open";
-                find = extern Π (id: i32) Found from "host_find";
-                read = extern Π (tagged: Tagged) i32 from "host_read_tagged";
-                main = λ () i32 => (
+                open = extern Pi (id: i32) Handle from "host_open";
+                find = extern Pi (id: i32) Found from "host_find";
+                read = extern Pi (tagged: Tagged) i32 from "host_read_tagged";
+                main = lambda () i32 => (
                   found = find(1);
                   read(Tagged { handle = open(2), bonus = found.code })
                 );
@@ -433,18 +443,18 @@ class BackendTests(unittest.TestCase):
         # It may take `it`, satisfy a typeclass, and be called through a
         # function that asks for the instance.
         declarations = textwrap.dedent("""\
-            Sink = λ (T: Type) => struct { write: Π (it: T, text: Text) {IO} unit };
-            line = λ [T: Type] (it: T, text: Text) {s: Sink(T), IO} =>
+            Sink = lambda (T: Type) => struct { write: Pi (it: T, text: Text) {IO} unit };
+            line = lambda [T: Type] (it: T, text: Text) {s: Sink(T), IO} =>
               s.write(it, fmt("{}\\n", text));
             Console = struct { tag: i32 };
             impl _ = Sink(Console) {
-              write = extern Π (it: Console, text: Text) {IO} unit from "volute_runtime__write_to",
+              write = extern Pi (it: Console, text: Text) {IO} unit from "volute_runtime__write_to",
             };
             Null = struct {};
             impl _ = Sink(Null) {
-              write = extern Π (it: Null, text: Text) {IO} unit from "volute_runtime__print_utf8",
+              write = extern Pi (it: Null, text: Text) {IO} unit from "volute_runtime__print_utf8",
             };
-            twice = λ [S: Type] (sink: S, text: Text) {s: Sink(S), IO} => (
+            twice = lambda [S: Type] (sink: S, text: Text) {s: Sink(S), IO} => (
               line(sink, text);
               line(sink, text)
             );
@@ -467,12 +477,12 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(len(null_write.params), 1)
         # An extern is held to the typeclass's signature like any function.
         failures = {
-            "Tr = λ (T: Type) => struct { f: Π (it: T) i32 };\n"
+            "Tr = lambda (T: Type) => struct { f: Pi (it: T) i32 };\n"
             "S = struct {};\n"
-            'impl _ = Tr(S) { f = extern Π (it: S) Text from "f" };': "type-mismatch",
-            "Tr = λ (T: Type) => struct { f: Π (it: T) i32 };\n"
+            'impl _ = Tr(S) { f = extern Pi (it: S) Text from "f" };': "type-mismatch",
+            "Tr = lambda (T: Type) => struct { f: Pi (it: T) i32 };\n"
             "S = struct {};\n"
-            'impl _ = Tr(S) { f = extern Π [U: Type] (it: S) i32 from "f" };': (
+            'impl _ = Tr(S) { f = extern Pi [U: Type] (it: S) i32 from "f" };': (
                 "extern-signature"
             ),
         }
@@ -486,15 +496,15 @@ class BackendTests(unittest.TestCase):
             Marker = struct {};
             Wrapped = struct { marker: Marker, nothing: unit };
             Mixed = struct { a: unit, b: i32, c: Marker, d: i32 };
-            sum = λ (it: Mixed) i32 => it.b + it.d;
-            Maybe = λ (T: Type) => enum { None, Some { value: T } };
-            id = λ [T: Type] (x: T) T => x;
-            payload = λ (m: Maybe(unit)) i32 =>
+            sum = lambda (it: Mixed) i32 => it.b + it.d;
+            Maybe = lambda (T: Type) => enum { None, Some { value: T } };
+            id = lambda [T: Type] (x: T) T => x;
+            payload = lambda (m: Maybe(unit)) i32 =>
               match (m) {
                 Maybe(unit).Some { value = () } => 7,
                 Maybe(unit).None => 0,
               };
-            main = λ () i32 => (
+            main = lambda () i32 => (
               u = ();
               w = Wrapped { marker = Marker {}, nothing = id(u) };
               m = Mixed { d = 4, c = w.marker, b = 3, a = w.nothing };
@@ -549,7 +559,7 @@ class BackendTests(unittest.TestCase):
                 self.assertEqual(raised.exception.id, "invalid-format")
         # `<<` shifts integers, and nothing else.
         with self.assertRaises(UserError) as raised:
-            compile_text("S = struct {};\nmain = λ () => (x = S {} << 1; ());")
+            compile_text("S = struct {};\nmain = lambda () => (x = S {} << 1; ());")
         self.assertEqual(raised.exception.id, "missing-implementation")
 
     def test_text_literals(self) -> None:
@@ -569,7 +579,7 @@ class BackendTests(unittest.TestCase):
                 parse(main_program(f"print({literal})"))
             self.assertEqual(raised.exception.id, "invalid-escape")
         with self.assertRaises(UserError) as raised:
-            parse(r'f = extern Π () unit from "\x";')
+            parse(r'f = extern Pi () unit from "\x";')
         self.assertEqual(raised.exception.id, "invalid-escape")
 
     def test_number_rules(self) -> None:
@@ -597,25 +607,25 @@ class BackendTests(unittest.TestCase):
             "src/geo/points.volute": """\
                 export { Point, Area, sum, area_of }
                 Point = struct { x: i32, y: i32 };
-                sum = λ (it: Point) i32 => it.x + it.y;
+                sum = lambda (it: Point) i32 => it.x + it.y;
                 Hidden = struct {};
-                Area = λ (T: Type) => struct { area: Π (it: T) i32 };
-                impl _ = Area(Point) { area = λ (it) => it.x * it.y };
-                area_of = λ [T: Type] (shape: T) {a: Area(T)} i32 => a.area(shape);
+                Area = lambda (T: Type) => struct { area: Pi (it: T) i32 };
+                impl _ = Area(Point) { area = lambda (it) => it.x * it.y };
+                area_of = lambda [T: Type] (shape: T) {a: Area(T)} i32 => a.area(shape);
                 """,
             "src/other.volute": """\
                 export { Point, make, z }
                 # Another Point, which must not collide with geo.points'.
                 Point = struct { z: i64 };
-                make = λ () Point => Point { z = 7 };
-                z = λ (p: Point) i32 => i32(p.z);
+                make = lambda () Point => Point { z = 7 };
+                z = lambda (p: Point) i32 => i32(p.z);
                 """,
             "app/main.volute": """\
                 import {
                   geo.points { Point, sum, area_of }
                   other
                 }
-                main = λ () i32 => (
+                main = lambda () i32 => (
                   p = Point { x = 2, y = 3 };
                   sum(p) * 1000 + area_of(p) * 10 + other.z(other.make())
                 );
@@ -640,7 +650,7 @@ class BackendTests(unittest.TestCase):
             load_program(
                 {
                     "src/legacy/__lib__.volute": "export { Value }\nValue = struct {};",
-                    "app/main.volute": "import { legacy { Value } }\nmain = λ () => ();",
+                    "app/main.volute": "import { legacy { Value } }\nmain = lambda () => ();",
                 }
             )
         self.assertEqual(raised.exception.id, "missing-module")
@@ -648,7 +658,7 @@ class BackendTests(unittest.TestCase):
             load_program(
                 {
                     "app/helper.volute": "export { Helper }\nHelper = struct {};",
-                    "app/main.volute": "import { helper { Helper } }\nmain = λ () => ();",
+                    "app/main.volute": "import { helper { Helper } }\nmain = lambda () => ();",
                 }
             )
         self.assertEqual(raised.exception.id, "missing-module")
@@ -657,26 +667,26 @@ class BackendTests(unittest.TestCase):
             "import { nowhere { Thing } }": "missing-module",
             "import { geo.points { Point } }\nPoint = struct {};": "duplicate-name",
             "import { geo.points { Point } }\n"
-            "impl _ = Eq(Point) { eq = λ (_, _) => true };": "orphan-impl",
+            "impl _ = Eq(Point) { eq = lambda (_, _) => true };": "orphan-impl",
             # A builtin type belongs to no module.
-            "impl _ = Eq(Text) { eq = λ (_, _) => true };": "orphan-impl",
+            "impl _ = Eq(Text) { eq = lambda (_, _) => true };": "orphan-impl",
             # A function is in scope only where it is imported.
             "import { geo.points { Point } }\n"
-            "main2 = λ () => (p = Point { x = 1, y = 2 }; _ = area_of(p); ());": (
+            "main2 = lambda () => (p = Point { x = 1, y = 2 }; _ = area_of(p); ());": (
                 "missing-symbol"
             ),
             # The module's name does not bring in its parts, but its alias does.
             "import { geo.points { Point } }\n"
-            "main2 = λ () => (_ = geo.points.sum(Point { x = 1, y = 2 }); ());": (
+            "main2 = lambda () => (_ = geo.points.sum(Point { x = 1, y = 2 }); ());": (
                 "missing-symbol"
             ),
             "import { geo.points { Point } }\n"
-            "main2 = λ () => (_ = Point { x = 1, y = 2 }:area(); ());": "missing-symbol",
+            "main2 = lambda () => (_ = Point { x = 1, y = 2 }:area(); ());": "missing-symbol",
         }
         for text, id_ in failures.items():
             with self.subTest(text=text), self.assertRaises(UserError) as raised:
                 load_program(
-                    {**files, "app/main.volute": text + "\nmain = λ () => ();"}
+                    {**files, "app/main.volute": text + "\nmain = lambda () => ();"}
                 )
             self.assertEqual(raised.exception.id, id_)
         # A module written alone is reached through its last name.
@@ -684,7 +694,7 @@ class BackendTests(unittest.TestCase):
             {
                 **files,
                 "app/main.volute": "import { geo.points }\n"
-                "main = λ () => (_ = points.area_of(points.Point { x = 1, y = 2 }); ());",
+                "main = lambda () => (_ = points.area_of(points.Point { x = 1, y = 2 }); ());",
             }
         )
         # `prelude` and `std` are reserved stdlib namespaces: workspace files under `src/`
@@ -692,7 +702,7 @@ class BackendTests(unittest.TestCase):
         with self.assertRaises(UserError) as raised:
             load_program(
                 {
-                    "app/main.volute": "import { prelude { Thing } }\nmain = λ () => ();",
+                    "app/main.volute": "import { prelude { Thing } }\nmain = lambda () => ();",
                     "src/prelude.volute": "export { Thing }\nThing = struct {};",
                 }
             )
@@ -702,7 +712,7 @@ class BackendTests(unittest.TestCase):
                 self.subTest(reserved=reserved),
                 self.assertRaises(UserError) as raised,
             ):
-                load_program({reserved: "main = λ () => ();"}, entry=reserved)
+                load_program({reserved: "main = lambda () => ();"}, entry=reserved)
             self.assertEqual(raised.exception.id, "duplicate-name")
         for reserved_name in ("prelude", "prelude.extra", "std", "std.webgpu"):
             with (
@@ -710,25 +720,27 @@ class BackendTests(unittest.TestCase):
                 self.assertRaises(UserError) as raised,
             ):
                 parser.Parser().program_from_file(
-                    reserved_name, parse("main = λ () => ();"), vocab.build_config()
+                    reserved_name,
+                    parse("main = lambda () => ();"),
+                    vocab.build_config(),
                 )
             self.assertEqual(raised.exception.id, "duplicate-name")
         # A declaration does not take the name of a builtin type.
         for text in ("i32 = struct { flag: bool };", "Arc = struct {};"):
             with self.subTest(text=text), self.assertRaises(UserError) as raised:
-                compile_text(f"{text}\nmain = λ () => ();")
+                compile_text(f"{text}\nmain = lambda () => ();")
             self.assertEqual(raised.exception.id, "duplicate-name")
         # A module's own names come before the prelude's.
-        compile_text("Display = struct {};\nmain = λ () => ();")
+        compile_text("Display = struct {};\nmain = lambda () => ();")
 
     def test_include_str(self) -> None:
         files = {
             "app/main.volute": """\
                 import { gfx.shaders }
-                vertex = λ () Text => include_str("tri.wgsl");
-                common = λ () Text => include_str("../shared/common.wgsl",);
-                empty = λ () Text => include_str("empty.txt");
-                main = λ () usize =>
+                vertex = lambda () Text => include_str("tri.wgsl");
+                common = lambda () Text => include_str("../shared/common.wgsl",);
+                empty = lambda () Text => include_str("empty.txt");
+                main = lambda () usize =>
                   text.len(vertex()) + text.len(common())
                     + text.len(shaders.fragment()) + text.len(empty());
                 """,
@@ -737,7 +749,7 @@ class BackendTests(unittest.TestCase):
             "shared/common.wgsl": "// shared é🐚\n",
             "src/gfx/shaders.volute": """\
                 export { fragment }
-                fragment = λ () Text => include_str("frag.wgsl");
+                fragment = lambda () Text => include_str("frag.wgsl");
                 """,
             "src/gfx/frag.wgsl": "@fragment\nfn fs() -> @location(0) vec4f\n",
         }
@@ -750,7 +762,7 @@ class BackendTests(unittest.TestCase):
             (root / "blob.bin").write_bytes(blob)
             main_path = root / "main.volute"
             main_path.write_text(
-                'main = λ () usize => span.len(include_bytes("blob.bin",));',
+                'main = lambda () usize => span.len(include_bytes("blob.bin",));',
                 encoding="utf-8",
             )
             parsed = parser.Parser().parse_program(
@@ -770,7 +782,7 @@ class BackendTests(unittest.TestCase):
                     load_program(
                         {
                             "app/main.volute": (
-                                f'main = λ () Text => include_str("{bad_path}");'
+                                f'main = lambda () Text => include_str("{bad_path}");'
                             )
                         }
                     )
@@ -780,7 +792,7 @@ class BackendTests(unittest.TestCase):
             (root / "bad.bin").write_bytes(b"\xff\xfe")
             main_path = root / "main.volute"
             main_path.write_text(
-                'main = λ () Text => include_str("bad.bin");', encoding="utf-8"
+                'main = lambda () Text => include_str("bad.bin");', encoding="utf-8"
             )
             with self.assertRaises(UserError) as raised:
                 parsed = parser.Parser().parse_program(
@@ -830,16 +842,16 @@ class BackendTests(unittest.TestCase):
 
     def test_two_typeclasses_may_share_a_field_name(self) -> None:
         declarations = textwrap.dedent("""\
-            A = λ (T: Type) => struct { name: Π (it: T) Text };
-            B = λ (T: Type) => struct { name: Π (it: T) Text };
+            A = lambda (T: Type) => struct { name: Pi (it: T) Text };
+            B = lambda (T: Type) => struct { name: Pi (it: T) Text };
             S = struct {};
-            impl _ = A(S) { name = λ (_) => "a" };
-            impl _ = B(S) { name = λ (_) => "b" };
-            name_a = λ [T: Type] (it: T) {a: A(T)} Text => a.name(it);
-            name_b = λ [T: Type] (it: T) {b: B(T)} Text => b.name(it);
-            both = λ [T: Type] (value: T) {a: A(T), b: B(T)} Text =>
+            impl _ = A(S) { name = lambda (_) => "a" };
+            impl _ = B(S) { name = lambda (_) => "b" };
+            name_a = lambda [T: Type] (it: T) {a: A(T)} Text => a.name(it);
+            name_b = lambda [T: Type] (it: T) {b: B(T)} Text => b.name(it);
+            both = lambda [T: Type] (value: T) {a: A(T), b: B(T)} Text =>
               text.concat(a.name(value), b.name(value));
-            twice = λ [T: Type, V: Type] (_: T, value: V) {_: A(T)} V => value;
+            twice = lambda [T: Type, V: Type] (_: T, value: V) {_: A(T)} V => value;
             """)
         body = (
             '(show(fmt("{}{}{}", name_a(S {}), name_b(S {}), both(S {})));'
@@ -866,51 +878,50 @@ class BackendTests(unittest.TestCase):
             compile_text(
                 main_program(
                     "show(name_a(S {}))",
-                    declarations + 'impl _ = A(S) { name = λ (_) => "again" };\n',
+                    declarations + 'impl _ = A(S) { name = lambda (_) => "again" };\n',
                 )
             )
         self.assertEqual(raised.exception.id, "overlapping-impls")
 
     def test_functions_are_checked_where_they_are_written(self) -> None:
         # Nothing here is called by `main`, which only prints.
-        shape = (
-            "Shape = λ (T: Type) => struct { area: Π (it: T) i32 };\nSq = struct {};\n"
-        )
-        tr = "Tr = λ (T: Type) => struct { f: Π (it: T) i32 };\nS = struct {};\n"
-        pick = "Tr = λ (T: Type) => struct { pick: Π [U: Type] (it: T, x: U) U };\nS = struct {};\n"
+        shape = "Shape = lambda (T: Type) => struct { area: Pi (it: T) i32 };\nSq = struct {};\n"
+        tr = "Tr = lambda (T: Type) => struct { f: Pi (it: T) i32 };\nS = struct {};\n"
+        pick = "Tr = lambda (T: Type) => struct { pick: Pi [U: Type] (it: T, x: U) U };\nS = struct {};\n"
         failures = {
-            'broken = λ () i32 => "text";': "type-mismatch",
-            "name_of = λ [T: Type] (x: T) Text => x.name();": "missing-field",
-            "one = λ [T: Type] () T => 1;": "type-mismatch",
-            tr + "g = λ [T: Type] (it: T) {t: Tr(T)} i32 => t.missing(it);": (
+            'broken = lambda () i32 => "text";': "type-mismatch",
+            "name_of = lambda [T: Type] (x: T) Text => x.name();": "missing-field",
+            "one = lambda [T: Type] () T => 1;": "type-mismatch",
+            tr + "g = lambda [T: Type] (it: T) {t: Tr(T)} i32 => t.missing(it);": (
                 "missing-field"
             ),
             # An instance is held to its typeclass's signature.
-            shape + "impl _ = Shape(Sq) { area = λ (it, extra: bool) => 1 };": (
+            shape + "impl _ = Shape(Sq) { area = lambda (it, extra: bool) => 1 };": (
                 "type-mismatch"
             ),
-            shape + "impl _ = Shape(Sq) { area = λ (_) i64 => 1 };": "type-mismatch",
+            shape
+            + "impl _ = Shape(Sq) { area = lambda (_) i64 => 1 };": "type-mismatch",
             # A function's type parameter needs the instances the typeclass gives it.
             pick
-            + "impl _ = Tr(S) { pick = λ [U: Type] (_: S, x: U) {_: Eq(U)} U => x };": (
+            + "impl _ = Tr(S) { pick = lambda [U: Type] (_: S, x: U) {_: Eq(U)} U => x };": (
                 "type-mismatch"
             ),
-            pick + "impl _ = Tr(S) { pick = λ [V: Type] (_: S, _: V) V => 1 };": (
+            pick + "impl _ = Tr(S) { pick = lambda [V: Type] (_: S, _: V) V => 1 };": (
                 "type-mismatch"
             ),
             # Instances that fit one type overlap, once something asks for it.
-            "Show = λ (T: Type) => struct { show: Π (it: T) Text };\n"
-            'impl _ = Show(i32) { show = λ (_) => "int" };\n'
-            'impl _ = λ [T: Type] => Show(T) { show = λ (_) => "any" };\n'
-            "use = λ [T: Type] (x: T) {s: Show(T)} Text => s.show(x);\n"
-            "using = λ () => use(1);": "overlapping-impls",
-            "p = λ () i32 => 1;\np = λ () i32 => 2;": "duplicate-name",
+            "Show = lambda (T: Type) => struct { show: Pi (it: T) Text };\n"
+            'impl _ = Show(i32) { show = lambda (_) => "int" };\n'
+            'impl _ = lambda [T: Type] => Show(T) { show = lambda (_) => "any" };\n'
+            "use = lambda [T: Type] (x: T) {s: Show(T)} Text => s.show(x);\n"
+            "using = lambda () => use(1);": "overlapping-impls",
+            "p = lambda () i32 => 1;\np = lambda () i32 => 2;": "duplicate-name",
             tr
-            + "B = λ (T: Type) => struct { x: T };\n"
-            + "impl _ = λ [T: Type] => Tr(B(T)) { f = λ (_) => 1 };\n"
-            + "impl _ = Tr(B(i32)) { f = λ (_) => 2 };\n"
-            + "use = λ [T: Type] (x: T) {s: Tr(T)} i32 => s.f(x);\n"
-            + "using = λ () => use(B(i32) { x = 1 });": "overlapping-impls",
+            + "B = lambda (T: Type) => struct { x: T };\n"
+            + "impl _ = lambda [T: Type] => Tr(B(T)) { f = lambda (_) => 1 };\n"
+            + "impl _ = Tr(B(i32)) { f = lambda (_) => 2 };\n"
+            + "use = lambda [T: Type] (x: T) {s: Tr(T)} i32 => s.f(x);\n"
+            + "using = lambda () => use(B(i32) { x = 1 });": "overlapping-impls",
             "NoEq = struct {};\nderive(Eq)\nF = struct { f: NoEq };": (
                 "missing-implementation"
             ),
@@ -923,13 +934,13 @@ class BackendTests(unittest.TestCase):
         # A field that an instance leaves out is not filled from that
         # instance: the one it builds on is missing, wherever it is written.
         missing = {
-            "impl _ = Ord(Score) { lt = λ (a, b) => a.v < b.v };": "Eq(Score)",
-            "impl by_value = Ord(Score) { lt = λ (a, b) => a.v < b.v };": "Eq(Score)",
-            "Box = λ (T: Type) => struct { v: T };\n"
-            "impl _ = λ [T: Type] {o: Ord(T)}=>"
-            " Ord(Box(T)) { lt = λ (a, b) => a.v < b.v };": "Eq(Box(T))",
-            "Both = λ (T: Type) => struct { impl ord: Ord(T) };\n"
-            "impl _ = Ord(Score) { lt = λ (a, b) => a.v < b.v };\n"
+            "impl _ = Ord(Score) { lt = lambda (a, b) => a.v < b.v };": "Eq(Score)",
+            "impl by_value = Ord(Score) { lt = lambda (a, b) => a.v < b.v };": "Eq(Score)",
+            "Box = lambda (T: Type) => struct { v: T };\n"
+            "impl _ = lambda [T: Type] {o: Ord(T)}=>"
+            " Ord(Box(T)) { lt = lambda (a, b) => a.v < b.v };": "Eq(Box(T))",
+            "Both = lambda (T: Type) => struct { impl ord: Ord(T) };\n"
+            "impl _ = Ord(Score) { lt = lambda (a, b) => a.v < b.v };\n"
             "impl _ = Both(Score) {};": "Eq(Score)",
         }
         for declarations, goal in missing.items():
@@ -946,14 +957,14 @@ class BackendTests(unittest.TestCase):
         # parameter gives its typeclass's functions and those of the
         # instances it holds.
         declarations = textwrap.dedent("""\
-            Named = λ (T: Type) => struct { name: Π (it: T) Text };
-            Loud = λ (T: Type) => struct { impl named: Named(T), shout: Π (it: T) Text };
+            Named = lambda (T: Type) => struct { name: Pi (it: T) Text };
+            Loud = lambda (T: Type) => struct { impl named: Named(T), shout: Pi (it: T) Text };
             S = struct { n: i32 };
-            impl _ = Named(S) { name = λ (_) => "s" };
-            impl _ = Loud(S) { shout = λ (it) => fmt("{}!", name(it)) };
-            name = λ [T: Type] (it: T) {n: Named(T)} Text => n.name(it);
-            shout = λ [T: Type] (it: T) {l: Loud(T)} Text => l.shout(it);
-            twice = λ [T: Type] (x: T) {l: Loud(T)} Text =>
+            impl _ = Named(S) { name = lambda (_) => "s" };
+            impl _ = Loud(S) { shout = lambda (it) => fmt("{}!", name(it)) };
+            name = lambda [T: Type] (it: T) {n: Named(T)} Text => n.name(it);
+            shout = lambda [T: Type] (it: T) {l: Loud(T)} Text => l.shout(it);
+            twice = lambda [T: Type] (x: T) {l: Loud(T)} Text =>
               fmt("{}{}", shout(x), name(x));
             """)
         compile_text(main_program("show(twice(S { n = 1 }))", declarations))
@@ -962,50 +973,50 @@ class BackendTests(unittest.TestCase):
         declarations = textwrap.dedent("""\
             derive(Eq)
             Vec2 = struct { x: i32, y: i32 };
-            impl _ = Display(Vec2) { display = λ (it) => fmt("({}, {})", it.x, it.y) };
+            impl _ = Display(Vec2) { display = lambda (it) => fmt("({}, {})", it.x, it.y) };
             impl _ = Add(Vec2, Vec2, Vec2) {
-              add = λ (a, b) => Vec2 { x = a.x + b.x, y = a.y + b.y },
+              add = lambda (a, b) => Vec2 { x = a.x + b.x, y = a.y + b.y },
             };
             impl _ = Sub(Vec2, Vec2, Vec2) {
-              sub = λ (a, b) => Vec2 { x = a.x - b.x, y = a.y - b.y },
+              sub = lambda (a, b) => Vec2 { x = a.x - b.x, y = a.y - b.y },
             };
             impl _ = Mul(Vec2, Vec2, Vec2) {
-              mul = λ (a, b) => Vec2 { x = a.x * b.x, y = a.y * b.y },
+              mul = lambda (a, b) => Vec2 { x = a.x * b.x, y = a.y * b.y },
             };
             impl _ = Div(Vec2, Vec2, Vec2) {
-              div = λ (a, b) => Vec2 { x = a.x / b.x, y = a.y / b.y },
+              div = lambda (a, b) => Vec2 { x = a.x / b.x, y = a.y / b.y },
             };
             impl _ = Rem(Vec2, Vec2, Vec2) {
-              rem = λ (a, b) => Vec2 { x = a.x % b.x, y = a.y % b.y },
+              rem = lambda (a, b) => Vec2 { x = a.x % b.x, y = a.y % b.y },
             };
-            impl _ = Neg(Vec2, Vec2) { neg = λ (a) => Vec2 { x = -a.x, y = -a.y } };
+            impl _ = Neg(Vec2, Vec2) { neg = lambda (a) => Vec2 { x = -a.x, y = -a.y } };
             derive(Eq)
             Bits = struct { raw: u32 };
             impl _ = BitAnd(Bits, Bits, Bits) {
-              bit_and = λ (a, b) => Bits { raw = a.raw & b.raw },
+              bit_and = lambda (a, b) => Bits { raw = a.raw & b.raw },
             };
             impl _ = BitOr(Bits, Bits, Bits) {
-              bit_or = λ (a, b) => Bits { raw = a.raw | b.raw },
+              bit_or = lambda (a, b) => Bits { raw = a.raw | b.raw },
             };
             impl _ = BitXor(Bits, Bits, Bits) {
-              bit_xor = λ (a, b) => Bits { raw = a.raw ^ b.raw },
+              bit_xor = lambda (a, b) => Bits { raw = a.raw ^ b.raw },
             };
-            impl _ = BitNot(Bits, Bits) { bit_not = λ (a) => Bits { raw = ~a.raw } };
+            impl _ = BitNot(Bits, Bits) { bit_not = lambda (a) => Bits { raw = ~a.raw } };
             impl _ = Shl(Bits, Bits, Bits) {
-              shl = λ (a, b) => Bits { raw = a.raw << b.raw },
+              shl = lambda (a, b) => Bits { raw = a.raw << b.raw },
             };
             impl _ = Shr(Bits, Bits, Bits) {
-              shr = λ (a, b) => Bits { raw = a.raw >> b.raw },
+              shr = lambda (a, b) => Bits { raw = a.raw >> b.raw },
             };
             Flag = struct { on: bool };
-            impl _ = Not(Flag, Flag) { not = λ (a) => Flag { on = !a.on } };
+            impl _ = Not(Flag, Flag) { not = lambda (a) => Flag { on = !a.on } };
             derive(Eq)
             Score = struct { value: i32 };
-            impl _ = Ord(Score) { lt = λ (a, b) => a.value < b.value };
-            add_twice = λ [T: Type] (a: T, b: T) {plus: Add(T, T, T)} T => a + b + b;
-            clamp = λ [T: Type] (x: T, lo: T, hi: T) {o: Ord(T)} T =>
+            impl _ = Ord(Score) { lt = lambda (a, b) => a.value < b.value };
+            add_twice = lambda [T: Type] (a: T, b: T) {plus: Add(T, T, T)} T => a + b + b;
+            clamp = lambda [T: Type] (x: T, lo: T, hi: T) {o: Ord(T)} T =>
               if (x < lo) lo else if (x > hi) hi else x;
-            sum_neg = λ (a: Vec2, b: Vec2) Vec2 => a + -b;
+            sum_neg = lambda (a: Vec2, b: Vec2) Vec2 => a + -b;
             """)
         body = textwrap.dedent("""\
             (
@@ -1173,24 +1184,24 @@ class BackendTests(unittest.TestCase):
         # `make_box(41)`: the square arguments of a function are inferred from
         # the arguments it is given, and from where its result goes.
         declarations = textwrap.dedent("""\
-            Box = λ (T: Type) => struct { value: T };
-            make_box = λ [T: Type] (value: T) Box(T) => Box(T) { value = value };
-            get = λ [T: Type] (it: Box(T)) T => it.value;
-            Tree = λ (T: Type) => enum { Leaf, Node { value: T } };
-            leaf = λ [T: Type] () Tree(T) => Tree(T).Leaf;
-            node = λ [T: Type] (value: T) Tree(T) => Tree(T).Node { value = value };
-            value_or = λ [T: Type] (it: Tree(T), other: T) T =>
+            Box = lambda (T: Type) => struct { value: T };
+            make_box = lambda [T: Type] (value: T) Box(T) => Box(T) { value = value };
+            get = lambda [T: Type] (it: Box(T)) T => it.value;
+            Tree = lambda (T: Type) => enum { Leaf, Node { value: T } };
+            leaf = lambda [T: Type] () Tree(T) => Tree(T).Leaf;
+            node = lambda [T: Type] (value: T) Tree(T) => Tree(T).Node { value = value };
+            value_or = lambda [T: Type] (it: Tree(T), other: T) T =>
               match (it) {
                 Tree(T).Leaf => other,
                 Tree(T).Node { value } => value,
               };
-            Shown = λ (T: Type) => struct { value: T };
-            shown = λ [T: Type] (value: T) {_: Display(T)} Shown(T) =>
+            Shown = lambda (T: Type) => struct { value: T };
+            shown = lambda [T: Type] (value: T) {_: Display(T)} Shown(T) =>
               Shown(T) { value = value };
-            Pair = λ (A: Type, B: Type) => struct { a: A, b: B };
-            swap = λ [A: Type, B: Type] (it: Pair(A, B)) Pair(B, A) =>
+            Pair = lambda (A: Type, B: Type) => struct { a: A, b: B };
+            swap = lambda [A: Type, B: Type] (it: Pair(A, B)) Pair(B, A) =>
               Pair(B, A) { a = it.b, b = it.a };
-            zero = λ [A: Type, B: Type] (a: A, b: B) Pair(A, B) => Pair(A, B) { a = a, b = b };
+            zero = lambda [A: Type, B: Type] (a: A, b: B) Pair(A, B) => Pair(A, B) { a = a, b = b };
             Plain = struct {};
             """)
         body = (
@@ -1226,30 +1237,33 @@ class BackendTests(unittest.TestCase):
 
     def test_typeclasses_with_several_parameters_and_the_orphan_rule(self) -> None:
         cls = (
-            "C = λ (S: Type, T: Type) => struct { get: Π (it: S) T };\n"
-            "get = λ [S: Type, T: Type] (it: S) {c: C(S, T)} T => c.get(it);\n"
+            "C = lambda (S: Type, T: Type) => struct { get: Pi (it: S) T };\n"
+            "get = lambda [S: Type, T: Type] (it: S) {c: C(S, T)} T => c.get(it);\n"
         )
         two = (
             cls
-            + "impl _ = C(i32, i32) { get = λ (_) => 1 };\n"
-            + "impl _ = C(i32, bool) { get = λ (_) => true };\n"
+            + "impl _ = C(i32, i32) { get = lambda (_) => 1 };\n"
+            + "impl _ = C(i32, bool) { get = lambda (_) => true };\n"
         )
         cases = (
             # The result type picks the instance; without it, two fit.
-            (two + "main2 = λ () => (x = get(1); ());", "overlapping-impls"),
+            (two + "main2 = lambda () => (x = get(1); ());", "overlapping-impls"),
             (
                 cls
-                + "impl _ = λ [T: Type] => C(i32, T) { get = λ (_) => trap() };\n"
-                + "impl _ = C(i32, i32) { get = λ (_) => 1 };\n"
-                + "main2 = λ () => (x = the(i32, get(1)); ());",
+                + "impl _ = lambda [T: Type] => C(i32, T) { get = lambda (_) => trap() };\n"
+                + "impl _ = C(i32, i32) { get = lambda (_) => 1 };\n"
+                + "main2 = lambda () => (x = the(i32, get(1)); ());",
                 "overlapping-impls",
             ),
             (
-                cls + "impl _ = C(i32, i32, i32) { get = λ (_) => 1 };",
+                cls + "impl _ = C(i32, i32, i32) { get = lambda (_) => 1 };",
                 "argument-count",
             ),
-            (cls + "impl _ = C(i32) { get = λ (_) => 1 };", "argument-count"),
-            (cls + "impl _ = C(i32, i32) { get = λ (_) => true };", "type-mismatch"),
+            (cls + "impl _ = C(i32) { get = lambda (_) => 1 };", "argument-count"),
+            (
+                cls + "impl _ = C(i32, i32) { get = lambda (_) => true };",
+                "type-mismatch",
+            ),
         )
         for text, expected_id in cases:
             with self.subTest(expected_id=expected_id, text=text):
@@ -1271,11 +1285,11 @@ class BackendTests(unittest.TestCase):
             compile_text(
                 main_program(
                     "()",
-                    "R = λ (A: Type, B: Type) => struct { a: Phantom(A), b: Phantom(B) };\n"
-                    "W = λ (T: Type) => struct { x: T };\n"
-                    "impl _ = λ [A: Type, B: Type] {_: R(A, W(B))}=> R(A, B) { a = phantom, b = phantom };\n"
-                    "need = λ [X: Type] (_: X) {_: R(X, i32)} => ();\n"
-                    "main2 = λ () => need(1);",
+                    "R = lambda (A: Type, B: Type) => struct { a: Phantom(A), b: Phantom(B) };\n"
+                    "W = lambda (T: Type) => struct { x: T };\n"
+                    "impl _ = lambda [A: Type, B: Type] {_: R(A, W(B))}=> R(A, B) { a = phantom, b = phantom };\n"
+                    "need = lambda [X: Type] (_: X) {_: R(X, i32)} => ();\n"
+                    "main2 = lambda () => need(1);",
                 )
             )
         self.assertEqual(depth_err.exception.id, "bound-cycle")
@@ -1285,17 +1299,17 @@ class BackendTests(unittest.TestCase):
         # a type it is for, so no two modules can offer the same one.
         foreign = textwrap.dedent("""\
             export { Foreign }
-            Foreign = λ (S: Type, T: Type) => struct { tag: Π (it: S, x: T) i32 };
+            Foreign = lambda (S: Type, T: Type) => struct { tag: Pi (it: S, x: T) i32 };
             """)
         ok_files = {
             "src/ext.volute": foreign,
             "app/main.volute": """\
                 import { ext { Foreign } }
                 Local = struct { n: i32 };
-                impl _ = Foreign(i32, Local) { tag = λ (it, x) => it + x.n };
-                tag = λ [S: Type, T: Type] (it: S, x: T) {f: Foreign(S, T)} i32 =>
+                impl _ = Foreign(i32, Local) { tag = lambda (it, x) => it + x.n };
+                tag = lambda [S: Type, T: Type] (it: S, x: T) {f: Foreign(S, T)} i32 =>
                   f.tag(it, x);
-                main = λ () => (_ = tag(1, Local { n = 2 }); ());
+                main = lambda () => (_ = tag(1, Local { n = 2 }); ());
                 """,
         }
         load_program(ok_files)
@@ -1306,23 +1320,23 @@ class BackendTests(unittest.TestCase):
                 "app/main.volute": """\
                     import { ext { Foreign } }
                     Local = struct {};
-                    impl _ = λ [T: Type] => Foreign(T, Local) { tag = λ (_, _) => 0 };
-                    main = λ () => ();
+                    impl _ = lambda [T: Type] => Foreign(T, Local) { tag = lambda (_, _) => 0 };
+                    main = lambda () => ();
                     """,
             }
         )
         bad_orphan_mains = (
             """
                 import { ext { Foreign } }
-                impl _ = Foreign(i32, i32) { tag = λ (_, _) => 0 };
-                main = λ () => ();
+                impl _ = Foreign(i32, i32) { tag = lambda (_, _) => 0 };
+                main = lambda () => ();
             """,
             """
                 import { ext { Foreign } }
-                impl _ = λ [T: Type] => Foreign(Option(T), Option(T)) {
-                  tag = λ (_, _) => 0,
+                impl _ = lambda [T: Type] => Foreign(Option(T), Option(T)) {
+                  tag = lambda (_, _) => 0,
                 };
-                main = λ () => ();
+                main = lambda () => ();
             """,
         )
         for bad_main in bad_orphan_mains:
@@ -1335,10 +1349,10 @@ class BackendTests(unittest.TestCase):
         # A named instance may be written anywhere, and is found where its name is in scope.
         named = """
             import { ext { Foreign } }
-            impl named = Foreign(i32, i32) { tag = λ (_, _) => 0 };
-            tag = λ [S: Type, T: Type] (it: S, x: T) {f: Foreign(S, T)} i32 =>
+            impl named = Foreign(i32, i32) { tag = lambda (_, _) => 0 };
+            tag = lambda [S: Type, T: Type] (it: S, x: T) {f: Foreign(S, T)} i32 =>
               f.tag(it, x);
-            main = λ () => (_ = tag(1, 2); ());
+            main = lambda () => (_ = tag(1, 2); ());
         """
         load_program({"src/ext.volute": foreign, "app/main.volute": named})
 
@@ -1353,25 +1367,25 @@ class BackendTests(unittest.TestCase):
             HostTag = struct {{ code: i32 }};
 
             cfg(os = {host_os}, arch = {host_arch})
-            bits = λ () i32 => 64;
+            bits = lambda () i32 => 64;
 
             cfg(os = {host_os}, arch = {other_arch})
-            bits = λ () i32 => 32;
+            bits = lambda () i32 => 32;
 
             cfg(os = {other_os})
             HostTag = struct {{ missing: NoSuchType }};
 
             cfg(os = {other_os})
-            absent = λ () Text => include_str("does_not_exist.wgsl");
+            absent = lambda () Text => include_str("does_not_exist.wgsl");
 
             cfg(os = {host_os}, arch = {host_arch})
-            kind = λ () Text => "active64";
+            kind = lambda () Text => "active64";
 
             cfg(os = {host_os}, arch = {other_arch})
-            kind = λ () Text => "other_arch";
+            kind = lambda () Text => "other_arch";
 
             cfg(os = {other_os})
-            kind = extern Π () Text from "other_os_kind";
+            kind = extern Pi () Text from "other_os_kind";
             """)
         prog = compile_text(
             main_program(
@@ -1389,11 +1403,11 @@ class BackendTests(unittest.TestCase):
             "(_ = kind(); ())",
             textwrap.dedent("""\
                 cfg(os = linux)
-                kind = extern Π () Text from "linux_kind";
+                kind = extern Pi () Text from "linux_kind";
                 cfg(os = macos)
-                kind = extern Π () Text from "macos_kind";
+                kind = extern Pi () Text from "macos_kind";
                 cfg(os = windows)
-                kind = extern Π () Text from "windows_kind";
+                kind = extern Pi () Text from "windows_kind";
                 """),
         )
         mac_ir = llvm.emit(
@@ -1417,7 +1431,7 @@ class BackendTests(unittest.TestCase):
                       cfg(os = {other_os})
                       platform.only {{ Handle }}
                     }}
-                    main = λ () => ();
+                    main = lambda () => ();
                 """
             }
         )
@@ -1432,18 +1446,18 @@ class BackendTests(unittest.TestCase):
                       cfg(os = {other_os})
                       platform.only {{ Handle }}
                     }}
-                    main = λ () => ();
+                    main = lambda () => ();
                 """,
             }
         )
 
         # Invalid cfg predicates are rejected on declarations and imports.
         invalid_cases = (
-            "cfg(host = native) S = struct {};\nmain = λ () => ();",
-            "cfg(os = browser) S = struct {};\nmain = λ () => ();",
-            "cfg(arch = wasm32) S = struct {};\nmain = λ () => ();",
-            "cfg(os = linux) cfg(arch = bad) f = λ () => ();\nmain = λ () => ();",
-            "import { cfg(os = bad) foo { Bar } }\nmain = λ () => ();",
+            "cfg(host = native) S = struct {};\nmain = lambda () => ();",
+            "cfg(os = browser) S = struct {};\nmain = lambda () => ();",
+            "cfg(arch = wasm32) S = struct {};\nmain = lambda () => ();",
+            "cfg(os = linux) cfg(arch = bad) f = lambda () => ();\nmain = lambda () => ();",
+            "import { cfg(os = bad) foo { Bar } }\nmain = lambda () => ();",
         )
         for bad in invalid_cases:
             with self.subTest(bad=bad):
@@ -1474,20 +1488,20 @@ class BackendTests(unittest.TestCase):
         for argument, copy in wrapped.items():
             with self.subTest(argument=argument):
                 program = compile_text(
-                    "zero_len = λ (n: u8) Arr(unit, usize(n)) => array.fill(usize(n), ());\n"
-                    f"main = λ () => (s = zero_len({argument}); ());"
+                    "zero_len = lambda (n: u8) Arr(unit, usize(n)) => array.fill(usize(n), ());\n"
+                    f"main = lambda () => (s = zero_len({argument}); ());"
                 )
                 self.assertEqual([fn.name for fn in program.functions], ["main", copy])
         # 2. What cannot run while compiling is `not-comptime`: a trap, a
         #    division that traps, and the heap.
         not_comptime_cases = (
-            "f = λ () usize => trap();\n"
-            "main = λ () => (a = the(Arr(u8, f()), []); ());",
-            "main = λ () => (a = the(Arr(i32, 4 / 0), []); ());",
-            "f = λ (n: i8) Arr(unit, usize(n)) => [];\n"
-            "main = λ () => (s = f(the(i8, -128) / -1); ());",
-            "f = λ () usize => span.len(array.span([1, 2]));\n"
-            "main = λ () => (a = the(Arr(i32, f()), []); ());",
+            "f = lambda () usize => trap();\n"
+            "main = lambda () => (a = the(Arr(u8, f()), []); ());",
+            "main = lambda () => (a = the(Arr(i32, 4 / 0), []); ());",
+            "f = lambda (n: i8) Arr(unit, usize(n)) => [];\n"
+            "main = lambda () => (s = f(the(i8, -128) / -1); ());",
+            "f = lambda () usize => span.len(array.span([1, 2]));\n"
+            "main = lambda () => (a = the(Arr(i32, f()), []); ());",
         )
         for bad in not_comptime_cases:
             with self.subTest(not_comptime=bad):
@@ -1497,20 +1511,20 @@ class BackendTests(unittest.TestCase):
         # A call that works out a count, with a block, a struct and a float inside.
         four = textwrap.dedent("""\
             Box = struct { x: usize };
-            f = λ () usize => (b = Box { x = 4 }; _ = the(f64, 1.0 + 2.0); b.x);
-            main = λ () => (a = the(Arr(i32, f()), [1, 2, 3, 4]); ());
+            f = lambda () usize => (b = Box { x = 4 }; _ = the(f64, 1.0 + 2.0); b.x);
+            main = lambda () => (a = the(Arr(i32, f()), [1, 2, 3, 4]); ());
             """)
         compile_text(four)
         # 3. Comptime cycles are detected cleanly.
         cycle_cases = (
-            "f = λ (x: usize) usize => f(x);\n"
-            "main = λ () => (a = the(Arr(i32, f(1)), []); ());",
-            "a = λ (n: usize) usize => b(n);\n"
-            "b = λ (n: usize) usize => a(n);\n"
-            "main = λ () => (x = the(Arr(i32, a(1)), []); ());",
+            "f = lambda (x: usize) usize => f(x);\n"
+            "main = lambda () => (a = the(Arr(i32, f(1)), []); ());",
+            "a = lambda (n: usize) usize => b(n);\n"
+            "b = lambda (n: usize) usize => a(n);\n"
+            "main = lambda () => (x = the(Arr(i32, a(1)), []); ());",
             "A = struct { xs: Arr(i32, n()) };\n"
-            "n = λ () usize => (a = A { xs = [] }; 0);\n"
-            "main = λ () => ();",
+            "n = lambda () usize => (a = A { xs = [] }; 0);\n"
+            "main = lambda () => ();",
         )
         for bad in cycle_cases:
             with self.subTest(cycle=bad):
@@ -1518,30 +1532,30 @@ class BackendTests(unittest.TestCase):
                     compile_text(bad)
                 self.assertEqual(raised.exception.id, "comptime-cycle")
         # 4. Type vs value argument mismatches and unconstrained value parameters.
-        buf = "Buf = λ (T: Type, n: usize) => struct { data: Arr(T, n) };\n"
+        buf = "Buf = lambda (T: Type, n: usize) => struct { data: Arr(T, n) };\n"
         kind_cases = (
             (
                 "type-mismatch",
-                buf + "main = λ () => (b = Buf(i32, i32) { data = [] }; ());",
+                buf + "main = lambda () => (b = Buf(i32, i32) { data = [] }; ());",
             ),
             (
                 "type-mismatch",
-                buf + "main = λ () => (b = Buf(3, 4) { data = [] }; ());",
+                buf + "main = lambda () => (b = Buf(3, 4) { data = [] }; ());",
             ),
             (
                 "type-mismatch",
-                "S = λ (n: i32) => struct { a: Arr(i32, n) };\nmain = λ () => ();",
+                "S = lambda (n: i32) => struct { a: Arr(i32, n) };\nmain = lambda () => ();",
             ),
             (
                 "cannot-infer",
-                "S = struct {};\nf = λ [_: usize] (x: S) S => x;\n"
-                "main = λ () => (_ = f(S {}); ());",
+                "S = struct {};\nf = lambda [_: usize] (x: S) S => x;\n"
+                "main = lambda () => (_ = f(S {}); ());",
             ),
             (
                 "missing-implementation",
                 "S = struct {};\n"
-                "impl _ = λ [_: usize] => Eq(S) { eq = λ (_, _) => true };\n"
-                "main = λ () => (_ = S {} == S {}; ());",
+                "impl _ = lambda [_: usize] => Eq(S) { eq = lambda (_, _) => true };\n"
+                "main = lambda () => (_ = S {} == S {}; ());",
             ),
         )
         for err_id, bad in kind_cases:
@@ -1552,8 +1566,8 @@ class BackendTests(unittest.TestCase):
         # A type may hold a count that follows from another: `n + 1`.
         program = compile_text(
             buf
-            + "size = λ [T: Type, n: usize] (_: Buf(T, n)) usize => n;\n"
-            + "main = λ () => (_ = size(Buf(i32, 2) { data = [1, 2] }); ());"
+            + "size = lambda [T: Type, n: usize] (_: Buf(T, n)) usize => n;\n"
+            + "main = lambda () => (_ = size(Buf(i32, 2) { data = [1, 2] }); ());"
         )
         self.assertEqual(
             [fn.name for fn in program.functions], ["main", "size(i32, 2)"]
@@ -1562,19 +1576,19 @@ class BackendTests(unittest.TestCase):
     def test_index_operator(self) -> None:
         declarations = textwrap.dedent("""\
             PairMap = struct { k0: Text, v0: i32, has0: bool };
-            empty = λ () PairMap => PairMap { k0 = "", v0 = 0, has0 = false };
-            put = λ (_: PairMap, key: Text, value: i32) PairMap =>
+            empty = lambda () PairMap => PairMap { k0 = "", v0 = 0, has0 = false };
+            put = lambda (_: PairMap, key: Text, value: i32) PairMap =>
               PairMap { k0 = key, v0 = value, has0 = true };
 
             impl _ = Index(PairMap, Text, Option(i32)) {
-              index = λ (it, key) =>
+              index = lambda (it, key) =>
                 if (it.has0 and it.k0 == key)
                   Option(i32).Some { value = it.v0 }
                 else
                   Option(i32).None,
             };
 
-            read = λ [C: Type] (m: C, key: Text) {i: Index(C, Text, Option(i32))} i32 =>
+            read = lambda [C: Type] (m: C, key: Text) {i: Index(C, Text, Option(i32))} i32 =>
               match (m[key]) {
                 Option(i32).Some { value } => value,
                 Option(i32).None => -1,
@@ -1592,9 +1606,9 @@ class BackendTests(unittest.TestCase):
     def test_builtin_generics_arc_span_and_ptr(self) -> None:
         program = compile_text(
             textwrap.dedent("""\
-                pass_ptr = extern Π (p: Ptr(f32)) Ptr(f32) from "ffi_pass_ptr";
+                pass_ptr = extern Pi (p: Ptr(f32)) Ptr(f32) from "ffi_pass_ptr";
 
-                inspect = λ (a: Arc(i64), s: Span(f32)) Ptr(f32) => (
+                inspect = lambda (a: Arc(i64), s: Span(f32)) Ptr(f32) => (
                   _ = the(i64, arc.get(a));
                   _ = the(usize, span.len(s));
                   sub = span.subspan(s, 0, 1);
@@ -1602,7 +1616,7 @@ class BackendTests(unittest.TestCase):
                   pass_ptr(span.raw(sub))
                 );
 
-                main = λ () => (
+                main = lambda () => (
                   a1 = arc.new(42);
                   a2 = arc.new(the(i64, 42));
                   a3 = the(Arc(i64), arc.new(42));
@@ -1635,73 +1649,73 @@ class BackendTests(unittest.TestCase):
             ("Arc = struct { x: i32 };", "duplicate-name"),
             ("Span = struct { x: i32 };", "duplicate-name"),
             ("Ptr = struct { x: i32 };", "duplicate-name"),
-            ("f = λ (p: Ptr(i32)) => p.x;", "missing-field"),
-            ("f = λ () => (_ = arc.bogus(1); ());", "missing-symbol"),
-            ("f = λ () => (_ = arc.get(123); ());", "type-mismatch"),
-            ("f = λ () => (_ = arc.get(); ());", "argument-count"),
-            ("f = λ () => (_ = arc.eq(1, 2); ());", "missing-symbol"),
+            ("f = lambda (p: Ptr(i32)) => p.x;", "missing-field"),
+            ("f = lambda () => (_ = arc.bogus(1); ());", "missing-symbol"),
+            ("f = lambda () => (_ = arc.get(123); ());", "type-mismatch"),
+            ("f = lambda () => (_ = arc.get(); ());", "argument-count"),
+            ("f = lambda () => (_ = arc.eq(1, 2); ());", "missing-symbol"),
             (
-                "Tag = λ (T: Type) => struct { tag: Π (it: T) i32 };\n"
-                "impl _ = λ [T: Type] => Tag(Ptr(T)) { tag = λ (_) => 1 };\n"
-                "tag = λ [T: Type] (it: T) {t: Tag(T)} i32 => t.tag(it);\n"
-                "f = λ () => (_ = tag(); ());",
+                "Tag = lambda (T: Type) => struct { tag: Pi (it: T) i32 };\n"
+                "impl _ = lambda [T: Type] => Tag(Ptr(T)) { tag = lambda (_) => 1 };\n"
+                "tag = lambda [T: Type] (it: T) {t: Tag(T)} i32 => t.tag(it);\n"
+                "f = lambda () => (_ = tag(); ());",
                 "argument-count",
             ),
             (
-                "Tag = λ (T: Type) => struct { tag: Π (it: T) i32 };\n"
-                "impl _ = λ [T: Type] => Tag(Ptr(T)) { tag = λ (_) => 1 };\n"
-                "tag = λ [T: Type] (it: T) {t: Tag(T)} i32 => t.tag(it);\n"
-                "f = λ () => (_ = tag(123); ());",
+                "Tag = lambda (T: Type) => struct { tag: Pi (it: T) i32 };\n"
+                "impl _ = lambda [T: Type] => Tag(Ptr(T)) { tag = lambda (_) => 1 };\n"
+                "tag = lambda [T: Type] (it: T) {t: Tag(T)} i32 => t.tag(it);\n"
+                "f = lambda () => (_ = tag(123); ());",
                 "missing-implementation",
             ),
             (
-                "f = λ (a: Arc(i32)) => match (a) { Arc { x } => () };",
+                "f = lambda (a: Arc(i32)) => match (a) { Arc { x } => () };",
                 "pattern-mismatch",
             ),
             (
-                "f = λ (a: Arc(i32)) => match (a) { Arc.Some => () };",
+                "f = lambda (a: Arc(i32)) => match (a) { Arc.Some => () };",
                 "pattern-mismatch",
             ),
             ("S = struct {};\nimpl _ = Arc(S) {};", "not-a-struct"),
-            ("f = λ () => (_ = Arc { x = 1 }; ());", "type-mismatch"),
-            ("f = λ () => (_ = Arc.Some; ());", "missing-field"),
+            ("f = lambda () => (_ = Arc { x = 1 }; ());", "type-mismatch"),
+            ("f = lambda () => (_ = Arc.Some; ());", "missing-field"),
             (
-                "impl _ = Eq(Arc(i32)) { eq = λ (_, _) => true };",
+                "impl _ = Eq(Arc(i32)) { eq = lambda (_, _) => true };",
                 "orphan-impl",
             ),
             (
-                "impl _ = Eq(Span(i32)) { eq = λ (_, _) => true };",
+                "impl _ = Eq(Span(i32)) { eq = lambda (_, _) => true };",
                 "orphan-impl",
             ),
             (
-                "impl _ = Eq(Ptr(i32)) { eq = λ (_, _) => true };",
+                "impl _ = Eq(Ptr(i32)) { eq = lambda (_, _) => true };",
                 "orphan-impl",
             ),
             # Only what is known while compiling is a count: the heap is not.
             (
-                "f = λ () usize => span.len(array.span([1, 2]));\n"
-                "g = λ () => (a = the(Arr(i32, f()), []); ());",
+                "f = lambda () usize => span.len(array.span([1, 2]));\n"
+                "g = lambda () => (a = the(Arr(i32, f()), []); ());",
                 "not-comptime",
             ),
         )
         for bad, err_id in other_failures:
             with self.subTest(bad=bad), self.assertRaises(UserError) as raised:
-                elaborate_text(bad + "\nmain = λ () => ();")
+                elaborate_text(bad + "\nmain = lambda () => ();")
             self.assertEqual(raised.exception.id, err_id)
         # An instance of a local typeclass for `Ptr(T)`, and `Ptr(T)` inside structs
         # and `Option(Ptr(T))`, lower cleanly through MIR and C.
         ptr_prog = compile_text(
             textwrap.dedent("""\
-                Tag = λ (T: Type) => struct { tag: Π (it: T) i32 };
-                impl _ = λ [T: Type] => Tag(Ptr(T)) { tag = λ (_) => 7 };
-                tag = λ [T: Type] (it: T) {t: Tag(T)} i32 => t.tag(it);
+                Tag = lambda (T: Type) => struct { tag: Pi (it: T) i32 };
+                impl _ = lambda [T: Type] => Tag(Ptr(T)) { tag = lambda (_) => 7 };
+                tag = lambda [T: Type] (it: T) {t: Tag(T)} i32 => t.tag(it);
 
                 Wrap = struct { p: Ptr(f32), opt: Option(Ptr(f32)) };
 
-                make_ptr = extern Π () Ptr(f32) from "ffi_make_ptr";
-                take_ptr = extern Π (p: Ptr(f32)) unit from "ffi_take_ptr";
+                make_ptr = extern Pi () Ptr(f32) from "ffi_make_ptr";
+                take_ptr = extern Pi (p: Ptr(f32)) unit from "ffi_take_ptr";
 
-                main = λ () => (
+                main = lambda () => (
                   p = make_ptr();
                   _ = tag(p);
                   w = Wrap { p = p, opt = Option(Ptr(f32)).Some { value = p } };
@@ -1728,7 +1742,7 @@ class BackendTests(unittest.TestCase):
                 textwrap.dedent("""\
                     H = extern struct;
                     Reading = enum { Taken { at: u64, level: u8 } };
-                    probe = λ (
+                    probe = lambda (
                       narrow: Option(i32),
                       wide: Option(u64),
                       text: Option(Text),
@@ -1748,7 +1762,7 @@ class BackendTests(unittest.TestCase):
                       _ = alone;
                       ()
                     );
-                    main = λ () => probe(trap(), trap(), trap(), trap(), trap(), trap(), trap(), trap());
+                    main = lambda () => probe(trap(), trap(), trap(), trap(), trap(), trap(), trap(), trap());
                     """)
             )
         )
@@ -1790,9 +1804,9 @@ class BackendTests(unittest.TestCase):
                     Dir = enum { North, South };
                     Tagged = enum { Small { a: u8 }, Big { b: i64 } };
                     MixedEnum = enum { Wide { a: u8, b: i64 }, Narrow { c: i32 } };
-                    List = λ (T: Type) => enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
+                    List = lambda (T: Type) => enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
 
-                    probe = λ (
+                    probe = lambda (
                       e: Empty,
                       p: Padded,
                       t: Trailing,
@@ -1816,7 +1830,7 @@ class BackendTests(unittest.TestCase):
                       _ = arc; _ = sp; _ = ptr; _ = lst;
                     );
 
-                    main = λ () => probe(
+                    main = lambda () => probe(
                       trap(), trap(), trap(), trap(), trap(), trap(), trap(), trap(), trap(),
                       trap(), trap(), trap(), trap(), trap(), trap(), trap(), trap(),
                     );
@@ -1918,8 +1932,8 @@ class BackendTests(unittest.TestCase):
         with self.assertRaises(UserError) as raised:
             compile_text(
                 "Cycle = struct { next: Cycle };\n"
-                "f = λ (_: Cycle) => ();\n"
-                "main = λ () => f(trap());"
+                "f = lambda (_: Cycle) => ();\n"
+                "main = lambda () => f(trap());"
             )
         self.assertEqual(raised.exception.id, "infinite-size")
         self.assertIn("Arc(Cycle)", raised.exception.message)
@@ -1928,8 +1942,8 @@ class BackendTests(unittest.TestCase):
         # Internal functions use `tailcc`; exported `volute_main` and an extern use `ccc`.
         prog = compile_text(
             textwrap.dedent("""\
-                add1 = λ (x: i32) i32 => x + 1;
-                main = λ () i32 => add1(41);
+                add1 = lambda (x: i32) i32 => x + 1;
+                main = lambda () i32 => add1(41);
                 """)
         )
         unit = llvm.emit(prog)
@@ -1944,13 +1958,13 @@ class BackendTests(unittest.TestCase):
                 textwrap.dedent("""\
                     Chain = enum { End, Link { rest: Arc(Chain) } };
 
-                    down = λ (n: i32, chain: Arc(Chain)) i32 =>
+                    down = lambda (n: i32, chain: Arc(Chain)) i32 =>
                       if (n == 0)
                         0
                       else
                         down(n - 1, arc.new(Chain.Link { rest = chain }));
 
-                    main = λ () i32 => down(3, arc.new(Chain.End));
+                    main = lambda () i32 => down(3, arc.new(Chain.End));
                     """)
             )
         ).ir
@@ -1965,15 +1979,15 @@ class BackendTests(unittest.TestCase):
         win64_tail_ir = llvm.emit(
             compile_text(
                 textwrap.dedent("""\
-                    even = λ (n: i64, buf: Span(i64)) i64 =>
+                    even = lambda (n: i64, buf: Span(i64)) i64 =>
                       if (n == 0) buf[0] else odd(n - 1, buf, 1, 2);
 
-                    odd = λ (n: i64, buf: Span(i64), a: i64, b: i64) i64 =>
+                    odd = lambda (n: i64, buf: Span(i64), a: i64, b: i64) i64 =>
                       if (n == 0) a + b else even(n - 1, buf);
 
-                    entry = λ (n: i64) i64 => odd(n, span.alloc(1, the(i64, 0)), 1, 2);
+                    entry = lambda (n: i64) i64 => odd(n, span.alloc(1, the(i64, 0)), 1, 2);
 
-                    main = λ () i64 => entry(4);
+                    main = lambda () i64 => entry(4);
                     """),
                 win64,
             )
@@ -1991,12 +2005,12 @@ class BackendTests(unittest.TestCase):
         ffi_prog = compile_text(
             textwrap.dedent("""\
                 Handle = extern struct;
-                open = extern Π (id: i32) Handle from "host_open";
-                maybe_open = extern Π (id: i32) Option(Handle) from "host_maybe_open";
-                read = extern Π (it: Handle) i32 from "host_read";
-                probe = extern Π (h: Option(Handle)) i32 from "host_probe";
+                open = extern Pi (id: i32) Handle from "host_open";
+                maybe_open = extern Pi (id: i32) Option(Handle) from "host_maybe_open";
+                read = extern Pi (it: Handle) i32 from "host_read";
+                probe = extern Pi (h: Option(Handle)) i32 from "host_probe";
 
-                main = λ () i32 => (
+                main = lambda () i32 => (
                   h = open(10);
                   a = maybe_open(20);
                   b = maybe_open(0);
@@ -2014,9 +2028,9 @@ class BackendTests(unittest.TestCase):
             compile_text(
                 textwrap.dedent("""\
                     Handle = extern struct;
-                    open = extern Π (id: i32) Handle from "same_open";
-                    try_open = extern Π (id: i32) Option(Handle) from "same_open";
-                    main = λ () => (
+                    open = extern Pi (id: i32) Handle from "same_open";
+                    try_open = extern Pi (id: i32) Option(Handle) from "same_open";
+                    main = lambda () => (
                       _ = open(1);
                       _ = try_open(2);
                       ()
@@ -2028,20 +2042,20 @@ class BackendTests(unittest.TestCase):
         self.assertNotIn("volute_ffi_1", dedup_unit.ffi)
 
         bad_externs = (
-            'f = extern Π (x: i32) unit from "dup";\n'
-            'g = extern Π (x: i64) unit from "dup";\n'
-            "main = λ () => (f(1); g(1));",
+            'f = extern Pi (x: i32) unit from "dup";\n'
+            'g = extern Pi (x: i64) unit from "dup";\n'
+            "main = lambda () => (f(1); g(1));",
             "H = extern struct;\n"
-            'f = extern Π () H from "dup";\n'
-            'g = extern Π () i32 from "dup";\n'
-            "main = λ () => (_ = f(); _ = g(); ());",
+            'f = extern Pi () H from "dup";\n'
+            'g = extern Pi () i32 from "dup";\n'
+            "main = lambda () => (_ = f(); _ = g(); ());",
             "H = extern struct;\n"
-            'f = extern Π (x: i32) H from "dup";\n'
-            'g = extern Π (x: i64) H from "dup";\n'
-            "main = λ () => (_ = f(1); _ = g(1); ());",
-            'f = extern Π () unit from "return";\nmain = λ () => f();',
-            'f = extern Π () unit from "volute_main";\nmain = λ () => f();',
-            'f = extern Π () unit from "volute_ffi_0";\nmain = λ () => f();',
+            'f = extern Pi (x: i32) H from "dup";\n'
+            'g = extern Pi (x: i64) H from "dup";\n'
+            "main = lambda () => (_ = f(1); _ = g(1); ());",
+            'f = extern Pi () unit from "return";\nmain = lambda () => f();',
+            'f = extern Pi () unit from "volute_main";\nmain = lambda () => f();',
+            'f = extern Pi () unit from "volute_ffi_0";\nmain = lambda () => f();',
         )
         for bad in bad_externs:
             with self.subTest(bad_extern=bad), self.assertRaises(UserError) as raised:
@@ -2053,9 +2067,9 @@ class BackendTests(unittest.TestCase):
         collide_unit = llvm.emit(
             compile_text(
                 textwrap.dedent("""\
-                    call = extern Π () unit from "volute_bar";
-                    bar = λ () => call();
-                    main = λ () => bar();
+                    call = extern Pi () unit from "volute_bar";
+                    bar = lambda () => call();
+                    main = lambda () => bar();
                     """)
             )
         )
@@ -2066,11 +2080,11 @@ class BackendTests(unittest.TestCase):
         never_unit = llvm.emit(
             compile_text(
                 textwrap.dedent("""\
-                    die = extern Π () never from "host_die";
+                    die = extern Pi () never from "host_die";
                     S = struct { x: i32 };
-                    wrap = λ () never => die();
-                    pick = λ (c: bool) S => if (c) wrap() else S { x = 1 };
-                    main = λ () S => pick(false);
+                    wrap = lambda () never => die();
+                    pick = lambda (c: bool) S => if (c) wrap() else S { x = 1 };
+                    main = lambda () S => pick(false);
                     """)
             )
         )
@@ -2084,10 +2098,10 @@ class BackendTests(unittest.TestCase):
         # therefore end with an `i128`, which the stack has at a multiple of 16.
         program = textwrap.dedent("""\
             Wide = struct { a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64 };
-            seed = extern Π () {IO} u64 from "host_seed";
-            ends = λ (it: Wide) {IO} u64 => it.a + it.i + seed();
-            both = λ (a: u64, b: u64) {IO} u64 => a + b + seed();
-            main = λ () {IO} u64 => (
+            seed = extern Pi () {IO} u64 from "host_seed";
+            ends = lambda (it: Wide) {IO} u64 => it.a + it.i + seed();
+            both = lambda (a: u64, b: u64) {IO} u64 => a + b + seed();
+            main = lambda () {IO} u64 => (
               n = seed();
               both(ends(Wide { a = n, b = n, c = n, d = n, e = n, f = n, g = n, h = n, i = n }), n)
             );
@@ -2114,7 +2128,7 @@ class BackendTests(unittest.TestCase):
 
     def test_entry_result_has_a_drop_for_its_c_caller(self) -> None:
         def unit_of(result: str, value: str) -> llvm.Unit:
-            return llvm.emit(compile_text(f"main = λ () {result} => {value};\n"))
+            return llvm.emit(compile_text(f"main = lambda () {result} => {value};\n"))
 
         # An aggregate is written through a pointer and let go of through one.
         text = unit_of("Result(Text, i32)", 'Result(Text, i32).Ok { value = "made" }')
@@ -2137,17 +2151,17 @@ class BackendTests(unittest.TestCase):
         # (both straight-line and merged across `if` branches, and when `s` is
         # simultaneously passed by value alongside `span.raw(s)`).
         raw_lifetime = textwrap.dedent("""\
-            make = λ (n: i32) Span(i32) =>
+            make = lambda (n: i32) Span(i32) =>
               span.set(span.set(span.alloc(3, n), 1, n + 10), 2, n + 20);
-            both = λ (p: Ptr(i32), s: Span(i32)) i32 => (
+            both = lambda (p: Ptr(i32), s: Span(i32)) i32 => (
               _ = p;
               s[0] + s[1] + s[2]
             );
-            use_ptr = λ (p: Ptr(Text)) {IO} => (
+            use_ptr = lambda (p: Ptr(Text)) {IO} => (
               _ = p;
               print("used\\n")
             );
-            branch_raw = λ (cond: bool) {IO} => (
+            branch_raw = lambda (cond: bool) {IO} => (
               s1 = array.span([fmt("a{}", 1)]);
               s2 = array.span([fmt("b{}", 2)]);
               p = if (cond) span.raw(s1) else span.raw(s2);
@@ -2184,7 +2198,7 @@ class BackendTests(unittest.TestCase):
             PairOpt = struct { opt: Option(Arc(i64)), n: i64 };
             PairMaybe = struct { m: Maybe, n: i64 };
 
-            touch = λ (
+            touch = lambda (
               a: Option(Arc(i64)),
               b: PairOpt,
               c: PairMaybe,
@@ -2248,20 +2262,20 @@ class BackendTests(unittest.TestCase):
 
             Tree = enum { Leaf { v: i64 }, Node { left: Arc(Tree), right: Arc(Tree) } };
 
-            build = λ (n: i64, acc: Arc(List)) Arc(List) =>
+            build = lambda (n: i64, acc: Arc(List)) Arc(List) =>
               if (n <= 0)
                 acc
               else
                 build(n - 1, arc.new(List.Cons { head = n, tail = acc }));
 
-            lmap = λ (xs: Arc(List)) Arc(List) =>
+            lmap = lambda (xs: Arc(List)) Arc(List) =>
               match (arc.get(xs)) {
                 List.Nil => arc.new(List.Nil),
                 List.Cons { head, tail } =>
                   arc.new(List.Cons { head = head + 1, tail = lmap(tail) }),
               };
 
-            lfilter = λ (xs: Arc(List)) Arc(List) =>
+            lfilter = lambda (xs: Arc(List)) Arc(List) =>
               match (arc.get(xs)) {
                 List.Nil => arc.new(List.Nil),
                 List.Cons { head, tail } =>
@@ -2271,41 +2285,41 @@ class BackendTests(unittest.TestCase):
                     lfilter(tail),
               };
 
-            lappend = λ (xs: Arc(List), ys: Arc(List)) Arc(List) =>
+            lappend = lambda (xs: Arc(List), ys: Arc(List)) Arc(List) =>
               match (arc.get(xs)) {
                 List.Nil => ys,
                 List.Cons { head, tail } =>
                   arc.new(List.Cons { head = head, tail = lappend(tail, ys) }),
               };
 
-            even_map = λ (xs: Arc(List)) Arc(List) =>
+            even_map = lambda (xs: Arc(List)) Arc(List) =>
               match (arc.get(xs)) {
                 List.Nil => arc.new(List.Nil),
                 List.Cons { head, tail } =>
                   arc.new(List.Cons { head = head + 1, tail = odd_map(tail) }),
               };
 
-            odd_map = λ (xs: Arc(List)) Arc(List) =>
+            odd_map = lambda (xs: Arc(List)) Arc(List) =>
               match (arc.get(xs)) {
                 List.Nil => arc.new(List.Nil),
                 List.Cons { head, tail } =>
                   arc.new(List.Cons { head = head + 2, tail = even_map(tail) }),
               };
 
-            lsum = λ (xs: Arc(List), acc: i64) i64 =>
+            lsum = lambda (xs: Arc(List), acc: i64) i64 =>
               match (arc.get(xs)) {
                 List.Nil => acc,
                 List.Cons { head, tail } => lsum(tail, acc + head),
               };
 
-            inc_tree = λ (t: Arc(Tree)) Arc(Tree) =>
+            inc_tree = lambda (t: Arc(Tree)) Arc(Tree) =>
               match (arc.get(t)) {
                 Tree.Leaf { v } => arc.new(Tree.Leaf { v = v + 1 }),
                 Tree.Node { left, right } =>
                   arc.new(Tree.Node { left = inc_tree(left), right = inc_tree(right) }),
               };
 
-            sum_tree = λ (t: Arc(Tree)) i64 =>
+            sum_tree = lambda (t: Arc(Tree)) i64 =>
               match (arc.get(t)) {
                 Tree.Leaf { v } => v,
                 Tree.Node { left, right } => sum_tree(left) + sum_tree(right),
@@ -2383,10 +2397,10 @@ class BackendTests(unittest.TestCase):
         # 3. TCO-preserving borrowed parameters: zero `Retain` at call sites & `TailCall` preserved,
         #    plus mixed borrowed + owned same-variable call.
         borrow_decls = textwrap.dedent("""\
-            sum_at = λ (s: Span(i64), i: usize, acc: i64) i64 =>
+            sum_at = lambda (s: Span(i64), i: usize, acc: i64) i64 =>
               if (i >= span.len(s)) acc else sum_at(s, i + 1, acc + s[i]);
 
-            mix = λ (borrowed: Span(i64), owned: Span(i64)) i64 => (
+            mix = lambda (borrowed: Span(i64), owned: Span(i64)) i64 => (
               updated = span.set(owned, 0, 99);
               borrowed[0] + updated[0]
             );
@@ -2419,15 +2433,17 @@ class BackendTests(unittest.TestCase):
         # 1. Unused named parameters raise `unused-parameter`; `_`, `_ = p;`, and
         #    `Phantom(p)` satisfy the check.
         with self.assertRaises(UserError) as raised:
-            elaborate_text("f = λ (x: i32, y: i32) i32 => x;\nmain = λ () => ();")
+            elaborate_text(
+                "f = lambda (x: i32, y: i32) i32 => x;\nmain = lambda () => ();"
+            )
         self.assertEqual(raised.exception.id, "unused-parameter")
 
         compile_text(
             textwrap.dedent("""\
-                Tagged = λ (T: Type) => struct { raw: i32, tag: Phantom(T) };
-                Sized = λ (n: usize) => struct { raw: i32, tag: Phantom(n) };
-                f = λ (_: i32, y: i32) i32 => (_ = y; 1);
-                main = λ () => (
+                Tagged = lambda (T: Type) => struct { raw: i32, tag: Phantom(T) };
+                Sized = lambda (n: usize) => struct { raw: i32, tag: Phantom(n) };
+                f = lambda (_: i32, y: i32) i32 => (_ = y; 1);
+                main = lambda () => (
                   a = Tagged(i32) { raw = f(1, 2), tag = phantom };
                   b = Sized(3) { raw = a.raw, tag = phantom };
                   _ = b.tag == b.tag;
@@ -2439,26 +2455,29 @@ class BackendTests(unittest.TestCase):
         # 2. `Box(Box(Type))` is static-only; `Meta` occurs check and type-fit checks.
         with self.assertRaises(UserError) as raised:
             elaborate_text(
-                "Box = λ (T: Type) => struct { value: T };\n"
-                "main = λ () Box(Box(Type)) => Box(Box(Type)) { value = Box(Type) { value = i32 } };"
+                "Box = lambda (T: Type) => struct { value: T };\n"
+                "main = lambda () Box(Box(Type)) => Box(Box(Type)) { value = Box(Type) { value = i32 } };"
             )
         self.assertEqual(raised.exception.id, "invalid-entry")
 
         with self.assertRaises(UserError) as raised:
             elaborate_text(
-                "bad = λ [T: Type] (x: T, y: Option(T)) => if (true) x else y;\n"
-                "main = λ () => ();"
+                "bad = lambda [T: Type] (x: T, y: Option(T)) => if (true) x else y;\n"
+                "main = lambda () => ();"
             )
         self.assertEqual(raised.exception.id, "type-mismatch")
 
         # 3. `Matcher` unit/bool checks, duplicate field rejection, exhaustive empty enum.
         for bad, expected_id in (
-            ("main = λ () => match (1) { () => 1 };", "pattern-mismatch"),
-            ("main = λ () => match (1) { true => 1, _ => 2 };", "pattern-mismatch"),
+            ("main = lambda () => match (1) { () => 1 };", "pattern-mismatch"),
+            (
+                "main = lambda () => match (1) { true => 1, _ => 2 };",
+                "pattern-mismatch",
+            ),
             (
                 "P = struct { x: i32, y: i32 };\n"
-                "f = λ (p: P) i32 => match (p) { P { x = a, x = b } => a + b };\n"
-                "main = λ () => ();",
+                "f = lambda (p: P) i32 => match (p) { P { x = a, x = b } => a + b };\n"
+                "main = lambda () => ();",
                 "duplicate-name",
             ),
         ):
@@ -2468,8 +2487,8 @@ class BackendTests(unittest.TestCase):
 
         compile_text(
             "Empty = enum {};\n"
-            "absurd = λ (e: Empty) i32 => match (e) {};\n"
-            "main = λ () => (_ = absurd; ());"
+            "absurd = lambda (e: Empty) i32 => match (e) {};\n"
+            "main = lambda () => (_ = absurd; ());"
         )
 
         # 4. Orphan bypass via `impl` field and non-struct anonymous `impl` rejected.
@@ -2478,22 +2497,22 @@ class BackendTests(unittest.TestCase):
                 {
                     "app/main.volute": textwrap.dedent("""\
                         Wrap = struct { impl eq: Eq(i32) };
-                        impl _ = Wrap { eq = Eq(i32) { eq = λ (_, _) => false } };
-                        main = λ () => ();
+                        impl _ = Wrap { eq = Eq(i32) { eq = lambda (_, _) => false } };
+                        main = lambda () => ();
                         """)
                 }
             )
         self.assertEqual(raised.exception.id, "orphan-impl")
 
         with self.assertRaises(UserError) as raised:
-            load_program({"app/main.volute": "impl _ = 42;\nmain = λ () => ();"})
+            load_program({"app/main.volute": "impl _ = 42;\nmain = lambda () => ();"})
         self.assertEqual(raised.exception.id, "orphan-impl")
 
         # 5. Deep nested `Eq(Option^20(i32))` does not hit exponential search blowup.
         nested_opt = "Option(" * 20 + "i32" + ")" * 20
         elaborate_text(
-            f"eq_deep = λ (a: {nested_opt}, b: {nested_opt}) bool => a == b;\n"
-            "main = λ () => ();"
+            f"eq_deep = lambda (a: {nested_opt}, b: {nested_opt}) bool => a == b;\n"
+            "main = lambda () => ();"
         )
 
         # 6. `main = trap` (`invalid-entry`), static trap in field decl, `array.fill` cap,
@@ -2501,24 +2520,24 @@ class BackendTests(unittest.TestCase):
         for bad, expected_id in (
             ("main = trap;", "invalid-entry"),
             (
-                "S = struct { a: Arr(i32, 1 / 0) };\nmain = λ () => (_ = S; ());",
+                "S = struct { a: Arr(i32, 1 / 0) };\nmain = lambda () => (_ = S; ());",
                 "not-comptime",
             ),
             (
-                "main = λ () => (_ = array.fill(10000000000, 0); ());",
+                "main = lambda () => (_ = array.fill(10000000000, 0); ());",
                 "array-too-long",
             ),
             (
-                'f = extern Π () Arr(i64, 10000000000000000000) from "f";\n'
-                "main = λ () => (_ = f(); ());",
+                'f = extern Pi () Arr(i64, 10000000000000000000) from "f";\n'
+                "main = lambda () => (_ = f(); ());",
                 "array-too-long",
             ),
             (
-                'f = extern Π (x: Arc(i32)) unit from "f";\nmain = λ () => f(arc.new(1));',
+                'f = extern Pi (x: Arc(i32)) unit from "f";\nmain = lambda () => f(arc.new(1));',
                 "extern-signature",
             ),
             (
-                "main = λ () => (_ = the(u8, -0); ());",
+                "main = lambda () => (_ = the(u8, -0); ());",
                 "missing-implementation",
             ),
         ):
@@ -2530,10 +2549,10 @@ class BackendTests(unittest.TestCase):
         #    and LLVM IR uses atomic RC, target datalayout, stack probes, and `inbounds`.
         never_prog = compile_text(
             textwrap.dedent("""\
-                spin = λ (n: i64, box: Arc(i64)) never =>
+                spin = lambda (n: i64, box: Arc(i64)) never =>
                   spin(n + arc.get(box), arc.new(n));
 
-                main = λ () => (
+                main = lambda () => (
                   a = arc.new(the(i64, 1));
                   b = a;
                   if (a == b) spin(0, a) else ()
@@ -2565,88 +2584,88 @@ class BackendTests(unittest.TestCase):
 
     def test_unified_implicits_and_effects(self) -> None:
         header = textwrap.dedent("""\
-            Log = struct { write: Π (message: Text) unit };
-            Clock = struct { now: Π () i32 };
-            Read = λ (n: usize) => struct { read: Π () Arr(u8, n) };
-            BoxFn = struct { inner: Π () unit };
+            Log = struct { write: Pi (message: Text) unit };
+            Clock = struct { now: Pi () i32 };
+            Read = lambda (n: usize) => struct { read: Pi () Arr(u8, n) };
+            BoxFn = struct { inner: Pi () unit };
             Wrap = struct { b: BoxFn };
             """)
         negative_cases = (
             # Second-class context bindings cannot be returned, passed, or stored.
             (
-                "steal = λ () {log: Log} Log => log;\nmain = λ () => ();",
+                "steal = lambda () {log: Log} Log => log;\nmain = lambda () => ();",
                 "context-escape",
             ),
             (
-                "hide = λ (_: Log) unit => ();\n"
-                "f = λ () {log: Log} unit => hide(log);\n"
-                "main = λ () => ();",
+                "hide = lambda (_: Log) unit => ();\n"
+                "f = lambda () {log: Log} unit => hide(log);\n"
+                "main = lambda () => ();",
                 "context-escape",
             ),
             (
-                "f = λ () Log => (\n"
-                "  impl log = Log { write = λ (_) => () };\n"
+                "f = lambda () Log => (\n"
+                "  impl log = Log { write = lambda (_) => () };\n"
                 "  log\n"
                 ");\n"
-                "main = λ () => ();",
+                "main = lambda () => ();",
                 "context-escape",
             ),
             # Taking an operation field as a value preserves `{Log}` in its type.
             (
-                "pick = λ () {log: Log} Π (s: Text) unit => log.write;\n"
-                "main = λ () => ();",
+                "pick = lambda () {log: Log} Pi (s: Text) unit => log.write;\n"
+                "main = lambda () => ();",
                 "type-mismatch",
             ),
             # Reading a non-function field that holds a function is rejected.
             (
-                "leak = λ () {w: Wrap} BoxFn => w.b;\nmain = λ () => ();",
+                "leak = lambda () {w: Wrap} BoxFn => w.b;\nmain = lambda () => ();",
                 "context-escape",
             ),
             # Closures never capture local `impl` handlers.
             (
-                'greet = λ () {Log} unit => write("hi");\n'
-                "escape = λ () Π () unit => (\n"
-                "  impl _ = Log { write = λ (_) => () };\n"
-                "  λ () => greet()\n"
+                'greet = lambda () {Log} unit => write("hi");\n'
+                "escape = lambda () Pi () unit => (\n"
+                "  impl _ = Log { write = lambda (_) => () };\n"
+                "  lambda () => greet()\n"
                 ");\n"
-                "main = λ () => ();",
+                "main = lambda () => ();",
                 "missing-implementation",
             ),
             # Ordinary struct construction does NOT close over outer `{IO}`.
             (
-                "bad = λ () {IO} Log => Log { write = print };\nmain = λ () => ();",
+                "bad = lambda () {IO} Log => Log { write = print };\nmain = lambda () => ();",
                 "type-mismatch",
             ),
             # `IO` is unconstructible.
-            ("main = λ () => (impl _ = IO {}; ());", "not-a-struct"),
+            ("main = lambda () => (impl _ = IO {}; ());", "not-a-struct"),
             # Ambiguous unqualified operation across two context capabilities.
             (
-                "f = λ () {Read(4), Read(8)} => (_ = read(); ());\nmain = λ () => ();",
+                "f = lambda () {Read(4), Read(8)} => (_ = read(); ());\nmain = lambda () => ();",
                 "ambiguous-field",
             ),
             # `main` accepts only `()` or `() {IO}`.
-            ("main = λ () {Log} unit => ();", "invalid-entry"),
+            ("main = lambda () {Log} unit => ();", "invalid-entry"),
             # `extern` accepts at most `{IO}`.
             (
-                'ext = extern Π () {Log} unit from "ext";\nmain = λ () => ();',
+                'ext = extern Pi () {Log} unit from "ext";\nmain = lambda () => ();',
                 "extern-signature",
             ),
             # `trust` discharges only `IO`, never user effects like `Log`.
             (
-                'f = λ () unit => trust(λ () {Log | IO} => (write("a"); print("b")));\n'
-                "main = λ () => ();",
+                'f = lambda () unit => trust(lambda () {Log | IO} => (write("a"); print("b")));\n'
+                "main = lambda () => ();",
                 "missing-implementation",
             ),
             # Global anonymous `impl` does not pollute module scope with field names.
             (
-                "Named = struct { who: Π () Text };\n"
-                'impl _ = Named { who = λ () => "volute" };\n'
-                "main = λ () => (_ = who(); ());",
+                "Named = struct { who: Pi () Text };\n"
+                'impl _ = Named { who = lambda () => "volute" };\n'
+                "main = lambda () => (_ = who(); ());",
                 "missing-symbol",
             ),
             # Compile-time functions cannot require `IO`.
             (
-                "bad_ct = λ [T: Type] {IO} => T;\nmain = λ () => ();",
+                "bad_ct = lambda [T: Type] {IO} => T;\nmain = lambda () => ();",
                 "signature-mismatch",
             ),
         )
@@ -2661,37 +2680,37 @@ class BackendTests(unittest.TestCase):
             header
             + textwrap.dedent("""\
                 # Pure closure resolves global `impl Display(i32)`.
-                show_val = λ [T: Type] (it: T) {Display(T)} Text => display(it);
-                show_int = λ () Π (x: i32) Text => λ (x) => show_val(x);
+                show_val = lambda [T: Type] (it: T) {Display(T)} Text => display(it);
+                show_int = lambda () Pi (x: i32) Text => lambda (x) => show_val(x);
 
                 # `Pure | Log == Log` and `Log | Pure == Log`.
-                f_left = λ () {Pure | Log} unit => write("a");
-                f_right = λ () {Log | Pure} unit => write("b");
-                takes_log = λ (g: Π () {Log} unit) {Log} unit => g();
+                f_left = lambda () {Pure | Log} unit => write("a");
+                f_right = lambda () {Log | Pure} unit => write("b");
+                takes_log = lambda (g: Pi () {Log} unit) {Log} unit => g();
 
-                both = λ [E: Type] (f: Π () {E} unit, g: Π () {E} unit) {E} unit => (
+                both = lambda [E: Type] (f: Pi () {E} unit, g: Pi () {E} unit) {E} unit => (
                   f();
                   g()
                 );
 
                 reverse_ord = Ord(i32) {
-                  eq = Eq(i32) { eq = λ (a, b) => a == b },
-                  lt = λ (a, b) => b < a,
+                  eq = Eq(i32) { eq = lambda (a, b) => a == b },
+                  lt = lambda (a, b) => b < a,
                 };
 
-                io_helper = λ (x: i32) {IO} i32 => (
+                io_helper = lambda (x: i32) {IO} i32 => (
                   print(fmt("{}\\n", x));
                   x + 1
                 );
 
-                main = λ () {IO} unit => (
+                main = lambda () {IO} unit => (
                   _ = show_int()(7);
                   impl _ = Log { write = print };
-                  impl _ = Clock { now = λ () => 1 };
+                  impl _ = Clock { now = lambda () => 1 };
                   takes_log(f_left);
                   takes_log(f_right);
-                  both(λ () {Log} => write("l"), λ () {Clock} => (_ = now();));
-                  both(λ () {Clock} => (_ = now();), λ () {Log} => write("r"));
+                  both(lambda () {Log} => write("l"), lambda () {Clock} => (_ = now();));
+                  both(lambda () {Clock} => (_ = now();), lambda () {Log} => write("r"));
                   _ = (
                     impl _ = reverse_ord;
                     1 < 2
@@ -2712,23 +2731,23 @@ class BackendTests(unittest.TestCase):
         #    local `impl` capturing run-time values) compile cleanly.
         compile_text(
             textwrap.dedent("""\
-                Named = λ (T: Type) => struct { who: Π (it: T) Text };
+                Named = lambda (T: Type) => struct { who: Pi (it: T) Text };
                 Dog = struct { tag: i32 };
-                Pair = λ (A: Type, B: Type) => struct { first: A, second: B };
-                impl _ = λ [A: Type, B: Type] {a: Named(A), b: Named(B)} => Named(Pair(A, B)) {
-                  who = λ (p) => fmt("{}+{}", a.who(p.first), b.who(p.second)),
+                Pair = lambda (A: Type, B: Type) => struct { first: A, second: B };
+                impl _ = lambda [A: Type, B: Type] {a: Named(A), b: Named(B)} => Named(Pair(A, B)) {
+                  who = lambda (p) => fmt("{}+{}", a.who(p.first), b.who(p.second)),
                 };
-                name_of = λ [T: Type] (x: T) {n: Named(T)} Text => n.who(x);
+                name_of = lambda [T: Type] (x: T) {n: Named(T)} Text => n.who(x);
 
-                apply_map = λ [A: Type, B: Type, E: Type] (x: A, f: Π (a: A) {E} B) {E} B => f(x);
-                show_arc = λ [T: Type] (x: Arc(T)) {Display(T)} Text => apply_map(x, λ (v) => fmt("{}", v));
+                apply_map = lambda [A: Type, B: Type, E: Type] (x: A, f: Pi (a: A) {E} B) {E} B => f(x);
+                show_arc = lambda [T: Type] (x: Arc(T)) {Display(T)} Text => apply_map(x, lambda (v) => fmt("{}", v));
 
-                run_local = λ (prefix: Text) Text => (
-                  impl q = Named(Dog) { who = λ (d) => fmt("{}:{}", prefix, d.tag) };
+                run_local = lambda (prefix: Text) Text => (
+                  impl q = Named(Dog) { who = lambda (d) => fmt("{}:{}", prefix, d.tag) };
                   name_of(Pair(Dog, Dog) { first = Dog { tag = 1 }, second = Dog { tag = 2 } })
                 );
 
-                main = λ () => (
+                main = lambda () => (
                   _ = show_arc(arc.new(42));
                   _ = run_local("bark");
                   ()
@@ -2740,17 +2759,17 @@ class BackendTests(unittest.TestCase):
         #    `{Log, IO}` curly pack after `Cont(i32)`.
         compile_text(
             textwrap.dedent("""\
-                Log = struct { write: Π (message: Text) unit };
-                step = λ (x: i32, k: Cont(i32)) {Log, IO} => (
+                Log = struct { write: Pi (message: Text) unit };
+                step = lambda (x: i32, k: Cont(i32)) {Log, IO} => (
                   write("s");
                   cont.resume(k, x + 1)
                 );
-                via_closure = λ (cb: Π (x: i32, k: Cont(i32)) {Log, IO} unit) {Log, IO} i32 =>
+                via_closure = lambda (cb: Pi (x: i32, k: Cont(i32)) {Log, IO} unit) {Log, IO} i32 =>
                   await cb(1);
-                main = λ () {IO} => (
+                main = lambda () {IO} => (
                   task.run(
                     task.start(
-                      λ () {IO} => (
+                      lambda () {IO} => (
                         impl _ = Log { write = print };
                         _ = await step(1);
                         _ = via_closure(step);
@@ -2767,14 +2786,14 @@ class BackendTests(unittest.TestCase):
         with self.assertRaises(UserError) as raised:
             elaborate_text(
                 textwrap.dedent("""\
-                    get = λ () {IO} usize => 4;
-                    f = λ () {IO} => (
+                    get = lambda () {IO} usize => 4;
+                    f = lambda () {IO} => (
                       n = get();
                       xs = array.fill(n, 0);
                       _ = xs;
                       ()
                     );
-                    main = λ () {IO} => f();
+                    main = lambda () {IO} => f();
                     """)
             )
         self.assertEqual(raised.exception.id, "not-comptime")
@@ -2782,56 +2801,56 @@ class BackendTests(unittest.TestCase):
         # 4. Mixed static-only capability (`Functor(F)`) beside a run-time handler (`Log`).
         compile_text(
             textwrap.dedent("""\
-                Log = struct { write: Π (message: Text) unit };
-                Box = λ (T: Type) => struct { value: T };
-                Functor = λ (F: Π (A: Type) Type) => struct {
-                  fmap: Π [A: Type, B: Type] (xs: F(A), f: Π (a: A) B) F(B),
+                Log = struct { write: Pi (message: Text) unit };
+                Box = lambda (T: Type) => struct { value: T };
+                Functor = lambda (F: Pi (A: Type) Type) => struct {
+                  fmap: Pi [A: Type, B: Type] (xs: F(A), f: Pi (a: A) B) F(B),
                 };
                 impl _ = Functor(Box) {
-                  fmap = λ [A: Type, B: Type] (xs, f) => Box(B) { value = f(xs.value) },
+                  fmap = lambda [A: Type, B: Type] (xs, f) => Box(B) { value = f(xs.value) },
                 };
-                traverse = λ [F: Π (A: Type) Type, A: Type] (xs: F(A)) {Functor(F), Log} F(A) => (
+                traverse = lambda [F: Pi (A: Type) Type, A: Type] (xs: F(A)) {Functor(F), Log} F(A) => (
                   write("traversing");
-                  fmap(xs, λ (x) => x)
+                  fmap(xs, lambda (x) => x)
                 );
-                run_log = λ (prefix: Text) {IO} Box(i32) => (
-                  impl _ = Log { write = λ (m) => print(fmt("{}:{}", prefix, m)) };
+                run_log = lambda (prefix: Text) {IO} Box(i32) => (
+                  impl _ = Log { write = lambda (m) => print(fmt("{}:{}", prefix, m)) };
                   traverse(Box(i32) { value = 7 })
                 );
-                main = λ () {IO} => (_ = run_log("p"); ());
+                main = lambda () {IO} => (_ = run_log("p"); ());
                 """)
         )
 
         # 5. Pure typeclass leaf beside `IO` can size a type; `IO` leaf beside it cannot.
         sized_header = textwrap.dedent("""\
-            Sized = λ (T: Type) => struct { size: Π (it: T) usize };
+            Sized = lambda (T: Type) => struct { size: Pi (it: T) usize };
             Tag = struct {};
-            impl _ = Sized(Tag) { size = λ (_) => 4 };
-            get_io = λ () {IO} usize => 4;
+            impl _ = Sized(Tag) { size = lambda (_) => 4 };
+            get_io = lambda () {IO} usize => 4;
             """)
         compile_text(
             sized_header
             + textwrap.dedent("""\
-                f = λ [T: Type] (x: T) {s: Sized(T), IO} unit => (
+                f = lambda [T: Type] (x: T) {s: Sized(T), IO} unit => (
                   n = s.size(x);
                   xs = array.fill(n, 0);
                   _ = xs;
                   print("ok")
                 );
-                main = λ () {IO} => f(Tag {});
+                main = lambda () {IO} => f(Tag {});
                 """)
         )
         with self.assertRaises(UserError) as raised:
             elaborate_text(
                 sized_header
                 + textwrap.dedent("""\
-                    bad = λ [T: Type] (_: T) {Sized(T), IO} unit => (
+                    bad = lambda [T: Type] (_: T) {Sized(T), IO} unit => (
                       n = get_io();
                       xs = array.fill(n, 0);
                       _ = xs;
                       ()
                     );
-                    main = λ () {IO} => bad(Tag {});
+                    main = lambda () {IO} => bad(Tag {});
                     """)
             )
         self.assertEqual(raised.exception.id, "not-comptime")
@@ -2840,43 +2859,43 @@ class BackendTests(unittest.TestCase):
         with self.assertRaises(UserError) as raised:
             compile_text(
                 textwrap.dedent("""\
-                    Reader = λ (n: usize) => struct { read: Π () {IO} Arr(u8, n) };
-                    fetch = λ () {IO} Arr(u8, 4) => [the(u8, 1), 2, 3, 4];
-                    use_reader = λ (n: usize) {IO} Arr(u8, n) => (
+                    Reader = lambda (n: usize) => struct { read: Pi () {IO} Arr(u8, n) };
+                    fetch = lambda () {IO} Arr(u8, 4) => [the(u8, 1), 2, 3, 4];
+                    use_reader = lambda (n: usize) {IO} Arr(u8, n) => (
                       impl r = Reader(n) { read = fetch };
                       r.read()
                     );
-                    main = λ () {IO} => (_ = use_reader(8); ());
+                    main = lambda () {IO} => (_ = use_reader(8); ());
                     """)
             )
         self.assertEqual(raised.exception.id, "type-mismatch")
 
         # 7. `main` with parameters and a dependent curly pack reports `invalid-entry`.
         with self.assertRaises(UserError) as raised:
-            elaborate_text("main = λ [T: Type] () {Display(T)} => ();")
+            elaborate_text("main = lambda [T: Type] () {Display(T)} => ();")
         self.assertEqual(raised.exception.id, "invalid-entry")
 
         # 8. Coercing a function requiring a twice-derived instance over `T` keeps `env`.
         compile_text(
             textwrap.dedent("""\
-                show2 = λ [T: Type] (x: Arc(Arc(T))) {Display(Arc(Arc(T)))} Text => display(x);
-                apply = λ [A: Type, E: Type] (x: A, f: Π (a: A) {E} Text) {E} Text => f(x);
-                f = λ [T: Type] (x: Arc(Arc(T))) {Display(T)} Text => apply(x, show2);
-                main = λ () => (_ = f(arc.new(arc.new(5))); ());
+                show2 = lambda [T: Type] (x: Arc(Arc(T))) {Display(Arc(Arc(T)))} Text => display(x);
+                apply = lambda [A: Type, E: Type] (x: A, f: Pi (a: A) {E} Text) {E} Text => f(x);
+                f = lambda [T: Type] (x: Arc(Arc(T))) {Display(T)} Text => apply(x, show2);
+                main = lambda () => (_ = f(arc.new(arc.new(5))); ());
                 """)
         )
 
-        # 9. `key_of_at` assigns the same key to `Π () {E} Π (n: usize) Arr(u8, n)`
-        #    at `E = Pure` and `Π () Π (n: usize) Arr(u8, n)`.
+        # 9. `key_of_at` assigns the same key to `Pi () {E} Pi (n: usize) Arr(u8, n)`
+        #    at `E = Pure` and `Pi () Pi (n: usize) Arr(u8, n)`.
         key_prog = compile_text(
             textwrap.dedent("""\
-                id_ty = λ (T: Type, x: i32) i32 => (
+                id_ty = lambda (T: Type, x: i32) i32 => (
                   _ = the(Phantom(T), phantom);
                   x
                 );
-                with_e = λ (E: Type) => Π () {E} Π (n: usize) Arr(u8, n);
-                plain = Π () Π (n: usize) Arr(u8, n);
-                main = λ () => (
+                with_e = lambda (E: Type) => Pi () {E} Pi (n: usize) Arr(u8, n);
+                plain = Pi () Pi (n: usize) Arr(u8, n);
+                main = lambda () => (
                   _ = id_ty(with_e(Pure), 1);
                   _ = id_ty(plain, 2);
                   ()
@@ -2889,19 +2908,19 @@ class BackendTests(unittest.TestCase):
         # 10. Speculative `record_open_lookup` rolls back when a farther candidate loses.
         compile_text(
             textwrap.dedent("""\
-                Box = λ (T: Type) => struct { value: T };
+                Box = lambda (T: Type) => struct { value: T };
                 OnlyEq = struct { v: i32 };
-                impl _ = Eq(OnlyEq) { eq = λ (a, b) => a.v == b.v };
-                impl _ = λ [T: Type] {e: Eq(T)} => Eq(Box(T)) {
-                  eq = λ (a, b) => e.eq(a.value, b.value),
+                impl _ = Eq(OnlyEq) { eq = lambda (a, b) => a.v == b.v };
+                impl _ = lambda [T: Type] {e: Eq(T)} => Eq(Box(T)) {
+                  eq = lambda (a, b) => e.eq(a.value, b.value),
                 };
-                impl _ = λ [T: Type] {o: Ord(T)} => Ord(Box(T)) {
-                  eq = Eq(Box(T)) { eq = λ (a, b) => o.eq.eq(a.value, b.value) },
-                  lt = λ (a, b) => o.lt(a.value, b.value),
+                impl _ = lambda [T: Type] {o: Ord(T)} => Ord(Box(T)) {
+                  eq = Eq(Box(T)) { eq = lambda (a, b) => o.eq.eq(a.value, b.value) },
+                  lt = lambda (a, b) => o.lt(a.value, b.value),
                 };
-                apply_eq = λ [A: Type, E: Type] (x: A, f: Π (a: A) {E} bool) {E} bool => f(x);
-                check_box = λ (a: Box(OnlyEq), b: Box(OnlyEq)) bool => apply_eq(a, λ (x) => x == b);
-                main = λ () => (_ = check_box(Box(OnlyEq) { value = OnlyEq { v = 1 } }, Box(OnlyEq) { value = OnlyEq { v = 1 } }); ());
+                apply_eq = lambda [A: Type, E: Type] (x: A, f: Pi (a: A) {E} bool) {E} bool => f(x);
+                check_box = lambda (a: Box(OnlyEq), b: Box(OnlyEq)) bool => apply_eq(a, lambda (x) => x == b);
+                main = lambda () => (_ = check_box(Box(OnlyEq) { value = OnlyEq { v = 1 } }, Box(OnlyEq) { value = OnlyEq { v = 1 } }); ());
                 """)
         )
 
@@ -2909,13 +2928,13 @@ class BackendTests(unittest.TestCase):
         #     returning `o.eq` as a value is still rejected as `context-escape`.
         compile_text(
             textwrap.dedent("""\
-                same = λ [T: Type] (a: T, b: T) {o: Ord(T)} bool => o.eq.eq(a, b);
-                main = λ () => (_ = same(1, 1); ());
+                same = lambda [T: Type] (a: T, b: T) {o: Ord(T)} bool => o.eq.eq(a, b);
+                main = lambda () => (_ = same(1, 1); ());
                 """)
         )
         with self.assertRaises(UserError) as raised:
             elaborate_text(
-                "leak = λ [T: Type] () {o: Ord(T)} Eq(T) => o.eq;\nmain = λ () => ();"
+                "leak = lambda [T: Type] () {o: Ord(T)} Eq(T) => o.eq;\nmain = lambda () => ();"
             )
         self.assertEqual(raised.exception.id, "context-escape")
 
@@ -2923,8 +2942,8 @@ class BackendTests(unittest.TestCase):
         with self.assertRaises(UserError) as raised:
             elaborate_text(
                 textwrap.dedent("""\
-                    show = λ [T: Type] (x: T) {Display(T), IO} unit => print(display(x));
-                    main = λ () => show(1);
+                    show = lambda [T: Type] (x: T) {Display(T), IO} unit => print(display(x));
+                    main = lambda () => show(1);
                     """)
             )
         self.assertEqual(raised.exception.id, "missing-implementation")
@@ -2934,10 +2953,10 @@ class BackendTests(unittest.TestCase):
             elaborate_text(
                 textwrap.dedent("""\
                     Tag = struct {};
-                    impl a = Display(Tag) { display = λ (_) => "a" };
-                    impl b = Display(Tag) { display = λ (_) => "b" };
-                    show = λ [T: Type] (x: T) {Display(T), IO} unit => print(display(x));
-                    main = λ () {IO} => show(Tag {});
+                    impl a = Display(Tag) { display = lambda (_) => "a" };
+                    impl b = Display(Tag) { display = lambda (_) => "b" };
+                    show = lambda [T: Type] (x: T) {Display(T), IO} unit => print(display(x));
+                    main = lambda () {IO} => show(Tag {});
                     """)
             )
         self.assertEqual(raised.exception.id, "overlapping-impls")

@@ -6,71 +6,71 @@ import {
   list
 }
 
-Log = struct { write: Π (message: Text) unit };
+Log = struct { write: Pi (message: Text) unit };
 
-Clock = struct { now: Π () i32 };
+Clock = struct { now: Pi () i32 };
 
-Read = λ (n: usize) => struct { read: Π () Arr(u8, n) };
+Read = lambda (n: usize) => struct { read: Pi () Arr(u8, n) };
 
 App = Log | Clock | IO;
 
-silent = Log { write = λ (_) => () };
+silent = Log { write = lambda (_) => () };
 
-greet = λ (name: Text) {Log} unit => write(fmt("Hello, {}\n", name));
+greet = lambda (name: Text) {Log} unit => write(fmt("Hello, {}\n", name));
 
-show_item = λ [T: Type] (value: T) {Display(T), Log} unit => write(fmt("{}\n", display(value)));
+show_item = lambda [T: Type] (value: T) {Display(T), Log} unit => write(fmt("{}\n", display(value)));
 
 # Closures preserve `{Log}` and never capture local `impl` handlers.
-later = λ (name: Text) Π () {Log} unit => λ () => greet(name);
+later = lambda (name: Text) Pi () {Log} unit => lambda () => greet(name);
 
 # Taking an operation as a first-class value keeps `{Log}`.
-pick_write = λ () {log: Log} Π (s: Text) {Log} unit => log.write;
+pick_write = lambda () {log: Log} Pi (s: Text) {Log} unit => log.write;
 
 # Reusable handlers: `console` discharges only `Log`, forwarding `E`.
-console = λ [A: Type, E: Type] (action: Π () {E | Log} A) {E | IO} A => (
+console = lambda [A: Type, E: Type] (action: Pi () {E | Log} A) {E | IO} A => (
   impl _ = Log { write = print };
   action()
 );
 
-with_silent = λ [A: Type, E: Type] (action: Π () {E | Log} A) {E} A => (
+with_silent = lambda [A: Type, E: Type] (action: Pi () {E | Log} A) {E} A => (
   impl _ = silent;
   action()
 );
 
 # Decorating handler: asks outer scope for `Clock` and `outer: Log`.
-with_timestamp = λ [A: Type, E: Type] (
-  action: Π () {E | Log} A,
+with_timestamp = lambda [A: Type, E: Type] (
+  action: Pi () {E | Log} A,
 ) {E, Clock, outer: Log} A => (
   impl _ = Log {
-    write = λ (msg) => outer.write(fmt("[{}] {}", now(), msg)),
+    write = lambda (msg) => outer.write(fmt("[{}] {}", now(), msg)),
   };
   action()
 );
 
 # Order-independent join of two callbacks with different effects.
-both = λ [E: Type] (f: Π () {E} unit, g: Π () {E} unit) {E} unit => (
+both = lambda [E: Type] (f: Pi () {E} unit, g: Pi () {E} unit) {E} unit => (
   f();
   g()
 );
 
 # Rightward `|` prevents accidental handling when `E` also contains `Log`.
-run_with_cb = λ [E: Type] (cb: Π () {E} unit) {E} unit => with_silent(
-  λ () => (
+run_with_cb = lambda [E: Type] (cb: Pi () {E} unit) {E} unit => with_silent(
+  lambda () => (
     greet("silenced");
     cb()
   ),
 );
 
 # Parameterized effects coexist and disambiguate with optional names.
-read_both = λ () {r4: Read(4), r2: Read(2)} i32 => (
+read_both = lambda () {r4: Read(4), r2: Read(2)} i32 => (
   a = r4.read();
   b = r2.read();
   i32(a[0]) + i32(a[3]) + i32(b[0]) + i32(b[1])
 );
 
 # `trust` discharges only `IO` while forwarding `Log`.
-trusted_with_log = λ () {Log} i32 => trust(
-  λ () => (
+trusted_with_log = lambda () {Log} i32 => trust(
+  lambda () => (
     write("from-trust-log\n");
     print("from-trust-io\n");
     99
@@ -78,22 +78,22 @@ trusted_with_log = λ () {Log} i32 => trust(
 );
 
 # Context bundle alias (`App = Log | Clock | IO`) and `Pure`.
-pure_fn = λ (x: i32) {Pure} i32 => x + 1;
+pure_fn = lambda (x: i32) {Pure} i32 => x + 1;
 
-app_step = λ () {App} unit => write(fmt("t={}\n", now()));
+app_step = lambda () {App} unit => write(fmt("t={}\n", now()));
 
 # `await` callee with a run-time `{Log, IO}` curly pack after `Cont(i32)`.
-logged_step = λ (x: i32, k: Cont(i32)) {Log, IO} => (
+logged_step = lambda (x: i32, k: Cont(i32)) {Log, IO} => (
   write(fmt("step={}\n", x));
   cont.resume(k, x + 1)
 );
 
-run_logged_await = λ (prefix: Text) {IO} unit => (
-  impl _ = Log { write = λ (msg) => print(fmt("{}{}", prefix, msg)) };
+run_logged_await = lambda (prefix: Text) {IO} unit => (
+  impl _ = Log { write = lambda (msg) => print(fmt("{}{}", prefix, msg)) };
   task.run(
     task.start(
-      λ () {IO} => (
-        impl _ = Log { write = λ (msg) => print(fmt("{}{}", prefix, msg)) };
+      lambda () {IO} => (
+        impl _ = Log { write = lambda (msg) => print(fmt("{}{}", prefix, msg)) };
         v = await logged_step(7);
         write(fmt("got={}\n", v))
       ),
@@ -102,7 +102,7 @@ run_logged_await = λ (prefix: Text) {IO} unit => (
   )
 );
 
-main = λ () {IO} unit => (
+main = lambda () {IO} unit => (
   # 1. Silent handler in pure block, then console handler.
   say = (
     impl _ = silent;
@@ -113,46 +113,46 @@ main = λ () {IO} unit => (
   # 2. Effect-polymorphic `list.map` with pure and effectful callbacks.
   names = list.of(array.span(["Grace", "Alan"]));
   lens = list.map(names, text.len);
-  console(λ () => show_item(list.at(lens, 0)));
+  console(lambda () => show_item(list.at(lens, 0)));
   console(
-    λ () => (
+    lambda () => (
       _ = list.map(names, greet);
     ),
   );
-  # 3. `pick_write` returns `Π (Text) {Log} unit`, dispatched to caller's handler.
+  # 3. `pick_write` returns `Pi (Text) {Log} unit`, dispatched to caller's handler.
   w = (
     impl _ = silent;
     pick_write()
   );
-  console(λ () => w("picked\n"));
+  console(lambda () => w("picked\n"));
   # 4. Decorating handler + `console` inferring `E = Clock`.
-  impl _ = Clock { now = λ () => 42 };
-  console(λ () => with_timestamp(λ () => greet("Timed")));
+  impl _ = Clock { now = lambda () => 42 };
+  console(lambda () => with_timestamp(lambda () => greet("Timed")));
   # 5. `both` joining `{Log}` and `{Clock}` in either order.
   console(
-    λ () => both(
-      λ () {Log} => write("left\n"),
-      λ () {Clock} => (
+    lambda () => both(
+      lambda () {Log} => write("left\n"),
+      lambda () {Clock} => (
         _ = now();
       ),
     ),
   );
   # 6. No accidental handling: `cb` gets outer `console`, not `with_silent`.
-  console(λ () => run_with_cb(λ () {Log} => greet("outer-cb")));
+  console(lambda () => run_with_cb(lambda () {Log} => greet("outer-cb")));
   # 7. Parameterized effects `Read(4)` and `Read(2)` with runtime captures.
   four = [the(u8, 1), 2, 3, 4];
   two = [the(u8, 10), 20];
   sum = (
-    impl _ = Read(4) { read = λ () => four };
-    impl _ = Read(2) { read = λ () => two };
+    impl _ = Read(4) { read = lambda () => four };
+    impl _ = Read(2) { read = lambda () => two };
     read_both()
   );
-  console(λ () => show_item(sum));
+  console(lambda () => show_item(sum));
   # 8. `trust` discharging `IO` while forwarding `Log`.
-  n = console(λ () => trusted_with_log());
-  console(λ () => show_item(pure_fn(n)));
+  n = console(lambda () => trusted_with_log());
+  console(lambda () => show_item(pure_fn(n)));
   # 9. Context alias `App = Log | Clock | IO`.
-  console(λ () => app_step());
+  console(lambda () => app_step());
   # 10. `await` with a run-time `{Log, IO}` curly pack after `Cont(i32)`.
   run_logged_await("coro:")
 );

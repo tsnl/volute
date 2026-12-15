@@ -481,6 +481,7 @@ class Specializer:
         for name, type_ in captured:
             params.append(body.bind(name, type_))
             env = core.bind(env, name, runtime(name))
+        env = core.bind_self(node, env, core.LamValue(node, env))
         remaining = iter(static)
         named_static: list[core.Value] = []
         for param in node.signature.params:
@@ -684,7 +685,7 @@ class Specializer:
         if found is not None:
             return found
         written = ", ".join(map(describe, params))
-        decl = DataDecl(f"Π ({written}) {describe(result)}", "closure", self.origin)
+        decl = DataDecl(f"Pi ({written}) {describe(result)}", "closure", self.origin)
         type_ = BuiltinType("Arc", DataType(decl))
         locals_ = (
             Local(0, "$closure", type_),
@@ -808,7 +809,7 @@ class Body:
                 return self.function(term, env)
             case core.App(function=core.Lam() as lam, arguments=arguments, loc=loc):
                 return self.located(
-                    lambda: self.direct_call(lam, env, arguments),
+                    lambda: self.known_call(core.LamValue(lam, env), arguments, env),
                     loc or self.loc,
                 )
             case core.App(function=function, arguments=arguments, loc=loc):
@@ -970,20 +971,23 @@ class Body:
             for item in value.fields:
                 self.collect_runtime_locals(item, seen, captured, fields)
 
-    def direct_call(
-        self, lam: core.Lam, env: core.Env, arguments: tuple[core.Term, ...]
+    def known_call(
+        self,
+        function: core.LamValue,
+        arguments: tuple[core.Term, ...],
+        env: core.Env,
     ) -> Residual:
-        """An immediately-called local lambda can specialize directly with
-        captured locals instead of allocating a closure."""
-        function = core.LamValue(lam, env)
-        captured, fields = self.captures_of(lam, env)
+        """A call of a function known here is a call of its copy, passed
+        the run-time names it captured: no closure is made for it."""
+        node, callee_env = function.node, function.env
+        captured, fields = self.captures_of(node, callee_env)
         static, runtimes, raw, result, ctx_shape = self.arguments(
-            lam.signature, env, (), arguments, env
+            node.signature, callee_env, (), arguments, env
         )
         if (
             not captured
             and raw is not None
-            and runs_while_compiling(lam.signature, raw, result)
+            and runs_while_compiling(node.signature, raw, result)
         ):
             return core.apply(function, raw)
         copy = self.specializer.copy(
@@ -1034,8 +1038,11 @@ class Body:
             ):
                 boxed = BuiltinType("Arc", self.specializer.type_of(target))
                 return Intrinsic("arc_new", (self.lift(held),), boxed)
-            case core.LamValue():
-                return self.specializer.closure_value(value, (), (), depths=self.depths)
+            case core.LamValue(node=node, env=env):
+                captured, fields = self.captures_of(node, env)
+                return self.specializer.closure_value(
+                    value, captured, fields, depths=self.depths
+                )
             case core.PrimValue(primitive=primitive, arguments=before) if (
                 not isinstance(primitive, core.TypeFormer)
             ):
@@ -1141,18 +1148,8 @@ class Body:
             return Call(apply.name, (function, *operands), apply.result)
         function = core.force(function)
         match function:
-            case core.LamValue(node=node, env=callee_env):
-                static, runtimes, raw, result, ctx_shape = self.arguments(
-                    node.signature, callee_env, (), arguments, env
-                )
-                if raw is not None and runs_while_compiling(
-                    node.signature, raw, result
-                ):
-                    return core.apply(function, raw)
-                copy = self.specializer.copy(
-                    function, static, (), depths=self.depths, ctx_shape=ctx_shape
-                )
-                return Call(copy.name, runtimes, copy.result)
+            case core.LamValue():
+                return self.known_call(function, arguments, env)
             case core.PrimValue(
                 primitive=core.Supplied(name="trust", is_intrinsic=True)
             ):
@@ -1187,7 +1184,7 @@ class Body:
                 for param in action.signature.params:
                     inner = core.bind(inner, param.name, core.Lit(None, "unit"))
                 return self.residual(action.body, inner)
-            return self.direct_call(action, env, (arg,))
+            return self.known_call(core.LamValue(action, env), (arg,), env)
         return self.call(self.residual(action, env), (arg,), env)
 
     def arguments(

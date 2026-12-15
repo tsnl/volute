@@ -2,52 +2,52 @@ List = enum { Nil, Cons { head: Text, tail: Arc(List) } };
 
 W = struct { n: i32, v: Span(Text), t: Text };
 
-mk_fill = λ (buf: Span(Text), i: usize, tag: i32) Span(Text) => if (i >= span.len(buf)) buf else mk_fill(span.set(buf, i, fmt("{}s{}", tag, i)), i + 1, tag);
+mk_fill = lambda (buf: Span(Text), i: usize, tag: i32) Span(Text) => if (i >= span.len(buf)) buf else mk_fill(span.set(buf, i, fmt("{}s{}", tag, i)), i + 1, tag);
 
-mk = λ (n: usize, tag: i32) Span(Text) => mk_fill(span.alloc(n, ""), 0, tag);
+mk = lambda (n: usize, tag: i32) Span(Text) => mk_fill(span.alloc(n, ""), 0, tag);
 
-all = λ (xs: Span(Text), i: usize, acc: Text) Text => if (i == span.len(xs)) acc else all(xs, i + 1, text.concat(acc, xs[i]));
+all = lambda (xs: Span(Text), i: usize, acc: Text) Text => if (i == span.len(xs)) acc else all(xs, i + 1, text.concat(acc, xs[i]));
 
-cat = λ (a: Text, b: Text) Text => text.concat(a, b);
+cat = lambda (a: Text, b: Text) Text => text.concat(a, b);
 
-idt = λ (a: Text) Text => a;
+idt = lambda (a: Text) Text => a;
 
-ids = λ (a: Span(Text)) Span(Text) => a;
+ids = lambda (a: Span(Text)) Span(Text) => a;
 
-pick = λ (c: bool, a: Span(Text), b: Span(Text)) Span(Text) => if (c) a else b;
+pick = lambda (c: bool, a: Span(Text), b: Span(Text)) Span(Text) => if (c) a else b;
 
-pickt = λ (c: bool, a: Text, b: Text) Text => if (c) b else a;
+pickt = lambda (c: bool, a: Text, b: Text) Text => if (c) b else a;
 
-first = λ (a: Span(Text)) Text => a[0];
+first = lambda (a: Span(Text)) Text => a[0];
 
-eqt = λ (a: Text, b: Text) bool => text.len(a) == text.len(b);
+eqt = lambda (a: Text, b: Text) bool => text.len(a) == text.len(b);
 
-w = λ (v: Span(Text), t: Text) W => W { n = 1, v = v, t = t };
+w = lambda (v: Span(Text), t: Text) W => W { n = 1, v = v, t = t };
 
-wv = λ (it: W) Span(Text) => it.v;
+wv = lambda (it: W) Span(Text) => it.v;
 
-wt = λ (it: W) Text => it.t;
+wt = lambda (it: W) Text => it.t;
 
-sets = λ (a: Span(Text), x: Text) Span(Text) => span.set(a, 0, x);
+sets = lambda (a: Span(Text), x: Text) Span(Text) => span.set(a, 0, x);
 
-cons = λ (h: Text, t: Arc(List)) Arc(List) => arc.new(List.Cons { head = h, tail = t });
+cons = lambda (h: Text, t: Arc(List)) Arc(List) => arc.new(List.Cons { head = h, tail = t });
 
-lcat = λ (xs: Arc(List), acc: Text) Text => match (arc.get(xs)) {
+lcat = lambda (xs: Arc(List), acc: Text) Text => match (arc.get(xs)) {
   List.Nil => acc,
   List.Cons { head, tail } => lcat(tail, text.concat(acc, head)),
 };
 
-lmap = λ (xs: Arc(List), x: Text) Arc(List) => match (arc.get(xs)) {
+lmap = lambda (xs: Arc(List), x: Text) Arc(List) => match (arc.get(xs)) {
   List.Nil => arc.new(List.Nil),
   List.Cons { head, tail } => arc.new(List.Cons { head = text.concat(head, x), tail = lmap(tail, x) }),
 };
 
-ltail = λ (xs: Arc(List)) Arc(List) => match (arc.get(xs)) {
+ltail = lambda (xs: Arc(List)) Arc(List) => match (arc.get(xs)) {
   List.Nil => arc.new(List.Nil),
   List.Cons { head = _, tail } => tail,
 };
 
-c0 = λ () {IO} => (
+c0 = lambda () {IO} => (
   t1 = fmt("a{}", 1);
   t2 = fmt("b{}", 2);
   s1 = mk(3, 1);
@@ -57,7 +57,7 @@ c0 = λ () {IO} => (
   show(t1)
 );
 
-c1 = λ () {IO} => (
+c1 = lambda () {IO} => (
   t1 = fmt("a{}", 1);
   t2 = fmt("b{}", 2);
   s1 = mk(3, 1);
@@ -67,7 +67,7 @@ c1 = λ () {IO} => (
   show(all(array.span([t1, (arc.get(arc.new(w1))).t]), 0, ""))
 );
 
-c2 = λ () {IO} => (
+c2 = lambda () {IO} => (
   t1 = fmt("a{}", 1);
   t2 = fmt("b{}", 2);
   s1 = mk(3, 1);
@@ -88,7 +88,7 @@ c2 = λ () {IO} => (
   )
 );
 
-c3 = λ () {IO} => (
+c3 = lambda () {IO} => (
   t1 = fmt("a{}", 1);
   t2 = fmt("b{}", 2);
   s1 = mk(3, 1);
@@ -98,7 +98,7 @@ c3 = λ () {IO} => (
   show(t2)
 );
 
-c4 = λ () {IO} => (
+c4 = lambda () {IO} => (
   t1 = fmt("a{}", 1);
   t2 = fmt("b{}", 2);
   s1 = mk(3, 1);
@@ -108,7 +108,7 @@ c4 = λ () {IO} => (
   show(wt(W { n = 1, v = (w1).v, t = wt(w1) }))
 );
 
-c5 = λ () {IO} => (
+c5 = lambda () {IO} => (
   t1 = fmt("a{}", 1);
   t2 = fmt("b{}", 2);
   s1 = mk(3, 1);
@@ -118,7 +118,7 @@ c5 = λ () {IO} => (
   show(all(s2, 0, ""))
 );
 
-c6 = λ () {IO} => (
+c6 = lambda () {IO} => (
   t1 = fmt("a{}", 1);
   t2 = fmt("b{}", 2);
   s1 = mk(3, 1);
@@ -128,7 +128,7 @@ c6 = λ () {IO} => (
   show(lcat(ltail(l1), ""))
 );
 
-c7 = λ () {IO} => (
+c7 = lambda () {IO} => (
   t1 = fmt("a{}", 1);
   t2 = fmt("b{}", 2);
   s1 = mk(3, 1);
@@ -156,7 +156,7 @@ c7 = λ () {IO} => (
   )
 );
 
-c8 = λ () {IO} => (
+c8 = lambda () {IO} => (
   t1 = fmt("a{}", 1);
   t2 = fmt("b{}", 2);
   s1 = mk(3, 1);
@@ -166,7 +166,7 @@ c8 = λ () {IO} => (
   show(lcat((if (false) arc.new(List.Cons { head = wt(w1), tail = lmap(l1, t1) }) else cons(t1, l1)), ""))
 );
 
-c9 = λ () {IO} => (
+c9 = lambda () {IO} => (
   t1 = fmt("a{}", 1);
   t2 = fmt("b{}", 2);
   s1 = mk(3, 1);
@@ -176,7 +176,7 @@ c9 = λ () {IO} => (
   show(lcat(l1, ""))
 );
 
-c10 = λ () {IO} => (
+c10 = lambda () {IO} => (
   t1 = fmt("a{}", 1);
   t2 = fmt("b{}", 2);
   s1 = mk(3, 1);
@@ -186,7 +186,7 @@ c10 = λ () {IO} => (
   show(idt(idt(t2)))
 );
 
-c11 = λ () {IO} => (
+c11 = lambda () {IO} => (
   t1 = fmt("a{}", 1);
   t2 = fmt("b{}", 2);
   s1 = mk(3, 1);
@@ -196,7 +196,7 @@ c11 = λ () {IO} => (
   show(text.concat(t1, t1))
 );
 
-c12 = λ () {IO} => (
+c12 = lambda () {IO} => (
   t1 = fmt("a{}", 1);
   t2 = fmt("b{}", 2);
   s1 = mk(3, 1);
@@ -206,7 +206,7 @@ c12 = λ () {IO} => (
   show(all(s1, 0, ""))
 );
 
-c13 = λ () {IO} => (
+c13 = lambda () {IO} => (
   t1 = fmt("a{}", 1);
   t2 = fmt("b{}", 2);
   s1 = mk(3, 1);
@@ -226,7 +226,7 @@ c13 = λ () {IO} => (
   )
 );
 
-c14 = λ () {IO} => (
+c14 = lambda () {IO} => (
   t1 = fmt("a{}", 1);
   t2 = fmt("b{}", 2);
   s1 = mk(3, 1);
@@ -236,7 +236,7 @@ c14 = λ () {IO} => (
   show(all(s2, 0, ""))
 );
 
-c15 = λ () {IO} => (
+c15 = lambda () {IO} => (
   t1 = fmt("a{}", 1);
   t2 = fmt("b{}", 2);
   s1 = mk(3, 1);
@@ -260,7 +260,7 @@ c15 = λ () {IO} => (
   )
 );
 
-c16 = λ () {IO} => (
+c16 = lambda () {IO} => (
   t1 = fmt("a{}", 1);
   t2 = fmt("b{}", 2);
   s1 = mk(3, 1);
@@ -270,7 +270,7 @@ c16 = λ () {IO} => (
   show(lcat(ltail(lmap(l1, t2)), ""))
 );
 
-c17 = λ () {IO} => (
+c17 = lambda () {IO} => (
   t1 = fmt("a{}", 1);
   t2 = fmt("b{}", 2);
   s1 = mk(3, 1);
@@ -293,7 +293,7 @@ c17 = λ () {IO} => (
   )
 );
 
-c18 = λ () {IO} => (
+c18 = lambda () {IO} => (
   t1 = fmt("a{}", 1);
   t2 = fmt("b{}", 2);
   s1 = mk(3, 1);
@@ -303,7 +303,7 @@ c18 = λ () {IO} => (
   show(lcat(l1, ""))
 );
 
-c19 = λ () {IO} => (
+c19 = lambda () {IO} => (
   t1 = fmt("a{}", 1);
   t2 = fmt("b{}", 2);
   s1 = mk(3, 1);
@@ -313,7 +313,7 @@ c19 = λ () {IO} => (
   show(text.concat(t1, wt(w1)))
 );
 
-c20 = λ () {IO} => (
+c20 = lambda () {IO} => (
   t1 = fmt("a{}", 1);
   t2 = fmt("b{}", 2);
   s1 = mk(3, 1);
@@ -323,7 +323,7 @@ c20 = λ () {IO} => (
   show(lcat(arc.new(List.Cons { head = t2, tail = l1 }), ""))
 );
 
-c21 = λ () {IO} => (
+c21 = lambda () {IO} => (
   t1 = fmt("a{}", 1);
   t2 = fmt("b{}", 2);
   s1 = mk(3, 1);
@@ -333,7 +333,7 @@ c21 = λ () {IO} => (
   show(t1)
 );
 
-c22 = λ () {IO} => (
+c22 = lambda () {IO} => (
   t1 = fmt("a{}", 1);
   t2 = fmt("b{}", 2);
   s1 = mk(3, 1);
@@ -343,7 +343,7 @@ c22 = λ () {IO} => (
   show(t2)
 );
 
-c23 = λ () {IO} => (
+c23 = lambda () {IO} => (
   t1 = fmt("a{}", 1);
   t2 = fmt("b{}", 2);
   s1 = mk(3, 1);
@@ -353,7 +353,7 @@ c23 = λ () {IO} => (
   show(all(wv(w1), 0, ""))
 );
 
-c24 = λ () {IO} => (
+c24 = lambda () {IO} => (
   t1 = fmt("a{}", 1);
   t2 = fmt("b{}", 2);
   s1 = mk(3, 1);
@@ -396,11 +396,11 @@ c24 = λ () {IO} => (
   )
 );
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show = lambda [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
 
-main = λ () {IO} => (
+main = lambda () {IO} => (
   c0();
   c1();
   c2();

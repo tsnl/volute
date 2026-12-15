@@ -1,41 +1,41 @@
 # A value that a type mentions is static: every copy of the function knows it.
 
-Buf = λ (T: Type, n: usize) => struct { data: Arr(T, n) };
+Buf = lambda (T: Type, n: usize) => struct { data: Arr(T, n) };
 
-size = λ [T: Type, n: usize] (_: Buf(T, n)) usize => n;
+size = lambda [T: Type, n: usize] (_: Buf(T, n)) usize => n;
 
-first = λ [T: Type, n: usize] (buf: Buf(T, n)) T => buf.data[0];
+first = lambda [T: Type, n: usize] (buf: Buf(T, n)) T => buf.data[0];
 
-sum_from = λ [n: usize] (xs: Arr(i32, n), i: usize, total: i32) i32 => if (i >= n) total else sum_from(xs, i + 1, total + xs[i]);
+sum_from = lambda [n: usize] (xs: Arr(i32, n), i: usize, total: i32) i32 => if (i >= n) total else sum_from(xs, i + 1, total + xs[i]);
 
-sum = λ [n: usize] (xs: Arr(i32, n)) i32 => sum_from(xs, 0, 0);
+sum = lambda [n: usize] (xs: Arr(i32, n)) i32 => sum_from(xs, 0, 0);
 
 # `n` is in the round pack, and static because the result type mentions it.
-ones = λ (n: usize) Arr(i32, n) => array.fill(n, 1);
+ones = lambda (n: usize) Arr(i32, n) => array.fill(n, 1);
 
 # `n + n` and `2 * n` are the same number in each copy, which is where the
 # two types are compared.
-twice = λ (n: usize) Arr(i32, n + n) => array.fill(2 * n, 7);
+twice = lambda (n: usize) Arr(i32, n + n) => array.fill(2 * n, 7);
 
 # A binding that a type mentions is static too.
-padded = λ (n: usize) i32 => (
+padded = lambda (n: usize) i32 => (
   m = n + 2;
   sum(array.fill(m, 3))
 );
 
-Box = λ (T: Type) => struct { value: T };
+Box = lambda (T: Type) => struct { value: T };
 
 # A type worked out from a number: `Nest(0)` is `i32`, and `Nest(n)` is a
 # box of `Nest(n - 1)`.
-Nest = λ (n: usize) Type => if (n == 0) i32 else Box(Nest(n - 1));
+Nest = lambda (n: usize) Type => if (n == 0) i32 else Box(Nest(n - 1));
 
 # Each copy knows `n`, so it keeps one arm of the `if`, and the copies end
 # at 0.
-nest = λ (n: usize, seed: i32) Nest(n) => if (n == 0) seed else Box(Nest(n - 1)) { value = nest(n - 1, seed) };
+nest = lambda (n: usize, seed: i32) Nest(n) => if (n == 0) seed else Box(Nest(n - 1)) { value = nest(n - 1, seed) };
 
-peel = λ (nested: Nest(2)) i32 => nested.value.value;
+peel = lambda (nested: Nest(2)) i32 => nested.value.value;
 
-main = λ () {IO} => (
+main = lambda () {IO} => (
   a = Buf(i32, 3) { data = [1, 2, 3] };
   b = Buf(i32, 1 + 2) { data = [4, 5, 6] };
   show(size(a));
@@ -47,6 +47,6 @@ main = λ () {IO} => (
   show(peel(nest(2, 9)))
 );
 
-show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show = lambda [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

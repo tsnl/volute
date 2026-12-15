@@ -1,12 +1,12 @@
-both = λ (k: Cont(i32)) {IO} => (
+both = lambda (k: Cont(i32)) {IO} => (
   t = cont.bind(k, 1);
   _ = t;
   cont.resume(k, 2)
 );
 
-body = λ () {IO} => (
+body = lambda () {IO} => (
   _ = await both();
   ()
 );
 
-main = λ () {IO} => task.run(task.start(body, task.default_stack_size));
+main = lambda () {IO} => task.run(task.start(body, task.default_stack_size));

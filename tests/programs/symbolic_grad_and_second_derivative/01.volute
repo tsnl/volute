@@ -4,7 +4,7 @@ import {
   tensor.sym { Tracer, Sym, new_tracer, input, grad, eval, eval_one }
 }
 
-main = λ () {IO} => (
+main = lambda () {IO} => (
   cpu = Cpu {};
   tr = new_tracer();
   s3 = the(Arr(usize, 1), [3]);
@@ -48,17 +48,17 @@ main = λ () {IO} => (
   print("ok\n")
 );
 
-expect = λ (cond: bool) => if (cond) () else trap();
+expect = lambda (cond: bool) => if (cond) () else trap();
 
-eval_unary = λ [T: Type] (a: T) {tn: Tensor(T)} T => sum_all(log(exp(a)) + sqrt(a) + relu(a) + sigmoid(a));
+eval_unary = lambda [T: Type] (a: T) {tn: Tensor(T)} T => sum_all(log(exp(a)) + sqrt(a) + relu(a) + sigmoid(a));
 
-fd_unary = λ (cpu: Cpu, a: CpuTensor, eps: f32) CpuTensor => (
+fd_unary = lambda (cpu: Cpu, a: CpuTensor, eps: f32) CpuTensor => (
   base = to_span(a);
   grad_span = fd_loop(cpu, shape(a), base, eps, span.alloc(span.len(base), the(f32, 0.0)), 0);
   from_span(cpu, grad_span, shape(a))
 );
 
-fd_loop = λ (
+fd_loop = lambda (
   cpu: Cpu,
   dims: Span(usize),
   base: Span(f32),
@@ -75,4 +75,4 @@ fd_loop = λ (
     fd_loop(cpu, dims, base, eps, span.set(grad_span, i, (lp - lm) / (2.0 * eps)), i + 1)
   );
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

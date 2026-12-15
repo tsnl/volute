@@ -1,21 +1,21 @@
-add_one = λ (x: i32, k: Cont(i32)) {IO} => cont.resume(k, x + 1);
+add_one = lambda (x: i32, k: Cont(i32)) {IO} => cont.resume(k, x + 1);
 
-echo_text = λ (msg: Text, k: Cont(Text)) {IO} => (
+echo_text = lambda (msg: Text, k: Cont(Text)) {IO} => (
   t = cont.bind(k, text.concat(msg, "!"));
   task.run(t)
 );
 
-give_unit = λ (k: Cont(unit)) {IO} => cont.resume(k, ());
+give_unit = lambda (k: Cont(unit)) {IO} => cont.resume(k, ());
 
-give_generic = λ [T: Type] (val: T, k: Cont(T)) {IO} => cont.resume(k, val);
+give_generic = lambda [T: Type] (val: T, k: Cont(T)) {IO} => cont.resume(k, val);
 
 Ops = struct {};
 
-instance_mul = λ (_: Ops, x: i32, k: Cont(i32)) {IO} => cont.resume(k, x * 3);
+instance_mul = lambda (_: Ops, x: i32, k: Cont(i32)) {IO} => cont.resume(k, x * 3);
 
 Worker = struct { seed: i32, label: Text };
 
-work = λ (it: Worker) {IO} => (
+work = lambda (it: Worker) {IO} => (
   a = deep_a(it.seed);
   msg = await echo_text(it.label);
   _ = await give_unit();
@@ -24,18 +24,18 @@ work = λ (it: Worker) {IO} => (
   print(fmt("a={} b={} c={} msg={}\n", a, b, c, msg))
 );
 
-deep_a = λ (n: i32) {IO} i32 => deep_b(n) + 10;
+deep_a = lambda (n: i32) {IO} i32 => deep_b(n) + 10;
 
-deep_b = λ (n: i32) {IO} i32 => (
+deep_b = lambda (n: i32) {IO} i32 => (
   v = await add_one(n);
   v * 2
 );
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-main = λ () {IO} => (
+main = lambda () {IO} => (
   w = Worker { seed = 5, label = fmt("hi{}", 7) };
-  task.start(λ () {IO} => work(w), task.default_stack_size):run()
+  task.start(lambda () {IO} => work(w), task.default_stack_size):run()
 );
 
 run = task.run;

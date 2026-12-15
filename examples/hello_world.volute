@@ -1,5 +1,5 @@
 # The smallest program.
 
-main = λ () {IO} => print("Hello, world!\n");
+main = lambda () {IO} => print("Hello, world!\n");
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

@@ -1,40 +1,40 @@
 Guard = extern struct;
 
-make = extern Π (id: i32) Guard from "test_guard";
+make = extern Pi (id: i32) Guard from "test_guard";
 
-guard_id = extern Π (it: Guard) i32 from "test_guard_id";
+guard_id = extern Pi (it: Guard) i32 from "test_guard_id";
 
 Held = struct { guard: Guard, label: Text };
 
-held_id = λ (it: Held) i32 => guard_id(it.guard);
+held_id = lambda (it: Held) i32 => guard_id(it.guard);
 
-abandon = λ (k: Cont(i32)) {IO} => (
+abandon = lambda (k: Cont(i32)) {IO} => (
   print("abandoning\n");
   _ = k;
   print("abandoned\n")
 );
 
-bind_and_drop = λ (k: Cont(Held)) {IO} => (
+bind_and_drop = lambda (k: Cont(Held)) {IO} => (
   print("binding\n");
   t = cont.bind(k, Held { guard = make(99), label = fmt("bound{}", 99) });
   _ = t;
   print("unbound_dropped\n")
 );
 
-unwind_body = λ (mode: i32) {IO} => (
+unwind_body = lambda (mode: i32) {IO} => (
   g1 = Held { guard = make(1), label = fmt("outer{}", 1) };
   s1 = array.span([Held { guard = make(2), label = fmt("span{}", 2) }]);
   _ = mid(mode);
   print(fmt("UNREACHABLE {} {}\n", held_id(g1), span.len(s1)))
 );
 
-mid = λ (mode: i32) {IO} i32 => (
+mid = lambda (mode: i32) {IO} i32 => (
   g3 = arc.new(Held { guard = make(3), label = fmt("arc{}", 3) });
   r = inner(mode);
   r + held_id(arc.get(g3))
 );
 
-inner = λ (mode: i32) {IO} i32 => (
+inner = lambda (mode: i32) {IO} i32 => (
   g4 = Held { guard = make(4), label = fmt("inner{}", 4) };
   if (mode == 0) (
     v = await abandon();
@@ -45,15 +45,15 @@ inner = λ (mode: i32) {IO} i32 => (
   )
 );
 
-unrun_body = λ (g: Held) {IO} => print(fmt("UNREACHABLE {}\n", held_id(g)));
+unrun_body = lambda (g: Held) {IO} => print(fmt("UNREACHABLE {}\n", held_id(g)));
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-main = λ () {IO} => (
-  task.run(task.start(λ () {IO} => unwind_body(0), task.default_stack_size));
-  task.run(task.start(λ () {IO} => unwind_body(1), task.default_stack_size));
+main = lambda () {IO} => (
+  task.run(task.start(lambda () {IO} => unwind_body(0), task.default_stack_size));
+  task.run(task.start(lambda () {IO} => unwind_body(1), task.default_stack_size));
   g = Held { guard = make(77), label = fmt("never{}", 77) };
-  unrun = task.start(λ () {IO} => unrun_body(g), task.default_stack_size);
+  unrun = task.start(lambda () {IO} => unrun_body(g), task.default_stack_size);
   _ = unrun;
   print("all_clean\n")
 );

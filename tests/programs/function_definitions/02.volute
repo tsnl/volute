@@ -1,0 +1,21 @@
+# A function in a block that calls itself may be passed as a value, and may
+# take a type.
+
+apply_twice (f: Pi (x: i32) i32, x: i32) i32 = f(f(x));
+
+halvings (bonus: i32, start: i32) i32 = (
+  steps (n: i32) i32 = if (n <= 1) bonus else 1 + steps(n / 2);
+  apply_twice(steps, start)
+);
+
+last [T: Type] (values: Span(T)) T = (
+  at [U: Type] (items: Span(U), index: usize) U = if (index + 1 >= span.len(items)) items[index] else at(items, index + 1);
+  at(values, 0)
+);
+
+main () {IO} = (
+  print(fmt("{}\n", halvings(10, 64)));
+  print(fmt("{}\n", last(array.span([1, 2, 3]))))
+);
+
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

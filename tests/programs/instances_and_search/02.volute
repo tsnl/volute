@@ -5,33 +5,33 @@
 # each is found inside the other's definition, in either order.
 Score = struct { value: i32 };
 
-impl _ = Eq(Score) { eq = λ (a, b) => if (a < b) false else !(b < a) };
+impl _ = Eq(Score) { eq = lambda (a, b) => if (a < b) false else !(b < a) };
 
-impl _ = Ord(Score) { lt = λ (a, b) => a.value < b.value };
+impl _ = Ord(Score) { lt = lambda (a, b) => a.value < b.value };
 
 Level = struct { depth: i32 };
 
-impl _ = Ord(Level) { lt = λ (a, b) => a.depth < b.depth };
+impl _ = Ord(Level) { lt = lambda (a, b) => a.depth < b.depth };
 
-impl _ = Eq(Level) { eq = λ (a, b) => if (a < b) false else !(b < a) };
+impl _ = Eq(Level) { eq = lambda (a, b) => if (a < b) false else !(b < a) };
 
 # An `Eq` that is written in its `Ord` is found through it.
 Grade = struct { points: i32 };
 
 impl _ = Ord(Grade) {
-  eq = Eq(Grade) { eq = λ (a, b) => a.points == b.points },
-  lt = λ (a, b) => a.points < b.points,
+  eq = Eq(Grade) { eq = lambda (a, b) => a.points == b.points },
+  lt = lambda (a, b) => a.points < b.points,
 };
 
-same = λ [T: Type] (a: T, b: T) {e: Eq(T)} bool => e.eq(a, b);
+same = lambda [T: Type] (a: T, b: T) {e: Eq(T)} bool => e.eq(a, b);
 
-compare = λ [T: Type] (a: T, b: T) {o: Ord(T)} Text => fmt("{} {} {} {}", a < b, a >= b, a == b, same(a, b));
+compare = lambda [T: Type] (a: T, b: T) {o: Ord(T)} Text => fmt("{} {} {} {}", a < b, a >= b, a == b, same(a, b));
 
-main = λ () {IO} => (
+main = lambda () {IO} => (
   print(fmt("{}\n", compare(Score { value = 1 }, Score { value = 2 })));
   print(fmt("{}\n", compare(Level { depth = 2 }, Level { depth = 2 })));
   print(fmt("{}\n", compare(Grade { points = 3 }, Grade { points = 1 })));
   print(fmt("{}\n", same(Grade { points = 3 }, Grade { points = 3 })))
 );
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

@@ -113,7 +113,7 @@ All advice applies to both Python and Volute unless explicitly specified or inap
     ```volute
     Shape = enum { Circle { radius: f64 }, Rect { width: f64, height: f64 } };
 
-    area = λ (shape: Shape) f64 => match (shape) {
+    area = lambda (shape: Shape) f64 => match (shape) {
       Shape.Circle { radius } => 3.14159 * radius * radius,
       Shape.Rect { width, height } => width * height,
     };
@@ -123,7 +123,7 @@ All advice applies to both Python and Volute unless explicitly specified or inap
     with a square pack and optional curly pack:
 
     ```volute
-    impl _ = λ [T: Type] {Named(T)} => Shout(T) { shout = λ (it) => name(it) };
+    impl _ = lambda [T: Type] {Named(T)} => Shout(T) { shout = lambda (it) => name(it) };
     ```
 
 -   (Volute) Write a struct on one line when it fits: `Vec3f = struct { x: f32, y: f32, z: f32 };`, and

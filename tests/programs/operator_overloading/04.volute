@@ -1,47 +1,47 @@
 derive(Eq)
 Vec2 = struct { x: i32, y: i32 };
 
-impl _ = Display(Vec2) { display = λ (it) => fmt("({}, {})", it.x, it.y) };
+impl _ = Display(Vec2) { display = lambda (it) => fmt("({}, {})", it.x, it.y) };
 
-impl _ = Add(Vec2, Vec2, Vec2) { add = λ (a, b) => Vec2 { x = a.x + b.x, y = a.y + b.y } };
+impl _ = Add(Vec2, Vec2, Vec2) { add = lambda (a, b) => Vec2 { x = a.x + b.x, y = a.y + b.y } };
 
-impl _ = Sub(Vec2, Vec2, Vec2) { sub = λ (a, b) => Vec2 { x = a.x - b.x, y = a.y - b.y } };
+impl _ = Sub(Vec2, Vec2, Vec2) { sub = lambda (a, b) => Vec2 { x = a.x - b.x, y = a.y - b.y } };
 
-impl _ = Mul(Vec2, Vec2, Vec2) { mul = λ (a, b) => Vec2 { x = a.x * b.x, y = a.y * b.y } };
+impl _ = Mul(Vec2, Vec2, Vec2) { mul = lambda (a, b) => Vec2 { x = a.x * b.x, y = a.y * b.y } };
 
-impl _ = Div(Vec2, Vec2, Vec2) { div = λ (a, b) => Vec2 { x = a.x / b.x, y = a.y / b.y } };
+impl _ = Div(Vec2, Vec2, Vec2) { div = lambda (a, b) => Vec2 { x = a.x / b.x, y = a.y / b.y } };
 
-impl _ = Rem(Vec2, Vec2, Vec2) { rem = λ (a, b) => Vec2 { x = a.x % b.x, y = a.y % b.y } };
+impl _ = Rem(Vec2, Vec2, Vec2) { rem = lambda (a, b) => Vec2 { x = a.x % b.x, y = a.y % b.y } };
 
-impl _ = Neg(Vec2, Vec2) { neg = λ (a) => Vec2 { x = -a.x, y = -a.y } };
+impl _ = Neg(Vec2, Vec2) { neg = lambda (a) => Vec2 { x = -a.x, y = -a.y } };
 
 derive(Eq)
 Bits = struct { raw: u32 };
 
-impl _ = BitAnd(Bits, Bits, Bits) { bit_and = λ (a, b) => Bits { raw = a.raw & b.raw } };
+impl _ = BitAnd(Bits, Bits, Bits) { bit_and = lambda (a, b) => Bits { raw = a.raw & b.raw } };
 
-impl _ = BitOr(Bits, Bits, Bits) { bit_or = λ (a, b) => Bits { raw = a.raw | b.raw } };
+impl _ = BitOr(Bits, Bits, Bits) { bit_or = lambda (a, b) => Bits { raw = a.raw | b.raw } };
 
-impl _ = BitXor(Bits, Bits, Bits) { bit_xor = λ (a, b) => Bits { raw = a.raw ^ b.raw } };
+impl _ = BitXor(Bits, Bits, Bits) { bit_xor = lambda (a, b) => Bits { raw = a.raw ^ b.raw } };
 
-impl _ = BitNot(Bits, Bits) { bit_not = λ (a) => Bits { raw = ~a.raw } };
+impl _ = BitNot(Bits, Bits) { bit_not = lambda (a) => Bits { raw = ~a.raw } };
 
-impl _ = Shl(Bits, Bits, Bits) { shl = λ (a, b) => Bits { raw = a.raw << b.raw } };
+impl _ = Shl(Bits, Bits, Bits) { shl = lambda (a, b) => Bits { raw = a.raw << b.raw } };
 
-impl _ = Shr(Bits, Bits, Bits) { shr = λ (a, b) => Bits { raw = a.raw >> b.raw } };
+impl _ = Shr(Bits, Bits, Bits) { shr = lambda (a, b) => Bits { raw = a.raw >> b.raw } };
 
 Flag = struct { on: bool };
 
-impl _ = Not(Flag, Flag) { not = λ (a) => Flag { on = !a.on } };
+impl _ = Not(Flag, Flag) { not = lambda (a) => Flag { on = !a.on } };
 
 derive(Eq)
 Score = struct { value: i32 };
 
-impl _ = Ord(Score) { lt = λ (a, b) => a.value < b.value };
+impl _ = Ord(Score) { lt = lambda (a, b) => a.value < b.value };
 
-add_twice = λ [T: Type] (x: T, y: T) {a: Add(T, T, T)} T => x + y + y;
+add_twice = lambda [T: Type] (x: T, y: T) {a: Add(T, T, T)} T => x + y + y;
 
-clamp = λ [T: Type] (x: T, lo: T, hi: T) {o: Ord(T)} T =>
+clamp = lambda [T: Type] (x: T, lo: T, hi: T) {o: Ord(T)} T =>
   if (x < lo)
     lo
   else if (x > hi)
@@ -49,13 +49,13 @@ clamp = λ [T: Type] (x: T, lo: T, hi: T) {o: Ord(T)} T =>
   else
     x;
 
-sum_negated = λ (a: Vec2, b: Vec2) Vec2 => a + -b;
+sum_negated = lambda (a: Vec2, b: Vec2) Vec2 => a + -b;
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show = lambda [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
 
-main = λ () {IO} => (
+main = lambda () {IO} => (
   a = Score { value = 3 };
   b = Score { value = 5 };
   show(a < b);

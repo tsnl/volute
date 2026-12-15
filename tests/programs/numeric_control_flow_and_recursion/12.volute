@@ -1,8 +1,8 @@
-value = λ () i32 => (
+value = lambda () i32 => (
   b = the(u8, 200);
   i32(b + 100)
 );
 
-main = λ () {IO} => print(fmt("{}\n", value()));
+main = lambda () {IO} => print(fmt("{}\n", value()));
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

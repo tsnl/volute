@@ -547,7 +547,7 @@ class Builder:
         loc = self.loc(node)
         cfgs = self._cfgs(node.child_by_field_name("cfg"))
         name_node = self._required(node, "name")
-        value = self.build_expr(self._required(node, "value"))
+        value = self._definition(node, None)
         binding = ast.Binding(
             loc=loc,
             name=node_text(name_node) if name_node.type == "name" else None,
@@ -619,15 +619,7 @@ class Builder:
             case "block_expr":
                 return self._block(node)
             case "lambda_expr":
-                result = node.child_by_field_name("result")
-                return ast.LambdaExpr(
-                    loc=loc,
-                    square=self._square_pack(node),
-                    round=self._round_pack(node),
-                    curly=self._curly_pack(node),
-                    result=self.build_expr(result) if result is not None else None,
-                    body=self.build_expr(self._required(node, "body")),
-                )
+                return self._lambda(node, None)
             case "pi_expr":
                 return ast.PiExpr(
                     loc=loc,
@@ -695,7 +687,7 @@ class Builder:
                         ast.FieldInit(
                             loc=self.loc(f),
                             name=self._field_text(f, "name"),
-                            value=self.build_expr(self._required(f, "value")),
+                            value=self._definition(f, None),
                         )
                         for f in node.children_by_field_name("field")
                     ),
@@ -769,6 +761,28 @@ class Builder:
             case _:
                 raise InternalError(f"unexpected expression node {node.type!r}", loc)
 
+    def _definition(
+        self, node: tree_sitter.Node, self_name: str | None
+    ) -> ast.ExprNode:
+        """The value that `node` binds: `= value`, or a function definition,
+        which calls itself by `self_name`."""
+        value = self._required(node, "value")
+        if value.type == "function_definition":
+            return self._lambda(value, self_name)
+        return self.build_expr(value)
+
+    def _lambda(self, node: tree_sitter.Node, self_name: str | None) -> ast.LambdaExpr:
+        result = node.child_by_field_name("result")
+        return ast.LambdaExpr(
+            loc=self.loc(node),
+            square=self._square_pack(node),
+            round=self._round_pack(node),
+            curly=self._curly_pack(node),
+            result=self.build_expr(result) if result is not None else None,
+            body=self.build_expr(self._required(node, "body")),
+            self_name=self_name,
+        )
+
     def _unary(self, node: tree_sitter.Node, loc: source.Loc) -> ast.ExprNode:
         operator = cast(vocab.UnaryOperator, self._field_text(node, "operator"))
         operand_node = self._required(node, "operand")
@@ -796,14 +810,15 @@ class Builder:
         )
         for statement in reversed(node.children_by_field_name("statement")):
             name_node = statement.child_by_field_name("name")
+            name = (
+                node_text(name_node)
+                if name_node is not None and name_node.type == "name"
+                else None
+            )
             body = ast.LetExpr(
                 loc=self.loc(statement),
-                name=(
-                    node_text(name_node)
-                    if name_node is not None and name_node.type == "name"
-                    else None
-                ),
-                value=self.build_expr(self._required(statement, "value")),
+                name=name,
+                value=self._definition(statement, name),
                 body=body,
                 is_impl=statement.type == "local_impl_binding",
             )

@@ -88,6 +88,7 @@ __all__ = [
     "array_type",
     "binary_primitive",
     "bind",
+    "bind_self",
     "builtin_type",
     "convert_primitive",
     "definition_value",
@@ -225,6 +226,7 @@ def apply(function: Value, arguments: tuple[Value, ...]) -> Value:
     function = force(function)
     match function:
         case LamValue(node=node, env=env):
+            env = bind_self(node, env, function)
             for param, argument in zip(node.signature.params, arguments, strict=True):
                 env = bind(env, param.name, argument)
             return evaluate(node.body, env)
@@ -232,6 +234,13 @@ def apply(function: Value, arguments: tuple[Value, ...]) -> Value:
             return apply_primitive(primitive, (*before, *arguments))
         case _:
             return NApp(function, arguments)
+
+
+def bind_self(node: Lam, env: Env, function: Value) -> Env:
+    """`env` with the name `node`'s body calls it by bound to `function`."""
+    if node.self_name is None:
+        return env
+    return bind(env, node.self_name, function)
 
 
 def force(value: Value) -> Value:
@@ -648,6 +657,8 @@ class Lam:
     loc: Loc | None = None
     # The function whose body this one directly is, as in a curried function.
     maker: Lam | None = None
+    # The name its body calls it by, when it calls itself from a block.
+    self_name: Name | None = None
 
 
 @dataclass(frozen=True, eq=False, slots=True)
@@ -1136,7 +1147,9 @@ def collect_free(term: Term, bound: frozenset[Name], found: dict[Name, None]) ->
                 found[name] = None
         case Def() | Lit() | Prim():
             pass
-        case Lam(signature=signature, body=body):
+        case Lam(signature=signature, body=body, self_name=self_name):
+            if self_name is not None:
+                bound = bound | {self_name}
             inner = collect_free_params(signature.params, bound, found)
             collect_free(signature.result, inner, found)
             collect_free(body, inner, found)
@@ -1684,7 +1697,7 @@ def describe_function_type(node: Pi, env: Env) -> str:
         + (f"({', '.join(round_)}) " if node.has_round_pack else "")
         + (f"{{{', '.join(curly)}}} " if curly else "")
     )
-    return f"Π {packs}{describe(evaluate(node.result, inner))}"
+    return f"Pi {packs}{describe(evaluate(node.result, inner))}"
 
 
 def describe_made(type_: Value, case: int, fields: tuple[Value, ...]) -> str:

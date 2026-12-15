@@ -1,9 +1,9 @@
 # A handle the host returns as `{ NULL, NULL }` traps.
 Handle = extern struct;
 
-open_null = extern Π (id: i32) Handle from "host_maybe_open";
+open_null = extern Pi (id: i32) Handle from "host_maybe_open";
 
-main = λ () => (
+main = lambda () => (
   _ = open_null(0);
   ()
 );

@@ -1,7 +1,7 @@
-value = λ () i32 => fib(10);
+value = lambda () i32 => fib(10);
 
-fib = λ (n: i32) i32 => if (n <= 1) n else fib(n - 1) + fib(n - 2);
+fib = lambda (n: i32) i32 => if (n <= 1) n else fib(n - 1) + fib(n - 2);
 
-main = λ () {IO} => print(fmt("{}\n", value()));
+main = lambda () {IO} => print(fmt("{}\n", value()));
 
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

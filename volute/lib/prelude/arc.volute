@@ -7,17 +7,17 @@ import {
   prelude.text { Display }
 }
 
-new = intrinsic Π [T: Type] (value: T) Arc(T) from "arc_new";
+new = intrinsic Pi [T: Type] (value: T) Arc(T) from "arc_new";
 
-get = intrinsic Π [T: Type] (it: Arc(T)) T from "arc_get";
+get = intrinsic Pi [T: Type] (it: Arc(T)) T from "arc_get";
 
 # Whether two `Arc(T)` handles point to the same allocation.
-ptr_eq = intrinsic Π [T: Type] (a: Arc(T), b: Arc(T)) bool from "arc_ptr_eq";
+ptr_eq = intrinsic Pi [T: Type] (a: Arc(T), b: Arc(T)) bool from "arc_ptr_eq";
 
-impl _ = λ [T: Type] {Eq(T)} => Eq(Arc(T)) {
-  eq = λ (a, b) => ptr_eq(a, b) or get(a) == get(b),
+impl _ = lambda [T: Type] {Eq(T)} => Eq(Arc(T)) {
+  eq = lambda (a, b) => ptr_eq(a, b) or get(a) == get(b),
 };
 
-impl _ = λ [T: Type] {d: Display(T)} => Display(Arc(T)) {
-  display = λ (it) => d.display(get(it)),
+impl _ = lambda [T: Type] {d: Display(T)} => Display(Arc(T)) {
+  display = lambda (it) => d.display(get(it)),
 };

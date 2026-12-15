@@ -11,65 +11,65 @@ import {
 Text = struct { bytes: Span(u8) };
 
 # Write UTF-8 text to standard output.
-print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
+print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-len = λ (it: Text) usize => span.len(it.bytes);
+len = lambda (it: Text) usize => span.len(it.bytes);
 
-byte = λ (it: Text, index: usize) u8 => it.bytes[index];
+byte = lambda (it: Text, index: usize) u8 => it.bytes[index];
 
 # The texts of `parts`, one after another. `fmt` is written with it.
-join = intrinsic Π [n: usize] (parts: Arr(Text, n)) Text from "text_join";
+join = intrinsic Pi [n: usize] (parts: Arr(Text, n)) Text from "text_join";
 
 # The texts of `parts`, joined in a single allocation.
-join_span = intrinsic Π (parts: Span(Text)) Text from "text_join_span";
+join_span = intrinsic Pi (parts: Span(Text)) Text from "text_join_span";
 
-concat = λ (a: Text, b: Text) Text => join([a, b]);
+concat = lambda (a: Text, b: Text) Text => join([a, b]);
 
-text_eq = extern Π (a: Text, b: Text) bool from "volute_text_eq";
+text_eq = extern Pi (a: Text, b: Text) bool from "volute_text_eq";
 
 impl _ = Eq(Text) { eq = text_eq };
 
 impl _ = Ord(Text) {
   eq = Eq(Text) { eq = text_eq },
-  lt = extern Π (a: Text, b: Text) bool from "volute_text_lt",
+  lt = extern Pi (a: Text, b: Text) bool from "volute_text_lt",
 };
 
 # What `fmt` can hold: `fmt("n = {}\n", n)` puts `n`'s `display` where the
 # `{}` is. A type displays itself through its parts:
-# `display = λ (it) => fmt("({}, {})", it.x, it.y)`.
-Display = λ (T: Type) => struct { display: Π (it: T) Text };
+# `display = lambda (it) => fmt("({}, {})", it.x, it.y)`.
+Display = lambda (T: Type) => struct { display: Pi (it: T) Text };
 
-impl _ = Display(Text) { display = λ (it) => it };
+impl _ = Display(Text) { display = lambda (it) => it };
 
-impl _ = Display(bool) { display = λ (it) => if (it) "true" else "false" };
+impl _ = Display(bool) { display = lambda (it) => if (it) "true" else "false" };
 
-impl _ = Display(i8) { display = λ (it) => format_i64(i64(it)) };
+impl _ = Display(i8) { display = lambda (it) => format_i64(i64(it)) };
 
-impl _ = Display(i16) { display = λ (it) => format_i64(i64(it)) };
+impl _ = Display(i16) { display = lambda (it) => format_i64(i64(it)) };
 
-impl _ = Display(i32) { display = λ (it) => format_i64(i64(it)) };
+impl _ = Display(i32) { display = lambda (it) => format_i64(i64(it)) };
 
 impl _ = Display(i64) { display = format_i64 };
 
-impl _ = Display(u8) { display = λ (it) => format_u64(u64(it)) };
+impl _ = Display(u8) { display = lambda (it) => format_u64(u64(it)) };
 
-impl _ = Display(u16) { display = λ (it) => format_u64(u64(it)) };
+impl _ = Display(u16) { display = lambda (it) => format_u64(u64(it)) };
 
-impl _ = Display(u32) { display = λ (it) => format_u64(u64(it)) };
+impl _ = Display(u32) { display = lambda (it) => format_u64(u64(it)) };
 
 impl _ = Display(u64) { display = format_u64 };
 
-impl _ = Display(usize) { display = λ (it) => format_u64(u64(it)) };
+impl _ = Display(usize) { display = lambda (it) => format_u64(u64(it)) };
 
 impl _ = Display(f32) { display = format_f32 };
 
 impl _ = Display(f64) { display = format_f64 };
 
 # The runtime's formatting, with C11's `snprintf`.
-format_i64 = extern Π (value: i64) Text from "volute_format_i64";
+format_i64 = extern Pi (value: i64) Text from "volute_format_i64";
 
-format_u64 = extern Π (value: u64) Text from "volute_format_u64";
+format_u64 = extern Pi (value: u64) Text from "volute_format_u64";
 
-format_f32 = extern Π (value: f32) Text from "volute_format_f32";
+format_f32 = extern Pi (value: f32) Text from "volute_format_f32";
 
-format_f64 = extern Π (value: f64) Text from "volute_format_f64";
+format_f64 = extern Pi (value: f64) Text from "volute_format_f64";
