@@ -279,7 +279,7 @@ Value = struct { held: Arc(Node) };
 
 impl _ = Hash(Value) { hash = stored_hash };
 
-impl _ = Eq(Value) { eq (a, b) = arc.ptr_eq(a.held, b.held) or made_alike(look(a), look(b)) };
+impl _ = Eq(Value) { eq (a, b) = arc.ptr_eq(a.held, b.held) or (stored_hash(a) == stored_hash(b) and made_alike(look(a), look(b))) };
 
 impl _ = Add(Value, Value, Value) { add (a, b) = mapped_with(Function.Add, a, b) };
 
@@ -359,7 +359,7 @@ node (op: Op, inputs: Span(Value), dims: Span(usize), of: Kind) Value = Value {
 
 made_alike (a: Node, b: Node) bool = a.op == b.op and a.shape == b.shape and a.kind == b.kind and span.map(a.inputs, stored_hash) == span.map(b.inputs, stored_hash);
 
-stored_hash (value: Value) u64 = look(value).hash;
+stored_hash (value: Value) u64 = arc.get(value.held).hash;
 
 reshaped (it: Value, dims: Span(usize)) Value = (
   whole = look(it);
