@@ -38,7 +38,7 @@ of (T: Type) Info =
     Info.Other { size = size_of(T) };
 
 # How many bytes a `T` takes.
-size_of = intrinsic Pi (T: Type) usize from "size_of";
+size_of = intrinsic Fn (T: Type) usize from "size_of";
 
 #
 # What the compiler says of a type
@@ -54,16 +54,16 @@ fields_from (T: Type, index: usize, _: Phantom(index)) List(Field) =
   );
 
 # 0 for a number or `bool`, 1 for an array, 2 for a struct, 3 for any other.
-kind_of = intrinsic Pi (T: Type) usize from "type_kind";
+kind_of = intrinsic Fn (T: Type) usize from "type_kind";
 
-name_of = intrinsic Pi (T: Type) Span(u8) from "type_name";
+name_of = intrinsic Fn (T: Type) Span(u8) from "type_name";
 
 # How many elements an array has, or fields a struct.
-count_of = intrinsic Pi (T: Type) usize from "type_count";
+count_of = intrinsic Fn (T: Type) usize from "type_count";
 
 # The type of an array's elements, or of a struct's field at `index`.
-part_of = intrinsic Pi (T: Type, index: usize) Type from "type_part";
+part_of = intrinsic Fn (T: Type, index: usize) Type from "type_part";
 
-part_name = intrinsic Pi (T: Type, index: usize) Span(u8) from "type_part_name";
+part_name = intrinsic Fn (T: Type, index: usize) Span(u8) from "type_part_name";
 
-offset_of = intrinsic Pi (T: Type, index: usize) usize from "offset_of";
+offset_of = intrinsic Fn (T: Type, index: usize) usize from "offset_of";

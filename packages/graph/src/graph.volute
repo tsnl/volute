@@ -227,7 +227,7 @@ kind_of (data: Data) Kind = match (data) {
 };
 
 # A kind of number that the host has spans of.
-Element (T: Type) = struct { data: Pi (values: Span(T)) Data };
+Element (T: Type) = struct { data: Fn (values: Span(T)) Data };
 
 impl _ = Element(f32) { data (values) = Data.F32 { values = values } };
 
@@ -316,8 +316,8 @@ Op = enum {
 # or none where it never does.
 Scalar = struct {
   name: Text,
-  apply: Pi (a: f32, b: f32) f32,
-  slopes: Pi (inputs: Span(Value), out: Value, adjoint: Value) Span(Value),
+  apply: Fn (f32, f32) f32,
+  slopes: Fn (inputs: Span(Value), out: Value, adjoint: Value) Span(Value),
 };
 
 # What folds the numbers along an axis into one, from `start` on, and how
@@ -326,7 +326,7 @@ Fold = struct {
   name: Text,
   start: f32,
   step: Function,
-  slope: Pi (input: Value, out: Value, adjoint: Value, axis: usize) Value,
+  slope: Fn (input: Value, out: Value, adjoint: Value, axis: usize) Value,
 };
 
 # An operator that a program brings, by its name: how Vulkan works it out

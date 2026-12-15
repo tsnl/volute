@@ -10,7 +10,7 @@ import {
 }
 
 # What gives a `K` its hash. Keys that are equal have the same one.
-Hash (K: Type) = struct { hash: Pi (key: K) u64 };
+Hash (K: Type) = struct { hash: Fn (K) u64 };
 
 impl _ = Hash(u64) { hash (key) = mix(basis, key) };
 

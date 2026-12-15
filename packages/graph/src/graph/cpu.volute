@@ -57,7 +57,7 @@ worked (
 
 # A number from the word that each load reads at the place, `along` places
 # along a fold from it.
-Place = Pi (words: Span(usize), along: usize) f32;
+Place = Fn (words: Span(usize), along: usize) f32;
 
 # `expr`, with each function of numbers in it looked up once. A load moves
 # by its own of `pitches` for each place along.
@@ -89,7 +89,7 @@ folded_where (expr: Expr, sources: Span(Span(f32)), loads: Span(View), fold: Opt
 };
 
 folded_from (
-  step: Pi (a: f32, b: f32) f32,
+  step: Fn (f32, f32) f32,
   number: Place,
   words: Span(usize),
   extent: usize,

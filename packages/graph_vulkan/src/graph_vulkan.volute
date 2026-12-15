@@ -61,7 +61,7 @@ open () {IO} Gpu = open_from(
 # that the `graph.Custom` has.
 Operator = struct {
   name: Text,
-  record: Pi (gpu: Gpu, commands: vulkan.CommandBuffer, inputs: Span(Bound), filled: Bound) {IO} unit,
+  record: Fn (gpu: Gpu, commands: vulkan.CommandBuffer, inputs: Span(Bound), filled: Bound) {IO} unit,
 };
 
 # A buffer of an operator, with the shape of the numbers in it.
@@ -315,7 +315,7 @@ pool_for (gpu: Gpu, steps: Span(Step)) {IO} vulkan.DescriptorPool = check(
 
 # The total of `of` over `steps`, and one at least: Vulkan makes no pool with
 # room for none.
-counted (steps: Span(Step), of: Pi (step: Step) usize) u32 = u32(
+counted (steps: Span(Step), of: Fn (step: Step) usize) u32 = u32(
   math.max(span.fold(steps, the(usize, 0), lambda (so_far: usize, step: Step) => so_far + of(step)), 1),
 );
 

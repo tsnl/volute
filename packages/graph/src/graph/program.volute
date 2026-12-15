@@ -90,7 +90,7 @@ starts (program: Program, params: Span(Tensor)) Result(Span(Data), Text) = resul
 );
 
 # What the program gives, once `filled` has the numbers of each buffer.
-outputs_from [E: Type] (program: Program, filled: Pi (buffer: usize) {E} Data) {E} Span(Tensor) = span.map(
+outputs_from [E: Type] (program: Program, filled: Fn (buffer: usize) {E} Data) {E} Span(Tensor) = span.map(
   program.outputs,
   lambda (view: View) {E} => Tensor { dims = view.dims, data = gathered(filled(view.buffer), view) },
 );
@@ -183,14 +183,14 @@ With (S: Type, T: Type) = struct { state: S, it: T };
 
 # What `f` makes of each of `items`, in order, each from the state that the
 # one before it left.
-threaded [S: Type, T: Type, U: Type] (state: S, items: Span(T), f: Pi (state: S, item: T) With(S, U)) With(S, Span(U)) = threaded_from(state, items, f, 0, list.empty(U));
+threaded [S: Type, T: Type, U: Type] (state: S, items: Span(T), f: Fn (state: S, item: T) With(S, U)) With(S, Span(U)) = threaded_from(state, items, f, 0, list.empty(U));
 
 # The state is passed on alone, so that nothing else holds it and a map in it
 # is added to in place.
 threaded_from [S: Type, T: Type, U: Type] (
   state: S,
   items: Span(T),
-  f: Pi (state: S, item: T) With(S, U),
+  f: Fn (state: S, item: T) With(S, U),
   index: usize,
   made: List(U),
 ) With(S, Span(U)) =
@@ -281,7 +281,7 @@ added (state: Lowering, dims: Span(usize), kind: Kind, source: Source) With(Lowe
 };
 
 # A buffer for numbers of the shape `dims`, and the step that fills it.
-made_by (state: Lowering, dims: Span(usize), kind: Kind, step: Pi (buffer: usize) Step) With(Lowering, View) = match (added(state, dims, kind, Source.Made)) {
+made_by (state: Lowering, dims: Span(usize), kind: Kind, step: Fn (buffer: usize) Step) With(Lowering, View) = match (added(state, dims, kind, Source.Made)) {
   With(Lowering, View) { state = Lowering { buffers, count, steps, views, uses }, it } => With(Lowering, View) {
     state = Lowering { buffers = buffers, count = count, steps = list.cons(step(it.buffer), steps), views = views, uses = uses },
     it = it,
