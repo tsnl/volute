@@ -1,8 +1,12 @@
-# doc/shader.md's compute kernels: a fused map, a fold as a loop, and a
-# store through a device address. `written` checks each module with
-# SPIRV-Tools, and `ran` runs them on the device.
+# doc/shader.md's compute kernels: a fused map, a fold as a loop, a store
+# through a device address, and sums in a loop that holds a branch.
+# `written` checks each module with SPIRV-Tools, `ran` runs them on the
+# device through graph_vulkan, and `squared` runs the kernel that `vulkan`'s
+# compute app had in GLSL.
 
 import {
+  graph_vulkan
+  graph_vulkan { Gpu, Pipelines }
   shader
   shader { State, Rep, Invocation, Address, Writable, Subgroups, Compute, Scope, Shader, Next }
   shader { field, with, zero, constant, nothing, after, branch, loop, store, read, writable, lt, bitcast }
@@ -52,6 +56,7 @@ kernels (device: Subgroups) Span(Named) = (
       Named { name = "moved", shader = shader.compute(Moving, [64, 1], device, moved) },
       Named { name = "picked", shader = shader.compute(Picking, [64, 1], device, picked) },
       Named { name = "functions", shader = shader.compute(Checking, [1, 1], device, functions) },
+      Named { name = "summed", shader = shader.compute(Summing, [64, 1], device, summed) },
     ],
   )
 );
@@ -249,6 +254,45 @@ functions (state: State, _: Rep(Invocation), given: Rep(Checking)) {Compute, Sco
 
 Stored = struct { state: State, count: u32 };
 
+Summing = struct { numbers: Address(f32), sums: Writable(f32) };
+
+Strided = struct { index: u32, total: f32 };
+
+# Each invocation sums every fourth number from its own on, below the
+# twelfth, those above zero alone: a loop that holds a branch. A number past
+# the end loads as zero, and a sum past the end is not stored.
+summed (state: State, it: Rep(Invocation), given: Rep(Summing)) {Compute, Scope} State = (
+  index = field(it, "index");
+  totals = loop(
+    state,
+    with(with(zero(Strided), "index", index), "total", constant(the(f32, 0.0))),
+    lambda (inside: State, s: Rep(Strided)) => (
+      number = field(given, "numbers")[field(s, "index")];
+      counted = branch(
+        inside,
+        lt(0.0, number),
+        lambda (above: State) => after(above, field(s, "total") + number),
+        lambda (other: State) => after(other, field(s, "total")),
+      );
+      Next(Strided) {
+        state = counted.state,
+        next = with(with(s, "index", field(s, "index") + 4), "total", counted.value),
+        again = lt(field(s, "index") + 4, 12),
+      }
+    ),
+  );
+  store(totals.state, field(given, "sums"), index, field(totals.value, "total"))
+);
+
+Squaring = struct { source: Address(f32), target: Writable(f32) };
+
+# The square of the number at each invocation's place.
+square (state: State, it: Rep(Invocation), given: Rep(Squaring)) {Compute, Scope} State = (
+  index = field(it, "index");
+  number = field(given, "source")[index];
+  store(state, field(given, "target"), index, number * number)
+);
+
 bits_of (x: Rep(i32)) Rep(u32) = bitcast(u32, x);
 
 input (given: Rep(Given), i: usize) Rep(Address(u32)) = field(given, "table")[field(given, "words")[2 + i]];
@@ -277,29 +321,105 @@ affine (loaded: Span(Rep(f32))) Rep(f32) = shader.max(loaded[0] * loaded[2] + lo
 #
 # Running them
 #
+# Each kernel run through graph_vulkan, which makes its pipeline once: two
+# runs of one kernel take one pipeline, and every module it made passes
+# SPIRV-Tools.
 ran () {IO} = (
-  gpu = open();
+  gpu = graph_vulkan.open();
   a = array.span([the(f32, 2.0), 0.5, -1.0, 1.0]);
   x = array.span([the(f32, 0.0), 1.0, 2.0, 3.0, -1.0, 0.5, 4.0, 1.5, -2.0, 8.0, -0.5, 0.25]);
-  print(fmt("mapped: {}\n", numbers(run_given(gpu, kernels(device)[0].shader, array.span([words_of(a), array.span([math.f32_bits(-3.0)]), words_of(x)]), 12))));
+  mapped = run_given(gpu, result.unwrap(graph_vulkan.pipelines(gpu)), kernels(device)[0].shader, array.span([words_of(a), array.span([math.f32_bits(-3.0)]), words_of(x)]), 12);
+  print(fmt("mapped: {}\n", numbers(mapped.words)));
   sums = array.span([the(f32, 1.0), 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, -15.5]);
-  print(fmt("folded: {}\n", numbers(run_given(gpu, kernels(device)[1].shader, array.span([words_of(sums)]), 5))));
-  print(fmt("picked: {}\n", text.joined(span.map(run_picking(gpu), lambda (it: u32) => fmt("{}", it)), " ")));
-  checked = run_checking(gpu);
-  print(fmt("floats: {}\n", numbers(span.subspan(checked, 0, 25))));
-  print(fmt("integers: {}\n", text.joined(span.map(span.subspan(checked, 25, 16), lambda (it: u32) => fmt("{}", i32(it))), " ")));
-  print(fmt("words: {}\n", text.joined(span.map(span.subspan(checked, 41, 28), lambda (it: u32) => fmt("{}", it)), " ")));
-  moved = run_moving(gpu);
-  print(fmt("moved: {}\n", text.joined(span.build(3, lambda (index: usize) => particle_text(span.subspan(moved, 5 * index, 5))), ", ")))
+  folded = run_given(gpu, mapped.pipelines, kernels(device)[1].shader, array.span([words_of(sums)]), 5);
+  print(fmt("folded: {}\n", numbers(folded.words)));
+  picked = run_picking(gpu, folded.pipelines);
+  print(fmt("picked: {}\n", text.joined(span.map(picked.words, lambda (it: u32) => fmt("{}", it)), " ")));
+  checked = run_checking(gpu, picked.pipelines);
+  print(fmt("floats: {}\n", numbers(span.subspan(checked.words, 0, 25))));
+  print(fmt("integers: {}\n", text.joined(span.map(span.subspan(checked.words, 25, 16), lambda (it: u32) => fmt("{}", i32(it))), " ")));
+  print(fmt("words: {}\n", text.joined(span.map(span.subspan(checked.words, 41, 28), lambda (it: u32) => fmt("{}", it)), " ")));
+  moved = run_moving(gpu, checked.pipelines);
+  print(fmt("moved: {}\n", text.joined(span.build(3, lambda (index: usize) => particle_text(span.subspan(moved.words, 5 * index, 5))), ", ")));
+  summed = run_summing(gpu, moved.pipelines);
+  print(fmt("sums: {}\n", numbers(summed.words)));
+  again = run_given(gpu, summed.pipelines, kernels(device)[0].shader, array.span([words_of(a), array.span([math.f32_bits(-3.0)]), words_of(x)]), 12);
+  print(fmt("mapped again: {}\n", numbers(again.words)));
+  print(fmt("refused: {}\n", refusal(gpu, again.pipelines, kernels(device)[0].shader, 260, [1, 1, 1])));
+  print(fmt("refused: {}\n", refusal(gpu, again.pipelines, shader.compute(Squaring, [the(u32, 2048), 1], device, square), 0, [1, 1, 1])));
+  made = graph_vulkan.modules(again.pipelines);
+  print(fmt("{} pipelines made for 7 dispatches\n", span.len(made)));
+  print(fmt("every module passes spirv_check: {}\n", span.all(made, lambda (words: Span(u32)) => result.is_ok(spirv_check(words)))))
+);
+
+# Why graph_vulkan will not dispatch `kernel` given `bytes` of push
+# constants in `groups` workgroups.
+refusal (gpu: Gpu, pipelines: Pipelines, kernel: Shader, bytes: usize, groups: Arr(u32, 3)) {IO} Text = match (graph_vulkan.dispatch(gpu, pipelines, begun(gpu), kernel, span.alloc(bytes, the(u8, 0)), groups)) {
+  Result(Pipelines, Text).Ok => "dispatched all the same",
+  Result(Pipelines, Text).Err { error } => error,
+};
+
+# The squares of eight numbers, and a layer that is not there refused, as the
+# compute app of `vulkan` printed them when its kernel was GLSL.
+squared () {IO} = (
+  gpu = graph_vulkan.open();
+  values = array.span([the(f32, 1.0), 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]);
+  print(fmt("{}\n", text.joined(span.map(squares(gpu, values), lambda (it: f32) => fmt("{}", it)), " ")));
+  print(fmt("a layer that is not there: {}\n", refused(instance(vulkan.only("VK_LAYER_that_is_not_there")))))
+);
+
+# The square of each of `values`. Only the result tells a run of it from no
+# run: the buffers it fills are its own, and nothing else has seen them.
+squares (gpu: Gpu, values: Span(f32)) Span(f32) = trust(
+  lambda () {IO} => (
+    count = span.len(values);
+    source = filled_buffer(gpu, words_of(values));
+    target = filled_buffer(gpu, span.alloc(count, the(u32, 0)));
+    ran = run(
+      gpu,
+      result.unwrap(graph_vulkan.pipelines(gpu)),
+      shader.compute(Squaring, [the(u32, 64), 1], device, square),
+      flat(array.span([address_words(gpu, source, u32(count)), address_words(gpu, target, u32(count))])),
+      u32((count + 63) / 64),
+      array.span([source, target]),
+    );
+    span.map(check(vulkan.read_memory_u32(gpu.device, ran.held[1].memory, 0, count)), math.f32_of_bits)
+  ),
+);
+
+# A failure is a value, for a program that would rather look at it.
+refused (made: Result(vulkan.Instance, vulkan.VkResult)) Text = match (made) {
+  Result(vulkan.Instance, vulkan.VkResult).Ok => "made all the same",
+  Result(vulkan.Instance, vulkan.VkResult).Err { error } => if (error == vulkan.error_layer_not_present) "error_layer_not_present" else fmt("VkResult {}", error.raw),
+};
+
+instance (layers: Span(Text)) {IO} Result(vulkan.Instance, vulkan.VkResult) = vulkan.create_instance(
+  vulkan.InstanceCreateInfo {
+    flags = vulkan.none(),
+    application_info = vulkan.only(
+      vulkan.ApplicationInfo {
+        application_name = "shader_kernels",
+        application_version = 1,
+        engine_name = "volute",
+        engine_version = 1,
+        api_version = vulkan.make_api_version(1, 3, 0),
+      },
+    ),
+    enabled_layer_names = layers,
+    enabled_extension_names = vulkan.absent(),
+  },
 );
 
 numbers (words: Span(u32)) Text = text.joined(span.map(words, lambda (it: u32) => fmt("{}", math.f32_of_bits(it))), " ");
 
 words_of (values: Span(f32)) Span(u32) = span.map(values, math.f32_bits);
 
+# The words that a run read back, and the pipelines after it.
+Read = struct { pipelines: Pipelines, words: Span(u32) };
+
 # What a kernel given `Given` fills, of `count` words, from buffers of
 # `inputs`: each a slot of the table, the filled one after them.
-run_given (gpu: Gpu, kernel: Shader, inputs: Span(Span(u32)), count: usize) {IO} Span(u32) = (
+run_given (gpu: Gpu, pipelines: Pipelines, kernel: Shader, inputs: Span(Span(u32)), count: usize) {IO} Read = (
   buffers = span.appended(span.map(inputs, lambda (words: Span(u32)) => filled_buffer(gpu, words)), span.only(filled_buffer(gpu, span.alloc(count, the(u32, 0)))));
   table = filled_buffer(gpu, flat(span.map(buffers, lambda (it: Buffer) => address_words(gpu, it, it.words))));
   slots = span.build(
@@ -314,48 +434,64 @@ run_given (gpu: Gpu, kernel: Shader, inputs: Span(Span(u32)), count: usize) {IO}
       else
         0,
   );
-  held = run(gpu, kernel, flat(array.span([address_words(gpu, table, u32(span.len(buffers))), slots])), u32((count + 63) / 64), span.appended(buffers, span.only(table)));
-  check(vulkan.read_memory_u32(gpu.device, held[span.len(inputs)].memory, 0, count))
+  ran = run(gpu, pipelines, kernel, flat(array.span([address_words(gpu, table, u32(span.len(buffers))), slots])), u32((count + 63) / 64), span.appended(buffers, span.only(table)));
+  read_back(gpu, ran, span.len(inputs), count)
 );
 
 # Three particles moved by (1, -2, 0.5): positions, weights and ids as words.
-run_moving (gpu: Gpu) {IO} Span(u32) = (
+run_moving (gpu: Gpu, pipelines: Pipelines) {IO} Read = (
   particles = filled_buffer(gpu, flat(span.build(3, lambda (index: usize) => particle_words(index))));
   by = array.span([math.f32_bits(1.0), math.f32_bits(-2.0), math.f32_bits(0.5)]);
-  held = run(gpu, kernels(device)[2].shader, flat(array.span([address_words(gpu, particles, 3), array.span([the(u32, 3)]), by])), 1, span.only(particles));
-  check(vulkan.read_memory_u32(gpu.device, held[0].memory, 0, 15))
+  read_back(gpu, run(gpu, pipelines, kernels(device)[2].shader, flat(array.span([address_words(gpu, particles, 3), array.span([the(u32, 3)]), by])), 1, span.only(particles)), 0, 15)
 );
 
 # Five places of 10 to 60 and 1 to 3, picked at 5, 0, 7, 2 and 1: 7 is past
 # the end, and picks zero.
-run_picking (gpu: Gpu) {IO} Span(u32) = (
+run_picking (gpu: Gpu, pipelines: Pipelines) {IO} Read = (
   out = filled_buffer(gpu, span.alloc(5, the(u32, 0)));
   which = filled_buffer(gpu, array.span([the(u32, 5), 0, 7, 2, 1]));
-  held = run(
+  ran = run(
     gpu,
+    pipelines,
     kernels(device)[3].shader,
     flat(array.span([address_words(gpu, out, 5), address_words(gpu, which, 5), array.span([the(u32, 10), 20, 30, 40, 50, 60, 1, 2, 3])])),
     1,
     array.span([out, which]),
   );
-  check(vulkan.read_memory_u32(gpu.device, held[0].memory, 0, 5))
+  read_back(gpu, ran, 0, 5)
 );
 
-run_checking (gpu: Gpu) {IO} Span(u32) = (
+run_checking (gpu: Gpu, pipelines: Pipelines) {IO} Read = (
   out = filled_buffer(gpu, span.alloc(69, the(u32, 0)));
   floats = filled_buffer(gpu, words_of(array.span([the(f32, 6.5), -2.0, 0.0 / 0.0, 10000000000.0, -3.75, 4.0, 0.0, 1.0, 2.0, 3.0])));
   integers = filled_buffer(gpu, span.map(array.span([the(i32, 7), -2, -2147483648, -1, 0, -8, 33, 1]), lambda (it: i32) => u32(it)));
   words = filled_buffer(gpu, array.span([the(u32, 7), 0, 1, 33, 2, 2147483648]));
   vectors = filled_buffer(gpu, words_of(array.span([the(f32, 1.0), 2.0, 3.0, 4.0, 5.0, 6.0, 3.0, 4.0, 0.0, 0.0, 0.0, 2.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0])));
-  held = run(
+  ran = run(
     gpu,
+    pipelines,
     kernels(device)[4].shader,
     flat(array.span([address_words(gpu, out, 69), address_words(gpu, floats, 10), address_words(gpu, integers, 8), address_words(gpu, words, 6), address_words(gpu, vectors, 6)])),
     1,
     array.span([out, floats, integers, words, vectors]),
   );
-  check(vulkan.read_memory_u32(gpu.device, held[0].memory, 0, 69))
+  read_back(gpu, ran, 0, 69)
 );
+
+# Ten numbers, summed above zero by eight invocations of 64: some read past
+# the end, which gives zero, and the last two store past the end of the six
+# sums the kernel is given, which keep the 7777 they start with.
+run_summing (gpu: Gpu, pipelines: Pipelines) {IO} Read = (
+  numbers = filled_buffer(gpu, words_of(array.span([the(f32, 1.0), -2.0, 3.0, 4.0, 5.0, -6.0, 7.0, 8.0, 9.0, 10.0])));
+  sums = filled_buffer(gpu, span.alloc(8, math.f32_bits(7777.0)));
+  ran = run(gpu, pipelines, kernels(device)[5].shader, flat(array.span([address_words(gpu, numbers, 10), address_words(gpu, sums, 6)])), 1, array.span([numbers, sums]));
+  read_back(gpu, ran, 1, 8)
+);
+
+read_back (gpu: Gpu, ran: Ran, buffer: usize, count: usize) {IO} Read = Read {
+  pipelines = ran.pipelines,
+  words = check(vulkan.read_memory_u32(gpu.device, ran.held[buffer].memory, 0, count)),
+};
 
 particle_text (words: Span(u32)) Text = fmt("{} {}", numbers(span.subspan(words, 0, 4)), words[4]);
 
@@ -370,122 +506,36 @@ address_words (gpu: Gpu, buffer: Buffer, count: u32) {IO} Span(u32) = (
 
 flat (parts: Span(Span(u32))) Span(u32) = span.fold(parts, the(Span(u32), span.empty()), span.appended);
 
-#
-# A device that reaches buffers by address
-#
-Gpu = struct { physical_device: vulkan.PhysicalDevice, device: vulkan.Device, queue: vulkan.Queue, queue_family: u32 };
-
-open () {IO} Gpu = (
-  physical_device = check(vulkan.enumerate_physical_devices(check(instance())))[0];
-  family = u32(option_of(compute_family(vulkan.get_physical_device_queue_family_properties(physical_device))));
-  device = check(
-    vulkan.create_device(
-      physical_device,
-      vulkan.DeviceCreateInfo {
-        next = array.span(
-          [
-            vulkan.DeviceCreateInfoNext.PhysicalDeviceBufferDeviceAddressFeatures {
-              it = vulkan.PhysicalDeviceBufferDeviceAddressFeatures {
-                buffer_device_address = true,
-                buffer_device_address_capture_replay = false,
-                buffer_device_address_multi_device = false,
-              },
-            },
-            vulkan.DeviceCreateInfoNext.PhysicalDeviceVulkanMemoryModelFeatures {
-              it = vulkan.PhysicalDeviceVulkanMemoryModelFeatures {
-                vulkan_memory_model = true,
-                vulkan_memory_model_device_scope = false,
-                vulkan_memory_model_availability_visibility_chains = false,
-              },
-            },
-            vulkan.DeviceCreateInfoNext.PhysicalDeviceScalarBlockLayoutFeatures {
-              it = vulkan.PhysicalDeviceScalarBlockLayoutFeatures { scalar_block_layout = true },
-            },
-          ],
-        ),
-        flags = vulkan.none(),
-        queue_create_infos = vulkan.only(
-          vulkan.DeviceQueueCreateInfo { flags = vulkan.none(), queue_family_index = family, queue_priorities = vulkan.only(the(f32, 1.0)) },
-        ),
-        enabled_layer_names = vulkan.absent(),
-        enabled_extension_names = vulkan.absent(),
-        # Every core feature the device has, `shaderInt64` among them.
-        enabled_features = vulkan.only(vulkan.get_physical_device_features_2(physical_device).features),
-      },
-    ),
-  );
-  Gpu { physical_device = physical_device, device = device, queue = vulkan.get_device_queue(device, family, 0), queue_family = family }
-);
-
-instance () {IO} Result(vulkan.Instance, vulkan.VkResult) = vulkan.create_instance(
-  vulkan.InstanceCreateInfo {
-    flags = vulkan.none(),
-    application_info = vulkan.only(
-      vulkan.ApplicationInfo {
-        application_name = "shader_kernels",
-        application_version = 1,
-        engine_name = "volute",
-        engine_version = 1,
-        api_version = vulkan.make_api_version(1, 3, 0),
-      },
-    ),
-    enabled_layer_names = vulkan.absent(),
-    enabled_extension_names = vulkan.absent(),
-  },
-);
-
-compute_family (families: Span(vulkan.QueueFamilyProperties)) Option(usize) = span.position(
-  families,
-  lambda (it: vulkan.QueueFamilyProperties) => vulkan.has(it.queue_flags, vulkan.queue_compute),
-);
-
-option_of (it: Option(usize)) usize = match (it) {
-  Option(usize).Some { value } => value,
-  Option(usize).None => trap(),
-};
+# What a run gives back: the pipelines, and the buffers it reached.
+Ran = struct { pipelines: Pipelines, held: Span(Buffer) };
 
 # The kernel run in `groups` workgroups along x, given `pushed` as its push
 # constants, and waited for. It reaches buffers by their addresses, which the
 # bindings cannot see, so it is given the buffers to hold until it is done.
-run (gpu: Gpu, kernel: Shader, pushed: Span(u32), groups: u32, held: Span(Buffer)) {IO} Span(Buffer) = (
-  layout = check(
-    vulkan.create_pipeline_layout(
-      gpu.device,
-      vulkan.PipelineLayoutCreateInfo {
-        flags = vulkan.none(),
-        set_layouts = vulkan.absent(),
-        push_constant_ranges = vulkan.only(vulkan.PushConstantRange { stage_flags = vulkan.shader_stage_compute, offset = 0, size = 256 }),
-      },
-    ),
-  );
-  module = check(
-    vulkan.create_shader_module(
-      gpu.device,
-      vulkan.ShaderModuleCreateInfo { flags = vulkan.none(), code = result.unwrap(module_of(kernel)) },
-    ),
-  );
-  pipeline = check(
-    vulkan.create_compute_pipelines(
-      gpu.device,
-      Option(vulkan.PipelineCache).None,
+run (gpu: Gpu, pipelines: Pipelines, kernel: Shader, pushed: Span(u32), groups: u32, held: Span(Buffer)) {IO} Ran = (
+  commands = begun(gpu);
+  dispatched = result.unwrap(graph_vulkan.dispatch(gpu, pipelines, commands, kernel, bytes_of(pushed), [groups, 1, 1]));
+  check(vulkan.end_command_buffer(commands));
+  check(
+    vulkan.queue_submit(
+      gpu.queue,
       vulkan.only(
-        vulkan.ComputePipelineCreateInfo {
-          flags = vulkan.none(),
-          stage = vulkan.PipelineShaderStageCreateInfo {
-            next = vulkan.absent(),
-            flags = vulkan.none(),
-            stage = vulkan.shader_stage_compute,
-            module = Option(vulkan.ShaderModule).Some { value = module },
-            name = "main",
-            specialization_info = vulkan.absent(),
-          },
-          layout = Option(vulkan.PipelineLayout).Some { value = layout },
-          base_pipeline_handle = Option(vulkan.Pipeline).None,
-          base_pipeline_index = -1,
+        vulkan.SubmitInfo {
+          wait_semaphores = vulkan.absent(),
+          wait_dst_stage_mask = vulkan.absent(),
+          command_buffers = vulkan.only(commands),
+          signal_semaphores = vulkan.absent(),
         },
       ),
+      Option(vulkan.Fence).None,
     ),
-  )[0];
+  );
+  check(vulkan.queue_wait_idle(gpu.queue));
+  Ran { pipelines = dispatched, held = held }
+);
+
+# A command buffer of a pool of its own, begun.
+begun (gpu: Gpu) {IO} vulkan.CommandBuffer = (
   pool = check(
     vulkan.create_command_pool(gpu.device, vulkan.CommandPoolCreateInfo { flags = vulkan.none(), queue_family_index = gpu.queue_family }),
   );
@@ -494,28 +544,9 @@ run (gpu: Gpu, kernel: Shader, pushed: Span(u32), groups: u32, held: Span(Buffer
       gpu.device,
       vulkan.CommandBufferAllocateInfo { command_pool = pool, level = vulkan.command_buffer_level_primary, command_buffer_count = 1 },
     ),
-  );
-  check(vulkan.begin_command_buffer(commands[0], vulkan.CommandBufferBeginInfo { flags = vulkan.none(), inheritance_info = vulkan.absent() }));
-  vulkan.cmd_bind_pipeline(commands[0], vulkan.pipeline_bind_point_compute, pipeline);
-  vulkan.cmd_push_constants(commands[0], layout, vulkan.shader_stage_compute, 0, bytes_of(pushed));
-  vulkan.cmd_dispatch(commands[0], groups, 1, 1);
-  check(vulkan.end_command_buffer(commands[0]));
-  check(
-    vulkan.queue_submit(
-      gpu.queue,
-      vulkan.only(
-        vulkan.SubmitInfo {
-          wait_semaphores = vulkan.absent(),
-          wait_dst_stage_mask = vulkan.absent(),
-          command_buffers = commands,
-          signal_semaphores = vulkan.absent(),
-        },
-      ),
-      Option(vulkan.Fence).None,
-    ),
-  );
-  check(vulkan.queue_wait_idle(gpu.queue));
-  held
+  )[0];
+  check(vulkan.begin_command_buffer(commands, vulkan.CommandBufferBeginInfo { flags = vulkan.none(), inheritance_info = vulkan.absent() }));
+  commands
 );
 
 bytes_of (words: Span(u32)) Span(u8) = span.build(4 * span.len(words), lambda (index: usize) => u8(words[index / 4] >> u32(8 * (index % 4)) & 255));

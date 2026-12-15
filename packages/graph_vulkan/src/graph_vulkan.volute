@@ -1,11 +1,19 @@
-export { Gpu, open, Operator, Bound, compile, run, memory_for, shader_stage }
+export { Gpu, open, Pipelines, pipelines, modules, dispatch, Operator, Bound, compile, run, memory_for, shader_stage }
 
 import {
   graph { Tensor, Data, Kind }
   graph.program { Program, Buffer, Source, View, Step, starts, outputs_from }
   graph_vulkan.features
   graph_vulkan.spirv
+  shader { Shader, Stage }
+  shader.schedule { scheduled }
+  shader.spirv { written }
+  std.list
+  std.list { List }
+  std.map
+  std.map { Map }
   std.math
+  std.option
   std.result
   std.span
   vulkan
@@ -56,6 +64,80 @@ open () {IO} Gpu = open_from(
   0,
 );
 
+# The pipelines that shaders of `shader` run in, each made once and kept: a
+# cache that a program passes along, with the words of each module. Every
+# pipeline has one layout: the texture set's, and 256 bytes of push
+# constants.
+Pipelines = struct {
+  layout: vulkan.PipelineLayout,
+  textures: vulkan.DescriptorSetLayout,
+  made: Map(Shader, vulkan.Pipeline),
+  modules: List(Span(u32)),
+};
+
+# No pipeline yet, and the layouts that every one has: an error naming what
+# the device lacks of what shaders need.
+pipelines (gpu: Gpu) {IO} Result(Pipelines, Text) = result.map(
+  layouts_allowed(gpu.physical_device),
+  lambda (_: unit) {IO} => (
+    textures = check(
+      vulkan.create_descriptor_set_layout(
+        gpu.device,
+        vulkan.DescriptorSetLayoutCreateInfo {
+          flags = vulkan.none(),
+          bindings = vulkan.only(
+            vulkan.DescriptorSetLayoutBinding {
+              binding = 0,
+              descriptor_type = vulkan.descriptor_type_combined_image_sampler,
+              descriptor_count = texture_count,
+              stage_flags = vulkan.shader_stage_all,
+              immutable_samplers = vulkan.absent(),
+            },
+          ),
+        },
+      ),
+    );
+    layout = check(
+      vulkan.create_pipeline_layout(
+        gpu.device,
+        vulkan.PipelineLayoutCreateInfo {
+          flags = vulkan.none(),
+          set_layouts = vulkan.only(textures),
+          push_constant_ranges = vulkan.only(vulkan.PushConstantRange { stage_flags = vulkan.shader_stage_all, offset = 0, size = push_bytes }),
+        },
+      ),
+    );
+    Pipelines { layout = layout, textures = textures, made = map.empty(), modules = list.empty(Span(u32)) }
+  ),
+);
+
+# The words of each module made so far, in the order made, which tests check
+# with `spirv_check`.
+modules (pipelines: Pipelines) Span(Span(u32)) = list.to_span(list.reversed(pipelines.modules));
+
+# `it` run in `groups` workgroups, given `pushed` as its push constants,
+# recorded into `commands`; and the cache with its pipeline. An error names
+# what the device cannot run of it.
+dispatch (
+  gpu: Gpu,
+  pipelines: Pipelines,
+  commands: vulkan.CommandBuffer,
+  it: Shader,
+  pushed: Span(u8),
+  groups: Arr(u32, 3),
+) {IO} Result(Pipelines, Text) = result.then(
+  dispatch_allowed(gpu.physical_device, pushed, groups),
+  lambda (_: unit) {IO} => result.map(
+    pipeline_for(gpu, pipelines, it),
+    lambda (found: Found) {IO} => (
+      vulkan.cmd_bind_pipeline(commands, vulkan.pipeline_bind_point_compute, found.pipeline);
+      if (span.len(pushed) > 0) vulkan.cmd_push_constants(commands, found.pipelines.layout, vulkan.shader_stage_all, 0, pushed) else ();
+      vulkan.cmd_dispatch(commands, groups[0], groups[1], groups[2]);
+      found.pipelines
+    ),
+  ),
+);
+
 # How Vulkan works out an operator that a program brings: `record` is given
 # the buffers of its inputs and the one it fills, and records its passes,
 # which are as many as it needs, into `commands`. It is found by the name
@@ -94,7 +176,7 @@ run (compiled: Compiled, params: Span(Tensor)) {IO} Result(Span(Tensor), Text) =
     span.build(
       span.len(compiled.held),
       lambda (index: usize) {IO} => match (compiled.program.buffers[index].source) {
-        Source.Param => written(compiled.gpu, compiled.held[index], start[index]),
+        Source.Param => data_written(compiled.gpu, compiled.held[index], start[index]),
         _ => (),
       },
     );
@@ -223,7 +305,7 @@ held_for (gpu: Gpu, program: Program, index: usize) {IO} Held = (
   check(vulkan.bind_buffer_memory(gpu.device, buffer, memory, 0));
   held = Held { buffer = buffer, memory = memory };
   match (of.source) {
-    Source.Const { values } => written(gpu, held, values),
+    Source.Const { values } => data_written(gpu, held, values),
     _ => (),
   };
   held
@@ -249,7 +331,7 @@ memory_type_from (
   else
     memory_type_from(memory, allowed, wanted, index + 1);
 
-written (gpu: Gpu, held: Held, data: Data) {IO} unit = match (data) {
+data_written (gpu: Gpu, held: Held, data: Data) {IO} unit = match (data) {
   Data.F32 { values } => check(vulkan.write_memory_f32(gpu.device, held.memory, 0, values)),
   Data.U32 { values } => check(vulkan.write_memory_u32(gpu.device, held.memory, 0, values)),
   Data.I32 { values } => check(
@@ -449,3 +531,113 @@ written_through (commands: vulkan.CommandBuffer) {IO} unit = vulkan.cmd_pipeline
     image_memory_barriers = vulkan.absent(),
   },
 );
+
+#
+# Pipelines
+#
+# A pipeline that the cache has, and the cache.
+Found = struct { pipelines: Pipelines, pipeline: vulkan.Pipeline };
+
+# The pipeline of `it`, from the cache, or made and kept there.
+pipeline_for (gpu: Gpu, pipelines: Pipelines, it: Shader) {IO} Result(Found, Text) = match (map.get(pipelines.made, it)) {
+  Option(vulkan.Pipeline).Some { value } => Result(Found, Text).Ok { value = Found { pipelines = pipelines, pipeline = value } },
+  Option(vulkan.Pipeline).None => result.map(
+    result.then(stage_allowed(gpu.physical_device, it.stage), lambda (_: unit) => result.then(scheduled(it), written)),
+    lambda (words: Span(u32)) {IO} => made(gpu, pipelines, it, words),
+  ),
+};
+
+made (gpu: Gpu, pipelines: Pipelines, it: Shader, words: Span(u32)) {IO} Found = (
+  pipeline = check(
+    vulkan.create_compute_pipelines(
+      gpu.device,
+      Option(vulkan.PipelineCache).None,
+      vulkan.only(
+        vulkan.ComputePipelineCreateInfo {
+          flags = vulkan.none(),
+          stage = shader_stage(gpu, vulkan.shader_stage_compute, words),
+          layout = Option(vulkan.PipelineLayout).Some { value = pipelines.layout },
+          base_pipeline_handle = Option(vulkan.Pipeline).None,
+          base_pipeline_index = -1,
+        },
+      ),
+    ),
+  )[0];
+  Found {
+    pipelines = Pipelines { layout = pipelines.layout, textures = pipelines.textures, made = map.put(pipelines.made, it, pipeline), modules = list.cons(words, pipelines.modules) },
+    pipeline = pipeline,
+  }
+);
+
+#
+# What a device allows
+#
+# The bytes of push constants that every pipeline has, and the textures of
+# the set.
+push_bytes = the(u32, 256);
+
+texture_count = the(u32, 4096);
+
+# What every pipeline's layout and module need of the device.
+layouts_allowed (physical_device: vulkan.PhysicalDevice) Result(unit, Text) = (
+  limits = vulkan.get_physical_device_properties(physical_device).limits;
+  allowed(
+    array.span(
+      [
+        past("bytes of push constants", push_bytes, "maxPushConstantsSize", limits.max_push_constants_size),
+        past("textures", texture_count, "maxPerStageDescriptorSamplers", limits.max_per_stage_descriptor_samplers),
+        past("textures", texture_count, "maxPerStageDescriptorSampledImages", limits.max_per_stage_descriptor_sampled_images),
+        past("textures", texture_count, "maxPerStageResources", limits.max_per_stage_resources),
+        past("textures", texture_count, "maxDescriptorSetSamplers", limits.max_descriptor_set_samplers),
+        past("textures", texture_count, "maxDescriptorSetSampledImages", limits.max_descriptor_set_sampled_images),
+        if (vulkan.get_physical_device_float_controls_properties(physical_device).shader_signed_zero_inf_nan_preserve_float_32)
+          Option(Text).None
+        else
+          Option(Text).Some { value = "the device does not keep the signed zeros, infinities and NaN of f32 (shaderSignedZeroInfNanPreserveFloat32)" },
+      ],
+    ),
+  )
+);
+
+# What a stage's pipeline needs of the device: a workgroup no larger than it
+# allows.
+stage_allowed (physical_device: vulkan.PhysicalDevice, stage: Stage) Result(unit, Text) = match (stage) {
+  Stage.Compute { size } => (
+    limits = vulkan.get_physical_device_properties(physical_device).limits;
+    allowed(
+      array.span(
+        [
+          past("invocations across a workgroup", size[0], "maxComputeWorkGroupSize[0]", limits.max_compute_work_group_size[0]),
+          past("invocations down a workgroup", size[1], "maxComputeWorkGroupSize[1]", limits.max_compute_work_group_size[1]),
+          past("invocations in a workgroup", size[0] * size[1], "maxComputeWorkGroupInvocations", limits.max_compute_work_group_invocations),
+        ],
+      ),
+    )
+  ),
+};
+
+# What a dispatch needs: push constants that the layout has, and no more
+# workgroups than the device allows.
+dispatch_allowed (physical_device: vulkan.PhysicalDevice, pushed: Span(u8), groups: Arr(u32, 3)) Result(unit, Text) = (
+  limits = vulkan.get_physical_device_properties(physical_device).limits;
+  allowed(
+    array.span(
+      [
+        past("bytes of push constants", u32(span.len(pushed)), "pipeline layout", push_bytes),
+        past("workgroups along x", groups[0], "maxComputeWorkGroupCount[0]", limits.max_compute_work_group_count[0]),
+        past("workgroups along y", groups[1], "maxComputeWorkGroupCount[1]", limits.max_compute_work_group_count[1]),
+        past("workgroups along z", groups[2], "maxComputeWorkGroupCount[2]", limits.max_compute_work_group_count[2]),
+      ],
+    ),
+  )
+);
+
+# Why `asked` of `what` are too many, where the most that `limit` allows
+# is `most`.
+past (what: Text, asked: u32, limit: Text, most: u32) Option(Text) = if (asked > most) Option(Text).Some { value = fmt("{} {}, past the {} of the {}", asked, what, most, limit) } else Option(Text).None;
+
+# The first of `failures` there is, as an error.
+allowed (failures: Span(Option(Text))) Result(unit, Text) = match (span.find(failures, option.is_some)) {
+  Option(Option(Text)).Some { value } => Result(unit, Text).Err { error = option.unwrap(value) },
+  Option(Option(Text)).None => Result(unit, Text).Ok { value = () },
+};

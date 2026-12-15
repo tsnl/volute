@@ -124,6 +124,8 @@ import {
     shown_ty,
     shown_known,
   }
+  std.hash
+  std.hash { Hash }
   std.math
   std.reflect
   std.span
@@ -385,10 +387,20 @@ Compute = struct { impl workgroups: Workgroups, impl subgroups: Subgroups };
 
 # What runs a shader, with what its pipeline must know of it: a compute
 # stage's workgroup size.
+derive(Eq)
 Stage = enum { Compute { size: Arr(u32, 2) } };
 
-# A stage and what it works out: of a compute stage, its last state.
+# A stage and what it works out: of a compute stage, its last state. Two
+# are equal when they work out the same values in the same stage, so that a
+# pipeline is made once for each.
+derive(Eq)
 Shader = struct { stage: Stage, results: Span(Value) };
+
+impl _ = Hash(Shader) { hash (it) = span.fold(it.results, stage_hash(it.stage), lambda (so_far: u64, result: Value) => hash.mix(so_far, look(result).hash)) };
+
+stage_hash (stage: Stage) u64 = match (stage) {
+  Stage.Compute { size } => hash.mix(u64(size[0]), u64(size[1])),
+};
 
 # The compute stage of `body` in workgroups of `size`, from the stage's
 # entry, given the invocation, which takes the entry as every input of a

@@ -86,9 +86,11 @@ volute_test(
 )
 
 # doc/shader.md's compute kernels: `written_test` checks each module with
-# SPIRV-Tools, and `kernels_test` runs them on the device.
+# SPIRV-Tools, `compute_test` runs them on the device through graph_vulkan,
+# and `square_test` squares numbers as `vulkan`'s GLSL kernel did.
 KERNELS = {
-    "ran": "kernels_test",
+    "ran": "compute_test",
+    "squared": "square_test",
     "written": "written_test",
 }
 
@@ -104,6 +106,7 @@ KERNELS = {
         ],
         deps = [
             ":shader",
+            "//packages/graph_vulkan",
             "//packages/spirv_check",
             "//packages/vulkan",
         ],
