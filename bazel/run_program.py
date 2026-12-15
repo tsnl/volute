@@ -1,12 +1,13 @@
 """Run a Volute program and check how it ends.
 
-    run_program.py PROGRAM [EXPECTED]
-    run_program.py PROGRAM --fails
+    run_program.py PROGRAM EXPECTED [ARGUMENT ...]
+    run_program.py PROGRAM --fails [ARGUMENT ...]
 
 A program passes when it exits 0, prints exactly what the file EXPECTED holds
-(or nothing) and writes nothing to stderr, where the runtime reports a leak.
-With `--fails`, a program passes when it exits with any other status. It runs
-in the test's own empty directory, where it may write files.
+and writes nothing to stderr, where the runtime reports a leak. With
+`--fails`, a program passes when it exits with any other status. It is given
+the ARGUMENTs, and runs in the test's own empty directory, where it may write
+files.
 """
 
 import difflib
@@ -23,23 +24,23 @@ __all__: tuple[str, ...] = ()
 #
 
 
-def main(program: str, *expectation: str) -> str | None:
+def main(program: str, expectation: str, *arguments: str) -> str | None:
     """What went wrong, or nothing."""
     result = subprocess.run(
-        (Path(program).resolve(),),
+        (Path(program).resolve(), *arguments),
         cwd=os.environ["TEST_TMPDIR"],
         capture_output=True,
         text=True,
         encoding="utf-8",
         check=False,
     )
-    if expectation == ("--fails",):
+    if expectation == "--fails":
         if result.returncode == 0:
             return f"{program} exited 0; it should fail"
         if result.returncode == 2 or "leak:" in result.stderr:
             return f"{program} reported a memory leak instead of trapping:\n{result.stderr}"
         return None
-    expected = Path(expectation[0]).read_text(encoding="utf-8") if expectation else ""
+    expected = Path(expectation).read_text(encoding="utf-8")
     return problems(result, expected) or None
 
 

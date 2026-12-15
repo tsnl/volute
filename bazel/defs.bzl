@@ -50,7 +50,7 @@ def volute_cc_library(name, src, entry = "main", deps = [], data = [], **kwargs)
         **kwargs
     )
 
-def volute_test(name, src, out = None, entry = "main", deps = [], data = [], **kwargs):
+def volute_test(name, src, out = None, entry = "main", deps = [], data = [], args = [], **kwargs):
     """A test that runs a program like `volute_binary`'s and checks how it ends.
 
     Args:
@@ -62,6 +62,8 @@ def volute_test(name, src, out = None, entry = "main", deps = [], data = [], **k
       entry: the function the program runs.
       deps: as `volute_binary`'s.
       data: as `volute_binary`'s.
+      args: what the program is given after its own name. Bazel splits them as
+        it splits a test's `args`, as a shell does: `"'two words'"` is one.
       **kwargs: what every test takes, such as `tags`.
     """
     program = name + "_program"
@@ -72,7 +74,7 @@ def volute_test(name, src, out = None, entry = "main", deps = [], data = [], **k
         size = "small",
         srcs = [runner],
         main = runner,
-        args = ["$(rootpath :%s)" % program] + (["$(rootpath %s)" % out] if out else ["--fails"]),
+        args = ["$(rootpath :%s)" % program, "$(rootpath %s)" % out if out else "--fails"] + args,
         data = [":" + program] + ([out] if out else []),
         **kwargs
     )

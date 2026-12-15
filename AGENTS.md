@@ -151,8 +151,8 @@ library (the prelude and `std`), and the packages listed in its `deps`:
     emitted `.ll` with the hermetic clang toolchain (`-mllvm -optimize-regalloc`).
 -   `bazel/BUILD.bazel` — `//bazel:check`, `//bazel:format`, and the 5 platform `config_setting` targets.
 -   `bazel/lint.py` — workspace linter/formatter wrapper invoking `uv`, `ruff`, `basedpyright`, and `volute.formatter`.
--   `bazel/run_program.py` — test harness behind `volute_test` checking stdout, empty stderr, and exit code against
-    a `.out` file (or `--fails`).
+-   `bazel/run_program.py` — test harness behind `volute_test` that runs a program with the test's `args` and checks
+    stdout, empty stderr, and exit code against a `.out` file (or `--fails`).
 -   `MODULE.bazel`, `.bazelrc`, `.bazelversion`, `tools/bazel` (`bazel.bat`) — hermetic Bazel module configuration
     and NixOS/Windows shims.
 -   `third_party/` — Bazel `BUILD` overlays for `@vulkan_headers`, `@volk` and `@stb`.
