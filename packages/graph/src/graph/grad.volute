@@ -23,16 +23,16 @@ grads [T: Type] (loss: Flow(f32), wrts: Span(Flow(T))) Span(Flow(T)) =
   if (numel(look(loss.node).shape) != 1)
     trap()
   else (
-    walk = walked(Walk { seen = the(Map(u64, bool), map.empty()), order = list.empty(Value) }, loss.node);
+    walk = walked(Walk { seen = the(Map(Value, bool), map.empty()), order = list.empty(Value) }, loss.node);
     slopes = list.fold(
       walk.order,
-      map.put(the(Map(u64, Value), map.empty()), look(loss.node).hash, filled(look(loss.node).shape, 1.0)),
+      map.put(the(Map(Value, Value), map.empty()), loss.node, filled(look(loss.node).shape, 1.0)),
       back,
     );
     span.map(
       wrts,
       lambda (wrt: Flow(T)) Flow(T) => flow(
-        match (map.get(slopes, look(wrt.node).hash)) {
+        match (map.get(slopes, wrt.node)) {
           Option(Value).Some { value } => value,
           Option(Value).None => filled(look(wrt.node).shape, 0.0),
         },
@@ -44,20 +44,20 @@ grads [T: Type] (loss: Flow(f32), wrts: Span(Flow(T))) Span(Flow(T)) =
 # Walking back
 #
 # The values that `loss` is made of, each before those it is made of.
-Walk = struct { seen: Map(u64, bool), order: List(Value) };
+Walk = struct { seen: Map(Value, bool), order: List(Value) };
 
 walked (walk: Walk, value: Value) Walk =
-  if (map.has(walk.seen, look(value).hash))
+  if (map.has(walk.seen, value))
     walk
   else match (walk) {
-    Walk { seen, order } => match (span.fold(look(value).inputs, Walk { seen = map.put(seen, look(value).hash, true), order = order }, walked)) {
+    Walk { seen, order } => match (span.fold(look(value).inputs, Walk { seen = map.put(seen, value, true), order = order }, walked)) {
       Walk { seen = after, order = before } => Walk { seen = after, order = list.cons(value, before) },
     },
   };
 
 # `slopes`, with what the slope of `value` adds to that of each value it is
 # made of.
-back (slopes: Map(u64, Value), value: Value) Map(u64, Value) = match (map.get(slopes, look(value).hash)) {
+back (slopes: Map(Value, Value), value: Value) Map(Value, Value) = match (map.get(slopes, value)) {
   Option(Value).None => slopes,
   Option(Value).Some { value = slope } => (
     it = look(value);
@@ -65,15 +65,15 @@ back (slopes: Map(u64, Value), value: Value) Map(u64, Value) = match (map.get(sl
     span.fold(
       span.build(span.len(passed), lambda (index: usize) => index),
       slopes,
-      lambda (so_far: Map(u64, Value), index: usize) => added(so_far, it.inputs[index], passed[index]),
+      lambda (so_far: Map(Value, Value), index: usize) => added(so_far, it.inputs[index], passed[index]),
     )
   ),
 };
 
-added (slopes: Map(u64, Value), to: Value, slope: Value) Map(u64, Value) = map.put(
+added (slopes: Map(Value, Value), to: Value, slope: Value) Map(Value, Value) = map.put(
   slopes,
-  look(to).hash,
-  match (map.get(slopes, look(to).hash)) {
+  to,
+  match (map.get(slopes, to)) {
     Option(Value).Some { value } => mapped_with(Function.Add, value, slope),
     Option(Value).None => slope,
   },

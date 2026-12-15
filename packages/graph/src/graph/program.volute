@@ -1,7 +1,7 @@
 export { Program, Buffer, Source, View, Step, Folding, Expr, of, is_dense, is_given, length, kind_of, gathered, word_from, shown }
 
 import {
-  graph { Value, Node, Op, Scalar, Fold, Function, Custom, Kind, Data, Tensor, alike, look, scalar, fold_of }
+  graph { Value, Node, Op, Scalar, Fold, Function, Custom, Kind, Data, Tensor, look, scalar, fold_of }
   graph.shape
   graph.shape { numel, strides, swapped }
   std.list
@@ -53,8 +53,8 @@ of (outputs: Span(Value)) Program = (
     buffers = list.empty(Buffer),
     count = 0,
     steps = list.empty(Step),
-    views = the(Map(u64, Seen), map.empty()),
-    uses = span.fold(outputs, the(Map(u64, usize), map.empty()), counted),
+    views = the(Map(Value, View), map.empty()),
+    uses = span.fold(outputs, the(Map(Value, usize), map.empty()), counted),
   };
   done = span.fold(
     outputs,
@@ -134,42 +134,31 @@ shown (program: Program) Text = text.joined(
 # Lowering
 #
 # What has been lowered so far: buffers and steps, the last first, the view
-# of each value that has one, by its hash, and how many values use each.
+# of each value that has one, and how many values use each.
 Lowering = struct {
   buffers: List(Buffer),
   count: usize,
   steps: List(Step),
-  views: Map(u64, Seen),
-  uses: Map(u64, usize),
+  views: Map(Value, View),
+  uses: Map(Value, usize),
 };
-
-Seen = struct { value: Value, view: View };
 
 # Something made, and what was lowered to make it.
 With (T: Type) = struct { state: Lowering, it: T };
 
-counted (uses: Map(u64, usize), value: Value) Map(u64, usize) = (
-  it = look(value);
-  before = option.unwrap_or(map.get(uses, it.hash), 0);
-  now = map.put(uses, it.hash, before + 1);
-  if (before > 0) now else span.fold(it.inputs, now, counted)
+counted (uses: Map(Value, usize), value: Value) Map(Value, usize) = (
+  before = option.unwrap_or(map.get(uses, value), 0);
+  now = map.put(uses, value, before + 1);
+  if (before > 0) now else span.fold(look(value).inputs, now, counted)
 );
 
-view_of (state: Lowering, value: Value) With(View) = match (map.get(state.views, look(value).hash)) {
-  Option(Seen).Some { value = seen } => if (alike(seen.value, value)) With(View) { state = state, it = seen.view } else trap(),
-  Option(Seen).None => (
-    made = made_view(state, value);
-    With(View) { state = remembered(made.state, value, made.it), it = made.it }
-  ),
-};
-
-remembered (state: Lowering, value: Value, view: View) Lowering = match (state) {
-  Lowering { buffers, count, steps, views, uses } => Lowering {
-    buffers = buffers,
-    count = count,
-    steps = steps,
-    views = map.put(views, look(value).hash, Seen { value = value, view = view }),
-    uses = uses,
+view_of (state: Lowering, value: Value) With(View) = match (map.get(state.views, value)) {
+  Option(View).Some { value = view } => With(View) { state = state, it = view },
+  Option(View).None => match (made_view(state, value)) {
+    With(View) { state = Lowering { buffers, count, steps, views, uses }, it } => With(View) {
+      state = Lowering { buffers = buffers, count = count, steps = steps, views = map.put(views, value, it), uses = uses },
+      it = it,
+    },
   },
 };
 
@@ -335,7 +324,7 @@ expr_of (fusing: Fusing, value: Value) Fused(Expr) = (
   it = look(value);
   match (it.op) {
     Op.Fill { value = number } => Fused(Expr) { fusing = fusing, it = Expr.Number { value = number } },
-    Op.Map { f } => if (option.unwrap_or(map.get(fusing.state.uses, it.hash), 0) > 1) loaded(fusing, value) else applied(fusing, f, it.inputs),
+    Op.Map { f } => if (option.unwrap_or(map.get(fusing.state.uses, value), 0) > 1) loaded(fusing, value) else applied(fusing, f, it.inputs),
     _ => loaded(fusing, value),
   }
 );

@@ -61,7 +61,6 @@ export {
   mapped,
   mapped_with,
   folded,
-  alike,
   tensor,
   numbers,
 }
@@ -69,6 +68,7 @@ export {
 import {
   graph.shape { numel, broadcast, without_axis, swapped }
   std.hash
+  std.hash { Hash }
   std.list
   std.math
   std.reflect
@@ -290,15 +290,20 @@ inner (T: Type) Span(usize) = match (reflect.of(T)) {
 # Nodes
 #
 # A value is a node: what makes it, the values it is made of, and the shape
-# and kind of its numbers. Two that are made alike of values that are alike
-# have the same hash, by which a value used twice is found to be one.
+# and kind of its numbers. Two that are made alike, of values of the same
+# hashes, are equal, so a value used twice is found to be one.
 Value = struct { held: Arc(Node) };
+
+impl _ = Hash(Value) { hash = stored_hash };
+
+impl _ = Eq(Value) { eq (a, b) = arc.ptr_eq(a.held, b.held) or made_alike(look(a), look(b)) };
 
 # The node that a value is.
 look (value: Value) Node = arc.get(value.held);
 
 Node = struct { op: Op, inputs: Span(Value), shape: Span(usize), kind: Kind, hash: u64 };
 
+derive(Eq)
 Op = enum {
   Param { slot: usize },
   Const { values: Data },
@@ -343,6 +348,8 @@ Fold = struct {
 # Vulkan does is given to `graph.vulkan` under the same name.
 Custom = struct { name: Text, key: u64, run: Option(Host) };
 
+impl _ = Eq(Custom) { eq (a, b) = a.name == b.name and a.key == b.key };
+
 # What an operator makes of its inputs, on the host.
 Host = Pi (inputs: Span(Tensor)) Tensor;
 
@@ -355,20 +362,16 @@ node (op: Op, inputs: Span(Value), dims: Span(usize), of: Kind) Value = Value {
       kind = of,
       hash = span.fold(
         dims,
-        span.fold(inputs, key(op), lambda (so_far: u64, input: Value) => hash.mix(so_far, look(input).hash)),
+        span.fold(inputs, key(op), lambda (so_far: u64, input: Value) => hash.mix(so_far, stored_hash(input))),
         lambda (so_far: u64, extent: usize) => hash.mix(so_far, u64(extent)),
       ),
     },
   ),
 };
 
-# Whether two values are made alike, of values of the same hashes.
-alike (a: Value, b: Value) bool =
-  arc.ptr_eq(a.held, b.held) or (
-    first = look(a);
-    second = look(b);
-    first.hash == second.hash and first.shape == second.shape and first.kind == second.kind and same_op(first.op, second.op) and span.len(first.inputs) == span.len(second.inputs)
-  );
+made_alike (a: Node, b: Node) bool = a.op == b.op and a.shape == b.shape and a.kind == b.kind and span.map(a.inputs, stored_hash) == span.map(b.inputs, stored_hash);
+
+stored_hash (value: Value) u64 = look(value).hash;
 
 reshaped (it: Value, dims: Span(usize)) Value = (
   whole = look(it);
@@ -425,7 +428,7 @@ folded (f: Folder, it: Value, axis: usize) Value = (
 key (op: Op) u64 = match (op) {
   Op.Param { slot } => hash.mix(1, u64(slot)),
   Op.Const { values } => hash.mix(2, data_hash(values)),
-  Op.Fill { value } => hash.mix(3, number_hash(value)),
+  Op.Fill { value } => hash.mix(3, u64(math.f32_bits(value))),
   Op.Map { f } => hash.mix(4, hash.of_bytes(scalar(f).name.bytes)),
   Op.Reduce { f, axis } => hash.mix(hash.mix(5, hash.of_bytes(fold_of(f).name.bytes)), u64(axis)),
   Op.Reshape => 6,
@@ -435,27 +438,8 @@ key (op: Op) u64 = match (op) {
   Op.Custom { op } => hash.mix(hash.mix(10, hash.of_bytes(op.name.bytes)), op.key),
 };
 
-same_op (a: Op, b: Op) bool = match (a) {
-  Op.Param { slot } => match (b) {
-    Op.Param { slot = other } => slot == other,
-    _ => false,
-  },
-  Op.Const { values } => match (b) {
-    Op.Const { values = other } => values == other,
-    _ => false,
-  },
-  Op.Fill { value } => match (b) {
-    Op.Fill { value = other } => value == other,
-    _ => false,
-  },
-  _ => key(a) == key(b),
-};
-
-# A hash need not tell every two numbers apart: `same_op` does.
-number_hash (value: f32) u64 = u64(i64(value * 4096.0));
-
 data_hash (values: Data) u64 = match (values) {
-  Data.F32 { values } => span.fold(values, 1, lambda (so_far: u64, it: f32) => hash.mix(so_far, number_hash(it))),
+  Data.F32 { values } => span.fold(values, 1, lambda (so_far: u64, it: f32) => hash.mix(so_far, u64(math.f32_bits(it)))),
   Data.I32 { values } => span.fold(values, 2, lambda (so_far: u64, it: i32) => hash.mix(so_far, u64(it))),
   Data.U32 { values } => span.fold(values, 3, lambda (so_far: u64, it: u32) => hash.mix(so_far, u64(it))),
 };
@@ -464,8 +448,10 @@ data_hash (values: Data) u64 = match (values) {
 # Functions of numbers
 #
 # A function of numbers that a node may be of, by name.
+derive(Eq)
 Function = enum { Add, Sub, Mul, Div, Max, Gt, Eq, Neg, Exp, Log, Sqrt, Tanh };
 
+derive(Eq)
 Folder = enum { Sum, Max };
 
 # What a function is: each is written once, below.
