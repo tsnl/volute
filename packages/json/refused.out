@@ -28,6 +28,6 @@ tru -> at byte 0: a value
 "a\ -> at byte 3: one of `"\/bfnrtu`
 "a
 b" -> at byte 2: an escape for a control character
-read
-at byte 512: nesting no deeper than 512
-at byte 2560: nesting no deeper than 512
+read read
+at byte 128: nesting no deeper than 128
+at byte 640: nesting no deeper than 128

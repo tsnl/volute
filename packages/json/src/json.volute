@@ -31,7 +31,8 @@ Member = struct { name: Text, value: Json };
 # The value that `source` is, or why it is none: "at byte 812: a `,` or a
 # `}`". In a string, the `\u` escapes of a surrogate pair are one character,
 # and a surrogate without its other half is U+FFFD. Arrays and objects nested
-# deeper than 512 are refused, so that no source runs the reader out of stack.
+# deeper than 128 are refused, so that no source runs the reader out of stack,
+# even in a task of `task.default_stack_size`.
 parse (source: Text) Result(Json, Text) = result.then(
   value_from(source.bytes, spaces_end(source.bytes, 0), 0),
   lambda (it: Read(Json)) => (
@@ -92,7 +93,7 @@ value_from (bytes: Span(u8), at: usize, depth: usize) Result(Read(Json), Text) =
     failed(at, "a value")
 );
 
-deepest = the(usize, 512);
+deepest = the(usize, 128);
 
 as_string (read: Read(Text)) Read(Json) = Read(Json) { value = Json.String { value = read.value }, next = read.next };
 

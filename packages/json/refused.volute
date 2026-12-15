@@ -15,9 +15,10 @@ main () {IO} = (
   # A string that does not end, escapes that are none, and a line's end in a
   # string.
   print(refused(["\"abc", "\"a\\x\"", "\"\\u12g4\"", "\"\\u12\"", "\"a\\", "\"a\nb\""]));
-  # Arrays nested 512 deep, and 513, and objects 513 deep.
-  print(fmt("{}\n{}\n", why_not(json.parse(nested(512, "[", "]"))), why_not(json.parse(nested(513, "[", "]")))));
-  print(fmt("{}\n", why_not(json.parse(nested(513, "{\"a\":", "}")))))
+  # Arrays and objects nested 128 deep, read in a task of
+  # `task.default_stack_size`, and 129 deep.
+  task.run(task.start(lambda () {IO} => print(fmt("{} {}\n", why_not(json.parse(nested(128, "[", "]"))), why_not(json.parse(nested(128, "{\"a\":", "}"))))), task.default_stack_size));
+  print(fmt("{}\n{}\n", why_not(json.parse(nested(129, "[", "]"))), why_not(json.parse(nested(129, "{\"a\":", "}")))))
 );
 
 refused [n: usize] (sources: Arr(Text, n)) Text = text.join_span(span.map(array.span(sources), lambda (source: Text) => fmt("{} -> {}\n", source, why_not(json.parse(source)))));
