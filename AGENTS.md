@@ -108,8 +108,8 @@ Single C11 runtime linked into every Volute executable and `volute_cc_library`:
 
 ### Packages (`packages/`)
 
-Each package is a `volute_library` whose modules live under `src/` and may import only from itself, the prelude,
-and the packages listed in its `deps`:
+Each package is a `volute_library` whose modules live under `src/` and may import only from itself, the standard
+library (the prelude and `std`), and the packages listed in its `deps`:
 
 -   `packages/xml` (`//packages/xml`) — pure Volute XML parser.
 -   `packages/graph` (`//packages/graph`, demo `//packages/graph:demo`, docs in `doc/graph.md`) — values that a
