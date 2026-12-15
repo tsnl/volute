@@ -461,7 +461,8 @@ and a driver where it runs, and no more:
 ```sh
 bazelisk run //packages/vulkan:compute
 bazelisk run //packages/vulkan:picture_drawn
-bazelisk test $(bazelisk query 'attr(tags, "\bgpu\b", tests(//packages/vulkan/...))')
+bazelisk test $(bazelisk query 'attr(tags, "\bgpu\b", tests(//packages/vulkan/...)) except attr(tags, "\brays\b", tests(//...))')
+bazelisk test $(bazelisk query 'attr(tags, "\brays\b", tests(//packages/vulkan/...))')
 ```
 
 The picture is of a triangle, the same whether it is drawn or traced:
@@ -479,10 +480,12 @@ The picture is of a triangle, the same whether it is drawn or traced:
 
 Drawing needs Vulkan 1.3, and tracing a driver with ray tracing pipelines.
 These tests are tagged `manual` and `gpu`: `bazelisk test //...` runs on
-machines with no Vulkan, and the query finds them by the tag. CI runs every
-test tagged `gpu` on Linux with Mesa's lavapipe, a driver that needs no GPU and
-traces rays, under the validation layer. On NixOS the loader is not where a
-program built by Bazel looks, so name it:
+machines with no Vulkan, and the query finds them by the tag. The traced one
+is also tagged `rays`, which the second query finds, for a driver that lists
+`VK_KHR_ray_tracing_pipeline`. CI runs the tests tagged `gpu` on Linux with
+Mesa's lavapipe, a driver that needs no GPU, under the validation layer: those
+also tagged `rays` only where that Mesa traces rays. On NixOS the loader is not
+where a program built by Bazel looks, so name it:
 `--test_env=LD_LIBRARY_PATH=<vulkan-loader>/lib`, or `LD_LIBRARY_PATH` for
 `bazelisk run`. `bazelisk test //packages/vulkan:values_test` needs no driver:
 it looks at what the module has of the registry.

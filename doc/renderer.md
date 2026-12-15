@@ -668,15 +668,22 @@ From C1 the x86_64 Linux job finds GPU tests by tag and runs them on Ubuntu's Me
       # GPU, under the Khronos validation layer and its checks of
       # synchronization. The layer prints what it finds on stdout, which a
       # test compares with its .out. Tests run one at a time, since lavapipe
-      # takes every core.
+      # takes every core. Ray tracing is not required, so a test also tagged
+      # `rays` runs only where this Mesa traces rays.
       - name: Test on lavapipe
         if: matrix.os == 'ubuntu-24.04'
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends libvulkan1 mesa-vulkan-drivers vulkan-tools vulkan-validationlayers
           vulkaninfo --summary
+          if vulkaninfo | grep -q VK_KHR_ray_tracing_pipeline; then
+            gpu_tests='attr(tags, "\bgpu\b", tests(//...))'
+          else
+            echo "::notice::lavapipe has no VK_KHR_ray_tracing_pipeline here: the tests tagged rays were not run"
+            gpu_tests='attr(tags, "\bgpu\b", tests(//...)) except attr(tags, "\brays\b", tests(//...))'
+          fi
           bazelisk test --local_test_jobs=1 --test_env=VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation --test_env=VK_LAYER_VALIDATE_SYNC=1 \
-            $(bazelisk query 'attr(tags, "\bgpu\b", tests(//...))')
+            $(bazelisk query "$gpu_tests")
 ```
 
 H3 adds, after it:
