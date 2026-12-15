@@ -12,8 +12,9 @@ import {
 
 main () {IO} = (
   print(fmt("{}\n", written(read(" [null, true, false, 0, -0, -1.5, 2.5e3, 1E-2, \"\", \"text\", {}, [], {\"a\": [1, {\"b\": \"c\"}]}]\n"))));
-  # Every escape, characters of two, three and four bytes, the halves of a
-  # surrogate pair apart, and characters written as they are.
+  # Every escape, characters of two, three and four bytes with hex digits of
+  # either case, the halves of a surrogate pair apart, and characters written
+  # as they are.
   print(text.joined(span.map(json.items(read(include_str("escapes.json"))), lambda (it: Json) => fmt("{}\n", written(it))), ""));
   scene = read(include_str("scene.gltf"));
   print(fmt("{}\n", json.parse(written(scene)) == Result(Json, Text).Ok { value = scene }));
