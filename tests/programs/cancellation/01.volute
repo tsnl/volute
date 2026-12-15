@@ -5,7 +5,7 @@ abandon = λ (k: Cont(i32)) => (
   ()
 );
 
-holder = λ! () => (
+holder = λ () {IO} => (
   held = fmt("held {}", 1);
   resumed = await abandon();
   unreachable(fmt("{} {}", held, resumed))
@@ -13,4 +13,4 @@ holder = λ! () => (
 
 unreachable = λ (_: Text) unit => trap();
 
-main = λ! () => task.run(task.start(holder, task.default_stack_size));
+main = λ () {IO} => task.run(task.start(holder, task.default_stack_size));

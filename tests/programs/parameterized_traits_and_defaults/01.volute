@@ -6,13 +6,13 @@ impl _ = Convert(i32, Text) { convert = λ (it) => fmt("int({})", it) };
 
 impl _ = Convert(i32, i64) { convert = λ (it) => i64(it) };
 
-convert = λ [T: Type, To: Type, impl c: Convert(T, To)] (it: T) To => c.convert(it);
+convert = λ [T: Type, To: Type] (it: T) {c: Convert(T, To)} To => c.convert(it);
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
 
-main = λ! () => (
+main = λ () {IO} => (
   f1 = the(f32, convert(7));
   f2 = the(f32, convert(8));
   t1 = the(Text, convert(9));

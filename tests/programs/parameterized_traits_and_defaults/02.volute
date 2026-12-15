@@ -12,17 +12,17 @@ impl _ = Combine(Vec2, Vec2, f32) {
   combine = λ (a, b) => a.x * b.x + a.y * b.y,
 };
 
-combine = λ [T: Type, Rhs: Type, Out: Type, impl c: Combine(T, Rhs, Out)] (it: T, other: Rhs) Out => c.combine(it, other);
+combine = λ [T: Type, Rhs: Type, Out: Type] (it: T, other: Rhs) {c: Combine(T, Rhs, Out)} Out => c.combine(it, other);
 
-double_combine = λ [T: Type, impl c: Combine(T, T, T)] (x: T) T => combine(x, x);
+double_combine = λ [T: Type] (x: T) {c: Combine(T, T, T)} T => combine(x, x);
 
-scale = λ [T: Type, impl c: Combine(T, f32, T)] (x: T, s: f32) T => combine(x, s);
+scale = λ [T: Type] (x: T, s: f32) {c: Combine(T, f32, T)} T => combine(x, s);
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
 
-main = λ! () => (
+main = λ () {IO} => (
   v = Vec2 { x = 2.0, y = 3.0 };
   scaled = combine(v, 4.0);
   ufcs = combine(v, 3.0);

@@ -17,7 +17,7 @@ value_or = λ [T: Type] (it: Tree(T), other: T) T => match (it) {
 
 Shown = λ (T: Type) => struct { value: T };
 
-make_shown = λ [T: Type, impl _: Display(T)] (value: T) Shown(T) => Shown(T) { value = value };
+make_shown = λ [T: Type] (value: T) {_: Display(T)} Shown(T) => Shown(T) { value = value };
 
 Pair = λ (A: Type, B: Type) => struct { a: A, b: B };
 
@@ -29,8 +29,8 @@ zero_bools = λ () Pair(bool, bool) => Pair(bool, bool) { a = false, b = false }
 
 Plain = struct {};
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
 
-main = λ! () => show(box_get(make_box(the(i64, 5))));
+main = λ () {IO} => show(box_get(make_box(the(i64, 5))));

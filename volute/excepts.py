@@ -52,13 +52,14 @@ class InternalError(CompilerError):
 
 
 type DiagnosticId = Literal[
+    "ambiguous-field",
     "argument-count",
     "array-too-long",
     "bound-cycle",
     "cannot-infer",
     "comptime-cycle",
+    "context-escape",
     "duplicate-name",
-    "effect-in-pure",
     "extern-signature",
     "extern-struct-construction",
     "field-mismatch",

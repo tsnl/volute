@@ -11,7 +11,7 @@ blow_stack = λ (n: i64) i64 => (
   )
 );
 
-main = λ! () => task.run(
+main = λ () {IO} => task.run(
   task.start(
     λ () => (
       _ = blow_stack(5000);

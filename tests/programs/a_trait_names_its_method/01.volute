@@ -2,12 +2,12 @@ A = λ (T: Type) => struct { name: Π (it: T) Text };
 
 B = λ (T: Type) => struct { name: Π (it: T) Text };
 
-name_a = λ [T: Type, impl a: A(T)] (it: T) Text => a.name(it);
+name_a = λ [T: Type] (it: T) {a: A(T)} Text => a.name(it);
 
-name_b = λ [T: Type, impl b: B(T)] (it: T) Text => b.name(it);
+name_b = λ [T: Type] (it: T) {b: B(T)} Text => b.name(it);
 
 # A's default method, with a type parameter of its own.
-twice = λ [T: Type, U: Type, impl _: A(T)] (_: T, value: U) U => value;
+twice = λ [T: Type, U: Type] (_: T, value: U) {_: A(T)} U => value;
 
 S = struct {};
 
@@ -15,13 +15,13 @@ impl _ = A(S) { name = λ (_) => "a" };
 
 impl _ = B(S) { name = λ (_) => "b" };
 
-both = λ [T: Type, impl a: A(T), impl b: B(T)] (value: T) Text => text.concat(a.name(value), b.name(value));
+both = λ [T: Type] (value: T) {a: A(T), b: B(T)} Text => text.concat(a.name(value), b.name(value));
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
 
-main = λ! () => (
+main = λ () {IO} => (
   show(fmt("{}{}{}", name_a(S {}), name_b(S {}), both(S {})));
   show(twice(S {}, 7));
   show(twice(S {}, 8))

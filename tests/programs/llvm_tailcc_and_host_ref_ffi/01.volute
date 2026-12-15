@@ -1,5 +1,5 @@
 value = λ () i8 => i8(0) - i8(1);
 
-main = λ! () => print(fmt("{}\n", value()));
+main = λ () {IO} => print(fmt("{}\n", value()));
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";

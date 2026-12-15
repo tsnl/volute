@@ -32,9 +32,9 @@ impl _ = λ [k: i32] => Scale(i32, k) { scaled = λ (it) => it * k, tag = array.
 impl _ = λ [b: i32] => AddBias(i32, b, i32) { biased = λ (it) => it + b, tag = array.fill(usize(b), ()) };
 
 # The factor is given first, and the instance for it is then found.
-scaled = λ (k: i32) => λ [T: Type, impl s: Scale(T, k)] => λ (it: T) i32 => s.scaled(it);
+scaled = λ (k: i32) => λ [T: Type] {s: Scale(T, k)} => λ (it: T) i32 => s.scaled(it);
 
-biased = λ (b: i32) => λ [T: Type, Out: Type, impl s: AddBias(T, b, Out)] => λ (it: T) Out => s.biased(it);
+biased = λ (b: i32) => λ [T: Type, Out: Type] {s: AddBias(T, b, Out)} => λ (it: T) Out => s.biased(it);
 
 Flag = λ (on: bool) => struct { tag: Phantom(on) };
 
@@ -52,11 +52,11 @@ dot_from = λ [n: usize] (a: Buf(i32, n), b: Buf(i32, n), i: usize, total: i32) 
 
 dot = λ [n: usize] (a: Buf(i32, n), b: Buf(i32, n)) i32 => dot_from(a, b, 0, 0);
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
 
-main = λ! () => (
+main = λ () {IO} => (
   a = Buf(i32, 3) { data = [1, 2, 3] };
   b = Buf(i32, 1 + 2) { data = [4, 5, 6] };
   t1 = tagged(i32, 9, 5);

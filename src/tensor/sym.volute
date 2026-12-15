@@ -34,12 +34,12 @@ grads = λ (_: Tracer, loss: Sym, wrts: Span(Sym)) Span(Sym) =>
     collect(wrts, adjoints, span.alloc(span.len(wrts), loss), 0)
   );
 
-eval = λ [T: Type, C: Type, impl tn: Tensor(T), impl cx: TensorContext(C, T)] (
+eval = λ [T: Type, C: Type] (
   _: Tracer,
   ctx: C,
   outputs: Span(Sym),
   inputs: Span(T),
-) Span(T) => (
+) {tn: Tensor(T), cx: TensorContext(C, T)} Span(T) => (
   n_out = span.len(outputs);
   if (n_out == 0)
     span.empty()
@@ -51,12 +51,12 @@ eval = λ [T: Type, C: Type, impl tn: Tensor(T), impl cx: TensorContext(C, T)] (
   )
 );
 
-eval_one = λ [T: Type, C: Type, impl tn: Tensor(T), impl cx: TensorContext(C, T)] (
+eval_one = λ [T: Type, C: Type] (
   _: Tracer,
   ctx: C,
   output: Sym,
   inputs: Span(T),
-) T => (
+) {tn: Tensor(T), cx: TensorContext(C, T)} T => (
   nodes = topo_order_one(output);
   vals = eval_topo(ctx, nodes, inputs, span.alloc(span.len(nodes), Option(T).None), 0);
   unwrap_val(vals[span.len(nodes) - 1])
@@ -425,13 +425,13 @@ collect_eval = λ [T: Type] (
   k: usize,
 ) Span(T) => if (k >= span.len(outputs)) out else collect_eval(nodes, vals, outputs, span.set(out, k, val_of(nodes, vals, outputs[k])), k + 1);
 
-eval_topo = λ [T: Type, C: Type, impl tn: Tensor(T), impl cx: TensorContext(C, T)] (
+eval_topo = λ [T: Type, C: Type] (
   ctx: C,
   nodes: Span(Sym),
   inputs: Span(T),
   vals: Span(Option(T)),
   i: usize,
-) Span(Option(T)) =>
+) {tn: Tensor(T), cx: TensorContext(C, T)} Span(Option(T)) =>
   if (i >= span.len(nodes))
     vals
   else (

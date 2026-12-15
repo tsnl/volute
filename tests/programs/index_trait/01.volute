@@ -8,16 +8,16 @@ impl _ = Index(PairMap, Text, Option(i32)) {
   index = λ (it, key) => if (it.has0 and it.k0 == key) Option(i32).Some { value = it.v0 } else Option(i32).None,
 };
 
-read = λ [C: Type, impl i: Index(C, Text, Option(i32))] (m: C, key: Text) i32 => match (m[key]) {
+read = λ [C: Type] (m: C, key: Text) {i: Index(C, Text, Option(i32))} i32 => match (m[key]) {
   Option(i32).Some { value } => value,
   Option(i32).None => -1,
 };
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
 
-main = λ! () => (
+main = λ () {IO} => (
   m = empty();
   before = read(m, "x");
   m = set(m, "x", 42);

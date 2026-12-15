@@ -1,9 +1,9 @@
 # What every module sees without importing it.
 
-export { Option, Result, phantom, trap, the, trust, print, Index, Eq, Ord, Add, Sub, Mul, Div, Rem, Neg, Not, BitNot, BitAnd, BitOr, BitXor, Shl, Shr, Text, Display, Task, arc, array, cont, span, task, text }
+export { Pure, Option, Result, phantom, trap, the, trust, print, Index, Eq, Ord, Add, Sub, Mul, Div, Rem, Neg, Not, BitNot, BitAnd, BitOr, BitXor, Shl, Shr, Text, Display, Task, arc, array, cont, span, task, text }
 
 import {
-  prelude.core { Option, Result, phantom, trap, the, trust, Index, Eq, Ord, Add, Sub, Mul, Div, Rem, Neg, Not, BitNot, BitAnd, BitOr, BitXor, Shl, Shr }
+  prelude.core { Pure, Option, Result, phantom, trap, the, trust, Index, Eq, Ord, Add, Sub, Mul, Div, Rem, Neg, Not, BitNot, BitAnd, BitOr, BitXor, Shl, Shr }
   prelude.text { Text, Display, print }
   prelude.task { Task }
   prelude.arc

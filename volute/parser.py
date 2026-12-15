@@ -279,19 +279,23 @@ def resolve_includes(expr: ast.ExprNode, file: source.File) -> ast.ExprNode:
             | ast.IncludeBytesExpr()
         ):
             return expr
-        case ast.LambdaExpr(square=square, round=round_, result=result, body=body):
+        case ast.LambdaExpr(
+            square=square, round=round_, curly=curly, result=result, body=body
+        ):
             return replace(
                 expr,
                 square=resolve_params(square, file),
                 round=resolve_params(round_, file) if round_ is not None else None,
+                curly=resolve_params(curly, file) if curly is not None else None,
                 result=resolve_includes(result, file) if result is not None else None,
                 body=resolve_includes(body, file),
             )
-        case ast.PiExpr(square=square, round=round_, result=result):
+        case ast.PiExpr(square=square, round=round_, curly=curly, result=result):
             return replace(
                 expr,
                 square=resolve_params(square, file),
                 round=resolve_params(round_, file) if round_ is not None else None,
+                curly=resolve_params(curly, file),
                 result=resolve_includes(result, file),
             )
         case ast.CallExpr(function=function, arguments=arguments):
@@ -620,7 +624,7 @@ class Builder:
                     loc=loc,
                     square=self._square_pack(node),
                     round=self._round_pack(node),
-                    is_effectful=node.child_by_field_name("effect") is not None,
+                    curly=self._curly_pack(node),
                     result=self.build_expr(result) if result is not None else None,
                     body=self.build_expr(self._required(node, "body")),
                 )
@@ -629,7 +633,7 @@ class Builder:
                     loc=loc,
                     square=self._square_pack(node),
                     round=self._round_pack(node),
-                    is_effectful=node.child_by_field_name("effect") is not None,
+                    curly=self._curly_pack(node) or (),
                     result=self.build_expr(self._required(node, "result")),
                 )
             case "if_expr":
@@ -854,6 +858,12 @@ class Builder:
             return None
         return tuple(self._param(p) for p in pack.children_by_field_name("param"))
 
+    def _curly_pack(self, node: tree_sitter.Node) -> tuple[ast.Param, ...] | None:
+        pack = node.child_by_field_name("curly")
+        if pack is None:
+            return None
+        return tuple(self._curly_param(p) for p in pack.children_by_field_name("param"))
+
     def _param(self, node: tree_sitter.Node) -> ast.Param:
         name_node = self._required(node, "name")
         type_node = node.child_by_field_name("type")
@@ -861,7 +871,19 @@ class Builder:
             loc=self.loc(node),
             name=node_text(name_node) if name_node.type == "name" else None,
             type=self.build_expr(type_node) if type_node is not None else None,
-            is_impl=node.child_by_field_name("impl") is not None,
+        )
+
+    def _curly_param(self, node: tree_sitter.Node) -> ast.Param:
+        name_node = node.child_by_field_name("name")
+        type_node = self._required(node, "type")
+        return ast.Param(
+            loc=self.loc(node),
+            name=(
+                node_text(name_node)
+                if name_node is not None and name_node.type == "name"
+                else None
+            ),
+            type=self.build_expr(type_node),
         )
 
     def _field_decls(self, node: tree_sitter.Node) -> tuple[ast.FieldDecl, ...]:
@@ -931,23 +953,17 @@ def derive_instance(
     assert binding.name is not None
     target: ast.ExprNode = ast.NameExpr(loc=loc, name=binding.name)
     params: list[ast.Param] = []
+    implicits: list[ast.Param] = []
     data = binding.value
     while isinstance(data, ast.LambdaExpr):
         for p in data.square:
-            params.append(
-                ast.Param(loc=loc, name=p.name, type=p.type, is_impl=p.is_impl)
-            )
-            if (
-                not p.is_impl
-                and isinstance(p.type, ast.NameExpr)
-                and p.type.name == "Type"
-            ):
-                params.append(
+            params.append(ast.Param(loc=loc, name=p.name, type=p.type))
+            if isinstance(p.type, ast.NameExpr) and p.type.name == "Type":
+                implicits.append(
                     ast.Param(
                         loc=loc,
-                        name=f"$eq_{require_name(p)}",
+                        name=None,
                         type=class_of(loc, class_name, require_name(p)),
-                        is_impl=True,
                     )
                 )
         if data.round is not None:
@@ -961,14 +977,15 @@ def derive_instance(
             for p in data.round:
                 params.append(ast.Param(loc=loc, name=p.name, type=p.type))
                 if isinstance(p.type, ast.NameExpr) and p.type.name == "Type":
-                    params.append(
+                    implicits.append(
                         ast.Param(
                             loc=loc,
-                            name=f"$eq_{require_name(p)}",
+                            name=None,
                             type=class_of(loc, class_name, require_name(p)),
-                            is_impl=True,
                         )
                     )
+        if data.curly:
+            implicits.extend(data.curly)
         data = data.body
     match data:
         case ast.StructExpr(fields=fields):
@@ -1008,9 +1025,15 @@ def derive_instance(
             ),
         ),
     )
-    if not params:
+    if not params and not implicits:
         return instance
-    return ast.LambdaExpr(loc=loc, square=tuple(params), round=None, body=instance)
+    return ast.LambdaExpr(
+        loc=loc,
+        square=tuple(params),
+        round=None,
+        curly=tuple(implicits) if implicits else None,
+        body=instance,
+    )
 
 
 def require_name(param: ast.Param) -> str:

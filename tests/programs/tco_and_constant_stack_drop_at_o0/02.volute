@@ -2,11 +2,11 @@ even = λ (n: i64, buf: Span(i64)) i64 => if (n == 0) buf[0] else odd(n - 1, buf
 
 odd = λ (n: i64, buf: Span(i64), a: i64, b: i64) i64 => if (n == 0) a + b else even(n - 1, span.set(buf, 0, buf[0] + a));
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
 
-main = λ! () => (
+main = λ () {IO} => (
   b = span.alloc(1, the(i64, 10));
   show(even(1000000, b))
 );

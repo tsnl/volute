@@ -99,24 +99,41 @@ class ParserTests(unittest.TestCase):
 
     def test_functions_and_function_types(self) -> None:
         function = expect(
-            parse_expr("λ [T: Type, impl s: Shape(T)] (shape: T, _: i32) Text => s"),
+            parse_expr(
+                "λ [T: Type] (shape: T, _: i32) {s: Shape(T)} Text => s.area(shape)"
+            ),
             ast.LambdaExpr,
         )
         self.assertEqual(
-            [(p.name, p.is_impl, p.type is not None) for p in function.square],
-            [("T", False, True), ("s", True, True)],
+            [(p.name, p.type is not None) for p in function.square],
+            [("T", True)],
         )
         assert function.round is not None
         self.assertEqual(
-            [(p.name, p.is_impl, p.type is not None) for p in function.round],
-            [("shape", False, True), (None, False, True)],
+            [(p.name, p.type is not None) for p in function.round],
+            [("shape", True), (None, True)],
+        )
+        assert function.curly is not None
+        self.assertEqual(
+            [(p.name, p.type is not None) for p in function.curly],
+            [("s", True)],
         )
         self.assertEqual(name_of(function.result), "Text")
         # A function with only a square pack is a value for each choice of
         # its arguments.
         square_only = expect(parse_expr("λ [T: Type] => Box(T)"), ast.LambdaExpr)
         self.assertIsNone(square_only.round)
+        self.assertIsNone(square_only.curly)
         self.assertIsNone(square_only.result)
+        # Conditional global instance: square + curly pack, no round pack.
+        conditional = expect(
+            parse_expr("λ [T: Type] {Shape(T)} => Shape(Box(T))"), ast.LambdaExpr
+        )
+        self.assertIsNone(conditional.round)
+        assert conditional.curly is not None
+        self.assertEqual(
+            [(p.name, p.type is not None) for p in conditional.curly], [(None, True)]
+        )
         # After a square pack, a parenthesis opens the round pack.
         nullary = expect(parse_expr("λ [T: Type] () => 1"), ast.LambdaExpr)
         self.assertEqual(nullary.round, ())
@@ -129,20 +146,25 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(name_of(expect(pi.result, ast.PiExpr).result), "bool")
         curried = expect(parse_expr("λ (E: Type) => λ (A: Type) => E"), ast.LambdaExpr)
         self.assertIsInstance(curried.body, ast.LambdaExpr)
-        # `!` after the letter says that a call may have an effect.
-        self.assertFalse(function.is_effectful or pi.is_effectful)
+        # Curly packs carry implicit context requirements (traits and effects).
+        self.assertEqual(pi.curly, ())
         effectful = expect(
-            parse_expr("λ! [T: Type] (f: Π! (x: T) unit, x: T) => f(x)"), ast.LambdaExpr
+            parse_expr(
+                "λ [T: Type] (f: Π (x: T) {E | IO} unit, x: T) {E | IO} => f(x)"
+            ),
+            ast.LambdaExpr,
         )
-        self.assertTrue(effectful.is_effectful)
+        assert effectful.curly is not None
+        self.assertEqual(len(effectful.curly), 1)
+        self.assertIsInstance(effectful.curly[0].type, ast.BinaryExpr)
         self.assertEqual([p.name for p in effectful.square], ["T"])
         assert effectful.round is not None
         self.assertEqual([p.name for p in effectful.round], ["f", "x"])
         handed = expect(effectful.round[0].type, ast.PiExpr)
-        self.assertTrue(handed.is_effectful)
-        # It is the function's, not its body's: `!x` is still `not`.
+        self.assertEqual(len(handed.curly), 1)
+        # `!x` is still `not`.
         negated = expect(parse_expr("λ (x: bool) => !x"), ast.LambdaExpr)
-        self.assertFalse(negated.is_effectful)
+        self.assertIsNone(negated.curly)
         self.assertIsInstance(negated.body, ast.UnaryExpr)
 
     def test_structs_enums_and_externs(self) -> None:
@@ -286,10 +308,9 @@ class ParserTests(unittest.TestCase):
         # A type that takes arguments needs an instance for each `Type` one.
         generic = expect(pair_eq.value, ast.LambdaExpr)
         self.assertIsNone(generic.round)
-        self.assertEqual(
-            [(p.name, p.is_impl) for p in generic.square],
-            [("A", False), ("$eq_A", True), ("n", False)],
-        )
+        self.assertEqual([p.name for p in generic.square], ["A", "n"])
+        assert generic.curly is not None
+        self.assertEqual([p.name for p in generic.curly], [None])
         compared = expect(shape_eq.value, ast.ConstructionExpr).fields[0].value
         self.assertIsInstance(expect(compared, ast.LambdaExpr).body, ast.MatchExpr)
         with self.assertRaises(UserError) as raised:
@@ -547,7 +568,7 @@ class ParserTests(unittest.TestCase):
                 "export { n }\nn = 7;\n", encoding="utf-8"
             )
             ok_entry.write_text(
-                'import { m.v { n } }\nmain = λ! () => print(fmt("{}\\n", n));\n',
+                'import { m.v { n } }\nmain = λ () {IO} => print(fmt("{}\\n", n));\n',
                 encoding="utf-8",
             )
             bad_out = run_cli(root, "compile", str(ok_entry), "-o", ".")

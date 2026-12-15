@@ -22,6 +22,7 @@ from .source import Loc
 __all__ = [
     "BOOL",
     "BYTES",
+    "IO",
     "NEVER",
     "SCALARS",
     "TYPE",
@@ -42,6 +43,7 @@ __all__ = [
     "FieldDecl",
     "If",
     "Incomplete",
+    "Join",
     "Lam",
     "LamValue",
     "Let",
@@ -69,6 +71,7 @@ __all__ = [
     "Project",
     "Same",
     "SameFailed",
+    "Split",
     "StaticTrap",
     "Supplied",
     "Term",
@@ -79,6 +82,7 @@ __all__ = [
     "Var",
     "Verdict",
     "With",
+    "and_type",
     "apply",
     "apply_primitive",
     "array_type",
@@ -93,8 +97,12 @@ __all__ = [
     "force",
     "free_names",
     "function_type",
+    "is_and",
+    "is_io",
     "is_static_only",
     "is_type_former",
+    "is_unit",
+    "is_zero_context",
     "key_of",
     "lookup",
     "lookup_opt",
@@ -105,6 +113,7 @@ __all__ = [
     "quote",
     "round_float",
     "scalar_name",
+    "split_params",
     "unary_primitive",
     "unify",
 ]
@@ -151,6 +160,32 @@ def evaluate(term: Term, env: Env) -> Value:
             )
         case Project(receiver=receiver, index=index):
             return project(evaluate(receiver, env), index)
+        case Join(left_type=lt, right_type=rt, left=left, right=right):
+            lv = force(evaluate(lt, env))
+            rv = force(evaluate(rt, env))
+            if is_unit(lv) and is_unit(rv):
+                return Lit(None, "unit")
+            if is_unit(lv):
+                return evaluate(right, env)
+            if is_unit(rv):
+                return evaluate(left, env)
+            return MakeValue(
+                and_type(lv, rv), 0, (evaluate(left, env), evaluate(right, env))
+            )
+        case Split(left_type=lt, right_type=rt, receiver=receiver, side=side):
+            lv = force(evaluate(lt, env))
+            rv = force(evaluate(rt, env))
+            if is_unit(lv) and is_unit(rv):
+                return Lit(None, "unit")
+            if is_unit(lv):
+                return Lit(None, "unit") if side == 0 else evaluate(receiver, env)
+            if is_unit(rv):
+                return evaluate(receiver, env) if side == 0 else Lit(None, "unit")
+            if (side == 0 and is_zero_context(lv)) or (
+                side == 1 and is_zero_context(rv)
+            ):
+                return Lit(None, "unit")
+            return project(evaluate(receiver, env), side)
         case Let(name=name, value=value, body=body):
             return evaluate(body, bind(env, name, evaluate(value, env)))
         case If(condition=condition, consequence=consequence, alternative=alternative):
@@ -401,7 +436,10 @@ def key_of_at(value: Value, depth: int, bound: Mapping[Name, int]) -> object:
             next_bound = dict(bound)
             cur = depth
             for param in node.params:
-                ptype = evaluate(param.type, inner)
+                ptype = force(evaluate(param.type, inner))
+                if param.is_impl and is_unit(ptype):
+                    inner = bind(inner, param.name, Lit(None, "unit"))
+                    continue
                 param_keys.append(
                     (
                         param.is_square,
@@ -456,6 +494,8 @@ def describe(value: Value) -> str:
                 return name
             if primitive is TYPE_PRIMITIVES["Phantom"] and len(arguments) == 2:
                 return f"Phantom({describe(arguments[1])})"
+            if primitive is TYPE_PRIMITIVES["And"] and len(arguments) == 2:
+                return f"{describe(arguments[0])} | {describe(arguments[1])}"
             return f"{name}({', '.join(describe(a) for a in arguments)})"
         case DataValue(node=node, env=env):
             return node.name + describe_packs(node.maker, env)
@@ -592,15 +632,12 @@ class Param:
 @dataclass(frozen=True, eq=False, slots=True)
 class Pi:
     """A function type over one list of parameters: the square pack's, whose
-    arguments a call never writes, then the round pack's. A call of an
-    effectful function may do what its result does not show, so it happens
-    only while the program runs, and only where another effectful function
-    calls it."""
+    arguments a call never writes, then the round pack's, then an optional
+    implicit context parameter (`is_impl=True`)."""
 
     params: tuple[Param, ...]
     result: Term
     has_round_pack: bool = True
-    is_effectful: bool = False
 
 
 @dataclass(eq=False, slots=True)
@@ -615,12 +652,11 @@ class Lam:
 
 @dataclass(frozen=True, eq=False, slots=True)
 class App:
-    """A call. `is_effectful` is what the type of `function` says of it."""
+    """A call."""
 
     function: Term
     arguments: tuple[Term, ...]
     loc: Loc | None = None
-    is_effectful: bool = False
 
 
 @dataclass(frozen=True, eq=False, slots=True)
@@ -667,6 +703,26 @@ class Project:
 
     receiver: Term
     index: int
+
+
+@dataclass(frozen=True, eq=False, slots=True)
+class Join:
+    """Build a value of `And(left_type, right_type)`, collapsing `unit` halves."""
+
+    left_type: Term
+    right_type: Term
+    left: Term
+    right: Term
+
+
+@dataclass(frozen=True, eq=False, slots=True)
+class Split:
+    """Project side `0` or `1` of `And(left_type, right_type)`, collapsing `unit` halves."""
+
+    left_type: Term
+    right_type: Term
+    receiver: Term
+    side: Literal[0, 1]
 
 
 @dataclass(frozen=True, eq=False, slots=True)
@@ -744,6 +800,8 @@ type Term = (
     | Data
     | Make
     | Project
+    | Join
+    | Split
     | Match
     | If
     | Let
@@ -1100,6 +1158,15 @@ def collect_free(term: Term, bound: frozenset[Name], found: dict[Name, None]) ->
                 collect_free(item, bound, found)
         case Project(receiver=receiver):
             collect_free(receiver, bound, found)
+        case Join(left_type=lt, right_type=rt, left=left, right=right):
+            collect_free(lt, bound, found)
+            collect_free(rt, bound, found)
+            collect_free(left, bound, found)
+            collect_free(right, bound, found)
+        case Split(left_type=lt, right_type=rt, receiver=receiver):
+            collect_free(lt, bound, found)
+            collect_free(rt, bound, found)
+            collect_free(receiver, bound, found)
         case Match(scrutinee=scrutinee, arms=arms):
             collect_free(scrutinee, bound, found)
             for arm in arms:
@@ -1398,6 +1465,15 @@ def unify_captures(
     )
 
 
+def split_params(
+    params: tuple[Param, ...],
+) -> tuple[tuple[Param, ...], Param | None]:
+    """Split a function's parameters into `(regular, context)`."""
+    if params and params[-1].is_impl:
+        return params[:-1], params[-1]
+    return params, None
+
+
 def unify_function_types(
     left: PiValue,
     right: PiValue,
@@ -1405,16 +1481,14 @@ def unify_function_types(
     forbidden: frozenset[Name] = frozenset(),
 ) -> Verdict:
     a, b = left.node, right.node
-    if (len(a.params), a.has_round_pack, a.is_effectful) != (
-        len(b.params),
-        b.has_round_pack,
-        b.is_effectful,
-    ):
+    a_regular, a_impl = split_params(a.params)
+    b_regular, b_impl = split_params(b.params)
+    if (len(a_regular), a.has_round_pack) != (len(b_regular), b.has_round_pack):
         return Verdict.DIFFERENT
     verdict = Verdict.EQUAL
     left_env, right_env = left.env, right.env
     inner_forbidden = forbidden
-    for p, q in zip(a.params, b.params, strict=True):
+    for p, q in zip(a_regular, b_regular, strict=True):
         if (p.is_square, p.is_impl, p.name.is_static) != (
             q.is_square,
             q.is_impl,
@@ -1433,6 +1507,24 @@ def unify_function_types(
         inner_forbidden = inner_forbidden | {variable.name}
         left_env = bind(left_env, p.name, variable)
         right_env = bind(right_env, q.name, variable)
+    a_ctx = evaluate(a_impl.type, left_env) if a_impl is not None else UNIT
+    b_ctx = evaluate(b_impl.type, right_env) if b_impl is not None else UNIT
+    match unify(a_ctx, b_ctx, trail, inner_forbidden):
+        case Verdict.DIFFERENT:
+            return Verdict.DIFFERENT
+        case Verdict.STUCK:
+            verdict = Verdict.STUCK
+        case Verdict.EQUAL:
+            pass
+    if a_impl is not None or b_impl is not None:
+        ctx_param = a_impl if a_impl is not None else b_impl
+        assert ctx_param is not None
+        variable = fresh_variable(ctx_param.name, a_ctx)
+        inner_forbidden = inner_forbidden | {variable.name}
+        if a_impl is not None:
+            left_env = bind(left_env, a_impl.name, variable)
+        if b_impl is not None:
+            right_env = bind(right_env, b_impl.name, variable)
     result = unify(
         evaluate(a.result, left_env),
         evaluate(b.result, right_env),
@@ -1509,8 +1601,10 @@ def static_only(type_: Value, active: list[tuple[Data, Env]]) -> bool:
         case PrimValue(primitive=primitive, arguments=arguments):
             if primitive is TYPE.primitive:
                 return True
-            if primitive is TYPE_PRIMITIVES["Phantom"]:
+            if primitive is TYPE_PRIMITIVES["Phantom"] or primitive is IO.primitive:
                 return False
+            if primitive is TYPE_PRIMITIVES["And"]:
+                return any(static_only(a, active) for a in arguments)
             return any(static_only(a, active) for a in arguments[:1])
         case PiValue(node=node, env=env):
             if any(p.is_square or p.name.is_static for p in node.params):
@@ -1576,16 +1670,21 @@ def describe_function_type(node: Pi, env: Env) -> str:
     inner, variables, types = open_params(node.params, env)
     square: list[str] = []
     round_: list[str] = []
+    curly: list[str] = []
     for param, variable, type_ in zip(node.params, variables, types, strict=True):
-        written = f"{variable.name.text}: {describe(type_)}"
         if param.is_impl:
-            written = "impl " + written
-        (square if param.is_square else round_).append(written)
-    packs = (f"[{', '.join(square)}] " if square else "") + (
-        f"({', '.join(round_)}) " if node.has_round_pack else ""
+            if not is_unit(type_):
+                curly.append(describe(type_))
+        elif param.is_square:
+            square.append(f"{variable.name.text}: {describe(type_)}")
+        else:
+            round_.append(f"{variable.name.text}: {describe(type_)}")
+    packs = (
+        (f"[{', '.join(square)}] " if square else "")
+        + (f"({', '.join(round_)}) " if node.has_round_pack else "")
+        + (f"{{{', '.join(curly)}}} " if curly else "")
     )
-    binder = "Π!" if node.is_effectful else "Π"
-    return f"{binder} {packs}{describe(evaluate(node.result, inner))}"
+    return f"Π {packs}{describe(evaluate(node.result, inner))}"
 
 
 def describe_made(type_: Value, case: int, fields: tuple[Value, ...]) -> str:
@@ -1628,6 +1727,41 @@ def builtin_type(name: str) -> PrimValue:
 
 def array_type(element: Value, length: Value) -> PrimValue:
     return PrimValue(TYPE_PRIMITIVES["Arr"], (element, length))
+
+
+def and_type(left: Value, right: Value) -> Value:
+    """Combine two context types with rightward precedence, erasing `unit` (`Pure`)."""
+    return apply_primitive(TYPE_PRIMITIVES["And"], (left, right))
+
+
+def is_unit(value: Value) -> bool:
+    value = force(value)
+    return isinstance(value, PrimValue) and value.primitive is UNIT.primitive
+
+
+def is_io(value: Value) -> bool:
+    value = force(value)
+    return isinstance(value, PrimValue) and value.primitive is IO.primitive
+
+
+def is_and(value: Value) -> bool:
+    value = force(value)
+    return (
+        isinstance(value, PrimValue)
+        and value.primitive is TYPE_PRIMITIVES["And"]
+        and len(value.arguments) == 2
+    )
+
+
+def is_zero_context(value: Value) -> bool:
+    """Whether `value` is a zero-sized context type (`Pure`, `IO`, or combinations
+    thereof) that needs no run-time storage or calling-convention argument."""
+    value = force(value)
+    if is_unit(value) or is_io(value):
+        return True
+    if isinstance(value, PrimValue) and value.primitive is TYPE_PRIMITIVES["And"]:
+        return all(is_zero_context(a) for a in value.arguments)
+    return False
 
 
 def function_type(params: tuple[Value, ...], result: Value) -> PiValue:
@@ -1721,12 +1855,14 @@ TYPE_ARITY = {
     "bool": 0,
     "unit": 0,
     "never": 0,
+    "IO": 0,
     "Arr": 2,
     "Arc": 1,
     "Span": 1,
     "Ptr": 1,
     "Cont": 1,
     "Phantom": 2,
+    "And": 2,
 }
 
 TYPE_PRIMITIVES = {name: TypeFormer(name) for name in TYPE_ARITY}
@@ -1741,6 +1877,7 @@ TYPE = builtin_type("Type")
 BOOL = builtin_type("bool")
 UNIT = builtin_type("unit")
 NEVER = builtin_type("never")
+IO = builtin_type("IO")
 USIZE = builtin_type("usize")
 BYTES: Bytes = "bytes"
 
@@ -1780,6 +1917,7 @@ TYPE_FORMERS = {
     "Ptr": type_former(("T", TYPE)),
     "Cont": type_former(("T", TYPE)),
     "Phantom": phantom_former(),
+    "And": type_former(("L", TYPE), ("R", TYPE)),
 }
 
 BINARY_OPERATIONS = {
@@ -1810,6 +1948,12 @@ def apply_primitive(primitive: Primitive, arguments: tuple[Value, ...]) -> Value
     if len(forced) < primitive_arity(primitive):
         return PrimValue(primitive, forced)
     match primitive, forced:
+        case TypeFormer(name="And"), (left, right):
+            if is_unit(left):
+                return right
+            if is_unit(right):
+                return left
+            return PrimValue(primitive, (left, right))
         case TypeFormer(), _:
             return PrimValue(primitive, forced)
         case BinaryOperation(), (Lit() as left, Lit() as right):

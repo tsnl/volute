@@ -9,7 +9,7 @@ impl _ = Named(Dog) { name = λ (_) => "dog" };
 # A named instance is found where its name is in scope, before an anonymous one.
 impl loud = Named(Dog) { name = λ (_) => "DOG" };
 
-name_of = λ [T: Type, impl n: Named(T)] (it: T) Text => n.name(it);
+name_of = λ [T: Type] (it: T) {n: Named(T)} Text => n.name(it);
 
 # A local instance is nearer still.
 whisper = λ (it: Dog) Text => (
@@ -28,9 +28,9 @@ impl _ = Rank(Dog) { rank = λ (it) => it.age };
 
 impl _ = Pet(Dog) { toy = λ (_) => "ball" };
 
-describe = λ [T: Type, impl p: Pet(T)] (it: T) Text => fmt("{} {} {}", name_of(it), rank_of(it), p.toy(it));
+describe = λ [T: Type] (it: T) {p: Pet(T)} Text => fmt("{} {} {}", name_of(it), rank_of(it), p.toy(it));
 
-rank_of = λ [T: Type, impl r: Rank(T)] (it: T) i32 => r.rank(it);
+rank_of = λ [T: Type] (it: T) {r: Rank(T)} i32 => r.rank(it);
 
 # `<=`, `>` and `>=` are written with `Ord.lt` and `Eq.eq`, and `!=` with
 # `Eq.eq`; an `Ord` instance holds its `Eq`.
@@ -39,12 +39,12 @@ Score = struct { value: i32 };
 
 impl _ = Ord(Score) { lt = λ (a, b) => a.value < b.value };
 
-compare = λ [T: Type, impl o: Ord(T)] (a: T, b: T) Text => fmt("{} {} {} {} {} {}", a < b, a <= b, a > b, a >= b, a == b, a != b);
+compare = λ [T: Type] (a: T, b: T) {o: Ord(T)} Text => fmt("{} {} {} {} {} {}", a < b, a <= b, a > b, a >= b, a == b, a != b);
 
 # An instance made from another, and one from two.
 Pair = λ (A: Type, B: Type) => struct { first: A, second: B };
 
-impl _ = λ [A: Type, B: Type, impl a: Named(A), impl b: Named(B)] => Named(Pair(A, B)) {
+impl _ = λ [A: Type, B: Type] {a: Named(A), b: Named(B)} => Named(Pair(A, B)) {
   name = λ (it) => fmt("{}+{}", a.name(it.first), b.name(it.second)),
 };
 
@@ -52,7 +52,7 @@ Cat = struct {};
 
 impl _ = Named(Cat) { name = λ (_) => "cat" };
 
-main = λ! () => (
+main = λ () {IO} => (
   dog = Dog { age = 3 };
   print(fmt("{}\n", name_of(dog)));
   print(fmt("{}\n", whisper(dog)));
@@ -63,4 +63,4 @@ main = λ! () => (
   print(fmt("{}\n", name_of(Pair(Dog, Cat) { first = dog, second = Cat {} })))
 );
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";

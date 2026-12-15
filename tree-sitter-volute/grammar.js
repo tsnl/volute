@@ -123,41 +123,77 @@ export default grammar({
             $.intrinsic_expr,
         ),
 
-        // `λ [T: Type] (x: T) T => x`: a square pack's arguments are never
-        // written at a call. The result type may be left out. After a square
-        // pack, a parenthesis opens the round pack. `λ!` is a function whose
-        // calls may have an effect.
+        // `λ [T: Type] (x: T) {Display(T)} Text => display(x)`: a square pack's
+        // arguments are inferred while compiling, a round pack's are written at
+        // the call, and a curly pack's are resolved from scope by `impl` search.
+        // The result type may be left out.
         lambda_expr: $ => seq(
             "λ",
-            optional(field("effect", "!")),
             $._packs,
             optional(field("result", $._type)),
             "=>",
             field("body", $._expr),
         ),
 
-        // `Π (a: T, b: T) bool`: the type of a function, and `Π!` of one
-        // whose calls may have an effect.
+        // `Π (a: T, b: T) {Eq(T)} bool`: the type of a function.
         pi_expr: $ => seq(
             "Π",
-            optional(field("effect", "!")),
             $._packs,
             field("result", $._type),
         ),
 
         _packs: $ => choice(
-            prec.right(seq(field("square", $.square_pack), optional(field("round", $.round_pack)))),
-            field("round", $.round_pack),
+            prec.right(seq(
+                field("square", $.square_pack),
+                optional(field("round", $.round_pack)),
+                optional(field("curly", $.curly_pack)),
+            )),
+            prec.right(seq(
+                field("round", $.round_pack),
+                optional(field("curly", $.curly_pack)),
+            )),
         ),
 
         square_pack: $ => seq("[", comma1(field("param", $.param)), "]"),
         round_pack: $ => seq("(", comma(field("param", $.param)), ")"),
+        curly_pack: $ => seq("{", comma1(field("param", $.curly_param)), "}"),
 
-        // `impl s: Shape(T)` is filled by instance search.
         param: $ => seq(
-            optional(field("impl", "impl")),
             field("name", choice($.name, $.hole)),
             optional(seq(":", field("type", $._expr))),
+        ),
+
+        // `{d: Display(T), Log}` or `{E | IO}`: an optional second-class name,
+        // or a context type expression without `x:f(a)` so `name:` stays LR(1).
+        curly_param: $ => choice(
+            seq(
+                field("name", choice($.name, $.hole)),
+                ":",
+                field("type", $._expr),
+            ),
+            field("type", $._context_expr),
+        ),
+
+        _context_expr: $ => choice($._context_atom, alias($.context_or_expr, $.binary_expr)),
+        context_or_expr: $ => prec.left(seq(
+            field("left", $._context_expr),
+            field("operator", "|"),
+            field("right", $._context_atom),
+        )),
+        _context_atom: $ => choice(
+            $.name_expr,
+            $.block_expr,
+            alias($.context_call_expr, $.call_expr),
+            alias($.context_field_expr, $.field_expr),
+        ),
+        context_call_expr: $ => seq(
+            field("function", $._context_atom),
+            field("arguments", $.argument_list),
+        ),
+        context_field_expr: $ => seq(
+            field("receiver", $._context_atom),
+            ".",
+            field("member", $.name),
         ),
 
         // What follows a pack as a result type: a function type or a postfix
@@ -394,7 +430,7 @@ export default grammar({
 
         local_impl_binding: $ => seq(
             "impl",
-            field("name", $.name),
+            field("name", choice($.name, $.hole)),
             "=",
             field("value", $._expr),
             ";",

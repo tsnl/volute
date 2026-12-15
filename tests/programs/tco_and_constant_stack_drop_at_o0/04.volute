@@ -6,11 +6,11 @@ build_even = λ (n: i32, acc: Arc(EvenNode)) Arc(EvenNode) => if (n == 0) acc el
 
 build_odd = λ (n: i32, acc: Arc(OddNode)) Arc(EvenNode) => if (n == 0) arc.new(EvenNode.More { v = 0, next = acc }) else build_even(n - 1, arc.new(EvenNode.More { v = n, next = acc }));
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
 
-main = λ! () => (
+main = λ () {IO} => (
   c = build_even(500000, arc.new(EvenNode.End));
   _ = c;
   show(1)

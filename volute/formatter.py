@@ -216,13 +216,13 @@ class Formatter:
                 text = self._format_block(node)
             case "lambda_expr":
                 result = node.child_by_field_name("result")
-                head = f"{binder('λ', node)} {self._format_packs(node)}" + (
+                head = f"λ {self._format_packs(node)}" + (
                     f" {self._format_expr(result)}" if result is not None else ""
                 )
                 text = self._after(f"{head} =>", self._required(node, "body"))
             case "pi_expr":
                 result = self._format_expr(self._required(node, "result"))
-                text = f"{binder('Π', node)} {self._format_packs(node)} {result}"
+                text = f"Π {self._format_packs(node)} {result}"
             case "if_expr":
                 text = self._format_if(node)
             case "extern_expr" | "intrinsic_expr":
@@ -336,21 +336,31 @@ class Formatter:
 
     def _format_packs(self, node: tree_sitter.Node) -> str:
         packs: list[str] = []
-        for name, opening, closing in (("square", "[", "]"), ("round", "(", ")")):
+        for name, opening, closing in (
+            ("square", "[", "]"),
+            ("round", "(", ")"),
+            ("curly", "{", "}"),
+        ):
             pack = node.child_by_field_name(name)
             if pack is not None:
-                params = [
-                    self._format_param(p) for p in pack.children_by_field_name("param")
-                ]
+                fmt = (
+                    self._format_curly_param if name == "curly" else self._format_param
+                )
+                params = [fmt(p) for p in pack.children_by_field_name("param")]
                 packs.append(listed(opening, params, closing, has_trailing(pack)))
         return " ".join(packs)
 
     def _format_param(self, node: tree_sitter.Node) -> str:
-        text = "impl " if node.child_by_field_name("impl") is not None else ""
-        text += self._field_text(node, "name")
+        text = self._field_text(node, "name")
         type_ = node.child_by_field_name("type")
         if type_ is not None:
             text += f": {self._format_expr(type_)}"
+        return commented(self._node_comments(node), text)
+
+    def _format_curly_param(self, node: tree_sitter.Node) -> str:
+        name = node.child_by_field_name("name")
+        type_ = self._format_expr(self._required(node, "type"))
+        text = f"{node_text(name)}: {type_}" if name is not None else type_
         return commented(self._node_comments(node), text)
 
     def _format_field_decl(self, node: tree_sitter.Node) -> str:
@@ -701,11 +711,6 @@ def comment_line_text(comment: tree_sitter.Node) -> str:
 
 def normalize_int(raw: str) -> str:
     return raw.lstrip("0") or "0"
-
-
-def binder(letter: str, node: tree_sitter.Node) -> str:
-    """`λ` or `Π`, with the `!` of a function whose calls may have an effect."""
-    return letter + ("!" if node.child_by_field_name("effect") is not None else "")
 
 
 def has_trailing(node: tree_sitter.Node | None) -> bool:

@@ -4,6 +4,6 @@ sum = λ (it: Pair) i32 => it.left + it.right;
 
 value = λ () i32 => sum(Pair { right = 4, left = 3 });
 
-main = λ! () => print(fmt("{}\n", value()));
+main = λ () {IO} => print(fmt("{}\n", value()));
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";

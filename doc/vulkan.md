@@ -125,7 +125,7 @@ A command that returns a `VkResult` gives a `Result` of what it makes, with
 the `VkResult` for its error:
 
 ```volute
-create_buffer = extern Π! (device: Device, create_info: BufferCreateInfo) Result(Buffer, VkResult) from "volute_vk__create_buffer";
+create_buffer = extern Π (device: Device, create_info: BufferCreateInfo) {IO} Result(Buffer, VkResult) from "volute_vk__create_buffer";
 ```
 
 `VkResult` has the registry's values: `error_device_lost`,
@@ -193,14 +193,15 @@ destroyed.
 
 ## Effects
 
-Vulkan is where Volute's functions divide in two ([Effects](language.md#effects)
-in the language reference).
+Vulkan is where Volute's pure and `{IO}` functions meet
+([Implicits and effects](language.md#implicits-and-effects) in the language
+reference).
 
-A command is a `Π!`. It changes what the driver holds, or its answer depends
-on the machine the program runs on, so it happens while the program runs, in
-the order written, and only a `λ!` calls it.
+A command requires `{IO}`. It changes what the driver holds, or its answer
+depends on the machine the program runs on, so it happens while the program
+runs, in the order written, and only a function with `{IO}` calls it.
 
-What only reads an object that cannot change is a `Π`: the properties and
+What only reads an object that cannot change is pure: the properties and
 features of a physical device, what memory a buffer or an image needs, how
 much room an acceleration structure needs, and `get_device_queue`. The
 registry does not say which commands these are, so the generator has them as
@@ -210,12 +211,12 @@ done, and describing has no effect.
 
 Most of what a GPU is for has no effect either. The squares of some numbers
 are the same on every run, and a program that asks for them should not have to
-be a `λ!` all the way up. `trust` is where that is said, once, around the
+carry `{IO}` all the way up. `trust` is where that is said, once, around the
 commands that work them out:
 
 ```volute
 squares = λ (gpu: Gpu, kernel: Kernel, values: Span(f32)) Span(f32) => trust(
-  λ! () => (
+  λ () => (
     count = span.len(values);
     source = host_buffer(gpu, count);
     target = host_buffer(gpu, count);
@@ -227,8 +228,8 @@ squares = λ (gpu: Gpu, kernel: Kernel, values: Span(f32)) Span(f32) => trust(
 ```
 
 The promise holds because the buffers are made inside and never seen outside.
-What stays a `λ!` is what truly is one: finding a device, which depends on the
-machine, and, when there is a window, showing a frame in it.
+What keeps `{IO}` is what truly has host effects: finding a device, which
+depends on the machine, and, when there is a window, showing a frame in it.
 
 ## Images, and what uses them
 
@@ -248,7 +249,7 @@ bits. Only an image's first use, when there is nothing in it, says that it was
 in `image_layout_undefined`:
 
 ```volute
-handed = λ! (commands: vulkan.CommandBuffer, image: vulkan.Image, old_layout: vulkan.ImageLayout, before: Use, next: Use) => vulkan.cmd_pipeline_barrier_2(
+handed = λ (commands: vulkan.CommandBuffer, image: vulkan.Image, old_layout: vulkan.ImageLayout, before: Use, next: Use) {IO} => vulkan.cmd_pipeline_barrier_2(
   commands,
   vulkan.DependencyInfo {
     dependency_flags = vulkan.none(),

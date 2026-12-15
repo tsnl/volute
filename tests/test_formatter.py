@@ -55,7 +55,7 @@ class FormatterTests(unittest.TestCase):
               second: i32
             };
             Shape = enum { Dot, Box { width: f32, height: f32, } };
-            area = λ [T: Type, impl s: Shape(T),] (shape: T, scale: f64,) f64 => s.area(shape,) * scale;
+            area = λ [T: Type,] (shape: T, scale: f64,) {s: Shape(T),} f64 => s.area(shape,) * scale;
             xs = [1, 2,];
             p = Pair(i32) { first = 1, second = 2, };
             t = fmt("{} {}", 1, 2,);
@@ -97,11 +97,12 @@ class FormatterTests(unittest.TestCase):
 
             area = λ [
               T: Type,
-              impl s: Shape(T),
             ] (
               shape: T,
               scale: f64,
-            ) f64 =>
+            ) {
+              s: Shape(T),
+            } f64 =>
               s.area(
                 shape,
               ) * scale;
@@ -131,7 +132,7 @@ class FormatterTests(unittest.TestCase):
             Handle  =  extern   struct;
             Shape = λ (T: Type) => struct { area: Π (it: T) f64, impl eq: Eq(T) };
             impl _ = Shape(Marker) {};
-            impl named = λ [T: Type, impl s: Shape(T)] => Shape(Box(T)) { area = λ (it) => s.area(it.value) };
+            impl named = λ [T: Type] {s: Shape(T)} => Shape(Box(T)) { area = λ (it) => s.area(it.value) };
             print = extern Π (text: Text) unit from "print";
             new = intrinsic Π [T: Type] (value: T) Arc(T) from "arc_new";
             main = λ () => ();
@@ -147,7 +148,7 @@ class FormatterTests(unittest.TestCase):
 
             impl _ = Shape(Marker) {};
 
-            impl named = λ [T: Type, impl s: Shape(T)] => Shape(Box(T)) { area = λ (it) => s.area(it.value) };
+            impl named = λ [T: Type] {s: Shape(T)} => Shape(Box(T)) { area = λ (it) => s.area(it.value) };
 
             print = extern Π (text: Text) unit from "print";
 
@@ -363,17 +364,17 @@ class FormatterTests(unittest.TestCase):
             """,
         )
 
-    def test_effects_are_written_on_the_letter(self) -> None:
+    def test_curly_packs_format_cleanly(self) -> None:
         self.assert_formats(
             """
-            each = λ ! [T: Type] (f: Π !(x: T) unit, x: T) => f(x);
-            main = λ!() => each(λ  ! (x) => print(x), "a");
+            each = λ [T: Type, E: Type] (f: Π (x: T) { E | IO } unit, x: T) { E | IO } => f(x);
+            main = λ () { IO } => each(λ (x) => print(x), "a");
             not = λ (x: bool) => ! x;
             """,
             """
-            each = λ! [T: Type] (f: Π! (x: T) unit, x: T) => f(x);
+            each = λ [T: Type, E: Type] (f: Π (x: T) {E | IO} unit, x: T) {E | IO} => f(x);
 
-            main = λ! () => each(λ! (x) => print(x), "a");
+            main = λ () {IO} => each(λ (x) => print(x), "a");
 
             not = λ (x: bool) => !x;
             """,

@@ -10,7 +10,7 @@ import {
 #
 # Entry Point
 #
-main = λ! () => (
+main = λ () {IO} => (
   cpu = Cpu {};
   s_x = the(Arr(usize, 2), [2, 3]);
   s_y = the(Arr(usize, 2), [2, 2]);
@@ -71,12 +71,12 @@ main = λ! () => (
 #
 # Polymorphic Model
 #
-forward = λ [T: Type, impl tn: Tensor(T)] (x: T, w1: T, b1: T, w2: T, b2: T) T => (
+forward = λ [T: Type] (x: T, w1: T, b1: T, w2: T, b2: T) {tn: Tensor(T)} T => (
   h = tanh(matmul(x, w1) + b1);
   matmul(h, w2) + b2
 );
 
-mse_loss = λ [T: Type, impl tn: Tensor(T)] (x: T, y: T, w1: T, b1: T, w2: T, b2: T) T => (
+mse_loss = λ [T: Type] (x: T, y: T, w1: T, b1: T, w2: T, b2: T) {tn: Tensor(T)} T => (
   pred = forward(x, w1, b1, w2, b2);
   mean_all(square(pred - y))
 );
@@ -123,4 +123,4 @@ fd_loop = λ (
     fd_loop(cpu, x, y, dims, base, b1, w2, b2, eps, span.set(grad, i, (lp - lm) / (2.0 * eps)), i + 1)
   );
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";

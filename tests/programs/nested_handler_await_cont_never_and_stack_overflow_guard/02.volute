@@ -4,18 +4,18 @@ make = extern Π (id: i32) Guard from "test_guard";
 
 guard_id = extern Π (it: Guard) i32 from "test_guard_id";
 
-stop = λ! (k: Cont(never)) => (
+stop = λ (k: Cont(never)) {IO} => (
   _ = k;
   print("stopped\n")
 );
 
-never_body = λ! () => (
+never_body = λ () {IO} => (
   g = make(1);
   label = fmt("n{}", 1);
   x = the(i32, if (false) 1 else await stop());
   print(fmt("UNREACHABLE {} {} {}\n", x, guard_id(g), label))
 );
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-main = λ! () => task.run(task.start(never_body, task.default_stack_size));
+main = λ () {IO} => task.run(task.start(never_body, task.default_stack_size));

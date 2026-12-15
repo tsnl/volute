@@ -19,7 +19,7 @@ at = intrinsic Π [T: Type, n: usize] (it: Arr(T, n), index: usize) T from "arra
 
 impl _ = λ [T: Type, n: usize] => Index(Arr(T, n), usize, T) { index = at };
 
-eq_from = λ [T: Type, n: usize, impl e: Eq(T)] (a: Arr(T, n), b: Arr(T, n), index: usize) bool =>
+eq_from = λ [T: Type, n: usize] (a: Arr(T, n), b: Arr(T, n), index: usize) {Eq(T)} bool =>
   if (index >= n)
     true
   else if (a[index] != b[index])
@@ -28,6 +28,6 @@ eq_from = λ [T: Type, n: usize, impl e: Eq(T)] (a: Arr(T, n), b: Arr(T, n), ind
     eq_from(a, b, index + 1);
 
 # Arrays of one length are equal when their elements are, in order.
-impl _ = λ [T: Type, n: usize, impl e: Eq(T)] => Eq(Arr(T, n)) {
+impl _ = λ [T: Type, n: usize] {Eq(T)} => Eq(Arr(T, n)) {
   eq = λ (a, b) => eq_from(a, b, 0),
 };

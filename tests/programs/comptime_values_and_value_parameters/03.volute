@@ -18,11 +18,11 @@ impl _ = Add(Vec(1 + 1), Vec(1 + 1), Vec(1 + 1)) {
   add = λ (a, b) => Vec(2) { data = [a.data[0] + b.data[0], a.data[1] + b.data[1]] },
 };
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
 
-main = λ! () => (
+main = λ () {IO} => (
   f = the(First(7), make());
   frame = Frame { tiles = [1, 2, 3, 4] };
   v = Vec(2) { data = [10, 20] } + Vec(2) { data = [3, 4] };

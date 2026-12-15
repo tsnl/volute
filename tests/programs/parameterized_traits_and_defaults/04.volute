@@ -6,26 +6,26 @@ impl _ = Convert(i32, Text) { convert = λ (it) => fmt("int({})", it) };
 
 impl _ = Convert(i32, i64) { convert = λ (it) => i64(it) };
 
-convert = λ [T: Type, To: Type, impl c: Convert(T, To)] (it: T) To => c.convert(it);
+convert = λ [T: Type, To: Type] (it: T) {c: Convert(T, To)} To => c.convert(it);
 
 Feed = λ (S: Type, T: Type) => struct { feed: Π (it: S, item: T) i64 };
 
 Holder = λ (A: Type) => struct { acc: A };
 
-impl _ = λ [A: Type, B: Type, impl a: Add(A, A, A), impl c: Convert(B, A)] => Feed(Holder(A), B) {
+impl _ = λ [A: Type, B: Type] {a: Add(A, A, A), c: Convert(B, A)} => Feed(Holder(A), B) {
   feed = λ (it, item) => (
     _ = it.acc + c.convert(item);
     42
   ),
 };
 
-feed = λ [S: Type, T: Type, impl f: Feed(S, T)] (it: S, item: T) i64 => f.feed(it, item);
+feed = λ [S: Type, T: Type] (it: S, item: T) {f: Feed(S, T)} i64 => f.feed(it, item);
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
 
-main = λ! () => (
+main = λ () {IO} => (
   h = Holder(i64) { acc = 10 };
   n = the(i32, 5);
   show(feed(h, n))

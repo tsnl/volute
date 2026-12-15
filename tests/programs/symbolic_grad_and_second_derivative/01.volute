@@ -4,7 +4,7 @@ import {
   tensor.sym { Tracer, Sym, new_tracer, input, grad, eval, eval_one }
 }
 
-main = λ! () => (
+main = λ () {IO} => (
   cpu = Cpu {};
   tr = new_tracer();
   s3 = the(Arr(usize, 1), [3]);
@@ -50,7 +50,7 @@ main = λ! () => (
 
 expect = λ (cond: bool) => if (cond) () else trap();
 
-eval_unary = λ [T: Type, impl tn: Tensor(T)] (a: T) T => sum_all(log(exp(a)) + sqrt(a) + relu(a) + sigmoid(a));
+eval_unary = λ [T: Type] (a: T) {tn: Tensor(T)} T => sum_all(log(exp(a)) + sqrt(a) + relu(a) + sigmoid(a));
 
 fd_unary = λ (cpu: Cpu, a: CpuTensor, eps: f32) CpuTensor => (
   base = to_span(a);
@@ -75,4 +75,4 @@ fd_loop = λ (
     fd_loop(cpu, dims, base, eps, span.set(grad_span, i, (lp - lm) / (2.0 * eps)), i + 1)
   );
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";

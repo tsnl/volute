@@ -71,9 +71,51 @@ class Local:
     name: core.Name
     type: core.Value
     is_instance: bool = False
+    is_context: bool = False
+    term: core.Term | None = None
 
 
 type Scope = tuple[Local, Scope] | None
+
+
+@dataclass(frozen=True)
+class PendingLookup:
+    meta: core.Meta
+    needed: core.Value
+    ctx_param: core.Name
+    ctx_type: core.Term
+    ctx_env: core.Env
+    loc: Loc
+
+
+@dataclass(frozen=True)
+class PendingCoercion:
+    meta: core.Meta
+    term: core.Term
+    actual: core.PiValue
+    expected: core.PiValue
+    ctx: Context
+    loc: Loc
+
+
+@dataclass
+class ContextAccum:
+    """An open context meta `?E` accumulating capabilities from callbacks."""
+
+    meta: core.Meta
+    items: list[core.Value] = field(default_factory=list)
+    coercions: list[PendingCoercion] = field(default_factory=list)
+    lookups: list[PendingLookup] = field(default_factory=list)
+    finalized: bool = False
+
+
+@dataclass(frozen=True)
+class OpenContext:
+    accum: ContextAccum
+    outer_ctx: Context
+    ctx_param: core.Name
+    ctx_type: core.Term
+    ctx_env: core.Env
 
 
 @dataclass(frozen=True)
@@ -83,6 +125,7 @@ class Context:
     name: str
     scope: Scope = None
     env: core.Env = None
+    open_context: OpenContext | None = None
 
     def bind(self, local: Local, value: core.Value | core.Thunk) -> Context:
         return replace(
@@ -90,6 +133,23 @@ class Context:
             scope=(local, self.scope),
             env=core.bind(self.env, local.name, value),
         )
+
+    def bind_scope(self, local: Local) -> Context:
+        return replace(self, scope=(local, self.scope))
+
+    def without_local_implicits(self) -> Context:
+        """Scope for a nested `λ`: keep ordinary locals, drop local `impl`s
+        and `{...}` context bindings so effects can never be captured."""
+        kept: list[Local] = []
+        scope = self.scope
+        while scope is not None:
+            if not scope[0].is_instance and not scope[0].is_context:
+                kept.append(scope[0])
+            scope = scope[1]
+        rebuilt: Scope = None
+        for local in reversed(kept):
+            rebuilt = (local, rebuilt)
+        return replace(self, scope=rebuilt, open_context=None)
 
     def find(self, text: str) -> Local | None:
         scope = self.scope
@@ -115,6 +175,11 @@ class ParamBinder:
 
 
 @dataclass(frozen=True)
+class ContextBinder:
+    """A context parameter containing `IO`, whose `IO` leaf cannot be demanded static."""
+
+
+@dataclass(frozen=True)
 class LetBinder:
     value: core.Term
 
@@ -124,7 +189,7 @@ class ArmBinder:
     scrutinee: core.Term
 
 
-type Binder = ParamBinder | LetBinder | ArmBinder
+type Binder = ParamBinder | ContextBinder | LetBinder | ArmBinder
 
 type Wrap = Callable[[core.Term], core.Term]
 
@@ -135,6 +200,7 @@ class Goal:
 
     meta: core.Meta
     type: core.Value
+    is_static: bool = False
 
 
 @dataclass(frozen=True)
@@ -169,6 +235,7 @@ class Pending:
     holes: list[core.Meta] = field(default_factory=list)
     goals: list[Goal] = field(default_factory=list)
     deferred: list[Deferred] = field(default_factory=list)
+    accums: list[ContextAccum] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -185,6 +252,13 @@ class Candidate:
 #
 
 
+type Mark = tuple[int, int]
+type Snapshot = tuple[
+    list[tuple[core.Meta, core.Value | None, core.Term | None]],
+    list[tuple[ContextAccum, PendingLookup]],
+]
+
+
 @dataclass
 class Elaborator:
     program: ast.Program
@@ -196,6 +270,10 @@ class Elaborator:
     unindexed: list[Item] = field(default_factory=list)
     binders: dict[core.Name, Binder] = field(default_factory=dict)
     trail: list[core.Meta] = field(default_factory=list)
+    open_trail: list[tuple[ContextAccum, bool, PendingLookup]] = field(
+        default_factory=list
+    )
+    accums: dict[core.Meta, ContextAccum] = field(default_factory=dict)
 
     #
     # Declarations
@@ -318,15 +396,27 @@ class Elaborator:
                 module.file.loc, "invalid-entry", f"the program has no `{name}`"
             )
         type_ = core.force(self.type_of(definition, definition.loc))
-        if (
-            not isinstance(type_, core.PiValue)
-            or type_.node.params
-            or not isinstance(definition.term, core.Lam)
+        if not isinstance(type_, core.PiValue) or not isinstance(
+            definition.term, core.Lam
         ):
             raise UserError(
                 definition.loc,
                 "invalid-entry",
-                f"`{name}` must be a function of no arguments",
+                f"`{name}` must be a function of no arguments (and at most `{{IO}}`)",
+            )
+        regular, ctx_param = core.split_params(type_.node.params)
+        if regular or (
+            ctx_param is not None
+            and not core.is_io(
+                self.run(
+                    lambda: core.evaluate(ctx_param.type, type_.env), definition.loc
+                )
+            )
+        ):
+            raise UserError(
+                definition.loc,
+                "invalid-entry",
+                f"`{name}` must be a function of no arguments (and at most `{{IO}}`)",
             )
         result = self.run(
             lambda: core.evaluate(type_.node.result, type_.env), definition.loc
@@ -361,21 +451,37 @@ class Elaborator:
         that asked for it: a search undoes what it inferred for an instance
         it then does not take, and only that."""
         trail, self.trail = self.trail, []
+        open_trail, self.open_trail = self.open_trail, []
         try:
             return check()
         finally:
             self.trail = trail
+            self.open_trail = open_trail
 
     def check_item(self, item: Item) -> None:
-        assert item.syntax is not None
+        syntax = item.syntax
+        assert syntax is not None
         item.state = "running"
         definition = item.definition
         ctx = Context(item.module, definition.name)
-        value = item.syntax.value
+        value = syntax.value
 
         def checked() -> tuple[core.Term, core.Value]:
             if isinstance(value, ast.LambdaExpr):
-                return self.function(value, ctx, None, item)
+                return self.function(
+                    value, ctx, None, item, is_impl_provider=syntax.is_impl
+                )
+            if syntax.is_impl and isinstance(value, ast.ConstructionExpr):
+                type_term, data, case = self.constructed(value.type, ctx)
+                return self.make(
+                    type_term,
+                    data,
+                    case,
+                    value.fields,
+                    ctx,
+                    value.loc,
+                    is_impl_provider=True,
+                )
             return self.infer(value, ctx)
 
         term, type_ = self.run(checked, value.loc)
@@ -424,7 +530,7 @@ class Elaborator:
                 return data
             case ast.LambdaExpr():
                 params, inner, _, _ = self.header(
-                    expr.square, expr.round, ctx, None, None
+                    expr.square, expr.round, expr.curly, ctx, None, None, expr.loc
                 )
                 if expr.result is not None:
                     result = self.check(expr.result, core.TYPE, inner)
@@ -434,7 +540,7 @@ class Elaborator:
                     if predicted is None:
                         return None
                     result = core.quote(predicted)
-                signature = self.signature(expr, params, result, predicted)
+                signature = self.signature(expr, params, result, predicted, inner)
                 return core.PiValue(signature, ctx.env)
             case _:
                 return None
@@ -529,12 +635,26 @@ class Elaborator:
     ) -> core.Term:
         """The term for `expr`, which must have the type `expected`."""
         if isinstance(expr, ast.NameExpr | ast.FieldExpr):
-            term, actual = self.callee(expr, ctx)
+            term, actual = self.value_ref(expr, ctx)
             term, actual = self.as_value(expr, term, actual, expected, ctx)
         else:
             term, actual = self.infer(expr, ctx, Expected(expected, True))
             term, actual = self.as_value(expr, term, actual, expected, ctx)
-        return self.expect(term, actual, expected, expr.loc)
+        return self.expect(term, actual, expected, ctx, expr.loc)
+
+    def value_ref(
+        self, expr: ast.NameExpr | ast.FieldExpr, ctx: Context
+    ) -> tuple[core.Term, core.Value]:
+        """A name or field used in value position: keeps square packs open for
+        `as_value`, while lifting second-class context fields to functions."""
+        if isinstance(expr, ast.NameExpr):
+            return self.name(expr, ctx, None, apply_square=False, as_callee=False)
+        module = self.module_named(expr.receiver, ctx)
+        if module is not None:
+            found = self.exported(module, expr.member, expr.loc, 0)
+            if isinstance(found, core.Definition):
+                return core.Def(found), self.type_of(found, expr.loc)
+        return self.field(expr, ctx, None, as_callee=False)
 
     def as_value(
         self,
@@ -566,7 +686,6 @@ class Elaborator:
             return term, actual
         env = actual.env
         holes: list[core.Meta] = []
-        goals: list[Goal] = []
         for param in actual.node.params:
             if not param.is_square:
                 break
@@ -575,14 +694,11 @@ class Elaborator:
             )
             meta = core.Meta(param.name.text, param_type)
             holes.append(meta)
-            if param.is_impl:
-                goals.append(Goal(meta, param_type))
             env = core.bind(env, param.name, core.MetaValue(meta))
         rest_params = actual.node.params[len(holes) :]
         rest = replace(actual.node, params=rest_params)
         waiting = core.PiValue(rest, env)
-        self.unify(with_effect_of(waiting, expected), expected, expr.loc)
-        self.solve_goals(goals, ctx, expr.loc, [], final=True)
+        self.unify_function_non_context(waiting, expected, expr.loc)
         for hole in holes:
             if hole.term is None:
                 raise UserError(
@@ -607,7 +723,7 @@ class Elaborator:
             )
             rname = core.Name(f"$e{index}", is_static=param.name.is_static)
             round_names.append(rname)
-            lam_params.append(core.Param(rname, core.quote(pt)))
+            lam_params.append(core.Param(rname, core.quote(pt), False, param.is_impl))
             inner_env = core.bind(
                 inner_env,
                 param.name,
@@ -728,11 +844,14 @@ class Elaborator:
         expected: Expected | None,
         *,
         apply_square: bool,
+        as_callee: bool = False,
     ) -> tuple[core.Term, core.Value]:
-        local = ctx.find(expr.name)
         term: core.Term
-        if local is not None:
-            term, type_ = core.Var(local.name), local.type
+        found_local = self.lookup_scope_name(
+            expr.name, ctx, expr.loc, as_callee=as_callee
+        )
+        if found_local is not None:
+            term, type_ = found_local
         else:
             found = self.resolve(expr.name, ctx.module, expr.loc)
             if isinstance(found, Module):
@@ -749,6 +868,267 @@ class Elaborator:
         if apply_square:
             return self.apply_square(term, type_, ctx, expr.loc, expected)
         return term, type_
+
+    def lookup_scope_name(
+        self,
+        text: str,
+        ctx: Context,
+        loc: Loc,
+        *,
+        as_callee: bool,
+    ) -> tuple[core.Term, core.Value] | None:
+        """Resolve `text` in lexical scope: explicit locals first, then
+        unqualified fields of lexical `{...}` / `impl` context objects."""
+        local = ctx.find(text)
+        if local is not None:
+            if local.is_context:
+                raise UserError(
+                    loc,
+                    "context-escape",
+                    f"`{text}` is an implicit context binding and cannot be used"
+                    f" as a first-class value; access its fields with `{text}.field`",
+                )
+            return core.Var(local.name), local.type
+        scope = ctx.scope
+        while scope is not None:
+            entry = scope[0]
+            if entry.is_instance:
+                pack_entries, scope = self.collect_context_pack(scope)
+                matches = self.context_entries_field_matches(
+                    pack_entries, text, loc, skip_impl_fields=True
+                )
+                if matches:
+                    if len(matches) > 1:
+                        types = ", ".join(core.describe(m[0]) for m in matches)
+                        raise UserError(
+                            loc,
+                            "ambiguous-field",
+                            f"`{text}` is ambiguous across implicits ({types});"
+                            " name one of the context parameters to disambiguate",
+                        )
+                    owner_type, recv, idx, ftype = matches[0]
+                    return self.lift_context_field(
+                        owner_type, recv, idx, ftype, ctx, loc, as_callee=as_callee
+                    )
+                continue
+            scope = scope[1]
+        if ctx.open_context is not None:
+            peeked = self.peek_open_context_field(text, ctx.open_context, loc)
+            if peeked is not None:
+                owner_type, recv, idx, ftype = peeked
+                return self.lift_context_field(
+                    owner_type, recv, idx, ftype, ctx, loc, as_callee=as_callee
+                )
+        return None
+
+    def collect_context_pack(
+        self, scope: Scope
+    ) -> tuple[list[tuple[core.Term, core.Value]], Scope]:
+        """Gather unpacked `(term, type)` entries for one `{...}` pack or local
+        `impl` binding, returning the remaining outer scope."""
+        assert scope is not None
+        pack_name = scope[0].name
+        entries: list[tuple[core.Term, core.Value]] = []
+        while scope is not None and scope[0].name is pack_name:
+            part = scope[0]
+            if part.is_instance:
+                owner_term = part.term or core.Var(part.name)
+                entries.extend(self.unpack_context(owner_term, part.type))
+            scope = scope[1]
+        return entries, scope
+
+    def peek_open_context_field(
+        self, text: str, open_ctx: OpenContext, loc: Loc
+    ) -> tuple[core.Value, core.Term, int, core.Value] | None:
+        """When an inline `λ` inherits an open context `?E`, an unqualified
+        operation from the enclosing scope's implicits pulls its capability
+        type into `?E` instead of capturing the outer handler."""
+        scope = open_ctx.outer_ctx.scope
+        while scope is not None:
+            local = scope[0]
+            if local.text == text and not local.is_context:
+                return None
+            if local.is_instance:
+                pack_entries, scope = self.collect_context_pack(scope)
+                matches = self.context_entries_field_matches(
+                    pack_entries, text, loc, skip_impl_fields=True
+                )
+                if len(matches) == 1:
+                    owner_type, _, idx, ftype = matches[0]
+                    recv = self.record_open_lookup(open_ctx, owner_type, loc)
+                    return owner_type, recv, idx, ftype
+                if len(matches) > 1:
+                    return None
+                continue
+            scope = scope[1]
+        return None
+
+    def context_field_matches(
+        self,
+        term: core.Term,
+        type_: core.Value,
+        member: str,
+        loc: Loc,
+        *,
+        skip_impl_fields: bool = False,
+    ) -> list[tuple[core.Value, core.Term, int, core.Value]]:
+        """Fields named `member` offered by a context binding (unfolding `And`
+        right-first, deduplicating identical capability types)."""
+        return self.context_entries_field_matches(
+            self.unpack_context(term, type_),
+            member,
+            loc,
+            skip_impl_fields=skip_impl_fields,
+        )
+
+    def context_entries_field_matches(
+        self,
+        entries: list[tuple[core.Term, core.Value]],
+        member: str,
+        loc: Loc,
+        *,
+        skip_impl_fields: bool = False,
+    ) -> list[tuple[core.Value, core.Term, int, core.Value]]:
+        found: list[tuple[core.Value, core.Term, int, core.Value]] = []
+        seen_types: list[core.Value] = []
+        for entry_term, entry_type in entries:
+            entry_type = core.force(entry_type)
+            if any(
+                core.unify(entry_type, prev) is Verdict.EQUAL for prev in seen_types
+            ):
+                continue
+            seen_types.append(entry_type)
+            direct = self.struct_field(
+                entry_term,
+                entry_type,
+                member,
+                loc,
+                skip_impl_fields=skip_impl_fields,
+            )
+            if direct is not None:
+                found.append((entry_type, entry_term, direct[0], direct[1]))
+                continue
+            if isinstance(entry_type, core.DataValue):
+                for _, path, made in self.offered(entry_type, None, loc):
+                    if not path:
+                        continue
+                    sub_term = entry_term
+                    for step in path:
+                        sub_term = core.Project(sub_term, step)
+                    sub = self.struct_field(
+                        sub_term,
+                        made,
+                        member,
+                        loc,
+                        skip_impl_fields=skip_impl_fields,
+                    )
+                    if sub is not None:
+                        found.append((made, sub_term, sub[0], sub[1]))
+                        break
+        return found
+
+    def struct_field(
+        self,
+        receiver: core.Term,
+        type_: core.Value,
+        member: str,
+        loc: Loc,
+        *,
+        skip_impl_fields: bool = False,
+    ) -> tuple[int, core.Value] | None:
+        type_ = core.force(type_)
+        if not isinstance(type_, core.DataValue) or type_.node.kind != "struct":
+            return None
+        env = type_.env
+        for index, decl in enumerate(type_.node.cases[0].fields):
+            if decl.text == member and not (skip_impl_fields and decl.is_impl):
+                field_type = self.run(
+                    lambda decl=decl, env=env: core.evaluate(decl.type, env), loc
+                )
+                return index, field_type
+            env = core.bind(
+                env,
+                decl.name,
+                core.NVar(decl.name, pending=True),
+            )
+        return None
+
+    def lift_context_field(
+        self,
+        owner_type: core.Value,
+        owner_term: core.Term,
+        field_index: int,
+        field_type: core.Value,
+        ctx: Context,
+        loc: Loc,
+        *,
+        as_callee: bool,
+    ) -> tuple[core.Term, core.Value]:
+        """Use a field of a second-class context binding. A direct call uses
+        `Project(owner_term, field_index)`. A function field taken as a value
+        keeps `{owner_type}` in its type so the handler cannot escape."""
+        if as_callee:
+            return core.Project(owner_term, field_index), field_type
+        forced = core.force(field_type)
+        if isinstance(forced, core.PiValue):
+            return self.eta_lift_operation(owner_type, field_index, forced, ctx, loc)
+        if contains_function(forced):
+            raise UserError(
+                loc,
+                "context-escape",
+                f"cannot take a function-bearing field of `{core.describe(owner_type)}`"
+                " as a first-class value",
+            )
+        return core.Project(owner_term, field_index), field_type
+
+    def eta_lift_operation(
+        self,
+        owner_type: core.Value,
+        field_index: int,
+        field_pi: core.PiValue,
+        ctx: Context,
+        loc: Loc,
+    ) -> tuple[core.Term, core.Value]:
+        """Turn `log.write : Π (s: Text) unit` (from `log: Log`) into
+        `λ (s: Text) {$c: Log} => $c.write(s)` of type `Π (s: Text) {Log} unit`."""
+        regular, inner_impl = core.split_params(field_pi.node.params)
+        env = field_pi.env
+        lam_params: list[core.Param] = []
+        call_args: list[core.Term] = []
+        for param in regular:
+            pt = self.run(
+                lambda param=param, env=env: core.evaluate(param.type, env), loc
+            )
+            pname = core.Name(param.name.text, is_static=param.name.is_static)
+            lam_params.append(core.Param(pname, core.quote(pt), param.is_square, False))
+            call_args.append(core.Var(pname))
+            env = core.bind(
+                env, param.name, core.NVar(pname, pending=not core.is_type_former(pt))
+            )
+        if inner_impl is not None:
+            inner_ctx_type = self.run(lambda: core.evaluate(inner_impl.type, env), loc)
+            lifted_ctx = core.and_type(inner_ctx_type, owner_type)
+            ctx_name = core.Name("$ctx")
+            lam_params.append(core.Param(ctx_name, core.quote(lifted_ctx), False, True))
+            if core.is_and(lifted_ctx):
+                lt, rt = core.quote(inner_ctx_type), core.quote(owner_type)
+                owner_proj: core.Term = core.Split(lt, rt, core.Var(ctx_name), 1)
+                inner_proj: core.Term = core.Split(lt, rt, core.Var(ctx_name), 0)
+            else:
+                owner_proj = core.Var(ctx_name)
+                inner_proj = core.Lit(None, "unit")
+            call_args.append(inner_proj)
+            env = core.bind(env, inner_impl.name, core.NVar(core.Name("$inner")))
+        else:
+            ctx_name = core.Name("$ctx")
+            lam_params.append(core.Param(ctx_name, core.quote(owner_type), False, True))
+            owner_proj = core.Var(ctx_name)
+        res_type = self.run(lambda: core.evaluate(field_pi.node.result, env), loc)
+        sig = core.Pi(
+            tuple(lam_params), core.quote(res_type), field_pi.node.has_round_pack
+        )
+        body = core.App(core.Project(owner_proj, field_index), tuple(call_args), loc)
+        return core.Lam(sig, body, f"{ctx.name}.op", loc), core.PiValue(sig, ctx.env)
 
     def resolve(
         self, text: str, module: Module, loc: Loc
@@ -787,12 +1167,23 @@ class Elaborator:
         ctx: Context,
         hint: core.Value | None,
         owner: Item | None,
+        *,
+        inherit_context: bool = False,
+        is_impl_provider: bool = False,
     ) -> tuple[core.Term, core.Value]:
         expected = fitting_function_type(expr, hint)
         if expected is None and hint is not None:
             require_written_types(expr, hint)
+        base_ctx = ctx if inherit_context else ctx.without_local_implicits()
         params, inner, expected_env, wrap = self.header(
-            expr.square, expr.round, ctx, expected, owner
+            expr.square,
+            expr.round,
+            expr.curly,
+            base_ctx,
+            expected,
+            owner,
+            expr.loc,
+            outer_ctx=ctx if expr.curly is None else None,
         )
         if not isinstance(
             expr.body,
@@ -811,30 +1202,74 @@ class Elaborator:
             result = self.run(lambda: core.evaluate(promised, expected_env), expr.loc)
             result_term = core.quote(result)
         if result is not None and result_term is not None:
-            signature = self.signature(expr, params, result_term, result)
+            signature = self.signature(expr, params, result_term, result, inner)
             if owner is not None:
                 owner.definition.type = core.PiValue(signature, ctx.env)
             if isinstance(expr.body, ast.LambdaExpr):
-                body_term, body_type = self.function(expr.body, inner, result, owner)
-                body = self.expect(body_term, body_type, result, expr.body.loc)
+                body_term, body_type = self.function(
+                    expr.body,
+                    inner,
+                    result,
+                    owner,
+                    inherit_context=not has_round_pack,
+                    is_impl_provider=is_impl_provider,
+                )
+                body = self.expect(body_term, body_type, result, inner, expr.body.loc)
+            elif is_impl_provider and isinstance(expr.body, ast.ConstructionExpr):
+                type_term, data, case = self.constructed(expr.body.type, inner)
+                body_term, body_type = self.make(
+                    type_term,
+                    data,
+                    case,
+                    expr.body.fields,
+                    inner,
+                    expr.body.loc,
+                    is_impl_provider=True,
+                )
+                body = self.expect(body_term, body_type, result, inner, expr.body.loc)
             else:
                 body = self.check(expr.body, result, inner)
         else:
             if isinstance(expr.body, ast.LambdaExpr):
-                body, result = self.function(expr.body, inner, None, owner)
+                body, result = self.function(
+                    expr.body,
+                    inner,
+                    None,
+                    owner,
+                    inherit_context=not has_round_pack,
+                    is_impl_provider=is_impl_provider,
+                )
+            elif is_impl_provider and isinstance(expr.body, ast.ConstructionExpr):
+                type_term, data, case = self.constructed(expr.body.type, inner)
+                body, result = self.make(
+                    type_term,
+                    data,
+                    case,
+                    expr.body.fields,
+                    inner,
+                    expr.body.loc,
+                    is_impl_provider=True,
+                )
             else:
                 body, result = self.infer(expr.body, inner)
-            signature = self.signature(expr, params, core.quote(result), result)
-        if not has_round_pack or self.run(
-            lambda: core.is_static_only(result), expr.body.loc
-        ):
-            # Square-only functions and functions returning static-only types
-            # run while compiling, so their bodies must be static.
+            signature = self.signature(expr, params, core.quote(result), result, inner)
+        regular_core, ctx_core = core.split_params(params)
+        if self.run(lambda: core.is_static_only(result), expr.body.loc):
             self.require_static(body, expr.body.loc)
-        if not expr.is_effectful:
-            self.require_no_effect(body, expr.body.loc)
+        elif not has_round_pack:
+            # Square-only functions with a curly pack may receive a run-time
+            # instance, so only outer names and static-only results are forced
+            # static here; types inside `body` still demand what they mention.
+            allow: frozenset[core.Name] = (
+                frozenset({ctx_core.name}) if ctx_core is not None else frozenset()
+            )
+            self.require_static(body, expr.body.loc, allow_runtime=allow)
         check_used_params(
-            (*expr.square, *(expr.round or ())), params, signature.result, body
+            (*expr.square, *(expr.round or ())),
+            regular_core,
+            signature.result,
+            body,
+            ctx_core,
         )
         function = core.Lam(signature, wrap(body), ctx.name, expr.loc)
         if isinstance(body, core.Lam | core.Data) and body.maker is None:
@@ -844,10 +1279,12 @@ class Elaborator:
     def function_type(
         self, expr: ast.PiExpr, ctx: Context
     ) -> tuple[core.Term, core.Value]:
-        params, inner, _, _ = self.header(expr.square, expr.round, ctx, None, None)
+        params, inner, _, _ = self.header(
+            expr.square, expr.round, expr.curly or None, ctx, None, None, expr.loc
+        )
         result = self.check(expr.result, core.TYPE, inner)
         result_type = self.evaluate(result, inner, expr.result.loc)
-        return self.signature(expr, params, result, result_type), core.TYPE
+        return self.signature(expr, params, result, result_type, inner), core.TYPE
 
     def signature(
         self,
@@ -855,32 +1292,42 @@ class Elaborator:
         params: tuple[core.Param, ...],
         result: core.Term,
         result_type: core.Value,
+        inner: Context,
     ) -> core.Pi:
         """The function type that `expr` writes. A function whose result
         exists only while compiling, as a type does, runs then, as one with
-        only a square pack does: it needs every argument then, and has no
-        effect."""
+        only a square pack does: it needs every argument then, and cannot
+        require `IO`."""
         runs_while_compiling = expr.round is None
         if self.run(lambda: core.is_static_only(result_type), expr.loc):
             runs_while_compiling = True
             for param in params:
                 param.name.is_static = True
-        if expr.is_effectful and runs_while_compiling:
-            raise UserError(
-                expr.loc,
-                "signature-mismatch",
-                "a function that gives a type, or has only a square pack, runs"
-                " while compiling, where nothing has an effect: it takes no `!`",
+        _, ctx_param = core.split_params(params)
+        if ctx_param is not None:
+            ctx_type = self.run(
+                lambda: core.evaluate(ctx_param.type, inner.env), expr.loc
             )
-        return core.Pi(params, result, expr.round is not None, expr.is_effectful)
+            if runs_while_compiling and has_io(ctx_type):
+                raise UserError(
+                    expr.loc,
+                    "signature-mismatch",
+                    "a function that gives a type, or has only a square pack,"
+                    " runs while compiling and cannot require `IO`",
+                )
+        return core.Pi(params, result, expr.round is not None)
 
     def header(
         self,
         square: tuple[ast.Param, ...],
         round_: tuple[ast.Param, ...] | None,
+        curly: tuple[ast.Param, ...] | None,
         ctx: Context,
         expected: core.PiValue | None,
         owner: Item | None,
+        loc: Loc,
+        *,
+        outer_ctx: Context | None = None,
     ) -> tuple[tuple[core.Param, ...], Context, core.Env, Wrap]:
         """The parameters of a function or function type, and the context
         of what follows them. A parameter's type is written, or is the one
@@ -889,21 +1336,24 @@ class Elaborator:
             *((p, True) for p in square),
             *((p, False) for p in (round_ or ())),
         ]
+        curly_names = [(p.name, p.loc) for p in (curly or ()) if p.name is not None]
         require_distinct(
-            ((p.name, p.loc) for p, _ in all_params if p.name is not None), "parameter"
+            (
+                *((p.name, p.loc) for p, _ in all_params if p.name is not None),
+                *curly_names,
+            ),
+            "parameter",
         )
         built: list[core.Param] = []
         wraps: list[Wrap] = []
         expected_env = expected.env if expected is not None else None
+        expected_regular, expected_impl = (
+            core.split_params(expected.node.params)
+            if expected is not None
+            else ((), None)
+        )
         for index, (param, is_square) in enumerate(all_params):
-            hinted = expected.node.params[index] if expected is not None else None
-            if param.is_impl and not is_square:
-                raise UserError(
-                    param.loc,
-                    "signature-mismatch",
-                    "an `impl` parameter is found by search, so it goes in the"
-                    " square pack",
-                )
+            hinted = expected_regular[index] if expected is not None else None
             hinted_type: core.Value | None = None
             if hinted is not None:
                 promised = hinted.type
@@ -936,10 +1386,93 @@ class Elaborator:
             )
             self.binders[name] = ParamBinder(owner)
             variable = core.NVar(name, pending=not core.is_type_former(type_))
-            ctx = ctx.bind(Local(text, name, type_, param.is_impl), variable)
+            ctx = ctx.bind(Local(text, name, type_), variable)
             if hinted is not None:
                 expected_env = core.bind(expected_env, hinted.name, variable)
-            built.append(core.Param(name, type_term, is_square, param.is_impl))
+            built.append(core.Param(name, type_term, is_square, False))
+        # Curly context pack (explicit `{...}` or inherited from expected `Π`).
+        if curly is not None:
+            entries: list[tuple[ast.Param, core.Value]] = []
+            for cparam in curly:
+                assert cparam.type is not None
+                ct_term = self.check(cparam.type, core.TYPE, ctx)
+                ct_val = self.evaluate(ct_term, ctx, cparam.type.loc)
+                if not core.is_unit(ct_val):
+                    entries.append((cparam, ct_val))
+            if entries:
+                combined = entries[0][1]
+                prefixes: list[core.Value] = [combined]
+                for _, ev in entries[1:]:
+                    combined = core.and_type(combined, ev)
+                    prefixes.append(combined)
+                ctx_name = core.Name("$ctx")
+                self.binders[ctx_name] = (
+                    ContextBinder() if has_io(combined) else ParamBinder(owner)
+                )
+                ctx_var = core.NVar(ctx_name, pending=True)
+                ctx = replace(ctx, env=core.bind(ctx.env, ctx_name, ctx_var))
+                if expected_impl is not None:
+                    expected_env = core.bind(expected_env, expected_impl.name, ctx_var)
+                # Build projection terms left-to-right for left-nested And(..., e_k).
+                proj_terms: list[core.Term] = []
+                cur_term: core.Term = core.Var(ctx_name)
+                for idx in range(len(entries) - 1, 0, -1):
+                    lt = core.quote(prefixes[idx - 1])
+                    rt = core.quote(entries[idx][1])
+                    proj_terms.append(core.Split(lt, rt, cur_term, 1))
+                    cur_term = core.Split(lt, rt, cur_term, 0)
+                proj_terms.append(cur_term)
+                proj_terms.reverse()
+                for (cparam, ev), pterm in zip(entries, proj_terms, strict=True):
+                    text = cparam.name or "_"
+                    ctx = ctx.bind_scope(
+                        Local(
+                            text,
+                            ctx_name,
+                            ev,
+                            is_instance=True,
+                            is_context=True,
+                            term=pterm,
+                        )
+                    )
+                built.append(core.Param(ctx_name, core.quote(combined), False, True))
+        elif expected_impl is not None:
+            promised_ctx = expected_impl.type
+            env = expected_env
+            inherited_type = self.run(
+                lambda promised_ctx=promised_ctx, env=env: core.evaluate(
+                    promised_ctx, env
+                ),
+                loc,
+            )
+            if not core.is_unit(inherited_type):
+                ctx_name = core.Name("$ctx")
+                self.binders[ctx_name] = (
+                    ContextBinder() if has_io(inherited_type) else ParamBinder(owner)
+                )
+                ctx_var = core.NVar(ctx_name, pending=True)
+                ctx_type_term = core.quote(inherited_type)
+                ctx = ctx.bind(
+                    Local(
+                        "_",
+                        ctx_name,
+                        inherited_type,
+                        is_instance=True,
+                        is_context=True,
+                    ),
+                    ctx_var,
+                )
+                expected_env = core.bind(expected_env, expected_impl.name, ctx_var)
+                open_meta = find_open_context_meta(inherited_type, self.accums)
+                if open_meta is not None and outer_ctx is not None:
+                    accum = self.accums[open_meta]
+                    ctx = replace(
+                        ctx,
+                        open_context=OpenContext(
+                            accum, outer_ctx, ctx_name, ctx_type_term, ctx.env
+                        ),
+                    )
+                built.append(core.Param(ctx_name, ctx_type_term, False, True))
         return tuple(built), ctx, expected_env, compose(wraps)
 
     #
@@ -955,7 +1488,7 @@ class Elaborator:
         apply_result: bool = True,
     ) -> tuple[core.Term, core.Value]:
         """A call. Where the function has only a square pack and gives a
-        function, as `λ (k: i32) => λ [T: Type, impl s: Scale(T, k)] => λ (it: T) …`
+        function, as `λ (k: i32) => λ [T: Type] {s: Scale(T, k)} => λ (it: T) …`
         does once `k` is given, the call's arguments are what the square
         pack is inferred from."""
         callee = expr.function
@@ -969,9 +1502,7 @@ class Elaborator:
         if isinstance(type_, core.PiValue):
             terms, result, _ = self.open_pack(type_, expr.arguments, pending, False)
             self.settle(pending, result, expected)
-            called = core.App(
-                function, as_terms(terms), expr.loc, type_.node.is_effectful
-            )
+            called = core.App(function, as_terms(terms), expr.loc)
             if apply_result:
                 return self.apply_square(called, result, ctx, expr.loc, expected)
             return called, result
@@ -984,7 +1515,7 @@ class Elaborator:
     def callee(self, expr: ast.ExprNode, ctx: Context) -> tuple[core.Term, core.Value]:
         """The function of a call, whose square pack the call fills in."""
         if isinstance(expr, ast.NameExpr):
-            return self.name(expr, ctx, None, apply_square=False)
+            return self.name(expr, ctx, None, apply_square=False, as_callee=True)
         if isinstance(expr, ast.CallExpr):
             return self.call(expr, ctx, None, apply_result=False)
         if isinstance(expr, ast.FieldExpr):
@@ -993,6 +1524,7 @@ class Elaborator:
                 found = self.exported(module, expr.member, expr.loc, 0)
                 if isinstance(found, core.Definition):
                     return core.Def(found), self.type_of(found, expr.loc)
+            return self.field(expr, ctx, None, as_callee=True)
         return self.infer(expr, ctx)
 
     def conversion(
@@ -1034,7 +1566,7 @@ class Elaborator:
         pending = Pending(ctx, loc)
         terms, result, _ = self.open_pack(type_, arguments, pending, False)
         self.settle(pending, result, expected)
-        called = core.App(function, as_terms(terms), loc, type_.node.is_effectful)
+        called = core.App(function, as_terms(terms), loc)
         return called, result
 
     def open_pack(
@@ -1047,20 +1579,35 @@ class Elaborator:
         """Check a call's arguments against a function type, leaving in
         `pending` what its square pack does not say and the arguments that
         wait for it. The answer is a term for each parameter, the result
-        type, and the type of the last parameter when `awaiting` leaves that
-        one to the task's continuation."""
+        type, and the type of the last round parameter when `awaiting` leaves
+        that one to the task's continuation."""
         node, ctx, loc = type_.node, pending.ctx, pending.loc
-        written = sum(not p.is_square for p in node.params) - awaiting
+        written = sum(not p.is_square and not p.is_impl for p in node.params) - awaiting
         if len(arguments) != written:
             raise UserError(
                 loc,
                 "argument-count",
                 f"this takes {written} arguments, and {len(arguments)} are written",
             )
+        cont_index = (
+            max(
+                (
+                    i
+                    for i, p in enumerate(node.params)
+                    if not p.is_square and not p.is_impl
+                ),
+                default=-1,
+            )
+            if awaiting
+            else -1
+        )
         env = type_.env
         terms: list[core.Term | None] = []
         continuation: core.Value | None = None
         remaining = iter(arguments)
+        # Register any square meta of type `Type` that appears in a context slot
+        # as a context accumulator so callbacks can infer effect sets order-independently.
+        ctx_metas = self.context_meta_names(node)
         for position, param in enumerate(node.params):
             param_type = self.run(
                 lambda param=param, env=env: core.evaluate(param.type, env), loc
@@ -1068,15 +1615,29 @@ class Elaborator:
             if param.is_square:
                 meta = core.Meta(param.name.text, param_type)
                 terms.append(core.MetaTerm(meta))
-                if param.is_impl:
-                    pending.goals.append(Goal(meta, param_type))
-                else:
-                    pending.holes.append(meta)
+                pending.holes.append(meta)
+                if param.name in ctx_metas:
+                    accum = ContextAccum(meta)
+                    self.accums[meta] = accum
+                    pending.accums.append(accum)
                 env = core.bind(env, param.name, core.MetaValue(meta))
                 continue
-            if awaiting and position == len(node.params) - 1:
+            if param.is_impl:
+                meta = core.Meta(param.name.text, param_type)
+                terms.append(core.MetaTerm(meta))
+                pending.goals.append(
+                    Goal(meta, param_type, is_static=param.name.is_static)
+                )
+                env = core.bind(env, param.name, core.MetaValue(meta))
+                continue
+            if awaiting and position == cont_index:
                 continuation = param_type
-                break
+                env = core.bind(
+                    env,
+                    param.name,
+                    core.NVar(core.Name(param.name.text), pending=True),
+                )
+                continue
             argument = next(remaining)
             is_static = param.name.is_static or core.is_static_only(param_type)
             value: core.Value | core.Thunk = core.NVar(
@@ -1098,6 +1659,30 @@ class Elaborator:
         result = self.run(lambda: core.evaluate(node.result, env), loc)
         return terms, result, continuation
 
+    def context_meta_names(self, node: core.Pi) -> set[core.Name]:
+        """Square parameters that appear directly as a context leaf (`{E}` or
+        `{E | Log}`) in a parameter's `{...}` slot or the function's own `{...}`
+        slot (not inside a type application like `Eq(T)`)."""
+        square_names = {p.name for p in node.params if p.is_square}
+        in_context: set[core.Name] = set()
+        for param in node.params:
+            if param.is_impl:
+                collect_context_leaf_vars(param.type, square_names, in_context)
+            elif not param.is_square:
+                self.collect_context_names(param.type, square_names, in_context)
+        return in_context
+
+    def collect_context_names(
+        self, term: core.Term, square_names: set[core.Name], out: set[core.Name]
+    ) -> None:
+        if isinstance(term, core.Pi):
+            for p in term.params:
+                if p.is_impl:
+                    collect_context_leaf_vars(p.type, square_names, out)
+                elif not p.is_square:
+                    self.collect_context_names(p.type, square_names, out)
+            self.collect_context_names(term.result, square_names, out)
+
     def settle(
         self, pending: Pending, result: core.Value, expected: Expected | None
     ) -> None:
@@ -1112,9 +1697,10 @@ class Elaborator:
         for late in sorted(pending.deferred, key=lambda d: d.rank):
             late.terms[late.slot] = self.check(late.argument, late.type, ctx)
         if expected is not None and not expected.is_required:
-            mark = len(self.trail)
+            mark = self.mark()
             if self.unify(result, expected.type, loc) is Verdict.DIFFERENT:
                 self.undo(mark)
+        self.finalize_accums(pending)
         self.solve_goals(pending.goals, ctx, loc, [], final=True)
         for hole in pending.holes:
             if hole.term is None:
@@ -1122,7 +1708,54 @@ class Elaborator:
                     loc, "cannot-infer", f"nothing here says what {hole.text} is"
                 )
 
+    def finalize_accums(self, pending: Pending) -> None:
+        """Solve every open context accumulator `?E` to the conjunction of its
+        collected capabilities (or `Pure`), then resolve any deferred lookups
+        and callback coercions that waited on `?E`."""
+        for accum in pending.accums:
+            if accum.finalized:
+                continue
+            accum.finalized = True
+            self.accums.pop(accum.meta, None)
+            if accum.meta.solution is None:
+                solved: core.Value = core.UNIT
+                for item in accum.items:
+                    solved = core.and_type(solved, item)
+                accum.meta.assign(solved, core.quote(solved))
+                self.trail.append(accum.meta)
+            for lookup in accum.lookups:
+                ctx_val = self.run(
+                    lambda lookup=lookup: core.evaluate(
+                        lookup.ctx_type, lookup.ctx_env
+                    ),
+                    lookup.loc,
+                )
+                lctx = Context(
+                    pending.ctx.module, pending.ctx.name, env=lookup.ctx_env
+                ).bind(
+                    Local("_", lookup.ctx_param, ctx_val, is_instance=True),
+                    core.NVar(lookup.ctx_param, pending=True),
+                )
+                found_term = self.find_instance(lookup.needed, lctx, lookup.loc)
+                lookup.meta.assign(
+                    core.NVar(core.Name(lookup.meta.text), pending=True), found_term
+                )
+                self.trail.append(lookup.meta)
+            for coercion in accum.coercions:
+                coerced = self.coerce_function(
+                    coercion.term,
+                    coercion.actual,
+                    coercion.expected,
+                    coercion.ctx,
+                    coercion.loc,
+                )
+                coercion.meta.assign(
+                    core.NVar(core.Name(coercion.meta.text), pending=True), coerced
+                )
+                self.trail.append(coercion.meta)
+
     def await_(self, expr: ast.AwaitExpr, ctx: Context) -> tuple[core.Term, core.Value]:
+        self.find_instance(core.IO, ctx, expr.loc)
         call = expr.call
         callee = call.function
         function, type_ = self.callee(callee, ctx)
@@ -1133,7 +1766,7 @@ class Elaborator:
             function = core.App(function, as_terms(terms), callee.loc)
             type_ = core.force(type_)
         if not isinstance(type_, core.PiValue) or not any(
-            not p.is_square for p in type_.node.params
+            not p.is_square and not p.is_impl for p in type_.node.params
         ):
             raise UserError(
                 callee.loc,
@@ -1182,26 +1815,86 @@ class Elaborator:
             for goal in goals:
                 if goal.meta.term is not None:
                     continue
-                fits = self.instances_for(
-                    goal.type, ctx, loc, 0, lambda: all(map(number_may_fit, numbers))
-                )
+
+                def accept() -> bool:
+                    return all(map(number_may_fit, numbers))
+
+                fits = self.instances_for(goal.type, ctx, loc, 0, accept)
                 if len(fits) == 1:
-                    self.fill(goal.meta, self.found(fits[0](), loc), ctx, loc)
+                    found = fits[0]()
+                    if goal.is_static:
+                        self.require_static(found, loc)
+                    self.fill(goal.meta, found, ctx, loc)
                     progress = True
                 elif final:
-                    raise self.no_instance(goal.type, len(fits), loc)
+                    raise self.diagnose_no_instance(goal.type, ctx, loc, accept)
 
     def find_instance(self, goal: core.Value, ctx: Context, loc: Loc) -> core.Term:
         fits = self.instances_for(goal, ctx, loc, 0, lambda: True)
         if len(fits) != 1:
-            raise self.no_instance(goal, len(fits), loc)
-        return self.found(fits[0](), loc)
+            raise self.diagnose_no_instance(goal, ctx, loc, lambda: True)
+        return fits[0]()
 
-    def found(self, instance: core.Term, loc: Loc) -> core.Term:
-        """An instance that search found is used while compiling, so what it
-        mentions is static."""
-        self.require_static(instance, loc)
-        return instance
+    def diagnose_no_instance(
+        self,
+        goal: core.Value,
+        ctx: Context,
+        loc: Loc,
+        accept: Callable[[], bool],
+    ) -> UserError:
+        """Report the failing leaf of a compound `A | B` goal with its own count."""
+        forced = core.force(goal)
+        if core.is_and(forced):
+            assert isinstance(forced, core.PrimValue)
+            for side in forced.arguments:
+                fits = self.instances_for(side, ctx, loc, 0, accept)
+                if len(fits) != 1:
+                    return self.diagnose_no_instance(side, ctx, loc, accept)
+        fits = self.instances_for(forced, ctx, loc, 0, accept)
+        return self.no_instance(forced, len(fits), loc)
+
+    def record_open_lookup(
+        self, open_ctx: OpenContext, needed: core.Value, loc: Loc
+    ) -> core.Term:
+        """Accumulate `needed` into an open `?E` and return a placeholder term
+        that `finalize_accums` resolves once `?E` is finalized."""
+        needed = core.force(needed)
+        added = not any(
+            core.unify(needed, existing) is Verdict.EQUAL
+            for existing in open_ctx.accum.items
+        )
+        if added:
+            open_ctx.accum.items.append(needed)
+        meta = core.Meta(f"$open_{len(open_ctx.accum.lookups)}", needed)
+        lookup = PendingLookup(
+            meta,
+            needed,
+            open_ctx.ctx_param,
+            open_ctx.ctx_type,
+            open_ctx.ctx_env,
+            loc,
+        )
+        open_ctx.accum.lookups.append(lookup)
+        self.open_trail.append((open_ctx.accum, added, lookup))
+        return core.MetaTerm(meta)
+
+    def unpack_context(
+        self, term: core.Term, type_: core.Value
+    ) -> list[tuple[core.Term, core.Value]]:
+        """Unpack a context binding into `(term, type)` leaves in rightward order."""
+        type_ = core.force(type_)
+        if core.is_unit(type_):
+            return []
+        if core.is_and(type_):
+            assert isinstance(type_, core.PrimValue)
+            lt, rt = core.quote(type_.arguments[0]), core.quote(type_.arguments[1])
+            return [
+                *self.unpack_context(core.Split(lt, rt, term, 1), type_.arguments[1]),
+                *self.unpack_context(core.Split(lt, rt, term, 0), type_.arguments[0]),
+            ]
+        if isinstance(type_, core.MetaValue) and type_.meta in self.accums:
+            return []
+        return [(term, type_)]
 
     def no_instance(self, goal: core.Value, found: int, loc: Loc) -> UserError:
         if is_open_goal(goal):
@@ -1249,45 +1942,112 @@ class Elaborator:
                 "bound-cycle",
                 f"the search for an instance of {core.describe(goal)} does not end",
             )
-        if is_open_goal(goal):
-            return []
-        for tier, first_wins in self.candidate_tiers(goal, ctx, loc):
-            fits: list[
-                tuple[
-                    Candidate,
-                    core.Term,
-                    list[tuple[core.Meta, core.Value | None, core.Term | None]],
+        forced_goal = core.force(goal)
+        if core.is_unit(forced_goal):
+            return [lambda: core.Lit(None, "unit")]
+        if core.is_and(forced_goal):
+            assert isinstance(forced_goal, core.PrimValue)
+            left_fits = self.instances_for(
+                forced_goal.arguments[0], ctx, loc, depth + 1, accept
+            )
+            if len(left_fits) != 1:
+                return []
+            right_fits = self.instances_for(
+                forced_goal.arguments[1], ctx, loc, depth + 1, accept
+            )
+            if len(right_fits) != 1:
+                return []
+            return [
+                lambda lf=left_fits[0], rf=right_fits[0], g=forced_goal: core.Join(
+                    core.quote(g.arguments[0]),
+                    core.quote(g.arguments[1]),
+                    lf(),
+                    rf(),
+                )
+            ]
+        if core.is_io(forced_goal) or isinstance(forced_goal, core.NVar):
+            for local in ctx.instances():
+                owner_term = local.term or core.Var(local.name)
+                for cand_term, cand_type in self.unpack_context(owner_term, local.type):
+                    mark = self.mark()
+                    if (
+                        self.unify(cand_type, forced_goal, loc) is Verdict.EQUAL
+                        and accept()
+                    ):
+                        snapshot = self.snapshot(mark)
+                        self.undo(mark)
+                        return [
+                            lambda term=cand_term, snapshot=snapshot: (
+                                self.replay_snapshot(term, snapshot)
+                            )
+                        ]
+                    self.undo(mark)
+            if ctx.open_context is not None and accept():
+                return [
+                    lambda g=forced_goal, oc=ctx.open_context: self.record_open_lookup(
+                        oc, g, loc
+                    )
                 ]
-            ] = []
+            return []
+        if is_open_goal(forced_goal):
+            return []
+        for tier, first_wins in self.candidate_tiers(forced_goal, ctx, loc):
+            fits: list[tuple[Candidate, core.Term, Snapshot]] = []
             for candidate in tier:
-                mark = len(self.trail)
-                found = self.try_candidate(candidate, goal, ctx, loc, depth, accept)
+                mark = self.mark()
+                found = self.try_candidate(
+                    candidate, forced_goal, ctx, loc, depth, accept
+                )
                 if found is not None:
-                    snapshot = [(m, m.solution, m.term) for m in self.trail[mark:]]
-                    fits.append((candidate, found, snapshot))
+                    fits.append((candidate, found, self.snapshot(mark)))
                 self.undo(mark)
             if fits:
                 nearest = min(len(candidate.path) for candidate, _, _ in fits)
                 fits = [entry for entry in fits if len(entry[0].path) == nearest]
                 chosen = fits[:1] if first_wins else fits
-
-                def replay(
-                    term: core.Term,
-                    snapshot: list[
-                        tuple[core.Meta, core.Value | None, core.Term | None]
-                    ],
-                ) -> core.Term:
-                    for meta, solution, meta_term in snapshot:
-                        assert solution is not None and meta_term is not None
-                        meta.assign(solution, meta_term)
-                        self.trail.append(meta)
-                    return term
-
                 return [
-                    lambda term=term, snapshot=snapshot: replay(term, snapshot)
+                    lambda term=term, snapshot=snapshot: self.replay_snapshot(
+                        term, snapshot
+                    )
                     for _, term, snapshot in chosen
                 ]
+        if (
+            ctx.open_context is not None
+            and isinstance(forced_goal, core.DataValue)
+            and accept()
+        ):
+            return [
+                lambda g=forced_goal, oc=ctx.open_context: self.record_open_lookup(
+                    oc, g, loc
+                )
+            ]
         return []
+
+    def mark(self) -> Mark:
+        return len(self.trail), len(self.open_trail)
+
+    def snapshot(self, mark: Mark) -> Snapshot:
+        trail_mark, open_mark = mark
+        metas = [(m, m.solution, m.term) for m in self.trail[trail_mark:]]
+        opens = [(accum, lookup) for accum, _, lookup in self.open_trail[open_mark:]]
+        return metas, opens
+
+    def replay_snapshot(self, term: core.Term, snapshot: Snapshot) -> core.Term:
+        metas, opens = snapshot
+        for meta, solution, meta_term in metas:
+            assert solution is not None and meta_term is not None
+            meta.assign(solution, meta_term)
+            self.trail.append(meta)
+        for accum, lookup in opens:
+            added = not any(
+                core.unify(lookup.needed, existing) is Verdict.EQUAL
+                for existing in accum.items
+            )
+            if added:
+                accum.items.append(lookup.needed)
+            accum.lookups.append(lookup)
+            self.open_trail.append((accum, added, lookup))
+        return term
 
     def candidate_tiers(
         self, goal: core.Value, ctx: Context, loc: Loc
@@ -1297,9 +2057,12 @@ class Elaborator:
             return []
         head = goal.node
         lexical = [
-            Candidate(core.Var(local.name), local.type, path)
+            Candidate(entry_term, entry_type, path)
             for local in ctx.instances()
-            for found, path, _ in self.offered(local.type, None, loc)
+            for entry_term, entry_type in self.unpack_context(
+                local.term or core.Var(local.name), local.type
+            )
+            for found, path, _ in self.offered(entry_type, None, loc)
             if found is head
         ]
         named = [
@@ -1428,7 +2191,7 @@ class Elaborator:
                 meta = core.Meta(param.name.text, param_type)
                 arguments.append(core.MetaTerm(meta))
                 if param.is_impl:
-                    goals.append(Goal(meta, param_type))
+                    goals.append(Goal(meta, param_type, is_static=param.name.is_static))
                 else:
                     holes.append(meta)
                 env = core.bind(env, param.name, core.MetaValue(meta))
@@ -1450,7 +2213,10 @@ class Elaborator:
                     subgoal.type, ctx, loc, depth + 1, lambda: True
                 )
                 if len(fits) == 1:
-                    self.fill(subgoal.meta, fits[0](), ctx, loc)
+                    found = fits[0]()
+                    if subgoal.is_static:
+                        self.require_static(found, loc)
+                    self.fill(subgoal.meta, found, ctx, loc)
                     progress = True
         if any(subgoal.meta.term is None for subgoal in goals):
             return None
@@ -1460,9 +2226,15 @@ class Elaborator:
             self.type_of(candidate.term.definition, loc)
         return term
 
-    def undo(self, mark: int) -> None:
-        while len(self.trail) > mark:
+    def undo(self, mark: Mark) -> None:
+        trail_mark, open_mark = mark
+        while len(self.trail) > trail_mark:
             self.trail.pop().clear()
+        while len(self.open_trail) > open_mark:
+            accum, added, _ = self.open_trail.pop()
+            accum.lookups.pop()
+            if added:
+                accum.items.pop()
 
     def class_method(
         self,
@@ -1520,7 +2292,7 @@ class Elaborator:
         )
         if len(fits) > 1 and hint is not None:
             expected_res = self.run(lambda: core.evaluate(method.node.result, env), loc)
-            mark = len(self.trail)
+            mark = self.mark()
             if self.unify(expected_res, hint.type, loc) is Verdict.EQUAL:
                 narrowed = self.instances_for(
                     goal, ctx, loc, 0, lambda: all(map(number_may_fit, numbers))
@@ -1533,7 +2305,7 @@ class Elaborator:
                 self.undo(mark)
         if len(fits) != 1:
             raise self.no_instance(goal, len(fits), loc)
-        instance = self.found(fits[0](), loc)
+        instance = fits[0]()
         for number in numbers:
             terms[number.slot] = self.check(number.argument, number.type, ctx)
         result = self.run(lambda: core.evaluate(method.node.result, env), loc)
@@ -1634,6 +2406,8 @@ class Elaborator:
         inits: tuple[ast.FieldInit, ...],
         ctx: Context,
         loc: Loc,
+        *,
+        is_impl_provider: bool = False,
     ) -> tuple[core.Term, core.Value]:
         """A value of a struct or case. Its fields are checked in the order
         the type has them, since a field's type may mention an earlier
@@ -1650,7 +2424,34 @@ class Elaborator:
             init = written.pop(decl.text, None)
             if init is not None:
                 named = replace(ctx, name=f"{core.describe(data)}.{decl.text}")
-                term = self.check(init.value, field_type, named)
+                if is_impl_provider and isinstance(
+                    core.force(field_type), core.PiValue
+                ):
+                    term = self.check_provider_field(
+                        init.value, core.force(field_type), named
+                    )
+                elif (
+                    is_impl_provider
+                    and decl.is_impl
+                    and isinstance(init.value, ast.ConstructionExpr)
+                ):
+                    sub_term, sub_data, sub_case = self.constructed(
+                        init.value.type, named
+                    )
+                    made_term, made_type = self.make(
+                        sub_term,
+                        sub_data,
+                        sub_case,
+                        init.value.fields,
+                        named,
+                        init.value.loc,
+                        is_impl_provider=True,
+                    )
+                    term = self.expect(
+                        made_term, made_type, field_type, named, init.value.loc
+                    )
+                else:
+                    term = self.check(init.value, field_type, named)
             elif decl.is_impl:
                 term = self.find_instance(field_type, ctx, loc)
             else:
@@ -1679,6 +2480,95 @@ class Elaborator:
         if order == [init.name for init in inits]:
             return core.Make(type_term, case, tuple(fields)), data
         return self.make_in_written_order(type_term, case, shape, inits, fields), data
+
+    def check_provider_field(
+        self, expr: ast.ExprNode, expected: core.Value, ctx: Context
+    ) -> core.Term:
+        """Check a function field inside `impl _ = T { field = expr }`:
+        its implementation may use implicits from the enclosing scope `ctx`,
+        closing over them while keeping the resulting handler second-class."""
+        assert isinstance(expected, core.PiValue)
+        if isinstance(expr, ast.LambdaExpr):
+            if expr.curly is None:
+                term, actual = self.function(
+                    expr, ctx, expected, None, inherit_context=True
+                )
+            else:
+                term, actual = self.function(expr, ctx, expected, None)
+            return self.expect(term, actual, expected, ctx, expr.loc)
+        if isinstance(expr, ast.NameExpr | ast.FieldExpr):
+            term, actual = self.value_ref(expr, ctx)
+            term, actual = self.as_value(expr, term, actual, expected, ctx)
+        else:
+            term, actual = self.infer(expr, ctx, Expected(expected, True))
+            term, actual = self.as_value(expr, term, actual, expected, ctx)
+        actual = core.force(actual)
+        if isinstance(actual, core.PiValue):
+            return self.satisfy_provider_field(term, actual, expected, ctx, expr.loc)
+        return self.expect(term, actual, expected, ctx, expr.loc)
+
+    def satisfy_provider_field(
+        self,
+        term: core.Term,
+        actual: core.PiValue,
+        expected: core.PiValue,
+        ctx: Context,
+        loc: Loc,
+    ) -> core.Term:
+        """Close over outer implicits from `ctx` to satisfy `actual`'s context
+        requirements when filling an `impl` handler field of type `expected`."""
+        wrap = self.unify_function_non_context(actual, expected, loc)
+        term = wrap(term)
+        act_regular, act_impl = core.split_params(actual.node.params)
+        exp_regular, exp_impl = core.split_params(expected.node.params)
+        if act_impl is None:
+            return self.expect(term, actual, expected, ctx, loc)
+        env_act, env_exp = actual.env, expected.env
+        lam_params: list[core.Param] = []
+        call_args: list[core.Term] = []
+        for index, (ap, ep) in enumerate(zip(act_regular, exp_regular, strict=True)):
+            pt = self.run(
+                lambda ep=ep, env_exp=env_exp: core.evaluate(ep.type, env_exp), loc
+            )
+            pname = core.Name(f"$p{index}", is_static=ep.name.is_static)
+            lam_params.append(core.Param(pname, core.quote(pt), ep.is_square, False))
+            call_args.append(core.Var(pname))
+            var = core.NVar(pname, pending=not core.is_type_former(pt))
+            env_act = core.bind(env_act, ap.name, var)
+            env_exp = core.bind(env_exp, ep.name, var)
+        act_ctx_type = self.run(lambda: core.evaluate(act_impl.type, env_act), loc)
+        wrap_ctx = ctx
+        exp_ctx_type: core.Value | None = None
+        if exp_impl is not None:
+            exp_ctx_type = self.run(lambda: core.evaluate(exp_impl.type, env_exp), loc)
+            c_name = core.Name("$ctx")
+            lam_params.append(core.Param(c_name, core.quote(exp_ctx_type), False, True))
+            c_var = core.NVar(c_name, pending=True)
+            wrap_ctx = wrap_ctx.bind(
+                Local("_", c_name, exp_ctx_type, is_instance=True, is_context=True),
+                c_var,
+            )
+            env_exp = core.bind(env_exp, exp_impl.name, c_var)
+        # If `act_ctx_type` is already identical to `exp_ctx_type`, return directly.
+        if (
+            exp_ctx_type is not None
+            and self.unify(act_ctx_type, exp_ctx_type, loc) is Verdict.EQUAL
+        ):
+            return term
+        act_ctx_term = self.find_instance(act_ctx_type, wrap_ctx, loc)
+        call_args.append(act_ctx_term)
+        res_type = self.run(lambda: core.evaluate(expected.node.result, env_exp), loc)
+        sig = core.Pi(
+            tuple(lam_params), core.quote(res_type), expected.node.has_round_pack
+        )
+        if isinstance(term, core.Var | core.Def | core.Prim):
+            return core.Lam(
+                sig, core.App(term, tuple(call_args), loc), f"{ctx.name}.λ", loc
+            )
+        fn_name = core.Name("$fn")
+        self.binders[fn_name] = LetBinder(term)
+        body = core.App(core.Var(fn_name), tuple(call_args), loc)
+        return core.Let(fn_name, term, core.Lam(sig, body, f"{ctx.name}.λ", loc))
 
     def make_in_written_order(
         self,
@@ -1713,6 +2603,8 @@ class Elaborator:
         expr: ast.FieldExpr,
         ctx: Context,
         expected: Expected | None = None,
+        *,
+        as_callee: bool = False,
     ) -> tuple[core.Term, core.Value]:
         module = self.module_named(expr.receiver, ctx)
         if module is not None:
@@ -1723,6 +2615,15 @@ class Elaborator:
                 )
             return self.apply_square(
                 core.Def(found), self.type_of(found, expr.loc), ctx, expr.loc, expected
+            )
+        ctx_recv = self.context_receiver(expr.receiver, ctx)
+        if ctx_recv is not None:
+            parent_type, parent_term = ctx_recv
+            owner_type, recv, idx, ftype = self.select_context_field(
+                parent_term, parent_type, expr.member, expr.loc
+            )
+            return self.lift_context_field(
+                owner_type, recv, idx, ftype, ctx, expr.loc, as_callee=as_callee
             )
         receiver, type_ = self.infer(expr.receiver, ctx)
         type_ = core.force(type_)
@@ -1761,6 +2662,50 @@ class Elaborator:
             "missing-field",
             f"{core.describe(type_)} has no field {expr.member}",
         )
+
+    def context_receiver(
+        self, expr: ast.ExprNode, ctx: Context
+    ) -> tuple[core.Value, core.Term] | None:
+        """A second-class context binding or chained field projection from one,
+        kept second-class until a leaf field becomes a call or value."""
+        if (
+            isinstance(expr, ast.NameExpr)
+            and (local := ctx.find(expr.name)) is not None
+            and local.is_context
+        ):
+            return local.type, local.term or core.Var(local.name)
+        if isinstance(expr, ast.FieldExpr):
+            parent = self.context_receiver(expr.receiver, ctx)
+            if parent is not None:
+                parent_type, parent_term = parent
+                _, recv, idx, ftype = self.select_context_field(
+                    parent_term, parent_type, expr.member, expr.loc
+                )
+                return ftype, core.Project(recv, idx)
+        return None
+
+    def select_context_field(
+        self,
+        term: core.Term,
+        type_: core.Value,
+        member: str,
+        loc: Loc,
+    ) -> tuple[core.Value, core.Term, int, core.Value]:
+        matches = self.context_field_matches(term, type_, member, loc)
+        if not matches:
+            raise UserError(
+                loc,
+                "missing-field",
+                f"{core.describe(type_)} has no field {member}",
+            )
+        if len(matches) > 1:
+            types = ", ".join(core.describe(m[0]) for m in matches)
+            raise UserError(
+                loc,
+                "ambiguous-field",
+                f"`{member}` is ambiguous across `{core.describe(type_)}` ({types})",
+            )
+        return matches[0]
 
     def module_named(self, expr: ast.ExprNode, ctx: Context) -> Module | None:
         """The module that `expr` names, if it is the name of one."""
@@ -1822,7 +2767,23 @@ class Elaborator:
             lambda: core.evaluate(type_.node.result, inner), expr.type.loc
         )
         if not expr.is_intrinsic:
-            if any(map(is_continuation, (*params, result))):
+            _, ctx_param = core.split_params(type_.node.params)
+            if ctx_param is not None:
+                ctx_val = self.run(
+                    lambda: core.evaluate(ctx_param.type, inner), expr.type.loc
+                )
+                if not core.is_io(ctx_val) and not core.is_unit(ctx_val):
+                    raise UserError(
+                        expr.type.loc,
+                        "extern-signature",
+                        f"an extern may only require `IO`, not `{core.describe(ctx_val)}`",
+                    )
+            check_types = tuple(
+                t
+                for p, t in zip(type_.node.params, params, strict=True)
+                if not p.is_impl
+            )
+            if any(map(is_continuation, (*check_types, result))):
                 raise UserError(
                     expr.type.loc,
                     "extern-signature",
@@ -1831,7 +2792,7 @@ class Elaborator:
                 )
             if any(
                 self.run(lambda t=t: core.is_static_only(t), expr.type.loc)
-                for t in (*params, result)
+                for t in (*check_types, result)
             ):
                 raise UserError(
                     expr.type.loc,
@@ -1869,10 +2830,32 @@ class Elaborator:
     ) -> tuple[core.Name, core.Term, Context]:
         """The name and value that a binding binds, and the context of
         what follows it."""
-        value, value_type = self.infer(expr.value, ctx)
+        if expr.is_impl and isinstance(expr.value, ast.ConstructionExpr):
+            type_term, data, case = self.constructed(expr.value.type, ctx)
+            value, value_type = self.make(
+                type_term,
+                data,
+                case,
+                expr.value.fields,
+                ctx,
+                expr.value.loc,
+                is_impl_provider=True,
+            )
+        else:
+            value, value_type = self.infer(expr.value, ctx)
         text = expr.name or "_"
-        name = core.Name(text)
-        inner = self.bind_let(ctx, Local(text, name, value_type, expr.is_impl), value)
+        name = core.Name("$impl" if expr.is_impl and expr.name is None else text)
+        inner = self.bind_let(
+            ctx,
+            Local(
+                text,
+                name,
+                value_type,
+                is_instance=expr.is_impl,
+                is_context=expr.is_impl,
+            ),
+            value,
+        )
         if self.run(lambda: core.is_static_only(value_type), expr.loc):
             self.demand(name, expr.loc)
         return name, value, inner
@@ -1959,6 +2942,21 @@ class Elaborator:
                 left = self.infer(left, ctx, operand_hint)
             return core.Let(core.Name("_"), left[0], right[0]), core.NEVER
         if isinstance(left, tuple) and isinstance(right, tuple):
+            if (
+                operator == "|"
+                and self.unify(left[1], core.TYPE, expr.loc) is Verdict.EQUAL
+                and self.unify(right[1], core.TYPE, expr.loc) is Verdict.EQUAL
+            ):
+                self.require_static(left[0], expr.left.loc)
+                self.require_static(right[0], expr.right.loc)
+                return (
+                    core.App(
+                        core.Prim(core.TYPE_PRIMITIVES["And"]),
+                        (left[0], right[0]),
+                        expr.loc,
+                    ),
+                    core.TYPE,
+                )
             scalar = core.scalar_name(left[1])
             if scalar is not None and scalar == core.scalar_name(right[1]):
                 result = vocab.binary_result(operator, scalar)
@@ -2148,13 +3146,230 @@ class Elaborator:
         return self.run(lambda: core.unify(left, right, self.trail), loc)
 
     def expect(
-        self, term: core.Term, actual: core.Value, expected: core.Value, loc: Loc
+        self,
+        term: core.Term,
+        actual: core.Value,
+        expected: core.Value,
+        ctx: Context,
+        loc: Loc,
     ) -> core.Term:
         """`term`, of type `actual`, where an `expected` is wanted. A function
-        with no effect is taken where one that may have one is wanted."""
+        requiring fewer implicits is taken where more are available."""
         if is_never(actual):
             return term
-        return self.same(with_effect_of(actual, expected), expected, loc)(term)
+        actual_f, expected_f = core.force(actual), core.force(expected)
+        if isinstance(actual_f, core.PiValue) and isinstance(expected_f, core.PiValue):
+            return self.expect_function(term, actual_f, expected_f, ctx, loc)
+        return self.same(actual, expected, loc)(term)
+
+    def expect_function(
+        self,
+        term: core.Term,
+        actual: core.PiValue,
+        expected: core.PiValue,
+        ctx: Context,
+        loc: Loc,
+    ) -> core.Term:
+        """Match two function types, inferring open context metas `?E` and
+        wrapping `term` when `actual` needs fewer or differently ordered
+        implicits than `expected` provides."""
+        act_regular, act_impl = core.split_params(actual.node.params)
+        exp_regular, exp_impl = core.split_params(expected.node.params)
+        if (
+            len(act_regular) != len(exp_regular)
+            or actual.node.has_round_pack != expected.node.has_round_pack
+        ):
+            raise UserError(
+                loc,
+                "type-mismatch",
+                f"expected {core.describe(expected)}, found {core.describe(actual)}",
+            )
+        wraps = self.unify_function_non_context(actual, expected, loc)
+        env_act, env_exp = actual.env, expected.env
+        for ap, ep in zip(act_regular, exp_regular, strict=True):
+            pt = self.run(
+                lambda ap=ap, env_act=env_act: core.evaluate(ap.type, env_act), loc
+            )
+            var = core.NVar(
+                core.Name(ap.name.text), pending=not core.is_type_former(pt)
+            )
+            env_act = core.bind(env_act, ap.name, var)
+            env_exp = core.bind(env_exp, ep.name, var)
+        act_ctx = (
+            self.run(lambda: core.evaluate(act_impl.type, env_act), loc)
+            if act_impl is not None
+            else core.UNIT
+        )
+        exp_ctx = (
+            self.run(lambda: core.evaluate(exp_impl.type, env_exp), loc)
+            if exp_impl is not None
+            else core.UNIT
+        )
+        open_meta = find_open_context_meta(exp_ctx, self.accums)
+        if open_meta is not None:
+            accum = self.accums[open_meta]
+            known_exp = context_leaves_without_meta(exp_ctx, open_meta)
+            for act_leaf in context_leaves(act_ctx):
+                if isinstance(act_leaf, core.MetaValue) and act_leaf.meta is open_meta:
+                    continue
+                # Check if `known_exp` alone already provides `act_leaf`.
+                if self.known_context_provides(known_exp, act_leaf, loc):
+                    continue
+                if not any(
+                    core.unify(act_leaf, existing) is Verdict.EQUAL
+                    for existing in accum.items
+                ):
+                    accum.items.append(act_leaf)
+            coercion_meta = core.Meta("$coerce", expected)
+            accum.coercions.append(
+                PendingCoercion(coercion_meta, wraps(term), actual, expected, ctx, loc)
+            )
+            return core.MetaTerm(coercion_meta)
+        return self.coerce_function(wraps(term), actual, expected, ctx, loc)
+
+    def known_context_provides(
+        self, known_exp: list[core.Value], needed: core.Value, loc: Loc
+    ) -> bool:
+        for leaf in known_exp:
+            forced_leaf = core.force(leaf)
+            if (
+                isinstance(forced_leaf, core.MetaValue)
+                and forced_leaf.meta in self.accums
+            ):
+                continue
+            mark = self.mark()
+            if self.unify(forced_leaf, needed, loc) is Verdict.EQUAL:
+                self.undo(mark)
+                return True
+            self.undo(mark)
+            if isinstance(forced_leaf, core.DataValue):
+                for _, _, made in self.offered(forced_leaf, None, loc):
+                    mark = self.mark()
+                    if self.unify(made, needed, loc) is Verdict.EQUAL:
+                        self.undo(mark)
+                        return True
+                    self.undo(mark)
+        return False
+
+    def unify_function_non_context(
+        self, actual: core.PiValue, expected: core.PiValue, loc: Loc
+    ) -> Wrap:
+        """Unify parameter types and return type of two function types,
+        ignoring their trailing `{...}` context slots."""
+        act_regular, act_impl = core.split_params(actual.node.params)
+        exp_regular, exp_impl = core.split_params(expected.node.params)
+        if (
+            len(act_regular) != len(exp_regular)
+            or actual.node.has_round_pack != expected.node.has_round_pack
+        ):
+            raise UserError(
+                loc,
+                "type-mismatch",
+                f"expected {core.describe(expected)}, found {core.describe(actual)}",
+            )
+        wraps: list[Wrap] = []
+        env_act, env_exp = actual.env, expected.env
+        for ap, ep in zip(act_regular, exp_regular, strict=True):
+            if (ap.is_square, ap.name.is_static) != (ep.is_square, ep.name.is_static):
+                raise UserError(
+                    loc,
+                    "type-mismatch",
+                    f"expected {core.describe(expected)}, found {core.describe(actual)}",
+                )
+            at = self.run(
+                lambda ap=ap, env_act=env_act: core.evaluate(ap.type, env_act), loc
+            )
+            et = self.run(
+                lambda ep=ep, env_exp=env_exp: core.evaluate(ep.type, env_exp), loc
+            )
+            wraps.append(self.same(at, et, loc))
+            var = core.NVar(
+                core.Name(ap.name.text), pending=not core.is_type_former(at)
+            )
+            env_act = core.bind(env_act, ap.name, var)
+            env_exp = core.bind(env_exp, ep.name, var)
+        if act_impl is not None:
+            env_act = core.bind(env_act, act_impl.name, core.NVar(core.Name("$act_c")))
+        if exp_impl is not None:
+            env_exp = core.bind(env_exp, exp_impl.name, core.NVar(core.Name("$exp_c")))
+        ares = self.run(lambda: core.evaluate(actual.node.result, env_act), loc)
+        eres = self.run(lambda: core.evaluate(expected.node.result, env_exp), loc)
+        wraps.append(self.same(ares, eres, loc))
+        return compose(wraps)
+
+    def coerce_function(
+        self,
+        term: core.Term,
+        actual: core.PiValue,
+        expected: core.PiValue,
+        ctx: Context,
+        loc: Loc,
+    ) -> core.Term:
+        """Return `term` directly when contexts match, or synthesize a small
+        eta-wrapper mapping `expected`'s context to `actual`'s."""
+        act_regular, act_impl = core.split_params(actual.node.params)
+        exp_regular, exp_impl = core.split_params(expected.node.params)
+        env_act, env_exp = actual.env, expected.env
+        lam_params: list[core.Param] = []
+        call_args: list[core.Term] = []
+        for index, (ap, ep) in enumerate(zip(act_regular, exp_regular, strict=True)):
+            pt = self.run(
+                lambda ep=ep, env_exp=env_exp: core.evaluate(ep.type, env_exp), loc
+            )
+            pname = core.Name(f"$c{index}", is_static=ep.name.is_static)
+            lam_params.append(core.Param(pname, core.quote(pt), ep.is_square, False))
+            call_args.append(core.Var(pname))
+            var = core.NVar(pname, pending=not core.is_type_former(pt))
+            env_act = core.bind(env_act, ap.name, var)
+            env_exp = core.bind(env_exp, ep.name, var)
+        act_ctx = (
+            self.run(lambda: core.evaluate(act_impl.type, env_act), loc)
+            if act_impl is not None
+            else core.UNIT
+        )
+        exp_ctx = (
+            self.run(lambda: core.evaluate(exp_impl.type, env_exp), loc)
+            if exp_impl is not None
+            else core.UNIT
+        )
+        mark = self.mark()
+        if self.unify(act_ctx, exp_ctx, loc) is Verdict.EQUAL:
+            return term
+        self.undo(mark)
+        wrap_ctx = Context(ctx.module, ctx.name, env=ctx.env)
+        if not core.is_unit(exp_ctx):
+            c_name = core.Name("$ctx")
+            lam_params.append(core.Param(c_name, core.quote(exp_ctx), False, True))
+            c_var = core.NVar(c_name, pending=True)
+            wrap_ctx = wrap_ctx.bind(
+                Local("_", c_name, exp_ctx, is_instance=True, is_context=True),
+                c_var,
+            )
+            if exp_impl is not None:
+                env_exp = core.bind(env_exp, exp_impl.name, c_var)
+        if not core.is_unit(act_ctx):
+            fits = self.instances_for(act_ctx, wrap_ctx, loc, 0, lambda: True)
+            if len(fits) != 1:
+                raise UserError(
+                    loc,
+                    "type-mismatch",
+                    f"expected {core.describe(expected)}, found {core.describe(actual)}",
+                )
+            call_args.append(fits[0]())
+        elif act_impl is not None:
+            call_args.append(core.Lit(None, "unit"))
+        res_type = self.run(lambda: core.evaluate(expected.node.result, env_exp), loc)
+        sig = core.Pi(
+            tuple(lam_params), core.quote(res_type), expected.node.has_round_pack
+        )
+        if isinstance(term, core.Var | core.Def | core.Prim):
+            return core.Lam(
+                sig, core.App(term, tuple(call_args), loc), f"{ctx.name}.λ", loc
+            )
+        fn_name = core.Name("$fn")
+        self.binders[fn_name] = LetBinder(term)
+        body = core.App(core.Var(fn_name), tuple(call_args), loc)
+        return core.Let(fn_name, term, core.Lam(sig, body, f"{ctx.name}.λ", loc))
 
     def same(self, actual: core.Value, expected: core.Value, loc: Loc) -> Wrap:
         """Require two types to be the same. Where that is stuck on a value
@@ -2173,7 +3388,13 @@ class Elaborator:
                     f" {core.describe(actual)}",
                 )
 
-    def require_static(self, term: core.Term, loc: Loc) -> None:
+    def require_static(
+        self,
+        term: core.Term,
+        loc: Loc,
+        *,
+        allow_runtime: frozenset[core.Name] = frozenset(),
+    ) -> None:
         step = first_step(term, runs_only_in_the_program)
         if step is not None:
             raise UserError(
@@ -2182,25 +3403,109 @@ class Elaborator:
                 f"a type depends on this, so it is worked out while compiling,"
                 f" where {step_text(step)} cannot run",
             )
-        for name in core.free_names(term):
-            self.demand(name, loc)
+        self.demand_term(term, allow_runtime, loc)
 
-    def require_no_effect(self, body: core.Term, loc: Loc) -> None:
-        """A function written without `!` calls nothing that has an effect."""
-        step = first_step(body, has_effect)
-        if step is not None:
-            raise UserError(
-                step.loc or loc,
-                "effect-in-pure",
-                f"{step_text(step)} has an effect, and this function has none:"
-                " write it `λ!`",
-            )
+    def demand_term(
+        self, term: core.Term, bound: frozenset[core.Name], loc: Loc
+    ) -> None:
+        """Demand every free name in `term` static, rejecting only the `IO`
+        leaf of a mixed `{..., IO}` context rather than its pure peers."""
+        match term:
+            case core.Var(name=name):
+                if name not in bound:
+                    self.demand(name, loc)
+            case core.Def() | core.Lit() | core.Prim():
+                pass
+            case core.Split(left_type=lt, right_type=rt, receiver=receiver, side=side):
+                self.demand_term(lt, bound, loc)
+                self.demand_term(rt, bound, loc)
+                root = split_root_var(receiver)
+                if root is not None and root in bound:
+                    return
+                side_type = lt if side == 0 else rt
+                if term_has_io(side_type):
+                    raise UserError(
+                        loc,
+                        "not-comptime",
+                        "a type depends on this, so it is worked out while compiling,"
+                        " where an effectful call cannot run",
+                    )
+                if root is None or not isinstance(
+                    self.binders.get(root), ContextBinder
+                ):
+                    self.demand_term(receiver, bound, loc)
+            case core.Join(left_type=lt, right_type=rt, left=left, right=right):
+                for part in (lt, rt, left, right):
+                    self.demand_term(part, bound, loc)
+            case core.Lam(signature=signature, body=body):
+                inner = self.demand_params(signature.params, bound, loc)
+                self.demand_term(signature.result, inner, loc)
+                self.demand_term(body, inner, loc)
+            case core.Pi(params=params, result=result):
+                inner = self.demand_params(params, bound, loc)
+                self.demand_term(result, inner, loc)
+            case (
+                core.App(function=function, arguments=arguments)
+                | core.Await(function=function, arguments=arguments)
+            ):
+                self.demand_term(function, bound, loc)
+                for arg in arguments:
+                    self.demand_term(arg, bound, loc)
+            case core.Data(cases=cases):
+                for case in cases:
+                    inner = bound
+                    for decl in case.fields:
+                        self.demand_term(decl.type, inner, loc)
+                        inner = inner | {decl.name}
+            case core.Make(type=type_, fields=fields):
+                self.demand_term(type_, bound, loc)
+                for item in fields:
+                    self.demand_term(item, bound, loc)
+            case core.Project(receiver=receiver):
+                self.demand_term(receiver, bound, loc)
+            case core.Match(scrutinee=scrutinee, arms=arms):
+                self.demand_term(scrutinee, bound, loc)
+                for arm in arms:
+                    self.demand_term(arm.body, bound | frozenset(arm.names), loc)
+            case core.If(
+                condition=condition, consequence=consequence, alternative=alternative
+            ):
+                for part in (condition, consequence, alternative):
+                    self.demand_term(part, bound, loc)
+            case core.Let(name=name, value=value, body=body):
+                self.demand_term(value, bound, loc)
+                self.demand_term(body, bound | {name}, loc)
+            case core.Same(left=left, right=right, body=body):
+                for part in (left, right, body):
+                    self.demand_term(part, bound, loc)
+            case core.With(bindings=bindings, body=body):
+                for _, value in bindings:
+                    self.demand_term(value, bound, loc)
+                self.demand_term(body, bound | frozenset(n for n, _ in bindings), loc)
+            case core.MetaTerm(meta=meta):
+                if meta.term is not None:
+                    self.demand_term(meta.term, bound, loc)
+
+    def demand_params(
+        self, params: tuple[core.Param, ...], bound: frozenset[core.Name], loc: Loc
+    ) -> frozenset[core.Name]:
+        for param in params:
+            self.demand_term(param.type, bound, loc)
+            bound = bound | {param.name}
+        return bound
 
     def demand(self, name: core.Name, loc: Loc) -> None:
         """Make `name` static: a type mentions it."""
         if name.is_static:
             return
         match self.binders.get(name):
+            case ContextBinder():
+                raise UserError(
+                    loc,
+                    "not-comptime",
+                    "a type depends on this, so it is worked out while compiling,"
+                    " where an effectful call cannot run",
+                )
             case ParamBinder(owner=owner):
                 if owner is not None and owner.observed:
                     raise UserError(
@@ -2666,13 +3971,14 @@ def fitting_function_type(
     hint = core.force(hint) if hint is not None else None
     has_round_pack = expr.round is not None
     round_params = expr.round or ()
-    if (
-        isinstance(hint, core.PiValue)
-        and hint.node.has_round_pack == has_round_pack
-        and len(hint.node.params) == len(expr.square) + len(round_params)
-        and sum(p.is_square for p in hint.node.params) == len(expr.square)
-    ):
-        return hint
+    if isinstance(hint, core.PiValue):
+        regular, _ = core.split_params(hint.node.params)
+        if (
+            hint.node.has_round_pack == has_round_pack
+            and len(regular) == len(expr.square) + len(round_params)
+            and sum(p.is_square for p in regular) == len(expr.square)
+        ):
+            return hint
     return None
 
 
@@ -2703,9 +4009,8 @@ def array_element(hint: core.Value | None) -> core.Value | None:
 
 def deferral(argument: ast.ExprNode, param_type: core.Value) -> int | None:
     """Whether an argument waits for the others to settle its type."""
-    if isinstance(core.force(param_type), core.MetaValue) and is_numeric_literal_expr(
-        argument
-    ):
+    forced = core.force(param_type)
+    if isinstance(forced, core.MetaValue) and is_numeric_literal_expr(argument):
         return 0
     if isinstance(argument, ast.LambdaExpr) and any(
         p.type is None for p in (*argument.square, *(argument.round or ()))
@@ -2775,10 +4080,14 @@ def check_used_params(
     core_params: tuple[core.Param, ...],
     result: core.Term,
     body: core.Term,
+    ctx_param: core.Param | None = None,
 ) -> None:
     """Every named parameter must be referenced in a later parameter type, the
-    result type, or the body (including `_ = p;` or `Phantom(p)`)."""
+    curly context type, the result type, or the body (including `_ = p;` or
+    `Phantom(p)`)."""
     used: set[core.Name] = set(core.free_names(body)) | set(core.free_names(result))
+    if ctx_param is not None:
+        used.update(core.free_names(ctx_param.type))
     for ast_param, core_param in reversed(
         list(zip(syntax_params, core_params, strict=True))
     ):
@@ -2826,19 +4135,105 @@ def data_nodes(value: core.Value) -> Iterator[core.Data]:
             pass
 
 
-def with_effect_of(actual: core.Value, expected: core.Value) -> core.Value:
-    """The type `actual` of a function with no effect, as the type of one
-    that may have one, where `expected` is such a type: the two are one kind
-    of value in the program, and calling the first where the second is
-    allowed breaks nothing."""
-    actual, expected = core.force(actual), core.force(expected)
-    if (
-        isinstance(actual, core.PiValue)
-        and isinstance(expected, core.PiValue)
-        and expected.node.is_effectful
-    ):
-        return core.PiValue(replace(actual.node, is_effectful=True), actual.env)
-    return actual
+def collect_context_leaf_vars(
+    term: core.Term, square_names: set[core.Name], out: set[core.Name]
+) -> None:
+    match term:
+        case core.Var(name=name) if name in square_names:
+            out.add(name)
+        case core.App(function=core.Prim(primitive=prim), arguments=(left, right)) if (
+            prim is core.TYPE_PRIMITIVES["And"]
+        ):
+            collect_context_leaf_vars(left, square_names, out)
+            collect_context_leaf_vars(right, square_names, out)
+        case _:
+            pass
+
+
+def context_leaves(value: core.Value) -> list[core.Value]:
+    value = core.force(value)
+    if core.is_unit(value):
+        return []
+    if core.is_and(value):
+        assert isinstance(value, core.PrimValue)
+        return [
+            *context_leaves(value.arguments[0]),
+            *context_leaves(value.arguments[1]),
+        ]
+    return [value]
+
+
+def context_leaves_without_meta(
+    value: core.Value, target: core.Meta
+) -> list[core.Value]:
+    return [
+        leaf
+        for leaf in context_leaves(value)
+        if not (isinstance(leaf, core.MetaValue) and leaf.meta is target)
+    ]
+
+
+def find_open_context_meta(
+    value: core.Value, accums: dict[core.Meta, ContextAccum]
+) -> core.Meta | None:
+    for leaf in context_leaves(value):
+        if isinstance(leaf, core.MetaValue) and leaf.meta in accums:
+            return leaf.meta
+    return None
+
+
+def has_io(value: core.Value) -> bool:
+    return any(core.is_io(leaf) for leaf in context_leaves(value))
+
+
+def term_has_io(term: core.Term) -> bool:
+    match term:
+        case core.Prim(primitive=prim):
+            return prim is core.IO.primitive
+        case core.App(function=core.Prim(primitive=prim), arguments=(left, right)) if (
+            prim is core.TYPE_PRIMITIVES["And"]
+        ):
+            return term_has_io(left) or term_has_io(right)
+        case core.MetaTerm(meta=meta) if meta.term is not None:
+            return term_has_io(meta.term)
+        case _:
+            return False
+
+
+def split_root_var(term: core.Term) -> core.Name | None:
+    while isinstance(term, core.Split):
+        term = term.receiver
+    return term.name if isinstance(term, core.Var) else None
+
+
+def contains_function(
+    type_: core.Value, active: list[tuple[core.Data, core.Env]] | None = None
+) -> bool:
+    """Whether `type_` is or holds a function type (so reading a data field
+    of that type from a second-class context binding could leak a handler)."""
+    type_ = core.force(type_)
+    match type_:
+        case core.PiValue():
+            return True
+        case core.PrimValue(arguments=arguments):
+            return any(contains_function(a, active) for a in arguments)
+        case core.DataValue(node=node, env=env):
+            seen = active if active is not None else []
+            if len(seen) >= 16 or any(n is node for n, _ in seen):
+                return False
+            seen.append((node, env))
+            try:
+                return any(
+                    contains_function(field_type, seen)
+                    for case in range(len(node.cases))
+                    for _, field_type, _ in core.field_types(type_, case)
+                )
+            except core.Incomplete:
+                return False
+            finally:
+                seen.pop()
+        case _:
+            return False
 
 
 # A call or an `await`: what a term does when it is run.
@@ -2858,8 +4253,10 @@ def first_step(term: core.Term, is_wanted: Callable[[Step], bool]) -> Step | Non
             parts: tuple[core.Term, ...] = (function, *arguments)
         case core.Make(type=type_, fields=fields):
             parts = (type_, *fields)
-        case core.Project(receiver=receiver):
+        case core.Project(receiver=receiver) | core.Split(receiver=receiver):
             parts = (receiver,)
+        case core.Join(left=left, right=right):
+            parts = (left, right)
         case core.Match(scrutinee=scrutinee, arms=arms):
             parts = (scrutinee, *(arm.body for arm in arms))
         case core.If(
@@ -2882,14 +4279,10 @@ def first_step(term: core.Term, is_wanted: Callable[[Step], bool]) -> Step | Non
     )
 
 
-def has_effect(step: Step) -> bool:
-    return isinstance(step, core.Await) or step.is_effectful
-
-
 def runs_only_in_the_program(step: Step) -> bool:
-    """Whether `step` cannot be taken while compiling: it has an effect, or
-    it calls what the host supplies."""
-    return has_effect(step) or is_extern(step.function)
+    """Whether `step` cannot be taken while compiling: it suspends a task or
+    calls what the host supplies."""
+    return isinstance(step, core.Await) or is_extern(step.function)
 
 
 def is_extern(function: core.Term) -> bool:

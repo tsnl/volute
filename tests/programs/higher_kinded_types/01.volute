@@ -29,9 +29,9 @@ impl _ = λ [E: Type] => Functor(Either(E)) {
 };
 
 # `F` is found from the argument: `Box(i32)` is `Box` applied to `i32`.
-map = λ [F: Π (A: Type) Type, A: Type, B: Type, impl functor: Functor(F)] (xs: F(A), f: Π (a: A) B) F(B) => functor.map(xs, f);
+map = λ [F: Π (A: Type) Type, A: Type, B: Type] (xs: F(A), f: Π (a: A) B) {functor: Functor(F)} F(B) => functor.map(xs, f);
 
-twice = λ [F: Π (A: Type) Type, impl functor: Functor(F)] (xs: F(i32)) F(i32) => xs:map(λ (x) => x + 1):map(λ (x) => x * 2);
+twice = λ [F: Π (A: Type) Type] (xs: F(i32)) {functor: Functor(F)} F(i32) => xs:map(λ (x) => x + 1):map(λ (x) => x * 2);
 
 or_zero = λ (it: Option(i32)) i32 => match (it) {
   Option(i32).None => 0,
@@ -43,7 +43,7 @@ right_or = λ (it: Either(Text)(i32), other: i32) i32 => match (it) {
   Either(Text)(i32).Right { value } => value,
 };
 
-main = λ! () => (
+main = λ () {IO} => (
   boxed = map(Box(i32) { value = 20 }, λ (x) => x + 1);
   show(boxed.value);
   texts = map(Box(i32) { value = 7 }, λ (x) => fmt("<{}>", x));
@@ -55,6 +55,6 @@ main = λ! () => (
   show(right_or(twice(Either(Text)(i32).Left { error = "no" }), 0 - 1))
 );
 
-show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";

@@ -25,15 +25,15 @@ impl _ = Mul(Mat2, Vec2, Vec2) {
   },
 };
 
-square = λ [T: Type, impl m: Mul(T, T, T)] (x: T) T => x * x;
+square = λ [T: Type] (x: T) {m: Mul(T, T, T)} T => x * x;
 
-fma = λ [A: Type, B: Type, P: Type, C: Type, Out: Type, impl m: Mul(A, B, P), impl a: Add(P, C, Out)] (x: A, y: B, z: C) Out => x * y + z;
+fma = λ [A: Type, B: Type, P: Type, C: Type, Out: Type] (x: A, y: B, z: C) {m: Mul(A, B, P), a: Add(P, C, Out)} Out => x * y + z;
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
 
-main = λ! () => (
+main = λ () {IO} => (
   v = Vec2 { x = 2.0, y = 3.0 };
   u = Vec2 { x = 4.0, y = 5.0 };
   m = Mat2 { a = 1.0, b = 2.0, c = 3.0, d = 4.0 };
