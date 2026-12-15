@@ -27,12 +27,16 @@ main () {IO} = (
   # The greatest `f16`, and past it an infinity.
   each(f16(65519.0), f16(host_f64(7)));
   each(f16(65520.0), f16(host_f64(8)));
-  # A NaN whose payload has every bit set, of either sign, is a NaN still.
+  # A NaN whose payload has every bit set, of either sign, is a NaN still,
+  # narrowed from an `f64`, an `f32` or an `f16`, or from a sum.
   each(bf16(0.0) / 0.0, bf16(host_f64(9)));
   each(bf16(0.0) / 0.0, bf16(host_f64(10)));
   each(f16(0.0) / 0.0, f16(host_f64(9)));
   each(bf16(0.0) / 0.0, bf16(host_f32(3)));
   each(f16(0.0) / 0.0, f16(host_f32(3)));
+  each(bf16(0.0) / 0.0, bf16(f16(host_f64(9))));
+  each(bf16(0.0) / 0.0, bf16(f16(host_f64(10))));
+  each(bf16(0.0) / 0.0, bf16(host_f32(3) + 0.0));
   # An integer rounds once: 2^54 + 2^30 + 1 is just past a tie of `f32`, but a
   # tie once rounded to `f64`.
   each(f64(f32(i64(0) + 18014399583223809)), f64(f32(host_i64(0))));

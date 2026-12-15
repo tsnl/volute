@@ -996,14 +996,21 @@ class FunctionEmitter:
     def _emit_float_convert(
         self, source: anf.LocalDecl, target: anf.LocalDecl, val: ir.Value
     ) -> ir.Value:
+        converted = self._emit_float_resize(source, target, val)
+        if primitive(target) != "bf16":
+            return converted
+        # Optimizing for AArch64, LLVM rounds to a `bfloat` by adding to its
+        # bits, and looks for a NaN first only in a `float` that may signal, so
+        # a quiet NaN whose payload is nearly full carries into a zero.
+        is_nan = self.b.fcmp_unordered("uno", val, val)
+        return self.b.select(is_nan, ir.Constant(BF16, math.nan), converted)
+
+    def _emit_float_resize(
+        self, source: anf.LocalDecl, target: anf.LocalDecl, val: ir.Value
+    ) -> ir.Value:
         b = self.b
         _, src_size = local_scalar(source)
         dst_ty, dst_size = local_scalar(target)
-        if (primitive(source), primitive(target)) == ("f64", "bf16"):
-            # Optimizing for AArch64, LLVM narrows a NaN whose payload fills a
-            # double to a zero.
-            is_nan = b.fcmp_unordered("uno", val, val)
-            return b.select(is_nan, ir.Constant(BF16, math.nan), b.fptrunc(val, BF16))
         if dst_size == src_size:
             # LLVM converts between `half` and `bfloat` only through a wider type.
             return b.fptrunc(b.fpext(val, F32), dst_ty)
