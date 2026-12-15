@@ -116,7 +116,7 @@ t [T: Type] (it: Flow(T)) Flow(T) = (
 );
 
 # The `count` places from `start` on along `axis`.
-slice [T: Type] (it: Flow(T), axis: usize, start: usize, count: usize) Flow(T) = flow(sliced(it.node, axis, start, count));
+slice [T: Type] (it: Flow(T), axis: usize, start: usize, count: usize) Flow(T) = flow(sliced(it.node, grid_axis(it, axis), start, count));
 
 exp [T: Type] (it: Flow(T)) Flow(T) = flow(mapped(Function.Exp, it.node));
 
@@ -142,9 +142,9 @@ softmax [T: Type] (it: Flow(T), axis: usize) Flow(T) = (
 );
 
 # The sum along `axis`, which stays as an axis of extent 1.
-sum_keepdim [T: Type] (it: Flow(T), axis: usize) Flow(T) = flow(folded(Folder.Sum, it.node, axis));
+sum_keepdim [T: Type] (it: Flow(T), axis: usize) Flow(T) = flow(folded(Folder.Sum, it.node, grid_axis(it, axis)));
 
-max_keepdim [T: Type] (it: Flow(T), axis: usize) Flow(T) = flow(folded(Folder.Max, it.node, axis));
+max_keepdim [T: Type] (it: Flow(T), axis: usize) Flow(T) = flow(folded(Folder.Max, it.node, grid_axis(it, axis)));
 
 # The sum along `axis`, without the axis.
 sum [T: Type] (it: Flow(T), axis: usize) Flow(T) = reshape(sum_keepdim(it, axis), without_axis(shape(it), axis));
@@ -266,6 +266,9 @@ inner (T: Type) Span(usize) = match (reflect.of(T)) {
 
 # The shape of the numbers of a flow of `T`s in the shape `dims`.
 grid (T: Type, dims: Span(usize)) Span(usize) = span.appended(dims, inner(T));
+
+# `axis`, which is one of the grid of `it` and not of the numbers of a `T`.
+grid_axis [T: Type] (it: Flow(T), axis: usize) usize = if (axis >= span.len(shape(it))) trap() else axis;
 
 #
 # Nodes
