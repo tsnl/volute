@@ -1,0 +1,825 @@
+# A scheduled shader as the words of a SPIR-V module.
+
+export { written }
+
+import {
+  shader { Kind, Ty, Function, Op, Value, Node, Stage, look, leaves_of, carried_of }
+  shader.schedule { Step, Scheduled }
+  std.list
+  std.list { List }
+  std.map
+  std.map { Map }
+  std.math
+  std.option
+  std.span
+}
+
+#
+# Public API
+#
+# The words of a SPIR-V 1.6 module that runs `it`, or why there is none.
+# Buffers are reached by PhysicalStorageBuffer64 addresses, memory follows
+# the Vulkan memory model, float additions, subtractions and multiplications
+# are never contracted and keep signed zeros, infinities and NaN, and the
+# capabilities are those its types and instructions need.
+written (it: Scheduled) Result(Span(u32), Text) = match (it.stage) {
+  Stage.Compute { size } => (
+    done = finished(span.fold(it.steps, started(size), step_written));
+    match (done.module.failure) {
+      Option(Text).Some { value } => Result(Span(u32), Text).Err { error = value },
+      Option(Text).None => Result(Span(u32), Text).Ok { value = compute_module(done, size) },
+    }
+  ),
+};
+
+#
+# A module
+#
+# Ids below `first_free` are every module's.
+glsl = the(u32, 1);
+
+entry_point = the(u32, 2);
+
+void = the(u32, 3);
+
+action = the(u32, 4);
+
+entry_label = the(u32, 5);
+
+first_free = the(u32, 6);
+
+# What every module declares: a shader, addressing buffers as 64-bit physical
+# pointers, under the Vulkan memory model, that keeps signed zeros, infinities
+# and NaN.
+always_capable = [the(u32, 1), 5345, 5347, 4466];
+
+compute_module (done: Writer, size: Arr(u32, 2)) Span(u32) = flat(
+  array.span(
+    [
+      array.span([the(u32, 119734787), 67072, 0, done.module.next, 0]),
+      flat(span.map(list.to_span(list.reversed(done.module.capabilities)), lambda (it: u32) => ins(17, [it]))),
+      ins_span(11, span.appended(span.only(glsl), string("GLSL.std.450"))),
+      ins(14, [the(u32, 5348), 3]),
+      ins_span(15, flat(array.span([array.span([the(u32, 5), entry_point]), string("main"), list.to_span(list.reversed(done.module.interface))]))),
+      ins(16, [entry_point, 17, size[0], size[1], 1]),
+      ins(16, [entry_point, 4461, 32]),
+      words_of(done.module.annotations),
+      ins(19, [void]),
+      ins(33, [action, void]),
+      words_of(done.module.globals),
+      ins(54, [void, entry_point, 0, action]),
+      ins(248, [entry_label]),
+      words_of(done.body),
+    ],
+  ),
+);
+
+# What the writer has made so far. A module's lists are kept last word
+# first until it is done.
+Writer = struct { module: Module, size: Arr(u32, 2), body: List(u32), block: u32, seen: Map(Value, Written) };
+
+# What is declared once for the whole module: each declaration by a key that
+# names it, the capabilities, the entry point's interface, decorations, and
+# types, constants and variables.
+Module = struct {
+  next: u32,
+  declared: Map(Text, u32),
+  capabilities: List(u32),
+  interface: List(u32),
+  annotations: List(u32),
+  globals: List(u32),
+  failure: Option(Text),
+};
+
+# What a value is to the writer: its leaves' ids, in the order `leaves_of`
+# gives its type's; or the invocation or the push constants from the leaf
+# `first` on, whose parts are read where they are used.
+Written = enum { Leaves { ids: Span(u32) }, Invocation, Pushed { first: usize } };
+
+Made = struct { writer: Writer, id: u32 };
+
+Many = struct { writer: Writer, ids: Span(u32) };
+
+Wrote = struct { writer: Writer, written: Written };
+
+started (size: Arr(u32, 2)) Writer = Writer {
+  module = Module {
+    next = first_free,
+    declared = map.empty(),
+    capabilities = list.reversed(list.of(array.span(always_capable))),
+    interface = list.empty(u32),
+    annotations = list.empty(u32),
+    globals = list.empty(u32),
+    failure = Option(Text).None,
+  },
+  size = size,
+  body = list.empty(u32),
+  block = entry_label,
+  seen = map.empty(),
+};
+
+finished (writer: Writer) Writer = stmt(stmt(writer, 253, span.empty()), 56, span.empty());
+
+with_module (writer: Writer, module: Module) Writer = Writer { module = module, size = writer.size, body = writer.body, block = writer.block, seen = writer.seen };
+
+with_body (writer: Writer, body: List(u32), block: u32) Writer = Writer { module = writer.module, size = writer.size, body = body, block = block, seen = writer.seen };
+
+scoped (writer: Writer, seen: Map(Value, Written)) Writer = Writer { module = writer.module, size = writer.size, body = writer.body, block = writer.block, seen = seen };
+
+remembered (wrote: Wrote, value: Value) Writer = scoped(wrote.writer, map.put(wrote.writer.seen, value, wrote.written));
+
+fresh (writer: Writer) Made = match (writer.module) {
+  Module { next, declared, capabilities, interface, annotations, globals, failure } => Made {
+    writer = with_module(writer, Module { next = next + 1, declared = declared, capabilities = capabilities, interface = interface, annotations = annotations, globals = globals, failure = failure }),
+    id = next,
+  },
+};
+
+fresh_ids (writer: Writer, count: usize) Many = made_each(writer, count, lambda (it: Writer, _: usize) => fresh(it));
+
+named (writer: Writer, key: Text, id: u32) Writer = match (writer.module) {
+  Module { next, declared, capabilities, interface, annotations, globals, failure } => with_module(writer, Module { next = next, declared = map.put(declared, key, id), capabilities = capabilities, interface = interface, annotations = annotations, globals = globals, failure = failure }),
+};
+
+capable (writer: Writer, capability: u32) Writer =
+  if (list.any(writer.module.capabilities, lambda (it: u32) => it == capability))
+    writer
+  else match (writer.module) {
+    Module { next, declared, capabilities, interface, annotations, globals, failure } => with_module(writer, Module { next = next, declared = declared, capabilities = list.cons(capability, capabilities), interface = interface, annotations = annotations, globals = globals, failure = failure }),
+  };
+
+interfaced (writer: Writer, id: u32) Writer = match (writer.module) {
+  Module { next, declared, capabilities, interface, annotations, globals, failure } => with_module(writer, Module { next = next, declared = declared, capabilities = capabilities, interface = list.cons(id, interface), annotations = annotations, globals = globals, failure = failure }),
+};
+
+annotated (writer: Writer, words: Span(u32)) Writer = match (writer.module) {
+  Module { next, declared, capabilities, interface, annotations, globals, failure } => with_module(writer, Module { next = next, declared = declared, capabilities = capabilities, interface = interface, annotations = put(annotations, words), globals = globals, failure = failure }),
+};
+
+global (writer: Writer, words: Span(u32)) Writer = match (writer.module) {
+  Module { next, declared, capabilities, interface, annotations, globals, failure } => with_module(writer, Module { next = next, declared = declared, capabilities = capabilities, interface = interface, annotations = annotations, globals = put(globals, words), failure = failure }),
+};
+
+# The first failure is the one the module reports.
+failed (writer: Writer, why: Text) Writer = match (writer.module) {
+  Module { next, declared, capabilities, interface, annotations, globals, failure } => with_module(writer, Module { next = next, declared = declared, capabilities = capabilities, interface = interface, annotations = annotations, globals = globals, failure = Option(Text).Some { value = option.unwrap_or(failure, why) } }),
+};
+
+#
+# Instructions
+#
+# An instruction of the function that gives a value of the type `of`.
+op (writer: Writer, opcode: u32, of: u32, operands: Span(u32)) Made = (
+  made = fresh(writer);
+  Made { writer = stmt(made.writer, opcode, span.appended(array.span([of, made.id]), operands)), id = made.id }
+);
+
+# The same, of a type of the shader.
+op_of (writer: Writer, opcode: u32, ty: Ty, operands: Span(u32)) Made = (
+  typed = type_of(writer, ty);
+  op(typed.writer, opcode, typed.id, operands)
+);
+
+# An instruction of GLSL.std.450.
+extended (writer: Writer, number: u32, ty: Ty, operands: Span(u32)) Made = op_of(writer, 12, ty, span.appended(array.span([glsl, number]), operands));
+
+# An instruction of the function that gives no value.
+stmt (writer: Writer, opcode: u32, operands: Span(u32)) Writer = with_body(writer, put(writer.body, ins_span(opcode, operands)), writer.block);
+
+# The start of the block `label`.
+labelled (writer: Writer, label: u32) Writer = with_body(writer, put(writer.body, ins(248, [label])), label);
+
+# A float addition, subtraction or multiplication that no driver fuses.
+exact (made: Made) Made = Made { writer = annotated(made.writer, ins(71, [made.id, 42])), id = made.id };
+
+ins [n: usize] (opcode: u32, operands: Arr(u32, n)) Span(u32) = ins_span(opcode, array.span(operands));
+
+# An instruction: its length and opcode in one word, then its operands.
+ins_span (opcode: u32, operands: Span(u32)) Span(u32) = span.appended(span.only(u32(span.len(operands) + 1) << 16 | opcode), operands);
+
+put (so_far: List(u32), words: Span(u32)) List(u32) = span.fold(words, so_far, lambda (before: List(u32), word: u32) => list.cons(word, before));
+
+words_of (kept: List(u32)) Span(u32) = list.to_span(list.reversed(kept));
+
+flat [T: Type] (parts: Span(Span(T))) Span(T) = span.fold(parts, the(Span(T), span.empty()), span.appended);
+
+# `made` of each index below `count`, in order.
+made_each (writer: Writer, count: usize, made: Fn (Writer, usize) Made) Many = span.fold(
+  span.build(count, lambda (index: usize) => index),
+  Many { writer = writer, ids = span.empty() },
+  lambda (so_far: Many, index: usize) => (
+    it = made(so_far.writer, index);
+    Many { writer = it.writer, ids = span.appended(so_far.ids, span.only(it.id)) }
+  ),
+);
+
+# A text as SPIR-V has one: its bytes four to a word, the first lowest, and
+# a zero byte after them.
+string (text: Text) Span(u32) = span.build(
+  span.len(text.bytes) / 4 + 1,
+  lambda (index: usize) => byte_at(text, 4 * index) | byte_at(text, 4 * index + 1) << 8 | byte_at(text, 4 * index + 2) << 16 | byte_at(text, 4 * index + 3) << 24,
+);
+
+byte_at (text: Text, index: usize) u32 = if (index < span.len(text.bytes)) u32(text.bytes[index]) else 0;
+
+#
+# Declarations, each made once
+#
+# The id that `key` names, declared by `made` the first time.
+declaration (writer: Writer, key: Text, made: Fn (Writer, u32) Writer) Made = match (map.get(writer.module.declared, key)) {
+  Option(u32).Some { value } => Made { writer = writer, id = value },
+  Option(u32).None => (
+    id = fresh(writer);
+    Made { writer = made(named(id.writer, key, id.id), id.id), id = id.id }
+  ),
+};
+
+# The type of a leaf: a number or a vector.
+type_of (writer: Writer, ty: Ty) Made = match (ty) {
+  Ty.Scalar { kind } => scalar_type(writer, kind),
+  Ty.Vector { kind, count } => (
+    component = scalar_type(writer, kind);
+    declaration(component.writer, fmt("vector {} {}", component.id, count), lambda (it: Writer, id: u32) => global(it, ins(23, [id, component.id, u32(count)])))
+  ),
+  Ty.Unstaged { name } => Made { writer = failed(writer, fmt("`{}` has no layout in a shader", name)), id = 0 },
+  _ => trap(),
+};
+
+scalar_type (writer: Writer, kind: Kind) Made = match (kind) {
+  Kind.Bool => declaration(writer, "bool", lambda (it: Writer, id: u32) => global(it, ins(20, [id]))),
+  Kind.F32 => declaration(writer, "f32", lambda (it: Writer, id: u32) => global(it, ins(22, [id, 32]))),
+  Kind.I32 => declaration(writer, "i32", lambda (it: Writer, id: u32) => global(it, ins(21, [id, 32, 1]))),
+  Kind.U32 => declaration(writer, "u32", lambda (it: Writer, id: u32) => global(it, ins(21, [id, 32, 0]))),
+  Kind.U64 => declaration(capable(writer, 11), "u64", lambda (it: Writer, id: u32) => global(it, ins(21, [id, 64, 0]))),
+};
+
+# A pointer to a leaf, or to the type `pointee`, in the storage class `storage`.
+pointer_to (writer: Writer, storage: u32, ty: Ty) Made = (
+  pointee = type_of(writer, ty);
+  pointer_to_id(pointee.writer, storage, pointee.id)
+);
+
+pointer_to_id (writer: Writer, storage: u32, pointee: u32) Made = declaration(writer, fmt("pointer {} {}", storage, pointee), lambda (it: Writer, id: u32) => global(it, ins(32, [id, storage, pointee])));
+
+# A number of the leaf type `ty` whose bits are `bits`.
+constant_of (writer: Writer, ty: Ty, bits: u64) Made = (
+  typed = type_of(writer, ty);
+  declaration(typed.writer, fmt("constant {} {}", typed.id, bits), lambda (it: Writer, id: u32) => global(it, constant_words(ty, typed.id, id, bits)))
+);
+
+constant_words (ty: Ty, type: u32, id: u32, bits: u64) Span(u32) = match (kind_of(ty)) {
+  Kind.Bool => ins(if (bits == 0) 42 else 41, [type, id]),
+  Kind.U64 => ins(43, [type, id, u32(bits & 4294967295), u32(bits >> 32)]),
+  _ => ins(43, [type, id, u32(bits)]),
+};
+
+null_of (writer: Writer, ty: Ty) Made = (
+  typed = type_of(writer, ty);
+  declaration(typed.writer, fmt("null {}", typed.id), lambda (it: Writer, id: u32) => global(it, ins(46, [typed.id, id])))
+);
+
+#
+# Steps
+#
+step_written (writer: Writer, step: Step) Writer = match (step) {
+  Step.Plain { value } => remembered(value_written(writer, look(value), span.map(look(value).inputs, lambda (input: Value) => known(writer, input))), value),
+  Step.If { value, then, otherwise } => branch_written(writer, value, then, otherwise),
+  Step.Repeat { value, body } => loop_written(writer, value, body),
+};
+
+# What the writer has made of `value`: a state, or a part of no size, is no
+# leaves.
+known (writer: Writer, value: Value) Written = match (look(value).ty) {
+  Ty.State => Written.Leaves { ids = span.empty() },
+  Ty.Empty => Written.Leaves { ids = span.empty() },
+  _ => option.unwrap(map.get(writer.seen, value)),
+};
+
+# A value of the node `it`, made of the values its inputs are.
+value_written (writer: Writer, it: Node, inputs: Span(Written)) Wrote = match (it.op) {
+  Op.Invocation => Wrote { writer = writer, written = Written.Invocation },
+  Op.Pushed => Wrote { writer = push_declared(writer, it.ty), written = Written.Pushed { first = 0 } },
+  Op.Constant { bits } => leaf(constant_of(writer, it.ty, bits)),
+  Op.Apply { f } => if (f == Function.Select) leaves(selected(writer, it, inputs)) else leaf(applied(singles(writer, it, inputs), f, it)),
+  Op.Part { index } => part_written(writer, it, index, inputs[0]),
+  Op.With { index } => with_written(writer, it, index, inputs[0], inputs[1]),
+  Op.Zero => leaves(made_each(writer, span.len(leaves_of(it.ty)), lambda (so_far: Writer, index: usize) => null_of(so_far, leaves_of(it.ty)[index]))),
+  Op.Load => leaves(loaded(writer, it, inputs, 0)),
+  Op.Read => leaves(loaded(writer, it, inputs, 1)),
+  Op.Store => no_leaves(stored(writer, it, inputs)),
+  _ => no_leaves(writer),
+};
+
+leaf (made: Made) Wrote = Wrote { writer = made.writer, written = Written.Leaves { ids = span.only(made.id) } };
+
+leaves (many: Many) Wrote = Wrote { writer = many.writer, written = Written.Leaves { ids = many.ids } };
+
+no_leaves (writer: Writer) Wrote = Wrote { writer = writer, written = Written.Leaves { ids = span.empty() } };
+
+# The leaves of the input `index` of `it`, read where they are not yet.
+input_ids (writer: Writer, it: Node, inputs: Span(Written), index: usize) Many = ids_of(writer, inputs[index], look(it.inputs[index]).ty);
+
+# The one leaf of each input.
+singles (writer: Writer, it: Node, inputs: Span(Written)) Many = made_each(
+  writer,
+  span.len(inputs),
+  lambda (so_far: Writer, index: usize) => (
+    many = input_ids(so_far, it, inputs, index);
+    Made { writer = many.writer, id = many.ids[0] }
+  ),
+);
+
+ids_of (writer: Writer, written: Written, ty: Ty) Many = match (written) {
+  Written.Leaves { ids } => Many { writer = writer, ids = ids },
+  Written.Invocation => made_each(writer, 7, invocation_field),
+  Written.Pushed { first } => made_each(writer, span.len(leaves_of(ty)), lambda (so_far: Writer, index: usize) => push_loaded(so_far, first + index, leaves_of(ty)[index])),
+};
+
+value_ids (writer: Writer, value: Value) Many = ids_of(writer, known(writer, value), look(value).ty);
+
+#
+# Parts
+#
+part_written (writer: Writer, it: Node, index: usize, whole: Written) Wrote = (
+  whole_ty = look(it.inputs[0]).ty;
+  match (whole) {
+    Written.Invocation => leaf(invocation_field(writer, index)),
+    Written.Pushed { first } =>
+      if (is_leaf(it.ty))
+        leaf(push_loaded(writer, first + leaves_before(whole_ty, index), it.ty))
+      else
+        Wrote { writer = writer, written = Written.Pushed { first = first + leaves_before(whole_ty, index) } },
+    Written.Leaves { ids } => match (whole_ty) {
+      Ty.Vector => leaf(op_of(writer, 81, it.ty, array.span([ids[0], u32(index)]))),
+      _ => Wrote { writer = writer, written = Written.Leaves { ids = span.subspan(ids, leaves_before(whole_ty, index), span.len(leaves_of(it.ty))) } },
+    },
+  }
+);
+
+with_written (writer: Writer, it: Node, index: usize, whole: Written, part: Written) Wrote = (
+  before = ids_of(writer, whole, it.ty);
+  put_in = ids_of(before.writer, part, look(it.inputs[1]).ty);
+  match (it.ty) {
+    Ty.Vector => leaf(op_of(put_in.writer, 82, it.ty, array.span([put_in.ids[0], before.ids[0], u32(index)]))),
+    _ => (
+      at = leaves_before(it.ty, index);
+      count = span.len(put_in.ids);
+      ids = span.build(span.len(before.ids), lambda (k: usize) => if (k >= at and k < at + count) put_in.ids[k - at] else before.ids[k]);
+      Wrote { writer = put_in.writer, written = Written.Leaves { ids = ids } }
+    ),
+  }
+);
+
+is_vector (ty: Ty) bool = match (ty) {
+  Ty.Vector => true,
+  _ => false,
+};
+
+is_leaf (ty: Ty) bool = match (ty) {
+  Ty.Scalar => true,
+  Ty.Vector => true,
+  _ => false,
+};
+
+# How many leaves come before the part `index` of `whole`.
+leaves_before (whole: Ty, index: usize) usize = match (whole) {
+  Ty.Struct { parts } => span.fold(span.subspan(parts, 0, index), 0, lambda (so_far: usize, part: Ty) => so_far + span.len(leaves_of(part))),
+  Ty.Array { element } => index * span.len(leaves_of(element[0])),
+  _ => trap(),
+};
+
+# `yes` where the condition holds and `no` where it does not, a leaf at a time.
+selected (writer: Writer, it: Node, inputs: Span(Written)) Many = (
+  yes = input_ids(writer, it, inputs, 0);
+  no = input_ids(yes.writer, it, inputs, 1);
+  condition = input_ids(no.writer, it, inputs, 2);
+  made_each(condition.writer, span.len(yes.ids), lambda (so_far: Writer, index: usize) => op_of(so_far, 169, leaves_of(it.ty)[index], array.span([condition.ids[0], yes.ids[index], no.ids[index]])))
+);
+
+#
+# Functions of numbers, doc/shader.md's table
+#
+applied (operands: Many, f: Function, it: Node) Made = (
+  writer = operands.writer;
+  ids = operands.ids;
+  kind = kind_of(look(it.inputs[0]).ty);
+  match (f) {
+    Function.Add => arithmetic(writer, it, ids, 129, 128),
+    Function.Sub => arithmetic(writer, it, ids, 131, 130),
+    Function.Mul => if (is_vector(look(it.inputs[0]).ty) and !is_vector(look(it.inputs[1]).ty)) exact(op_of(writer, 142, it.ty, ids)) else arithmetic(writer, it, ids, 133, 132),
+    Function.Div => if (kind == Kind.F32) op_of(writer, 136, it.ty, ids) else guarded(writer, it, ids, if (kind == Kind.I32) 135 else 134),
+    Function.Neg => op_of(writer, if (kind == Kind.F32) 127 else 126, it.ty, ids),
+    Function.Rem => guarded(writer, it, ids, if (kind == Kind.I32) 138 else 137),
+    Function.Min => if (kind == Kind.F32) chosen(writer, it, ids[1], ids[0], ids[1], ids[0]) else extended(writer, if (kind == Kind.I32) 39 else 38, it.ty, ids),
+    Function.Max => if (kind == Kind.F32) chosen(writer, it, ids[0], ids[1], ids[1], ids[0]) else extended(writer, if (kind == Kind.I32) 42 else 41, it.ty, ids),
+    Function.Abs => match (kind) {
+      Kind.F32 => extended(writer, 4, it.ty, ids),
+      Kind.I32 => extended(writer, 5, it.ty, ids),
+      _ => Made { writer = writer, id = ids[0] },
+    },
+    Function.Floor => extended(writer, 8, it.ty, ids),
+    Function.Sqrt => extended(writer, 31, it.ty, ids),
+    Function.Exp => extended(writer, 27, it.ty, ids),
+    Function.Log => extended(writer, 28, it.ty, ids),
+    Function.Sin => extended(writer, 13, it.ty, ids),
+    Function.Cos => extended(writer, 14, it.ty, ids),
+    Function.Tanh => extended(writer, 21, it.ty, ids),
+    Function.Pow => extended(writer, 26, it.ty, ids),
+    Function.Lt => compared(writer, it, ids, 184, 177, 176),
+    Function.Le => compared(writer, it, ids, 188, 179, 178),
+    Function.Gt => compared(writer, it, ids, 186, 173, 172),
+    Function.Ge => compared(writer, it, ids, 190, 175, 174),
+    Function.Eq => if (kind == Kind.Bool) op_of(writer, 164, it.ty, ids) else compared(writer, it, ids, 180, 170, 170),
+    Function.Ne => if (kind == Kind.Bool) op_of(writer, 165, it.ty, ids) else compared(writer, it, ids, 183, 171, 171),
+    Function.Select => trap(),
+    Function.And => op_of(writer, if (kind == Kind.Bool) 167 else 199, it.ty, ids),
+    Function.Or => op_of(writer, if (kind == Kind.Bool) 166 else 197, it.ty, ids),
+    Function.Xor => op_of(writer, if (kind == Kind.Bool) 165 else 198, it.ty, ids),
+    Function.Not => op_of(writer, if (kind == Kind.Bool) 168 else 200, it.ty, ids),
+    Function.Shl => shifted(writer, it, ids, 196),
+    Function.Shr => shifted(writer, it, ids, if (kind == Kind.I32) 195 else 194),
+    Function.LeadingZeros => leading_zeros(writer, it, ids[0]),
+    Function.Convert { to } => converted(writer, it.ty, ids[0], kind, to),
+    Function.Bitcast => op_of(writer, 124, it.ty, ids),
+    Function.Dot => exact(op_of(writer, 148, it.ty, ids)),
+    Function.Cross => extended(writer, 68, it.ty, ids),
+    Function.Normalize => extended(writer, 69, it.ty, ids),
+    Function.Length => extended(writer, 66, it.ty, ids),
+  }
+);
+
+kind_of (ty: Ty) Kind = match (ty) {
+  Ty.Scalar { kind } => kind,
+  Ty.Vector { kind } => kind,
+  _ => trap(),
+};
+
+arithmetic (writer: Writer, it: Node, ids: Span(u32), float: u32, integer: u32) Made =
+  if (kind_of(it.ty) == Kind.F32)
+    exact(op_of(writer, float, it.ty, ids))
+  else
+    op_of(writer, integer, it.ty, ids);
+
+compared (writer: Writer, it: Node, ids: Span(u32), float: u32, signed: u32, unsigned: u32) Made = match (kind_of(look(it.inputs[0]).ty)) {
+  Kind.F32 => op_of(writer, float, it.ty, ids),
+  Kind.I32 => op_of(writer, signed, it.ty, ids),
+  _ => op_of(writer, unsigned, it.ty, ids),
+};
+
+# `yes` where `a` is less than `b`, else `no`: float `min` and `max` as
+# `std.math` has them, which keep a NaN in their first operand.
+chosen (writer: Writer, it: Node, a: u32, b: u32, yes: u32, no: u32) Made = (
+  less = op_of(writer, 184, bools_like(it.ty), array.span([a, b]));
+  op_of(less.writer, 169, it.ty, array.span([less.id, yes, no]))
+);
+
+bools_like (ty: Ty) Ty = match (ty) {
+  Ty.Vector { count } => Ty.Vector { kind = Kind.Bool, count = count },
+  _ => Ty.Scalar { kind = Kind.Bool },
+};
+
+boolean = Ty.Scalar { kind = Kind.Bool };
+
+# An integer divided by 0, and its remainder, are 0, and the i32 `MIN / -1`
+# is `MIN`: the divisor is 1 where the result would be undefined.
+guarded (writer: Writer, it: Node, ids: Span(u32), opcode: u32) Made = (
+  zero = constant_of(writer, it.ty, 0);
+  by_zero = op_of(zero.writer, 170, boolean, array.span([ids[1], zero.id]));
+  undefined = if (kind_of(it.ty) == Kind.I32) overflowing(by_zero.writer, it, ids, by_zero.id) else by_zero;
+  one = constant_of(undefined.writer, it.ty, 1);
+  divisor = op_of(one.writer, 169, it.ty, array.span([undefined.id, one.id, ids[1]]));
+  divided = op_of(divisor.writer, opcode, it.ty, array.span([ids[0], divisor.id]));
+  op_of(divided.writer, 169, it.ty, array.span([by_zero.id, zero.id, divided.id]))
+);
+
+overflowing (writer: Writer, it: Node, ids: Span(u32), by_zero: u32) Made = (
+  least = constant_of(writer, it.ty, 2147483648);
+  minus_one = constant_of(least.writer, it.ty, 4294967295);
+  is_least = op_of(minus_one.writer, 170, boolean, array.span([ids[0], least.id]));
+  by_minus_one = op_of(is_least.writer, 170, boolean, array.span([ids[1], minus_one.id]));
+  both = op_of(by_minus_one.writer, 167, boolean, array.span([is_least.id, by_minus_one.id]));
+  op_of(both.writer, 166, boolean, array.span([by_zero, both.id]))
+);
+
+# Shift counts are taken `& 31`.
+shifted (writer: Writer, it: Node, ids: Span(u32), opcode: u32) Made = (
+  mask = constant_of(writer, look(it.inputs[1]).ty, 31);
+  count = op_of(mask.writer, 199, look(it.inputs[1]).ty, array.span([ids[1], mask.id]));
+  op_of(count.writer, opcode, it.ty, array.span([ids[0], count.id]))
+);
+
+# 31 less the place of the highest bit set, which is -1 for 0.
+leading_zeros (writer: Writer, it: Node, x: u32) Made = (
+  highest = extended(writer, 75, it.ty, array.span([x]));
+  places = constant_of(highest.writer, it.ty, 31);
+  op_of(places.writer, 130, it.ty, array.span([places.id, highest.id]))
+);
+
+# A float converts to an integer truncating and saturating, NaN to 0.
+converted (writer: Writer, ty: Ty, x: u32, source: Kind, to: Kind) Made =
+  if (source == to)
+    Made { writer = writer, id = x }
+  else match (source) {
+    Kind.F32 => match (to) {
+      Kind.U32 => saturated(writer, ty, x, 0.0, 4294967040.0, 4294967296.0, 4294967295, 109),
+      Kind.I32 => saturated(writer, ty, x, -2147483648.0, 2147483520.0, 2147483648.0, 2147483647, 110),
+      Kind.Bool => nonzero(writer, x, Ty.Scalar { kind = Kind.F32 }, 183),
+      _ => Made { writer = failed(writer, "no conversion source f32 to u64"), id = 0 },
+    },
+    Kind.Bool => (
+      one = constant_of(writer, ty, number_bits(to, 1.0, 1));
+      zero = constant_of(one.writer, ty, 0);
+      op_of(zero.writer, 169, ty, array.span([x, one.id, zero.id]))
+    ),
+    _ => match (to) {
+      Kind.F32 => op_of(writer, if (source == Kind.I32) 111 else 112, ty, array.span([x])),
+      Kind.Bool => nonzero(writer, x, Ty.Scalar { kind = source }, 171),
+      Kind.U64 => op_of(writer, if (source == Kind.I32) 114 else 113, ty, array.span([x])),
+      _ =>
+        if (source == Kind.U64)
+          (
+            narrowed = op_of(writer, 113, Ty.Scalar { kind = Kind.U32 }, array.span([x]));
+            if (to == Kind.U32) narrowed else op_of(narrowed.writer, 124, ty, array.span([narrowed.id]))
+          )
+        else
+          op_of(writer, 124, ty, array.span([x])),
+    },
+  };
+
+number_bits (kind: Kind, float: f32, integer: u64) u64 = if (kind == Kind.F32) u64(math.f32_bits(float)) else integer;
+
+nonzero (writer: Writer, x: u32, ty: Ty, opcode: u32) Made = (
+  zero = constant_of(writer, ty, 0);
+  op_of(zero.writer, opcode, boolean, array.span([x, zero.id]))
+);
+
+# `x` with NaN as 0, clamped into [`low`, `high`], converted; and `top_bits`
+# where it was `top` or more.
+saturated (writer: Writer, ty: Ty, x: u32, low: f32, high: f32, top: f32, top_bits: u64, opcode: u32) Made = (
+  float = Ty.Scalar { kind = Kind.F32 };
+  zero = constant_of(writer, float, 0);
+  ordered = op_of(zero.writer, 180, boolean, array.span([x, x]));
+  sane = op_of(ordered.writer, 169, float, array.span([ordered.id, x, zero.id]));
+  lowest = constant_of(sane.writer, float, u64(math.f32_bits(low)));
+  under = op_of(lowest.writer, 184, boolean, array.span([sane.id, lowest.id]));
+  above = op_of(under.writer, 169, float, array.span([under.id, lowest.id, sane.id]));
+  highest = constant_of(above.writer, float, u64(math.f32_bits(high)));
+  over = op_of(highest.writer, 184, boolean, array.span([highest.id, above.id]));
+  within = op_of(over.writer, 169, float, array.span([over.id, highest.id, above.id]));
+  made = op_of(within.writer, opcode, ty, array.span([within.id]));
+  topmost = constant_of(made.writer, float, u64(math.f32_bits(top)));
+  past = op_of(topmost.writer, 190, boolean, array.span([above.id, topmost.id]));
+  most = constant_of(past.writer, ty, top_bits);
+  op_of(most.writer, 169, ty, array.span([past.id, most.id, made.id]))
+);
+
+#
+# Memory
+#
+# A leaf of a value in memory, and how many bytes in it is.
+Placed = struct { ty: Ty, offset: usize };
+
+placed_of (ty: Ty, offset: usize) Span(Placed) = match (ty) {
+  Ty.Scalar => span.only(Placed { ty = ty, offset = offset }),
+  Ty.Vector => span.only(Placed { ty = ty, offset = offset }),
+  Ty.Unstaged => span.only(Placed { ty = ty, offset = offset }),
+  Ty.Struct { parts, offsets } => flat(span.build(span.len(parts), lambda (index: usize) => placed_of(parts[index], offset + offsets[index]))),
+  Ty.Array { element, count } => flat(span.build(count, lambda (index: usize) => placed_of(element[0], offset + index * size_of(element[0])))),
+  _ => span.empty(),
+};
+
+size_of (ty: Ty) usize = match (ty) {
+  Ty.Scalar { kind } => kind_size(kind),
+  Ty.Vector { kind, count } => count * kind_size(kind),
+  Ty.Array { element, count } => count * size_of(element[0]),
+  Ty.Struct { size } => size,
+  _ => 0,
+};
+
+kind_size (kind: Kind) usize = if (kind == Kind.U64) 8 else 4;
+
+u64_ty = Ty.Scalar { kind = Kind.U64 };
+
+# The leaves of the `T` that the load or read `it` reads: from the buffer
+# that its input `source` gives the address of, at the place after it.
+loaded (writer: Writer, it: Node, inputs: Span(Written), source: usize) Many = (
+  buffer = input_ids(writer, it, inputs, source);
+  at = input_ids(buffer.writer, it, inputs, source + 1);
+  base = element_address(at.writer, buffer.ids[0], at.ids[0], size_of(it.ty));
+  placed = placed_of(it.ty, 0);
+  made_each(base.writer, span.len(placed), lambda (so_far: Writer, index: usize) => leaf_loaded(so_far, base.id, placed[index]))
+);
+
+# What the store `it` stores, where it says.
+stored (writer: Writer, it: Node, inputs: Span(Written)) Writer = (
+  buffer = input_ids(writer, it, inputs, 1);
+  at = input_ids(buffer.writer, it, inputs, 2);
+  value = input_ids(at.writer, it, inputs, 3);
+  ty = look(it.inputs[3]).ty;
+  base = element_address(value.writer, buffer.ids[0], at.ids[0], size_of(ty));
+  placed = placed_of(ty, 0);
+  span.fold(span.build(span.len(placed), lambda (index: usize) => index), base.writer, lambda (so_far: Writer, index: usize) => leaf_stored(so_far, base.id, placed[index], value.ids[index]))
+);
+
+element_address (writer: Writer, raw: u32, at: u32, size: usize) Made = (
+  wide = op_of(writer, 113, u64_ty, array.span([at]));
+  stride = constant_of(wide.writer, u64_ty, u64(size));
+  offset = op_of(stride.writer, 132, u64_ty, array.span([wide.id, stride.id]));
+  op_of(offset.writer, 128, u64_ty, array.span([raw, offset.id]))
+);
+
+leaf_loaded (writer: Writer, base: u32, placed: Placed) Made = (
+  pointer = leaf_pointer(writer, base, placed);
+  op_of(pointer.writer, 61, placed.ty, array.span([pointer.id, 2, alignment_of(placed.ty)]))
+);
+
+leaf_stored (writer: Writer, base: u32, placed: Placed, value: u32) Writer = (
+  pointer = leaf_pointer(writer, base, placed);
+  stmt(pointer.writer, 62, array.span([pointer.id, value, 2, alignment_of(placed.ty)]))
+);
+
+# A pointer to a leaf in a buffer: a `bool` has no layout there.
+leaf_pointer (writer: Writer, base: u32, placed: Placed) Made =
+  if (is_bool(placed.ty))
+    Made { writer = failed(writer, "a bool crosses to the host: make it a u32"), id = 0 }
+  else (
+    address = if (placed.offset == 0) Made { writer = writer, id = base } else moved(writer, base, placed.offset);
+    pointer = pointer_to(address.writer, 5349, placed.ty);
+    op(pointer.writer, 120, pointer.id, array.span([address.id]))
+  );
+
+moved (writer: Writer, base: u32, offset: usize) Made = (
+  by = constant_of(writer, u64_ty, u64(offset));
+  op_of(by.writer, 128, u64_ty, array.span([base, by.id]))
+);
+
+# Buffers are laid out as scalar block layout lays them out: a leaf is
+# aligned as its numbers are.
+alignment_of (ty: Ty) u32 = match (ty) {
+  Ty.Scalar { kind } => u32(kind_size(kind)),
+  Ty.Vector { kind } => u32(kind_size(kind)),
+  _ => 4,
+};
+
+is_bool (ty: Ty) bool = match (ty) {
+  Ty.Scalar { kind } => kind == Kind.Bool,
+  Ty.Vector { kind } => kind == Kind.Bool,
+  _ => false,
+};
+
+#
+# What a compute stage is given
+#
+# The push constants: a block of the leaves of their type, each where
+# `std.reflect` puts it.
+push_declared (writer: Writer, ty: Ty) Writer = declaration(writer, "pushed", lambda (it: Writer, variable: u32) => push_block(it, variable, placed_of(ty, 0))).writer;
+
+push_block (writer: Writer, variable: u32, placed: Span(Placed)) Writer =
+  if (span.any(placed, lambda (it: Placed) => is_bool(it.ty)))
+    failed(writer, "a bool crosses to the host: make it a u32")
+  else (
+  members = made_each(writer, span.len(placed), lambda (so_far: Writer, index: usize) => type_of(so_far, placed[index].ty));
+  block = fresh(members.writer);
+  offsets = span.fold(
+    span.build(span.len(placed), lambda (index: usize) => index),
+    annotated(block.writer, ins(71, [block.id, 2])),
+    lambda (so_far: Writer, index: usize) => annotated(so_far, ins(72, [block.id, u32(index), 35, u32(placed[index].offset)])),
+  );
+  typed = global(offsets, ins_span(30, span.appended(span.only(block.id), members.ids)));
+  pointer = pointer_to_id(typed, 9, block.id);
+  interfaced(global(pointer.writer, ins(59, [pointer.id, variable, 9])), variable)
+  );
+
+# The leaf `index` of the push constants.
+push_loaded (writer: Writer, index: usize, ty: Ty) Made = (
+  variable = option.unwrap(map.get(writer.module.declared, "pushed"));
+  member = constant_of(writer, Ty.Scalar { kind = Kind.U32 }, u64(index));
+  pointer = pointer_to(member.writer, 9, ty);
+  reached = op(pointer.writer, 65, pointer.id, array.span([variable, member.id]));
+  op_of(reached.writer, 61, ty, array.span([reached.id]))
+);
+
+# A field of `Invocation`, from the built-ins.
+invocation_field (writer: Writer, index: usize) Made =
+  if (index == 0)
+    flat_index(writer)
+  else if (index == 1) (
+    global = built_in(writer, 28, uint3);
+    op_of(global.writer, 79, Ty.Vector { kind = Kind.U32, count = 2 }, array.span([global.id, global.id, 0, 1]))
+  )
+  else if (index == 2)
+    group_index(writer)
+  else if (index == 3)
+    built_in(writer, 26, uint3)
+  else if (index == 4)
+    built_in(writer, 29, uint)
+  else if (index == 5)
+    built_in(capable(writer, 61), 40, uint)
+  else
+    built_in(capable(writer, 61), 41, uint);
+
+uint = Ty.Scalar { kind = Kind.U32 };
+
+uint3 = Ty.Vector { kind = Kind.U32, count = 3 };
+
+# The invocation's number: along x, then y, over the whole dispatch.
+flat_index (writer: Writer) Made = (
+  global = built_in(writer, 28, uint3);
+  groups = built_in(global.writer, 24, uint3);
+  x = op_of(groups.writer, 81, uint, array.span([global.id, 0]));
+  y = op_of(x.writer, 81, uint, array.span([global.id, 1]));
+  across = op_of(y.writer, 81, uint, array.span([groups.id, 0]));
+  size = constant_of(across.writer, uint, u64(writer.size[0]));
+  row = op_of(size.writer, 132, uint, array.span([across.id, size.id]));
+  before = op_of(row.writer, 132, uint, array.span([y.id, row.id]));
+  op_of(before.writer, 128, uint, array.span([x.id, before.id]))
+);
+
+# The workgroup's number: along x, then y, then z.
+group_index (writer: Writer) Made = (
+  group = built_in(writer, 26, uint3);
+  groups = built_in(group.writer, 24, uint3);
+  x = op_of(groups.writer, 81, uint, array.span([group.id, 0]));
+  y = op_of(x.writer, 81, uint, array.span([group.id, 1]));
+  z = op_of(y.writer, 81, uint, array.span([group.id, 2]));
+  across = op_of(z.writer, 81, uint, array.span([groups.id, 0]));
+  down = op_of(across.writer, 81, uint, array.span([groups.id, 1]));
+  layer = op_of(down.writer, 132, uint, array.span([down.id, z.id]));
+  row = op_of(layer.writer, 128, uint, array.span([y.id, layer.id]));
+  rows = op_of(row.writer, 132, uint, array.span([across.id, row.id]));
+  op_of(rows.writer, 128, uint, array.span([x.id, rows.id]))
+);
+
+# The value of the built-in `number`, of the type `ty`.
+built_in (writer: Writer, number: u32, ty: Ty) Made = (
+  variable = declaration(
+    writer,
+    fmt("built-in {}", number),
+    lambda (it: Writer, id: u32) => (
+      pointer = pointer_to(it, 1, ty);
+      interfaced(annotated(global(pointer.writer, ins(59, [pointer.id, id, 1])), ins(71, [id, 11, number])), id)
+    ),
+  );
+  op_of(variable.writer, 61, ty, array.span([variable.id]))
+);
+
+#
+# Branches and loops
+#
+# Each arm a block of its own; their values meet in an `OpPhi` a leaf.
+branch_written (writer: Writer, value: Value, then: Span(Step), otherwise: Span(Step)) Writer = (
+  it = look(value);
+  condition = value_ids(writer, it.inputs[0]);
+  yes_label = fresh(condition.writer);
+  no_label = fresh(yes_label.writer);
+  merge = fresh(no_label.writer);
+  opened = labelled(stmt(stmt(merge.writer, 247, array.span([merge.id, 0])), 250, array.span([condition.ids[0], yes_label.id, no_label.id])), yes_label.id);
+  yes = arm_written(opened, then, it.inputs[3], merge.id);
+  no = arm_written(labelled(scoped(yes.writer, writer.seen), no_label.id), otherwise, it.inputs[5], merge.id);
+  joined = labelled(scoped(no.writer, writer.seen), merge.id);
+  types = leaves_of(it.ty);
+  phis = made_each(joined, span.len(types), lambda (so_far: Writer, index: usize) => op_of(so_far, 245, types[index], array.span([yes.ids[index], yes.block, no.ids[index], no.block])));
+  remembered(leaves(phis), value)
+);
+
+# An arm's steps: the block it ends in, and the leaves of its value there.
+Arm = struct { writer: Writer, ids: Span(u32), block: u32 };
+
+arm_written (writer: Writer, steps: Span(Step), result: Value, merge: u32) Arm = (
+  done = value_ids(span.fold(steps, writer, step_written), result);
+  Arm { writer = stmt(done.writer, 249, array.span([merge])), ids = done.ids, block = done.writer.block }
+);
+
+# A do-while loop: its header takes the start, or what the last step gave,
+# and the step's value is copied in the block that goes round again.
+loop_written (writer: Writer, value: Value, body: Span(Step)) Writer = (
+  it = look(value);
+  start = value_ids(writer, it.inputs[1]);
+  types = leaves_of(it.ty);
+  header = fresh(start.writer);
+  inner = fresh(header.writer);
+  continuing = fresh(inner.writer);
+  merge = fresh(continuing.writer);
+  carried = fresh_ids(merge.writer, span.len(types));
+  copied = fresh_ids(carried.writer, span.len(types));
+  entered = labelled(stmt(copied.writer, 249, array.span([header.id])), header.id);
+  phis = each_leaf(entered, types, lambda (so_far: Writer, index: usize, type: u32) => stmt(so_far, 245, array.span([type, carried.ids[index], start.ids[index], start.writer.block, copied.ids[index], continuing.id])));
+  begun = labelled(stmt(stmt(phis, 246, array.span([merge.id, continuing.id, 0])), 249, array.span([inner.id])), inner.id);
+  stepped = span.fold(body, remembered(Wrote { writer = begun, written = Written.Leaves { ids = carried.ids } }, carried_of(value)), step_written);
+  next = value_ids(stepped, it.inputs[3]);
+  again = value_ids(next.writer, it.inputs[4]);
+  round = labelled(stmt(again.writer, 249, array.span([continuing.id])), continuing.id);
+  copies = each_leaf(round, types, lambda (so_far: Writer, index: usize, type: u32) => stmt(so_far, 83, array.span([type, copied.ids[index], next.ids[index]])));
+  ended = labelled(stmt(copies, 250, array.span([again.ids[0], header.id, merge.id])), merge.id);
+  remembered(Wrote { writer = scoped(ended, writer.seen), written = Written.Leaves { ids = copied.ids } }, value)
+);
+
+# `made` of each leaf type of `types` by its id, in order.
+each_leaf (writer: Writer, types: Span(Ty), made: Fn (Writer, usize, u32) Writer) Writer = span.fold(
+  span.build(span.len(types), lambda (index: usize) => index),
+  writer,
+  lambda (so_far: Writer, index: usize) => (
+    typed = type_of(so_far, types[index]);
+    made(typed.writer, index, typed.id)
+  ),
+);
