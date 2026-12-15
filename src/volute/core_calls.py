@@ -669,6 +669,9 @@ class CallElaborator:
             if accum.finalized:
                 continue
             accum.finalized = True
+            for coercion in accum.coercions:
+                for needed in self.coerce.unprovided(coercion, accum.meta):
+                    _ = accum.include(needed)
             self.search.accums.pop(accum.meta, None)
             if accum.meta.solution is None:
                 solved: Value = UNIT

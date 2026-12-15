@@ -1,0 +1,13 @@
+# An action that needs two implicits does not fit where one is given: a
+# `Named(P)` is not both a `Named(f32)` and a `Named(bool)`.
+
+Named (P: Type) = struct { name: Fn () u32, of: Phantom(P) };
+
+named (P: Type) {n: Named(P)} u32 = n.name();
+
+installed [P: Type, A: Type] (index: u32, action: Fn () {Named(P)} A) A = (
+  impl _ = Named(P) { name () = index, of = phantom };
+  action()
+);
+
+main () {IO} = print(fmt("{}\n", installed(the(u32, 1), lambda () {Named(f32), Named(bool)} => fmt("f32 {} bool {}", named(f32), named(bool)))));

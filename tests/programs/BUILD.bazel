@@ -79,6 +79,8 @@ ARGS = {
 
 # A program that must not compile, by the error that the compiler stops it with.
 ERRORS = {
+    "effects/05": "cannot-infer",
+    "effects/06": "type-mismatch",
     "std_reflect/04": "missing-field",
     "std_reflect/05": "invalid-conversion",
 }

@@ -1,0 +1,21 @@
+# An action's implicits are split between the `Named(P)` that `installed`
+# gives it and the `E` it takes from its caller once the call has said what
+# `P` is, here by its last argument: each splits one way.
+
+Named (P: Type) = struct { name: Fn () u32, of: Phantom(P) };
+
+named (P: Type) {n: Named(P)} u32 = n.name();
+
+installed [P: Type, A: Type, E: Type] (index: u32, action: Fn () {E | Named(P)} A, _: P) {E} A = (
+  impl _ = Named(P) { name () = index, of = phantom };
+  action()
+);
+
+main () {IO} = (
+  both = installed(
+    the(u32, 0),
+    lambda () {Named(f32)} => installed(the(u32, 1), lambda () {Named(f32), Named(bool)} => fmt("f32 {} bool {}", named(f32), named(bool)), true),
+    the(f32, 0.0),
+  );
+  print(fmt("{}\n", both))
+);
