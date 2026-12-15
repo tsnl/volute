@@ -1,15 +1,13 @@
 common --enable_platform_specific_config
 common --repo_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1
 
-# A test starts under bash, found on PATH; NixOS keeps it out of /bin.
-test:linux --test_env=PATH=/bin:/usr/bin:/usr/local/bin:/run/current-system/sw/bin
+# A test starts under bash and SPIRV-Tools' generators under python3, both
+# found on PATH; NixOS keeps them out of /bin and /usr/bin.
+build:linux --action_env=PATH=/bin:/usr/bin:/usr/local/bin:/run/current-system/sw/bin
 
 # Python asks WMI for a Windows host's processor, and where that fails, this
 # variable, which a test has only if it is passed on.
 test:windows --test_env=PROCESSOR_ARCHITECTURE
-# SPIRV-Tools' generators start under python3, found on PATH; NixOS keeps
-# it out of /usr/bin.
-build:linux --action_env=PATH=/bin:/usr/bin:/usr/local/bin:/run/current-system/sw/bin
 
 # Keep relative runfiles lookups working on Windows, matching Linux and macOS.
 startup --windows_enable_symlinks
