@@ -104,7 +104,8 @@ Single C11 runtime linked into every Volute executable and `volute_cc_library`:
     unwind when a continuation is dropped unresumed.
 -   `fcontext_x86_64_sysv.S`, `fcontext_x86_64_win.S`, `fcontext_aarch64_aapcs.S`, `fcontext_aarch64_win.S` —
     context-switch assembly for all 5 supported platforms.
--   `main.c` — executable entry shim (`//src/volute/runtime:main`) that calls `volute_main` and checks for leaks.
+-   `main.c` — executable entry shim (`//src/volute/runtime:main`) that hands the runtime `argc` and `argv` for
+    `std.process`, calls `volute_run`, and checks for leaks.
 
 ### Packages (`packages/`)
 

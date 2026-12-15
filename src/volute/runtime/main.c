@@ -3,7 +3,8 @@
 
 #include "volute_runtime.h"
 
-int main(void) {
+int main(int argc, char **argv) {
+    volute_set_arguments(argc, argv);
     volute_run();
     return volute_report_leaks() == 0 ? 0 : 2;
 }

@@ -68,6 +68,14 @@ DATA = {
     "included_bytes/01": ["included_bytes/bytes.bin"],
 }
 
+# What a program is given after its own name.
+ARGS = {
+    "std_process/01": [
+        "one",
+        "'two words'",
+    ],
+}
+
 # A program prints exactly its .out file and leaks nothing, or, without one,
 # fails.
 [
@@ -78,6 +86,10 @@ DATA = {
             [src.removesuffix(".volute") + ".out"],
             allow_empty = True,
         ) or [None])[0],
+        args = ARGS.get(
+            src.removesuffix(".volute"),
+            [],
+        ),
         data = DATA.get(
             src.removesuffix(".volute"),
             [],

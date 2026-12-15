@@ -364,3 +364,25 @@ void volute_runtime__write_file(VoluteUnitOrText *out, const VoluteSpan *path, c
     out->err.tag = VOLUTE_ERR;
     volute_write_errno(&out->err.error);
 }
+
+/*
+ * The command line
+ */
+
+static int volute_argument_count;
+
+size_t volute_runtime__argument_count(void) {
+    return (size_t)volute_argument_count;
+}
+
+static char **volute_arguments;
+
+void volute_set_arguments(int argc, char **argv) {
+    volute_argument_count = argc;
+    volute_arguments = argv;
+}
+
+void volute_runtime__argument(VoluteSpan *out, size_t index) {
+    const char *argument = volute_arguments[index];
+    volute_write_text_span(out, argument, strlen(argument));
+}
