@@ -1,5 +1,5 @@
-main = λ! () => (
-  t = task.start(λ! () => (), task.default_stack_size);
+main = λ () {IO} => (
+  t = task.start(λ () {IO} => (), task.default_stack_size);
   task.run(t);
   task.run(t)
 );

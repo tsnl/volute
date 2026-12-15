@@ -144,34 +144,35 @@ class NameExpr:
 @dataclass(frozen=True, kw_only=True)
 class Param:
     """A parameter of a function or of a function type. Its name is `None`
-    for `_`, and its type is `None` where the function's expected type gives it."""
+    for `_` or an unnamed `{Type}` implicit, and its type is `None` where the
+    function's expected type gives it."""
 
     loc: Loc
     name: str | None
     type: ExprNode | None = None
-    is_impl: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
 class LambdaExpr:
-    """`λ`, or `λ!` when `is_effectful`: a call of it may have an effect."""
+    """`λ [square] (round) {curly} Result => body`. `curly` is `None` when no
+    curly pack is written, so an expected `Π` type may supply its context."""
 
     loc: Loc
     square: tuple[Param, ...] = ()
     round: tuple[Param, ...] | None = ()
-    is_effectful: bool = False
+    curly: tuple[Param, ...] | None = None
     result: ExprNode | None = None
     body: ExprNode
 
 
 @dataclass(frozen=True, kw_only=True)
 class PiExpr:
-    """`Π`, or `Π!` when `is_effectful`."""
+    """`Π [square] (round) {curly} Result`."""
 
     loc: Loc
     square: tuple[Param, ...] = ()
     round: tuple[Param, ...] | None = ()
-    is_effectful: bool = False
+    curly: tuple[Param, ...] = ()
     result: ExprNode
 
 

@@ -5,7 +5,7 @@ import {
   xml
 }
 
-main = λ! () => (
+main = λ () {IO} => (
   root = xml.parse(document);
   print(fmt("<{}> has {} children\n", xml.tag(root), list.length(xml.children(root))));
   print(list.fold(list.keep(xml.children(root), is_element), "", λ (said: Text, node: xml.Node) => text.concat(said, line(node))));
@@ -36,4 +36,4 @@ written = λ (value: Option(Text)) Text => match (value) {
   Option(Text).None => "none",
 };
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";

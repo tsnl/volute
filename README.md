@@ -27,12 +27,12 @@ impl _ = Area(Shape) {
 
 List = λ (T: Type) => enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
 
-total = λ [T: Type, impl a: Area(T)] (items: Arc(List(T)), acc: f32) f32 => match (arc.get(items)) {
+total = λ [T: Type] (items: Arc(List(T)), acc: f32) {Area(T)} f32 => match (arc.get(items)) {
   List(T).Nil => acc,
-  List(T).Cons { head, tail } => total(tail, acc + a.area(head)),
+  List(T).Cons { head, tail } => total(tail, acc + area(head)),
 };
 
-main = λ! () => (
+main = λ () {IO} => (
   size = Vec2 { x = 3.0, y = 4.0 }:scale(2.0);
   rest = arc.new(List(Shape).Cons { head = Shape.Rect { size = size }, tail = arc.new(List(Shape).Nil) });
   shapes = arc.new(List(Shape).Cons { head = Shape.Circle { radius = 2.0 }, tail = rest });
@@ -44,7 +44,7 @@ main = λ! () => (
   with `name = value;`. `Box = λ (T: Type) => struct { value: T };` is a
   function from a type to a type, and `Box(i32)` is a type, written as the
   call it is. A typeclass is a function from a type to a struct of functions,
-  an instance is a value offered with `impl`, and a parameter marked `impl` is
+  an instance is a value offered with `impl`, and a curly parameter `{...}` is
   found by search.
 - **Static values**: a type may mention a value, as `Arr(f32, n)` does, and
   what a type mentions is known while compiling. A function is compiled once
@@ -59,11 +59,12 @@ main = λ! () => (
   pointer. Recursive types drop in O(1) stack, dying boxes are reused in place,
   and recursion that ends in a constructor, such as `map` over a list, runs in
   O(1) stack. A function is a value too, holding what it mentions.
-- **Effects in the type**: a function that prints, reads the clock or drives
-  a device is a `λ!`, of type `Π!`, and a `λ` calls none: what it gives
-  depends on its arguments alone, so it may run while compiling. `trust`
-  takes a function on its word where its effects cannot be seen from outside.
-- **Static guarantees**: generic code is held to what its `impl` parameters
+- **Unified implicits & effects**: typeclass instances and effect handlers share
+  one mechanism — second-class curly parameters `{...}`, `|` context
+  combination, and `impl` providers. Host effects require `{IO}` (erased at run
+  time); pure functions need none and may run while compiling; `trust`
+  discharges `IO` while forwarding user effects.
+- **Static guarantees**: generic code is held to what its `{...}` implicits
   give it; `match` is exhaustive; `perceus.verify` statically checks ownership
   balance on every path; the grammar is conflict-free LR(1).
 - **Stackful coroutines**: `await f(args)` suspends the running `Task` from any

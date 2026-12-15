@@ -31,7 +31,7 @@ doubled = extern Π (reading: Reading) Reading from "abi_doubled";
 
 sum = extern Π (maybe: Option(i32), result: Result(i32, Text)) i32 from "abi_sum";
 
-main = λ! () => (
+main = λ () {IO} => (
   print(fmt("{} {} {}\n", number(half(10)), number(half(7)), wide(3) == Option(u64).Some { value = 3298534883328 }));
   print(fmt("{} {}\n", named(1) == Option(Text).Some { value = "one" }, named(2) == Option(Text).None));
   print(fmt("{} {}\n", quotient(divided(7, 2)), quotient(divided(7, 0))));
@@ -94,4 +94,4 @@ shape = λ (it: Shape) Text => match (it) {
   Shape.Empty => "empty",
 };
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";

@@ -30,11 +30,11 @@ touch = λ (a: Option(Arc(i64)), b: PairOpt, c: PairMaybe, d: Option(Cont(i32)))
   x + y + z + b.n + c.n
 );
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
 
-main = λ! () => (
+main = λ () {IO} => (
   a = Option(Arc(i64)).Some { value = arc.new(10) };
   b = PairOpt { opt = a, n = 2 };
   c = PairMaybe { m = Maybe.Just { value = arc.new(30) }, n = 3 };

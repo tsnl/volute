@@ -120,10 +120,10 @@ All advice applies to both Python and Volute unless explicitly specified or inap
     ```
 
 -   (Volute) Write an instance as `impl _ =` and its typeclass applied. An instance for many types is a function
-    with only a square pack:
+    with a square pack and optional curly pack:
 
     ```volute
-    impl _ = λ [T: Type, impl n: Named(T)] => Shout(T) { shout = λ (it) => n.name(it) };
+    impl _ = λ [T: Type] {Named(T)} => Shout(T) { shout = λ (it) => name(it) };
     ```
 
 -   (Volute) Write a struct on one line when it fits: `Vec3f = struct { x: f32, y: f32, z: f32 };`, and

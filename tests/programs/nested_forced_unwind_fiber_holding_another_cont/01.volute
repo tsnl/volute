@@ -4,22 +4,22 @@ make = extern Π (id: i32) Guard from "test_guard";
 
 guard_id = extern Π (it: Guard) i32 from "test_guard_id";
 
-handoff_to_x = λ! (ky: Cont(i32)) => task.run(task.start(λ! () => fiber_x(ky), task.default_stack_size));
+handoff_to_x = λ (ky: Cont(i32)) {IO} => task.run(task.start(λ () {IO} => fiber_x(ky), task.default_stack_size));
 
-abandon_x = λ! (kx: Cont(i32)) => (
+abandon_x = λ (kx: Cont(i32)) {IO} => (
   print("drop_x\n");
   _ = kx;
   print("after_x\n")
 );
 
-fiber_y = λ! () => (
+fiber_y = λ () {IO} => (
   gy = make(1);
   label = fmt("y{}", 1);
   v = await handoff_to_x();
   print(fmt("UNREACHABLE {} {} {}\n", v, guard_id(gy), label))
 );
 
-fiber_x = λ! (ky: Cont(i32)) => (
+fiber_x = λ (ky: Cont(i32)) {IO} => (
   gx = make(2);
   label = fmt("x{}", 2);
   v = await abandon_x();
@@ -27,6 +27,6 @@ fiber_x = λ! (ky: Cont(i32)) => (
   print(fmt("UNREACHABLE {} {}\n", guard_id(gx), label))
 );
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-main = λ! () => task.run(task.start(fiber_y, task.default_stack_size));
+main = λ () {IO} => task.run(task.start(fiber_y, task.default_stack_size));

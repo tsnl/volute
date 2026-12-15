@@ -6,7 +6,7 @@ guard_id = extern Π (it: Guard) i32 from "test_guard_id";
 
 List = enum { Nil, Cons { g: Guard, label: Text, n: i64, tail: Arc(List) } };
 
-step = λ! (n: i64, k: Cont(i64)) =>
+step = λ (n: i64, k: Cont(i64)) {IO} =>
   if (n == 3) (
     _ = k;
     print("abort_at_3\n")
@@ -28,7 +28,7 @@ build = λ (n: i64, acc: Arc(List)) Arc(List) =>
     ),
   );
 
-trmc_map = λ! (xs: Arc(List)) Arc(List) => match (arc.get(xs)) {
+trmc_map = λ (xs: Arc(List)) {IO} Arc(List) => match (arc.get(xs)) {
   List.Nil => arc.new(List.Nil),
   List.Cons { g, label, n, tail } => (
     v = await step(n);
@@ -44,12 +44,12 @@ trmc_map = λ! (xs: Arc(List)) Arc(List) => match (arc.get(xs)) {
   ),
 };
 
-driver = λ! () => (
+driver = λ () {IO} => (
   xs = build(4, arc.new(List.Nil));
   _ = trmc_map(xs);
   print("UNREACHABLE\n")
 );
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-main = λ! () => task.run(task.start(driver, task.default_stack_size));
+main = λ () {IO} => task.run(task.start(driver, task.default_stack_size));

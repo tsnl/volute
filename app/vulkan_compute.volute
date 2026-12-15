@@ -7,7 +7,7 @@ import {
 
 # Finding a GPU has an effect: which one there is depends on the machine. What
 # is worked out on it has none, so `squares` is a function like any other.
-main = λ! () => (
+main = λ () {IO} => (
   gpu = open();
   kernel = square_kernel(gpu);
   values = array.span([the(f32, 1.0), 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]);
@@ -18,7 +18,7 @@ main = λ! () => (
 # The square of each of `values`. Only the result tells a run of it from no
 # run: the buffers it fills are its own, and nothing else has seen them.
 squares = λ (gpu: Gpu, kernel: Kernel, values: Span(f32)) Span(f32) => trust(
-  λ! () => (
+  λ () {IO} => (
     count = span.len(values);
     source = host_buffer(gpu, count);
     target = host_buffer(gpu, count);
@@ -38,11 +38,11 @@ Gpu = struct {
   queue_family: u32,
 };
 
-open = λ! () Gpu => open_from(check(vulkan.enumerate_physical_devices(check(instance(vulkan.absent())))), 0);
+open = λ () {IO} Gpu => open_from(check(vulkan.enumerate_physical_devices(check(instance(vulkan.absent())))), 0);
 
 # A command that can fail gives a `Result`: `check` is what it made, and ends
 # the program on a failure.
-instance = λ! (layers: Span(Text)) Result(vulkan.Instance, vulkan.VkResult) => vulkan.create_instance(
+instance = λ (layers: Span(Text)) {IO} Result(vulkan.Instance, vulkan.VkResult) => vulkan.create_instance(
   vulkan.InstanceCreateInfo {
     flags = vulkan.none(),
     application_info = vulkan.only(
@@ -66,7 +66,7 @@ refused = λ (made: Result(vulkan.Instance, vulkan.VkResult)) Text => match (mad
 };
 
 # The first physical device, from `index` on, that has a queue for compute.
-open_from = λ! (physical_devices: Span(vulkan.PhysicalDevice), index: usize) Gpu =>
+open_from = λ (physical_devices: Span(vulkan.PhysicalDevice), index: usize) {IO} Gpu =>
   if (index >= span.len(physical_devices))
     trap()
   else match (compute_family(vulkan.get_physical_device_queue_family_properties(physical_devices[index]), 0)) {
@@ -82,7 +82,7 @@ compute_family = λ (families: Span(vulkan.QueueFamilyProperties), index: usize)
   else
     compute_family(families, index + 1);
 
-open_device = λ! (physical_device: vulkan.PhysicalDevice, queue_family: u32) Gpu => (
+open_device = λ (physical_device: vulkan.PhysicalDevice, queue_family: u32) {IO} Gpu => (
   device = check(
     vulkan.create_device(
       physical_device,
@@ -119,7 +119,7 @@ Kernel = struct {
   pipeline: vulkan.Pipeline,
 };
 
-square_kernel = λ! (gpu: Gpu) Kernel => (
+square_kernel = λ (gpu: Gpu) {IO} Kernel => (
   set_layout = check(
     vulkan.create_descriptor_set_layout(
       gpu.device,
@@ -181,7 +181,7 @@ storage_binding = λ (binding: u32) vulkan.DescriptorSetLayoutBinding => vulkan.
 };
 
 # Run the kernel over `count` values of `source`, into `target`, and wait for it.
-run = λ! (gpu: Gpu, kernel: Kernel, source: HostBuffer, target: HostBuffer, count: usize) => (
+run = λ (gpu: Gpu, kernel: Kernel, source: HostBuffer, target: HostBuffer, count: usize) {IO} => (
   pool = check(
     vulkan.create_descriptor_pool(
       gpu.device,
@@ -278,7 +278,7 @@ whole_buffer = λ (set: vulkan.DescriptorSet, binding: u32, buffer: HostBuffer) 
 #
 HostBuffer = struct { buffer: vulkan.Buffer, memory: vulkan.DeviceMemory, size: u64 };
 
-host_buffer = λ! (gpu: Gpu, count: usize) HostBuffer => (
+host_buffer = λ (gpu: Gpu, count: usize) {IO} HostBuffer => (
   size = u64(count) * 4;
   buffer = check(
     vulkan.create_buffer(
@@ -327,4 +327,4 @@ host_memory = vulkan.memory_property_host_visible | vulkan.memory_property_host_
 #
 spaced = λ (values: Span(f32), index: usize, written: Text) Text => if (index >= span.len(values)) written else spaced(values, index + 1, fmt("{}{}{}", written, if (index == 0) "" else " ", values[index]));
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";

@@ -1,6 +1,6 @@
 # Enums and pattern matching.
 
-main = λ! () => (
+main = λ () {IO} => (
   shapes = [
     Shape.Circle { radius = 2 },
     Shape.Rect { width = 3, height = 4 },
@@ -24,4 +24,4 @@ area = λ (shape: Shape) i32 => match (shape) {
   Shape.Empty => 0,
 };
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";

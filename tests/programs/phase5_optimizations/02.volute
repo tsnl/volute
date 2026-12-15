@@ -44,9 +44,9 @@ sum_tree = λ (t: Arc(Tree)) i64 => match (arc.get(t)) {
   Tree.Node { left, right } => sum_tree(left) + sum_tree(right),
 };
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-main = λ! () => (
+main = λ () {IO} => (
   nil = arc.new(List.Nil);
   _ = arc.get(nil);
   xs = build(1000000, nil);

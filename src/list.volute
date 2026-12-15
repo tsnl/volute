@@ -30,7 +30,7 @@ at = λ [T: Type] (items: List(T), index: usize) T => match (arc.get(items)) {
 };
 
 # What `f` makes of `so_far` and each value in turn.
-fold = λ [T: Type, A: Type] (items: List(T), so_far: A, f: Π (so_far: A, item: T) A) A => match (arc.get(items)) {
+fold = λ [T: Type, A: Type, E: Type] (items: List(T), so_far: A, f: Π (so_far: A, item: T) {E} A) {E} A => match (arc.get(items)) {
   Cell(T).Nil => so_far,
   Cell(T).Cons { head, tail } => fold(tail, f(so_far, head), f),
 };
@@ -38,22 +38,22 @@ fold = λ [T: Type, A: Type] (items: List(T), so_far: A, f: Π (so_far: A, item:
 # What `f` gives for each value, in order. It is gathered last first and then
 # turned around, as `keep` and `appended` are, so that a list of any length
 # and of any values takes no more stack than a short one.
-map = λ [T: Type, U: Type] (items: List(T), f: Π (item: T) U) List(U) => reversed(
+map = λ [T: Type, U: Type, E: Type] (items: List(T), f: Π (item: T) {E} U) {E} List(U) => reversed(
   fold(items, empty(U), λ (mapped: List(U), item: T) => cons(f(item), mapped)),
 );
 
 # The values that are `wanted`, in order.
-keep = λ [T: Type] (items: List(T), wanted: Π (item: T) bool) List(T) => reversed(
+keep = λ [T: Type, E: Type] (items: List(T), wanted: Π (item: T) {E} bool) {E} List(T) => reversed(
   fold(items, empty(T), λ (kept: List(T), item: T) => if (wanted(item)) cons(item, kept) else kept),
 );
 
 # The first value that is `wanted`.
-find = λ [T: Type] (items: List(T), wanted: Π (item: T) bool) Option(T) => match (arc.get(items)) {
+find = λ [T: Type, E: Type] (items: List(T), wanted: Π (item: T) {E} bool) {E} Option(T) => match (arc.get(items)) {
   Cell(T).Nil => Option(T).None,
   Cell(T).Cons { head, tail } => if (wanted(head)) Option(T).Some { value = head } else find(tail, wanted),
 };
 
-any = λ [T: Type] (items: List(T), wanted: Π (item: T) bool) bool => match (arc.get(items)) {
+any = λ [T: Type, E: Type] (items: List(T), wanted: Π (item: T) {E} bool) {E} bool => match (arc.get(items)) {
   Cell(T).Nil => false,
   Cell(T).Cons { head, tail } => if (wanted(head)) true else any(tail, wanted),
 };

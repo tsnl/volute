@@ -11,13 +11,13 @@ import {
 #
 # Entry points
 #
-module = λ! () => printed(registry_of(xml.parse(read_input())), module_of);
+module = λ () {IO} => printed(registry_of(xml.parse(read_input())), module_of);
 
-bridge = λ! () => printed(registry_of(xml.parse(read_input())), bridge_of);
+bridge = λ () {IO} => printed(registry_of(xml.parse(read_input())), bridge_of);
 
 # What `write` gives for the registry. Where a command that is bound has what
 # the generator cannot write, that is said instead, and the program fails.
-printed = λ! (registry: Registry, write: Π (registry: Registry) Text) => (
+printed = λ (registry: Registry, write: Π (registry: Registry) Text) {IO} => (
   problems = problems_of(registry);
   if (text.len(problems) == 0)
     print(write(registry))
@@ -997,7 +997,7 @@ module_of = λ (registry: Registry) Text => text.join(
     each(
       list.of(array.span(memory_scalars)),
       λ (kind: Text) => fmt(
-        "write_memory_{} = extern Π! (device: Device, memory: DeviceMemory, offset: u64, values: Span({})) Result(unit, VkResult) from \"volute_vk__write_memory_{}\";\n\nread_memory_{} = extern Π! (device: Device, memory: DeviceMemory, offset: u64, count: usize) Result(Span({}), VkResult) from \"volute_vk__read_memory_{}\";\n\n",
+        "write_memory_{} = extern Π (device: Device, memory: DeviceMemory, offset: u64, values: Span({})) {{IO}} Result(unit, VkResult) from \"volute_vk__write_memory_{}\";\n\nread_memory_{} = extern Π (device: Device, memory: DeviceMemory, offset: u64, count: usize) {{IO}} Result(Span({}), VkResult) from \"volute_vk__read_memory_{}\";\n\n",
         kind,
         kind,
         kind,
@@ -1009,7 +1009,7 @@ module_of = λ (registry: Registry) Text => text.join(
     each(
       list.of(array.span(copied)),
       λ (record: Text) => fmt(
-        "write_memory_{} = extern Π! (device: Device, memory: DeviceMemory, offset: u64, values: Span({})) Result(unit, VkResult) from \"volute_vk__write_memory_{}\";\n\n",
+        "write_memory_{} = extern Π (device: Device, memory: DeviceMemory, offset: u64, values: Span({})) {{IO}} Result(unit, VkResult) from \"volute_vk__write_memory_{}\";\n\n",
         snake(drop(record, 2)),
         drop(record, 2),
         snake(drop(record, 2)),
@@ -1153,14 +1153,14 @@ command_text = λ (registry: Registry, command: Command) Text => (
   params = separated(taken, λ (param: Field) => fmt("{}: {}", field_name(param), volute_type(shape_of(registry, param, inputs))));
   made = made_type(registry, command);
   if (command.returns != "VkResult") fmt(
-    "{} = extern {} ({}) {} from \"volute_vk__{}\";\n\n",
+    "{} = extern Π ({}){} {} from \"volute_vk__{}\";\n\n",
     command.name,
-    if (is_in(list.of(array.span(pure)), command.c_name)) "Π" else "Π!",
     params,
+    if (is_in(list.of(array.span(pure)), command.c_name)) "" else " {IO}",
     made,
     command.name,
   ) else fmt(
-    "{} = extern Π! ({}) Result({}, VkResult) from \"volute_vk__{}\";\n\n",
+    "{} = extern Π ({}) {{IO}} Result({}, VkResult) from \"volute_vk__{}\";\n\n",
     command.name,
     params,
     made,
@@ -2012,6 +2012,6 @@ digit = λ (byte: u8) i64 =>
   else
     i64(byte) - 55;
 
-read_input = extern Π! () Text from "volute_runtime__read_input";
+read_input = extern Π () {IO} Text from "volute_runtime__read_input";
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";

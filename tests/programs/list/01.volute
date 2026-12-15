@@ -4,7 +4,7 @@ import {
   list
 }
 
-main = λ! () => (
+main = λ () {IO} => (
   numbers = counted(1000000, list.empty(i64));
   print(fmt("{} numbers from {} to {}\n", list.length(numbers), list.at(numbers, 0), list.at(numbers, 999999)));
   squares = list.map(numbers, λ (n: i64) => n * n);
@@ -32,4 +32,4 @@ shown = λ (found: Option(i64)) Text => match (found) {
   Option(i64).None => "found none",
 };
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";

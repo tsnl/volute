@@ -4,7 +4,7 @@ A reference for Volute's syntax, type system, memory model, and toolchain.
 
 - [Bindings and values](#bindings-and-values)
 - [Functions and function types](#functions-and-function-types)
-- [Effects](#effects)
+- [Implicits and effects](#implicits-and-effects)
 - [Structs and enums](#structs-and-enums)
 - [Pattern matching, blocks, and control flow](#pattern-matching-blocks-and-control-flow)
 - [Typeclasses and instances](#typeclasses-and-instances)
@@ -42,9 +42,10 @@ type it names. Where a literal alone leaves its type open, the prelude's `the`
 states it: `the(usize, 0)`.
 
 A name has one binding in its module, and bindings may come in any order. A
-top-level binding is worked out while compiling, so nothing in it has an
-[effect](#effects). The program starts in the entry file's `main`, a function
-of no arguments, whose result, if it gives one, is dropped.
+top-level binding is worked out while compiling, so nothing in it requires
+[`IO`](#implicits-and-effects). The program starts in the entry file's `main`, a
+function of no arguments (`()` or `() {IO}`), whose result, if it gives one, is
+dropped.
 
 ## Functions and function types
 
@@ -60,27 +61,29 @@ square = λ (x: f64) => x * x;
 A function that calls itself states its result type, since its type must be
 known from its first line.
 
-A function may start with a **square pack**, whose arguments are never written
-at a call. Each is inferred from the other arguments and their types, or, when
-marked `impl`, found by [instance search](#typeclasses-and-instances):
+A function may start with a **square pack** `[...]`, whose static arguments are
+never written at a call, and may end its parameters with a **curly pack**
+`{...}` for [implicits](#implicits-and-effects) (typeclass instances and effect
+handlers), found by search:
 
 ```volute
 identity = λ [T: Type] (value: T) T => value;
-show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ [T: Type] (value: T) {Display(T), IO} => print(fmt("{}\n", value));
 ```
 
 `identity(3)` passes `i32` for `T`. After a square pack, a parenthesis opens
-the round pack. `show` prints, so it is a `λ!`: a function with an
-[effect](#effects).
+the round pack; after the round pack (or directly after the square pack when
+there is no round pack), braces open the curly pack before the return type.
+`show` needs a `Display(T)` instance and host `IO`.
 
-A function with only a square pack is a value for each choice of its
-arguments: it is applied wherever it is named, and worked out while compiling.
-Where it gives a function, a call's arguments are what its square pack is
-inferred from, so a value can be given before the types and instances that
-depend on it:
+A function with only a square pack (and optionally a curly pack) is a value for
+each choice of its arguments: it is applied wherever it is named, and worked out
+while compiling. Where it gives a function, a call's arguments are what its
+square pack is inferred from, so a value can be given before the types and
+instances that depend on it:
 
 ```volute
-scaled = λ (k: i32) => λ [T: Type, impl s: Scale(T, k)] => λ (it: T) i32 => s.scaled(it);
+scaled = λ (k: i32) => λ [T: Type] {s: Scale(T, k)} => λ (it: T) i32 => s.scaled(it);
 
 six = scaled(3)(2);
 ```
@@ -108,67 +111,72 @@ function's type or body (`unused-parameter`); discard an intentionally unused
 runtime parameter with `_` or `_ = p;`, or carry an unused static parameter in
 a `Phantom(p)` field.
 
-## Effects
+## Implicits and effects
 
-A function has an **effect** when a call of it does what its result does not
-show: it prints, reads a clock, or changes something the host holds. Such a
-function says so on its first line. `λ!` is a function with an effect, and
-`Π!` is the type of one:
+Typeclass instances and effect handlers are the same mechanism in Volute:
+**implicits**. A function declares the implicits it needs in a curly pack
+`{...}` before its result type, and a caller supplies them via `impl` bindings
+or its own `{...}` parameters:
 
 ```volute
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+Log = struct { write: Π (message: Text) unit };
 
-greet = λ! (name: Text) => print(fmt("hello, {}\n", name));
+greet = λ (name: Text) {Log} unit => write(fmt("hello, {}\n", name));
 
-each = λ! (names: Span(Text), index: usize, f: Π! (name: Text) unit) unit =>
-  if (index >= span.len(names))
-    ()
-  else (
-    f(names[index]);
-    each(names, index + 1, f)
-  );
+console = λ [A: Type, E: Type] (action: Π () {E | Log} A) {E | IO} A => (
+  impl _ = Log { write = print };
+  action()
+);
 ```
 
-A `λ` has none. What it gives depends on its arguments alone, so a call of it
-may run while compiling, or be made twice or not at all, and nothing but time
-tells.
-
-- A `λ` calls no function that has an effect: not an extern, not a function
-  it is handed, as `f` above, and not a function of an instance. It does not
-  `await`. A call that breaks this is an error where it is written, which
-  says to write the function `λ!`.
-- The effect is in the type, not in the name: `Π (x: i32) i32` and
-  `Π! (x: i32) i32` are two types. A typeclass says which its functions are,
-  for every instance.
-- A function with no effect goes where one that may have one is wanted: as an
-  argument, in a field, as a result. `each(names, 0, quiet)` takes a `quiet`
-  that is a `Π (name: Text) unit`. The other way is an error, and so is one
-  type that holds a `Π` where one that holds a `Π!` is wanted.
-- An effect happens while the program runs. Nothing that is worked out while
-  compiling has one: a top-level binding, what a type mentions, a function
-  with only a square pack, and a function that gives a type.
-- Making a function is not calling it. A `λ` may make a `λ!`, hold one in a
-  struct, and pass one on:
-
-  ```volute
-  logger = λ (prefix: Text) Π! (line: Text) unit => λ! (line: Text) => print(fmt("{}: {}\n", prefix, line));
-  ```
-
-- A `λ!` need not have an effect, and a program's `main` may be either.
-- An extern is what its type says, and the compiler trusts that as it trusts
-  the rest of the type: `extern Π` is a promise that the host's function has
-  no effect.
+- **Host `IO` and `Pure`**: `IO` is a built-in, unconstructible, zero-sized
+  capability type for host effects (printing, reading clocks, coroutines, GPU
+  commands). `Pure` is an alias for `unit`. A function with no curly pack is
+  pure (`{Pure}`).
+- **Combining contexts with `|`**: on types, `A | B` combines two context types
+  with rightward precedence and `Pure` as identity (`Pure | E == E | Pure == E`).
+  Inside `{...}`, commas desugar to `|`, so `{A, B}` is `{A | B}`. Context
+  bundles are ordinary type aliases (`App = Log | Clock | IO;`), and effect
+  polymorphism uses an ordinary `E: Type` square parameter (`{E}`, `{E | Log}`).
+- **Unqualified operations and optional second-class names**: a curly parameter
+  or local `impl` brings its struct fields into unqualified scope (`write(...)`,
+  `display(...)`). Naming it (`{outer: Log}`, `impl log = ...`) disambiguates
+  when two capabilities share a field name (`outer.write(...)`). All implicits
+  are **second-class**: they cannot be returned, stored, passed as explicit
+  `(...)` arguments, or captured by closures. Taking an operation field as a
+  value (`log.write` or bare `write`) lifts its type to keep `{Log}`, so the
+  handler is always resolved at the call site.
+- **Providing handlers with `impl`**: top-level `impl` bindings are pure,
+  static, and global (visible inside closures, without polluting module scope
+  with their field names). Local `impl _ = ...;` and `impl name = ...;`
+  bindings are lexically scoped, may hold runtime values, shadow outer handlers
+  of the same type, and are never captured by closures. Inside
+  `impl _ = T { field = expr }`, direct function fields may use implicits from
+  the enclosing scope (such as `Log { write = print }` in `console` above).
+- **Subtyping**: a function needing fewer implicits (such as a pure `Π (x: A) B`)
+  fits wherever more implicits are available (such as `Π (x: A) {E} B`), and
+  inline lambdas without an explicit `{...}` pack inherit their expected
+  context.
+- **Compile-time purity**: nothing worked out while compiling (top-level
+  bindings, types, functions with only a square pack, or functions returning
+  types) may require `IO`. `main` may have type `Π () R` or `Π () {IO} R`.
+- **Externs**: an `extern` function may require at most `{IO}`, and the compiler
+  trusts that declaration as it trusts the rest of the signature.
 
 ### `trust`
 
-Some functions have no effect that their caller could see, and are written
-with ones that do: a sum worked out on the GPU, a table filled in place.
-`trust(action)` calls `action`, a `Π! () T`, where no effect is allowed, and
-gives its `T`:
+Some functions have no observable host effect, yet are implemented with `IO`
+operations (a sum computed on the GPU, a buffer filled in place).
+`trust(action)` discharges **only** `IO` while forwarding any other implicits
+`E`:
+
+```volute
+trust : Π [T: Type, E: Type] (action: Π () {E | IO} T) {E} T
+```
 
 ```volute
 squares = λ (gpu: Gpu, values: Span(f32)) Span(f32) => trust(
-  λ! () => (
+  λ () => (
     target = buffer(gpu, span.len(values));
     run(gpu, square_kernel, upload(gpu, values), target);
     download(gpu, target)
@@ -176,11 +184,10 @@ squares = λ (gpu: Gpu, values: Span(f32)) Span(f32) => trust(
 );
 ```
 
-It is a promise the compiler does not check: only the result tells a run of
-`action` from no run, or from two. Here the buffers are made inside and never
-seen outside, and the same values always give the same squares. An `action`
-that is written at the call, as this one is, costs nothing: its body is the
-call. What is taken on trust does not run while compiling.
+It is a promise the compiler does not check: only the result distinguishes one
+run of `action` from zero or two. An `action` written inline at the call costs
+nothing when `E` is `Pure`: its body is inlined. What is taken on trust never
+runs while compiling.
 
 ## Structs and enums
 
@@ -257,7 +264,7 @@ Parentheses make a block. Bindings and expressions run in order, each ended by
 like the empty pair `()`, is the unit value:
 
 ```volute
-main = λ! () => (
+main = λ () {IO} => (
   point = Point { x = 2, y = 3 };
   print(fmt("{}\n", point.x + point.y));
   point.x * point.y
@@ -300,25 +307,26 @@ impl _ = Shape(Square) {
   name = λ (_) => "square",
 };
 
-describe = λ [T: Type, impl s: Shape(T)] (shape: T) Text => fmt(
+describe = λ [T: Type] (shape: T) {Shape(T)} Text => fmt(
   "{}: {}",
-  s.name(shape),
-  s.area(shape),
+  name(shape),
+  area(shape),
 );
 ```
 
 - `impl` in front of a binding offers its value to instance search. `impl _ =`
   makes an anonymous instance and `impl name =` a named one.
-- `impl` in front of a square parameter asks search to fill it: `describe`
-  receives the `Shape(T)` that search finds, and calls its functions as
-  `s.area(shape)`. Two typeclasses may share a field name.
-- An instance for many types is a function with only a square pack, which
-  search applies:
+- A curly parameter `{Shape(T)}` (or named `{s: Shape(T)}`) asks search to fill
+  it: `describe` receives the `Shape(T)` that search finds and calls its
+  functions unqualified (`area(shape)`) or through its name (`s.area(shape)`).
+  Two typeclasses may share a field name; naming one disambiguates.
+- An instance for many types is a function with a square pack and optional
+  curly pack, which search applies:
 
   ```volute
   Box = λ (T: Type) => struct { value: T };
 
-  impl _ = λ [T: Type, impl s: Shape(T)] => Shape(Box(T)) {
+  impl _ = λ [T: Type] {s: Shape(T)} => Shape(Box(T)) {
     area = λ (it) => s.area(it.value),
     name = λ (it) => s.name(it.value),
   };
@@ -353,12 +361,10 @@ impl _ = Functor(Box) {
   map = λ [A: Type, B: Type] (xs, f) => Box(B) { value = f(xs.value) },
 };
 
-map = λ [
-  F: Π (A: Type) Type,
-  A: Type,
-  B: Type,
-  impl functor: Functor(F),
-] (xs: F(A), f: Π (a: A) B) F(B) => functor.map(xs, f);
+map = λ [F: Π (A: Type) Type, A: Type, B: Type] (
+  xs: F(A),
+  f: Π (a: A) B,
+) {functor: Functor(F)} F(B) => functor.map(xs, f);
 ```
 
 `F` is inferred from an argument: `Box(i32)` is `Box` applied to `i32`, the
@@ -372,7 +378,8 @@ the function `Either(Text)` applied to `i32`.
 Search takes the nearest instance that fits, and it is an error when two at
 the same distance do:
 
-1. `impl` parameters and local `impl` bindings in scope, innermost first.
+1. Curly parameters and local `impl` bindings in scope, innermost (and rightmost
+   within a `{...}` / `|` context) first.
 2. Named instances whose name is in scope in the module.
 3. Anonymous instances, from every module.
 
@@ -402,7 +409,7 @@ typeclass, for the instance that the operand types select:
 - `c[key]` is `Index.index`, for an instance of `Index(C, K, O)`.
 
 The compiler supplies these instances for the number types and `bool`, so
-generic code can ask for them: `λ [T: Type, impl a: Add(T, T, T)] …`. The
+generic code can ask for them: `λ [T: Type] (a: T, b: T) {Add(T, T, T)} …`. The
 prelude adds `Eq` for `unit`, `Phantom`, `Text`, and arrays, spans and `Arc`s
 of what has an `Eq`, plus `Ord` for `Text`.
 
@@ -553,19 +560,19 @@ from a function of no arguments, and `task.run(t)` runs it until it finishes or
 suspends:
 
 ```volute
-add_one = λ! (x: i32, k: Cont(i32)) => cont.resume(k, x + 1);
+add_one = λ (x: i32, k: Cont(i32)) {IO} => cont.resume(k, x + 1);
 
-work = λ! (seed: i32) => (
+work = λ (seed: i32) {IO} => (
   v = await add_one(seed);
   print(fmt("{}\n", v))
 );
 
-main = λ! () => task.run(task.start(λ! () => work(5), task.default_stack_size));
+main = λ () {IO} => task.run(task.start(λ () {IO} => work(5), task.default_stack_size));
 ```
 
-Starting, running and resuming a task each have an [effect](#effects), as
-`await` does, since a task is used once: `task.start`, `task.run`,
-`cont.resume` and `cont.bind` are `Π!`, and a function that awaits is a `λ!`.
+Starting, running and resuming a task each require `{IO}`, as `await` does,
+since a task is used once: `task.start`, `task.run`, `cont.resume` and
+`cont.bind` require `{IO}`, and a function that awaits requires `{IO}`.
 
 `await f(args...)` suspends the running task and calls `f(args..., k)`, where
 `k: Cont(T)` is the task's continuation. `f` is a function whose last parameter
@@ -606,7 +613,7 @@ thread that resumes them.
 | Signed integers | `i8`, `i16`, `i32`, `i64` |
 | Unsigned integers | `u8`, `u16`, `u32`, `u64`, `usize` (64-bit) |
 | Floating-point | `f32`, `f64` |
-| Other | `bool`, `unit`, `never`, `Type` |
+| Other | `bool`, `unit`, `never`, `IO`, `Type` |
 
 Literals default to `i32` and `f64` unless standing where a type is expected—a
 return expression, an argument, a field, the other operand of a binary
@@ -680,7 +687,7 @@ left-associative:
 | 5 | `<<`, `>>` | Bitwise shift |
 | 6 | `&` | Bitwise AND (tighter than comparison: `x & 1 == 0`) |
 | 7 | `^` | Bitwise XOR |
-| 8 | `\|` | Bitwise OR (`a \| b == c`) |
+| 8 | `\|` | Bitwise OR on values (`a \| b == c`), context combination on types (`Log \| IO`) |
 | 9 | `<`, `<=`, `>`, `>=` | Relational |
 | 10 | `==`, `!=` | Equality |
 | 11 | `and` | Short-circuiting logical AND |
@@ -704,10 +711,10 @@ may be bound once for each build:
 
 ```volute
 cfg(os = linux)
-now = extern Π! () f64 from "linux_now";
+now = extern Π () {IO} f64 from "linux_now";
 
 cfg(os = macos)
-now = extern Π! () f64 from "macos_now";
+now = extern Π () {IO} f64 from "macos_now";
 ```
 
 The parser parses every alternative, validates every `cfg(...)` predicate,
@@ -717,13 +724,13 @@ active imports.
 `extern <function type> from "<symbol>"` is a function that the host supplies:
 
 ```volute
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
 sqrt = extern Π (x: f32) f32 from "sqrtf";
 ```
 
-An extern has no square pack, and the compiler trusts its type, with what it
-says of the function's [effect](#effects): `print` has one, and `sqrt` is
-promised to have none. Either runs only in the program, never while compiling.
+An extern has no square pack and may require at most `{IO}`; the compiler trusts
+its type: `print` requires `{IO}`, and `sqrt` is promised to be pure. Either
+runs only in the program, never while compiling.
 
 Aggregate parameters are passed to C as `const` pointers (`const VoluteSpan *`
 for `Span(T)`/`Text`, and for a struct a pointer to a C struct of the same
@@ -794,7 +801,7 @@ the C reads it as the type it is. What the entry gives is its caller's:
 `volute_main_result_drop` lets go of it, once, and of every reference in it.
 
 ```volute
-main = λ! () Result(Text, i32) => ...;
+main = λ () {IO} Result(Text, i32) => ...;
 ```
 
 ```c
@@ -844,7 +851,7 @@ prelude's names, so a module may bind a name that the prelude also has.
 
 The prelude gives every module:
 
-- the types `Option`, `Result`, `Text` and `Task`;
+- the types `Option`, `Result`, `Text`, `Task` and `Pure`;
 - `the`, `trap`, `phantom`, `trust`, and `print`;
 - the typeclasses `Eq`, `Ord`, `Display`, `Index`, and those of the operators
   (`Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Not`, `BitNot`, `BitAnd`,
@@ -854,9 +861,10 @@ The prelude gives every module:
   takes a plain name, so to write `s:len()` or chain `s:set(0, a):set(1, b)`,
   import the names: `import { prelude.span { len, set } }`.
 
-`bool`, the number types, `unit`, `never`, `Type`, `Arr`, `Arc`, `Span`, `Ptr`,
-`Cont` and `Phantom` are built in. A module does not bind one of their names; a
-parameter or a local binding may take one, as it may take any outer name.
+`bool`, the number types, `unit`, `never`, `IO`, `Type`, `Arr`, `Arc`, `Span`,
+`Ptr`, `Cont`, `Phantom` and `And` are built in. A module does not bind one of
+their names; a parameter or a local binding may take one, as it may take any
+outer name.
 
 ## Compiler passes and runtime
 
@@ -873,17 +881,17 @@ parameter or a local binding may take one, as it may take any outer name.
   substitutes, and an unknown is carried along. Comparing two values answers
   the same, different, or stuck.
 - `volute/elaborator.py` — elaborates `ast.Program -> core.Program`: resolves
-  names, infers square arguments, searches for instances, compiles patterns to
-  decision trees, and checks each binding once, evaluating types as it goes.
-  It marks what is static, marks each call that has an effect and holds a
-  function to the effect it states, and leaves each stuck comparison in the
-  term.
+  names and unqualified implicit operations, infers square arguments and open
+  effect variables, searches for instances and handlers, enforces second-class
+  context rules, compiles patterns to decision trees, and checks each binding
+  once, evaluating types as it goes. It marks what is static and leaves each
+  stuck comparison in the term.
 - `volute/tir.py` — writes one closed function for each copy
-  (`core.Program -> tir.Program`): static code runs, and the rest is written
-  down as a typed expression with every type closed. A function passed as a
-  value becomes a case of an enum, one enum for each function type, and a call
-  of such a value a match on the case. An effect leaves nothing here: `Π` and
-  `Π!` of the same parameters and result are one enum, and `trust` is a call.
+  (`core.Program -> tir.Program`): static code and static `impl`s specialize
+  away, zero-sized `IO`/`Pure` context parameters are erased, and the rest is
+  written down as a typed expression with every type closed. A function passed
+  as a value becomes a case of an enum, one enum for each function type, and a
+  call of such a value a match on the case.
 - `volute/mir.py` — computes natural C11-aligned layouts, structural
   `RcPlan`s, and resolved extern ABIs, and lowers function bodies to raw
   value-level ANF MIR (`mir.Program`, no RC ops).

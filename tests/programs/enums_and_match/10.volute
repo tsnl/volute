@@ -19,6 +19,6 @@ value = λ () i32 => match (Point { x = 4, y = 5 }) {
   Point { x, y = b } => x * 10 + b,
 };
 
-main = λ! () => print(fmt("{}\n", value()));
+main = λ () {IO} => print(fmt("{}\n", value()));
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";

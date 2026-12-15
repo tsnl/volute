@@ -1,17 +1,17 @@
 # Typeclasses, instances, and an instance made from another.
 
-main = λ! () => (
+main = λ () {IO} => (
   point = Point { x = 2, y = 3 };
   labelled = LabelledPoint { point = point, label = "origin-ish" };
   print(fmt("{} {}\n", greet(labelled), labelled.point))
 );
 
-greet = λ [T: Type, impl s: Shout(T)] (value: T) Text => s.shout(value);
+greet = λ [T: Type] (value: T) {s: Shout(T)} Text => s.shout(value);
 
 Shout = λ (T: Type) => struct { shout: Π (it: T) Text };
 
 # Every Named type can shout its name.
-impl _ = λ [T: Type, impl n: Named(T)] => Shout(T) { shout = λ (it) => n.name(it) };
+impl _ = λ [T: Type] {n: Named(T)} => Shout(T) { shout = λ (it) => n.name(it) };
 
 Named = λ (T: Type) => struct { name: Π (it: T) Text };
 
@@ -25,4 +25,4 @@ Point = struct { x: i32, y: i32 };
 # A type displays itself through its parts.
 impl _ = Display(Point) { display = λ (it) => fmt("({}, {})", it.x, it.y) };
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";

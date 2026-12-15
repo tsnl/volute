@@ -76,8 +76,11 @@ def specialize(program: core.Program) -> Program:
     specializer = Specializer(program.entry.loc)
     entry = core.force(core.definition_value(program.entry))
     assert isinstance(entry, core.LamValue)
+    static = tuple(
+        core.Lit(None, "unit") for param in entry.node.signature.params if param.is_impl
+    )
     Body(specializer, program.entry.loc).located(
-        lambda: specializer.copy(entry, (), (), export="main"), program.entry.loc
+        lambda: specializer.copy(entry, static, (), export="main"), program.entry.loc
     )
     while specializer.unwritten:
         specializer.unwritten.pop()()
@@ -440,6 +443,7 @@ class Specializer:
         captured: tuple[Captured, ...],
         export: str | None = None,
         depths: dict[core.Lam, int] | None = None,
+        static_impl: bool = False,
     ) -> Function:
         """The copy of `function` for these static arguments. `captured`
         are the run-time names its body mentions, which the copy takes as
@@ -449,6 +453,7 @@ class Specializer:
         key = (
             node,
             captured,
+            static_impl,
             *(
                 core.key_of(core.lookup(function.env, name))
                 for name in core.free_names(node)
@@ -475,18 +480,25 @@ class Specializer:
             params.append(body.bind(name, type_))
             env = core.bind(env, name, runtime(name))
         remaining = iter(static)
+        named_static: list[core.Value] = []
         for param in node.signature.params:
             param_type = core.evaluate(param.type, env)
-            if is_static_param(param, param_type):
+            if is_erased_impl(param, param_type):
                 env = core.bind(env, param.name, next(remaining))
+            elif is_static_param(param, param_type) or (static_impl and param.is_impl):
+                value = next(remaining)
+                named_static.append(value)
+                env = core.bind(env, param.name, value)
             else:
                 params.append(body.bind(param.name, self.type_of(param_type)))
                 env = core.bind(env, param.name, runtime(param.name))
         result = self.type_of(core.evaluate(node.signature.result, env))
-        described = ", ".join(core.describe(value) for value in static)
+        described = ", ".join(core.describe(value) for value in named_static)
         if len(described) > 80:
             described = described[:77] + "..."
-        name = self.unique(export or node.name + (f"({described})" if static else ""))
+        name = self.unique(
+            export or node.name + (f"({described})" if named_static else "")
+        )
         made = Function(name, tuple(params), result, body.loc, export=export)
         self.copies[key] = made
         self.functions.append(made)
@@ -517,8 +529,13 @@ class Specializer:
                 return self.data_type(type_)
             case core.PiValue(node=node, env=env):
                 inner, _, params = core.open_params(node.params, env)
+                runtime_params = tuple(
+                    self.type_of(pt)
+                    for param, pt in zip(node.params, params, strict=True)
+                    if not is_erased_impl(param, pt)
+                )
                 result = self.type_of(core.evaluate(node.result, inner))
-                return self.closure(tuple(map(self.type_of, params)), result).type
+                return self.closure(runtime_params, result).type
             case _:
                 raise InternalError(f"{core.describe(type_)} is not a closed type")
 
@@ -530,10 +547,34 @@ class Specializer:
                 return BuiltinType(name, self.type_of(target))
             case "Phantom", (_, _):
                 return UNIT
+            case "IO", ():
+                return UNIT
+            case "And", (left, right):
+                return self.and_type(left, right)
             case _, () if name in RUNTIME_TYPES:
                 return PrimitiveType(RUNTIME_TYPES[name])
             case _:
                 raise InternalError(f"{name} is not a type of run-time values")
+
+    def and_type(self, left: core.Value, right: core.Value) -> DataType:
+        left_type = self.type_of(left)
+        right_type = self.type_of(right)
+        key = ("And", left_type, right_type)
+        found = self.data.get(key)
+        if found is not None:
+            return found
+        decl = DataDecl(
+            f"{describe(left_type)} | {describe(right_type)}", "struct", self.origin
+        )
+        decl.cases.append(
+            CaseDecl(
+                decl.name,
+                0,
+                (FieldDecl("left", left_type), FieldDecl("right", right_type)),
+            )
+        )
+        made = self.data[key] = DataType(decl)
+        return made
 
     def data_type(self, data: core.DataValue) -> DataType:
         key = core.key_of(data)
@@ -579,9 +620,14 @@ class Specializer:
         holding what it captured."""
         node = function.node
         params: list[Type] = []
+        erased: list[core.Value] = []
         env = function.env
         for param in node.signature.params:
             param_type = core.evaluate(param.type, env)
+            if is_erased_impl(param, param_type):
+                erased.append(core.Lit(None, "unit"))
+                env = core.bind(env, param.name, core.Lit(None, "unit"))
+                continue
             if is_static_param(param, param_type):
                 raise UserError(
                     node.loc or self.origin,
@@ -594,7 +640,7 @@ class Specializer:
         result = self.type_of(core.evaluate(node.signature.result, env))
         closure = self.closure(tuple(params), result)
         tag = closure.case_of(
-            self.copy(function, (), captured, depths=depths), captured
+            self.copy(function, tuple(erased), captured, depths=depths), captured
         )
         built = Build(tag, tuple(enumerate(fields)), DataType(closure.decl))
         return Intrinsic("arc_new", (built,), closure.type)
@@ -698,6 +744,36 @@ class Body:
                 assert isinstance(subject.type, DataType)
                 field_type = subject.type.decl.cases[0].fields[index].type
                 return Field(subject, 0, index, field_type)
+            case core.Join(left_type=lt, right_type=rt, left=left, right=right):
+                lv = core.force(core.evaluate(lt, env))
+                rv = core.force(core.evaluate(rt, env))
+                if core.is_zero_context(lv) and core.is_zero_context(rv):
+                    return core.Lit(None, "unit")
+                if core.is_unit(lv):
+                    return self.residual(right, env)
+                if core.is_unit(rv):
+                    return self.residual(left, env)
+                made = core.and_type(lv, rv)
+                if core.is_static_only(made):
+                    return core.evaluate(term, env)
+                return self.made(made, 0, (self.expr(left, env), self.expr(right, env)))
+            case core.Split(left_type=lt, right_type=rt, receiver=receiver, side=side):
+                lv = core.force(core.evaluate(lt, env))
+                rv = core.force(core.evaluate(rt, env))
+                if (side == 0 and core.is_zero_context(lv)) or (
+                    side == 1 and core.is_zero_context(rv)
+                ):
+                    return core.Lit(None, "unit")
+                if core.is_unit(lv):
+                    return self.residual(receiver, env)
+                if core.is_unit(rv):
+                    return self.residual(receiver, env)
+                subject = self.residual(receiver, env)
+                if not isinstance(subject, EXPRS):
+                    return core.project(subject, side)
+                assert isinstance(subject.type, DataType)
+                field_type = subject.type.decl.cases[0].fields[side].type
+                return Field(subject, 0, side, field_type)
             case core.Let(name=name, value=value, body=body):
                 return self.let(name, value, body, env)
             case core.If(
@@ -790,11 +866,15 @@ class Body:
         captured locals instead of allocating a closure."""
         function = core.LamValue(lam, env)
         captured, fields = self.captures_of(lam, env)
-        operands_, result = self.arguments(lam.signature, env, (), arguments, env)
+        operands_, result, static_impl = self.arguments(
+            lam.signature, env, (), arguments, env
+        )
         static = tuple(o.value for o in operands_ if isinstance(o, Static))
         if not captured and runs_while_compiling(lam.signature, len(static), result):
             return core.apply(function, static)
-        copy = self.specializer.copy(function, static, captured, depths=self.depths)
+        copy = self.specializer.copy(
+            function, static, captured, depths=self.depths, static_impl=static_impl
+        )
         passed = (
             *fields,
             *(self.lift(o) for o in operands_ if not isinstance(o, Static)),
@@ -804,6 +884,12 @@ class Body:
     def made(self, type_: core.Value, case: int, items: tuple[Expr, ...]) -> Expr:
         if isinstance(type_, core.DataValue):
             data = self.specializer.data_type(type_)
+            return Build(case, tuple(enumerate(items)), data)
+        if (
+            isinstance(type_, core.PrimValue)
+            and type_.primitive is core.TYPE_PRIMITIVES["And"]
+        ):
+            data = self.specializer.and_type(type_.arguments[0], type_.arguments[1])
             return Build(case, tuple(enumerate(items)), data)
         array = self.specializer.type_of(type_)
         assert isinstance(array, ArrayType)
@@ -928,19 +1014,24 @@ class Body:
         self, function: Residual, arguments: tuple[core.Term, ...], env: core.Env
     ) -> Residual:
         if isinstance(function, EXPRS):
-            operands = tuple(self.expr(argument, env) for argument in arguments)
             apply = closure_apply(function.type)
+            passed_terms = (
+                arguments[:-1] if len(arguments) == len(apply.params) else arguments
+            )
+            operands = tuple(self.expr(argument, env) for argument in passed_terms)
             return Call(apply.name, (function, *operands), apply.result)
         function = core.force(function)
         match function:
             case core.LamValue(node=node, env=callee_env):
-                operands_, result = self.arguments(
+                operands_, result, static_impl = self.arguments(
                     node.signature, callee_env, (), arguments, env
                 )
                 static = tuple(o.value for o in operands_ if isinstance(o, Static))
                 if runs_while_compiling(node.signature, len(static), result):
                     return core.apply(function, static)
-                copy = self.specializer.copy(function, static, (), depths=self.depths)
+                copy = self.specializer.copy(
+                    function, static, (), depths=self.depths, static_impl=static_impl
+                )
                 passed = tuple(
                     self.lift(o) for o in operands_ if not isinstance(o, Static)
                 )
@@ -948,7 +1039,7 @@ class Body:
             case core.PrimValue(
                 primitive=core.Supplied(name="trust", is_intrinsic=True)
             ):
-                return self.trusted(arguments[-1], env)
+                return self.trusted(arguments, env)
             case core.PrimValue(primitive=primitive, arguments=before) if (
                 not isinstance(primitive, core.TypeFormer)
             ):
@@ -957,12 +1048,29 @@ class Body:
                 values = tuple(core.evaluate(a, env) for a in arguments)
                 return core.apply(function, values)
 
-    def trusted(self, action: core.Term, env: core.Env) -> Residual:
-        """`trust(action)` is a call of `action`. One written there as a
-        function is its body, with no function value made for it."""
+    def trusted(self, arguments: tuple[core.Term, ...], env: core.Env) -> Residual:
+        """`trust(action)` discharges `IO` and forwards `E`. One written there
+        as a function is specialized directly with no closure made for it."""
+        e_term, action, ctx_e = arguments[1], arguments[2], arguments[3]
+        while isinstance(action, core.MetaTerm) and action.meta.term is not None:
+            action = action.meta.term
+        e_val = core.force(core.evaluate(e_term, env))
+        if core.is_zero_context(e_val):
+            arg: core.Term = core.Lit(None, "unit")
+        else:
+            and_ty = core.App(
+                core.Prim(core.TYPE_PRIMITIVES["And"]),
+                (e_term, core.Prim(core.TYPE_PRIMITIVES["IO"])),
+            )
+            arg = core.Make(and_ty, 0, (ctx_e, core.Lit(None, "unit")))
         if isinstance(action, core.Lam):
-            return self.residual(action.body, env)
-        return self.call(self.residual(action, env), (), env)
+            if core.is_zero_context(e_val):
+                inner = env
+                for param in action.signature.params:
+                    inner = core.bind(inner, param.name, core.Lit(None, "unit"))
+                return self.residual(action.body, inner)
+            return self.direct_call(action, env, (arg,))
+        return self.call(self.residual(action, env), (arg,), env)
 
     def arguments(
         self,
@@ -971,27 +1079,47 @@ class Body:
         before: tuple[core.Value, ...],
         arguments: tuple[core.Term, ...],
         env: core.Env,
-    ) -> tuple[list[Static | Residual], core.Value]:
-        """A call's arguments in order, the static ones marked, and the
-        type of its result. `before` are the arguments the function already
-        has. An argument that an `await` leaves to the task has no term."""
+        skip_index: int | None = None,
+    ) -> tuple[list[Static | Residual], core.Value, bool]:
+        """A call's arguments in order, the static ones marked, the type of its
+        result, and whether a non-erased `is_impl` argument was statically known
+        (allowing zero-cost specialization for global/static `impl`s)."""
         operands: list[Static | Residual] = []
+        static_impl = False
         for param, value in zip(signature.params, before, strict=False):
             operands.append(Static(value))
             callee_env = core.bind(callee_env, param.name, value)
         params = signature.params[len(before) :]
-        for param, argument in zip(params, arguments, strict=False):
+        arg_iter = iter(arguments)
+        for index, param in enumerate(params):
+            if index == skip_index:
+                callee_env = core.bind(callee_env, param.name, runtime(param.name))
+                continue
+            argument = next(arg_iter, None)
+            if argument is None:
+                callee_env = core.bind(callee_env, param.name, runtime(param.name))
+                continue
             param_type = core.evaluate(param.type, callee_env)
-            if is_static_param(param, param_type):
+            if is_erased_impl(param, param_type):
+                operands.append(Static(core.Lit(None, "unit")))
+                callee_env = core.bind(callee_env, param.name, core.Lit(None, "unit"))
+            elif is_static_param(param, param_type):
                 value = core.evaluate(argument, env)
                 operands.append(Static(value))
                 callee_env = core.bind(callee_env, param.name, value)
+            elif param.is_impl:
+                res = self.residual(argument, env)
+                if not isinstance(res, EXPRS):
+                    static_impl = True
+                    operands.append(Static(res))
+                    callee_env = core.bind(callee_env, param.name, res)
+                else:
+                    operands.append(res)
+                    callee_env = core.bind(callee_env, param.name, runtime(param.name))
             else:
                 operands.append(self.residual(argument, env))
                 callee_env = core.bind(callee_env, param.name, runtime(param.name))
-        for param in params[len(arguments) :]:
-            callee_env = core.bind(callee_env, param.name, runtime(param.name))
-        return operands, core.evaluate(signature.result, callee_env)
+        return operands, core.evaluate(signature.result, callee_env), static_impl
 
     def primitive(
         self,
@@ -1004,7 +1132,7 @@ class Body:
         from known operands is; a trap is left for the program to meet."""
         signature = core.force(core.primitive_type(primitive))
         assert isinstance(signature, core.PiValue)
-        operands, result = self.arguments(
+        operands, result, _ = self.arguments(
             signature.node, signature.env, before, arguments, env
         )
         known = [o.value if isinstance(o, Static) else o for o in operands]
@@ -1060,7 +1188,15 @@ class Body:
     ) -> Expr:
         if isinstance(function, EXPRS):
             callee = closure_apply(function.type)
-            passed = (function, *(self.expr(argument, env) for argument in arguments))
+            passed_terms = (
+                arguments[:-1]
+                if len(arguments) == len(callee.params) - 1
+                else arguments
+            )
+            passed = (
+                function,
+                *(self.expr(argument, env) for argument in passed_terms),
+            )
         else:
             function = core.force(function)
             if isinstance(function, core.PrimValue) and not isinstance(
@@ -1070,11 +1206,19 @@ class Body:
                     function.primitive, function.arguments
                 )
             assert isinstance(function, core.LamValue)
-            operands, _ = self.arguments(
-                function.node.signature, function.env, (), arguments, env
+            cont_index = last_round_index(function.node.signature)
+            operands, _, static_impl = self.arguments(
+                function.node.signature,
+                function.env,
+                (),
+                arguments,
+                env,
+                skip_index=cont_index,
             )
             static = tuple(o.value for o in operands if isinstance(o, Static))
-            callee = self.specializer.copy(function, static, (), depths=self.depths)
+            callee = self.specializer.copy(
+                function, static, (), depths=self.depths, static_impl=static_impl
+            )
             passed = tuple(self.lift(o) for o in operands if not isinstance(o, Static))
         continuation = callee.params[-1].type
         assert isinstance(continuation, BuiltinType)
@@ -1118,8 +1262,26 @@ def runtime(name: core.Name) -> core.NVar:
     return core.NVar(name, pending=True)
 
 
+def is_erased_impl(param: core.Param, type_: core.Value) -> bool:
+    """Whether an implicit parameter (`Pure`, `IO`, etc.) carries no run-time data."""
+    return param.is_impl and core.is_zero_context(type_)
+
+
 def is_static_param(param: core.Param, type_: core.Value) -> bool:
-    return param.is_square or param.name.is_static or core.is_static_only(type_)
+    return (
+        param.is_square
+        or param.name.is_static
+        or core.is_static_only(type_)
+        or is_erased_impl(param, type_)
+    )
+
+
+def last_round_index(signature: core.Pi) -> int:
+    for index in range(len(signature.params) - 1, -1, -1):
+        param = signature.params[index]
+        if not param.is_square and not param.is_impl:
+            return index
+    raise InternalError("await callee has no continuation parameter")
 
 
 def runs_while_compiling(signature: core.Pi, static: int, result: core.Value) -> bool:

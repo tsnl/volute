@@ -39,9 +39,9 @@ Score = struct { value: i32 };
 
 impl _ = Ord(Score) { lt = λ (a, b) => a.value < b.value };
 
-add_twice = λ [T: Type, impl a: Add(T, T, T)] (x: T, y: T) T => x + y + y;
+add_twice = λ [T: Type] (x: T, y: T) {a: Add(T, T, T)} T => x + y + y;
 
-clamp = λ [T: Type, impl o: Ord(T)] (x: T, lo: T, hi: T) T =>
+clamp = λ [T: Type] (x: T, lo: T, hi: T) {o: Ord(T)} T =>
   if (x < lo)
     lo
   else if (x > hi)
@@ -51,11 +51,11 @@ clamp = λ [T: Type, impl o: Ord(T)] (x: T, lo: T, hi: T) T =>
 
 sum_negated = λ (a: Vec2, b: Vec2) Vec2 => a + -b;
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
 
-main = λ! () => (
+main = λ () {IO} => (
   a = Score { value = 3 };
   b = Score { value = 5 };
   show(a < b);

@@ -6,6 +6,6 @@ copy = λ [T: Type] (_: Box(T), value: T) Box(T) => Box(T) { value = value };
 
 value = λ () i32 => Box(i32) { value = 1 }:copy(2):get();
 
-main = λ! () => print(fmt("{}\n", value()));
+main = λ () {IO} => print(fmt("{}\n", value()));
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";

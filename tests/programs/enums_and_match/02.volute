@@ -17,6 +17,6 @@ at = λ (p: Point) i32 => match (p) {
 
 value = λ () i32 => score(Color.Green);
 
-main = λ! () => print(fmt("{}\n", value()));
+main = λ () {IO} => print(fmt("{}\n", value()));
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";

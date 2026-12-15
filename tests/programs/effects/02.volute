@@ -1,25 +1,25 @@
 # `trust` runs what it is given: a function written there, or one passed in.
 
-main = λ! () => (
+main = λ () {IO} => (
   show(sum(array.span([1, 2, 3, 4]), 0, 0));
   show(counted(next));
-  show(counted(λ! () => 5));
+  show(counted(λ () {IO} => 5));
   show(the_answer)
 );
 
-sum = λ (values: Span(i32), index: usize, total: i32) i32 => if (index >= span.len(values)) total else sum(values, index + 1, total + trust(λ! () => read(values, index)));
+sum = λ (values: Span(i32), index: usize, total: i32) i32 => if (index >= span.len(values)) total else sum(values, index + 1, total + trust(λ () {IO} => read(values, index)));
 
-read = λ! (values: Span(i32), index: usize) i32 => values[index];
+read = λ (values: Span(i32), index: usize) {IO} i32 => values[index];
 
-counted = λ (ask: Π! () i32) i32 => trust(ask) + 1;
+counted = λ (ask: Π () {IO} i32) i32 => trust(ask) + 1;
 
-next = λ! () i32 => 41;
+next = λ () {IO} i32 => 41;
 
 # What needs no trust is worked out while compiling.
 the_answer = double(21);
 
 double = λ (x: i32) i32 => x * 2;
 
-show = λ! (value: i32) => print(fmt("{}\n", value));
+show = λ (value: i32) {IO} => print(fmt("{}\n", value));
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";

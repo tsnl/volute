@@ -1,13 +1,13 @@
 Shape = λ (T: Type) => struct { area: Π (it: T) i32 };
 
-area = λ [T: Type, impl s: Shape(T)] (it: T) i32 => s.area(it);
+area = λ [T: Type] (it: T) {s: Shape(T)} i32 => s.area(it);
 
 # The default method of the trait.
-twice = λ [T: Type, impl s: Shape(T)] (it: T) i32 => s.area(it) * 2;
+twice = λ [T: Type] (it: T) {s: Shape(T)} i32 => s.area(it) * 2;
 
 Describe = λ (T: Type) => struct { size: Π (it: T) i32 };
 
-size = λ [T: Type, impl d: Describe(T)] (it: T) i32 => d.size(it);
+size = λ [T: Type] (it: T) {d: Describe(T)} i32 => d.size(it);
 
 Square = struct { side: i32 };
 
@@ -20,23 +20,23 @@ rect_twice = λ (_: Rect) i32 => 7;
 
 Box = λ (T: Type) => struct { value: T };
 
-box_area = λ [T: Type, impl s: Shape(T)] (it: Box(T)) i32 => s.area(it.value);
+box_area = λ [T: Type] (it: Box(T)) {s: Shape(T)} i32 => s.area(it.value);
 
 impl _ = Shape(Square) { area = λ (it) => it.side * it.side };
 
 impl _ = Shape(Rect) { area = λ (it) => it.w * it.h };
 
 # A blanket impl: every Shape describes itself.
-impl _ = λ [T: Type, impl s: Shape(T)] => Describe(T) { size = λ (it) => s.area(it) + 1 };
+impl _ = λ [T: Type] {s: Shape(T)} => Describe(T) { size = λ (it) => s.area(it) + 1 };
 
 Sized = λ (T: Type) => struct { impl shape: Shape(T) };
 
 impl _ = Sized(Square) {};
 
-total = λ [S: Type, impl s: Shape(S)] (shape: S) i32 => twice(shape);
+total = λ [S: Type] (shape: S) {s: Shape(S)} i32 => twice(shape);
 
-sized = λ [S: Type, impl z: Sized(S)] (shape: S) i32 => area(shape) + 1;
+sized = λ [S: Type] (shape: S) {z: Sized(S)} i32 => area(shape) + 1;
 
-main = λ! () => print(fmt("{}\n", total(Square { side = 3 })));
+main = λ () {IO} => print(fmt("{}\n", total(Square { side = 3 })));
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";

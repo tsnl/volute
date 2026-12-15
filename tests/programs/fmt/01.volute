@@ -2,9 +2,9 @@ P = struct { x: i32, y: i32 };
 
 impl _ = Display(P) { display = λ (it) => fmt("({}, {})", it.x, it.y) };
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-main = λ! () => (
+main = λ () {IO} => (
   small = the(u8, 255);
   big = the(u64, 18446744073709551615);
   point = fmt("{}", P { x = 1, y = -2 });

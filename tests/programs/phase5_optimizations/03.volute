@@ -5,11 +5,11 @@ mix = λ (borrowed: Span(i64), owned: Span(i64)) i64 => (
   borrowed[0] + updated[0]
 );
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
 
-main = λ! () => (
+main = λ () {IO} => (
   arr = the(Arr(i64, 4), [1, 2, 3, 4]);
   s = array.span(arr);
   r = sum_at(s, 0, 0) + sum_at(s, 0, 0);

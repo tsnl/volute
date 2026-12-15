@@ -1,6 +1,6 @@
-step = λ! (n: i32, k: Cont(i32)) => cont.resume(k, n - 1);
+step = λ (n: i32, k: Cont(i32)) {IO} => cont.resume(k, n - 1);
 
-loop = λ! (n: i32, acc: i32) i32 =>
+loop = λ (n: i32, acc: i32) {IO} i32 =>
   if (n == 0)
     acc
   else (
@@ -8,11 +8,11 @@ loop = λ! (n: i32, acc: i32) i32 =>
     loop(nxt, acc + 1)
   );
 
-work = λ! (count: i32) => (
+work = λ (count: i32) {IO} => (
   final_n = loop(count, 0);
   print(fmt("done={}\n", final_n))
 );
 
-print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-main = λ! () => task.run(task.start(λ! () => work(100000), task.default_stack_size));
+main = λ () {IO} => task.run(task.start(λ () {IO} => work(100000), task.default_stack_size));

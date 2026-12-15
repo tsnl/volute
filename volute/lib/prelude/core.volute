@@ -1,7 +1,10 @@
 # Option, trapping, and the typeclasses that the operators go through. The
 # compiler supplies their instances for the number types and `bool`.
 
-export { Option, Result, phantom, trap, the, trust, Index, Eq, Ord, Add, Sub, Mul, Div, Rem, Neg, Not, BitNot, BitAnd, BitOr, BitXor, Shl, Shr }
+export { Pure, Option, Result, phantom, trap, the, trust, Index, Eq, Ord, Add, Sub, Mul, Div, Rem, Neg, Not, BitNot, BitAnd, BitOr, BitXor, Shl, Shr }
+
+# The empty implicit context (`Pure | E == E | Pure == E`).
+Pure = unit;
 
 # A value, or none.
 derive(Eq)
@@ -20,9 +23,9 @@ trap = intrinsic Π () never from "trap";
 # `x` as a `T`, which says what type a literal has: `the(usize, 0)`.
 the = λ (T: Type, x: T) T => x;
 
-# What `action` gives, where nothing may have an effect: a promise that only
-# its result tells a run of `action` from no run, or from two.
-trust = intrinsic Π [T: Type] (action: Π! () T) T from "trust";
+# What `action` gives, discharging `IO` while forwarding all other implicits `E`:
+# an unchecked promise that only its result tells a run of `action` from no run.
+trust = intrinsic Π [T: Type, E: Type] (action: Π () {E | IO} T) {E} T from "trust";
 
 # `c[key]`.
 Index = λ (C: Type, K: Type, O: Type) => struct { index: Π (c: C, key: K) O };
