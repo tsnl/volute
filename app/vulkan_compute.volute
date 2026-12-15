@@ -87,6 +87,7 @@ open_device = λ! (physical_device: vulkan.PhysicalDevice, queue_family: u32) Gp
     vulkan.create_device(
       physical_device,
       vulkan.DeviceCreateInfo {
+        next = vulkan.absent(),
         flags = vulkan.none(),
         queue_create_infos = vulkan.only(
           vulkan.DeviceQueueCreateInfo {
@@ -256,8 +257,10 @@ run = λ! (gpu: Gpu, kernel: Kernel, source: HostBuffer, target: HostBuffer, cou
 
 whole_buffer = λ (set: vulkan.DescriptorSet, binding: u32, buffer: HostBuffer) vulkan.WriteDescriptorSet => vulkan.WriteDescriptorSet {
   dst_set = set,
+  next = vulkan.absent(),
   dst_binding = binding,
   dst_array_element = 0,
+  descriptor_count = 1,
   descriptor_type = vulkan.descriptor_type_storage_buffer,
   image_info = vulkan.absent(),
   buffer_info = vulkan.only(
@@ -294,6 +297,7 @@ host_buffer = λ! (gpu: Gpu, count: usize) HostBuffer => (
     vulkan.allocate_memory(
       gpu.device,
       vulkan.MemoryAllocateInfo {
+        next = vulkan.absent(),
         allocation_size = needed.size,
         memory_type_index = host_memory_type(
           vulkan.get_physical_device_memory_properties(gpu.physical_device),

@@ -123,7 +123,9 @@ parser in `src/xml.volute`. `src/vulkan/BUILD.bazel` gives it a `cc_library`
 of its C, over headers that Bazel downloads, and it finds the system's Vulkan
 when a program first makes an instance: `bazelisk run //app:vulkan_compute`
 squares numbers on the GPU wherever there is a driver, and `bazelisk test
-//app:vulkan_compute_test` checks what it prints.
+//app:vulkan_compute_test` checks what it prints. `app/vulkan_picture.volute`
+renders a triangle into an image with `bazelisk run //app:vulkan_picture_drawn`,
+and traces rays at the same triangle with `//app:vulkan_picture_traced`.
 
 Bazel's platform sets the `cfg(os = ..., arch = ...)` a program is compiled
 for, and `select()` picks a C library for a platform. The toolchain

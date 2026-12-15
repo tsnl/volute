@@ -1,0 +1,18 @@
+load("@rules_cc//cc:defs.bzl", "cc_test")
+load("//bazel:defs.bzl", "volute_cc_library")
+
+# A Volute library, and the C program that calls it and lets go of what it
+# gives.
+volute_cc_library(
+    name = "quotient",
+    testonly = True,
+    src = "quotient.volute",
+)
+
+cc_test(
+    name = "caller_test",
+    size = "small",
+    srcs = ["caller.c"],
+    copts = ["-std=c11"],
+    deps = [":quotient"],
+)

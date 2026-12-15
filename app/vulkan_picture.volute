@@ -1,0 +1,1168 @@
+# A picture of 16 pixels by 8, read back and printed. `drawn` rasterizes a
+# triangle into it, `traced` sends a ray through each pixel at the same
+# triangle, and `copied` fills it from the host by way of another picture.
+
+import {
+  vulkan
+  vulkan { check }
+}
+
+# Rendering is into an image view, with no render pass and no framebuffer, and
+# the picture is in the general layout for as long as there is anything in it.
+drawn = λ! () => (
+  gpu = open(false);
+  target = picture(gpu, vulkan.image_usage_color_attachment);
+  mesh = mesh_of(gpu, vulkan.none());
+  pipeline = rasterizer(gpu);
+  commands = recording(gpu);
+  handed(commands, target.image, vulkan.image_layout_undefined, nobody, painter);
+  vulkan.cmd_begin_rendering(
+    commands,
+    vulkan.RenderingInfo {
+      flags = vulkan.none(),
+      render_area = whole_picture,
+      layer_count = 1,
+      view_mask = 0,
+      color_attachments = vulkan.only(
+        vulkan.RenderingAttachmentInfo {
+          image_view = Option(vulkan.ImageView).Some { value = target.view },
+          image_layout = vulkan.image_layout_general,
+          resolve_mode = vulkan.none(),
+          resolve_image_view = Option(vulkan.ImageView).None,
+          resolve_image_layout = vulkan.image_layout_undefined,
+          load_op = vulkan.attachment_load_op_clear,
+          store_op = vulkan.attachment_store_op_store,
+          clear_value = vulkan.ClearValue.Color {
+            color = vulkan.ClearColorValue.Float32 { float_32 = [the(f32, 0.0), 0.0, 0.0, 1.0] },
+          },
+        },
+      ),
+      depth_attachment = vulkan.absent(),
+      stencil_attachment = vulkan.absent(),
+    },
+  );
+  vulkan.cmd_bind_pipeline(commands, vulkan.pipeline_bind_point_graphics, pipeline);
+  vulkan.cmd_set_viewport(
+    commands,
+    0,
+    vulkan.only(
+      vulkan.Viewport {
+        x = 0.0,
+        y = 0.0,
+        width = f32(width),
+        height = f32(height),
+        min_depth = 0.0,
+        max_depth = 1.0,
+      },
+    ),
+  );
+  vulkan.cmd_set_scissor(commands, 0, vulkan.only(whole_picture));
+  vulkan.cmd_bind_vertex_buffers(commands, 0, vulkan.only(mesh.corners.buffer), vulkan.only(the(u64, 0)));
+  vulkan.cmd_bind_index_buffer(
+    commands,
+    Option(vulkan.Buffer).Some { value = mesh.order.buffer },
+    0,
+    vulkan.index_type_uint32,
+  );
+  vulkan.cmd_draw_indexed(commands, 3, 1, 0, 0, 0);
+  vulkan.cmd_end_rendering(commands);
+  print(shown(read_back(gpu, commands, target.image, painter), 0, ""))
+);
+
+traced = λ! () => (
+  gpu = open(true);
+  target = picture(gpu, vulkan.image_usage_storage);
+  tracer = tracer_of(gpu);
+  table = table_of(gpu, tracer.pipeline);
+  commands = recording(gpu);
+  world = scene(gpu, commands, mesh_of(gpu, build_input));
+  set = described(gpu, tracer, world, target);
+  after(commands, builder, Use { stage = vulkan.pipeline_stage_2_ray_tracing_shader_khr, access = vulkan.access_2_acceleration_structure_read_khr });
+  handed(commands, target.image, vulkan.image_layout_undefined, nobody, rays);
+  vulkan.cmd_bind_pipeline(commands, vulkan.pipeline_bind_point_ray_tracing_khr, tracer.pipeline);
+  vulkan.cmd_bind_descriptor_sets(
+    commands,
+    vulkan.pipeline_bind_point_ray_tracing_khr,
+    tracer.layout,
+    0,
+    vulkan.only(set),
+    vulkan.absent(),
+  );
+  vulkan.cmd_trace_rays_khr(
+    commands,
+    region(table, 0),
+    region(table, 1),
+    region(table, 2),
+    vulkan.StridedDeviceAddressRegionKHR { device_address = nowhere, stride = 0, size = 0 },
+    width,
+    height,
+    1,
+  );
+  print(shown(read_back(gpu, commands, target.image, rays), 0, ""))
+);
+
+copied = λ! () => (
+  gpu = open(false);
+  first = image_of(gpu, vulkan.image_usage_transfer_dst);
+  second = image_of(gpu, vulkan.image_usage_transfer_dst);
+  written = buffer_of(gpu, bytes, vulkan.buffer_usage_transfer_src);
+  staged = buffer_of(gpu, bytes, vulkan.buffer_usage_transfer_src | vulkan.buffer_usage_transfer_dst);
+  check(vulkan.write_memory_u8(gpu.device, written.memory, 0, checks(span.alloc(usize(bytes), 0), 0)));
+  commands = recording(gpu);
+  vulkan.cmd_copy_buffer(
+    commands,
+    written.buffer,
+    staged.buffer,
+    vulkan.only(vulkan.BufferCopy { src_offset = 0, dst_offset = 0, size = bytes }),
+  );
+  vulkan.cmd_pipeline_barrier_2(
+    commands,
+    vulkan.DependencyInfo {
+      dependency_flags = vulkan.none(),
+      memory_barriers = vulkan.absent(),
+      buffer_memory_barriers = vulkan.only(
+        vulkan.BufferMemoryBarrier2 {
+          src_stage_mask = paster.stage,
+          src_access_mask = paster.access,
+          dst_stage_mask = copier.stage,
+          dst_access_mask = copier.access,
+          src_queue_family_index = vulkan.queue_family_ignored,
+          dst_queue_family_index = vulkan.queue_family_ignored,
+          buffer = staged.buffer,
+          offset = 0,
+          size = vulkan.whole_size,
+        },
+      ),
+      image_memory_barriers = vulkan.absent(),
+    },
+  );
+  handed(commands, first, vulkan.image_layout_undefined, nobody, paster);
+  vulkan.cmd_copy_buffer_to_image(
+    commands,
+    staged.buffer,
+    first,
+    vulkan.image_layout_general,
+    vulkan.only(whole_picture_in_a_buffer),
+  );
+  handed(commands, first, vulkan.image_layout_general, paster, copier);
+  handed(commands, second, vulkan.image_layout_undefined, nobody, paster);
+  vulkan.cmd_copy_image(
+    commands,
+    first,
+    vulkan.image_layout_general,
+    second,
+    vulkan.image_layout_general,
+    vulkan.only(
+      vulkan.ImageCopy {
+        src_subresource = whole_picture_in_a_buffer.image_subresource,
+        src_offset = whole_picture_in_a_buffer.image_offset,
+        dst_subresource = whole_picture_in_a_buffer.image_subresource,
+        dst_offset = whole_picture_in_a_buffer.image_offset,
+        extent = whole_picture_in_a_buffer.image_extent,
+      },
+    ),
+  );
+  print(shown(read_back(gpu, commands, second, paster), 0, ""))
+);
+
+width = the(u32, 16);
+
+height = the(u32, 8);
+
+format = vulkan.format_r8g8b8a8_unorm;
+
+# How many bytes the picture is: four to a pixel.
+bytes = u64(width * height * 4);
+
+# Red where a pixel's column and row are both even or both odd.
+checks = λ (pixels: Span(u8), index: usize) Span(u8) =>
+  if (index >= usize(width * height))
+    pixels
+  else checks(
+    span.set(pixels, 4 * index, if ((index % usize(width) + index / usize(width)) % 2 == 0) 255 else 0),
+    index + 1,
+  );
+
+# The corners of the triangle, each an x, a y and a z, and the order they are
+# joined in. No edge goes through the middle of a pixel.
+corners = [the(f32, -0.9), 0.9, 0.0, 0.9, 0.9, 0.0, 0.0, -0.9, 0.0];
+
+order = [the(u32, 0), 1, 2];
+
+#
+# A device and its queue
+#
+Gpu = struct {
+  physical_device: vulkan.PhysicalDevice,
+  device: vulkan.Device,
+  queue: vulkan.Queue,
+  queue_family: u32,
+};
+
+open = λ! (traces: bool) Gpu => open_from(
+  check(
+    vulkan.enumerate_physical_devices(
+      check(
+        vulkan.create_instance(
+          vulkan.InstanceCreateInfo {
+            flags = vulkan.none(),
+            application_info = vulkan.only(
+              vulkan.ApplicationInfo {
+                application_name = "vulkan_picture",
+                application_version = 1,
+                engine_name = "volute",
+                engine_version = 1,
+                api_version = vulkan.make_api_version(1, 3, 0),
+              },
+            ),
+            enabled_layer_names = vulkan.absent(),
+            enabled_extension_names = vulkan.absent(),
+          },
+        ),
+      ),
+    ),
+  ),
+  0,
+  traces,
+);
+
+# The first physical device, from `index` on, that renders without a render
+# pass and has a queue for graphics.
+open_from = λ! (physical_devices: Span(vulkan.PhysicalDevice), index: usize, traces: bool) Gpu =>
+  if (index >= span.len(physical_devices))
+    trap()
+  else if (!vulkan.get_physical_device_dynamic_rendering_features(physical_devices[index]).dynamic_rendering)
+    open_from(physical_devices, index + 1, traces)
+  else match (graphics_family(vulkan.get_physical_device_queue_family_properties(physical_devices[index]), 0)) {
+    Option(u32).None => open_from(physical_devices, index + 1, traces),
+    Option(u32).Some { value } => open_device(physical_devices[index], value, traces),
+  };
+
+graphics_family = λ (families: Span(vulkan.QueueFamilyProperties), index: usize) Option(u32) =>
+  if (index >= span.len(families))
+    Option(u32).None
+  else if (vulkan.has(families[index].queue_flags, vulkan.queue_graphics))
+    Option(u32).Some { value = u32(index) }
+  else
+    graphics_family(families, index + 1);
+
+# A device asks for what it uses in its `next`: rendering without a render
+# pass, the barriers of synchronization2, and for rays the three features of
+# ray tracing. Where the driver has one layout for every use of an image, it
+# asks for that too.
+open_device = λ! (physical_device: vulkan.PhysicalDevice, queue_family: u32, traces: bool) Gpu => (
+  unifies = is_named(check(vulkan.enumerate_device_extension_properties(physical_device, "")), unified_image_layouts, 0);
+  device = check(
+    vulkan.create_device(
+      physical_device,
+      vulkan.DeviceCreateInfo {
+        next = joined(
+          joined(array.span([dynamic_rendering, synchronization]), if (traces) array.span(ray_features) else vulkan.absent()),
+          if (unifies) vulkan.only(one_layout) else vulkan.absent(),
+        ),
+        flags = vulkan.none(),
+        queue_create_infos = vulkan.only(
+          vulkan.DeviceQueueCreateInfo {
+            flags = vulkan.none(),
+            queue_family_index = queue_family,
+            queue_priorities = vulkan.only(the(f32, 1.0)),
+          },
+        ),
+        enabled_layer_names = vulkan.absent(),
+        enabled_extension_names = joined(
+          if (traces) array.span(ray_extensions) else vulkan.absent(),
+          if (unifies) vulkan.only(unified_image_layouts) else vulkan.absent(),
+        ),
+        enabled_features = vulkan.absent(),
+      },
+    ),
+  );
+  Gpu {
+    physical_device = physical_device,
+    device = device,
+    queue = vulkan.get_device_queue(device, queue_family, 0),
+    queue_family = queue_family,
+  }
+);
+
+is_named = λ (extensions: Span(vulkan.ExtensionProperties), name: Text, index: usize) bool =>
+  if (index >= span.len(extensions))
+    false
+  else if (extensions[index].extension_name == name)
+    true
+  else
+    is_named(extensions, name, index + 1);
+
+Feature = vulkan.DeviceCreateInfoNext;
+
+dynamic_rendering = Feature.PhysicalDeviceDynamicRenderingFeatures {
+  it = vulkan.PhysicalDeviceDynamicRenderingFeatures { dynamic_rendering = true },
+};
+
+synchronization = Feature.PhysicalDeviceSynchronization2Features {
+  it = vulkan.PhysicalDeviceSynchronization2Features { synchronization_2 = true },
+};
+
+unified_image_layouts = "VK_KHR_unified_image_layouts";
+
+one_layout = Feature.PhysicalDeviceUnifiedImageLayoutsFeaturesKHR {
+  it = vulkan.PhysicalDeviceUnifiedImageLayoutsFeaturesKHR { unified_image_layouts = true, unified_image_layouts_video = false },
+};
+
+ray_extensions = ["VK_KHR_deferred_host_operations", "VK_KHR_acceleration_structure", "VK_KHR_ray_tracing_pipeline"];
+
+ray_features = [
+  Feature.PhysicalDeviceBufferDeviceAddressFeatures {
+    it = vulkan.PhysicalDeviceBufferDeviceAddressFeatures {
+      buffer_device_address = true,
+      buffer_device_address_capture_replay = false,
+      buffer_device_address_multi_device = false,
+    },
+  },
+  Feature.PhysicalDeviceAccelerationStructureFeaturesKHR {
+    it = vulkan.PhysicalDeviceAccelerationStructureFeaturesKHR {
+      acceleration_structure = true,
+      acceleration_structure_capture_replay = false,
+      acceleration_structure_indirect_build = false,
+      acceleration_structure_host_commands = false,
+      descriptor_binding_acceleration_structure_update_after_bind = false,
+    },
+  },
+  Feature.PhysicalDeviceRayTracingPipelineFeaturesKHR {
+    it = vulkan.PhysicalDeviceRayTracingPipelineFeaturesKHR {
+      ray_tracing_pipeline = true,
+      ray_tracing_pipeline_shader_group_handle_capture_replay = false,
+      ray_tracing_pipeline_shader_group_handle_capture_replay_mixed = false,
+      ray_tracing_pipeline_trace_rays_indirect = false,
+      ray_traversal_primitive_culling = false,
+    },
+  },
+];
+
+#
+# The picture, and who uses it
+#
+Picture = struct { image: vulkan.Image, view: vulkan.ImageView };
+
+picture = λ! (gpu: Gpu, usage: vulkan.ImageUsageFlags) Picture => (
+  image = image_of(gpu, usage);
+  Picture {
+    image = image,
+    view = check(
+      vulkan.create_image_view(
+        gpu.device,
+        vulkan.ImageViewCreateInfo {
+          flags = vulkan.none(),
+          image = image,
+          view_type = vulkan.image_view_type_2d,
+          format = format,
+          components = vulkan.ComponentMapping {
+            r = vulkan.component_swizzle_identity,
+            g = vulkan.component_swizzle_identity,
+            b = vulkan.component_swizzle_identity,
+            a = vulkan.component_swizzle_identity,
+          },
+          subresource_range = vulkan.ImageSubresourceRange {
+            aspect_mask = vulkan.image_aspect_color,
+            base_mip_level = 0,
+            level_count = 1,
+            base_array_layer = 0,
+            layer_count = 1,
+          },
+        },
+      ),
+    ),
+  }
+);
+
+# An image of the picture's size, in memory of the device's own, that can be
+# copied from as well as used as `usage` says.
+image_of = λ! (gpu: Gpu, usage: vulkan.ImageUsageFlags) vulkan.Image => (
+  image = check(
+    vulkan.create_image(
+      gpu.device,
+      vulkan.ImageCreateInfo {
+        flags = vulkan.none(),
+        image_type = vulkan.image_type_2d,
+        format = format,
+        extent = vulkan.Extent3D { width = width, height = height, depth = 1 },
+        mip_levels = 1,
+        array_layers = 1,
+        samples = vulkan.sample_count_1,
+        tiling = vulkan.image_tiling_optimal,
+        usage = usage | vulkan.image_usage_transfer_src,
+        sharing_mode = vulkan.sharing_mode_exclusive,
+        queue_family_indices = vulkan.absent(),
+        initial_layout = vulkan.image_layout_undefined,
+      },
+    ),
+  );
+  needed = vulkan.get_image_memory_requirements(gpu.device, image);
+  memory = check(
+    vulkan.allocate_memory(
+      gpu.device,
+      vulkan.MemoryAllocateInfo {
+        next = vulkan.absent(),
+        allocation_size = needed.size,
+        memory_type_index = memory_type(gpu, needed.memory_type_bits, vulkan.memory_property_device_local, 0),
+      },
+    ),
+  );
+  check(vulkan.bind_image_memory(gpu.device, image, memory, 0));
+  image
+);
+
+whole_picture = vulkan.Rect2D {
+  offset = vulkan.Offset2D { x = 0, y = 0 },
+  extent = vulkan.Extent2D { width = width, height = height },
+};
+
+# A stage of the pipeline, and what it does to what it uses.
+Use = struct { stage: vulkan.PipelineStageFlags2, access: vulkan.AccessFlags2 };
+
+nobody = Use { stage = vulkan.pipeline_stage_2_none, access = vulkan.access_2_none };
+
+painter = Use {
+  stage = vulkan.pipeline_stage_2_color_attachment_output,
+  access = vulkan.access_2_color_attachment_write,
+};
+
+rays = Use {
+  stage = vulkan.pipeline_stage_2_ray_tracing_shader_khr,
+  access = vulkan.access_2_shader_storage_write,
+};
+
+copier = Use { stage = vulkan.pipeline_stage_2_copy, access = vulkan.access_2_transfer_read };
+
+paster = Use { stage = vulkan.pipeline_stage_2_copy, access = vulkan.access_2_transfer_write };
+
+builder = Use {
+  stage = vulkan.pipeline_stage_2_acceleration_structure_build_khr,
+  access = vulkan.access_2_acceleration_structure_write_khr,
+};
+
+# The image goes from one use to the next, and the next waits for the one
+# before. It stays in the general layout: only a first use, of an image with
+# nothing in it, says that it was in none.
+handed = λ! (commands: vulkan.CommandBuffer, image: vulkan.Image, old_layout: vulkan.ImageLayout, before: Use, next: Use) => vulkan.cmd_pipeline_barrier_2(
+  commands,
+  vulkan.DependencyInfo {
+    dependency_flags = vulkan.none(),
+    memory_barriers = vulkan.absent(),
+    buffer_memory_barriers = vulkan.absent(),
+    image_memory_barriers = vulkan.only(
+      vulkan.ImageMemoryBarrier2 {
+        src_stage_mask = before.stage,
+        src_access_mask = before.access,
+        dst_stage_mask = next.stage,
+        dst_access_mask = next.access,
+        old_layout = old_layout,
+        new_layout = vulkan.image_layout_general,
+        src_queue_family_index = vulkan.queue_family_ignored,
+        dst_queue_family_index = vulkan.queue_family_ignored,
+        image = image,
+        subresource_range = vulkan.ImageSubresourceRange {
+          aspect_mask = vulkan.image_aspect_color,
+          base_mip_level = 0,
+          level_count = 1,
+          base_array_layer = 0,
+          layer_count = 1,
+        },
+      },
+    ),
+  },
+);
+
+# The same of memory that is no image: `next` waits for `before`.
+after = λ! (commands: vulkan.CommandBuffer, before: Use, next: Use) => vulkan.cmd_pipeline_barrier_2(
+  commands,
+  vulkan.DependencyInfo {
+    dependency_flags = vulkan.none(),
+    memory_barriers = vulkan.only(
+      vulkan.MemoryBarrier2 {
+        src_stage_mask = before.stage,
+        src_access_mask = before.access,
+        dst_stage_mask = next.stage,
+        dst_access_mask = next.access,
+      },
+    ),
+    buffer_memory_barriers = vulkan.absent(),
+    image_memory_barriers = vulkan.absent(),
+  },
+);
+
+# The bytes of the picture, four to a pixel: `commands` copies it to memory
+# that the host reads, and is run.
+read_back = λ! (gpu: Gpu, commands: vulkan.CommandBuffer, image: vulkan.Image, writer: Use) Span(u8) => (
+  pixels = buffer_of(gpu, bytes, vulkan.buffer_usage_transfer_dst);
+  handed(commands, image, vulkan.image_layout_general, writer, copier);
+  vulkan.cmd_copy_image_to_buffer(
+    commands,
+    image,
+    vulkan.image_layout_general,
+    pixels.buffer,
+    vulkan.only(whole_picture_in_a_buffer),
+  );
+  run(gpu, commands);
+  check(vulkan.read_memory_u8(gpu.device, pixels.memory, 0, usize(bytes)))
+);
+
+whole_picture_in_a_buffer = vulkan.BufferImageCopy {
+  buffer_offset = 0,
+  buffer_row_length = 0,
+  buffer_image_height = 0,
+  image_subresource = vulkan.ImageSubresourceLayers {
+    aspect_mask = vulkan.image_aspect_color,
+    mip_level = 0,
+    base_array_layer = 0,
+    layer_count = 1,
+  },
+  image_offset = vulkan.Offset3D { x = 0, y = 0, z = 0 },
+  image_extent = vulkan.Extent3D { width = width, height = height, depth = 1 },
+};
+
+# A `#` for each pixel that is red, and a `.` for each that is not.
+shown = λ (pixels: Span(u8), index: usize, so_far: Text) Text =>
+  if (index >= usize(width * height))
+    so_far
+  else shown(
+    pixels,
+    index + 1,
+    fmt("{}{}{}", so_far, if (pixels[4 * index] > 127) "#" else ".", if ((index + 1) % usize(width) == 0) "\n" else ""),
+  );
+
+#
+# Commands
+#
+# A command buffer to record in, and what hands it to the queue and waits.
+recording = λ! (gpu: Gpu) vulkan.CommandBuffer => (
+  pool = check(
+    vulkan.create_command_pool(
+      gpu.device,
+      vulkan.CommandPoolCreateInfo { flags = vulkan.none(), queue_family_index = gpu.queue_family },
+    ),
+  );
+  commands = check(
+    vulkan.allocate_command_buffers(
+      gpu.device,
+      vulkan.CommandBufferAllocateInfo {
+        command_pool = pool,
+        level = vulkan.command_buffer_level_primary,
+        command_buffer_count = 1,
+      },
+    ),
+  );
+  check(
+    vulkan.begin_command_buffer(
+      commands[0],
+      vulkan.CommandBufferBeginInfo { flags = vulkan.none(), inheritance_info = vulkan.absent() },
+    ),
+  );
+  commands[0]
+);
+
+run = λ! (gpu: Gpu, commands: vulkan.CommandBuffer) => (
+  check(vulkan.end_command_buffer(commands));
+  check(
+    vulkan.queue_submit(
+      gpu.queue,
+      vulkan.only(
+        vulkan.SubmitInfo {
+          wait_semaphores = vulkan.absent(),
+          wait_dst_stage_mask = vulkan.absent(),
+          command_buffers = vulkan.only(commands),
+          signal_semaphores = vulkan.absent(),
+        },
+      ),
+      Option(vulkan.Fence).None,
+    ),
+  );
+  check(vulkan.queue_wait_idle(gpu.queue))
+);
+
+#
+# Buffers, in memory that the host can write and read
+#
+Buffer = struct { buffer: vulkan.Buffer, memory: vulkan.DeviceMemory };
+
+# A buffer whose address a command takes is in memory that has addresses.
+buffer_of = λ! (gpu: Gpu, size: u64, usage: vulkan.BufferUsageFlags) Buffer => (
+  buffer = check(
+    vulkan.create_buffer(
+      gpu.device,
+      vulkan.BufferCreateInfo {
+        flags = vulkan.none(),
+        size = size,
+        usage = usage,
+        sharing_mode = vulkan.sharing_mode_exclusive,
+        queue_family_indices = vulkan.absent(),
+      },
+    ),
+  );
+  needed = vulkan.get_buffer_memory_requirements(gpu.device, buffer);
+  memory = check(
+    vulkan.allocate_memory(
+      gpu.device,
+      vulkan.MemoryAllocateInfo {
+        next =
+          if (vulkan.has(usage, vulkan.buffer_usage_shader_device_address)) vulkan.only(
+            vulkan.MemoryAllocateInfoNext.MemoryAllocateFlagsInfo {
+              it = vulkan.MemoryAllocateFlagsInfo { flags = vulkan.memory_allocate_device_address, device_mask = 0 },
+            },
+          ) else
+            vulkan.absent(),
+        allocation_size = needed.size,
+        memory_type_index = memory_type(
+          gpu,
+          needed.memory_type_bits,
+          vulkan.memory_property_host_visible | vulkan.memory_property_host_coherent,
+          0,
+        ),
+      },
+    ),
+  );
+  check(vulkan.bind_buffer_memory(gpu.device, buffer, memory, 0));
+  Buffer { buffer = buffer, memory = memory }
+);
+
+# The first memory type among `allowed` that is all of `wanted`.
+memory_type = λ (gpu: Gpu, allowed: u32, wanted: vulkan.MemoryPropertyFlags, index: u32) u32 => (
+  memory = vulkan.get_physical_device_memory_properties(gpu.physical_device);
+  if (index >= memory.memory_type_count)
+    trap()
+  else if (allowed >> index & 1 == 1 and vulkan.has(memory.memory_types[usize(index)].property_flags, wanted))
+    index
+  else
+    memory_type(gpu, allowed, wanted, index + 1)
+);
+
+# The triangle: its corners, and the order they are joined in.
+Mesh = struct { corners: Buffer, order: Buffer };
+
+mesh_of = λ! (gpu: Gpu, usage: vulkan.BufferUsageFlags) Mesh => (
+  mesh = Mesh {
+    corners = buffer_of(gpu, 36, vulkan.buffer_usage_vertex_buffer | usage),
+    order = buffer_of(gpu, 12, vulkan.buffer_usage_index_buffer | usage),
+  };
+  check(vulkan.write_memory_f32(gpu.device, mesh.corners.memory, 0, array.span(corners)));
+  check(vulkan.write_memory_u32(gpu.device, mesh.order.memory, 0, array.span(order)));
+  mesh
+);
+
+#
+# The rasterizer: a graphics pipeline that says what it renders into
+#
+rasterizer = λ! (gpu: Gpu) vulkan.Pipeline => (
+  layout = check(
+    vulkan.create_pipeline_layout(
+      gpu.device,
+      vulkan.PipelineLayoutCreateInfo {
+        flags = vulkan.none(),
+        set_layouts = vulkan.absent(),
+        push_constant_ranges = vulkan.absent(),
+      },
+    ),
+  );
+  check(
+    vulkan.create_graphics_pipelines(
+      gpu.device,
+      Option(vulkan.PipelineCache).None,
+      vulkan.only(
+        vulkan.GraphicsPipelineCreateInfo {
+          next = vulkan.only(
+            vulkan.GraphicsPipelineCreateInfoNext.PipelineRenderingCreateInfo {
+              it = vulkan.PipelineRenderingCreateInfo {
+                view_mask = 0,
+                color_attachment_formats = vulkan.only(format),
+                depth_attachment_format = vulkan.format_undefined,
+                stencil_attachment_format = vulkan.format_undefined,
+              },
+            },
+          ),
+          flags = vulkan.none(),
+          stage_count = 2,
+          stages = array.span(
+            [
+              shader(gpu, vulkan.shader_stage_vertex, include_bytes("shaders/triangle.vert.spv")),
+              shader(gpu, vulkan.shader_stage_fragment, include_bytes("shaders/triangle.frag.spv")),
+            ],
+          ),
+          vertex_input_state = vulkan.only(
+            vulkan.PipelineVertexInputStateCreateInfo {
+              flags = vulkan.none(),
+              vertex_binding_descriptions = vulkan.only(
+                vulkan.VertexInputBindingDescription {
+                  binding = 0,
+                  stride = 12,
+                  input_rate = vulkan.vertex_input_rate_vertex,
+                },
+              ),
+              vertex_attribute_descriptions = vulkan.only(
+                vulkan.VertexInputAttributeDescription {
+                  location = 0,
+                  binding = 0,
+                  format = vulkan.format_r32g32b32_sfloat,
+                  offset = 0,
+                },
+              ),
+            },
+          ),
+          input_assembly_state = vulkan.only(
+            vulkan.PipelineInputAssemblyStateCreateInfo {
+              flags = vulkan.none(),
+              topology = vulkan.primitive_topology_triangle_list,
+              primitive_restart_enable = false,
+            },
+          ),
+          tessellation_state = vulkan.absent(),
+          viewport_state = vulkan.only(
+            vulkan.PipelineViewportStateCreateInfo {
+              flags = vulkan.none(),
+              viewport_count = 1,
+              viewports = vulkan.absent(),
+              scissor_count = 1,
+              scissors = vulkan.absent(),
+            },
+          ),
+          rasterization_state = vulkan.only(
+            vulkan.PipelineRasterizationStateCreateInfo {
+              flags = vulkan.none(),
+              depth_clamp_enable = false,
+              rasterizer_discard_enable = false,
+              polygon_mode = vulkan.polygon_mode_fill,
+              cull_mode = vulkan.cull_mode_none,
+              front_face = vulkan.front_face_counter_clockwise,
+              depth_bias_enable = false,
+              depth_bias_constant_factor = 0.0,
+              depth_bias_clamp = 0.0,
+              depth_bias_slope_factor = 0.0,
+              line_width = 1.0,
+            },
+          ),
+          multisample_state = vulkan.only(
+            vulkan.PipelineMultisampleStateCreateInfo {
+              flags = vulkan.none(),
+              rasterization_samples = vulkan.sample_count_1,
+              sample_shading_enable = false,
+              min_sample_shading = 0.0,
+              alpha_to_coverage_enable = false,
+              alpha_to_one_enable = false,
+            },
+          ),
+          depth_stencil_state = vulkan.absent(),
+          color_blend_state = vulkan.only(
+            vulkan.PipelineColorBlendStateCreateInfo {
+              flags = vulkan.none(),
+              logic_op_enable = false,
+              logic_op = vulkan.logic_op_copy,
+              attachment_count = 1,
+              attachments = vulkan.only(
+                vulkan.PipelineColorBlendAttachmentState {
+                  blend_enable = false,
+                  src_color_blend_factor = vulkan.blend_factor_one,
+                  dst_color_blend_factor = vulkan.blend_factor_zero,
+                  color_blend_op = vulkan.blend_op_add,
+                  src_alpha_blend_factor = vulkan.blend_factor_one,
+                  dst_alpha_blend_factor = vulkan.blend_factor_zero,
+                  alpha_blend_op = vulkan.blend_op_add,
+                  color_write_mask = vulkan.color_component_r | vulkan.color_component_g | vulkan.color_component_b | vulkan.color_component_a,
+                },
+              ),
+              blend_constants = [the(f32, 0.0), 0.0, 0.0, 0.0],
+            },
+          ),
+          dynamic_state = vulkan.only(
+            vulkan.PipelineDynamicStateCreateInfo {
+              flags = vulkan.none(),
+              dynamic_states = array.span([vulkan.dynamic_state_viewport, vulkan.dynamic_state_scissor]),
+            },
+          ),
+          layout = Option(vulkan.PipelineLayout).Some { value = layout },
+          base_pipeline_handle = Option(vulkan.Pipeline).None,
+          base_pipeline_index = -1,
+        },
+      ),
+    ),
+  )[0]
+);
+
+shader = λ! (gpu: Gpu, stage: vulkan.ShaderStageFlags, code: Span(u8)) vulkan.PipelineShaderStageCreateInfo => vulkan.PipelineShaderStageCreateInfo {
+  flags = vulkan.none(),
+  stage = stage,
+  module = Option(vulkan.ShaderModule).Some {
+    value = check(
+      vulkan.create_shader_module(
+        gpu.device,
+        vulkan.ShaderModuleCreateInfo { flags = vulkan.none(), code = vulkan.words(code) },
+      ),
+    ),
+  },
+  name = "main",
+  specialization_info = vulkan.absent(),
+};
+
+#
+# The scene: the triangle in an acceleration structure, and one of that in
+# the structure that rays are sent into
+#
+scene = λ! (gpu: Gpu, commands: vulkan.CommandBuffer, mesh: Mesh) vulkan.AccelerationStructureKHR => (
+  shape = built(
+    gpu,
+    commands,
+    vulkan.acceleration_structure_type_bottom_level_khr,
+    vulkan.AccelerationStructureGeometryDataKHR.Triangles {
+      triangles = vulkan.AccelerationStructureGeometryTrianglesDataKHR {
+        vertex_format = vulkan.format_r32g32b32_sfloat,
+        vertex_data = start_of(mesh.corners),
+        vertex_stride = 12,
+        max_vertex = 2,
+        index_type = vulkan.index_type_uint32,
+        index_data = start_of(mesh.order),
+        transform_data = nowhere,
+      },
+    },
+  );
+  placed = buffer_of(gpu, 64, build_input);
+  check(
+    vulkan.write_memory_acceleration_structure_instance_khr(
+      gpu.device,
+      placed.memory,
+      0,
+      vulkan.only(
+        vulkan.AccelerationStructureInstanceKHR {
+          transform = vulkan.TransformMatrixKHR {
+            matrix = [the(f32, 1.0), 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+          },
+          instance_custom_index = 0,
+          mask = 255,
+          instance_shader_binding_table_record_offset = 0,
+          flags = vulkan.none(),
+          acceleration_structure_reference = shape,
+        },
+      ),
+    ),
+  );
+  after(commands, builder, Use { stage = vulkan.pipeline_stage_2_acceleration_structure_build_khr, access = vulkan.access_2_acceleration_structure_read_khr });
+  built(
+    gpu,
+    commands,
+    vulkan.acceleration_structure_type_top_level_khr,
+    vulkan.AccelerationStructureGeometryDataKHR.Instances {
+      instances = vulkan.AccelerationStructureGeometryInstancesDataKHR { array_of_pointers = false, data = start_of(placed) },
+    },
+  )
+);
+
+build_input = vulkan.buffer_usage_acceleration_structure_build_input_read_only_khr | vulkan.buffer_usage_shader_device_address;
+
+# An acceleration structure of one primitive of `geometry`, which `commands`
+# builds: the driver says how much room it and the building need.
+built = λ! (gpu: Gpu, commands: vulkan.CommandBuffer, level: vulkan.AccelerationStructureTypeKHR, geometry: vulkan.AccelerationStructureGeometryDataKHR) vulkan.AccelerationStructureKHR => (
+  sizes = vulkan.get_acceleration_structure_build_sizes_khr(
+    gpu.device,
+    vulkan.acceleration_structure_build_type_device_khr,
+    build_of(level, geometry, Option(vulkan.AccelerationStructureKHR).None, nowhere),
+    vulkan.only(the(u32, 1)),
+  );
+  storage = buffer_of(
+    gpu,
+    sizes.acceleration_structure_size,
+    vulkan.buffer_usage_acceleration_structure_storage_khr | vulkan.buffer_usage_shader_device_address,
+  );
+  structure = check(
+    vulkan.create_acceleration_structure_khr(
+      gpu.device,
+      vulkan.AccelerationStructureCreateInfoKHR {
+        create_flags = vulkan.none(),
+        buffer = storage.buffer,
+        offset = 0,
+        size = sizes.acceleration_structure_size,
+        type = level,
+        device_address = nowhere,
+      },
+    ),
+  );
+  alignment = u64(
+    vulkan.get_physical_device_acceleration_structure_properties_khr(gpu.physical_device).min_acceleration_structure_scratch_offset_alignment,
+  );
+  scratch = buffer_of(
+    gpu,
+    sizes.build_scratch_size + alignment,
+    vulkan.buffer_usage_storage_buffer | vulkan.buffer_usage_shader_device_address,
+  );
+  vulkan.cmd_build_acceleration_structures_khr(
+    commands,
+    vulkan.only(
+      build_of(
+        level,
+        geometry,
+        Option(vulkan.AccelerationStructureKHR).Some { value = structure },
+        aligned(gpu, scratch, alignment),
+      ),
+    ),
+    vulkan.only(
+      vulkan.only(
+        vulkan.AccelerationStructureBuildRangeInfoKHR {
+          primitive_count = 1,
+          primitive_offset = 0,
+          first_vertex = 0,
+          transform_offset = 0,
+        },
+      ),
+    ),
+  );
+  structure
+);
+
+build_of = λ (level: vulkan.AccelerationStructureTypeKHR, geometry: vulkan.AccelerationStructureGeometryDataKHR, target: Option(vulkan.AccelerationStructureKHR), scratch: vulkan.DeviceAddress) vulkan.AccelerationStructureBuildGeometryInfoKHR => vulkan.AccelerationStructureBuildGeometryInfoKHR {
+  type = level,
+  flags = vulkan.build_acceleration_structure_prefer_fast_trace_khr,
+  mode = vulkan.build_acceleration_structure_mode_build_khr,
+  src_acceleration_structure = Option(vulkan.AccelerationStructureKHR).None,
+  dst_acceleration_structure = target,
+  geometry_count = 1,
+  geometries = vulkan.only(vulkan.AccelerationStructureGeometryKHR { geometry = geometry, flags = vulkan.geometry_opaque_khr }),
+  scratch_data = scratch,
+};
+
+# A place in a buffer stands for its address, and holds the buffer for
+# whatever reads there.
+start_of = λ (buffer: Buffer) vulkan.DeviceAddress => vulkan.DeviceAddress {
+  buffer = Option(vulkan.Buffer).Some { value = buffer.buffer },
+  offset = 0,
+};
+
+nowhere = vulkan.DeviceAddress { buffer = Option(vulkan.Buffer).None, offset = 0 };
+
+# The first place in `buffer` whose address is a multiple of `alignment`.
+aligned = λ! (gpu: Gpu, buffer: Buffer, alignment: u64) vulkan.DeviceAddress => (
+  address = vulkan.get_buffer_device_address(gpu.device, vulkan.BufferDeviceAddressInfo { buffer = buffer.buffer });
+  vulkan.DeviceAddress {
+    buffer = Option(vulkan.Buffer).Some { value = buffer.buffer },
+    offset = (alignment - address % alignment) % alignment,
+  }
+);
+
+#
+# The tracer: a ray tracing pipeline, and the table of its shaders
+#
+Tracer = struct {
+  set_layout: vulkan.DescriptorSetLayout,
+  layout: vulkan.PipelineLayout,
+  pipeline: vulkan.Pipeline,
+};
+
+# Three groups of one shader each: what makes the rays, what a ray that hits
+# nothing runs, and what one that hits the triangle runs.
+tracer_of = λ! (gpu: Gpu) Tracer => (
+  set_layout = check(
+    vulkan.create_descriptor_set_layout(
+      gpu.device,
+      vulkan.DescriptorSetLayoutCreateInfo {
+        flags = vulkan.none(),
+        bindings = array.span(
+          [
+            binding(0, vulkan.descriptor_type_acceleration_structure_khr),
+            binding(1, vulkan.descriptor_type_storage_image),
+          ],
+        ),
+      },
+    ),
+  );
+  layout = check(
+    vulkan.create_pipeline_layout(
+      gpu.device,
+      vulkan.PipelineLayoutCreateInfo {
+        flags = vulkan.none(),
+        set_layouts = vulkan.only(set_layout),
+        push_constant_ranges = vulkan.absent(),
+      },
+    ),
+  );
+  pipelines = check(
+    vulkan.create_ray_tracing_pipelines_khr(
+      gpu.device,
+      Option(vulkan.DeferredOperationKHR).None,
+      Option(vulkan.PipelineCache).None,
+      vulkan.only(
+        vulkan.RayTracingPipelineCreateInfoKHR {
+          flags = vulkan.none(),
+          stages = array.span(
+            [
+              shader(gpu, vulkan.shader_stage_raygen_khr, include_bytes("shaders/triangle.rgen.spv")),
+              shader(gpu, vulkan.shader_stage_miss_khr, include_bytes("shaders/triangle.rmiss.spv")),
+              shader(gpu, vulkan.shader_stage_closest_hit_khr, include_bytes("shaders/triangle.rchit.spv")),
+            ],
+          ),
+          groups = array.span(
+            [
+              group(vulkan.ray_tracing_shader_group_type_general_khr, 0, vulkan.shader_unused_khr),
+              group(vulkan.ray_tracing_shader_group_type_general_khr, 1, vulkan.shader_unused_khr),
+              group(vulkan.ray_tracing_shader_group_type_triangles_hit_group_khr, vulkan.shader_unused_khr, 2),
+            ],
+          ),
+          max_pipeline_ray_recursion_depth = 1,
+          library_info = vulkan.absent(),
+          library_interface = vulkan.absent(),
+          dynamic_state = vulkan.absent(),
+          layout = Option(vulkan.PipelineLayout).Some { value = layout },
+          base_pipeline_handle = Option(vulkan.Pipeline).None,
+          base_pipeline_index = -1,
+        },
+      ),
+    ),
+  );
+  Tracer { set_layout = set_layout, layout = layout, pipeline = pipelines[0] }
+);
+
+binding = λ (place: u32, kind: vulkan.DescriptorType) vulkan.DescriptorSetLayoutBinding => vulkan.DescriptorSetLayoutBinding {
+  binding = place,
+  descriptor_type = kind,
+  descriptor_count = 1,
+  stage_flags = vulkan.shader_stage_raygen_khr,
+  immutable_samplers = vulkan.absent(),
+};
+
+group = λ (kind: vulkan.RayTracingShaderGroupTypeKHR, general: u32, closest_hit: u32) vulkan.RayTracingShaderGroupCreateInfoKHR => vulkan.RayTracingShaderGroupCreateInfoKHR {
+  type = kind,
+  general_shader = general,
+  closest_hit_shader = closest_hit,
+  any_hit_shader = vulkan.shader_unused_khr,
+  intersection_shader = vulkan.shader_unused_khr,
+};
+
+# The scene and the picture, as the shader that makes the rays is handed them.
+described = λ! (gpu: Gpu, tracer: Tracer, world: vulkan.AccelerationStructureKHR, target: Picture) vulkan.DescriptorSet => (
+  pool = check(
+    vulkan.create_descriptor_pool(
+      gpu.device,
+      vulkan.DescriptorPoolCreateInfo {
+        flags = vulkan.none(),
+        max_sets = 1,
+        pool_sizes = array.span(
+          [
+            vulkan.DescriptorPoolSize { type = vulkan.descriptor_type_acceleration_structure_khr, descriptor_count = 1 },
+            vulkan.DescriptorPoolSize { type = vulkan.descriptor_type_storage_image, descriptor_count = 1 },
+          ],
+        ),
+      },
+    ),
+  );
+  sets = check(
+    vulkan.allocate_descriptor_sets(
+      gpu.device,
+      vulkan.DescriptorSetAllocateInfo { descriptor_pool = pool, set_layouts = vulkan.only(tracer.set_layout) },
+    ),
+  );
+  vulkan.update_descriptor_sets(
+    gpu.device,
+    array.span(
+      [
+        vulkan.WriteDescriptorSet {
+          next = vulkan.only(
+            vulkan.WriteDescriptorSetNext.WriteDescriptorSetAccelerationStructureKHR {
+              it = vulkan.WriteDescriptorSetAccelerationStructureKHR { acceleration_structures = vulkan.only(world) },
+            },
+          ),
+          dst_set = sets[0],
+          dst_binding = 0,
+          dst_array_element = 0,
+          descriptor_count = 1,
+          descriptor_type = vulkan.descriptor_type_acceleration_structure_khr,
+          image_info = vulkan.absent(),
+          buffer_info = vulkan.absent(),
+          texel_buffer_view = vulkan.absent(),
+        },
+        vulkan.WriteDescriptorSet {
+          next = vulkan.absent(),
+          dst_set = sets[0],
+          dst_binding = 1,
+          dst_array_element = 0,
+          descriptor_count = 1,
+          descriptor_type = vulkan.descriptor_type_storage_image,
+          image_info = vulkan.only(
+            vulkan.DescriptorImageInfo {
+              sampler = Option(vulkan.Sampler).None,
+              image_view = Option(vulkan.ImageView).Some { value = target.view },
+              image_layout = vulkan.image_layout_general,
+            },
+          ),
+          buffer_info = vulkan.absent(),
+          texel_buffer_view = vulkan.absent(),
+        },
+      ],
+    ),
+    vulkan.absent(),
+  );
+  sets[0]
+);
+
+# The shader binding table: what the driver calls each group by, one after
+# another, each at a multiple of the alignment a table has, from the first
+# place in the buffer whose address is one.
+Table = struct { buffer: Buffer, start: u64, stride: u64 };
+
+table_of = λ! (gpu: Gpu, pipeline: vulkan.Pipeline) Table => (
+  limits = vulkan.get_physical_device_ray_tracing_pipeline_properties_khr(gpu.physical_device);
+  size = usize(limits.shader_group_handle_size);
+  alignment = u64(limits.shader_group_base_alignment);
+  stride = (u64(limits.shader_group_handle_size) + alignment - 1) / alignment * alignment;
+  buffer = buffer_of(
+    gpu,
+    4 * stride,
+    vulkan.buffer_usage_shader_binding_table_khr | vulkan.buffer_usage_shader_device_address,
+  );
+  table = Table { buffer = buffer, start = aligned(gpu, buffer, alignment).offset, stride = stride };
+  filled(
+    gpu,
+    table,
+    check(vulkan.get_ray_tracing_shader_group_handles_khr(gpu.device, pipeline, 0, 3, 3 * size)),
+    size,
+    0,
+  );
+  table
+);
+
+# Each of `names`, which are `size` bytes long, in its place in the table.
+filled = λ! (gpu: Gpu, table: Table, names: Span(u8), size: usize, group: usize) unit =>
+  if (group * size >= span.len(names))
+    ()
+  else (
+    check(
+      vulkan.write_memory_u8(
+        gpu.device,
+        table.buffer.memory,
+        table.start + u64(group) * table.stride,
+        span.subspan(names, group * size, size),
+      ),
+    );
+    filled(gpu, table, names, size, group + 1)
+  );
+
+# The part of the table that one group is.
+region = λ (table: Table, group: u64) vulkan.StridedDeviceAddressRegionKHR => vulkan.StridedDeviceAddressRegionKHR {
+  device_address = vulkan.DeviceAddress {
+    buffer = Option(vulkan.Buffer).Some { value = table.buffer.buffer },
+    offset = table.start + group * table.stride,
+  },
+  stride = table.stride,
+  size = table.stride,
+};
+
+#
+# Spans, and printing
+#
+# One span after another.
+joined = λ [T: Type] (first: Span(T), second: Span(T)) Span(T) => if (span.len(first) == 0) second else joined_into(first, second, span.alloc(span.len(first) + span.len(second), first[0]), 0);
+
+joined_into = λ [T: Type] (first: Span(T), second: Span(T), into: Span(T), index: usize) Span(T) =>
+  if (index >= span.len(into))
+    into
+  else joined_into(
+    first,
+    second,
+    span.set(into, index, if (index < span.len(first)) first[index] else second[index - span.len(first)]),
+    index + 1,
+  );
+
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";

@@ -1,5 +1,6 @@
 export {
   Flags,
+  Flags64,
   none,
   has,
   absent,
@@ -7,8 +8,44 @@ export {
   words,
   make_api_version,
   check,
-  write_memory_f32,
-  read_memory_f32,
+  DeviceAddress,
+  max_physical_device_name_size,
+  uuid_size,
+  luid_size,
+  max_extension_name_size,
+  max_description_size,
+  max_memory_types,
+  max_memory_heaps,
+  lod_clamp_none,
+  remaining_mip_levels,
+  remaining_array_layers,
+  remaining_3d_slices_ext,
+  whole_size,
+  attachment_unused,
+  queue_family_ignored,
+  queue_family_external,
+  queue_family_foreign_ext,
+  subpass_external,
+  max_device_group_size,
+  max_driver_name_size,
+  max_driver_info_size,
+  shader_unused_khr,
+  max_global_priority_size,
+  max_shader_module_identifier_size_ext,
+  max_pipeline_binary_key_size_khr,
+  max_video_av1_references_per_frame_khr,
+  max_video_vp9_references_per_frame_khr,
+  shader_index_unused_amdx,
+  partitioned_acceleration_structure_partition_index_global_nv,
+  compressed_triangle_format_dgf1_byte_alignment_amdx,
+  compressed_triangle_format_dgf1_byte_stride_amdx,
+  max_physical_device_data_graph_operation_set_name_size_arm,
+  data_graph_model_toolchain_version_length_qcom,
+  compute_occupancy_priority_low_nv,
+  compute_occupancy_priority_normal_nv,
+  compute_occupancy_priority_high_nv,
+  max_data_graph_tosa_name_size_arm,
+  max_tensor_create_info_rolling_backing_wrap_count_arm,
   Instance,
   PhysicalDevice,
   Device,
@@ -25,9 +62,12 @@ export {
   DeviceMemory,
   CommandPool,
   CommandBuffer,
-  Semaphore,
-  Sampler,
+  Image,
   ImageView,
+  Sampler,
+  AccelerationStructureKHR,
+  DeferredOperationKHR,
+  Semaphore,
   BufferView,
   RenderPass,
   Framebuffer,
@@ -58,289 +98,37 @@ export {
   error_fragmentation,
   pipeline_compile_required,
   error_not_permitted,
+  error_surface_lost_khr,
+  error_native_window_in_use_khr,
+  suboptimal_khr,
+  error_out_of_date_khr,
+  error_incompatible_display_khr,
+  error_invalid_shader_nv,
+  error_image_usage_not_supported_khr,
+  error_video_picture_layout_not_supported_khr,
+  error_video_profile_operation_not_supported_khr,
+  error_video_profile_format_not_supported_khr,
+  error_video_profile_codec_not_supported_khr,
+  error_video_std_version_not_supported_khr,
+  error_invalid_drm_format_modifier_plane_layout_ext,
+  error_present_timing_queue_full_ext,
+  error_full_screen_exclusive_mode_lost_ext,
+  thread_idle_khr,
+  thread_done_khr,
+  operation_deferred_khr,
+  operation_not_deferred_khr,
+  error_invalid_video_std_parameters_khr,
+  error_compression_exhausted_ext,
+  incompatible_shader_binary_ext,
+  pipeline_binary_missing_khr,
+  error_not_enough_space_khr,
   PipelineBindPoint,
   pipeline_bind_point_graphics,
   pipeline_bind_point_compute,
-  StructureType,
-  structure_type_application_info,
-  structure_type_instance_create_info,
-  structure_type_device_queue_create_info,
-  structure_type_device_create_info,
-  structure_type_submit_info,
-  structure_type_memory_allocate_info,
-  structure_type_mapped_memory_range,
-  structure_type_bind_sparse_info,
-  structure_type_fence_create_info,
-  structure_type_semaphore_create_info,
-  structure_type_event_create_info,
-  structure_type_query_pool_create_info,
-  structure_type_buffer_create_info,
-  structure_type_buffer_view_create_info,
-  structure_type_image_create_info,
-  structure_type_image_view_create_info,
-  structure_type_shader_module_create_info,
-  structure_type_pipeline_cache_create_info,
-  structure_type_pipeline_shader_stage_create_info,
-  structure_type_pipeline_vertex_input_state_create_info,
-  structure_type_pipeline_input_assembly_state_create_info,
-  structure_type_pipeline_tessellation_state_create_info,
-  structure_type_pipeline_viewport_state_create_info,
-  structure_type_pipeline_rasterization_state_create_info,
-  structure_type_pipeline_multisample_state_create_info,
-  structure_type_pipeline_depth_stencil_state_create_info,
-  structure_type_pipeline_color_blend_state_create_info,
-  structure_type_pipeline_dynamic_state_create_info,
-  structure_type_graphics_pipeline_create_info,
-  structure_type_compute_pipeline_create_info,
-  structure_type_pipeline_layout_create_info,
-  structure_type_sampler_create_info,
-  structure_type_descriptor_set_layout_create_info,
-  structure_type_descriptor_pool_create_info,
-  structure_type_descriptor_set_allocate_info,
-  structure_type_write_descriptor_set,
-  structure_type_copy_descriptor_set,
-  structure_type_framebuffer_create_info,
-  structure_type_render_pass_create_info,
-  structure_type_command_pool_create_info,
-  structure_type_command_buffer_allocate_info,
-  structure_type_command_buffer_inheritance_info,
-  structure_type_command_buffer_begin_info,
-  structure_type_render_pass_begin_info,
-  structure_type_buffer_memory_barrier,
-  structure_type_image_memory_barrier,
-  structure_type_memory_barrier,
-  structure_type_loader_instance_create_info,
-  structure_type_loader_device_create_info,
-  structure_type_bind_buffer_memory_info,
-  structure_type_bind_image_memory_info,
-  structure_type_memory_dedicated_requirements,
-  structure_type_memory_dedicated_allocate_info,
-  structure_type_memory_allocate_flags_info,
-  structure_type_device_group_command_buffer_begin_info,
-  structure_type_device_group_submit_info,
-  structure_type_device_group_bind_sparse_info,
-  structure_type_bind_buffer_memory_device_group_info,
-  structure_type_bind_image_memory_device_group_info,
-  structure_type_physical_device_group_properties,
-  structure_type_device_group_device_create_info,
-  structure_type_buffer_memory_requirements_info_2,
-  structure_type_image_memory_requirements_info_2,
-  structure_type_image_sparse_memory_requirements_info_2,
-  structure_type_memory_requirements_2,
-  structure_type_sparse_image_memory_requirements_2,
-  structure_type_physical_device_features_2,
-  structure_type_physical_device_properties_2,
-  structure_type_format_properties_2,
-  structure_type_image_format_properties_2,
-  structure_type_physical_device_image_format_info_2,
-  structure_type_queue_family_properties_2,
-  structure_type_physical_device_memory_properties_2,
-  structure_type_sparse_image_format_properties_2,
-  structure_type_physical_device_sparse_image_format_info_2,
-  structure_type_image_view_usage_create_info,
-  structure_type_protected_submit_info,
-  structure_type_physical_device_protected_memory_features,
-  structure_type_physical_device_protected_memory_properties,
-  structure_type_device_queue_info_2,
-  structure_type_physical_device_external_image_format_info,
-  structure_type_external_image_format_properties,
-  structure_type_physical_device_external_buffer_info,
-  structure_type_external_buffer_properties,
-  structure_type_physical_device_id_properties,
-  structure_type_external_memory_buffer_create_info,
-  structure_type_external_memory_image_create_info,
-  structure_type_export_memory_allocate_info,
-  structure_type_physical_device_external_fence_info,
-  structure_type_external_fence_properties,
-  structure_type_export_fence_create_info,
-  structure_type_export_semaphore_create_info,
-  structure_type_physical_device_external_semaphore_info,
-  structure_type_external_semaphore_properties,
-  structure_type_physical_device_subgroup_properties,
-  structure_type_physical_device_16bit_storage_features,
-  structure_type_physical_device_variable_pointers_features,
-  structure_type_descriptor_update_template_create_info,
-  structure_type_physical_device_maintenance_3_properties,
-  structure_type_descriptor_set_layout_support,
-  structure_type_sampler_ycbcr_conversion_create_info,
-  structure_type_sampler_ycbcr_conversion_info,
-  structure_type_bind_image_plane_memory_info,
-  structure_type_image_plane_memory_requirements_info,
-  structure_type_physical_device_sampler_ycbcr_conversion_features,
-  structure_type_sampler_ycbcr_conversion_image_format_properties,
-  structure_type_device_group_render_pass_begin_info,
-  structure_type_physical_device_point_clipping_properties,
-  structure_type_render_pass_input_attachment_aspect_create_info,
-  structure_type_pipeline_tessellation_domain_origin_state_create_info,
-  structure_type_render_pass_multiview_create_info,
-  structure_type_physical_device_multiview_features,
-  structure_type_physical_device_multiview_properties,
-  structure_type_physical_device_shader_draw_parameters_features,
-  structure_type_physical_device_driver_properties,
-  structure_type_physical_device_vulkan_1_1_features,
-  structure_type_physical_device_vulkan_1_1_properties,
-  structure_type_physical_device_vulkan_1_2_features,
-  structure_type_physical_device_vulkan_1_2_properties,
-  structure_type_image_format_list_create_info,
-  structure_type_physical_device_vulkan_memory_model_features,
-  structure_type_physical_device_host_query_reset_features,
-  structure_type_physical_device_timeline_semaphore_features,
-  structure_type_physical_device_timeline_semaphore_properties,
-  structure_type_semaphore_type_create_info,
-  structure_type_timeline_semaphore_submit_info,
-  structure_type_semaphore_wait_info,
-  structure_type_semaphore_signal_info,
-  structure_type_physical_device_buffer_device_address_features,
-  structure_type_buffer_device_address_info,
-  structure_type_buffer_opaque_capture_address_create_info,
-  structure_type_memory_opaque_capture_address_allocate_info,
-  structure_type_device_memory_opaque_capture_address_info,
-  structure_type_physical_device_8bit_storage_features,
-  structure_type_physical_device_shader_atomic_int64_features,
-  structure_type_physical_device_shader_float16_int8_features,
-  structure_type_physical_device_float_controls_properties,
-  structure_type_descriptor_set_layout_binding_flags_create_info,
-  structure_type_physical_device_descriptor_indexing_features,
-  structure_type_physical_device_descriptor_indexing_properties,
-  structure_type_descriptor_set_variable_descriptor_count_allocate_info,
-  structure_type_descriptor_set_variable_descriptor_count_layout_support,
-  structure_type_physical_device_scalar_block_layout_features,
-  structure_type_physical_device_sampler_filter_minmax_properties,
-  structure_type_sampler_reduction_mode_create_info,
-  structure_type_physical_device_uniform_buffer_standard_layout_features,
-  structure_type_physical_device_shader_subgroup_extended_types_features,
-  structure_type_attachment_description_2,
-  structure_type_attachment_reference_2,
-  structure_type_subpass_description_2,
-  structure_type_subpass_dependency_2,
-  structure_type_render_pass_create_info_2,
-  structure_type_subpass_begin_info,
-  structure_type_subpass_end_info,
-  structure_type_physical_device_depth_stencil_resolve_properties,
-  structure_type_subpass_description_depth_stencil_resolve,
-  structure_type_image_stencil_usage_create_info,
-  structure_type_physical_device_imageless_framebuffer_features,
-  structure_type_framebuffer_attachments_create_info,
-  structure_type_framebuffer_attachment_image_info,
-  structure_type_render_pass_attachment_begin_info,
-  structure_type_physical_device_separate_depth_stencil_layouts_features,
-  structure_type_attachment_reference_stencil_layout,
-  structure_type_attachment_description_stencil_layout,
-  structure_type_physical_device_vulkan_1_3_features,
-  structure_type_physical_device_vulkan_1_3_properties,
-  structure_type_physical_device_tool_properties,
-  structure_type_physical_device_private_data_features,
-  structure_type_device_private_data_create_info,
-  structure_type_private_data_slot_create_info,
-  structure_type_memory_barrier_2,
-  structure_type_buffer_memory_barrier_2,
-  structure_type_image_memory_barrier_2,
-  structure_type_dependency_info,
-  structure_type_submit_info_2,
-  structure_type_semaphore_submit_info,
-  structure_type_command_buffer_submit_info,
-  structure_type_physical_device_synchronization_2_features,
-  structure_type_copy_buffer_info_2,
-  structure_type_copy_image_info_2,
-  structure_type_copy_buffer_to_image_info_2,
-  structure_type_copy_image_to_buffer_info_2,
-  structure_type_buffer_copy_2,
-  structure_type_image_copy_2,
-  structure_type_buffer_image_copy_2,
-  structure_type_physical_device_texture_compression_astc_hdr_features,
-  structure_type_format_properties_3,
-  structure_type_physical_device_maintenance_4_features,
-  structure_type_physical_device_maintenance_4_properties,
-  structure_type_device_buffer_memory_requirements,
-  structure_type_device_image_memory_requirements,
-  structure_type_pipeline_creation_feedback_create_info,
-  structure_type_physical_device_shader_terminate_invocation_features,
-  structure_type_physical_device_shader_demote_to_helper_invocation_features,
-  structure_type_physical_device_pipeline_creation_cache_control_features,
-  structure_type_physical_device_zero_initialize_workgroup_memory_features,
-  structure_type_physical_device_image_robustness_features,
-  structure_type_physical_device_subgroup_size_control_properties,
-  structure_type_pipeline_shader_stage_required_subgroup_size_create_info,
-  structure_type_physical_device_subgroup_size_control_features,
-  structure_type_physical_device_inline_uniform_block_features,
-  structure_type_physical_device_inline_uniform_block_properties,
-  structure_type_write_descriptor_set_inline_uniform_block,
-  structure_type_descriptor_pool_inline_uniform_block_create_info,
-  structure_type_physical_device_shader_integer_dot_product_features,
-  structure_type_physical_device_shader_integer_dot_product_properties,
-  structure_type_physical_device_texel_buffer_alignment_properties,
-  structure_type_blit_image_info_2,
-  structure_type_resolve_image_info_2,
-  structure_type_image_blit_2,
-  structure_type_image_resolve_2,
-  structure_type_rendering_info,
-  structure_type_rendering_attachment_info,
-  structure_type_pipeline_rendering_create_info,
-  structure_type_physical_device_dynamic_rendering_features,
-  structure_type_command_buffer_inheritance_rendering_info,
-  structure_type_physical_device_vulkan_1_4_features,
-  structure_type_physical_device_vulkan_1_4_properties,
-  structure_type_device_queue_global_priority_create_info,
-  structure_type_physical_device_global_priority_query_features,
-  structure_type_queue_family_global_priority_properties,
-  structure_type_physical_device_index_type_uint8_features,
-  structure_type_memory_map_info,
-  structure_type_memory_unmap_info,
-  structure_type_physical_device_maintenance_5_features,
-  structure_type_physical_device_maintenance_5_properties,
-  structure_type_device_image_subresource_info,
-  structure_type_subresource_layout_2,
-  structure_type_image_subresource_2,
-  structure_type_buffer_usage_flags_2_create_info,
-  structure_type_physical_device_maintenance_6_features,
-  structure_type_physical_device_maintenance_6_properties,
-  structure_type_bind_memory_status,
-  structure_type_physical_device_host_image_copy_features,
-  structure_type_physical_device_host_image_copy_properties,
-  structure_type_memory_to_image_copy,
-  structure_type_image_to_memory_copy,
-  structure_type_copy_image_to_memory_info,
-  structure_type_copy_memory_to_image_info,
-  structure_type_host_image_layout_transition_info,
-  structure_type_copy_image_to_image_info,
-  structure_type_subresource_host_memcpy_size,
-  structure_type_host_image_copy_device_performance_query,
-  structure_type_physical_device_shader_subgroup_rotate_features,
-  structure_type_physical_device_shader_float_controls_2_features,
-  structure_type_physical_device_shader_expect_assume_features,
-  structure_type_pipeline_create_flags_2_create_info,
-  structure_type_physical_device_push_descriptor_properties,
-  structure_type_bind_descriptor_sets_info,
-  structure_type_push_constants_info,
-  structure_type_push_descriptor_set_info,
-  structure_type_push_descriptor_set_with_template_info,
-  structure_type_physical_device_pipeline_protected_access_features,
-  structure_type_pipeline_robustness_create_info,
-  structure_type_physical_device_pipeline_robustness_features,
-  structure_type_physical_device_pipeline_robustness_properties,
-  structure_type_physical_device_line_rasterization_features,
-  structure_type_pipeline_rasterization_line_state_create_info,
-  structure_type_physical_device_line_rasterization_properties,
-  structure_type_physical_device_vertex_attribute_divisor_properties,
-  structure_type_pipeline_vertex_input_divisor_state_create_info,
-  structure_type_physical_device_vertex_attribute_divisor_features,
-  structure_type_rendering_area_info,
-  structure_type_physical_device_dynamic_rendering_local_read_features,
-  structure_type_rendering_attachment_location_info,
-  structure_type_rendering_input_attachment_index_info,
-  DescriptorType,
-  descriptor_type_sampler,
-  descriptor_type_combined_image_sampler,
-  descriptor_type_sampled_image,
-  descriptor_type_storage_image,
-  descriptor_type_uniform_texel_buffer,
-  descriptor_type_storage_texel_buffer,
-  descriptor_type_uniform_buffer,
-  descriptor_type_storage_buffer,
-  descriptor_type_uniform_buffer_dynamic,
-  descriptor_type_storage_buffer_dynamic,
-  descriptor_type_input_attachment,
-  descriptor_type_inline_uniform_block,
+  pipeline_bind_point_execution_graph_amdx,
+  pipeline_bind_point_ray_tracing_khr,
+  pipeline_bind_point_subpass_shading_huawei,
+  pipeline_bind_point_data_graph_arm,
   ImageLayout,
   image_layout_undefined,
   image_layout_general,
@@ -360,12 +148,633 @@ export {
   image_layout_read_only_optimal,
   image_layout_attachment_optimal,
   image_layout_rendering_local_read,
+  image_layout_present_src_khr,
+  image_layout_video_decode_dst_khr,
+  image_layout_video_decode_src_khr,
+  image_layout_video_decode_dpb_khr,
+  image_layout_shared_present_khr,
+  image_layout_fragment_density_map_optimal_ext,
+  image_layout_fragment_shading_rate_attachment_optimal_khr,
+  image_layout_video_encode_dst_khr,
+  image_layout_video_encode_src_khr,
+  image_layout_video_encode_dpb_khr,
+  image_layout_attachment_feedback_loop_optimal_ext,
+  image_layout_tensor_aliasing_arm,
+  image_layout_video_encode_quantization_map_khr,
+  image_layout_zero_initialized_ext,
+  IndexType,
+  index_type_uint16,
+  index_type_uint32,
+  index_type_uint8,
+  index_type_none_khr,
+  AccelerationStructureBuildTypeKHR,
+  acceleration_structure_build_type_host_khr,
+  acceleration_structure_build_type_device_khr,
+  acceleration_structure_build_type_host_or_device_khr,
+  DescriptorType,
+  descriptor_type_sampler,
+  descriptor_type_combined_image_sampler,
+  descriptor_type_sampled_image,
+  descriptor_type_storage_image,
+  descriptor_type_uniform_texel_buffer,
+  descriptor_type_storage_texel_buffer,
+  descriptor_type_uniform_buffer,
+  descriptor_type_storage_buffer,
+  descriptor_type_uniform_buffer_dynamic,
+  descriptor_type_storage_buffer_dynamic,
+  descriptor_type_input_attachment,
+  descriptor_type_inline_uniform_block,
+  descriptor_type_acceleration_structure_khr,
+  descriptor_type_acceleration_structure_nv,
+  descriptor_type_sample_weight_image_qcom,
+  descriptor_type_block_match_image_qcom,
+  descriptor_type_tensor_arm,
+  descriptor_type_mutable_ext,
+  descriptor_type_partitioned_acceleration_structure_nv,
   SharingMode,
   sharing_mode_exclusive,
   sharing_mode_concurrent,
   CommandBufferLevel,
   command_buffer_level_primary,
   command_buffer_level_secondary,
+  ImageType,
+  image_type_1d,
+  image_type_2d,
+  image_type_3d,
+  Format,
+  format_undefined,
+  format_r4g4_unorm_pack8,
+  format_r4g4b4a4_unorm_pack16,
+  format_b4g4r4a4_unorm_pack16,
+  format_r5g6b5_unorm_pack16,
+  format_b5g6r5_unorm_pack16,
+  format_r5g5b5a1_unorm_pack16,
+  format_b5g5r5a1_unorm_pack16,
+  format_a1r5g5b5_unorm_pack16,
+  format_r8_unorm,
+  format_r8_snorm,
+  format_r8_uscaled,
+  format_r8_sscaled,
+  format_r8_uint,
+  format_r8_sint,
+  format_r8_srgb,
+  format_r8g8_unorm,
+  format_r8g8_snorm,
+  format_r8g8_uscaled,
+  format_r8g8_sscaled,
+  format_r8g8_uint,
+  format_r8g8_sint,
+  format_r8g8_srgb,
+  format_r8g8b8_unorm,
+  format_r8g8b8_snorm,
+  format_r8g8b8_uscaled,
+  format_r8g8b8_sscaled,
+  format_r8g8b8_uint,
+  format_r8g8b8_sint,
+  format_r8g8b8_srgb,
+  format_b8g8r8_unorm,
+  format_b8g8r8_snorm,
+  format_b8g8r8_uscaled,
+  format_b8g8r8_sscaled,
+  format_b8g8r8_uint,
+  format_b8g8r8_sint,
+  format_b8g8r8_srgb,
+  format_r8g8b8a8_unorm,
+  format_r8g8b8a8_snorm,
+  format_r8g8b8a8_uscaled,
+  format_r8g8b8a8_sscaled,
+  format_r8g8b8a8_uint,
+  format_r8g8b8a8_sint,
+  format_r8g8b8a8_srgb,
+  format_b8g8r8a8_unorm,
+  format_b8g8r8a8_snorm,
+  format_b8g8r8a8_uscaled,
+  format_b8g8r8a8_sscaled,
+  format_b8g8r8a8_uint,
+  format_b8g8r8a8_sint,
+  format_b8g8r8a8_srgb,
+  format_a8b8g8r8_unorm_pack32,
+  format_a8b8g8r8_snorm_pack32,
+  format_a8b8g8r8_uscaled_pack32,
+  format_a8b8g8r8_sscaled_pack32,
+  format_a8b8g8r8_uint_pack32,
+  format_a8b8g8r8_sint_pack32,
+  format_a8b8g8r8_srgb_pack32,
+  format_a2r10g10b10_unorm_pack32,
+  format_a2r10g10b10_snorm_pack32,
+  format_a2r10g10b10_uscaled_pack32,
+  format_a2r10g10b10_sscaled_pack32,
+  format_a2r10g10b10_uint_pack32,
+  format_a2r10g10b10_sint_pack32,
+  format_a2b10g10r10_unorm_pack32,
+  format_a2b10g10r10_snorm_pack32,
+  format_a2b10g10r10_uscaled_pack32,
+  format_a2b10g10r10_sscaled_pack32,
+  format_a2b10g10r10_uint_pack32,
+  format_a2b10g10r10_sint_pack32,
+  format_r16_unorm,
+  format_r16_snorm,
+  format_r16_uscaled,
+  format_r16_sscaled,
+  format_r16_uint,
+  format_r16_sint,
+  format_r16_sfloat,
+  format_r16g16_unorm,
+  format_r16g16_snorm,
+  format_r16g16_uscaled,
+  format_r16g16_sscaled,
+  format_r16g16_uint,
+  format_r16g16_sint,
+  format_r16g16_sfloat,
+  format_r16g16b16_unorm,
+  format_r16g16b16_snorm,
+  format_r16g16b16_uscaled,
+  format_r16g16b16_sscaled,
+  format_r16g16b16_uint,
+  format_r16g16b16_sint,
+  format_r16g16b16_sfloat,
+  format_r16g16b16a16_unorm,
+  format_r16g16b16a16_snorm,
+  format_r16g16b16a16_uscaled,
+  format_r16g16b16a16_sscaled,
+  format_r16g16b16a16_uint,
+  format_r16g16b16a16_sint,
+  format_r16g16b16a16_sfloat,
+  format_r32_uint,
+  format_r32_sint,
+  format_r32_sfloat,
+  format_r32g32_uint,
+  format_r32g32_sint,
+  format_r32g32_sfloat,
+  format_r32g32b32_uint,
+  format_r32g32b32_sint,
+  format_r32g32b32_sfloat,
+  format_r32g32b32a32_uint,
+  format_r32g32b32a32_sint,
+  format_r32g32b32a32_sfloat,
+  format_r64_uint,
+  format_r64_sint,
+  format_r64_sfloat,
+  format_r64g64_uint,
+  format_r64g64_sint,
+  format_r64g64_sfloat,
+  format_r64g64b64_uint,
+  format_r64g64b64_sint,
+  format_r64g64b64_sfloat,
+  format_r64g64b64a64_uint,
+  format_r64g64b64a64_sint,
+  format_r64g64b64a64_sfloat,
+  format_b10g11r11_ufloat_pack32,
+  format_e5b9g9r9_ufloat_pack32,
+  format_d16_unorm,
+  format_x8_d24_unorm_pack32,
+  format_d32_sfloat,
+  format_s8_uint,
+  format_d16_unorm_s8_uint,
+  format_d24_unorm_s8_uint,
+  format_d32_sfloat_s8_uint,
+  format_bc1_rgb_unorm_block,
+  format_bc1_rgb_srgb_block,
+  format_bc1_rgba_unorm_block,
+  format_bc1_rgba_srgb_block,
+  format_bc2_unorm_block,
+  format_bc2_srgb_block,
+  format_bc3_unorm_block,
+  format_bc3_srgb_block,
+  format_bc4_unorm_block,
+  format_bc4_snorm_block,
+  format_bc5_unorm_block,
+  format_bc5_snorm_block,
+  format_bc6h_ufloat_block,
+  format_bc6h_sfloat_block,
+  format_bc7_unorm_block,
+  format_bc7_srgb_block,
+  format_etc2_r8g8b8_unorm_block,
+  format_etc2_r8g8b8_srgb_block,
+  format_etc2_r8g8b8a1_unorm_block,
+  format_etc2_r8g8b8a1_srgb_block,
+  format_etc2_r8g8b8a8_unorm_block,
+  format_etc2_r8g8b8a8_srgb_block,
+  format_eac_r11_unorm_block,
+  format_eac_r11_snorm_block,
+  format_eac_r11g11_unorm_block,
+  format_eac_r11g11_snorm_block,
+  format_astc_4x4_unorm_block,
+  format_astc_4x4_srgb_block,
+  format_astc_5x4_unorm_block,
+  format_astc_5x4_srgb_block,
+  format_astc_5x5_unorm_block,
+  format_astc_5x5_srgb_block,
+  format_astc_6x5_unorm_block,
+  format_astc_6x5_srgb_block,
+  format_astc_6x6_unorm_block,
+  format_astc_6x6_srgb_block,
+  format_astc_8x5_unorm_block,
+  format_astc_8x5_srgb_block,
+  format_astc_8x6_unorm_block,
+  format_astc_8x6_srgb_block,
+  format_astc_8x8_unorm_block,
+  format_astc_8x8_srgb_block,
+  format_astc_10x5_unorm_block,
+  format_astc_10x5_srgb_block,
+  format_astc_10x6_unorm_block,
+  format_astc_10x6_srgb_block,
+  format_astc_10x8_unorm_block,
+  format_astc_10x8_srgb_block,
+  format_astc_10x10_unorm_block,
+  format_astc_10x10_srgb_block,
+  format_astc_12x10_unorm_block,
+  format_astc_12x10_srgb_block,
+  format_astc_12x12_unorm_block,
+  format_astc_12x12_srgb_block,
+  format_g8b8g8r8_422_unorm,
+  format_b8g8r8g8_422_unorm,
+  format_g8_b8_r8_3plane_420_unorm,
+  format_g8_b8r8_2plane_420_unorm,
+  format_g8_b8_r8_3plane_422_unorm,
+  format_g8_b8r8_2plane_422_unorm,
+  format_g8_b8_r8_3plane_444_unorm,
+  format_r10x6_unorm_pack16,
+  format_r10x6g10x6_unorm_2pack16,
+  format_r10x6g10x6b10x6a10x6_unorm_4pack16,
+  format_g10x6b10x6g10x6r10x6_422_unorm_4pack16,
+  format_b10x6g10x6r10x6g10x6_422_unorm_4pack16,
+  format_g10x6_b10x6_r10x6_3plane_420_unorm_3pack16,
+  format_g10x6_b10x6r10x6_2plane_420_unorm_3pack16,
+  format_g10x6_b10x6_r10x6_3plane_422_unorm_3pack16,
+  format_g10x6_b10x6r10x6_2plane_422_unorm_3pack16,
+  format_g10x6_b10x6_r10x6_3plane_444_unorm_3pack16,
+  format_r12x4_unorm_pack16,
+  format_r12x4g12x4_unorm_2pack16,
+  format_r12x4g12x4b12x4a12x4_unorm_4pack16,
+  format_g12x4b12x4g12x4r12x4_422_unorm_4pack16,
+  format_b12x4g12x4r12x4g12x4_422_unorm_4pack16,
+  format_g12x4_b12x4_r12x4_3plane_420_unorm_3pack16,
+  format_g12x4_b12x4r12x4_2plane_420_unorm_3pack16,
+  format_g12x4_b12x4_r12x4_3plane_422_unorm_3pack16,
+  format_g12x4_b12x4r12x4_2plane_422_unorm_3pack16,
+  format_g12x4_b12x4_r12x4_3plane_444_unorm_3pack16,
+  format_g16b16g16r16_422_unorm,
+  format_b16g16r16g16_422_unorm,
+  format_g16_b16_r16_3plane_420_unorm,
+  format_g16_b16r16_2plane_420_unorm,
+  format_g16_b16_r16_3plane_422_unorm,
+  format_g16_b16r16_2plane_422_unorm,
+  format_g16_b16_r16_3plane_444_unorm,
+  format_g8_b8r8_2plane_444_unorm,
+  format_g10x6_b10x6r10x6_2plane_444_unorm_3pack16,
+  format_g12x4_b12x4r12x4_2plane_444_unorm_3pack16,
+  format_g16_b16r16_2plane_444_unorm,
+  format_a4r4g4b4_unorm_pack16,
+  format_a4b4g4r4_unorm_pack16,
+  format_astc_4x4_sfloat_block,
+  format_astc_5x4_sfloat_block,
+  format_astc_5x5_sfloat_block,
+  format_astc_6x5_sfloat_block,
+  format_astc_6x6_sfloat_block,
+  format_astc_8x5_sfloat_block,
+  format_astc_8x6_sfloat_block,
+  format_astc_8x8_sfloat_block,
+  format_astc_10x5_sfloat_block,
+  format_astc_10x6_sfloat_block,
+  format_astc_10x8_sfloat_block,
+  format_astc_10x10_sfloat_block,
+  format_astc_12x10_sfloat_block,
+  format_astc_12x12_sfloat_block,
+  format_a1b5g5r5_unorm_pack16,
+  format_a8_unorm,
+  format_pvrtc1_2bpp_unorm_block_img,
+  format_pvrtc1_4bpp_unorm_block_img,
+  format_pvrtc2_2bpp_unorm_block_img,
+  format_pvrtc2_4bpp_unorm_block_img,
+  format_pvrtc1_2bpp_srgb_block_img,
+  format_pvrtc1_4bpp_srgb_block_img,
+  format_pvrtc2_2bpp_srgb_block_img,
+  format_pvrtc2_4bpp_srgb_block_img,
+  format_astc_3x3x3_unorm_block_ext,
+  format_astc_3x3x3_srgb_block_ext,
+  format_astc_3x3x3_sfloat_block_ext,
+  format_astc_4x3x3_unorm_block_ext,
+  format_astc_4x3x3_srgb_block_ext,
+  format_astc_4x3x3_sfloat_block_ext,
+  format_astc_4x4x3_unorm_block_ext,
+  format_astc_4x4x3_srgb_block_ext,
+  format_astc_4x4x3_sfloat_block_ext,
+  format_astc_4x4x4_unorm_block_ext,
+  format_astc_4x4x4_srgb_block_ext,
+  format_astc_4x4x4_sfloat_block_ext,
+  format_astc_5x4x4_unorm_block_ext,
+  format_astc_5x4x4_srgb_block_ext,
+  format_astc_5x4x4_sfloat_block_ext,
+  format_astc_5x5x4_unorm_block_ext,
+  format_astc_5x5x4_srgb_block_ext,
+  format_astc_5x5x4_sfloat_block_ext,
+  format_astc_5x5x5_unorm_block_ext,
+  format_astc_5x5x5_srgb_block_ext,
+  format_astc_5x5x5_sfloat_block_ext,
+  format_astc_6x5x5_unorm_block_ext,
+  format_astc_6x5x5_srgb_block_ext,
+  format_astc_6x5x5_sfloat_block_ext,
+  format_astc_6x6x5_unorm_block_ext,
+  format_astc_6x6x5_srgb_block_ext,
+  format_astc_6x6x5_sfloat_block_ext,
+  format_astc_6x6x6_unorm_block_ext,
+  format_astc_6x6x6_srgb_block_ext,
+  format_astc_6x6x6_sfloat_block_ext,
+  format_r8_bool_arm,
+  format_r16_sfloat_fpencoding_bfloat16_arm,
+  format_r8_sfloat_fpencoding_float8e4m3_arm,
+  format_r8_sfloat_fpencoding_float8e5m2_arm,
+  format_r16g16_sfixed5_nv,
+  format_r10x6_uint_pack16_arm,
+  format_r10x6g10x6_uint_2pack16_arm,
+  format_r10x6g10x6b10x6a10x6_uint_4pack16_arm,
+  format_r12x4_uint_pack16_arm,
+  format_r12x4g12x4_uint_2pack16_arm,
+  format_r12x4g12x4b12x4a12x4_uint_4pack16_arm,
+  format_r14x2_uint_pack16_arm,
+  format_r14x2g14x2_uint_2pack16_arm,
+  format_r14x2g14x2b14x2a14x2_uint_4pack16_arm,
+  format_r14x2_unorm_pack16_arm,
+  format_r14x2g14x2_unorm_2pack16_arm,
+  format_r14x2g14x2b14x2a14x2_unorm_4pack16_arm,
+  format_g14x2_b14x2r14x2_2plane_420_unorm_3pack16_arm,
+  format_g14x2_b14x2r14x2_2plane_422_unorm_3pack16_arm,
+  ImageTiling,
+  image_tiling_optimal,
+  image_tiling_linear,
+  image_tiling_drm_format_modifier_ext,
+  ComponentSwizzle,
+  component_swizzle_identity,
+  component_swizzle_zero,
+  component_swizzle_one,
+  component_swizzle_r,
+  component_swizzle_g,
+  component_swizzle_b,
+  component_swizzle_a,
+  ImageViewType,
+  image_view_type_1d,
+  image_view_type_2d,
+  image_view_type_3d,
+  image_view_type_cube,
+  image_view_type_1d_array,
+  image_view_type_2d_array,
+  image_view_type_cube_array,
+  Filter,
+  filter_nearest,
+  filter_linear,
+  filter_cubic_ext,
+  SamplerMipmapMode,
+  sampler_mipmap_mode_nearest,
+  sampler_mipmap_mode_linear,
+  SamplerAddressMode,
+  sampler_address_mode_repeat,
+  sampler_address_mode_mirrored_repeat,
+  sampler_address_mode_clamp_to_edge,
+  sampler_address_mode_clamp_to_border,
+  sampler_address_mode_mirror_clamp_to_edge,
+  CompareOp,
+  compare_op_never,
+  compare_op_less,
+  compare_op_equal,
+  compare_op_less_or_equal,
+  compare_op_greater,
+  compare_op_not_equal,
+  compare_op_greater_or_equal,
+  compare_op_always,
+  BorderColor,
+  border_color_float_transparent_black,
+  border_color_int_transparent_black,
+  border_color_float_opaque_black,
+  border_color_int_opaque_black,
+  border_color_float_opaque_white,
+  border_color_int_opaque_white,
+  border_color_float_custom_ext,
+  border_color_int_custom_ext,
+  VertexInputRate,
+  vertex_input_rate_vertex,
+  vertex_input_rate_instance,
+  PrimitiveTopology,
+  primitive_topology_point_list,
+  primitive_topology_line_list,
+  primitive_topology_line_strip,
+  primitive_topology_triangle_list,
+  primitive_topology_triangle_strip,
+  primitive_topology_triangle_fan,
+  primitive_topology_line_list_with_adjacency,
+  primitive_topology_line_strip_with_adjacency,
+  primitive_topology_triangle_list_with_adjacency,
+  primitive_topology_triangle_strip_with_adjacency,
+  primitive_topology_patch_list,
+  PolygonMode,
+  polygon_mode_fill,
+  polygon_mode_line,
+  polygon_mode_point,
+  polygon_mode_fill_rectangle_nv,
+  FrontFace,
+  front_face_counter_clockwise,
+  front_face_clockwise,
+  StencilOp,
+  stencil_op_keep,
+  stencil_op_zero,
+  stencil_op_replace,
+  stencil_op_increment_and_clamp,
+  stencil_op_decrement_and_clamp,
+  stencil_op_invert,
+  stencil_op_increment_and_wrap,
+  stencil_op_decrement_and_wrap,
+  BlendFactor,
+  blend_factor_zero,
+  blend_factor_one,
+  blend_factor_src_color,
+  blend_factor_one_minus_src_color,
+  blend_factor_dst_color,
+  blend_factor_one_minus_dst_color,
+  blend_factor_src_alpha,
+  blend_factor_one_minus_src_alpha,
+  blend_factor_dst_alpha,
+  blend_factor_one_minus_dst_alpha,
+  blend_factor_constant_color,
+  blend_factor_one_minus_constant_color,
+  blend_factor_constant_alpha,
+  blend_factor_one_minus_constant_alpha,
+  blend_factor_src_alpha_saturate,
+  blend_factor_src1_color,
+  blend_factor_one_minus_src1_color,
+  blend_factor_src1_alpha,
+  blend_factor_one_minus_src1_alpha,
+  BlendOp,
+  blend_op_add,
+  blend_op_subtract,
+  blend_op_reverse_subtract,
+  blend_op_min,
+  blend_op_max,
+  blend_op_zero_ext,
+  blend_op_src_ext,
+  blend_op_dst_ext,
+  blend_op_src_over_ext,
+  blend_op_dst_over_ext,
+  blend_op_src_in_ext,
+  blend_op_dst_in_ext,
+  blend_op_src_out_ext,
+  blend_op_dst_out_ext,
+  blend_op_src_atop_ext,
+  blend_op_dst_atop_ext,
+  blend_op_xor_ext,
+  blend_op_multiply_ext,
+  blend_op_screen_ext,
+  blend_op_overlay_ext,
+  blend_op_darken_ext,
+  blend_op_lighten_ext,
+  blend_op_colordodge_ext,
+  blend_op_colorburn_ext,
+  blend_op_hardlight_ext,
+  blend_op_softlight_ext,
+  blend_op_difference_ext,
+  blend_op_exclusion_ext,
+  blend_op_invert_ext,
+  blend_op_invert_rgb_ext,
+  blend_op_lineardodge_ext,
+  blend_op_linearburn_ext,
+  blend_op_vividlight_ext,
+  blend_op_linearlight_ext,
+  blend_op_pinlight_ext,
+  blend_op_hardmix_ext,
+  blend_op_hsl_hue_ext,
+  blend_op_hsl_saturation_ext,
+  blend_op_hsl_color_ext,
+  blend_op_hsl_luminosity_ext,
+  blend_op_plus_ext,
+  blend_op_plus_clamped_ext,
+  blend_op_plus_clamped_alpha_ext,
+  blend_op_plus_darker_ext,
+  blend_op_minus_ext,
+  blend_op_minus_clamped_ext,
+  blend_op_contrast_ext,
+  blend_op_invert_ovg_ext,
+  blend_op_red_ext,
+  blend_op_green_ext,
+  blend_op_blue_ext,
+  LogicOp,
+  logic_op_clear,
+  logic_op_and,
+  logic_op_and_reverse,
+  logic_op_copy,
+  logic_op_and_inverted,
+  logic_op_no_op,
+  logic_op_xor,
+  logic_op_or,
+  logic_op_nor,
+  logic_op_equivalent,
+  logic_op_invert,
+  logic_op_or_reverse,
+  logic_op_copy_inverted,
+  logic_op_or_inverted,
+  logic_op_nand,
+  logic_op_set,
+  DynamicState,
+  dynamic_state_viewport,
+  dynamic_state_scissor,
+  dynamic_state_line_width,
+  dynamic_state_depth_bias,
+  dynamic_state_blend_constants,
+  dynamic_state_depth_bounds,
+  dynamic_state_stencil_compare_mask,
+  dynamic_state_stencil_write_mask,
+  dynamic_state_stencil_reference,
+  dynamic_state_cull_mode,
+  dynamic_state_front_face,
+  dynamic_state_primitive_topology,
+  dynamic_state_viewport_with_count,
+  dynamic_state_scissor_with_count,
+  dynamic_state_vertex_input_binding_stride,
+  dynamic_state_depth_test_enable,
+  dynamic_state_depth_write_enable,
+  dynamic_state_depth_compare_op,
+  dynamic_state_depth_bounds_test_enable,
+  dynamic_state_stencil_test_enable,
+  dynamic_state_stencil_op,
+  dynamic_state_rasterizer_discard_enable,
+  dynamic_state_depth_bias_enable,
+  dynamic_state_primitive_restart_enable,
+  dynamic_state_line_stipple,
+  dynamic_state_viewport_w_scaling_nv,
+  dynamic_state_discard_rectangle_ext,
+  dynamic_state_discard_rectangle_enable_ext,
+  dynamic_state_discard_rectangle_mode_ext,
+  dynamic_state_sample_locations_ext,
+  dynamic_state_ray_tracing_pipeline_stack_size_khr,
+  dynamic_state_viewport_shading_rate_palette_nv,
+  dynamic_state_viewport_coarse_sample_order_nv,
+  dynamic_state_exclusive_scissor_enable_nv,
+  dynamic_state_exclusive_scissor_nv,
+  dynamic_state_fragment_shading_rate_khr,
+  dynamic_state_vertex_input_ext,
+  dynamic_state_patch_control_points_ext,
+  dynamic_state_logic_op_ext,
+  dynamic_state_color_write_enable_ext,
+  dynamic_state_depth_clamp_enable_ext,
+  dynamic_state_polygon_mode_ext,
+  dynamic_state_rasterization_samples_ext,
+  dynamic_state_sample_mask_ext,
+  dynamic_state_alpha_to_coverage_enable_ext,
+  dynamic_state_alpha_to_one_enable_ext,
+  dynamic_state_logic_op_enable_ext,
+  dynamic_state_color_blend_enable_ext,
+  dynamic_state_color_blend_equation_ext,
+  dynamic_state_color_write_mask_ext,
+  dynamic_state_tessellation_domain_origin_ext,
+  dynamic_state_rasterization_stream_ext,
+  dynamic_state_conservative_rasterization_mode_ext,
+  dynamic_state_extra_primitive_overestimation_size_ext,
+  dynamic_state_depth_clip_enable_ext,
+  dynamic_state_sample_locations_enable_ext,
+  dynamic_state_color_blend_advanced_ext,
+  dynamic_state_provoking_vertex_mode_ext,
+  dynamic_state_line_rasterization_mode_ext,
+  dynamic_state_line_stipple_enable_ext,
+  dynamic_state_depth_clip_negative_one_to_one_ext,
+  dynamic_state_viewport_w_scaling_enable_nv,
+  dynamic_state_viewport_swizzle_nv,
+  dynamic_state_coverage_to_color_enable_nv,
+  dynamic_state_coverage_to_color_location_nv,
+  dynamic_state_coverage_modulation_mode_nv,
+  dynamic_state_coverage_modulation_table_enable_nv,
+  dynamic_state_coverage_modulation_table_nv,
+  dynamic_state_shading_rate_image_enable_nv,
+  dynamic_state_representative_fragment_test_enable_nv,
+  dynamic_state_coverage_reduction_mode_nv,
+  dynamic_state_attachment_feedback_loop_enable_ext,
+  dynamic_state_depth_clamp_range_ext,
+  AttachmentLoadOp,
+  attachment_load_op_load,
+  attachment_load_op_clear,
+  attachment_load_op_dont_care,
+  attachment_load_op_none,
+  AttachmentStoreOp,
+  attachment_store_op_store,
+  attachment_store_op_dont_care,
+  attachment_store_op_none,
+  AccelerationStructureTypeKHR,
+  acceleration_structure_type_top_level_khr,
+  acceleration_structure_type_bottom_level_khr,
+  acceleration_structure_type_generic_khr,
+  acceleration_structure_type_opacity_micromap_khr,
+  GeometryTypeKHR,
+  geometry_type_triangles_khr,
+  geometry_type_aabbs_khr,
+  geometry_type_instances_khr,
+  geometry_type_spheres_nv,
+  geometry_type_linear_swept_spheres_nv,
+  geometry_type_dense_geometry_format_triangles_amdx,
+  geometry_type_micromap_khr,
+  BuildAccelerationStructureModeKHR,
+  build_acceleration_structure_mode_build_khr,
+  build_acceleration_structure_mode_update_khr,
+  RayTracingShaderGroupTypeKHR,
+  ray_tracing_shader_group_type_general_khr,
+  ray_tracing_shader_group_type_triangles_hit_group_khr,
+  ray_tracing_shader_group_type_procedural_hit_group_khr,
   PhysicalDeviceType,
   physical_device_type_other,
   physical_device_type_integrated_gpu,
@@ -374,9 +783,11 @@ export {
   physical_device_type_cpu,
   InstanceCreateFlagBits,
   InstanceCreateFlags,
+  instance_create_enumerate_portability_khr,
   DeviceQueueCreateFlagBits,
   DeviceQueueCreateFlags,
   device_queue_create_protected,
+  device_queue_create_internally_synchronized_khr,
   DeviceCreateFlagBits,
   DeviceCreateFlags,
   PipelineStageFlagBits,
@@ -399,6 +810,15 @@ export {
   pipeline_stage_all_graphics,
   pipeline_stage_all_commands,
   pipeline_stage_none,
+  pipeline_stage_transform_feedback_ext,
+  pipeline_stage_conditional_rendering_ext,
+  pipeline_stage_acceleration_structure_build_khr,
+  pipeline_stage_ray_tracing_shader_khr,
+  pipeline_stage_fragment_density_process_ext,
+  pipeline_stage_fragment_shading_rate_attachment_khr,
+  pipeline_stage_task_shader_ext,
+  pipeline_stage_mesh_shader_ext,
+  pipeline_stage_command_preprocess_ext,
   ShaderModuleCreateFlagBits,
   ShaderModuleCreateFlags,
   ShaderStageFlagBits,
@@ -411,12 +831,29 @@ export {
   shader_stage_compute,
   shader_stage_all_graphics,
   shader_stage_all,
+  shader_stage_raygen_khr,
+  shader_stage_any_hit_khr,
+  shader_stage_closest_hit_khr,
+  shader_stage_miss_khr,
+  shader_stage_intersection_khr,
+  shader_stage_callable_khr,
+  shader_stage_task_ext,
+  shader_stage_mesh_ext,
+  shader_stage_subpass_shading_huawei,
+  shader_stage_cluster_culling_huawei,
   DescriptorSetLayoutCreateFlagBits,
   DescriptorSetLayoutCreateFlags,
   descriptor_set_layout_create_update_after_bind_pool,
   descriptor_set_layout_create_push_descriptor,
+  descriptor_set_layout_create_descriptor_buffer_ext,
+  descriptor_set_layout_create_embedded_immutable_samplers_ext,
+  descriptor_set_layout_create_indirect_bindable_nv,
+  descriptor_set_layout_create_host_only_pool_ext,
+  descriptor_set_layout_create_per_stage_nv,
   PipelineLayoutCreateFlagBits,
   PipelineLayoutCreateFlags,
+  pipeline_layout_create_independent_sets_ext,
+  pipeline_layout_create_no_task_shader_khr,
   PipelineShaderStageCreateFlagBits,
   PipelineShaderStageCreateFlags,
   pipeline_shader_stage_create_allow_varying_subgroup_size,
@@ -432,10 +869,35 @@ export {
   pipeline_create_early_return_on_failure,
   pipeline_create_no_protected_access,
   pipeline_create_protected_access_only,
+  pipeline_create_ray_tracing_no_null_any_hit_shaders_khr,
+  pipeline_create_ray_tracing_no_null_closest_hit_shaders_khr,
+  pipeline_create_ray_tracing_no_null_miss_shaders_khr,
+  pipeline_create_ray_tracing_no_null_intersection_shaders_khr,
+  pipeline_create_ray_tracing_skip_triangles_khr,
+  pipeline_create_ray_tracing_skip_aabbs_khr,
+  pipeline_create_ray_tracing_shader_group_handle_capture_replay_khr,
+  pipeline_create_defer_compile_nv,
+  pipeline_create_rendering_fragment_density_map_attachment_ext,
+  pipeline_create_rendering_fragment_shading_rate_attachment_khr,
+  pipeline_create_capture_statistics_khr,
+  pipeline_create_capture_internal_representations_khr,
+  pipeline_create_indirect_bindable_nv,
+  pipeline_create_library_khr,
+  pipeline_create_descriptor_buffer_ext,
+  pipeline_create_retain_link_time_optimization_info_ext,
+  pipeline_create_link_time_optimization_ext,
+  pipeline_create_ray_tracing_allow_motion_nv,
+  pipeline_create_color_attachment_feedback_loop_ext,
+  pipeline_create_depth_stencil_attachment_feedback_loop_ext,
+  pipeline_create_ray_tracing_displacement_micromap_nv,
+  pipeline_create_ray_tracing_opacity_micromap_khr,
   DescriptorPoolCreateFlagBits,
   DescriptorPoolCreateFlags,
   descriptor_pool_create_free_descriptor_set,
   descriptor_pool_create_update_after_bind,
+  descriptor_pool_create_host_only_ext,
+  descriptor_pool_create_allow_overallocation_sets_nv,
+  descriptor_pool_create_allow_overallocation_pools_nv,
   BufferCreateFlagBits,
   BufferCreateFlags,
   buffer_create_sparse_binding,
@@ -443,6 +905,8 @@ export {
   buffer_create_sparse_aliased,
   buffer_create_protected,
   buffer_create_device_address_capture_replay,
+  buffer_create_descriptor_buffer_capture_replay_ext,
+  buffer_create_video_profile_independent_khr,
   BufferUsageFlagBits,
   BufferUsageFlags,
   buffer_usage_transfer_src,
@@ -455,6 +919,30 @@ export {
   buffer_usage_vertex_buffer,
   buffer_usage_indirect_buffer,
   buffer_usage_shader_device_address,
+  buffer_usage_video_decode_src_khr,
+  buffer_usage_video_decode_dst_khr,
+  buffer_usage_transform_feedback_buffer_ext,
+  buffer_usage_transform_feedback_counter_buffer_ext,
+  buffer_usage_conditional_rendering_ext,
+  buffer_usage_execution_graph_scratch_amdx,
+  buffer_usage_descriptor_heap_ext,
+  buffer_usage_acceleration_structure_build_input_read_only_khr,
+  buffer_usage_acceleration_structure_storage_khr,
+  buffer_usage_shader_binding_table_khr,
+  buffer_usage_video_encode_dst_khr,
+  buffer_usage_video_encode_src_khr,
+  buffer_usage_sampler_descriptor_buffer_ext,
+  buffer_usage_resource_descriptor_buffer_ext,
+  buffer_usage_push_descriptors_descriptor_buffer_ext,
+  buffer_usage_micromap_build_input_read_only_ext,
+  buffer_usage_micromap_storage_ext,
+  buffer_usage_tile_memory_qcom,
+  MemoryAllocateFlagBits,
+  MemoryAllocateFlags,
+  memory_allocate_device_mask,
+  memory_allocate_device_address,
+  memory_allocate_device_address_capture_replay,
+  memory_allocate_zero_initialize_ext,
   CommandPoolCreateFlagBits,
   CommandPoolCreateFlags,
   command_pool_create_transient,
@@ -476,11 +964,37 @@ export {
   query_pipeline_statistic_tessellation_control_shader_patches,
   query_pipeline_statistic_tessellation_evaluation_shader_invocations,
   query_pipeline_statistic_compute_shader_invocations,
+  query_pipeline_statistic_task_shader_invocations_ext,
+  query_pipeline_statistic_mesh_shader_invocations_ext,
+  query_pipeline_statistic_cluster_culling_shader_invocations_huawei,
   CommandBufferUsageFlagBits,
   CommandBufferUsageFlags,
   command_buffer_usage_one_time_submit,
   command_buffer_usage_render_pass_continue,
   command_buffer_usage_simultaneous_use,
+  ImageCreateFlagBits,
+  ImageCreateFlags,
+  image_create_sparse_binding,
+  image_create_sparse_residency,
+  image_create_sparse_aliased,
+  image_create_mutable_format,
+  image_create_cube_compatible,
+  image_create_alias,
+  image_create_split_instance_bind_regions,
+  image_create_2d_array_compatible,
+  image_create_block_texel_view_compatible,
+  image_create_extended_usage,
+  image_create_protected,
+  image_create_disjoint,
+  image_create_corner_sampled_nv,
+  image_create_descriptor_heap_capture_replay_ext,
+  image_create_sample_locations_compatible_depth_ext,
+  image_create_subsampled_ext,
+  image_create_multisampled_render_to_single_sampled_ext,
+  image_create_2d_view_compatible_ext,
+  image_create_video_profile_independent_khr,
+  image_create_fragment_density_map_offset_ext,
+  image_create_alias_single_layer_descriptor_khr,
   SampleCountFlagBits,
   SampleCountFlags,
   sample_count_1,
@@ -490,6 +1004,253 @@ export {
   sample_count_16,
   sample_count_32,
   sample_count_64,
+  ImageUsageFlagBits,
+  ImageUsageFlags,
+  image_usage_transfer_src,
+  image_usage_transfer_dst,
+  image_usage_sampled,
+  image_usage_storage,
+  image_usage_color_attachment,
+  image_usage_depth_stencil_attachment,
+  image_usage_transient_attachment,
+  image_usage_input_attachment,
+  image_usage_host_transfer,
+  image_usage_video_decode_dst_khr,
+  image_usage_video_decode_src_khr,
+  image_usage_video_decode_dpb_khr,
+  image_usage_fragment_density_map_ext,
+  image_usage_fragment_shading_rate_attachment_khr,
+  image_usage_video_encode_dst_khr,
+  image_usage_video_encode_src_khr,
+  image_usage_video_encode_dpb_khr,
+  image_usage_attachment_feedback_loop_ext,
+  image_usage_invocation_mask_huawei,
+  image_usage_sample_weight_qcom,
+  image_usage_sample_block_match_qcom,
+  image_usage_tensor_aliasing_arm,
+  image_usage_tile_memory_qcom,
+  image_usage_video_encode_quantization_delta_map_khr,
+  image_usage_video_encode_emphasis_map_khr,
+  ImageAspectFlagBits,
+  ImageAspectFlags,
+  image_aspect_color,
+  image_aspect_depth,
+  image_aspect_stencil,
+  image_aspect_metadata,
+  image_aspect_plane_0,
+  image_aspect_plane_1,
+  image_aspect_plane_2,
+  image_aspect_none,
+  image_aspect_memory_plane_0_ext,
+  image_aspect_memory_plane_1_ext,
+  image_aspect_memory_plane_2_ext,
+  image_aspect_memory_plane_3_ext,
+  ImageViewCreateFlagBits,
+  ImageViewCreateFlags,
+  image_view_create_fragment_density_map_dynamic_ext,
+  image_view_create_descriptor_buffer_capture_replay_ext,
+  image_view_create_fragment_density_map_deferred_ext,
+  SamplerCreateFlagBits,
+  SamplerCreateFlags,
+  sampler_create_subsampled_ext,
+  sampler_create_subsampled_coarse_reconstruction_ext,
+  sampler_create_descriptor_buffer_capture_replay_ext,
+  sampler_create_non_seamless_cube_map_ext,
+  sampler_create_image_processing_qcom,
+  PipelineStageFlagBits2,
+  PipelineStageFlags2,
+  pipeline_stage_2_none,
+  pipeline_stage_2_top_of_pipe,
+  pipeline_stage_2_draw_indirect,
+  pipeline_stage_2_vertex_input,
+  pipeline_stage_2_vertex_shader,
+  pipeline_stage_2_tessellation_control_shader,
+  pipeline_stage_2_tessellation_evaluation_shader,
+  pipeline_stage_2_geometry_shader,
+  pipeline_stage_2_fragment_shader,
+  pipeline_stage_2_early_fragment_tests,
+  pipeline_stage_2_late_fragment_tests,
+  pipeline_stage_2_color_attachment_output,
+  pipeline_stage_2_compute_shader,
+  pipeline_stage_2_all_transfer,
+  pipeline_stage_2_bottom_of_pipe,
+  pipeline_stage_2_host,
+  pipeline_stage_2_all_graphics,
+  pipeline_stage_2_all_commands,
+  pipeline_stage_2_copy,
+  pipeline_stage_2_resolve,
+  pipeline_stage_2_blit,
+  pipeline_stage_2_clear,
+  pipeline_stage_2_index_input,
+  pipeline_stage_2_vertex_attribute_input,
+  pipeline_stage_2_pre_rasterization_shaders,
+  pipeline_stage_2_video_decode_khr,
+  pipeline_stage_2_video_encode_khr,
+  pipeline_stage_2_transform_feedback_ext,
+  pipeline_stage_2_conditional_rendering_ext,
+  pipeline_stage_2_command_preprocess_ext,
+  pipeline_stage_2_fragment_shading_rate_attachment_khr,
+  pipeline_stage_2_acceleration_structure_build_khr,
+  pipeline_stage_2_ray_tracing_shader_khr,
+  pipeline_stage_2_fragment_density_process_ext,
+  pipeline_stage_2_task_shader_ext,
+  pipeline_stage_2_mesh_shader_ext,
+  pipeline_stage_2_subpass_shader_huawei,
+  pipeline_stage_2_invocation_mask_huawei,
+  pipeline_stage_2_acceleration_structure_copy_khr,
+  pipeline_stage_2_micromap_build_ext,
+  pipeline_stage_2_cluster_culling_shader_huawei,
+  pipeline_stage_2_optical_flow_nv,
+  pipeline_stage_2_convert_cooperative_vector_matrix_nv,
+  pipeline_stage_2_data_graph_arm,
+  pipeline_stage_2_copy_indirect_khr,
+  pipeline_stage_2_memory_decompression_ext,
+  AccessFlagBits2,
+  AccessFlags2,
+  access_2_none,
+  access_2_indirect_command_read,
+  access_2_index_read,
+  access_2_vertex_attribute_read,
+  access_2_uniform_read,
+  access_2_input_attachment_read,
+  access_2_shader_read,
+  access_2_shader_write,
+  access_2_color_attachment_read,
+  access_2_color_attachment_write,
+  access_2_depth_stencil_attachment_read,
+  access_2_depth_stencil_attachment_write,
+  access_2_transfer_read,
+  access_2_transfer_write,
+  access_2_host_read,
+  access_2_host_write,
+  access_2_memory_read,
+  access_2_memory_write,
+  access_2_shader_sampled_read,
+  access_2_shader_storage_read,
+  access_2_shader_storage_write,
+  access_2_video_decode_read_khr,
+  access_2_video_decode_write_khr,
+  access_2_sampler_heap_read_ext,
+  access_2_resource_heap_read_ext,
+  access_2_video_encode_read_khr,
+  access_2_video_encode_write_khr,
+  access_2_shader_tile_attachment_read_qcom,
+  access_2_shader_tile_attachment_write_qcom,
+  access_2_transform_feedback_write_ext,
+  access_2_transform_feedback_counter_read_ext,
+  access_2_transform_feedback_counter_write_ext,
+  access_2_conditional_rendering_read_ext,
+  access_2_command_preprocess_read_ext,
+  access_2_command_preprocess_write_ext,
+  access_2_fragment_shading_rate_attachment_read_khr,
+  access_2_acceleration_structure_read_khr,
+  access_2_acceleration_structure_write_khr,
+  access_2_fragment_density_map_read_ext,
+  access_2_color_attachment_read_noncoherent_ext,
+  access_2_descriptor_buffer_read_ext,
+  access_2_invocation_mask_read_huawei,
+  access_2_shader_binding_table_read_khr,
+  access_2_micromap_read_ext,
+  access_2_micromap_write_ext,
+  access_2_optical_flow_read_nv,
+  access_2_optical_flow_write_nv,
+  access_2_data_graph_read_arm,
+  access_2_data_graph_write_arm,
+  access_2_memory_decompression_read_ext,
+  access_2_memory_decompression_write_ext,
+  DependencyFlagBits,
+  DependencyFlags,
+  dependency_by_region,
+  dependency_device_group,
+  dependency_view_local,
+  dependency_feedback_loop_ext,
+  dependency_queue_family_ownership_transfer_use_all_stages_khr,
+  dependency_asymmetric_event_khr,
+  PipelineVertexInputStateCreateFlagBits,
+  PipelineVertexInputStateCreateFlags,
+  PipelineInputAssemblyStateCreateFlagBits,
+  PipelineInputAssemblyStateCreateFlags,
+  PipelineTessellationStateCreateFlagBits,
+  PipelineTessellationStateCreateFlags,
+  PipelineViewportStateCreateFlagBits,
+  PipelineViewportStateCreateFlags,
+  PipelineRasterizationStateCreateFlagBits,
+  PipelineRasterizationStateCreateFlags,
+  CullModeFlagBits,
+  CullModeFlags,
+  cull_mode_none,
+  cull_mode_front,
+  cull_mode_back,
+  cull_mode_front_and_back,
+  PipelineMultisampleStateCreateFlagBits,
+  PipelineMultisampleStateCreateFlags,
+  PipelineDepthStencilStateCreateFlagBits,
+  PipelineDepthStencilStateCreateFlags,
+  pipeline_depth_stencil_state_create_rasterization_order_attachment_depth_access_ext,
+  pipeline_depth_stencil_state_create_rasterization_order_attachment_stencil_access_ext,
+  ColorComponentFlagBits,
+  ColorComponentFlags,
+  color_component_r,
+  color_component_g,
+  color_component_b,
+  color_component_a,
+  PipelineColorBlendStateCreateFlagBits,
+  PipelineColorBlendStateCreateFlags,
+  pipeline_color_blend_state_create_rasterization_order_attachment_access_ext,
+  PipelineDynamicStateCreateFlagBits,
+  PipelineDynamicStateCreateFlags,
+  ResolveModeFlagBits,
+  ResolveModeFlags,
+  resolve_mode_none,
+  resolve_mode_sample_zero,
+  resolve_mode_average,
+  resolve_mode_min,
+  resolve_mode_max,
+  resolve_mode_external_format_downsample_android,
+  resolve_mode_custom_ext,
+  RenderingFlagBits,
+  RenderingFlags,
+  rendering_contents_secondary_command_buffers,
+  rendering_suspending,
+  rendering_resuming,
+  rendering_enable_legacy_dithering_ext,
+  rendering_contents_inline_khr,
+  rendering_per_layer_fragment_density_valve,
+  rendering_fragment_region_ext,
+  rendering_custom_resolve_ext,
+  rendering_local_read_concurrent_access_control_khr,
+  AccelerationStructureCreateFlagBitsKHR,
+  AccelerationStructureCreateFlagsKHR,
+  acceleration_structure_create_device_address_capture_replay_khr,
+  acceleration_structure_create_descriptor_buffer_capture_replay_ext,
+  acceleration_structure_create_motion_nv,
+  GeometryFlagBitsKHR,
+  GeometryFlagsKHR,
+  geometry_opaque_khr,
+  geometry_no_duplicate_any_hit_invocation_khr,
+  BuildAccelerationStructureFlagBitsKHR,
+  BuildAccelerationStructureFlagsKHR,
+  build_acceleration_structure_allow_update_khr,
+  build_acceleration_structure_allow_compaction_khr,
+  build_acceleration_structure_prefer_fast_trace_khr,
+  build_acceleration_structure_prefer_fast_build_khr,
+  build_acceleration_structure_low_memory_khr,
+  build_acceleration_structure_motion_nv,
+  build_acceleration_structure_allow_opacity_micromap_data_update_ext,
+  build_acceleration_structure_allow_displacement_micromap_update_nv,
+  build_acceleration_structure_allow_data_access_khr,
+  build_acceleration_structure_allow_cluster_opacity_micromaps_nv,
+  build_acceleration_structure_allow_opacity_micromap_update_khr,
+  build_acceleration_structure_allow_disable_opacity_micromaps_khr,
+  build_acceleration_structure_micromap_lossy_khr,
+  GeometryInstanceFlagBitsKHR,
+  GeometryInstanceFlagsKHR,
+  geometry_instance_triangle_facing_cull_disable_khr,
+  geometry_instance_triangle_flip_facing_khr,
+  geometry_instance_force_opaque_khr,
+  geometry_instance_force_no_opaque_khr,
+  geometry_instance_force_opacity_micromap_2_state_khr,
+  geometry_instance_disable_opacity_micromaps_khr,
   QueueFlagBits,
   QueueFlags,
   queue_graphics,
@@ -497,6 +1258,10 @@ export {
   queue_transfer,
   queue_sparse_binding,
   queue_protected,
+  queue_video_decode_khr,
+  queue_video_encode_khr,
+  queue_optical_flow_nv,
+  queue_data_graph_arm,
   MemoryPropertyFlagBits,
   MemoryPropertyFlags,
   memory_property_device_local,
@@ -505,15 +1270,26 @@ export {
   memory_property_host_cached,
   memory_property_lazily_allocated,
   memory_property_protected,
+  memory_property_device_coherent_amd,
+  memory_property_device_uncached_amd,
+  memory_property_rdma_capable_nv,
   MemoryHeapFlagBits,
   MemoryHeapFlags,
   memory_heap_device_local,
   memory_heap_multi_instance,
+  memory_heap_tile_memory_qcom,
   ApplicationInfo,
   InstanceCreateInfo,
   DeviceQueueCreateInfo,
   PhysicalDeviceFeatures,
+  PhysicalDeviceAccelerationStructureFeaturesKHR,
+  PhysicalDeviceRayTracingPipelineFeaturesKHR,
+  PhysicalDeviceBufferDeviceAddressFeatures,
+  PhysicalDeviceSynchronization2Features,
+  PhysicalDeviceUnifiedImageLayoutsFeaturesKHR,
+  PhysicalDeviceDynamicRenderingFeatures,
   DeviceCreateInfo,
+  DeviceCreateInfoNext,
   SubmitInfo,
   ShaderModuleCreateInfo,
   DescriptorSetLayoutBinding,
@@ -529,23 +1305,88 @@ export {
   DescriptorSetAllocateInfo,
   DescriptorImageInfo,
   DescriptorBufferInfo,
+  WriteDescriptorSetAccelerationStructureKHR,
   WriteDescriptorSet,
+  WriteDescriptorSetNext,
   CopyDescriptorSet,
   BufferCreateInfo,
+  MemoryAllocateFlagsInfo,
   MemoryAllocateInfo,
+  MemoryAllocateInfoNext,
   CommandPoolCreateInfo,
   CommandBufferAllocateInfo,
   CommandBufferInheritanceInfo,
   CommandBufferBeginInfo,
+  Extent3D,
+  ImageCreateInfo,
+  ComponentMapping,
+  ImageSubresourceRange,
+  ImageViewCreateInfo,
+  SamplerCreateInfo,
+  MemoryBarrier2,
+  BufferMemoryBarrier2,
+  ImageMemoryBarrier2,
+  DependencyInfo,
+  BufferCopy,
+  ImageSubresourceLayers,
+  Offset3D,
+  ImageCopy,
+  BufferImageCopy,
+  VertexInputBindingDescription,
+  VertexInputAttributeDescription,
+  PipelineVertexInputStateCreateInfo,
+  PipelineInputAssemblyStateCreateInfo,
+  PipelineTessellationStateCreateInfo,
+  Viewport,
+  Offset2D,
+  Extent2D,
+  Rect2D,
+  PipelineViewportStateCreateInfo,
+  PipelineRasterizationStateCreateInfo,
+  PipelineMultisampleStateCreateInfo,
+  StencilOpState,
+  PipelineDepthStencilStateCreateInfo,
+  PipelineColorBlendAttachmentState,
+  PipelineColorBlendStateCreateInfo,
+  PipelineDynamicStateCreateInfo,
+  PipelineRenderingCreateInfo,
+  GraphicsPipelineCreateInfo,
+  GraphicsPipelineCreateInfoNext,
+  ClearColorValue,
+  ClearDepthStencilValue,
+  ClearValue,
+  RenderingAttachmentInfo,
+  RenderingInfo,
+  BufferDeviceAddressInfo,
+  AccelerationStructureCreateInfoKHR,
+  AccelerationStructureGeometryTrianglesDataKHR,
+  AccelerationStructureGeometryAabbsDataKHR,
+  AccelerationStructureGeometryInstancesDataKHR,
+  AccelerationStructureGeometryDataKHR,
+  AccelerationStructureGeometryKHR,
+  AccelerationStructureBuildGeometryInfoKHR,
+  AccelerationStructureBuildRangeInfoKHR,
+  RayTracingShaderGroupCreateInfoKHR,
+  PipelineLibraryCreateInfoKHR,
+  RayTracingPipelineInterfaceCreateInfoKHR,
+  RayTracingPipelineCreateInfoKHR,
+  StridedDeviceAddressRegionKHR,
+  TransformMatrixKHR,
+  AccelerationStructureInstanceKHR,
   PhysicalDeviceLimits,
   PhysicalDeviceSparseProperties,
   PhysicalDeviceProperties,
-  Extent3D,
   QueueFamilyProperties,
   MemoryType,
   MemoryHeap,
   PhysicalDeviceMemoryProperties,
   MemoryRequirements,
+  ExtensionProperties,
+  PhysicalDeviceFeatures2,
+  PhysicalDeviceAccelerationStructurePropertiesKHR,
+  PhysicalDeviceRayTracingPipelinePropertiesKHR,
+  PhysicalDeviceProperties2,
+  AccelerationStructureBuildSizesInfoKHR,
   create_instance,
   enumerate_physical_devices,
   get_physical_device_properties,
@@ -573,10 +1414,55 @@ export {
   cmd_bind_pipeline,
   cmd_bind_descriptor_sets,
   cmd_dispatch,
+  enumerate_device_extension_properties,
+  get_physical_device_features_2,
+  get_physical_device_acceleration_structure_features_khr,
+  get_physical_device_ray_tracing_pipeline_features_khr,
+  get_physical_device_buffer_device_address_features,
+  get_physical_device_synchronization_2_features,
+  get_physical_device_unified_image_layouts_features_khr,
+  get_physical_device_dynamic_rendering_features,
+  get_physical_device_properties_2,
+  get_physical_device_acceleration_structure_properties_khr,
+  get_physical_device_ray_tracing_pipeline_properties_khr,
+  device_wait_idle,
+  create_image,
+  get_image_memory_requirements,
+  bind_image_memory,
+  create_image_view,
+  create_sampler,
+  cmd_pipeline_barrier_2,
+  cmd_copy_buffer,
+  cmd_copy_image,
+  cmd_copy_buffer_to_image,
+  cmd_copy_image_to_buffer,
+  create_graphics_pipelines,
+  cmd_begin_rendering,
+  cmd_end_rendering,
+  cmd_set_viewport,
+  cmd_set_scissor,
+  cmd_bind_vertex_buffers,
+  cmd_bind_index_buffer,
+  cmd_draw,
+  cmd_draw_indexed,
+  get_buffer_device_address,
+  create_acceleration_structure_khr,
+  get_acceleration_structure_build_sizes_khr,
+  cmd_build_acceleration_structures_khr,
+  create_ray_tracing_pipelines_khr,
+  get_ray_tracing_shader_group_handles_khr,
+  cmd_trace_rays_khr,
+  write_memory_f32,
+  read_memory_f32,
+  write_memory_u32,
+  read_memory_u32,
+  write_memory_u8,
+  read_memory_u8,
+  write_memory_acceleration_structure_instance_khr,
 }
 
 import {
-  vulkan.base { Flags, flags, none, has, absent, only, words, make_api_version, VkResult, check }
+  vulkan.base { Flags, Flags64, flags, flags64, none, has, absent, only, words, make_api_version, VkResult, check }
 }
 
 #
@@ -585,6 +1471,83 @@ import {
 # Vulkan, as vk.xml has it. src/vulkan/generate.volute writes this file, and
 # doc/vulkan.md says how a name and a type here follow from one there.
 #
+#
+# Constants
+#
+max_physical_device_name_size = the(u32, 256);
+
+uuid_size = the(u32, 16);
+
+luid_size = the(u32, 8);
+
+max_extension_name_size = the(u32, 256);
+
+max_description_size = the(u32, 256);
+
+max_memory_types = the(u32, 32);
+
+max_memory_heaps = the(u32, 16);
+
+lod_clamp_none = the(f32, 1000.0);
+
+remaining_mip_levels = the(u32, 4294967295);
+
+remaining_array_layers = the(u32, 4294967295);
+
+remaining_3d_slices_ext = the(u32, 4294967295);
+
+whole_size = the(u64, 18446744073709551615);
+
+attachment_unused = the(u32, 4294967295);
+
+queue_family_ignored = the(u32, 4294967295);
+
+queue_family_external = the(u32, 4294967294);
+
+queue_family_foreign_ext = the(u32, 4294967293);
+
+subpass_external = the(u32, 4294967295);
+
+max_device_group_size = the(u32, 32);
+
+max_driver_name_size = the(u32, 256);
+
+max_driver_info_size = the(u32, 256);
+
+shader_unused_khr = the(u32, 4294967295);
+
+max_global_priority_size = the(u32, 16);
+
+max_shader_module_identifier_size_ext = the(u32, 32);
+
+max_pipeline_binary_key_size_khr = the(u32, 32);
+
+max_video_av1_references_per_frame_khr = the(u32, 7);
+
+max_video_vp9_references_per_frame_khr = the(u32, 3);
+
+shader_index_unused_amdx = the(u32, 4294967295);
+
+partitioned_acceleration_structure_partition_index_global_nv = the(u32, 4294967295);
+
+compressed_triangle_format_dgf1_byte_alignment_amdx = the(u32, 128);
+
+compressed_triangle_format_dgf1_byte_stride_amdx = the(u32, 128);
+
+max_physical_device_data_graph_operation_set_name_size_arm = the(u32, 128);
+
+data_graph_model_toolchain_version_length_qcom = the(u32, 3);
+
+compute_occupancy_priority_low_nv = the(f32, 0.25);
+
+compute_occupancy_priority_normal_nv = the(f32, 0.5);
+
+compute_occupancy_priority_high_nv = the(f32, 0.75);
+
+max_data_graph_tosa_name_size_arm = the(u32, 128);
+
+max_tensor_create_info_rolling_backing_wrap_count_arm = the(u32, 4);
+
 #
 # Handles
 #
@@ -620,17 +1583,30 @@ CommandPool = extern struct;
 
 CommandBuffer = extern struct;
 
-Semaphore = extern struct;
+Image = extern struct;
+
+ImageView = extern struct;
 
 Sampler = extern struct;
 
-ImageView = extern struct;
+AccelerationStructureKHR = extern struct;
+
+DeferredOperationKHR = extern struct;
+
+Semaphore = extern struct;
 
 BufferView = extern struct;
 
 RenderPass = extern struct;
 
 Framebuffer = extern struct;
+
+#
+# Addresses
+#
+# A place in a buffer, where Vulkan takes an address in device memory. What
+# reads the address holds the buffer. No buffer is no address.
+DeviceAddress = struct { buffer: Option(Buffer), offset: u64 };
 
 #
 # Enumerations
@@ -687,6 +1663,54 @@ pipeline_compile_required = VkResult { raw = 1000297000 };
 
 error_not_permitted = VkResult { raw = -1000174001 };
 
+error_surface_lost_khr = VkResult { raw = -1000000000 };
+
+error_native_window_in_use_khr = VkResult { raw = -1000000001 };
+
+suboptimal_khr = VkResult { raw = 1000001003 };
+
+error_out_of_date_khr = VkResult { raw = -1000001004 };
+
+error_incompatible_display_khr = VkResult { raw = -1000003001 };
+
+error_invalid_shader_nv = VkResult { raw = -1000012000 };
+
+error_image_usage_not_supported_khr = VkResult { raw = -1000023000 };
+
+error_video_picture_layout_not_supported_khr = VkResult { raw = -1000023001 };
+
+error_video_profile_operation_not_supported_khr = VkResult { raw = -1000023002 };
+
+error_video_profile_format_not_supported_khr = VkResult { raw = -1000023003 };
+
+error_video_profile_codec_not_supported_khr = VkResult { raw = -1000023004 };
+
+error_video_std_version_not_supported_khr = VkResult { raw = -1000023005 };
+
+error_invalid_drm_format_modifier_plane_layout_ext = VkResult { raw = -1000158000 };
+
+error_present_timing_queue_full_ext = VkResult { raw = -1000208000 };
+
+error_full_screen_exclusive_mode_lost_ext = VkResult { raw = -1000255000 };
+
+thread_idle_khr = VkResult { raw = 1000268000 };
+
+thread_done_khr = VkResult { raw = 1000268001 };
+
+operation_deferred_khr = VkResult { raw = 1000268002 };
+
+operation_not_deferred_khr = VkResult { raw = 1000268003 };
+
+error_invalid_video_std_parameters_khr = VkResult { raw = -1000299000 };
+
+error_compression_exhausted_ext = VkResult { raw = -1000338000 };
+
+incompatible_shader_binary_ext = VkResult { raw = 1000482000 };
+
+pipeline_binary_missing_khr = VkResult { raw = 1000483000 };
+
+error_not_enough_space_khr = VkResult { raw = -1000483000 };
+
 derive(Eq)
 PipelineBindPoint = struct { raw: i32 };
 
@@ -694,567 +1718,13 @@ pipeline_bind_point_graphics = PipelineBindPoint { raw = 0 };
 
 pipeline_bind_point_compute = PipelineBindPoint { raw = 1 };
 
-derive(Eq)
-StructureType = struct { raw: i32 };
+pipeline_bind_point_execution_graph_amdx = PipelineBindPoint { raw = 1000134000 };
 
-structure_type_application_info = StructureType { raw = 0 };
+pipeline_bind_point_ray_tracing_khr = PipelineBindPoint { raw = 1000165000 };
 
-structure_type_instance_create_info = StructureType { raw = 1 };
+pipeline_bind_point_subpass_shading_huawei = PipelineBindPoint { raw = 1000369003 };
 
-structure_type_device_queue_create_info = StructureType { raw = 2 };
-
-structure_type_device_create_info = StructureType { raw = 3 };
-
-structure_type_submit_info = StructureType { raw = 4 };
-
-structure_type_memory_allocate_info = StructureType { raw = 5 };
-
-structure_type_mapped_memory_range = StructureType { raw = 6 };
-
-structure_type_bind_sparse_info = StructureType { raw = 7 };
-
-structure_type_fence_create_info = StructureType { raw = 8 };
-
-structure_type_semaphore_create_info = StructureType { raw = 9 };
-
-structure_type_event_create_info = StructureType { raw = 10 };
-
-structure_type_query_pool_create_info = StructureType { raw = 11 };
-
-structure_type_buffer_create_info = StructureType { raw = 12 };
-
-structure_type_buffer_view_create_info = StructureType { raw = 13 };
-
-structure_type_image_create_info = StructureType { raw = 14 };
-
-structure_type_image_view_create_info = StructureType { raw = 15 };
-
-structure_type_shader_module_create_info = StructureType { raw = 16 };
-
-structure_type_pipeline_cache_create_info = StructureType { raw = 17 };
-
-structure_type_pipeline_shader_stage_create_info = StructureType { raw = 18 };
-
-structure_type_pipeline_vertex_input_state_create_info = StructureType { raw = 19 };
-
-structure_type_pipeline_input_assembly_state_create_info = StructureType { raw = 20 };
-
-structure_type_pipeline_tessellation_state_create_info = StructureType { raw = 21 };
-
-structure_type_pipeline_viewport_state_create_info = StructureType { raw = 22 };
-
-structure_type_pipeline_rasterization_state_create_info = StructureType { raw = 23 };
-
-structure_type_pipeline_multisample_state_create_info = StructureType { raw = 24 };
-
-structure_type_pipeline_depth_stencil_state_create_info = StructureType { raw = 25 };
-
-structure_type_pipeline_color_blend_state_create_info = StructureType { raw = 26 };
-
-structure_type_pipeline_dynamic_state_create_info = StructureType { raw = 27 };
-
-structure_type_graphics_pipeline_create_info = StructureType { raw = 28 };
-
-structure_type_compute_pipeline_create_info = StructureType { raw = 29 };
-
-structure_type_pipeline_layout_create_info = StructureType { raw = 30 };
-
-structure_type_sampler_create_info = StructureType { raw = 31 };
-
-structure_type_descriptor_set_layout_create_info = StructureType { raw = 32 };
-
-structure_type_descriptor_pool_create_info = StructureType { raw = 33 };
-
-structure_type_descriptor_set_allocate_info = StructureType { raw = 34 };
-
-structure_type_write_descriptor_set = StructureType { raw = 35 };
-
-structure_type_copy_descriptor_set = StructureType { raw = 36 };
-
-structure_type_framebuffer_create_info = StructureType { raw = 37 };
-
-structure_type_render_pass_create_info = StructureType { raw = 38 };
-
-structure_type_command_pool_create_info = StructureType { raw = 39 };
-
-structure_type_command_buffer_allocate_info = StructureType { raw = 40 };
-
-structure_type_command_buffer_inheritance_info = StructureType { raw = 41 };
-
-structure_type_command_buffer_begin_info = StructureType { raw = 42 };
-
-structure_type_render_pass_begin_info = StructureType { raw = 43 };
-
-structure_type_buffer_memory_barrier = StructureType { raw = 44 };
-
-structure_type_image_memory_barrier = StructureType { raw = 45 };
-
-structure_type_memory_barrier = StructureType { raw = 46 };
-
-structure_type_loader_instance_create_info = StructureType { raw = 47 };
-
-structure_type_loader_device_create_info = StructureType { raw = 48 };
-
-structure_type_bind_buffer_memory_info = StructureType { raw = 1000157000 };
-
-structure_type_bind_image_memory_info = StructureType { raw = 1000157001 };
-
-structure_type_memory_dedicated_requirements = StructureType { raw = 1000127000 };
-
-structure_type_memory_dedicated_allocate_info = StructureType { raw = 1000127001 };
-
-structure_type_memory_allocate_flags_info = StructureType { raw = 1000060000 };
-
-structure_type_device_group_command_buffer_begin_info = StructureType { raw = 1000060004 };
-
-structure_type_device_group_submit_info = StructureType { raw = 1000060005 };
-
-structure_type_device_group_bind_sparse_info = StructureType { raw = 1000060006 };
-
-structure_type_bind_buffer_memory_device_group_info = StructureType { raw = 1000060013 };
-
-structure_type_bind_image_memory_device_group_info = StructureType { raw = 1000060014 };
-
-structure_type_physical_device_group_properties = StructureType { raw = 1000070000 };
-
-structure_type_device_group_device_create_info = StructureType { raw = 1000070001 };
-
-structure_type_buffer_memory_requirements_info_2 = StructureType { raw = 1000146000 };
-
-structure_type_image_memory_requirements_info_2 = StructureType { raw = 1000146001 };
-
-structure_type_image_sparse_memory_requirements_info_2 = StructureType { raw = 1000146002 };
-
-structure_type_memory_requirements_2 = StructureType { raw = 1000146003 };
-
-structure_type_sparse_image_memory_requirements_2 = StructureType { raw = 1000146004 };
-
-structure_type_physical_device_features_2 = StructureType { raw = 1000059000 };
-
-structure_type_physical_device_properties_2 = StructureType { raw = 1000059001 };
-
-structure_type_format_properties_2 = StructureType { raw = 1000059002 };
-
-structure_type_image_format_properties_2 = StructureType { raw = 1000059003 };
-
-structure_type_physical_device_image_format_info_2 = StructureType { raw = 1000059004 };
-
-structure_type_queue_family_properties_2 = StructureType { raw = 1000059005 };
-
-structure_type_physical_device_memory_properties_2 = StructureType { raw = 1000059006 };
-
-structure_type_sparse_image_format_properties_2 = StructureType { raw = 1000059007 };
-
-structure_type_physical_device_sparse_image_format_info_2 = StructureType { raw = 1000059008 };
-
-structure_type_image_view_usage_create_info = StructureType { raw = 1000117002 };
-
-structure_type_protected_submit_info = StructureType { raw = 1000145000 };
-
-structure_type_physical_device_protected_memory_features = StructureType { raw = 1000145001 };
-
-structure_type_physical_device_protected_memory_properties = StructureType { raw = 1000145002 };
-
-structure_type_device_queue_info_2 = StructureType { raw = 1000145003 };
-
-structure_type_physical_device_external_image_format_info = StructureType { raw = 1000071000 };
-
-structure_type_external_image_format_properties = StructureType { raw = 1000071001 };
-
-structure_type_physical_device_external_buffer_info = StructureType { raw = 1000071002 };
-
-structure_type_external_buffer_properties = StructureType { raw = 1000071003 };
-
-structure_type_physical_device_id_properties = StructureType { raw = 1000071004 };
-
-structure_type_external_memory_buffer_create_info = StructureType { raw = 1000072000 };
-
-structure_type_external_memory_image_create_info = StructureType { raw = 1000072001 };
-
-structure_type_export_memory_allocate_info = StructureType { raw = 1000072002 };
-
-structure_type_physical_device_external_fence_info = StructureType { raw = 1000112000 };
-
-structure_type_external_fence_properties = StructureType { raw = 1000112001 };
-
-structure_type_export_fence_create_info = StructureType { raw = 1000113000 };
-
-structure_type_export_semaphore_create_info = StructureType { raw = 1000077000 };
-
-structure_type_physical_device_external_semaphore_info = StructureType { raw = 1000076000 };
-
-structure_type_external_semaphore_properties = StructureType { raw = 1000076001 };
-
-structure_type_physical_device_subgroup_properties = StructureType { raw = 1000094000 };
-
-structure_type_physical_device_16bit_storage_features = StructureType { raw = 1000083000 };
-
-structure_type_physical_device_variable_pointers_features = StructureType { raw = 1000120000 };
-
-structure_type_descriptor_update_template_create_info = StructureType { raw = 1000085000 };
-
-structure_type_physical_device_maintenance_3_properties = StructureType { raw = 1000168000 };
-
-structure_type_descriptor_set_layout_support = StructureType { raw = 1000168001 };
-
-structure_type_sampler_ycbcr_conversion_create_info = StructureType { raw = 1000156000 };
-
-structure_type_sampler_ycbcr_conversion_info = StructureType { raw = 1000156001 };
-
-structure_type_bind_image_plane_memory_info = StructureType { raw = 1000156002 };
-
-structure_type_image_plane_memory_requirements_info = StructureType { raw = 1000156003 };
-
-structure_type_physical_device_sampler_ycbcr_conversion_features = StructureType { raw = 1000156004 };
-
-structure_type_sampler_ycbcr_conversion_image_format_properties = StructureType { raw = 1000156005 };
-
-structure_type_device_group_render_pass_begin_info = StructureType { raw = 1000060003 };
-
-structure_type_physical_device_point_clipping_properties = StructureType { raw = 1000117000 };
-
-structure_type_render_pass_input_attachment_aspect_create_info = StructureType { raw = 1000117001 };
-
-structure_type_pipeline_tessellation_domain_origin_state_create_info = StructureType { raw = 1000117003 };
-
-structure_type_render_pass_multiview_create_info = StructureType { raw = 1000053000 };
-
-structure_type_physical_device_multiview_features = StructureType { raw = 1000053001 };
-
-structure_type_physical_device_multiview_properties = StructureType { raw = 1000053002 };
-
-structure_type_physical_device_shader_draw_parameters_features = StructureType { raw = 1000063000 };
-
-structure_type_physical_device_driver_properties = StructureType { raw = 1000196000 };
-
-structure_type_physical_device_vulkan_1_1_features = StructureType { raw = 49 };
-
-structure_type_physical_device_vulkan_1_1_properties = StructureType { raw = 50 };
-
-structure_type_physical_device_vulkan_1_2_features = StructureType { raw = 51 };
-
-structure_type_physical_device_vulkan_1_2_properties = StructureType { raw = 52 };
-
-structure_type_image_format_list_create_info = StructureType { raw = 1000147000 };
-
-structure_type_physical_device_vulkan_memory_model_features = StructureType { raw = 1000211000 };
-
-structure_type_physical_device_host_query_reset_features = StructureType { raw = 1000261000 };
-
-structure_type_physical_device_timeline_semaphore_features = StructureType { raw = 1000207000 };
-
-structure_type_physical_device_timeline_semaphore_properties = StructureType { raw = 1000207001 };
-
-structure_type_semaphore_type_create_info = StructureType { raw = 1000207002 };
-
-structure_type_timeline_semaphore_submit_info = StructureType { raw = 1000207003 };
-
-structure_type_semaphore_wait_info = StructureType { raw = 1000207004 };
-
-structure_type_semaphore_signal_info = StructureType { raw = 1000207005 };
-
-structure_type_physical_device_buffer_device_address_features = StructureType { raw = 1000257000 };
-
-structure_type_buffer_device_address_info = StructureType { raw = 1000244001 };
-
-structure_type_buffer_opaque_capture_address_create_info = StructureType { raw = 1000257002 };
-
-structure_type_memory_opaque_capture_address_allocate_info = StructureType { raw = 1000257003 };
-
-structure_type_device_memory_opaque_capture_address_info = StructureType { raw = 1000257004 };
-
-structure_type_physical_device_8bit_storage_features = StructureType { raw = 1000177000 };
-
-structure_type_physical_device_shader_atomic_int64_features = StructureType { raw = 1000180000 };
-
-structure_type_physical_device_shader_float16_int8_features = StructureType { raw = 1000082000 };
-
-structure_type_physical_device_float_controls_properties = StructureType { raw = 1000197000 };
-
-structure_type_descriptor_set_layout_binding_flags_create_info = StructureType { raw = 1000161000 };
-
-structure_type_physical_device_descriptor_indexing_features = StructureType { raw = 1000161001 };
-
-structure_type_physical_device_descriptor_indexing_properties = StructureType { raw = 1000161002 };
-
-structure_type_descriptor_set_variable_descriptor_count_allocate_info = StructureType { raw = 1000161003 };
-
-structure_type_descriptor_set_variable_descriptor_count_layout_support = StructureType { raw = 1000161004 };
-
-structure_type_physical_device_scalar_block_layout_features = StructureType { raw = 1000221000 };
-
-structure_type_physical_device_sampler_filter_minmax_properties = StructureType { raw = 1000130000 };
-
-structure_type_sampler_reduction_mode_create_info = StructureType { raw = 1000130001 };
-
-structure_type_physical_device_uniform_buffer_standard_layout_features = StructureType { raw = 1000253000 };
-
-structure_type_physical_device_shader_subgroup_extended_types_features = StructureType { raw = 1000175000 };
-
-structure_type_attachment_description_2 = StructureType { raw = 1000109000 };
-
-structure_type_attachment_reference_2 = StructureType { raw = 1000109001 };
-
-structure_type_subpass_description_2 = StructureType { raw = 1000109002 };
-
-structure_type_subpass_dependency_2 = StructureType { raw = 1000109003 };
-
-structure_type_render_pass_create_info_2 = StructureType { raw = 1000109004 };
-
-structure_type_subpass_begin_info = StructureType { raw = 1000109005 };
-
-structure_type_subpass_end_info = StructureType { raw = 1000109006 };
-
-structure_type_physical_device_depth_stencil_resolve_properties = StructureType { raw = 1000199000 };
-
-structure_type_subpass_description_depth_stencil_resolve = StructureType { raw = 1000199001 };
-
-structure_type_image_stencil_usage_create_info = StructureType { raw = 1000246000 };
-
-structure_type_physical_device_imageless_framebuffer_features = StructureType { raw = 1000108000 };
-
-structure_type_framebuffer_attachments_create_info = StructureType { raw = 1000108001 };
-
-structure_type_framebuffer_attachment_image_info = StructureType { raw = 1000108002 };
-
-structure_type_render_pass_attachment_begin_info = StructureType { raw = 1000108003 };
-
-structure_type_physical_device_separate_depth_stencil_layouts_features = StructureType { raw = 1000241000 };
-
-structure_type_attachment_reference_stencil_layout = StructureType { raw = 1000241001 };
-
-structure_type_attachment_description_stencil_layout = StructureType { raw = 1000241002 };
-
-structure_type_physical_device_vulkan_1_3_features = StructureType { raw = 53 };
-
-structure_type_physical_device_vulkan_1_3_properties = StructureType { raw = 54 };
-
-structure_type_physical_device_tool_properties = StructureType { raw = 1000245000 };
-
-structure_type_physical_device_private_data_features = StructureType { raw = 1000295000 };
-
-structure_type_device_private_data_create_info = StructureType { raw = 1000295001 };
-
-structure_type_private_data_slot_create_info = StructureType { raw = 1000295002 };
-
-structure_type_memory_barrier_2 = StructureType { raw = 1000314000 };
-
-structure_type_buffer_memory_barrier_2 = StructureType { raw = 1000314001 };
-
-structure_type_image_memory_barrier_2 = StructureType { raw = 1000314002 };
-
-structure_type_dependency_info = StructureType { raw = 1000314003 };
-
-structure_type_submit_info_2 = StructureType { raw = 1000314004 };
-
-structure_type_semaphore_submit_info = StructureType { raw = 1000314005 };
-
-structure_type_command_buffer_submit_info = StructureType { raw = 1000314006 };
-
-structure_type_physical_device_synchronization_2_features = StructureType { raw = 1000314007 };
-
-structure_type_copy_buffer_info_2 = StructureType { raw = 1000337000 };
-
-structure_type_copy_image_info_2 = StructureType { raw = 1000337001 };
-
-structure_type_copy_buffer_to_image_info_2 = StructureType { raw = 1000337002 };
-
-structure_type_copy_image_to_buffer_info_2 = StructureType { raw = 1000337003 };
-
-structure_type_buffer_copy_2 = StructureType { raw = 1000337006 };
-
-structure_type_image_copy_2 = StructureType { raw = 1000337007 };
-
-structure_type_buffer_image_copy_2 = StructureType { raw = 1000337009 };
-
-structure_type_physical_device_texture_compression_astc_hdr_features = StructureType { raw = 1000066000 };
-
-structure_type_format_properties_3 = StructureType { raw = 1000360000 };
-
-structure_type_physical_device_maintenance_4_features = StructureType { raw = 1000413000 };
-
-structure_type_physical_device_maintenance_4_properties = StructureType { raw = 1000413001 };
-
-structure_type_device_buffer_memory_requirements = StructureType { raw = 1000413002 };
-
-structure_type_device_image_memory_requirements = StructureType { raw = 1000413003 };
-
-structure_type_pipeline_creation_feedback_create_info = StructureType { raw = 1000192000 };
-
-structure_type_physical_device_shader_terminate_invocation_features = StructureType { raw = 1000215000 };
-
-structure_type_physical_device_shader_demote_to_helper_invocation_features = StructureType { raw = 1000276000 };
-
-structure_type_physical_device_pipeline_creation_cache_control_features = StructureType { raw = 1000297000 };
-
-structure_type_physical_device_zero_initialize_workgroup_memory_features = StructureType { raw = 1000325000 };
-
-structure_type_physical_device_image_robustness_features = StructureType { raw = 1000335000 };
-
-structure_type_physical_device_subgroup_size_control_properties = StructureType { raw = 1000225000 };
-
-structure_type_pipeline_shader_stage_required_subgroup_size_create_info = StructureType { raw = 1000225001 };
-
-structure_type_physical_device_subgroup_size_control_features = StructureType { raw = 1000225002 };
-
-structure_type_physical_device_inline_uniform_block_features = StructureType { raw = 1000138000 };
-
-structure_type_physical_device_inline_uniform_block_properties = StructureType { raw = 1000138001 };
-
-structure_type_write_descriptor_set_inline_uniform_block = StructureType { raw = 1000138002 };
-
-structure_type_descriptor_pool_inline_uniform_block_create_info = StructureType { raw = 1000138003 };
-
-structure_type_physical_device_shader_integer_dot_product_features = StructureType { raw = 1000280000 };
-
-structure_type_physical_device_shader_integer_dot_product_properties = StructureType { raw = 1000280001 };
-
-structure_type_physical_device_texel_buffer_alignment_properties = StructureType { raw = 1000281001 };
-
-structure_type_blit_image_info_2 = StructureType { raw = 1000337004 };
-
-structure_type_resolve_image_info_2 = StructureType { raw = 1000337005 };
-
-structure_type_image_blit_2 = StructureType { raw = 1000337008 };
-
-structure_type_image_resolve_2 = StructureType { raw = 1000337010 };
-
-structure_type_rendering_info = StructureType { raw = 1000044000 };
-
-structure_type_rendering_attachment_info = StructureType { raw = 1000044001 };
-
-structure_type_pipeline_rendering_create_info = StructureType { raw = 1000044002 };
-
-structure_type_physical_device_dynamic_rendering_features = StructureType { raw = 1000044003 };
-
-structure_type_command_buffer_inheritance_rendering_info = StructureType { raw = 1000044004 };
-
-structure_type_physical_device_vulkan_1_4_features = StructureType { raw = 55 };
-
-structure_type_physical_device_vulkan_1_4_properties = StructureType { raw = 56 };
-
-structure_type_device_queue_global_priority_create_info = StructureType { raw = 1000174000 };
-
-structure_type_physical_device_global_priority_query_features = StructureType { raw = 1000388000 };
-
-structure_type_queue_family_global_priority_properties = StructureType { raw = 1000388001 };
-
-structure_type_physical_device_index_type_uint8_features = StructureType { raw = 1000265000 };
-
-structure_type_memory_map_info = StructureType { raw = 1000271000 };
-
-structure_type_memory_unmap_info = StructureType { raw = 1000271001 };
-
-structure_type_physical_device_maintenance_5_features = StructureType { raw = 1000470000 };
-
-structure_type_physical_device_maintenance_5_properties = StructureType { raw = 1000470001 };
-
-structure_type_device_image_subresource_info = StructureType { raw = 1000470004 };
-
-structure_type_subresource_layout_2 = StructureType { raw = 1000338002 };
-
-structure_type_image_subresource_2 = StructureType { raw = 1000338003 };
-
-structure_type_buffer_usage_flags_2_create_info = StructureType { raw = 1000470006 };
-
-structure_type_physical_device_maintenance_6_features = StructureType { raw = 1000545000 };
-
-structure_type_physical_device_maintenance_6_properties = StructureType { raw = 1000545001 };
-
-structure_type_bind_memory_status = StructureType { raw = 1000545002 };
-
-structure_type_physical_device_host_image_copy_features = StructureType { raw = 1000270000 };
-
-structure_type_physical_device_host_image_copy_properties = StructureType { raw = 1000270001 };
-
-structure_type_memory_to_image_copy = StructureType { raw = 1000270002 };
-
-structure_type_image_to_memory_copy = StructureType { raw = 1000270003 };
-
-structure_type_copy_image_to_memory_info = StructureType { raw = 1000270004 };
-
-structure_type_copy_memory_to_image_info = StructureType { raw = 1000270005 };
-
-structure_type_host_image_layout_transition_info = StructureType { raw = 1000270006 };
-
-structure_type_copy_image_to_image_info = StructureType { raw = 1000270007 };
-
-structure_type_subresource_host_memcpy_size = StructureType { raw = 1000270008 };
-
-structure_type_host_image_copy_device_performance_query = StructureType { raw = 1000270009 };
-
-structure_type_physical_device_shader_subgroup_rotate_features = StructureType { raw = 1000416000 };
-
-structure_type_physical_device_shader_float_controls_2_features = StructureType { raw = 1000528000 };
-
-structure_type_physical_device_shader_expect_assume_features = StructureType { raw = 1000544000 };
-
-structure_type_pipeline_create_flags_2_create_info = StructureType { raw = 1000470005 };
-
-structure_type_physical_device_push_descriptor_properties = StructureType { raw = 1000080000 };
-
-structure_type_bind_descriptor_sets_info = StructureType { raw = 1000545003 };
-
-structure_type_push_constants_info = StructureType { raw = 1000545004 };
-
-structure_type_push_descriptor_set_info = StructureType { raw = 1000545005 };
-
-structure_type_push_descriptor_set_with_template_info = StructureType { raw = 1000545006 };
-
-structure_type_physical_device_pipeline_protected_access_features = StructureType { raw = 1000466000 };
-
-structure_type_pipeline_robustness_create_info = StructureType { raw = 1000068000 };
-
-structure_type_physical_device_pipeline_robustness_features = StructureType { raw = 1000068001 };
-
-structure_type_physical_device_pipeline_robustness_properties = StructureType { raw = 1000068002 };
-
-structure_type_physical_device_line_rasterization_features = StructureType { raw = 1000259000 };
-
-structure_type_pipeline_rasterization_line_state_create_info = StructureType { raw = 1000259001 };
-
-structure_type_physical_device_line_rasterization_properties = StructureType { raw = 1000259002 };
-
-structure_type_physical_device_vertex_attribute_divisor_properties = StructureType { raw = 1000525000 };
-
-structure_type_pipeline_vertex_input_divisor_state_create_info = StructureType { raw = 1000190001 };
-
-structure_type_physical_device_vertex_attribute_divisor_features = StructureType { raw = 1000190002 };
-
-structure_type_rendering_area_info = StructureType { raw = 1000470003 };
-
-structure_type_physical_device_dynamic_rendering_local_read_features = StructureType { raw = 1000232000 };
-
-structure_type_rendering_attachment_location_info = StructureType { raw = 1000232001 };
-
-structure_type_rendering_input_attachment_index_info = StructureType { raw = 1000232002 };
-
-derive(Eq)
-DescriptorType = struct { raw: i32 };
-
-descriptor_type_sampler = DescriptorType { raw = 0 };
-
-descriptor_type_combined_image_sampler = DescriptorType { raw = 1 };
-
-descriptor_type_sampled_image = DescriptorType { raw = 2 };
-
-descriptor_type_storage_image = DescriptorType { raw = 3 };
-
-descriptor_type_uniform_texel_buffer = DescriptorType { raw = 4 };
-
-descriptor_type_storage_texel_buffer = DescriptorType { raw = 5 };
-
-descriptor_type_uniform_buffer = DescriptorType { raw = 6 };
-
-descriptor_type_storage_buffer = DescriptorType { raw = 7 };
-
-descriptor_type_uniform_buffer_dynamic = DescriptorType { raw = 8 };
-
-descriptor_type_storage_buffer_dynamic = DescriptorType { raw = 9 };
-
-descriptor_type_input_attachment = DescriptorType { raw = 10 };
-
-descriptor_type_inline_uniform_block = DescriptorType { raw = 1000138000 };
+pipeline_bind_point_data_graph_arm = PipelineBindPoint { raw = 1000507000 };
 
 derive(Eq)
 ImageLayout = struct { raw: i32 };
@@ -1295,6 +1765,95 @@ image_layout_attachment_optimal = ImageLayout { raw = 1000314001 };
 
 image_layout_rendering_local_read = ImageLayout { raw = 1000232000 };
 
+image_layout_present_src_khr = ImageLayout { raw = 1000001002 };
+
+image_layout_video_decode_dst_khr = ImageLayout { raw = 1000024000 };
+
+image_layout_video_decode_src_khr = ImageLayout { raw = 1000024001 };
+
+image_layout_video_decode_dpb_khr = ImageLayout { raw = 1000024002 };
+
+image_layout_shared_present_khr = ImageLayout { raw = 1000111000 };
+
+image_layout_fragment_density_map_optimal_ext = ImageLayout { raw = 1000218000 };
+
+image_layout_fragment_shading_rate_attachment_optimal_khr = ImageLayout { raw = 1000164003 };
+
+image_layout_video_encode_dst_khr = ImageLayout { raw = 1000299000 };
+
+image_layout_video_encode_src_khr = ImageLayout { raw = 1000299001 };
+
+image_layout_video_encode_dpb_khr = ImageLayout { raw = 1000299002 };
+
+image_layout_attachment_feedback_loop_optimal_ext = ImageLayout { raw = 1000339000 };
+
+image_layout_tensor_aliasing_arm = ImageLayout { raw = 1000460000 };
+
+image_layout_video_encode_quantization_map_khr = ImageLayout { raw = 1000553000 };
+
+image_layout_zero_initialized_ext = ImageLayout { raw = 1000620000 };
+
+derive(Eq)
+IndexType = struct { raw: i32 };
+
+index_type_uint16 = IndexType { raw = 0 };
+
+index_type_uint32 = IndexType { raw = 1 };
+
+index_type_uint8 = IndexType { raw = 1000265000 };
+
+index_type_none_khr = IndexType { raw = 1000165000 };
+
+derive(Eq)
+AccelerationStructureBuildTypeKHR = struct { raw: i32 };
+
+acceleration_structure_build_type_host_khr = AccelerationStructureBuildTypeKHR { raw = 0 };
+
+acceleration_structure_build_type_device_khr = AccelerationStructureBuildTypeKHR { raw = 1 };
+
+acceleration_structure_build_type_host_or_device_khr = AccelerationStructureBuildTypeKHR { raw = 2 };
+
+derive(Eq)
+DescriptorType = struct { raw: i32 };
+
+descriptor_type_sampler = DescriptorType { raw = 0 };
+
+descriptor_type_combined_image_sampler = DescriptorType { raw = 1 };
+
+descriptor_type_sampled_image = DescriptorType { raw = 2 };
+
+descriptor_type_storage_image = DescriptorType { raw = 3 };
+
+descriptor_type_uniform_texel_buffer = DescriptorType { raw = 4 };
+
+descriptor_type_storage_texel_buffer = DescriptorType { raw = 5 };
+
+descriptor_type_uniform_buffer = DescriptorType { raw = 6 };
+
+descriptor_type_storage_buffer = DescriptorType { raw = 7 };
+
+descriptor_type_uniform_buffer_dynamic = DescriptorType { raw = 8 };
+
+descriptor_type_storage_buffer_dynamic = DescriptorType { raw = 9 };
+
+descriptor_type_input_attachment = DescriptorType { raw = 10 };
+
+descriptor_type_inline_uniform_block = DescriptorType { raw = 1000138000 };
+
+descriptor_type_acceleration_structure_khr = DescriptorType { raw = 1000150000 };
+
+descriptor_type_acceleration_structure_nv = DescriptorType { raw = 1000165000 };
+
+descriptor_type_sample_weight_image_qcom = DescriptorType { raw = 1000440000 };
+
+descriptor_type_block_match_image_qcom = DescriptorType { raw = 1000440001 };
+
+descriptor_type_tensor_arm = DescriptorType { raw = 1000460000 };
+
+descriptor_type_mutable_ext = DescriptorType { raw = 1000351000 };
+
+descriptor_type_partitioned_acceleration_structure_nv = DescriptorType { raw = 1000570000 };
+
 derive(Eq)
 SharingMode = struct { raw: i32 };
 
@@ -1308,6 +1867,1187 @@ CommandBufferLevel = struct { raw: i32 };
 command_buffer_level_primary = CommandBufferLevel { raw = 0 };
 
 command_buffer_level_secondary = CommandBufferLevel { raw = 1 };
+
+derive(Eq)
+ImageType = struct { raw: i32 };
+
+image_type_1d = ImageType { raw = 0 };
+
+image_type_2d = ImageType { raw = 1 };
+
+image_type_3d = ImageType { raw = 2 };
+
+derive(Eq)
+Format = struct { raw: i32 };
+
+format_undefined = Format { raw = 0 };
+
+format_r4g4_unorm_pack8 = Format { raw = 1 };
+
+format_r4g4b4a4_unorm_pack16 = Format { raw = 2 };
+
+format_b4g4r4a4_unorm_pack16 = Format { raw = 3 };
+
+format_r5g6b5_unorm_pack16 = Format { raw = 4 };
+
+format_b5g6r5_unorm_pack16 = Format { raw = 5 };
+
+format_r5g5b5a1_unorm_pack16 = Format { raw = 6 };
+
+format_b5g5r5a1_unorm_pack16 = Format { raw = 7 };
+
+format_a1r5g5b5_unorm_pack16 = Format { raw = 8 };
+
+format_r8_unorm = Format { raw = 9 };
+
+format_r8_snorm = Format { raw = 10 };
+
+format_r8_uscaled = Format { raw = 11 };
+
+format_r8_sscaled = Format { raw = 12 };
+
+format_r8_uint = Format { raw = 13 };
+
+format_r8_sint = Format { raw = 14 };
+
+format_r8_srgb = Format { raw = 15 };
+
+format_r8g8_unorm = Format { raw = 16 };
+
+format_r8g8_snorm = Format { raw = 17 };
+
+format_r8g8_uscaled = Format { raw = 18 };
+
+format_r8g8_sscaled = Format { raw = 19 };
+
+format_r8g8_uint = Format { raw = 20 };
+
+format_r8g8_sint = Format { raw = 21 };
+
+format_r8g8_srgb = Format { raw = 22 };
+
+format_r8g8b8_unorm = Format { raw = 23 };
+
+format_r8g8b8_snorm = Format { raw = 24 };
+
+format_r8g8b8_uscaled = Format { raw = 25 };
+
+format_r8g8b8_sscaled = Format { raw = 26 };
+
+format_r8g8b8_uint = Format { raw = 27 };
+
+format_r8g8b8_sint = Format { raw = 28 };
+
+format_r8g8b8_srgb = Format { raw = 29 };
+
+format_b8g8r8_unorm = Format { raw = 30 };
+
+format_b8g8r8_snorm = Format { raw = 31 };
+
+format_b8g8r8_uscaled = Format { raw = 32 };
+
+format_b8g8r8_sscaled = Format { raw = 33 };
+
+format_b8g8r8_uint = Format { raw = 34 };
+
+format_b8g8r8_sint = Format { raw = 35 };
+
+format_b8g8r8_srgb = Format { raw = 36 };
+
+format_r8g8b8a8_unorm = Format { raw = 37 };
+
+format_r8g8b8a8_snorm = Format { raw = 38 };
+
+format_r8g8b8a8_uscaled = Format { raw = 39 };
+
+format_r8g8b8a8_sscaled = Format { raw = 40 };
+
+format_r8g8b8a8_uint = Format { raw = 41 };
+
+format_r8g8b8a8_sint = Format { raw = 42 };
+
+format_r8g8b8a8_srgb = Format { raw = 43 };
+
+format_b8g8r8a8_unorm = Format { raw = 44 };
+
+format_b8g8r8a8_snorm = Format { raw = 45 };
+
+format_b8g8r8a8_uscaled = Format { raw = 46 };
+
+format_b8g8r8a8_sscaled = Format { raw = 47 };
+
+format_b8g8r8a8_uint = Format { raw = 48 };
+
+format_b8g8r8a8_sint = Format { raw = 49 };
+
+format_b8g8r8a8_srgb = Format { raw = 50 };
+
+format_a8b8g8r8_unorm_pack32 = Format { raw = 51 };
+
+format_a8b8g8r8_snorm_pack32 = Format { raw = 52 };
+
+format_a8b8g8r8_uscaled_pack32 = Format { raw = 53 };
+
+format_a8b8g8r8_sscaled_pack32 = Format { raw = 54 };
+
+format_a8b8g8r8_uint_pack32 = Format { raw = 55 };
+
+format_a8b8g8r8_sint_pack32 = Format { raw = 56 };
+
+format_a8b8g8r8_srgb_pack32 = Format { raw = 57 };
+
+format_a2r10g10b10_unorm_pack32 = Format { raw = 58 };
+
+format_a2r10g10b10_snorm_pack32 = Format { raw = 59 };
+
+format_a2r10g10b10_uscaled_pack32 = Format { raw = 60 };
+
+format_a2r10g10b10_sscaled_pack32 = Format { raw = 61 };
+
+format_a2r10g10b10_uint_pack32 = Format { raw = 62 };
+
+format_a2r10g10b10_sint_pack32 = Format { raw = 63 };
+
+format_a2b10g10r10_unorm_pack32 = Format { raw = 64 };
+
+format_a2b10g10r10_snorm_pack32 = Format { raw = 65 };
+
+format_a2b10g10r10_uscaled_pack32 = Format { raw = 66 };
+
+format_a2b10g10r10_sscaled_pack32 = Format { raw = 67 };
+
+format_a2b10g10r10_uint_pack32 = Format { raw = 68 };
+
+format_a2b10g10r10_sint_pack32 = Format { raw = 69 };
+
+format_r16_unorm = Format { raw = 70 };
+
+format_r16_snorm = Format { raw = 71 };
+
+format_r16_uscaled = Format { raw = 72 };
+
+format_r16_sscaled = Format { raw = 73 };
+
+format_r16_uint = Format { raw = 74 };
+
+format_r16_sint = Format { raw = 75 };
+
+format_r16_sfloat = Format { raw = 76 };
+
+format_r16g16_unorm = Format { raw = 77 };
+
+format_r16g16_snorm = Format { raw = 78 };
+
+format_r16g16_uscaled = Format { raw = 79 };
+
+format_r16g16_sscaled = Format { raw = 80 };
+
+format_r16g16_uint = Format { raw = 81 };
+
+format_r16g16_sint = Format { raw = 82 };
+
+format_r16g16_sfloat = Format { raw = 83 };
+
+format_r16g16b16_unorm = Format { raw = 84 };
+
+format_r16g16b16_snorm = Format { raw = 85 };
+
+format_r16g16b16_uscaled = Format { raw = 86 };
+
+format_r16g16b16_sscaled = Format { raw = 87 };
+
+format_r16g16b16_uint = Format { raw = 88 };
+
+format_r16g16b16_sint = Format { raw = 89 };
+
+format_r16g16b16_sfloat = Format { raw = 90 };
+
+format_r16g16b16a16_unorm = Format { raw = 91 };
+
+format_r16g16b16a16_snorm = Format { raw = 92 };
+
+format_r16g16b16a16_uscaled = Format { raw = 93 };
+
+format_r16g16b16a16_sscaled = Format { raw = 94 };
+
+format_r16g16b16a16_uint = Format { raw = 95 };
+
+format_r16g16b16a16_sint = Format { raw = 96 };
+
+format_r16g16b16a16_sfloat = Format { raw = 97 };
+
+format_r32_uint = Format { raw = 98 };
+
+format_r32_sint = Format { raw = 99 };
+
+format_r32_sfloat = Format { raw = 100 };
+
+format_r32g32_uint = Format { raw = 101 };
+
+format_r32g32_sint = Format { raw = 102 };
+
+format_r32g32_sfloat = Format { raw = 103 };
+
+format_r32g32b32_uint = Format { raw = 104 };
+
+format_r32g32b32_sint = Format { raw = 105 };
+
+format_r32g32b32_sfloat = Format { raw = 106 };
+
+format_r32g32b32a32_uint = Format { raw = 107 };
+
+format_r32g32b32a32_sint = Format { raw = 108 };
+
+format_r32g32b32a32_sfloat = Format { raw = 109 };
+
+format_r64_uint = Format { raw = 110 };
+
+format_r64_sint = Format { raw = 111 };
+
+format_r64_sfloat = Format { raw = 112 };
+
+format_r64g64_uint = Format { raw = 113 };
+
+format_r64g64_sint = Format { raw = 114 };
+
+format_r64g64_sfloat = Format { raw = 115 };
+
+format_r64g64b64_uint = Format { raw = 116 };
+
+format_r64g64b64_sint = Format { raw = 117 };
+
+format_r64g64b64_sfloat = Format { raw = 118 };
+
+format_r64g64b64a64_uint = Format { raw = 119 };
+
+format_r64g64b64a64_sint = Format { raw = 120 };
+
+format_r64g64b64a64_sfloat = Format { raw = 121 };
+
+format_b10g11r11_ufloat_pack32 = Format { raw = 122 };
+
+format_e5b9g9r9_ufloat_pack32 = Format { raw = 123 };
+
+format_d16_unorm = Format { raw = 124 };
+
+format_x8_d24_unorm_pack32 = Format { raw = 125 };
+
+format_d32_sfloat = Format { raw = 126 };
+
+format_s8_uint = Format { raw = 127 };
+
+format_d16_unorm_s8_uint = Format { raw = 128 };
+
+format_d24_unorm_s8_uint = Format { raw = 129 };
+
+format_d32_sfloat_s8_uint = Format { raw = 130 };
+
+format_bc1_rgb_unorm_block = Format { raw = 131 };
+
+format_bc1_rgb_srgb_block = Format { raw = 132 };
+
+format_bc1_rgba_unorm_block = Format { raw = 133 };
+
+format_bc1_rgba_srgb_block = Format { raw = 134 };
+
+format_bc2_unorm_block = Format { raw = 135 };
+
+format_bc2_srgb_block = Format { raw = 136 };
+
+format_bc3_unorm_block = Format { raw = 137 };
+
+format_bc3_srgb_block = Format { raw = 138 };
+
+format_bc4_unorm_block = Format { raw = 139 };
+
+format_bc4_snorm_block = Format { raw = 140 };
+
+format_bc5_unorm_block = Format { raw = 141 };
+
+format_bc5_snorm_block = Format { raw = 142 };
+
+format_bc6h_ufloat_block = Format { raw = 143 };
+
+format_bc6h_sfloat_block = Format { raw = 144 };
+
+format_bc7_unorm_block = Format { raw = 145 };
+
+format_bc7_srgb_block = Format { raw = 146 };
+
+format_etc2_r8g8b8_unorm_block = Format { raw = 147 };
+
+format_etc2_r8g8b8_srgb_block = Format { raw = 148 };
+
+format_etc2_r8g8b8a1_unorm_block = Format { raw = 149 };
+
+format_etc2_r8g8b8a1_srgb_block = Format { raw = 150 };
+
+format_etc2_r8g8b8a8_unorm_block = Format { raw = 151 };
+
+format_etc2_r8g8b8a8_srgb_block = Format { raw = 152 };
+
+format_eac_r11_unorm_block = Format { raw = 153 };
+
+format_eac_r11_snorm_block = Format { raw = 154 };
+
+format_eac_r11g11_unorm_block = Format { raw = 155 };
+
+format_eac_r11g11_snorm_block = Format { raw = 156 };
+
+format_astc_4x4_unorm_block = Format { raw = 157 };
+
+format_astc_4x4_srgb_block = Format { raw = 158 };
+
+format_astc_5x4_unorm_block = Format { raw = 159 };
+
+format_astc_5x4_srgb_block = Format { raw = 160 };
+
+format_astc_5x5_unorm_block = Format { raw = 161 };
+
+format_astc_5x5_srgb_block = Format { raw = 162 };
+
+format_astc_6x5_unorm_block = Format { raw = 163 };
+
+format_astc_6x5_srgb_block = Format { raw = 164 };
+
+format_astc_6x6_unorm_block = Format { raw = 165 };
+
+format_astc_6x6_srgb_block = Format { raw = 166 };
+
+format_astc_8x5_unorm_block = Format { raw = 167 };
+
+format_astc_8x5_srgb_block = Format { raw = 168 };
+
+format_astc_8x6_unorm_block = Format { raw = 169 };
+
+format_astc_8x6_srgb_block = Format { raw = 170 };
+
+format_astc_8x8_unorm_block = Format { raw = 171 };
+
+format_astc_8x8_srgb_block = Format { raw = 172 };
+
+format_astc_10x5_unorm_block = Format { raw = 173 };
+
+format_astc_10x5_srgb_block = Format { raw = 174 };
+
+format_astc_10x6_unorm_block = Format { raw = 175 };
+
+format_astc_10x6_srgb_block = Format { raw = 176 };
+
+format_astc_10x8_unorm_block = Format { raw = 177 };
+
+format_astc_10x8_srgb_block = Format { raw = 178 };
+
+format_astc_10x10_unorm_block = Format { raw = 179 };
+
+format_astc_10x10_srgb_block = Format { raw = 180 };
+
+format_astc_12x10_unorm_block = Format { raw = 181 };
+
+format_astc_12x10_srgb_block = Format { raw = 182 };
+
+format_astc_12x12_unorm_block = Format { raw = 183 };
+
+format_astc_12x12_srgb_block = Format { raw = 184 };
+
+format_g8b8g8r8_422_unorm = Format { raw = 1000156000 };
+
+format_b8g8r8g8_422_unorm = Format { raw = 1000156001 };
+
+format_g8_b8_r8_3plane_420_unorm = Format { raw = 1000156002 };
+
+format_g8_b8r8_2plane_420_unorm = Format { raw = 1000156003 };
+
+format_g8_b8_r8_3plane_422_unorm = Format { raw = 1000156004 };
+
+format_g8_b8r8_2plane_422_unorm = Format { raw = 1000156005 };
+
+format_g8_b8_r8_3plane_444_unorm = Format { raw = 1000156006 };
+
+format_r10x6_unorm_pack16 = Format { raw = 1000156007 };
+
+format_r10x6g10x6_unorm_2pack16 = Format { raw = 1000156008 };
+
+format_r10x6g10x6b10x6a10x6_unorm_4pack16 = Format { raw = 1000156009 };
+
+format_g10x6b10x6g10x6r10x6_422_unorm_4pack16 = Format { raw = 1000156010 };
+
+format_b10x6g10x6r10x6g10x6_422_unorm_4pack16 = Format { raw = 1000156011 };
+
+format_g10x6_b10x6_r10x6_3plane_420_unorm_3pack16 = Format { raw = 1000156012 };
+
+format_g10x6_b10x6r10x6_2plane_420_unorm_3pack16 = Format { raw = 1000156013 };
+
+format_g10x6_b10x6_r10x6_3plane_422_unorm_3pack16 = Format { raw = 1000156014 };
+
+format_g10x6_b10x6r10x6_2plane_422_unorm_3pack16 = Format { raw = 1000156015 };
+
+format_g10x6_b10x6_r10x6_3plane_444_unorm_3pack16 = Format { raw = 1000156016 };
+
+format_r12x4_unorm_pack16 = Format { raw = 1000156017 };
+
+format_r12x4g12x4_unorm_2pack16 = Format { raw = 1000156018 };
+
+format_r12x4g12x4b12x4a12x4_unorm_4pack16 = Format { raw = 1000156019 };
+
+format_g12x4b12x4g12x4r12x4_422_unorm_4pack16 = Format { raw = 1000156020 };
+
+format_b12x4g12x4r12x4g12x4_422_unorm_4pack16 = Format { raw = 1000156021 };
+
+format_g12x4_b12x4_r12x4_3plane_420_unorm_3pack16 = Format { raw = 1000156022 };
+
+format_g12x4_b12x4r12x4_2plane_420_unorm_3pack16 = Format { raw = 1000156023 };
+
+format_g12x4_b12x4_r12x4_3plane_422_unorm_3pack16 = Format { raw = 1000156024 };
+
+format_g12x4_b12x4r12x4_2plane_422_unorm_3pack16 = Format { raw = 1000156025 };
+
+format_g12x4_b12x4_r12x4_3plane_444_unorm_3pack16 = Format { raw = 1000156026 };
+
+format_g16b16g16r16_422_unorm = Format { raw = 1000156027 };
+
+format_b16g16r16g16_422_unorm = Format { raw = 1000156028 };
+
+format_g16_b16_r16_3plane_420_unorm = Format { raw = 1000156029 };
+
+format_g16_b16r16_2plane_420_unorm = Format { raw = 1000156030 };
+
+format_g16_b16_r16_3plane_422_unorm = Format { raw = 1000156031 };
+
+format_g16_b16r16_2plane_422_unorm = Format { raw = 1000156032 };
+
+format_g16_b16_r16_3plane_444_unorm = Format { raw = 1000156033 };
+
+format_g8_b8r8_2plane_444_unorm = Format { raw = 1000330000 };
+
+format_g10x6_b10x6r10x6_2plane_444_unorm_3pack16 = Format { raw = 1000330001 };
+
+format_g12x4_b12x4r12x4_2plane_444_unorm_3pack16 = Format { raw = 1000330002 };
+
+format_g16_b16r16_2plane_444_unorm = Format { raw = 1000330003 };
+
+format_a4r4g4b4_unorm_pack16 = Format { raw = 1000340000 };
+
+format_a4b4g4r4_unorm_pack16 = Format { raw = 1000340001 };
+
+format_astc_4x4_sfloat_block = Format { raw = 1000066000 };
+
+format_astc_5x4_sfloat_block = Format { raw = 1000066001 };
+
+format_astc_5x5_sfloat_block = Format { raw = 1000066002 };
+
+format_astc_6x5_sfloat_block = Format { raw = 1000066003 };
+
+format_astc_6x6_sfloat_block = Format { raw = 1000066004 };
+
+format_astc_8x5_sfloat_block = Format { raw = 1000066005 };
+
+format_astc_8x6_sfloat_block = Format { raw = 1000066006 };
+
+format_astc_8x8_sfloat_block = Format { raw = 1000066007 };
+
+format_astc_10x5_sfloat_block = Format { raw = 1000066008 };
+
+format_astc_10x6_sfloat_block = Format { raw = 1000066009 };
+
+format_astc_10x8_sfloat_block = Format { raw = 1000066010 };
+
+format_astc_10x10_sfloat_block = Format { raw = 1000066011 };
+
+format_astc_12x10_sfloat_block = Format { raw = 1000066012 };
+
+format_astc_12x12_sfloat_block = Format { raw = 1000066013 };
+
+format_a1b5g5r5_unorm_pack16 = Format { raw = 1000470000 };
+
+format_a8_unorm = Format { raw = 1000470001 };
+
+format_pvrtc1_2bpp_unorm_block_img = Format { raw = 1000054000 };
+
+format_pvrtc1_4bpp_unorm_block_img = Format { raw = 1000054001 };
+
+format_pvrtc2_2bpp_unorm_block_img = Format { raw = 1000054002 };
+
+format_pvrtc2_4bpp_unorm_block_img = Format { raw = 1000054003 };
+
+format_pvrtc1_2bpp_srgb_block_img = Format { raw = 1000054004 };
+
+format_pvrtc1_4bpp_srgb_block_img = Format { raw = 1000054005 };
+
+format_pvrtc2_2bpp_srgb_block_img = Format { raw = 1000054006 };
+
+format_pvrtc2_4bpp_srgb_block_img = Format { raw = 1000054007 };
+
+format_astc_3x3x3_unorm_block_ext = Format { raw = 1000288000 };
+
+format_astc_3x3x3_srgb_block_ext = Format { raw = 1000288001 };
+
+format_astc_3x3x3_sfloat_block_ext = Format { raw = 1000288002 };
+
+format_astc_4x3x3_unorm_block_ext = Format { raw = 1000288003 };
+
+format_astc_4x3x3_srgb_block_ext = Format { raw = 1000288004 };
+
+format_astc_4x3x3_sfloat_block_ext = Format { raw = 1000288005 };
+
+format_astc_4x4x3_unorm_block_ext = Format { raw = 1000288006 };
+
+format_astc_4x4x3_srgb_block_ext = Format { raw = 1000288007 };
+
+format_astc_4x4x3_sfloat_block_ext = Format { raw = 1000288008 };
+
+format_astc_4x4x4_unorm_block_ext = Format { raw = 1000288009 };
+
+format_astc_4x4x4_srgb_block_ext = Format { raw = 1000288010 };
+
+format_astc_4x4x4_sfloat_block_ext = Format { raw = 1000288011 };
+
+format_astc_5x4x4_unorm_block_ext = Format { raw = 1000288012 };
+
+format_astc_5x4x4_srgb_block_ext = Format { raw = 1000288013 };
+
+format_astc_5x4x4_sfloat_block_ext = Format { raw = 1000288014 };
+
+format_astc_5x5x4_unorm_block_ext = Format { raw = 1000288015 };
+
+format_astc_5x5x4_srgb_block_ext = Format { raw = 1000288016 };
+
+format_astc_5x5x4_sfloat_block_ext = Format { raw = 1000288017 };
+
+format_astc_5x5x5_unorm_block_ext = Format { raw = 1000288018 };
+
+format_astc_5x5x5_srgb_block_ext = Format { raw = 1000288019 };
+
+format_astc_5x5x5_sfloat_block_ext = Format { raw = 1000288020 };
+
+format_astc_6x5x5_unorm_block_ext = Format { raw = 1000288021 };
+
+format_astc_6x5x5_srgb_block_ext = Format { raw = 1000288022 };
+
+format_astc_6x5x5_sfloat_block_ext = Format { raw = 1000288023 };
+
+format_astc_6x6x5_unorm_block_ext = Format { raw = 1000288024 };
+
+format_astc_6x6x5_srgb_block_ext = Format { raw = 1000288025 };
+
+format_astc_6x6x5_sfloat_block_ext = Format { raw = 1000288026 };
+
+format_astc_6x6x6_unorm_block_ext = Format { raw = 1000288027 };
+
+format_astc_6x6x6_srgb_block_ext = Format { raw = 1000288028 };
+
+format_astc_6x6x6_sfloat_block_ext = Format { raw = 1000288029 };
+
+format_r8_bool_arm = Format { raw = 1000460000 };
+
+format_r16_sfloat_fpencoding_bfloat16_arm = Format { raw = 1000460001 };
+
+format_r8_sfloat_fpencoding_float8e4m3_arm = Format { raw = 1000460002 };
+
+format_r8_sfloat_fpencoding_float8e5m2_arm = Format { raw = 1000460003 };
+
+format_r16g16_sfixed5_nv = Format { raw = 1000464000 };
+
+format_r10x6_uint_pack16_arm = Format { raw = 1000609000 };
+
+format_r10x6g10x6_uint_2pack16_arm = Format { raw = 1000609001 };
+
+format_r10x6g10x6b10x6a10x6_uint_4pack16_arm = Format { raw = 1000609002 };
+
+format_r12x4_uint_pack16_arm = Format { raw = 1000609003 };
+
+format_r12x4g12x4_uint_2pack16_arm = Format { raw = 1000609004 };
+
+format_r12x4g12x4b12x4a12x4_uint_4pack16_arm = Format { raw = 1000609005 };
+
+format_r14x2_uint_pack16_arm = Format { raw = 1000609006 };
+
+format_r14x2g14x2_uint_2pack16_arm = Format { raw = 1000609007 };
+
+format_r14x2g14x2b14x2a14x2_uint_4pack16_arm = Format { raw = 1000609008 };
+
+format_r14x2_unorm_pack16_arm = Format { raw = 1000609009 };
+
+format_r14x2g14x2_unorm_2pack16_arm = Format { raw = 1000609010 };
+
+format_r14x2g14x2b14x2a14x2_unorm_4pack16_arm = Format { raw = 1000609011 };
+
+format_g14x2_b14x2r14x2_2plane_420_unorm_3pack16_arm = Format { raw = 1000609012 };
+
+format_g14x2_b14x2r14x2_2plane_422_unorm_3pack16_arm = Format { raw = 1000609013 };
+
+derive(Eq)
+ImageTiling = struct { raw: i32 };
+
+image_tiling_optimal = ImageTiling { raw = 0 };
+
+image_tiling_linear = ImageTiling { raw = 1 };
+
+image_tiling_drm_format_modifier_ext = ImageTiling { raw = 1000158000 };
+
+derive(Eq)
+ComponentSwizzle = struct { raw: i32 };
+
+component_swizzle_identity = ComponentSwizzle { raw = 0 };
+
+component_swizzle_zero = ComponentSwizzle { raw = 1 };
+
+component_swizzle_one = ComponentSwizzle { raw = 2 };
+
+component_swizzle_r = ComponentSwizzle { raw = 3 };
+
+component_swizzle_g = ComponentSwizzle { raw = 4 };
+
+component_swizzle_b = ComponentSwizzle { raw = 5 };
+
+component_swizzle_a = ComponentSwizzle { raw = 6 };
+
+derive(Eq)
+ImageViewType = struct { raw: i32 };
+
+image_view_type_1d = ImageViewType { raw = 0 };
+
+image_view_type_2d = ImageViewType { raw = 1 };
+
+image_view_type_3d = ImageViewType { raw = 2 };
+
+image_view_type_cube = ImageViewType { raw = 3 };
+
+image_view_type_1d_array = ImageViewType { raw = 4 };
+
+image_view_type_2d_array = ImageViewType { raw = 5 };
+
+image_view_type_cube_array = ImageViewType { raw = 6 };
+
+derive(Eq)
+Filter = struct { raw: i32 };
+
+filter_nearest = Filter { raw = 0 };
+
+filter_linear = Filter { raw = 1 };
+
+filter_cubic_ext = Filter { raw = 1000015000 };
+
+derive(Eq)
+SamplerMipmapMode = struct { raw: i32 };
+
+sampler_mipmap_mode_nearest = SamplerMipmapMode { raw = 0 };
+
+sampler_mipmap_mode_linear = SamplerMipmapMode { raw = 1 };
+
+derive(Eq)
+SamplerAddressMode = struct { raw: i32 };
+
+sampler_address_mode_repeat = SamplerAddressMode { raw = 0 };
+
+sampler_address_mode_mirrored_repeat = SamplerAddressMode { raw = 1 };
+
+sampler_address_mode_clamp_to_edge = SamplerAddressMode { raw = 2 };
+
+sampler_address_mode_clamp_to_border = SamplerAddressMode { raw = 3 };
+
+sampler_address_mode_mirror_clamp_to_edge = SamplerAddressMode { raw = 4 };
+
+derive(Eq)
+CompareOp = struct { raw: i32 };
+
+compare_op_never = CompareOp { raw = 0 };
+
+compare_op_less = CompareOp { raw = 1 };
+
+compare_op_equal = CompareOp { raw = 2 };
+
+compare_op_less_or_equal = CompareOp { raw = 3 };
+
+compare_op_greater = CompareOp { raw = 4 };
+
+compare_op_not_equal = CompareOp { raw = 5 };
+
+compare_op_greater_or_equal = CompareOp { raw = 6 };
+
+compare_op_always = CompareOp { raw = 7 };
+
+derive(Eq)
+BorderColor = struct { raw: i32 };
+
+border_color_float_transparent_black = BorderColor { raw = 0 };
+
+border_color_int_transparent_black = BorderColor { raw = 1 };
+
+border_color_float_opaque_black = BorderColor { raw = 2 };
+
+border_color_int_opaque_black = BorderColor { raw = 3 };
+
+border_color_float_opaque_white = BorderColor { raw = 4 };
+
+border_color_int_opaque_white = BorderColor { raw = 5 };
+
+border_color_float_custom_ext = BorderColor { raw = 1000287003 };
+
+border_color_int_custom_ext = BorderColor { raw = 1000287004 };
+
+derive(Eq)
+VertexInputRate = struct { raw: i32 };
+
+vertex_input_rate_vertex = VertexInputRate { raw = 0 };
+
+vertex_input_rate_instance = VertexInputRate { raw = 1 };
+
+derive(Eq)
+PrimitiveTopology = struct { raw: i32 };
+
+primitive_topology_point_list = PrimitiveTopology { raw = 0 };
+
+primitive_topology_line_list = PrimitiveTopology { raw = 1 };
+
+primitive_topology_line_strip = PrimitiveTopology { raw = 2 };
+
+primitive_topology_triangle_list = PrimitiveTopology { raw = 3 };
+
+primitive_topology_triangle_strip = PrimitiveTopology { raw = 4 };
+
+primitive_topology_triangle_fan = PrimitiveTopology { raw = 5 };
+
+primitive_topology_line_list_with_adjacency = PrimitiveTopology { raw = 6 };
+
+primitive_topology_line_strip_with_adjacency = PrimitiveTopology { raw = 7 };
+
+primitive_topology_triangle_list_with_adjacency = PrimitiveTopology { raw = 8 };
+
+primitive_topology_triangle_strip_with_adjacency = PrimitiveTopology { raw = 9 };
+
+primitive_topology_patch_list = PrimitiveTopology { raw = 10 };
+
+derive(Eq)
+PolygonMode = struct { raw: i32 };
+
+polygon_mode_fill = PolygonMode { raw = 0 };
+
+polygon_mode_line = PolygonMode { raw = 1 };
+
+polygon_mode_point = PolygonMode { raw = 2 };
+
+polygon_mode_fill_rectangle_nv = PolygonMode { raw = 1000153000 };
+
+derive(Eq)
+FrontFace = struct { raw: i32 };
+
+front_face_counter_clockwise = FrontFace { raw = 0 };
+
+front_face_clockwise = FrontFace { raw = 1 };
+
+derive(Eq)
+StencilOp = struct { raw: i32 };
+
+stencil_op_keep = StencilOp { raw = 0 };
+
+stencil_op_zero = StencilOp { raw = 1 };
+
+stencil_op_replace = StencilOp { raw = 2 };
+
+stencil_op_increment_and_clamp = StencilOp { raw = 3 };
+
+stencil_op_decrement_and_clamp = StencilOp { raw = 4 };
+
+stencil_op_invert = StencilOp { raw = 5 };
+
+stencil_op_increment_and_wrap = StencilOp { raw = 6 };
+
+stencil_op_decrement_and_wrap = StencilOp { raw = 7 };
+
+derive(Eq)
+BlendFactor = struct { raw: i32 };
+
+blend_factor_zero = BlendFactor { raw = 0 };
+
+blend_factor_one = BlendFactor { raw = 1 };
+
+blend_factor_src_color = BlendFactor { raw = 2 };
+
+blend_factor_one_minus_src_color = BlendFactor { raw = 3 };
+
+blend_factor_dst_color = BlendFactor { raw = 4 };
+
+blend_factor_one_minus_dst_color = BlendFactor { raw = 5 };
+
+blend_factor_src_alpha = BlendFactor { raw = 6 };
+
+blend_factor_one_minus_src_alpha = BlendFactor { raw = 7 };
+
+blend_factor_dst_alpha = BlendFactor { raw = 8 };
+
+blend_factor_one_minus_dst_alpha = BlendFactor { raw = 9 };
+
+blend_factor_constant_color = BlendFactor { raw = 10 };
+
+blend_factor_one_minus_constant_color = BlendFactor { raw = 11 };
+
+blend_factor_constant_alpha = BlendFactor { raw = 12 };
+
+blend_factor_one_minus_constant_alpha = BlendFactor { raw = 13 };
+
+blend_factor_src_alpha_saturate = BlendFactor { raw = 14 };
+
+blend_factor_src1_color = BlendFactor { raw = 15 };
+
+blend_factor_one_minus_src1_color = BlendFactor { raw = 16 };
+
+blend_factor_src1_alpha = BlendFactor { raw = 17 };
+
+blend_factor_one_minus_src1_alpha = BlendFactor { raw = 18 };
+
+derive(Eq)
+BlendOp = struct { raw: i32 };
+
+blend_op_add = BlendOp { raw = 0 };
+
+blend_op_subtract = BlendOp { raw = 1 };
+
+blend_op_reverse_subtract = BlendOp { raw = 2 };
+
+blend_op_min = BlendOp { raw = 3 };
+
+blend_op_max = BlendOp { raw = 4 };
+
+blend_op_zero_ext = BlendOp { raw = 1000148000 };
+
+blend_op_src_ext = BlendOp { raw = 1000148001 };
+
+blend_op_dst_ext = BlendOp { raw = 1000148002 };
+
+blend_op_src_over_ext = BlendOp { raw = 1000148003 };
+
+blend_op_dst_over_ext = BlendOp { raw = 1000148004 };
+
+blend_op_src_in_ext = BlendOp { raw = 1000148005 };
+
+blend_op_dst_in_ext = BlendOp { raw = 1000148006 };
+
+blend_op_src_out_ext = BlendOp { raw = 1000148007 };
+
+blend_op_dst_out_ext = BlendOp { raw = 1000148008 };
+
+blend_op_src_atop_ext = BlendOp { raw = 1000148009 };
+
+blend_op_dst_atop_ext = BlendOp { raw = 1000148010 };
+
+blend_op_xor_ext = BlendOp { raw = 1000148011 };
+
+blend_op_multiply_ext = BlendOp { raw = 1000148012 };
+
+blend_op_screen_ext = BlendOp { raw = 1000148013 };
+
+blend_op_overlay_ext = BlendOp { raw = 1000148014 };
+
+blend_op_darken_ext = BlendOp { raw = 1000148015 };
+
+blend_op_lighten_ext = BlendOp { raw = 1000148016 };
+
+blend_op_colordodge_ext = BlendOp { raw = 1000148017 };
+
+blend_op_colorburn_ext = BlendOp { raw = 1000148018 };
+
+blend_op_hardlight_ext = BlendOp { raw = 1000148019 };
+
+blend_op_softlight_ext = BlendOp { raw = 1000148020 };
+
+blend_op_difference_ext = BlendOp { raw = 1000148021 };
+
+blend_op_exclusion_ext = BlendOp { raw = 1000148022 };
+
+blend_op_invert_ext = BlendOp { raw = 1000148023 };
+
+blend_op_invert_rgb_ext = BlendOp { raw = 1000148024 };
+
+blend_op_lineardodge_ext = BlendOp { raw = 1000148025 };
+
+blend_op_linearburn_ext = BlendOp { raw = 1000148026 };
+
+blend_op_vividlight_ext = BlendOp { raw = 1000148027 };
+
+blend_op_linearlight_ext = BlendOp { raw = 1000148028 };
+
+blend_op_pinlight_ext = BlendOp { raw = 1000148029 };
+
+blend_op_hardmix_ext = BlendOp { raw = 1000148030 };
+
+blend_op_hsl_hue_ext = BlendOp { raw = 1000148031 };
+
+blend_op_hsl_saturation_ext = BlendOp { raw = 1000148032 };
+
+blend_op_hsl_color_ext = BlendOp { raw = 1000148033 };
+
+blend_op_hsl_luminosity_ext = BlendOp { raw = 1000148034 };
+
+blend_op_plus_ext = BlendOp { raw = 1000148035 };
+
+blend_op_plus_clamped_ext = BlendOp { raw = 1000148036 };
+
+blend_op_plus_clamped_alpha_ext = BlendOp { raw = 1000148037 };
+
+blend_op_plus_darker_ext = BlendOp { raw = 1000148038 };
+
+blend_op_minus_ext = BlendOp { raw = 1000148039 };
+
+blend_op_minus_clamped_ext = BlendOp { raw = 1000148040 };
+
+blend_op_contrast_ext = BlendOp { raw = 1000148041 };
+
+blend_op_invert_ovg_ext = BlendOp { raw = 1000148042 };
+
+blend_op_red_ext = BlendOp { raw = 1000148043 };
+
+blend_op_green_ext = BlendOp { raw = 1000148044 };
+
+blend_op_blue_ext = BlendOp { raw = 1000148045 };
+
+derive(Eq)
+LogicOp = struct { raw: i32 };
+
+logic_op_clear = LogicOp { raw = 0 };
+
+logic_op_and = LogicOp { raw = 1 };
+
+logic_op_and_reverse = LogicOp { raw = 2 };
+
+logic_op_copy = LogicOp { raw = 3 };
+
+logic_op_and_inverted = LogicOp { raw = 4 };
+
+logic_op_no_op = LogicOp { raw = 5 };
+
+logic_op_xor = LogicOp { raw = 6 };
+
+logic_op_or = LogicOp { raw = 7 };
+
+logic_op_nor = LogicOp { raw = 8 };
+
+logic_op_equivalent = LogicOp { raw = 9 };
+
+logic_op_invert = LogicOp { raw = 10 };
+
+logic_op_or_reverse = LogicOp { raw = 11 };
+
+logic_op_copy_inverted = LogicOp { raw = 12 };
+
+logic_op_or_inverted = LogicOp { raw = 13 };
+
+logic_op_nand = LogicOp { raw = 14 };
+
+logic_op_set = LogicOp { raw = 15 };
+
+derive(Eq)
+DynamicState = struct { raw: i32 };
+
+dynamic_state_viewport = DynamicState { raw = 0 };
+
+dynamic_state_scissor = DynamicState { raw = 1 };
+
+dynamic_state_line_width = DynamicState { raw = 2 };
+
+dynamic_state_depth_bias = DynamicState { raw = 3 };
+
+dynamic_state_blend_constants = DynamicState { raw = 4 };
+
+dynamic_state_depth_bounds = DynamicState { raw = 5 };
+
+dynamic_state_stencil_compare_mask = DynamicState { raw = 6 };
+
+dynamic_state_stencil_write_mask = DynamicState { raw = 7 };
+
+dynamic_state_stencil_reference = DynamicState { raw = 8 };
+
+dynamic_state_cull_mode = DynamicState { raw = 1000267000 };
+
+dynamic_state_front_face = DynamicState { raw = 1000267001 };
+
+dynamic_state_primitive_topology = DynamicState { raw = 1000267002 };
+
+dynamic_state_viewport_with_count = DynamicState { raw = 1000267003 };
+
+dynamic_state_scissor_with_count = DynamicState { raw = 1000267004 };
+
+dynamic_state_vertex_input_binding_stride = DynamicState { raw = 1000267005 };
+
+dynamic_state_depth_test_enable = DynamicState { raw = 1000267006 };
+
+dynamic_state_depth_write_enable = DynamicState { raw = 1000267007 };
+
+dynamic_state_depth_compare_op = DynamicState { raw = 1000267008 };
+
+dynamic_state_depth_bounds_test_enable = DynamicState { raw = 1000267009 };
+
+dynamic_state_stencil_test_enable = DynamicState { raw = 1000267010 };
+
+dynamic_state_stencil_op = DynamicState { raw = 1000267011 };
+
+dynamic_state_rasterizer_discard_enable = DynamicState { raw = 1000377001 };
+
+dynamic_state_depth_bias_enable = DynamicState { raw = 1000377002 };
+
+dynamic_state_primitive_restart_enable = DynamicState { raw = 1000377004 };
+
+dynamic_state_line_stipple = DynamicState { raw = 1000259000 };
+
+dynamic_state_viewport_w_scaling_nv = DynamicState { raw = 1000087000 };
+
+dynamic_state_discard_rectangle_ext = DynamicState { raw = 1000099000 };
+
+dynamic_state_discard_rectangle_enable_ext = DynamicState { raw = 1000099001 };
+
+dynamic_state_discard_rectangle_mode_ext = DynamicState { raw = 1000099002 };
+
+dynamic_state_sample_locations_ext = DynamicState { raw = 1000143000 };
+
+dynamic_state_ray_tracing_pipeline_stack_size_khr = DynamicState { raw = 1000347000 };
+
+dynamic_state_viewport_shading_rate_palette_nv = DynamicState { raw = 1000164004 };
+
+dynamic_state_viewport_coarse_sample_order_nv = DynamicState { raw = 1000164006 };
+
+dynamic_state_exclusive_scissor_enable_nv = DynamicState { raw = 1000205000 };
+
+dynamic_state_exclusive_scissor_nv = DynamicState { raw = 1000205001 };
+
+dynamic_state_fragment_shading_rate_khr = DynamicState { raw = 1000226000 };
+
+dynamic_state_vertex_input_ext = DynamicState { raw = 1000352000 };
+
+dynamic_state_patch_control_points_ext = DynamicState { raw = 1000377000 };
+
+dynamic_state_logic_op_ext = DynamicState { raw = 1000377003 };
+
+dynamic_state_color_write_enable_ext = DynamicState { raw = 1000381000 };
+
+dynamic_state_depth_clamp_enable_ext = DynamicState { raw = 1000455003 };
+
+dynamic_state_polygon_mode_ext = DynamicState { raw = 1000455004 };
+
+dynamic_state_rasterization_samples_ext = DynamicState { raw = 1000455005 };
+
+dynamic_state_sample_mask_ext = DynamicState { raw = 1000455006 };
+
+dynamic_state_alpha_to_coverage_enable_ext = DynamicState { raw = 1000455007 };
+
+dynamic_state_alpha_to_one_enable_ext = DynamicState { raw = 1000455008 };
+
+dynamic_state_logic_op_enable_ext = DynamicState { raw = 1000455009 };
+
+dynamic_state_color_blend_enable_ext = DynamicState { raw = 1000455010 };
+
+dynamic_state_color_blend_equation_ext = DynamicState { raw = 1000455011 };
+
+dynamic_state_color_write_mask_ext = DynamicState { raw = 1000455012 };
+
+dynamic_state_tessellation_domain_origin_ext = DynamicState { raw = 1000455002 };
+
+dynamic_state_rasterization_stream_ext = DynamicState { raw = 1000455013 };
+
+dynamic_state_conservative_rasterization_mode_ext = DynamicState { raw = 1000455014 };
+
+dynamic_state_extra_primitive_overestimation_size_ext = DynamicState { raw = 1000455015 };
+
+dynamic_state_depth_clip_enable_ext = DynamicState { raw = 1000455016 };
+
+dynamic_state_sample_locations_enable_ext = DynamicState { raw = 1000455017 };
+
+dynamic_state_color_blend_advanced_ext = DynamicState { raw = 1000455018 };
+
+dynamic_state_provoking_vertex_mode_ext = DynamicState { raw = 1000455019 };
+
+dynamic_state_line_rasterization_mode_ext = DynamicState { raw = 1000455020 };
+
+dynamic_state_line_stipple_enable_ext = DynamicState { raw = 1000455021 };
+
+dynamic_state_depth_clip_negative_one_to_one_ext = DynamicState { raw = 1000455022 };
+
+dynamic_state_viewport_w_scaling_enable_nv = DynamicState { raw = 1000455023 };
+
+dynamic_state_viewport_swizzle_nv = DynamicState { raw = 1000455024 };
+
+dynamic_state_coverage_to_color_enable_nv = DynamicState { raw = 1000455025 };
+
+dynamic_state_coverage_to_color_location_nv = DynamicState { raw = 1000455026 };
+
+dynamic_state_coverage_modulation_mode_nv = DynamicState { raw = 1000455027 };
+
+dynamic_state_coverage_modulation_table_enable_nv = DynamicState { raw = 1000455028 };
+
+dynamic_state_coverage_modulation_table_nv = DynamicState { raw = 1000455029 };
+
+dynamic_state_shading_rate_image_enable_nv = DynamicState { raw = 1000455030 };
+
+dynamic_state_representative_fragment_test_enable_nv = DynamicState { raw = 1000455031 };
+
+dynamic_state_coverage_reduction_mode_nv = DynamicState { raw = 1000455032 };
+
+dynamic_state_attachment_feedback_loop_enable_ext = DynamicState { raw = 1000524000 };
+
+dynamic_state_depth_clamp_range_ext = DynamicState { raw = 1000582000 };
+
+derive(Eq)
+AttachmentLoadOp = struct { raw: i32 };
+
+attachment_load_op_load = AttachmentLoadOp { raw = 0 };
+
+attachment_load_op_clear = AttachmentLoadOp { raw = 1 };
+
+attachment_load_op_dont_care = AttachmentLoadOp { raw = 2 };
+
+attachment_load_op_none = AttachmentLoadOp { raw = 1000400000 };
+
+derive(Eq)
+AttachmentStoreOp = struct { raw: i32 };
+
+attachment_store_op_store = AttachmentStoreOp { raw = 0 };
+
+attachment_store_op_dont_care = AttachmentStoreOp { raw = 1 };
+
+attachment_store_op_none = AttachmentStoreOp { raw = 1000301000 };
+
+derive(Eq)
+AccelerationStructureTypeKHR = struct { raw: i32 };
+
+acceleration_structure_type_top_level_khr = AccelerationStructureTypeKHR { raw = 0 };
+
+acceleration_structure_type_bottom_level_khr = AccelerationStructureTypeKHR { raw = 1 };
+
+acceleration_structure_type_generic_khr = AccelerationStructureTypeKHR { raw = 2 };
+
+acceleration_structure_type_opacity_micromap_khr = AccelerationStructureTypeKHR { raw = 1000623000 };
+
+derive(Eq)
+GeometryTypeKHR = struct { raw: i32 };
+
+geometry_type_triangles_khr = GeometryTypeKHR { raw = 0 };
+
+geometry_type_aabbs_khr = GeometryTypeKHR { raw = 1 };
+
+geometry_type_instances_khr = GeometryTypeKHR { raw = 2 };
+
+geometry_type_spheres_nv = GeometryTypeKHR { raw = 1000429004 };
+
+geometry_type_linear_swept_spheres_nv = GeometryTypeKHR { raw = 1000429005 };
+
+geometry_type_dense_geometry_format_triangles_amdx = GeometryTypeKHR { raw = 1000478000 };
+
+geometry_type_micromap_khr = GeometryTypeKHR { raw = 1000623000 };
+
+derive(Eq)
+BuildAccelerationStructureModeKHR = struct { raw: i32 };
+
+build_acceleration_structure_mode_build_khr = BuildAccelerationStructureModeKHR { raw = 0 };
+
+build_acceleration_structure_mode_update_khr = BuildAccelerationStructureModeKHR { raw = 1 };
+
+derive(Eq)
+RayTracingShaderGroupTypeKHR = struct { raw: i32 };
+
+ray_tracing_shader_group_type_general_khr = RayTracingShaderGroupTypeKHR { raw = 0 };
+
+ray_tracing_shader_group_type_triangles_hit_group_khr = RayTracingShaderGroupTypeKHR { raw = 1 };
+
+ray_tracing_shader_group_type_procedural_hit_group_khr = RayTracingShaderGroupTypeKHR { raw = 2 };
 
 derive(Eq)
 PhysicalDeviceType = struct { raw: i32 };
@@ -1329,11 +3069,15 @@ InstanceCreateFlagBits = struct {};
 
 InstanceCreateFlags = Flags(InstanceCreateFlagBits);
 
+instance_create_enumerate_portability_khr = flags(InstanceCreateFlagBits, 1);
+
 DeviceQueueCreateFlagBits = struct {};
 
 DeviceQueueCreateFlags = Flags(DeviceQueueCreateFlagBits);
 
 device_queue_create_protected = flags(DeviceQueueCreateFlagBits, 1);
+
+device_queue_create_internally_synchronized_khr = flags(DeviceQueueCreateFlagBits, 4);
 
 DeviceCreateFlagBits = struct {};
 
@@ -1379,6 +3123,24 @@ pipeline_stage_all_commands = flags(PipelineStageFlagBits, 65536);
 
 pipeline_stage_none = flags(PipelineStageFlagBits, 0);
 
+pipeline_stage_transform_feedback_ext = flags(PipelineStageFlagBits, 16777216);
+
+pipeline_stage_conditional_rendering_ext = flags(PipelineStageFlagBits, 262144);
+
+pipeline_stage_acceleration_structure_build_khr = flags(PipelineStageFlagBits, 33554432);
+
+pipeline_stage_ray_tracing_shader_khr = flags(PipelineStageFlagBits, 2097152);
+
+pipeline_stage_fragment_density_process_ext = flags(PipelineStageFlagBits, 8388608);
+
+pipeline_stage_fragment_shading_rate_attachment_khr = flags(PipelineStageFlagBits, 4194304);
+
+pipeline_stage_task_shader_ext = flags(PipelineStageFlagBits, 524288);
+
+pipeline_stage_mesh_shader_ext = flags(PipelineStageFlagBits, 1048576);
+
+pipeline_stage_command_preprocess_ext = flags(PipelineStageFlagBits, 131072);
+
 ShaderModuleCreateFlagBits = struct {};
 
 ShaderModuleCreateFlags = Flags(ShaderModuleCreateFlagBits);
@@ -1403,6 +3165,26 @@ shader_stage_all_graphics = flags(ShaderStageFlagBits, 31);
 
 shader_stage_all = flags(ShaderStageFlagBits, 2147483647);
 
+shader_stage_raygen_khr = flags(ShaderStageFlagBits, 256);
+
+shader_stage_any_hit_khr = flags(ShaderStageFlagBits, 512);
+
+shader_stage_closest_hit_khr = flags(ShaderStageFlagBits, 1024);
+
+shader_stage_miss_khr = flags(ShaderStageFlagBits, 2048);
+
+shader_stage_intersection_khr = flags(ShaderStageFlagBits, 4096);
+
+shader_stage_callable_khr = flags(ShaderStageFlagBits, 8192);
+
+shader_stage_task_ext = flags(ShaderStageFlagBits, 64);
+
+shader_stage_mesh_ext = flags(ShaderStageFlagBits, 128);
+
+shader_stage_subpass_shading_huawei = flags(ShaderStageFlagBits, 16384);
+
+shader_stage_cluster_culling_huawei = flags(ShaderStageFlagBits, 524288);
+
 DescriptorSetLayoutCreateFlagBits = struct {};
 
 DescriptorSetLayoutCreateFlags = Flags(DescriptorSetLayoutCreateFlagBits);
@@ -1411,9 +3193,23 @@ descriptor_set_layout_create_update_after_bind_pool = flags(DescriptorSetLayoutC
 
 descriptor_set_layout_create_push_descriptor = flags(DescriptorSetLayoutCreateFlagBits, 1);
 
+descriptor_set_layout_create_descriptor_buffer_ext = flags(DescriptorSetLayoutCreateFlagBits, 16);
+
+descriptor_set_layout_create_embedded_immutable_samplers_ext = flags(DescriptorSetLayoutCreateFlagBits, 32);
+
+descriptor_set_layout_create_indirect_bindable_nv = flags(DescriptorSetLayoutCreateFlagBits, 128);
+
+descriptor_set_layout_create_host_only_pool_ext = flags(DescriptorSetLayoutCreateFlagBits, 4);
+
+descriptor_set_layout_create_per_stage_nv = flags(DescriptorSetLayoutCreateFlagBits, 64);
+
 PipelineLayoutCreateFlagBits = struct {};
 
 PipelineLayoutCreateFlags = Flags(PipelineLayoutCreateFlagBits);
+
+pipeline_layout_create_independent_sets_ext = flags(PipelineLayoutCreateFlagBits, 2);
+
+pipeline_layout_create_no_task_shader_khr = flags(PipelineLayoutCreateFlagBits, 4);
 
 PipelineShaderStageCreateFlagBits = struct {};
 
@@ -1445,6 +3241,50 @@ pipeline_create_no_protected_access = flags(PipelineCreateFlagBits, 134217728);
 
 pipeline_create_protected_access_only = flags(PipelineCreateFlagBits, 1073741824);
 
+pipeline_create_ray_tracing_no_null_any_hit_shaders_khr = flags(PipelineCreateFlagBits, 16384);
+
+pipeline_create_ray_tracing_no_null_closest_hit_shaders_khr = flags(PipelineCreateFlagBits, 32768);
+
+pipeline_create_ray_tracing_no_null_miss_shaders_khr = flags(PipelineCreateFlagBits, 65536);
+
+pipeline_create_ray_tracing_no_null_intersection_shaders_khr = flags(PipelineCreateFlagBits, 131072);
+
+pipeline_create_ray_tracing_skip_triangles_khr = flags(PipelineCreateFlagBits, 4096);
+
+pipeline_create_ray_tracing_skip_aabbs_khr = flags(PipelineCreateFlagBits, 8192);
+
+pipeline_create_ray_tracing_shader_group_handle_capture_replay_khr = flags(PipelineCreateFlagBits, 524288);
+
+pipeline_create_defer_compile_nv = flags(PipelineCreateFlagBits, 32);
+
+pipeline_create_rendering_fragment_density_map_attachment_ext = flags(PipelineCreateFlagBits, 4194304);
+
+pipeline_create_rendering_fragment_shading_rate_attachment_khr = flags(PipelineCreateFlagBits, 2097152);
+
+pipeline_create_capture_statistics_khr = flags(PipelineCreateFlagBits, 64);
+
+pipeline_create_capture_internal_representations_khr = flags(PipelineCreateFlagBits, 128);
+
+pipeline_create_indirect_bindable_nv = flags(PipelineCreateFlagBits, 262144);
+
+pipeline_create_library_khr = flags(PipelineCreateFlagBits, 2048);
+
+pipeline_create_descriptor_buffer_ext = flags(PipelineCreateFlagBits, 536870912);
+
+pipeline_create_retain_link_time_optimization_info_ext = flags(PipelineCreateFlagBits, 8388608);
+
+pipeline_create_link_time_optimization_ext = flags(PipelineCreateFlagBits, 1024);
+
+pipeline_create_ray_tracing_allow_motion_nv = flags(PipelineCreateFlagBits, 1048576);
+
+pipeline_create_color_attachment_feedback_loop_ext = flags(PipelineCreateFlagBits, 33554432);
+
+pipeline_create_depth_stencil_attachment_feedback_loop_ext = flags(PipelineCreateFlagBits, 67108864);
+
+pipeline_create_ray_tracing_displacement_micromap_nv = flags(PipelineCreateFlagBits, 268435456);
+
+pipeline_create_ray_tracing_opacity_micromap_khr = flags(PipelineCreateFlagBits, 16777216);
+
 DescriptorPoolCreateFlagBits = struct {};
 
 DescriptorPoolCreateFlags = Flags(DescriptorPoolCreateFlagBits);
@@ -1452,6 +3292,12 @@ DescriptorPoolCreateFlags = Flags(DescriptorPoolCreateFlagBits);
 descriptor_pool_create_free_descriptor_set = flags(DescriptorPoolCreateFlagBits, 1);
 
 descriptor_pool_create_update_after_bind = flags(DescriptorPoolCreateFlagBits, 2);
+
+descriptor_pool_create_host_only_ext = flags(DescriptorPoolCreateFlagBits, 4);
+
+descriptor_pool_create_allow_overallocation_sets_nv = flags(DescriptorPoolCreateFlagBits, 8);
+
+descriptor_pool_create_allow_overallocation_pools_nv = flags(DescriptorPoolCreateFlagBits, 16);
 
 BufferCreateFlagBits = struct {};
 
@@ -1466,6 +3312,10 @@ buffer_create_sparse_aliased = flags(BufferCreateFlagBits, 4);
 buffer_create_protected = flags(BufferCreateFlagBits, 8);
 
 buffer_create_device_address_capture_replay = flags(BufferCreateFlagBits, 16);
+
+buffer_create_descriptor_buffer_capture_replay_ext = flags(BufferCreateFlagBits, 32);
+
+buffer_create_video_profile_independent_khr = flags(BufferCreateFlagBits, 64);
 
 BufferUsageFlagBits = struct {};
 
@@ -1490,6 +3340,54 @@ buffer_usage_vertex_buffer = flags(BufferUsageFlagBits, 128);
 buffer_usage_indirect_buffer = flags(BufferUsageFlagBits, 256);
 
 buffer_usage_shader_device_address = flags(BufferUsageFlagBits, 131072);
+
+buffer_usage_video_decode_src_khr = flags(BufferUsageFlagBits, 8192);
+
+buffer_usage_video_decode_dst_khr = flags(BufferUsageFlagBits, 16384);
+
+buffer_usage_transform_feedback_buffer_ext = flags(BufferUsageFlagBits, 2048);
+
+buffer_usage_transform_feedback_counter_buffer_ext = flags(BufferUsageFlagBits, 4096);
+
+buffer_usage_conditional_rendering_ext = flags(BufferUsageFlagBits, 512);
+
+buffer_usage_execution_graph_scratch_amdx = flags(BufferUsageFlagBits, 33554432);
+
+buffer_usage_descriptor_heap_ext = flags(BufferUsageFlagBits, 268435456);
+
+buffer_usage_acceleration_structure_build_input_read_only_khr = flags(BufferUsageFlagBits, 524288);
+
+buffer_usage_acceleration_structure_storage_khr = flags(BufferUsageFlagBits, 1048576);
+
+buffer_usage_shader_binding_table_khr = flags(BufferUsageFlagBits, 1024);
+
+buffer_usage_video_encode_dst_khr = flags(BufferUsageFlagBits, 32768);
+
+buffer_usage_video_encode_src_khr = flags(BufferUsageFlagBits, 65536);
+
+buffer_usage_sampler_descriptor_buffer_ext = flags(BufferUsageFlagBits, 2097152);
+
+buffer_usage_resource_descriptor_buffer_ext = flags(BufferUsageFlagBits, 4194304);
+
+buffer_usage_push_descriptors_descriptor_buffer_ext = flags(BufferUsageFlagBits, 67108864);
+
+buffer_usage_micromap_build_input_read_only_ext = flags(BufferUsageFlagBits, 8388608);
+
+buffer_usage_micromap_storage_ext = flags(BufferUsageFlagBits, 16777216);
+
+buffer_usage_tile_memory_qcom = flags(BufferUsageFlagBits, 134217728);
+
+MemoryAllocateFlagBits = struct {};
+
+MemoryAllocateFlags = Flags(MemoryAllocateFlagBits);
+
+memory_allocate_device_mask = flags(MemoryAllocateFlagBits, 1);
+
+memory_allocate_device_address = flags(MemoryAllocateFlagBits, 2);
+
+memory_allocate_device_address_capture_replay = flags(MemoryAllocateFlagBits, 4);
+
+memory_allocate_zero_initialize_ext = flags(MemoryAllocateFlagBits, 8);
 
 CommandPoolCreateFlagBits = struct {};
 
@@ -1533,6 +3431,12 @@ query_pipeline_statistic_tessellation_evaluation_shader_invocations = flags(Quer
 
 query_pipeline_statistic_compute_shader_invocations = flags(QueryPipelineStatisticFlagBits, 1024);
 
+query_pipeline_statistic_task_shader_invocations_ext = flags(QueryPipelineStatisticFlagBits, 2048);
+
+query_pipeline_statistic_mesh_shader_invocations_ext = flags(QueryPipelineStatisticFlagBits, 4096);
+
+query_pipeline_statistic_cluster_culling_shader_invocations_huawei = flags(QueryPipelineStatisticFlagBits, 8192);
+
 CommandBufferUsageFlagBits = struct {};
 
 CommandBufferUsageFlags = Flags(CommandBufferUsageFlagBits);
@@ -1542,6 +3446,52 @@ command_buffer_usage_one_time_submit = flags(CommandBufferUsageFlagBits, 1);
 command_buffer_usage_render_pass_continue = flags(CommandBufferUsageFlagBits, 2);
 
 command_buffer_usage_simultaneous_use = flags(CommandBufferUsageFlagBits, 4);
+
+ImageCreateFlagBits = struct {};
+
+ImageCreateFlags = Flags(ImageCreateFlagBits);
+
+image_create_sparse_binding = flags(ImageCreateFlagBits, 1);
+
+image_create_sparse_residency = flags(ImageCreateFlagBits, 2);
+
+image_create_sparse_aliased = flags(ImageCreateFlagBits, 4);
+
+image_create_mutable_format = flags(ImageCreateFlagBits, 8);
+
+image_create_cube_compatible = flags(ImageCreateFlagBits, 16);
+
+image_create_alias = flags(ImageCreateFlagBits, 1024);
+
+image_create_split_instance_bind_regions = flags(ImageCreateFlagBits, 64);
+
+image_create_2d_array_compatible = flags(ImageCreateFlagBits, 32);
+
+image_create_block_texel_view_compatible = flags(ImageCreateFlagBits, 128);
+
+image_create_extended_usage = flags(ImageCreateFlagBits, 256);
+
+image_create_protected = flags(ImageCreateFlagBits, 2048);
+
+image_create_disjoint = flags(ImageCreateFlagBits, 512);
+
+image_create_corner_sampled_nv = flags(ImageCreateFlagBits, 8192);
+
+image_create_descriptor_heap_capture_replay_ext = flags(ImageCreateFlagBits, 65536);
+
+image_create_sample_locations_compatible_depth_ext = flags(ImageCreateFlagBits, 4096);
+
+image_create_subsampled_ext = flags(ImageCreateFlagBits, 16384);
+
+image_create_multisampled_render_to_single_sampled_ext = flags(ImageCreateFlagBits, 262144);
+
+image_create_2d_view_compatible_ext = flags(ImageCreateFlagBits, 131072);
+
+image_create_video_profile_independent_khr = flags(ImageCreateFlagBits, 1048576);
+
+image_create_fragment_density_map_offset_ext = flags(ImageCreateFlagBits, 32768);
+
+image_create_alias_single_layer_descriptor_khr = flags(ImageCreateFlagBits, 4194304);
 
 SampleCountFlagBits = struct {};
 
@@ -1561,6 +3511,500 @@ sample_count_32 = flags(SampleCountFlagBits, 32);
 
 sample_count_64 = flags(SampleCountFlagBits, 64);
 
+ImageUsageFlagBits = struct {};
+
+ImageUsageFlags = Flags(ImageUsageFlagBits);
+
+image_usage_transfer_src = flags(ImageUsageFlagBits, 1);
+
+image_usage_transfer_dst = flags(ImageUsageFlagBits, 2);
+
+image_usage_sampled = flags(ImageUsageFlagBits, 4);
+
+image_usage_storage = flags(ImageUsageFlagBits, 8);
+
+image_usage_color_attachment = flags(ImageUsageFlagBits, 16);
+
+image_usage_depth_stencil_attachment = flags(ImageUsageFlagBits, 32);
+
+image_usage_transient_attachment = flags(ImageUsageFlagBits, 64);
+
+image_usage_input_attachment = flags(ImageUsageFlagBits, 128);
+
+image_usage_host_transfer = flags(ImageUsageFlagBits, 4194304);
+
+image_usage_video_decode_dst_khr = flags(ImageUsageFlagBits, 1024);
+
+image_usage_video_decode_src_khr = flags(ImageUsageFlagBits, 2048);
+
+image_usage_video_decode_dpb_khr = flags(ImageUsageFlagBits, 4096);
+
+image_usage_fragment_density_map_ext = flags(ImageUsageFlagBits, 512);
+
+image_usage_fragment_shading_rate_attachment_khr = flags(ImageUsageFlagBits, 256);
+
+image_usage_video_encode_dst_khr = flags(ImageUsageFlagBits, 8192);
+
+image_usage_video_encode_src_khr = flags(ImageUsageFlagBits, 16384);
+
+image_usage_video_encode_dpb_khr = flags(ImageUsageFlagBits, 32768);
+
+image_usage_attachment_feedback_loop_ext = flags(ImageUsageFlagBits, 524288);
+
+image_usage_invocation_mask_huawei = flags(ImageUsageFlagBits, 262144);
+
+image_usage_sample_weight_qcom = flags(ImageUsageFlagBits, 1048576);
+
+image_usage_sample_block_match_qcom = flags(ImageUsageFlagBits, 2097152);
+
+image_usage_tensor_aliasing_arm = flags(ImageUsageFlagBits, 8388608);
+
+image_usage_tile_memory_qcom = flags(ImageUsageFlagBits, 134217728);
+
+image_usage_video_encode_quantization_delta_map_khr = flags(ImageUsageFlagBits, 33554432);
+
+image_usage_video_encode_emphasis_map_khr = flags(ImageUsageFlagBits, 67108864);
+
+ImageAspectFlagBits = struct {};
+
+ImageAspectFlags = Flags(ImageAspectFlagBits);
+
+image_aspect_color = flags(ImageAspectFlagBits, 1);
+
+image_aspect_depth = flags(ImageAspectFlagBits, 2);
+
+image_aspect_stencil = flags(ImageAspectFlagBits, 4);
+
+image_aspect_metadata = flags(ImageAspectFlagBits, 8);
+
+image_aspect_plane_0 = flags(ImageAspectFlagBits, 16);
+
+image_aspect_plane_1 = flags(ImageAspectFlagBits, 32);
+
+image_aspect_plane_2 = flags(ImageAspectFlagBits, 64);
+
+image_aspect_none = flags(ImageAspectFlagBits, 0);
+
+image_aspect_memory_plane_0_ext = flags(ImageAspectFlagBits, 128);
+
+image_aspect_memory_plane_1_ext = flags(ImageAspectFlagBits, 256);
+
+image_aspect_memory_plane_2_ext = flags(ImageAspectFlagBits, 512);
+
+image_aspect_memory_plane_3_ext = flags(ImageAspectFlagBits, 1024);
+
+ImageViewCreateFlagBits = struct {};
+
+ImageViewCreateFlags = Flags(ImageViewCreateFlagBits);
+
+image_view_create_fragment_density_map_dynamic_ext = flags(ImageViewCreateFlagBits, 1);
+
+image_view_create_descriptor_buffer_capture_replay_ext = flags(ImageViewCreateFlagBits, 4);
+
+image_view_create_fragment_density_map_deferred_ext = flags(ImageViewCreateFlagBits, 2);
+
+SamplerCreateFlagBits = struct {};
+
+SamplerCreateFlags = Flags(SamplerCreateFlagBits);
+
+sampler_create_subsampled_ext = flags(SamplerCreateFlagBits, 1);
+
+sampler_create_subsampled_coarse_reconstruction_ext = flags(SamplerCreateFlagBits, 2);
+
+sampler_create_descriptor_buffer_capture_replay_ext = flags(SamplerCreateFlagBits, 8);
+
+sampler_create_non_seamless_cube_map_ext = flags(SamplerCreateFlagBits, 4);
+
+sampler_create_image_processing_qcom = flags(SamplerCreateFlagBits, 16);
+
+PipelineStageFlagBits2 = struct {};
+
+PipelineStageFlags2 = Flags64(PipelineStageFlagBits2);
+
+pipeline_stage_2_none = flags64(PipelineStageFlagBits2, 0);
+
+pipeline_stage_2_top_of_pipe = flags64(PipelineStageFlagBits2, 1);
+
+pipeline_stage_2_draw_indirect = flags64(PipelineStageFlagBits2, 2);
+
+pipeline_stage_2_vertex_input = flags64(PipelineStageFlagBits2, 4);
+
+pipeline_stage_2_vertex_shader = flags64(PipelineStageFlagBits2, 8);
+
+pipeline_stage_2_tessellation_control_shader = flags64(PipelineStageFlagBits2, 16);
+
+pipeline_stage_2_tessellation_evaluation_shader = flags64(PipelineStageFlagBits2, 32);
+
+pipeline_stage_2_geometry_shader = flags64(PipelineStageFlagBits2, 64);
+
+pipeline_stage_2_fragment_shader = flags64(PipelineStageFlagBits2, 128);
+
+pipeline_stage_2_early_fragment_tests = flags64(PipelineStageFlagBits2, 256);
+
+pipeline_stage_2_late_fragment_tests = flags64(PipelineStageFlagBits2, 512);
+
+pipeline_stage_2_color_attachment_output = flags64(PipelineStageFlagBits2, 1024);
+
+pipeline_stage_2_compute_shader = flags64(PipelineStageFlagBits2, 2048);
+
+pipeline_stage_2_all_transfer = flags64(PipelineStageFlagBits2, 4096);
+
+pipeline_stage_2_bottom_of_pipe = flags64(PipelineStageFlagBits2, 8192);
+
+pipeline_stage_2_host = flags64(PipelineStageFlagBits2, 16384);
+
+pipeline_stage_2_all_graphics = flags64(PipelineStageFlagBits2, 32768);
+
+pipeline_stage_2_all_commands = flags64(PipelineStageFlagBits2, 65536);
+
+pipeline_stage_2_copy = flags64(PipelineStageFlagBits2, 4294967296);
+
+pipeline_stage_2_resolve = flags64(PipelineStageFlagBits2, 8589934592);
+
+pipeline_stage_2_blit = flags64(PipelineStageFlagBits2, 17179869184);
+
+pipeline_stage_2_clear = flags64(PipelineStageFlagBits2, 34359738368);
+
+pipeline_stage_2_index_input = flags64(PipelineStageFlagBits2, 68719476736);
+
+pipeline_stage_2_vertex_attribute_input = flags64(PipelineStageFlagBits2, 137438953472);
+
+pipeline_stage_2_pre_rasterization_shaders = flags64(PipelineStageFlagBits2, 274877906944);
+
+pipeline_stage_2_video_decode_khr = flags64(PipelineStageFlagBits2, 67108864);
+
+pipeline_stage_2_video_encode_khr = flags64(PipelineStageFlagBits2, 134217728);
+
+pipeline_stage_2_transform_feedback_ext = flags64(PipelineStageFlagBits2, 16777216);
+
+pipeline_stage_2_conditional_rendering_ext = flags64(PipelineStageFlagBits2, 262144);
+
+pipeline_stage_2_command_preprocess_ext = flags64(PipelineStageFlagBits2, 131072);
+
+pipeline_stage_2_fragment_shading_rate_attachment_khr = flags64(PipelineStageFlagBits2, 4194304);
+
+pipeline_stage_2_acceleration_structure_build_khr = flags64(PipelineStageFlagBits2, 33554432);
+
+pipeline_stage_2_ray_tracing_shader_khr = flags64(PipelineStageFlagBits2, 2097152);
+
+pipeline_stage_2_fragment_density_process_ext = flags64(PipelineStageFlagBits2, 8388608);
+
+pipeline_stage_2_task_shader_ext = flags64(PipelineStageFlagBits2, 524288);
+
+pipeline_stage_2_mesh_shader_ext = flags64(PipelineStageFlagBits2, 1048576);
+
+pipeline_stage_2_subpass_shader_huawei = flags64(PipelineStageFlagBits2, 549755813888);
+
+pipeline_stage_2_invocation_mask_huawei = flags64(PipelineStageFlagBits2, 1099511627776);
+
+pipeline_stage_2_acceleration_structure_copy_khr = flags64(PipelineStageFlagBits2, 268435456);
+
+pipeline_stage_2_micromap_build_ext = flags64(PipelineStageFlagBits2, 1073741824);
+
+pipeline_stage_2_cluster_culling_shader_huawei = flags64(PipelineStageFlagBits2, 2199023255552);
+
+pipeline_stage_2_optical_flow_nv = flags64(PipelineStageFlagBits2, 536870912);
+
+pipeline_stage_2_convert_cooperative_vector_matrix_nv = flags64(PipelineStageFlagBits2, 17592186044416);
+
+pipeline_stage_2_data_graph_arm = flags64(PipelineStageFlagBits2, 4398046511104);
+
+pipeline_stage_2_copy_indirect_khr = flags64(PipelineStageFlagBits2, 70368744177664);
+
+pipeline_stage_2_memory_decompression_ext = flags64(PipelineStageFlagBits2, 35184372088832);
+
+AccessFlagBits2 = struct {};
+
+AccessFlags2 = Flags64(AccessFlagBits2);
+
+access_2_none = flags64(AccessFlagBits2, 0);
+
+access_2_indirect_command_read = flags64(AccessFlagBits2, 1);
+
+access_2_index_read = flags64(AccessFlagBits2, 2);
+
+access_2_vertex_attribute_read = flags64(AccessFlagBits2, 4);
+
+access_2_uniform_read = flags64(AccessFlagBits2, 8);
+
+access_2_input_attachment_read = flags64(AccessFlagBits2, 16);
+
+access_2_shader_read = flags64(AccessFlagBits2, 32);
+
+access_2_shader_write = flags64(AccessFlagBits2, 64);
+
+access_2_color_attachment_read = flags64(AccessFlagBits2, 128);
+
+access_2_color_attachment_write = flags64(AccessFlagBits2, 256);
+
+access_2_depth_stencil_attachment_read = flags64(AccessFlagBits2, 512);
+
+access_2_depth_stencil_attachment_write = flags64(AccessFlagBits2, 1024);
+
+access_2_transfer_read = flags64(AccessFlagBits2, 2048);
+
+access_2_transfer_write = flags64(AccessFlagBits2, 4096);
+
+access_2_host_read = flags64(AccessFlagBits2, 8192);
+
+access_2_host_write = flags64(AccessFlagBits2, 16384);
+
+access_2_memory_read = flags64(AccessFlagBits2, 32768);
+
+access_2_memory_write = flags64(AccessFlagBits2, 65536);
+
+access_2_shader_sampled_read = flags64(AccessFlagBits2, 4294967296);
+
+access_2_shader_storage_read = flags64(AccessFlagBits2, 8589934592);
+
+access_2_shader_storage_write = flags64(AccessFlagBits2, 17179869184);
+
+access_2_video_decode_read_khr = flags64(AccessFlagBits2, 34359738368);
+
+access_2_video_decode_write_khr = flags64(AccessFlagBits2, 68719476736);
+
+access_2_sampler_heap_read_ext = flags64(AccessFlagBits2, 144115188075855872);
+
+access_2_resource_heap_read_ext = flags64(AccessFlagBits2, 288230376151711744);
+
+access_2_video_encode_read_khr = flags64(AccessFlagBits2, 137438953472);
+
+access_2_video_encode_write_khr = flags64(AccessFlagBits2, 274877906944);
+
+access_2_shader_tile_attachment_read_qcom = flags64(AccessFlagBits2, 2251799813685248);
+
+access_2_shader_tile_attachment_write_qcom = flags64(AccessFlagBits2, 4503599627370496);
+
+access_2_transform_feedback_write_ext = flags64(AccessFlagBits2, 33554432);
+
+access_2_transform_feedback_counter_read_ext = flags64(AccessFlagBits2, 67108864);
+
+access_2_transform_feedback_counter_write_ext = flags64(AccessFlagBits2, 134217728);
+
+access_2_conditional_rendering_read_ext = flags64(AccessFlagBits2, 1048576);
+
+access_2_command_preprocess_read_ext = flags64(AccessFlagBits2, 131072);
+
+access_2_command_preprocess_write_ext = flags64(AccessFlagBits2, 262144);
+
+access_2_fragment_shading_rate_attachment_read_khr = flags64(AccessFlagBits2, 8388608);
+
+access_2_acceleration_structure_read_khr = flags64(AccessFlagBits2, 2097152);
+
+access_2_acceleration_structure_write_khr = flags64(AccessFlagBits2, 4194304);
+
+access_2_fragment_density_map_read_ext = flags64(AccessFlagBits2, 16777216);
+
+access_2_color_attachment_read_noncoherent_ext = flags64(AccessFlagBits2, 524288);
+
+access_2_descriptor_buffer_read_ext = flags64(AccessFlagBits2, 2199023255552);
+
+access_2_invocation_mask_read_huawei = flags64(AccessFlagBits2, 549755813888);
+
+access_2_shader_binding_table_read_khr = flags64(AccessFlagBits2, 1099511627776);
+
+access_2_micromap_read_ext = flags64(AccessFlagBits2, 17592186044416);
+
+access_2_micromap_write_ext = flags64(AccessFlagBits2, 35184372088832);
+
+access_2_optical_flow_read_nv = flags64(AccessFlagBits2, 4398046511104);
+
+access_2_optical_flow_write_nv = flags64(AccessFlagBits2, 8796093022208);
+
+access_2_data_graph_read_arm = flags64(AccessFlagBits2, 140737488355328);
+
+access_2_data_graph_write_arm = flags64(AccessFlagBits2, 281474976710656);
+
+access_2_memory_decompression_read_ext = flags64(AccessFlagBits2, 36028797018963968);
+
+access_2_memory_decompression_write_ext = flags64(AccessFlagBits2, 72057594037927936);
+
+DependencyFlagBits = struct {};
+
+DependencyFlags = Flags(DependencyFlagBits);
+
+dependency_by_region = flags(DependencyFlagBits, 1);
+
+dependency_device_group = flags(DependencyFlagBits, 4);
+
+dependency_view_local = flags(DependencyFlagBits, 2);
+
+dependency_feedback_loop_ext = flags(DependencyFlagBits, 8);
+
+dependency_queue_family_ownership_transfer_use_all_stages_khr = flags(DependencyFlagBits, 32);
+
+dependency_asymmetric_event_khr = flags(DependencyFlagBits, 64);
+
+PipelineVertexInputStateCreateFlagBits = struct {};
+
+PipelineVertexInputStateCreateFlags = Flags(PipelineVertexInputStateCreateFlagBits);
+
+PipelineInputAssemblyStateCreateFlagBits = struct {};
+
+PipelineInputAssemblyStateCreateFlags = Flags(PipelineInputAssemblyStateCreateFlagBits);
+
+PipelineTessellationStateCreateFlagBits = struct {};
+
+PipelineTessellationStateCreateFlags = Flags(PipelineTessellationStateCreateFlagBits);
+
+PipelineViewportStateCreateFlagBits = struct {};
+
+PipelineViewportStateCreateFlags = Flags(PipelineViewportStateCreateFlagBits);
+
+PipelineRasterizationStateCreateFlagBits = struct {};
+
+PipelineRasterizationStateCreateFlags = Flags(PipelineRasterizationStateCreateFlagBits);
+
+CullModeFlagBits = struct {};
+
+CullModeFlags = Flags(CullModeFlagBits);
+
+cull_mode_none = flags(CullModeFlagBits, 0);
+
+cull_mode_front = flags(CullModeFlagBits, 1);
+
+cull_mode_back = flags(CullModeFlagBits, 2);
+
+cull_mode_front_and_back = flags(CullModeFlagBits, 3);
+
+PipelineMultisampleStateCreateFlagBits = struct {};
+
+PipelineMultisampleStateCreateFlags = Flags(PipelineMultisampleStateCreateFlagBits);
+
+PipelineDepthStencilStateCreateFlagBits = struct {};
+
+PipelineDepthStencilStateCreateFlags = Flags(PipelineDepthStencilStateCreateFlagBits);
+
+pipeline_depth_stencil_state_create_rasterization_order_attachment_depth_access_ext = flags(PipelineDepthStencilStateCreateFlagBits, 1);
+
+pipeline_depth_stencil_state_create_rasterization_order_attachment_stencil_access_ext = flags(PipelineDepthStencilStateCreateFlagBits, 2);
+
+ColorComponentFlagBits = struct {};
+
+ColorComponentFlags = Flags(ColorComponentFlagBits);
+
+color_component_r = flags(ColorComponentFlagBits, 1);
+
+color_component_g = flags(ColorComponentFlagBits, 2);
+
+color_component_b = flags(ColorComponentFlagBits, 4);
+
+color_component_a = flags(ColorComponentFlagBits, 8);
+
+PipelineColorBlendStateCreateFlagBits = struct {};
+
+PipelineColorBlendStateCreateFlags = Flags(PipelineColorBlendStateCreateFlagBits);
+
+pipeline_color_blend_state_create_rasterization_order_attachment_access_ext = flags(PipelineColorBlendStateCreateFlagBits, 1);
+
+PipelineDynamicStateCreateFlagBits = struct {};
+
+PipelineDynamicStateCreateFlags = Flags(PipelineDynamicStateCreateFlagBits);
+
+ResolveModeFlagBits = struct {};
+
+ResolveModeFlags = Flags(ResolveModeFlagBits);
+
+resolve_mode_none = flags(ResolveModeFlagBits, 0);
+
+resolve_mode_sample_zero = flags(ResolveModeFlagBits, 1);
+
+resolve_mode_average = flags(ResolveModeFlagBits, 2);
+
+resolve_mode_min = flags(ResolveModeFlagBits, 4);
+
+resolve_mode_max = flags(ResolveModeFlagBits, 8);
+
+resolve_mode_external_format_downsample_android = flags(ResolveModeFlagBits, 16);
+
+resolve_mode_custom_ext = flags(ResolveModeFlagBits, 32);
+
+RenderingFlagBits = struct {};
+
+RenderingFlags = Flags(RenderingFlagBits);
+
+rendering_contents_secondary_command_buffers = flags(RenderingFlagBits, 1);
+
+rendering_suspending = flags(RenderingFlagBits, 2);
+
+rendering_resuming = flags(RenderingFlagBits, 4);
+
+rendering_enable_legacy_dithering_ext = flags(RenderingFlagBits, 8);
+
+rendering_contents_inline_khr = flags(RenderingFlagBits, 16);
+
+rendering_per_layer_fragment_density_valve = flags(RenderingFlagBits, 32);
+
+rendering_fragment_region_ext = flags(RenderingFlagBits, 64);
+
+rendering_custom_resolve_ext = flags(RenderingFlagBits, 128);
+
+rendering_local_read_concurrent_access_control_khr = flags(RenderingFlagBits, 256);
+
+AccelerationStructureCreateFlagBitsKHR = struct {};
+
+AccelerationStructureCreateFlagsKHR = Flags(AccelerationStructureCreateFlagBitsKHR);
+
+acceleration_structure_create_device_address_capture_replay_khr = flags(AccelerationStructureCreateFlagBitsKHR, 1);
+
+acceleration_structure_create_descriptor_buffer_capture_replay_ext = flags(AccelerationStructureCreateFlagBitsKHR, 8);
+
+acceleration_structure_create_motion_nv = flags(AccelerationStructureCreateFlagBitsKHR, 4);
+
+GeometryFlagBitsKHR = struct {};
+
+GeometryFlagsKHR = Flags(GeometryFlagBitsKHR);
+
+geometry_opaque_khr = flags(GeometryFlagBitsKHR, 1);
+
+geometry_no_duplicate_any_hit_invocation_khr = flags(GeometryFlagBitsKHR, 2);
+
+BuildAccelerationStructureFlagBitsKHR = struct {};
+
+BuildAccelerationStructureFlagsKHR = Flags(BuildAccelerationStructureFlagBitsKHR);
+
+build_acceleration_structure_allow_update_khr = flags(BuildAccelerationStructureFlagBitsKHR, 1);
+
+build_acceleration_structure_allow_compaction_khr = flags(BuildAccelerationStructureFlagBitsKHR, 2);
+
+build_acceleration_structure_prefer_fast_trace_khr = flags(BuildAccelerationStructureFlagBitsKHR, 4);
+
+build_acceleration_structure_prefer_fast_build_khr = flags(BuildAccelerationStructureFlagBitsKHR, 8);
+
+build_acceleration_structure_low_memory_khr = flags(BuildAccelerationStructureFlagBitsKHR, 16);
+
+build_acceleration_structure_motion_nv = flags(BuildAccelerationStructureFlagBitsKHR, 32);
+
+build_acceleration_structure_allow_opacity_micromap_data_update_ext = flags(BuildAccelerationStructureFlagBitsKHR, 256);
+
+build_acceleration_structure_allow_displacement_micromap_update_nv = flags(BuildAccelerationStructureFlagBitsKHR, 512);
+
+build_acceleration_structure_allow_data_access_khr = flags(BuildAccelerationStructureFlagBitsKHR, 2048);
+
+build_acceleration_structure_allow_cluster_opacity_micromaps_nv = flags(BuildAccelerationStructureFlagBitsKHR, 4096);
+
+build_acceleration_structure_allow_opacity_micromap_update_khr = flags(BuildAccelerationStructureFlagBitsKHR, 64);
+
+build_acceleration_structure_allow_disable_opacity_micromaps_khr = flags(BuildAccelerationStructureFlagBitsKHR, 128);
+
+build_acceleration_structure_micromap_lossy_khr = flags(BuildAccelerationStructureFlagBitsKHR, 1024);
+
+GeometryInstanceFlagBitsKHR = struct {};
+
+GeometryInstanceFlagsKHR = Flags(GeometryInstanceFlagBitsKHR);
+
+geometry_instance_triangle_facing_cull_disable_khr = flags(GeometryInstanceFlagBitsKHR, 1);
+
+geometry_instance_triangle_flip_facing_khr = flags(GeometryInstanceFlagBitsKHR, 2);
+
+geometry_instance_force_opaque_khr = flags(GeometryInstanceFlagBitsKHR, 4);
+
+geometry_instance_force_no_opaque_khr = flags(GeometryInstanceFlagBitsKHR, 8);
+
+geometry_instance_force_opacity_micromap_2_state_khr = flags(GeometryInstanceFlagBitsKHR, 16);
+
+geometry_instance_disable_opacity_micromaps_khr = flags(GeometryInstanceFlagBitsKHR, 32);
+
 QueueFlagBits = struct {};
 
 QueueFlags = Flags(QueueFlagBits);
@@ -1574,6 +4018,14 @@ queue_transfer = flags(QueueFlagBits, 4);
 queue_sparse_binding = flags(QueueFlagBits, 8);
 
 queue_protected = flags(QueueFlagBits, 16);
+
+queue_video_decode_khr = flags(QueueFlagBits, 32);
+
+queue_video_encode_khr = flags(QueueFlagBits, 64);
+
+queue_optical_flow_nv = flags(QueueFlagBits, 256);
+
+queue_data_graph_arm = flags(QueueFlagBits, 1024);
 
 MemoryPropertyFlagBits = struct {};
 
@@ -1591,6 +4043,12 @@ memory_property_lazily_allocated = flags(MemoryPropertyFlagBits, 16);
 
 memory_property_protected = flags(MemoryPropertyFlagBits, 32);
 
+memory_property_device_coherent_amd = flags(MemoryPropertyFlagBits, 64);
+
+memory_property_device_uncached_amd = flags(MemoryPropertyFlagBits, 128);
+
+memory_property_rdma_capable_nv = flags(MemoryPropertyFlagBits, 256);
+
 MemoryHeapFlagBits = struct {};
 
 MemoryHeapFlags = Flags(MemoryHeapFlagBits);
@@ -1598,6 +4056,8 @@ MemoryHeapFlags = Flags(MemoryHeapFlagBits);
 memory_heap_device_local = flags(MemoryHeapFlagBits, 1);
 
 memory_heap_multi_instance = flags(MemoryHeapFlagBits, 2);
+
+memory_heap_tile_memory_qcom = flags(MemoryHeapFlagBits, 8);
 
 #
 # Records
@@ -1672,16 +4132,61 @@ PhysicalDeviceFeatures = struct {
   sparse_residency_buffer: bool,
   sparse_residency_image_2d: bool,
   sparse_residency_image_3d: bool,
-  sparse_residency_2samples: bool,
-  sparse_residency_4samples: bool,
-  sparse_residency_8samples: bool,
-  sparse_residency_16samples: bool,
+  sparse_residency_2_samples: bool,
+  sparse_residency_4_samples: bool,
+  sparse_residency_8_samples: bool,
+  sparse_residency_16_samples: bool,
   sparse_residency_aliased: bool,
   variable_multisample_rate: bool,
   inherited_queries: bool,
 };
 
+PhysicalDeviceAccelerationStructureFeaturesKHR = struct {
+  acceleration_structure: bool,
+  acceleration_structure_capture_replay: bool,
+  acceleration_structure_indirect_build: bool,
+  acceleration_structure_host_commands: bool,
+  descriptor_binding_acceleration_structure_update_after_bind: bool,
+};
+
+PhysicalDeviceRayTracingPipelineFeaturesKHR = struct {
+  ray_tracing_pipeline: bool,
+  ray_tracing_pipeline_shader_group_handle_capture_replay: bool,
+  ray_tracing_pipeline_shader_group_handle_capture_replay_mixed: bool,
+  ray_tracing_pipeline_trace_rays_indirect: bool,
+  ray_traversal_primitive_culling: bool,
+};
+
+PhysicalDeviceBufferDeviceAddressFeatures = struct {
+  buffer_device_address: bool,
+  buffer_device_address_capture_replay: bool,
+  buffer_device_address_multi_device: bool,
+};
+
+PhysicalDeviceSynchronization2Features = struct {
+  synchronization_2: bool,
+};
+
+PhysicalDeviceUnifiedImageLayoutsFeaturesKHR = struct {
+  unified_image_layouts: bool,
+  unified_image_layouts_video: bool,
+};
+
+PhysicalDeviceDynamicRenderingFeatures = struct {
+  dynamic_rendering: bool,
+};
+
+DeviceCreateInfoNext = enum {
+  PhysicalDeviceAccelerationStructureFeaturesKHR { it: PhysicalDeviceAccelerationStructureFeaturesKHR },
+  PhysicalDeviceRayTracingPipelineFeaturesKHR { it: PhysicalDeviceRayTracingPipelineFeaturesKHR },
+  PhysicalDeviceBufferDeviceAddressFeatures { it: PhysicalDeviceBufferDeviceAddressFeatures },
+  PhysicalDeviceSynchronization2Features { it: PhysicalDeviceSynchronization2Features },
+  PhysicalDeviceUnifiedImageLayoutsFeaturesKHR { it: PhysicalDeviceUnifiedImageLayoutsFeaturesKHR },
+  PhysicalDeviceDynamicRenderingFeatures { it: PhysicalDeviceDynamicRenderingFeatures },
+};
+
 DeviceCreateInfo = struct {
+  next: Span(DeviceCreateInfoNext),
   flags: DeviceCreateFlags,
   queue_create_infos: Span(DeviceQueueCreateInfo),
   enabled_layer_names: Span(Text),
@@ -1770,8 +4275,8 @@ DescriptorSetAllocateInfo = struct {
 };
 
 DescriptorImageInfo = struct {
-  sampler: Sampler,
-  image_view: ImageView,
+  sampler: Option(Sampler),
+  image_view: Option(ImageView),
   image_layout: ImageLayout,
 };
 
@@ -1781,10 +4286,20 @@ DescriptorBufferInfo = struct {
   range: u64,
 };
 
+WriteDescriptorSetAccelerationStructureKHR = struct {
+  acceleration_structures: Span(AccelerationStructureKHR),
+};
+
+WriteDescriptorSetNext = enum {
+  WriteDescriptorSetAccelerationStructureKHR { it: WriteDescriptorSetAccelerationStructureKHR },
+};
+
 WriteDescriptorSet = struct {
+  next: Span(WriteDescriptorSetNext),
   dst_set: DescriptorSet,
   dst_binding: u32,
   dst_array_element: u32,
+  descriptor_count: u32,
   descriptor_type: DescriptorType,
   image_info: Span(DescriptorImageInfo),
   buffer_info: Span(DescriptorBufferInfo),
@@ -1809,7 +4324,17 @@ BufferCreateInfo = struct {
   queue_family_indices: Span(u32),
 };
 
+MemoryAllocateFlagsInfo = struct {
+  flags: MemoryAllocateFlags,
+  device_mask: u32,
+};
+
+MemoryAllocateInfoNext = enum {
+  MemoryAllocateFlagsInfo { it: MemoryAllocateFlagsInfo },
+};
+
 MemoryAllocateInfo = struct {
+  next: Span(MemoryAllocateInfoNext),
   allocation_size: u64,
   memory_type_index: u32,
 };
@@ -1826,9 +4351,6 @@ CommandBufferAllocateInfo = struct {
 };
 
 CommandBufferInheritanceInfo = struct {
-  render_pass: Option(RenderPass),
-  subpass: u32,
-  framebuffer: Option(Framebuffer),
   occlusion_query_enable: bool,
   query_flags: QueryControlFlags,
   pipeline_statistics: QueryPipelineStatisticFlags,
@@ -1837,6 +4359,459 @@ CommandBufferInheritanceInfo = struct {
 CommandBufferBeginInfo = struct {
   flags: CommandBufferUsageFlags,
   inheritance_info: Span(CommandBufferInheritanceInfo),
+};
+
+Extent3D = struct {
+  width: u32,
+  height: u32,
+  depth: u32,
+};
+
+ImageCreateInfo = struct {
+  flags: ImageCreateFlags,
+  image_type: ImageType,
+  format: Format,
+  extent: Extent3D,
+  mip_levels: u32,
+  array_layers: u32,
+  samples: SampleCountFlags,
+  tiling: ImageTiling,
+  usage: ImageUsageFlags,
+  sharing_mode: SharingMode,
+  queue_family_indices: Span(u32),
+  initial_layout: ImageLayout,
+};
+
+ComponentMapping = struct {
+  r: ComponentSwizzle,
+  g: ComponentSwizzle,
+  b: ComponentSwizzle,
+  a: ComponentSwizzle,
+};
+
+ImageSubresourceRange = struct {
+  aspect_mask: ImageAspectFlags,
+  base_mip_level: u32,
+  level_count: u32,
+  base_array_layer: u32,
+  layer_count: u32,
+};
+
+ImageViewCreateInfo = struct {
+  flags: ImageViewCreateFlags,
+  image: Image,
+  view_type: ImageViewType,
+  format: Format,
+  components: ComponentMapping,
+  subresource_range: ImageSubresourceRange,
+};
+
+SamplerCreateInfo = struct {
+  flags: SamplerCreateFlags,
+  mag_filter: Filter,
+  min_filter: Filter,
+  mipmap_mode: SamplerMipmapMode,
+  address_mode_u: SamplerAddressMode,
+  address_mode_v: SamplerAddressMode,
+  address_mode_w: SamplerAddressMode,
+  mip_lod_bias: f32,
+  anisotropy_enable: bool,
+  max_anisotropy: f32,
+  compare_enable: bool,
+  compare_op: CompareOp,
+  min_lod: f32,
+  max_lod: f32,
+  border_color: BorderColor,
+  unnormalized_coordinates: bool,
+};
+
+MemoryBarrier2 = struct {
+  src_stage_mask: PipelineStageFlags2,
+  src_access_mask: AccessFlags2,
+  dst_stage_mask: PipelineStageFlags2,
+  dst_access_mask: AccessFlags2,
+};
+
+BufferMemoryBarrier2 = struct {
+  src_stage_mask: PipelineStageFlags2,
+  src_access_mask: AccessFlags2,
+  dst_stage_mask: PipelineStageFlags2,
+  dst_access_mask: AccessFlags2,
+  src_queue_family_index: u32,
+  dst_queue_family_index: u32,
+  buffer: Buffer,
+  offset: u64,
+  size: u64,
+};
+
+ImageMemoryBarrier2 = struct {
+  src_stage_mask: PipelineStageFlags2,
+  src_access_mask: AccessFlags2,
+  dst_stage_mask: PipelineStageFlags2,
+  dst_access_mask: AccessFlags2,
+  old_layout: ImageLayout,
+  new_layout: ImageLayout,
+  src_queue_family_index: u32,
+  dst_queue_family_index: u32,
+  image: Image,
+  subresource_range: ImageSubresourceRange,
+};
+
+DependencyInfo = struct {
+  dependency_flags: DependencyFlags,
+  memory_barriers: Span(MemoryBarrier2),
+  buffer_memory_barriers: Span(BufferMemoryBarrier2),
+  image_memory_barriers: Span(ImageMemoryBarrier2),
+};
+
+BufferCopy = struct {
+  src_offset: u64,
+  dst_offset: u64,
+  size: u64,
+};
+
+ImageSubresourceLayers = struct {
+  aspect_mask: ImageAspectFlags,
+  mip_level: u32,
+  base_array_layer: u32,
+  layer_count: u32,
+};
+
+Offset3D = struct {
+  x: i32,
+  y: i32,
+  z: i32,
+};
+
+ImageCopy = struct {
+  src_subresource: ImageSubresourceLayers,
+  src_offset: Offset3D,
+  dst_subresource: ImageSubresourceLayers,
+  dst_offset: Offset3D,
+  extent: Extent3D,
+};
+
+BufferImageCopy = struct {
+  buffer_offset: u64,
+  buffer_row_length: u32,
+  buffer_image_height: u32,
+  image_subresource: ImageSubresourceLayers,
+  image_offset: Offset3D,
+  image_extent: Extent3D,
+};
+
+VertexInputBindingDescription = struct {
+  binding: u32,
+  stride: u32,
+  input_rate: VertexInputRate,
+};
+
+VertexInputAttributeDescription = struct {
+  location: u32,
+  binding: u32,
+  format: Format,
+  offset: u32,
+};
+
+PipelineVertexInputStateCreateInfo = struct {
+  flags: PipelineVertexInputStateCreateFlags,
+  vertex_binding_descriptions: Span(VertexInputBindingDescription),
+  vertex_attribute_descriptions: Span(VertexInputAttributeDescription),
+};
+
+PipelineInputAssemblyStateCreateInfo = struct {
+  flags: PipelineInputAssemblyStateCreateFlags,
+  topology: PrimitiveTopology,
+  primitive_restart_enable: bool,
+};
+
+PipelineTessellationStateCreateInfo = struct {
+  flags: PipelineTessellationStateCreateFlags,
+  patch_control_points: u32,
+};
+
+Viewport = struct {
+  x: f32,
+  y: f32,
+  width: f32,
+  height: f32,
+  min_depth: f32,
+  max_depth: f32,
+};
+
+Offset2D = struct {
+  x: i32,
+  y: i32,
+};
+
+Extent2D = struct {
+  width: u32,
+  height: u32,
+};
+
+Rect2D = struct {
+  offset: Offset2D,
+  extent: Extent2D,
+};
+
+PipelineViewportStateCreateInfo = struct {
+  flags: PipelineViewportStateCreateFlags,
+  viewport_count: u32,
+  viewports: Span(Viewport),
+  scissor_count: u32,
+  scissors: Span(Rect2D),
+};
+
+PipelineRasterizationStateCreateInfo = struct {
+  flags: PipelineRasterizationStateCreateFlags,
+  depth_clamp_enable: bool,
+  rasterizer_discard_enable: bool,
+  polygon_mode: PolygonMode,
+  cull_mode: CullModeFlags,
+  front_face: FrontFace,
+  depth_bias_enable: bool,
+  depth_bias_constant_factor: f32,
+  depth_bias_clamp: f32,
+  depth_bias_slope_factor: f32,
+  line_width: f32,
+};
+
+# Without `pSampleMask`.
+PipelineMultisampleStateCreateInfo = struct {
+  flags: PipelineMultisampleStateCreateFlags,
+  rasterization_samples: SampleCountFlags,
+  sample_shading_enable: bool,
+  min_sample_shading: f32,
+  alpha_to_coverage_enable: bool,
+  alpha_to_one_enable: bool,
+};
+
+StencilOpState = struct {
+  fail_op: StencilOp,
+  pass_op: StencilOp,
+  depth_fail_op: StencilOp,
+  compare_op: CompareOp,
+  compare_mask: u32,
+  write_mask: u32,
+  reference: u32,
+};
+
+PipelineDepthStencilStateCreateInfo = struct {
+  flags: PipelineDepthStencilStateCreateFlags,
+  depth_test_enable: bool,
+  depth_write_enable: bool,
+  depth_compare_op: CompareOp,
+  depth_bounds_test_enable: bool,
+  stencil_test_enable: bool,
+  front: StencilOpState,
+  back: StencilOpState,
+  min_depth_bounds: f32,
+  max_depth_bounds: f32,
+};
+
+PipelineColorBlendAttachmentState = struct {
+  blend_enable: bool,
+  src_color_blend_factor: BlendFactor,
+  dst_color_blend_factor: BlendFactor,
+  color_blend_op: BlendOp,
+  src_alpha_blend_factor: BlendFactor,
+  dst_alpha_blend_factor: BlendFactor,
+  alpha_blend_op: BlendOp,
+  color_write_mask: ColorComponentFlags,
+};
+
+PipelineColorBlendStateCreateInfo = struct {
+  flags: PipelineColorBlendStateCreateFlags,
+  logic_op_enable: bool,
+  logic_op: LogicOp,
+  attachment_count: u32,
+  attachments: Span(PipelineColorBlendAttachmentState),
+  blend_constants: Arr(f32, 4),
+};
+
+PipelineDynamicStateCreateInfo = struct {
+  flags: PipelineDynamicStateCreateFlags,
+  dynamic_states: Span(DynamicState),
+};
+
+PipelineRenderingCreateInfo = struct {
+  view_mask: u32,
+  color_attachment_formats: Span(Format),
+  depth_attachment_format: Format,
+  stencil_attachment_format: Format,
+};
+
+GraphicsPipelineCreateInfoNext = enum {
+  PipelineRenderingCreateInfo { it: PipelineRenderingCreateInfo },
+};
+
+GraphicsPipelineCreateInfo = struct {
+  next: Span(GraphicsPipelineCreateInfoNext),
+  flags: PipelineCreateFlags,
+  stage_count: u32,
+  stages: Span(PipelineShaderStageCreateInfo),
+  vertex_input_state: Span(PipelineVertexInputStateCreateInfo),
+  input_assembly_state: Span(PipelineInputAssemblyStateCreateInfo),
+  tessellation_state: Span(PipelineTessellationStateCreateInfo),
+  viewport_state: Span(PipelineViewportStateCreateInfo),
+  rasterization_state: Span(PipelineRasterizationStateCreateInfo),
+  multisample_state: Span(PipelineMultisampleStateCreateInfo),
+  depth_stencil_state: Span(PipelineDepthStencilStateCreateInfo),
+  color_blend_state: Span(PipelineColorBlendStateCreateInfo),
+  dynamic_state: Span(PipelineDynamicStateCreateInfo),
+  layout: Option(PipelineLayout),
+  base_pipeline_handle: Option(Pipeline),
+  base_pipeline_index: i32,
+};
+
+ClearColorValue = enum {
+  Float32 { float_32: Arr(f32, 4) },
+  Int32 { int_32: Arr(i32, 4) },
+  Uint32 { uint_32: Arr(u32, 4) },
+};
+
+ClearDepthStencilValue = struct {
+  depth: f32,
+  stencil: u32,
+};
+
+ClearValue = enum {
+  Color { color: ClearColorValue },
+  DepthStencil { depth_stencil: ClearDepthStencilValue },
+};
+
+RenderingAttachmentInfo = struct {
+  image_view: Option(ImageView),
+  image_layout: ImageLayout,
+  resolve_mode: ResolveModeFlags,
+  resolve_image_view: Option(ImageView),
+  resolve_image_layout: ImageLayout,
+  load_op: AttachmentLoadOp,
+  store_op: AttachmentStoreOp,
+  clear_value: ClearValue,
+};
+
+RenderingInfo = struct {
+  flags: RenderingFlags,
+  render_area: Rect2D,
+  layer_count: u32,
+  view_mask: u32,
+  color_attachments: Span(RenderingAttachmentInfo),
+  depth_attachment: Span(RenderingAttachmentInfo),
+  stencil_attachment: Span(RenderingAttachmentInfo),
+};
+
+BufferDeviceAddressInfo = struct {
+  buffer: Buffer,
+};
+
+AccelerationStructureCreateInfoKHR = struct {
+  create_flags: AccelerationStructureCreateFlagsKHR,
+  buffer: Buffer,
+  offset: u64,
+  size: u64,
+  type: AccelerationStructureTypeKHR,
+  device_address: DeviceAddress,
+};
+
+AccelerationStructureGeometryTrianglesDataKHR = struct {
+  vertex_format: Format,
+  vertex_data: DeviceAddress,
+  vertex_stride: u64,
+  max_vertex: u32,
+  index_type: IndexType,
+  index_data: DeviceAddress,
+  transform_data: DeviceAddress,
+};
+
+AccelerationStructureGeometryAabbsDataKHR = struct {
+  data: DeviceAddress,
+  stride: u64,
+};
+
+AccelerationStructureGeometryInstancesDataKHR = struct {
+  array_of_pointers: bool,
+  data: DeviceAddress,
+};
+
+AccelerationStructureGeometryDataKHR = enum {
+  Triangles { triangles: AccelerationStructureGeometryTrianglesDataKHR },
+  Aabbs { aabbs: AccelerationStructureGeometryAabbsDataKHR },
+  Instances { instances: AccelerationStructureGeometryInstancesDataKHR },
+};
+
+AccelerationStructureGeometryKHR = struct {
+  geometry: AccelerationStructureGeometryDataKHR,
+  flags: GeometryFlagsKHR,
+};
+
+# Without `ppGeometries`.
+AccelerationStructureBuildGeometryInfoKHR = struct {
+  type: AccelerationStructureTypeKHR,
+  flags: BuildAccelerationStructureFlagsKHR,
+  mode: BuildAccelerationStructureModeKHR,
+  src_acceleration_structure: Option(AccelerationStructureKHR),
+  dst_acceleration_structure: Option(AccelerationStructureKHR),
+  geometry_count: u32,
+  geometries: Span(AccelerationStructureGeometryKHR),
+  scratch_data: DeviceAddress,
+};
+
+AccelerationStructureBuildRangeInfoKHR = struct {
+  primitive_count: u32,
+  primitive_offset: u32,
+  first_vertex: u32,
+  transform_offset: u32,
+};
+
+# Without `pShaderGroupCaptureReplayHandle`.
+RayTracingShaderGroupCreateInfoKHR = struct {
+  type: RayTracingShaderGroupTypeKHR,
+  general_shader: u32,
+  closest_hit_shader: u32,
+  any_hit_shader: u32,
+  intersection_shader: u32,
+};
+
+PipelineLibraryCreateInfoKHR = struct {
+  libraries: Span(Pipeline),
+};
+
+RayTracingPipelineInterfaceCreateInfoKHR = struct {
+  max_pipeline_ray_payload_size: u32,
+  max_pipeline_ray_hit_attribute_size: u32,
+};
+
+RayTracingPipelineCreateInfoKHR = struct {
+  flags: PipelineCreateFlags,
+  stages: Span(PipelineShaderStageCreateInfo),
+  groups: Span(RayTracingShaderGroupCreateInfoKHR),
+  max_pipeline_ray_recursion_depth: u32,
+  library_info: Span(PipelineLibraryCreateInfoKHR),
+  library_interface: Span(RayTracingPipelineInterfaceCreateInfoKHR),
+  dynamic_state: Span(PipelineDynamicStateCreateInfo),
+  layout: Option(PipelineLayout),
+  base_pipeline_handle: Option(Pipeline),
+  base_pipeline_index: i32,
+};
+
+StridedDeviceAddressRegionKHR = struct {
+  device_address: DeviceAddress,
+  stride: u64,
+  size: u64,
+};
+
+TransformMatrixKHR = struct {
+  matrix: Arr(f32, 12),
+};
+
+AccelerationStructureInstanceKHR = struct {
+  transform: TransformMatrixKHR,
+  instance_custom_index: u32,
+  mask: u32,
+  instance_shader_binding_table_record_offset: u32,
+  flags: GeometryInstanceFlagsKHR,
+  acceleration_structure_reference: AccelerationStructureKHR,
 };
 
 PhysicalDeviceLimits = struct {
@@ -1968,12 +4943,6 @@ PhysicalDeviceProperties = struct {
   sparse_properties: PhysicalDeviceSparseProperties,
 };
 
-Extent3D = struct {
-  width: u32,
-  height: u32,
-  depth: u32,
-};
-
 QueueFamilyProperties = struct {
   queue_flags: QueueFlags,
   queue_count: u32,
@@ -2002,6 +4971,47 @@ MemoryRequirements = struct {
   size: u64,
   alignment: u64,
   memory_type_bits: u32,
+};
+
+ExtensionProperties = struct {
+  extension_name: Text,
+  spec_version: u32,
+};
+
+PhysicalDeviceFeatures2 = struct {
+  features: PhysicalDeviceFeatures,
+};
+
+PhysicalDeviceAccelerationStructurePropertiesKHR = struct {
+  max_geometry_count: u64,
+  max_instance_count: u64,
+  max_primitive_count: u64,
+  max_per_stage_descriptor_acceleration_structures: u32,
+  max_per_stage_descriptor_update_after_bind_acceleration_structures: u32,
+  max_descriptor_set_acceleration_structures: u32,
+  max_descriptor_set_update_after_bind_acceleration_structures: u32,
+  min_acceleration_structure_scratch_offset_alignment: u32,
+};
+
+PhysicalDeviceRayTracingPipelinePropertiesKHR = struct {
+  shader_group_handle_size: u32,
+  max_ray_recursion_depth: u32,
+  max_shader_group_stride: u32,
+  shader_group_base_alignment: u32,
+  shader_group_handle_capture_replay_size: u32,
+  max_ray_dispatch_invocation_count: u32,
+  shader_group_handle_alignment: u32,
+  max_ray_hit_attribute_size: u32,
+};
+
+PhysicalDeviceProperties2 = struct {
+  properties: PhysicalDeviceProperties,
+};
+
+AccelerationStructureBuildSizesInfoKHR = struct {
+  acceleration_structure_size: u64,
+  update_scratch_size: u64,
+  build_scratch_size: u64,
 };
 
 #
@@ -2061,11 +5071,98 @@ cmd_bind_descriptor_sets = extern Π! (command_buffer: CommandBuffer, pipeline_b
 
 cmd_dispatch = extern Π! (command_buffer: CommandBuffer, group_count_x: u32, group_count_y: u32, group_count_z: u32) unit from "volute_vk__cmd_dispatch";
 
+enumerate_device_extension_properties = extern Π! (physical_device: PhysicalDevice, layer_name: Text) Result(Span(ExtensionProperties), VkResult) from "volute_vk__enumerate_device_extension_properties";
+
+get_physical_device_features_2 = extern Π (physical_device: PhysicalDevice) PhysicalDeviceFeatures2 from "volute_vk__get_physical_device_features_2";
+
+get_physical_device_acceleration_structure_features_khr = extern Π (physical_device: PhysicalDevice) PhysicalDeviceAccelerationStructureFeaturesKHR from "volute_vk__get_physical_device_acceleration_structure_features_khr";
+
+get_physical_device_ray_tracing_pipeline_features_khr = extern Π (physical_device: PhysicalDevice) PhysicalDeviceRayTracingPipelineFeaturesKHR from "volute_vk__get_physical_device_ray_tracing_pipeline_features_khr";
+
+get_physical_device_buffer_device_address_features = extern Π (physical_device: PhysicalDevice) PhysicalDeviceBufferDeviceAddressFeatures from "volute_vk__get_physical_device_buffer_device_address_features";
+
+get_physical_device_synchronization_2_features = extern Π (physical_device: PhysicalDevice) PhysicalDeviceSynchronization2Features from "volute_vk__get_physical_device_synchronization_2_features";
+
+get_physical_device_unified_image_layouts_features_khr = extern Π (physical_device: PhysicalDevice) PhysicalDeviceUnifiedImageLayoutsFeaturesKHR from "volute_vk__get_physical_device_unified_image_layouts_features_khr";
+
+get_physical_device_dynamic_rendering_features = extern Π (physical_device: PhysicalDevice) PhysicalDeviceDynamicRenderingFeatures from "volute_vk__get_physical_device_dynamic_rendering_features";
+
+get_physical_device_properties_2 = extern Π (physical_device: PhysicalDevice) PhysicalDeviceProperties2 from "volute_vk__get_physical_device_properties_2";
+
+get_physical_device_acceleration_structure_properties_khr = extern Π (physical_device: PhysicalDevice) PhysicalDeviceAccelerationStructurePropertiesKHR from "volute_vk__get_physical_device_acceleration_structure_properties_khr";
+
+get_physical_device_ray_tracing_pipeline_properties_khr = extern Π (physical_device: PhysicalDevice) PhysicalDeviceRayTracingPipelinePropertiesKHR from "volute_vk__get_physical_device_ray_tracing_pipeline_properties_khr";
+
+device_wait_idle = extern Π! (device: Device) Result(unit, VkResult) from "volute_vk__device_wait_idle";
+
+create_image = extern Π! (device: Device, create_info: ImageCreateInfo) Result(Image, VkResult) from "volute_vk__create_image";
+
+get_image_memory_requirements = extern Π (device: Device, image: Image) MemoryRequirements from "volute_vk__get_image_memory_requirements";
+
+bind_image_memory = extern Π! (device: Device, image: Image, memory: DeviceMemory, memory_offset: u64) Result(unit, VkResult) from "volute_vk__bind_image_memory";
+
+create_image_view = extern Π! (device: Device, create_info: ImageViewCreateInfo) Result(ImageView, VkResult) from "volute_vk__create_image_view";
+
+create_sampler = extern Π! (device: Device, create_info: SamplerCreateInfo) Result(Sampler, VkResult) from "volute_vk__create_sampler";
+
+cmd_pipeline_barrier_2 = extern Π! (command_buffer: CommandBuffer, dependency_info: DependencyInfo) unit from "volute_vk__cmd_pipeline_barrier_2";
+
+cmd_copy_buffer = extern Π! (command_buffer: CommandBuffer, src_buffer: Buffer, dst_buffer: Buffer, regions: Span(BufferCopy)) unit from "volute_vk__cmd_copy_buffer";
+
+cmd_copy_image = extern Π! (command_buffer: CommandBuffer, src_image: Image, src_image_layout: ImageLayout, dst_image: Image, dst_image_layout: ImageLayout, regions: Span(ImageCopy)) unit from "volute_vk__cmd_copy_image";
+
+cmd_copy_buffer_to_image = extern Π! (command_buffer: CommandBuffer, src_buffer: Buffer, dst_image: Image, dst_image_layout: ImageLayout, regions: Span(BufferImageCopy)) unit from "volute_vk__cmd_copy_buffer_to_image";
+
+cmd_copy_image_to_buffer = extern Π! (command_buffer: CommandBuffer, src_image: Image, src_image_layout: ImageLayout, dst_buffer: Buffer, regions: Span(BufferImageCopy)) unit from "volute_vk__cmd_copy_image_to_buffer";
+
+create_graphics_pipelines = extern Π! (device: Device, pipeline_cache: Option(PipelineCache), create_infos: Span(GraphicsPipelineCreateInfo)) Result(Span(Pipeline), VkResult) from "volute_vk__create_graphics_pipelines";
+
+cmd_begin_rendering = extern Π! (command_buffer: CommandBuffer, rendering_info: RenderingInfo) unit from "volute_vk__cmd_begin_rendering";
+
+cmd_end_rendering = extern Π! (command_buffer: CommandBuffer) unit from "volute_vk__cmd_end_rendering";
+
+cmd_set_viewport = extern Π! (command_buffer: CommandBuffer, first_viewport: u32, viewports: Span(Viewport)) unit from "volute_vk__cmd_set_viewport";
+
+cmd_set_scissor = extern Π! (command_buffer: CommandBuffer, first_scissor: u32, scissors: Span(Rect2D)) unit from "volute_vk__cmd_set_scissor";
+
+cmd_bind_vertex_buffers = extern Π! (command_buffer: CommandBuffer, first_binding: u32, buffers: Span(Buffer), offsets: Span(u64)) unit from "volute_vk__cmd_bind_vertex_buffers";
+
+cmd_bind_index_buffer = extern Π! (command_buffer: CommandBuffer, buffer: Option(Buffer), offset: u64, index_type: IndexType) unit from "volute_vk__cmd_bind_index_buffer";
+
+cmd_draw = extern Π! (command_buffer: CommandBuffer, vertex_count: u32, instance_count: u32, first_vertex: u32, first_instance: u32) unit from "volute_vk__cmd_draw";
+
+cmd_draw_indexed = extern Π! (command_buffer: CommandBuffer, index_count: u32, instance_count: u32, first_index: u32, vertex_offset: i32, first_instance: u32) unit from "volute_vk__cmd_draw_indexed";
+
+get_buffer_device_address = extern Π! (device: Device, info: BufferDeviceAddressInfo) u64 from "volute_vk__get_buffer_device_address";
+
+create_acceleration_structure_khr = extern Π! (device: Device, create_info: AccelerationStructureCreateInfoKHR) Result(AccelerationStructureKHR, VkResult) from "volute_vk__create_acceleration_structure_khr";
+
+get_acceleration_structure_build_sizes_khr = extern Π (device: Device, build_type: AccelerationStructureBuildTypeKHR, build_info: AccelerationStructureBuildGeometryInfoKHR, max_primitive_counts: Span(u32)) AccelerationStructureBuildSizesInfoKHR from "volute_vk__get_acceleration_structure_build_sizes_khr";
+
+cmd_build_acceleration_structures_khr = extern Π! (command_buffer: CommandBuffer, infos: Span(AccelerationStructureBuildGeometryInfoKHR), build_range_infos: Span(Span(AccelerationStructureBuildRangeInfoKHR))) unit from "volute_vk__cmd_build_acceleration_structures_khr";
+
+create_ray_tracing_pipelines_khr = extern Π! (device: Device, deferred_operation: Option(DeferredOperationKHR), pipeline_cache: Option(PipelineCache), create_infos: Span(RayTracingPipelineCreateInfoKHR)) Result(Span(Pipeline), VkResult) from "volute_vk__create_ray_tracing_pipelines_khr";
+
+get_ray_tracing_shader_group_handles_khr = extern Π! (device: Device, pipeline: Pipeline, first_group: u32, group_count: u32, data_size: usize) Result(Span(u8), VkResult) from "volute_vk__get_ray_tracing_shader_group_handles_khr";
+
+cmd_trace_rays_khr = extern Π! (command_buffer: CommandBuffer, raygen_shader_binding_table: StridedDeviceAddressRegionKHR, miss_shader_binding_table: StridedDeviceAddressRegionKHR, hit_shader_binding_table: StridedDeviceAddressRegionKHR, callable_shader_binding_table: StridedDeviceAddressRegionKHR, width: u32, height: u32, depth: u32) unit from "volute_vk__cmd_trace_rays_khr";
+
 #
 # Memory
 #
-# In place of `vkMapMemory`: copy `values` to host-visible memory from the
-# byte at `offset` on, and read `count` values back from there.
+# In place of `vkMapMemory`, whose address Volute has no use for: copy
+# `values` to host-visible memory from the byte at `offset` on, and read
+# `count` values back from there.
 write_memory_f32 = extern Π! (device: Device, memory: DeviceMemory, offset: u64, values: Span(f32)) Result(unit, VkResult) from "volute_vk__write_memory_f32";
 
 read_memory_f32 = extern Π! (device: Device, memory: DeviceMemory, offset: u64, count: usize) Result(Span(f32), VkResult) from "volute_vk__read_memory_f32";
+
+write_memory_u32 = extern Π! (device: Device, memory: DeviceMemory, offset: u64, values: Span(u32)) Result(unit, VkResult) from "volute_vk__write_memory_u32";
+
+read_memory_u32 = extern Π! (device: Device, memory: DeviceMemory, offset: u64, count: usize) Result(Span(u32), VkResult) from "volute_vk__read_memory_u32";
+
+write_memory_u8 = extern Π! (device: Device, memory: DeviceMemory, offset: u64, values: Span(u8)) Result(unit, VkResult) from "volute_vk__write_memory_u8";
+
+read_memory_u8 = extern Π! (device: Device, memory: DeviceMemory, offset: u64, count: usize) Result(Span(u8), VkResult) from "volute_vk__read_memory_u8";
+
+write_memory_acceleration_structure_instance_khr = extern Π! (device: Device, memory: DeviceMemory, offset: u64, values: Span(AccelerationStructureInstanceKHR)) Result(unit, VkResult) from "volute_vk__write_memory_acceleration_structure_instance_khr";

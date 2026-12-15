@@ -1,6 +1,6 @@
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@rules_python//python:defs.bzl", "py_binary", "py_test")
-load("//bazel:defs.bzl", "volute_binary", "volute_library")
+load("//bazel:defs.bzl", "volute_binary", "volute_library", "volute_test")
 
 package(default_visibility = ["//src:__pkg__"])
 
@@ -71,4 +71,12 @@ py_test(
     ],
     main = "generate.py",
     deps = ["//volute"],
+)
+
+# What the module has of the registry, which it takes no driver to look at.
+volute_test(
+    name = "values_test",
+    src = "values.volute",
+    out = "values.out",
+    deps = ["//src:vulkan"],
 )
