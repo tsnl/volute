@@ -134,8 +134,8 @@ gathered (data: Data, view: View) Data = match (data) {
 };
 
 gathered_of [T: Type] (values: Span(T), view: View) Span(T) =
-  if (is_whole(view) and span.len(values) == numel(view.dims))
-    values
+  if (is_dense(view))
+    span.subspan(values, view.offset, numel(view.dims))
   else (
     steps = strides(view.dims);
     span.build(numel(view.dims), lambda (index: usize) => values[word_at(view, view.dims, steps, index)])
