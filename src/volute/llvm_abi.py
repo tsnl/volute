@@ -1,7 +1,7 @@
 """LLVM primitive types, target data layouts, C ABI tables, and pure IR helpers."""
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 
 from llvmlite import ir
 
@@ -14,29 +14,32 @@ __all__ = [
     "DATA_LAYOUTS",
     "F32",
     "F64",
+    "HANDLE_RELEASE",
     "HOST_REF_HEADER",
     "HOST_REF_SIZE",
     "I1",
     "I8",
     "I32",
     "I64",
+    "LINKED",
     "LP_TY",
-    "MEM_TYPES",
     "MUST_TAIL",
     "NO_TAIL",
     "NULL_PTR",
     "PTR",
     "VOID",
+    "Callee",
     "VoluteFunction",
     "agg_param_type",
     "alloca_opaque",
     "byte_gep",
     "c_abi_tag",
-    "c_extern_type",
     "c_param_attr",
     "c_param_type",
     "element_ptr",
+    "emit_call",
     "emit_counted_loop",
+    "emit_dec_rc",
     "emit_inc_rc",
     "emit_inc_scalar_rc",
     "emit_unary",
@@ -47,9 +50,13 @@ __all__ = [
     "llvm_scalar",
     "load_packed_value",
     "local_scalar",
+    "may_unwind",
+    "memory_scalar",
     "pack_layouts",
     "padded",
+    "param_types",
     "primitive",
+    "returns_in_slot",
     "scalar_constant",
     "span_box",
     "span_data",
@@ -87,21 +94,6 @@ SCALAR_LAYOUT: Mapping[anf.ValType, tuple[ir.Type, int]] = {
     "f32": (F32, 4),
     "f64": (F64, 8),
     "ptr": (PTR, anf.PTR_SIZE),
-}
-
-MEM_TYPES: Mapping[vocab.PrimitiveType, tuple[ir.Type, int]] = {
-    "bool": (I8, 1),
-    "i8": (I8, 1),
-    "u8": (I8, 1),
-    "i16": (I16, 2),
-    "u16": (I16, 2),
-    "i32": (I32, 4),
-    "u32": (I32, 4),
-    "i64": (I64, 8),
-    "u64": (I64, 8),
-    "usize": (I64, 8),
-    "f32": (F32, 4),
-    "f64": (F64, 8),
 }
 
 C_SCALAR_TYPES: Mapping[anf.ValType | None, str] = {
@@ -196,22 +188,33 @@ C_KEYWORDS: frozenset[str] = frozenset(
     )
 )
 
+# What emitted code calls and does not define: intrinsics of LLVM, and the
+# functions of the runtime, as volute_runtime.h and volute_fiber.h declare
+# them. Each has its result, its parameters, and whether it never unwinds.
+LINKED: Mapping[str, tuple[ir.Type, tuple[ir.Type, ...], bool]] = {
+    "llvm.trap": (VOID, (), False),
+    "llvm.memcpy.p0.p0.i64": (VOID, (PTR, PTR, I64, I1), False),
+    "llvm.memmove.p0.p0.i64": (VOID, (PTR, PTR, I64, I1), False),
+    "llvm.memset.p0.i64": (VOID, (PTR, I8, I64, I1), False),
+    "volute_alloc": (PTR, (I64, I64, PTR), True),
+    "volute_free": (VOID, (PTR,), True),
+    "volute_release_host_ref": (VOID, (PTR,), True),
+    "volute_fiber_suspend": (VOID, (PTR, PTR, PTR), False),
+    "volute_task_start": (PTR, (PTR, I64, I64, I64, PTR, PTR), True),
+    "volute_task_run": (VOID, (PTR,), False),
+    "volute_cont_resume": (VOID, (PTR, PTR, I64, PTR), False),
+    "volute_cont_bind": (PTR, (PTR, PTR, I64, I64, PTR), True),
+    "volute_cont_drop": (VOID, (PTR,), True),
+}
+
 RESERVED_LINK_NAMES: frozenset[str] = frozenset(
     (
+        *LINKED,
         "main",
         "volute_main",
         "volute_main_result_drop",
         "volute_run",
-        "volute_alloc",
-        "volute_free",
-        "volute_release_host_ref",
         "volute_report_leaks",
-        "volute_fiber_suspend",
-        "volute_task_start",
-        "volute_task_run",
-        "volute_cont_resume",
-        "volute_cont_bind",
-        "volute_cont_drop",
         "VoluteHostRef",
         "VoluteSpan",
         "__gcc_personality_v0",
@@ -229,6 +232,12 @@ RESERVED_LINK_PREFIXES: tuple[str, ...] = (
     "volute_task_entry_",
     "volute_await_thunk_",
 )
+
+# What the runtime lets go of each kind of handle with.
+HANDLE_RELEASE: Mapping[anf.HandleKind, str] = {
+    "host_ref": "volute_release_host_ref",
+    "cont": "volute_cont_drop",
+}
 
 HOST_REF_SIZE = anf.PTR_SIZE * 2
 HOST_REF_HEADER = anf.PTR_SIZE
@@ -273,10 +282,44 @@ def llvm_return(vt: anf.ValType | None) -> ir.Type:
     return VOID if vt is None else SCALAR_LAYOUT[vt][0]
 
 
-def agg_param_slots(layout: anf.Layout) -> int:
-    word_bytes = min(layout.align, anf.PTR_SIZE)
-    assert layout.size > 0 and layout.size % word_bytes == 0
-    return layout.size // word_bytes
+def memory_scalar(vt: anf.ValType | None) -> ir.Type:
+    """The scalar as memory and C hold it: a `bool` is a byte there."""
+    return I8 if vt == "i1" else llvm_scalar(vt)
+
+
+type Callee = anf.Function | anf.ExternFunc
+
+
+def returns_in_slot(callee: Callee) -> bool:
+    """Whether a call of `callee` passes where its result goes."""
+    if isinstance(callee, anf.ExternFunc):
+        return callee.returns_aggregate
+    return callee.ret_slot is not None
+
+
+def may_unwind(callee: Callee) -> bool:
+    """Whether a call of `callee` needs a way to unwind: it may suspend its task."""
+    return isinstance(callee, anf.Function) and not callee.never_suspends
+
+
+def param_types(fn: anf.Function) -> list[ir.Type]:
+    """What `fn` takes: where its result goes, if that is a slot, then its
+    parameters."""
+    result = [PTR] if fn.ret_slot is not None else []
+    return [*result, *(param_type(fn.locals[pid]) for pid in fn.param_locals)]
+
+
+def param_type(decl: anf.LocalDecl) -> ir.Type:
+    if decl.storage == "scalar":
+        return llvm_scalar(decl.layout.scalar)
+    return agg_param_type(decl.layout)
+
+
+def argument_words(params: Sequence[ir.Type]) -> int:
+    """The words that arguments of `params` take: an aggregate is an array of them."""
+    return sum(
+        param.count if isinstance(param, ir.ArrayType) else 1 for param in params
+    )
 
 
 def has_result_drop(main_fn: anf.Function) -> bool:
@@ -303,12 +346,9 @@ def stack_padding(params: list[ir.Type], config: vocab.BuildConfig) -> list[ir.T
     if config.arch != "aarch64":
         return []
     floats = sum(isinstance(param, ir.FloatType | ir.DoubleType) for param in params)
-    words = sum(
-        param.count if isinstance(param, ir.ArrayType) else 1 for param in params
-    )
     if floats > 8:
         return [ir.ArrayType(I64, 9), I128]
-    return [I128] if words - floats > 8 else []
+    return [I128] if argument_words(params) - floats > 8 else []
 
 
 def padded(target: ir.Function, values: list[ir.Value]) -> list[ir.Value]:
@@ -322,10 +362,27 @@ def padded(target: ir.Function, values: list[ir.Value]) -> list[ir.Value]:
     ]
 
 
+def emit_call(
+    b: ir.IRBuilder,
+    target: ir.Function,
+    values: list[ir.Value],
+    *,
+    tail: bool | str = False,
+) -> ir.CallInstr:
+    """A call of `target` as it is declared."""
+    return b.call(
+        target,
+        padded(target, values),
+        cconv=target.calling_convention or None,
+        tail=tail,
+    )
+
+
 def agg_param_type(layout: anf.Layout) -> ir.Type:
     """Word-chunked LLVM array type for passing aggregates by value across `tailcc`."""
     word_bytes = min(layout.align, anf.PTR_SIZE)
-    return ir.ArrayType(ir.IntType(word_bytes * 8), agg_param_slots(layout))
+    assert layout.size > 0 and layout.size % word_bytes == 0
+    return ir.ArrayType(ir.IntType(word_bytes * 8), layout.size // word_bytes)
 
 
 def win64_tail_plan(program: anf.Program) -> tuple[dict[str, int], dict[str, int]]:
@@ -341,8 +398,12 @@ def win64_tail_plan(program: anf.Program) -> tuple[dict[str, int], dict[str, int
     for fn in program.functions:
         if fn.export is not None:
             continue
-        slots[fn.name] = win64_arg_slots(fn)
-        edges[fn.name] = tail_callees(fn.body)
+        slots[fn.name] = argument_words(param_types(fn))
+        edges[fn.name] = {
+            stmt.callee
+            for stmt in anf.statements(fn.body)
+            if isinstance(stmt, anf.TailCall)
+        }
     pad: dict[str, int] = {}
     for scc in strongly_connected_components(edges):
         if len(scc) < 2:
@@ -355,28 +416,6 @@ def win64_tail_plan(program: anf.Program) -> tuple[dict[str, int], dict[str, int
                 pad[name] = widest - slots[name]
                 slots[name] = widest
     return slots, pad
-
-
-def win64_arg_slots(fn: anf.Function) -> int:
-    total = 1 if fn.ret_slot is not None else 0
-    for pid in fn.param_locals:
-        decl = fn.locals[pid]
-        total += 1 if decl.storage == "scalar" else agg_param_slots(decl.layout)
-    return total
-
-
-def tail_callees(stmts: tuple[anf.Stmt, ...]) -> set[str]:
-    callees: set[str] = set()
-    for stmt in stmts:
-        match stmt:
-            case anf.TailCall(callee=callee):
-                callees.add(callee)
-            case anf.If(then=then, otherwise=otherwise):
-                callees.update(tail_callees(then))
-                callees.update(tail_callees(otherwise))
-            case _:
-                pass
-    return callees
 
 
 def strongly_connected_components(
@@ -512,8 +551,7 @@ def load_packed_value(b: ir.IRBuilder, ptr: ir.Value, layout: anf.Layout) -> ir.
     if layout.scalar == "ptr":
         return b.load(ptr, typ=PTR, align=anf.PTR_SIZE)
     if layout.prim is not None:
-        mem_ty, align = MEM_TYPES[layout.prim]
-        raw = b.load(ptr, typ=mem_ty, align=align)
+        raw = b.load(ptr, typ=memory_scalar(layout.scalar), align=layout.align)
         return b.icmp_unsigned("!=", raw, I8(0)) if layout.prim == "bool" else raw
     return b.load(ptr, typ=agg_param_type(layout), align=layout.align)
 
@@ -524,7 +562,7 @@ def emit_inc_scalar_rc(
     match plan:
         case anf.RcArc(nullable=nullable):
             emit_inc_rc(fn, b, box, nullable=nullable, immortal=True)
-        case anf.RcHostRef(nullable=nullable) | anf.RcCont(nullable=nullable):
+        case anf.RcHandle(nullable=nullable):
             emit_inc_rc(fn, b, box, nullable=nullable, immortal=False)
         case _:
             raise AssertionError(f"unexpected scalar RcPlan {plan!r}")
@@ -558,8 +596,36 @@ def emit_inc_rc(
         b.position_at_end(done_bb)
 
 
-def c_extern_type(abi: anf.ExternDirect) -> ir.Type:
-    return I8 if abi.valtype == "i1" else llvm_scalar(abi.valtype)
+def emit_dec_rc(
+    fn: ir.Function,
+    b: ir.IRBuilder,
+    box: ir.Value,
+    *,
+    nullable: bool,
+    immortal: bool = False,
+) -> ir.Block:
+    """Give up one reference to `box`. Leaves `b` where that was the last one,
+    and returns the block that goes on where it was not."""
+    last_bb = fn.append_basic_block("rc_last")
+    kept_bb = fn.append_basic_block("rc_kept")
+    if nullable:
+        dec_bb = fn.append_basic_block("rc_dec")
+        b.cbranch(b.icmp_unsigned("!=", box, NULL_PTR), dec_bb, kept_bb)
+        b.position_at_end(dec_bb)
+    rc_ptr = byte_gep(b, box, -anf.PTR_SIZE)
+    if immortal:
+        rc = b.load_atomic(rc_ptr, "monotonic", anf.PTR_SIZE, typ=I64)
+        many_bb = fn.append_basic_block("rc_many")
+        sub_bb = fn.append_basic_block("rc_sub")
+        b.cbranch(b.icmp_unsigned("==", rc, I64(1)), last_bb, many_bb)
+        b.position_at_end(many_bb)
+        b.cbranch(b.icmp_signed(">", rc, I64(1)), sub_bb, kept_bb)
+        b.position_at_end(sub_bb)
+    old = b.atomic_rmw("sub", rc_ptr, I64(1), "release")
+    b.cbranch(b.icmp_unsigned("==", old, I64(1)), last_bb, kept_bb)
+    b.position_at_end(last_bb)
+    b.fence("acquire")
+    return kept_bb
 
 
 def c_param_attr(prim: vocab.PrimitiveType | None) -> str | None:
@@ -602,26 +668,18 @@ def int_width(prim: vocab.PrimitiveType) -> int:
 
 
 def scalar_constant(value: int | float | bool, vt: anf.ValType | None) -> ir.Value:
+    assert vt is not None, "zero-size scalar constant"
+    ty, size = SCALAR_LAYOUT[vt]
     match vt:
         case "i1":
-            return I1(1 if value else 0)
-        case "i8":
-            return I8(int(value) & 0xFF)
-        case "i16":
-            return I16(int(value) & 0xFFFF)
-        case "i32":
-            return I32(int(value) & 0xFFFFFFFF)
-        case "i64":
-            return I64(int(value) & 0xFFFFFFFFFFFFFFFF)
-        case "f32":
-            return F32(float(value))
-        case "f64":
-            return F64(float(value))
+            return ir.Constant(ty, 1 if value else 0)
+        case "f32" | "f64":
+            return ir.Constant(ty, float(value))
         case "ptr":
             assert int(value) == 0
             return NULL_PTR
-        case None:
-            raise AssertionError("zero-size scalar constant")
+        case _:
+            return ir.Constant(ty, int(value) & ((1 << size * 8) - 1))
 
 
 def emit_unary(

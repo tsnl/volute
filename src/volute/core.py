@@ -53,6 +53,7 @@ __all__ = [
     "NSame",
     "NVar",
     "Name",
+    "Neutral",
     "Param",
     "Pi",
     "PiValue",
@@ -513,21 +514,10 @@ class MetaValue:
     meta: Meta
 
 
-type Value = (
-    Lit
-    | PrimValue
-    | LamValue
-    | PiValue
-    | DataValue
-    | MakeValue
-    | NVar
-    | NApp
-    | NField
-    | NIf
-    | NMatch
-    | NSame
-    | MetaValue
-)
+# A value that waits for another: an unknown, or what is stuck on one.
+Neutral = NVar | NApp | NField | NIf | NMatch | NSame | MetaValue
+
+type Value = Lit | PrimValue | LamValue | PiValue | DataValue | MakeValue | Neutral
 
 
 #

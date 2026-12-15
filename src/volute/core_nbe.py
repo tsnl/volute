@@ -44,6 +44,7 @@ from .core import (
     MetaValue,
     Name,
     NApp,
+    Neutral,
     NField,
     NIf,
     NMatch,
@@ -86,7 +87,6 @@ __all__ = [
     "field_types",
     "force",
     "free_names",
-    "function_type",
     "is_and",
     "is_io",
     "is_pending",
@@ -242,9 +242,11 @@ def quote(value: Value) -> Term:
             if not arguments:
                 return Prim(primitive)
             return App(Prim(primitive), tuple(quote(a) for a in arguments))
-        case LamValue(node=node, env=env) | PiValue(node=node, env=env):
-            return close(node, env)
-        case DataValue(node=node, env=env):
+        case (
+            LamValue(node=node, env=env)
+            | PiValue(node=node, env=env)
+            | DataValue(node=node, env=env)
+        ):
             return close(node, env)
         case MakeValue(type=type_, case=case, fields=fields):
             return Make(quote(type_), case, tuple(quote(f) for f in fields))
@@ -340,18 +342,12 @@ def unify(
         case NField(), NField() if left.index == right.index:
             if unify(left.receiver, right.receiver, trail, forbidden) is Verdict.EQUAL:
                 return Verdict.EQUAL
-        case NIf(), NIf() if left.node is right.node:
+        case (NIf(condition=subject), NIf(condition=other)) | (
+            NMatch(scrutinee=subject),
+            NMatch(scrutinee=other),
+        ) if left.node is right.node:
             if (
-                unify(left.condition, right.condition, trail, forbidden)
-                is Verdict.EQUAL
-                and unify_captures(left.node, left.env, right.env, None, forbidden)
-                is Verdict.EQUAL
-            ):
-                return Verdict.EQUAL
-        case NMatch(), NMatch() if left.node is right.node:
-            if (
-                unify(left.scrutinee, right.scrutinee, trail, forbidden)
-                is Verdict.EQUAL
+                unify(subject, other, trail, forbidden) is Verdict.EQUAL
                 and unify_captures(left.node, left.env, right.env, None, forbidden)
                 is Verdict.EQUAL
             ):
@@ -377,14 +373,13 @@ def is_pending(value: Value) -> bool:
             return pending
         case NApp(function=function, arguments=arguments):
             return is_pending(function) or any(is_pending(a) for a in arguments)
-        case NField(receiver=receiver):
-            return is_pending(receiver)
-        case NIf(condition=condition):
-            return is_pending(condition)
-        case NMatch(scrutinee=scrutinee):
-            return is_pending(scrutinee)
-        case NSame(body=body):
-            return is_pending(body)
+        case (
+            NField(receiver=subject)
+            | NIf(condition=subject)
+            | NMatch(scrutinee=subject)
+            | NSame(body=subject)
+        ):
+            return is_pending(subject)
         case MetaValue():
             return True
         case _:
@@ -437,15 +432,7 @@ def key_of_at(value: Value, depth: int, bound: Mapping[Name, int]) -> object:
                 cur += 1
             res_key = key_of_at(evaluate(node.result, inner), cur, next_bound)
             return ("pi", node.has_round_pack, tuple(param_keys), res_key)
-        case LamValue(node=node, env=env):
-            return (
-                node,
-                *(
-                    key_of_at(lookup(env, name), depth, bound)
-                    for name in free_names(node)
-                ),
-            )
-        case DataValue(node=node, env=env):
+        case LamValue(node=node, env=env) | DataValue(node=node, env=env):
             return (
                 node,
                 *(
@@ -480,9 +467,7 @@ def describe(value: Value) -> str:
             if primitive is TYPE_PRIMITIVES["And"] and len(arguments) == 2:
                 return f"{describe(arguments[0])} | {describe(arguments[1])}"
             return f"{name}({', '.join(describe(a) for a in arguments)})"
-        case DataValue(node=node, env=env):
-            return node.name + describe_packs(node.maker, env)
-        case LamValue(node=node, env=env):
+        case DataValue(node=node, env=env) | LamValue(node=node, env=env):
             return node.name + describe_packs(node.maker, env)
         case PiValue(node=node, env=env):
             return describe_function_type(node, env)
@@ -740,45 +725,9 @@ def solve(
 def occurs_in(meta: Meta, value: Value) -> bool:
     """Whether `meta` appears anywhere inside `value`."""
     value = force(value)
-    match value:
-        case MetaValue(meta=other):
-            return other is meta
-        case PrimValue(arguments=arguments):
-            return any(occurs_in(meta, a) for a in arguments)
-        case MakeValue(type=type_, fields=fields):
-            return occurs_in(meta, type_) or any(occurs_in(meta, f) for f in fields)
-        case (
-            DataValue(node=node, env=env)
-            | LamValue(node=node, env=env)
-            | PiValue(node=node, env=env)
-        ):
-            return any(
-                occurs_in(meta, found)
-                for name in free_names(node)
-                if (found := lookup_opt(env, name)) is not None
-            )
-        case NApp(function=function, arguments=arguments):
-            return occurs_in(meta, function) or any(
-                occurs_in(meta, a) for a in arguments
-            )
-        case NField(receiver=receiver):
-            return occurs_in(meta, receiver)
-        case NIf(condition=condition, node=node, env=env):
-            return occurs_in(meta, condition) or any(
-                occurs_in(meta, found)
-                for name in free_names(node)
-                if (found := lookup_opt(env, name)) is not None
-            )
-        case NMatch(scrutinee=scrutinee, node=node, env=env):
-            return occurs_in(meta, scrutinee) or any(
-                occurs_in(meta, found)
-                for name in free_names(node)
-                if (found := lookup_opt(env, name)) is not None
-            )
-        case NSame(body=body):
-            return occurs_in(meta, body)
-        case _:
-            return False
+    if isinstance(value, MetaValue):
+        return value.meta is meta
+    return any(occurs_in(meta, part) for part in parts(value))
 
 
 def escapes_scope(value: Value, forbidden: frozenset[Name]) -> bool:
@@ -786,55 +735,54 @@ def escapes_scope(value: Value, forbidden: frozenset[Name]) -> bool:
     if not forbidden:
         return False
     value = force(value)
+    if isinstance(value, NVar):
+        return value.name in forbidden
+    return any(escapes_scope(part, forbidden) for part in parts(value))
+
+
+def parts(value: Value) -> Iterator[Value]:
+    """The values that `value` holds, and those that it closes over."""
     match value:
-        case NVar(name=name):
-            return name in forbidden
         case PrimValue(arguments=arguments):
-            return any(escapes_scope(a, forbidden) for a in arguments)
+            yield from arguments
         case MakeValue(type=type_, fields=fields):
-            return escapes_scope(type_, forbidden) or any(
-                escapes_scope(f, forbidden) for f in fields
-            )
+            yield type_
+            yield from fields
         case (
             DataValue(node=node, env=env)
             | LamValue(node=node, env=env)
             | PiValue(node=node, env=env)
         ):
-            return any(
-                escapes_scope(found, forbidden)
-                for name in free_names(node)
-                if (found := lookup_opt(env, name)) is not None
-            )
+            yield from captured(node, env)
         case NApp(function=function, arguments=arguments):
-            return escapes_scope(function, forbidden) or any(
-                escapes_scope(a, forbidden) for a in arguments
-            )
+            yield function
+            yield from arguments
         case NField(receiver=receiver):
-            return escapes_scope(receiver, forbidden)
-        case NIf(condition=condition, node=node, env=env):
-            return escapes_scope(condition, forbidden) or any(
-                escapes_scope(found, forbidden)
-                for name in free_names(node)
-                if (found := lookup_opt(env, name)) is not None
-            )
-        case NMatch(scrutinee=scrutinee, node=node, env=env):
-            return escapes_scope(scrutinee, forbidden) or any(
-                escapes_scope(found, forbidden)
-                for name in free_names(node)
-                if (found := lookup_opt(env, name)) is not None
-            )
+            yield receiver
+        case (
+            NIf(condition=subject, node=node, env=env)
+            | NMatch(scrutinee=subject, node=node, env=env)
+        ):
+            yield subject
+            yield from captured(node, env)
         case NSame(body=body):
-            return escapes_scope(body, forbidden)
-        case _:
-            return False
+            yield body
+        case Lit() | NVar() | MetaValue():
+            pass
+
+
+def captured(node: Term, env: Env) -> Iterator[Value]:
+    """What `env` holds for each name that `node` mentions."""
+    for name in free_names(node):
+        found = lookup_opt(env, name)
+        if found is not None:
+            yield found
 
 
 def value_fits_type(value: Value, expected: Value) -> bool:
     """Conservative type compatibility check when solving a typed meta."""
     value, expected = force(value), force(expected)
-    if isinstance(value, NVar | NApp | NField | NIf | NMatch | NSame | MetaValue):
-        return True
-    if isinstance(expected, NVar | NApp | NField | NIf | NMatch | NSame | MetaValue):
+    if isinstance(value, Neutral) or isinstance(expected, Neutral):
         return True
     match expected:
         case PrimValue(primitive=TypeFormer(name="Type"), arguments=()):
@@ -1414,7 +1362,7 @@ def apply_primitive(primitive: Primitive, arguments: tuple[Value, ...]) -> Value
 def is_neutral(value: Value) -> bool:
     value = force(value)
     match value:
-        case NVar() | NApp() | NField() | NIf() | NMatch() | NSame() | MetaValue():
+        case _ if isinstance(value, Neutral):
             return True
         case MakeValue(fields=fields):
             return any(is_neutral(f) for f in fields)

@@ -11,14 +11,17 @@ from . import source, vocab
 from .excepts import UserError
 
 __all__ = [
+    "ESCAPES",
     "File",
     "Program",
     "check_syntax",
     "decode_format",
     "decode_string",
+    "field_text",
     "make_ts_parser",
     "node_loc",
     "node_text",
+    "required_child",
 ]
 
 
@@ -95,6 +98,16 @@ def node_loc(
 def node_text(node: tree_sitter.Node) -> str:
     assert node.text is not None
     return node.text.decode("utf-8")
+
+
+def required_child(node: tree_sitter.Node, name: str) -> tree_sitter.Node:
+    child = node.child_by_field_name(name)
+    assert child is not None, f"{node.type} missing required field {name!r}"
+    return child
+
+
+def field_text(node: tree_sitter.Node, name: str) -> str:
+    return node_text(required_child(node, name))
 
 
 def decode_string(text: str, loc: source.Loc) -> str:

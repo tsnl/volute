@@ -13,9 +13,6 @@ from .llvm_abi import (
     I32,
     I64,
     LP_TY,
-    MEM_TYPES,
-    MUST_TAIL,
-    NO_TAIL,
     NULL_PTR,
     PTR,
     VoluteFunction,
@@ -23,15 +20,19 @@ from .llvm_abi import (
     alloca_opaque,
     byte_gep,
     element_ptr,
+    emit_call,
     emit_counted_loop,
+    emit_dec_rc,
     emit_inc_scalar_rc,
     emit_unary,
     int_width,
     load_packed_value,
     local_scalar,
+    may_unwind,
     pack_layouts,
     padded,
     primitive,
+    returns_in_slot,
     scalar_constant,
     span_box,
     span_data,
@@ -73,16 +74,12 @@ class FunctionEmitter:
     def emit(self) -> None:
         entry = self.ir_fn.append_basic_block("entry")
         self.b = ir.IRBuilder(entry)
-        arg_idx = 0
+        ir_args = iter(self.ir_fn.args)
         if self.fn.ret_slot is not None:
-            self.param_vals[self.fn.ret_slot] = self.ir_fn.args[arg_idx]
-            arg_idx += 1
+            self.param_vals[self.fn.ret_slot] = next(ir_args)
         slot_params: list[tuple[int, ir.Value]] = []
-        for pid in self.fn.param_locals:
-            decl = self.fn.locals[pid]
-            ir_arg = self.ir_fn.args[arg_idx]
-            arg_idx += 1
-            if decl.storage == "scalar":
+        for pid, ir_arg in zip(self.fn.param_locals, ir_args, strict=False):
+            if self.fn.locals[pid].storage == "scalar":
                 self.param_vals[pid] = ir_arg
             else:
                 slot_params.append((pid, ir_arg))
@@ -147,33 +144,22 @@ class FunctionEmitter:
                 case anf.ConstScalar(d, value):
                     self._store_local(d, scalar_constant(value, loc[d].layout.scalar))
                 case anf.ConstBytes(d, content):
-                    base = self._slot(d)
                     data_ptr: ir.Value = (
                         self.rt.constant(content, 1) if content else NULL_PTR
                     )
-                    b.store(data_ptr, base, align=anf.PTR_SIZE)
-                    b.store(
-                        I64(len(content)),
-                        byte_gep(b, base, anf.PTR_SIZE),
-                        align=anf.PTR_SIZE,
-                    )
-                    b.store(
-                        NULL_PTR,
-                        byte_gep(b, base, anf.PTR_SIZE * 2),
-                        align=anf.PTR_SIZE,
-                    )
+                    self._write_span_desc(d, data_ptr, I64(len(content)), NULL_PTR)
                 case anf.ConstArc(d, content, box_id):
                     self._store_local(d, self.rt.const_arc(b, content, box_id))
                 case anf.InitBytes(d, data):
                     if not any(data):
                         b.call(
-                            self.rt.memset_fn(),
+                            self.rt.linked("llvm.memset.p0.i64"),
                             [self._slot(d), I8(0), I64(len(data)), I1(0)],
                         )
                     else:
                         src = self.rt.constant(data, loc[d].layout.align)
                         b.call(
-                            self.rt.memcpy_fn(),
+                            self.rt.linked("llvm.memcpy.p0.p0.i64"),
                             [self._slot(d), src, I64(len(data)), I1(0)],
                         )
                 case anf.Move(d, s):
@@ -181,7 +167,7 @@ class FunctionEmitter:
                         self._store_local(d, self._val(s))
                     elif loc[d].layout.size:
                         b.call(
-                            self.rt.memmove_fn(),
+                            self.rt.linked("llvm.memmove.p0.p0.i64"),
                             [
                                 self._slot(d),
                                 self._slot(s),
@@ -297,8 +283,15 @@ class FunctionEmitter:
                     self._emit_span_subspan(d, s, start_lid, len_lid, span_id)
                 case anf.SpanSet(d, s, idx_lid, val_lid, span_id):
                     self._emit_span_set(d, s, idx_lid, val_lid, span_id)
-                case anf.Call(d, callee, args, live_rc):
-                    self._emit_call(d, callee, args, tail=False, live_rc=live_rc)
+                case anf.Call(d, callee, args, live_rc, returns_never):
+                    self._emit_call(
+                        d,
+                        callee,
+                        args,
+                        tail=False,
+                        live_rc=live_rc,
+                        returns_never=returns_never,
+                    )
                 case anf.TailCall(callee, args):
                     self._emit_call(self.fn.ret_slot, callee, args, tail=True)
                 case anf.WriteArcHole(
@@ -335,7 +328,7 @@ class FunctionEmitter:
                     else:
                         b.ret(self._val(s))
                 case anf.Unreachable():
-                    b.call(self.rt.trap_fn(), [])
+                    b.call(self.rt.linked("llvm.trap"), [])
                     b.unreachable()
 
     def _emit_drop_local(self, lid: int) -> None:
@@ -350,7 +343,7 @@ class FunctionEmitter:
 
     def _alloc_box_payload(self, desc: anf.BoxDesc) -> ir.Value:
         base = self.b.call(
-            self.rt.volute_alloc_fn(),
+            self.rt.linked("volute_alloc"),
             [
                 I64(desc.header + desc.payload.size),
                 I64(desc.header),
@@ -397,24 +390,8 @@ class FunctionEmitter:
         b = self.b
         payload_rc = self.rt.program.boxes[box_id].payload.rc
         p = self._val(src)
-        rc_ptr = byte_gep(b, p, -anf.PTR_SIZE)
-        rc = b.load_atomic(rc_ptr, "monotonic", anf.PTR_SIZE, typ=I64)
-        unique_bb = self.ir_fn.append_basic_block("reuse_unique")
-        not_one_bb = self.ir_fn.append_basic_block("reuse_not_one")
-        dec_bb = self.ir_fn.append_basic_block("reuse_dec")
-        shared_bb = self.ir_fn.append_basic_block("reuse_shared")
+        shared_bb = emit_dec_rc(self.ir_fn, b, p, nullable=False, immortal=True)
         done_bb = self.ir_fn.append_basic_block("reuse_done")
-        b.cbranch(b.icmp_unsigned("==", rc, I64(1)), unique_bb, not_one_bb)
-
-        b.position_at_end(not_one_bb)
-        b.cbranch(b.icmp_signed(">", rc, I64(1)), dec_bb, shared_bb)
-
-        b.position_at_end(dec_bb)
-        old = b.atomic_rmw("sub", rc_ptr, I64(1), "release")
-        b.cbranch(b.icmp_unsigned("==", old, I64(1)), unique_bb, shared_bb)
-
-        b.position_at_end(unique_bb)
-        b.fence("acquire")
         if payload_rc is not None:
             b.call(self.rc.rc_helper(payload_rc, False), [p], cconv="tailcc")
         self._store_local(tok, p)
@@ -441,7 +418,7 @@ class FunctionEmitter:
         else:
             if layout.size:
                 b.call(
-                    self.rt.memmove_fn(),
+                    self.rt.linked("llvm.memmove.p0.p0.i64"),
                     [self._slot(dst), src_ptr, I64(layout.size), I1(0)],
                 )
             if layout.rc is not None:
@@ -457,14 +434,13 @@ class FunctionEmitter:
         if layout.scalar == "ptr":
             self.b.store(self._val(src), dst_ptr, align=anf.PTR_SIZE)
         elif layout.prim is not None:
-            mem_ty, align = MEM_TYPES[layout.prim]
             val = self._val(src)
             if layout.prim == "bool":
-                val = self.b.zext(val, mem_ty)
-            self.b.store(val, dst_ptr, align=align)
+                val = self.b.zext(val, I8)
+            self.b.store(val, dst_ptr, align=layout.align)
         elif layout.size:
             self.b.call(
-                self.rt.memmove_fn(),
+                self.rt.linked("llvm.memmove.p0.p0.i64"),
                 [dst_ptr, self._slot(src), I64(layout.size), I1(0)],
             )
 
@@ -476,7 +452,7 @@ class FunctionEmitter:
         self._trap_if(b.icmp_unsigned(">", count, I64(max_count)), "span_ovf")
         total = b.add(I64(desc.header), b.mul(count, I64(elem_size)))
         base = b.call(
-            self.rt.volute_alloc_fn(),
+            self.rt.linked("volute_alloc"),
             [total, I64(desc.header), self.rt.c_string(f"Span<{desc.name}>")],
         )
         box = byte_gep(b, base, desc.header)
@@ -501,7 +477,7 @@ class FunctionEmitter:
             return
         box = self._alloc_span_buf(I64(length), desc)
         self.b.call(
-            self.rt.memcpy_fn(),
+            self.rt.linked("llvm.memcpy.p0.p0.i64"),
             [box, self._slot(src), I64(length * desc.element.size), I1(0)],
         )
         self._write_span_desc(dst, box, I64(length), box)
@@ -622,7 +598,7 @@ class FunctionEmitter:
         b.position_at_end(cow_bb)
         fresh = self._alloc_span_buf(length, desc)
         byte_len = b.mul(length, I64(elem_size))
-        b.call(self.rt.memcpy_fn(), [fresh, data, byte_len, I1(0)])
+        b.call(self.rt.linked("llvm.memcpy.p0.p0.i64"), [fresh, data, byte_len, I1(0)])
         if desc.element.rc is not None:
             elem_ret = self.rc.rc_helper(desc.element.rc, True)
 
@@ -652,17 +628,22 @@ class FunctionEmitter:
         self,
         target: ir.Function,
         values: list[ir.Value],
-        cconv: str | None,
         live_rc: tuple[int, ...],
     ) -> ir.CallInstr:
         if not live_rc:
-            return self.b.call(target, values, cconv=cconv)
+            return emit_call(self.b, target, values)
         assert isinstance(self.ir_fn, VoluteFunction)
         self.rt.personality_fn()
         self.ir_fn.personality = self.rt.personality_symbol()
         normal_bb = self.ir_fn.append_basic_block("invoke_ok")
         unwind_bb = self.ir_fn.append_basic_block("invoke_lpad")
-        res = self.b.invoke(target, values, normal_bb, unwind_bb, cconv=cconv)
+        res = self.b.invoke(
+            target,
+            padded(target, values),
+            normal_bb,
+            unwind_bb,
+            cconv=target.calling_convention or None,
+        )
         self.b.position_at_end(unwind_bb)
         lp = self.b.landingpad(LP_TY, cleanup=True)
         for lid in reversed(live_rc):
@@ -710,39 +691,30 @@ class FunctionEmitter:
         *,
         tail: bool,
         live_rc: tuple[int, ...] = (),
+        returns_never: bool = False,
     ) -> None:
         b = self.b
-        is_extern = callee in self.rt.extern_names
-        values = self._marshal_call_args(args, is_extern=is_extern)
-        if callee in self.rt.aggregate_results:
+        callee_def = self.rt.callees[callee]
+        values = self._marshal_call_args(
+            args, is_extern=isinstance(callee_def, anf.ExternFunc)
+        )
+        if returns_in_slot(callee_def):
             assert dst is not None
             values.insert(0, self._slot(dst))
-        self.rt.pad_win64_args(callee, values)
-        target = self.rt.funcs[callee]
-        values = padded(target, values)
-        cconv = target.calling_convention or None
         if tail:
-            if self.rt.can_musttail(self.fn.name, callee):
-                res = b.call(target, values, cconv=cconv, tail=MUST_TAIL)
-            else:
-                res = b.call(target, values, cconv=cconv, tail=NO_TAIL)
+            res = self.rt.tail_call(b, self.fn.name, callee, values)
             if self.fn.result_scalar is not None:
                 b.ret(res)
             else:
                 b.ret_void()
             return
-        if not is_extern and callee not in self.rt.calm_callees and live_rc:
-            res = self._emit_unwindable_call(target, values, cconv, live_rc)
+        if may_unwind(callee_def) and live_rc:
+            res = self._emit_unwindable_call(self.rt.funcs[callee], values, live_rc)
         else:
-            res = b.call(
-                target,
-                values,
-                cconv=cconv,
-                tail=self.rt.non_tail_marker(callee),
-            )
-        if callee in self.rt.never_callees:
+            res = self.rt.call(b, callee, values)
+        if returns_never:
             b.unreachable()
-        elif dst is not None and callee not in self.rt.aggregate_results:
+        elif dst is not None and not returns_in_slot(callee_def):
             self._store_local(dst, res)
 
     def _emit_call_into(
@@ -753,20 +725,11 @@ class FunctionEmitter:
         live_rc: tuple[int, ...],
     ) -> None:
         self.b.store(NULL_PTR, self.allocas[dst], align=anf.PTR_SIZE)
-        target = self.rt.funcs[callee]
         values = [self.allocas[dst], *self._marshal_call_args(args, is_extern=False)]
-        self.rt.pad_win64_args(callee, values)
-        values = padded(target, values)
-        cconv = target.calling_convention or None
-        if callee in self.rt.calm_callees:
-            self.b.call(
-                target,
-                values,
-                cconv=cconv,
-                tail=self.rt.non_tail_marker(callee),
-            )
+        if may_unwind(self.rt.callees[callee]):
+            self._emit_unwindable_call(self.rt.funcs[callee], values, (*live_rc, dst))
         else:
-            self._emit_unwindable_call(target, values, cconv, (*live_rc, dst))
+            self.rt.call(self.b, callee, values)
 
     def _packed_value_ptr(self, lid: int | None) -> tuple[ir.Value, int, int]:
         """Return `(ptr, size, align)` holding `lid`'s packed memory representation."""
@@ -823,9 +786,8 @@ class FunctionEmitter:
                 )
                 scalar_resume = True
         self._emit_unwindable_call(
-            self.rt.volute_fiber_suspend_fn(),
+            self.rt.linked("volute_fiber_suspend"),
             [thunk, args_buf, resume_buf],
-            None,
             live_rc,
         )
         if returns_never:
@@ -845,7 +807,7 @@ class FunctionEmitter:
         )
         body_ptr, size, align = self._packed_value_ptr(body)
         res = self.b.call(
-            self.rt.volute_task_start_fn(),
+            self.rt.linked("volute_task_start"),
             [
                 body_ptr,
                 I64(size),
@@ -860,7 +822,7 @@ class FunctionEmitter:
     def _emit_task_run(self, task: int, live_rc: tuple[int, ...]) -> None:
         task_val = self._val(task)
         self._emit_unwindable_call(
-            self.rt.volute_task_run_fn(), [task_val], None, (*live_rc, task)
+            self.rt.linked("volute_task_run"), [task_val], (*live_rc, task)
         )
         self._emit_drop_local(task)
 
@@ -869,9 +831,8 @@ class FunctionEmitter:
     ) -> None:
         val_ptr, size, _ = self._packed_value_ptr(value)
         self._emit_unwindable_call(
-            self.rt.volute_cont_resume_fn(),
+            self.rt.linked("volute_cont_resume"),
             [self._val(cont), val_ptr, I64(size), self._drop_thunk(value)],
-            None,
             (*live_rc, cont),
         )
         self._emit_drop_local(cont)
@@ -879,7 +840,7 @@ class FunctionEmitter:
     def _emit_cont_bind(self, dst: int, cont: int, value: int | None) -> None:
         val_ptr, size, align = self._packed_value_ptr(value)
         res = self.b.call(
-            self.rt.volute_cont_bind_fn(),
+            self.rt.linked("volute_cont_bind"),
             [self._val(cont), val_ptr, I64(size), I64(align), self._drop_thunk(value)],
         )
         self._store_local(dst, res)
@@ -920,7 +881,7 @@ class FunctionEmitter:
         ok_bb = self.ir_fn.append_basic_block(f"{label}_ok")
         self.b.cbranch(cond, trap_bb, ok_bb)
         self.b.position_at_end(trap_bb)
-        self.b.call(self.rt.trap_fn(), [])
+        self.b.call(self.rt.linked("llvm.trap"), [])
         self.b.unreachable()
         self.b.position_at_end(ok_bb)
 

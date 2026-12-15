@@ -19,12 +19,15 @@ import tree_sitter
 
 from . import source
 from .cst import (
+    ESCAPES,
     check_syntax,
     decode_format,
     decode_string,
+    field_text,
     make_ts_parser,
     node_loc,
     node_text,
+    required_child,
 )
 from .excepts import InternalError
 
@@ -58,18 +61,9 @@ def format_files(
     engine = make_ts_parser() if ts_parser is None else ts_parser
     changed: list[Path] = []
     for path in collect_volute_files(paths):
-        try:
-            original = path.read_bytes().decode("utf-8")
-        except UnicodeDecodeError as error:
-            raise UnicodeDecodeError(
-                error.encoding,
-                error.object,
-                error.start,
-                error.end,
-                f"{path}: {error.reason}",
-            ) from None
-        formatted = format_source(source.File(path, original), engine)
-        if formatted != original:
+        file = source.read(path)
+        formatted = format_source(file, engine)
+        if formatted != file.text:
             changed.append(path)
             if not check:
                 path.write_text(formatted, encoding="utf-8", newline="\n")
@@ -115,7 +109,7 @@ class Formatter:
         return commented(self._node_comments(node), f"import {{\n{indent(body)}\n}}")
 
     def _format_import(self, node: tree_sitter.Node) -> str:
-        text = self._format_cfgs(node) + self._field_text(node, "module")
+        text = self._format_cfgs(node) + field_text(node, "module")
         names_node = node.child_by_field_name("names")
         if names_node is not None:
             names = [node_text(n) for n in names_node.children_by_field_name("name")]
@@ -127,19 +121,19 @@ class Formatter:
         `impl name = value;`, or an expression run for its effect."""
         match node.type:
             case "discard":
-                text = f"{self._format_expr(self._required(node, 'value'))};"
+                text = f"{self._format_expr(required_child(node, 'value'))};"
             case "binding":
                 prefix = self._format_cfgs(node) + self._format_derives(node)
-                head = self._field_text(node, "name")
+                head = field_text(node, "name")
                 text = f"{prefix}{self._definition(node, head)};"
             case "impl_binding":
-                head = f"impl {self._field_text(node, 'name')}"
+                head = f"impl {field_text(node, 'name')}"
                 text = f"{self._format_cfgs(node)}{self._definition(node, head)};"
             case "local_impl_binding":
-                head = f"impl {self._field_text(node, 'name')}"
+                head = f"impl {field_text(node, 'name')}"
                 text = f"{self._definition(node, head)};"
             case "local_binding":
-                text = f"{self._definition(node, self._field_text(node, 'name'))};"
+                text = f"{self._definition(node, field_text(node, 'name'))};"
             case _:
                 raise InternalError(
                     f"unexpected binding node {node.type!r}",
@@ -149,11 +143,11 @@ class Formatter:
 
     def _definition(self, node: tree_sitter.Node, head: str) -> str:
         """`head = value`, or `head (params) Result = body` for a function."""
-        value = self._required(node, "value")
+        value = required_child(node, "value")
         if value.type != "function_definition":
             return self._after(f"{head} =", value)
         signature = self._format_signature(value)
-        return self._after(f"{head} {signature} =", self._required(value, "body"))
+        return self._after(f"{head} {signature} =", required_child(value, "body"))
 
     def _after(self, head: str, node: tree_sitter.Node) -> str:
         """`head` and then the expression `node`: on the same line when the
@@ -179,7 +173,7 @@ class Formatter:
             if attr.type != "cfg_attribute":
                 continue
             preds = [
-                f"{self._field_text(p, 'key')} = {self._field_text(p, 'value')}"
+                f"{field_text(p, 'key')} = {field_text(p, 'value')}"
                 for p in attr.children_by_field_name("predicate")
             ]
             lines.append(f"cfg{listed('(', preds, ')', has_trailing(attr))}")
@@ -203,38 +197,27 @@ class Formatter:
 
     def _format_expr(self, node: tree_sitter.Node) -> str:
         match node.type:
-            case "bool_expr":
-                text = self._field_text(node, "value")
-            case "int_expr":
-                text = normalize_int(self._field_text(node, "value"))
-            case "float_expr":
-                raw = self._field_text(node, "value")
-                val = float(raw)
-                text = repr(val) if math.isfinite(val) else raw
-            case "string_expr":
-                raw = self._field_text(node, "value")
-                text = string_literal(
-                    decode_string(raw, node_loc(self.file, node, self.data))
-                )
+            case "bool_expr" | "int_expr" | "float_expr" | "string_expr":
+                text = self._literal_text(required_child(node, "value"))
             case "name_expr":
-                text = self._field_text(node, "name")
+                text = field_text(node, "name")
             case "block_expr":
                 text = self._format_block(node)
             case "lambda_expr":
                 head = f"lambda {self._format_signature(node)} =>"
-                text = self._after(head, self._required(node, "body"))
+                text = self._after(head, required_child(node, "body"))
             case "pi_expr":
-                result = self._format_expr(self._required(node, "result"))
+                result = self._format_expr(required_child(node, "result"))
                 text = f"Pi {self._format_packs(node)} {result}"
             case "if_expr":
                 text = self._format_if(node)
             case "extern_expr" | "intrinsic_expr":
                 link = decode_string(
-                    self._field_text(node, "link_name"),
+                    field_text(node, "link_name"),
                     node_loc(self.file, node, self.data),
                 )
                 word = node.type.removesuffix("_expr")
-                type_ = self._format_expr(self._required(node, "type"))
+                type_ = self._format_expr(required_child(node, "type"))
                 text = f"{word} {type_} from {string_literal(link)}"
             case "extern_struct_expr":
                 text = "extern struct"
@@ -252,7 +235,7 @@ class Formatter:
                 text = f"enum {braces(cases, has_trailing(node))}"
             case "match_expr":
                 arm_nodes = node.children_by_field_name("arm")
-                subject = self._format_expr(self._required(node, "subject"))
+                subject = self._format_expr(required_child(node, "subject"))
                 if not arm_nodes:
                     text = f"match ({subject}) {{}}"
                 else:
@@ -268,10 +251,10 @@ class Formatter:
                     self._format_field_init(f)
                     for f in node.children_by_field_name("field")
                 ]
-                type_ = self._format_expr(self._required(node, "type"))
+                type_ = self._format_expr(required_child(node, "type"))
                 text = f"{type_} {braces(fields, has_trailing(node))}"
             case "fmt_expr":
-                fmt_node = self._required(node, "format")
+                fmt_node = required_child(node, "format")
                 pieces = decode_format(
                     node_text(fmt_node), node_loc(self.file, fmt_node, self.data)
                 )
@@ -285,35 +268,35 @@ class Formatter:
                 text = "fmt" + listed("(", items, ")", has_trailing(node))
             case "include_str_expr" | "include_bytes_expr":
                 path_str = decode_string(
-                    self._field_text(node, "path"),
+                    field_text(node, "path"),
                     node_loc(self.file, node, self.data),
                 )
                 text = node.type.removesuffix("_expr") + listed(
                     "(", [string_literal(path_str)], ")", has_trailing(node)
                 )
             case "index_expr":
-                recv = self._format_expr(self._required(node, "receiver"))
-                idx = self._format_expr(self._required(node, "index"))
+                recv = self._format_expr(required_child(node, "receiver"))
+                idx = self._format_expr(required_child(node, "index"))
                 text = f"{recv}[{idx}]"
             case "call_expr":
-                function = self._format_expr(self._required(node, "function"))
-                text = function + self._format_args(self._required(node, "arguments"))
+                function = self._format_expr(required_child(node, "function"))
+                text = function + self._format_args(required_child(node, "arguments"))
             case "colon_call_expr":
-                recv = self._format_expr(self._required(node, "receiver"))
-                args = self._format_args(self._required(node, "arguments"))
-                text = f"{recv}:{self._field_text(node, 'function')}{args}"
+                recv = self._format_expr(required_child(node, "receiver"))
+                args = self._format_args(required_child(node, "arguments"))
+                text = f"{recv}:{field_text(node, 'function')}{args}"
             case "field_expr":
-                recv = self._format_expr(self._required(node, "receiver"))
-                text = f"{recv}.{self._field_text(node, 'member')}"
+                recv = self._format_expr(required_child(node, "receiver"))
+                text = f"{recv}.{field_text(node, 'member')}"
             case "await_expr":
-                text = f"await {self._format_expr(self._required(node, 'call'))}"
+                text = f"await {self._format_expr(required_child(node, 'call'))}"
             case "unary_expr":
-                op = self._field_text(node, "operator")
-                text = f"{op}{self._format_expr(self._required(node, 'operand'))}"
+                op = field_text(node, "operator")
+                text = f"{op}{self._format_expr(required_child(node, 'operand'))}"
             case "binary_expr":
-                left = self._format_expr(self._required(node, "left"))
-                op = self._field_text(node, "operator")
-                right = self._format_expr(self._required(node, "right"))
+                left = self._format_expr(required_child(node, "left"))
+                op = field_text(node, "operator")
+                right = self._format_expr(required_child(node, "right"))
                 text = f"{left} {op} {right}"
             case _:
                 raise InternalError(
@@ -359,7 +342,7 @@ class Formatter:
         return " ".join(packs)
 
     def _format_param(self, node: tree_sitter.Node) -> str:
-        text = self._field_text(node, "name")
+        text = field_text(node, "name")
         type_ = node.child_by_field_name("type")
         if type_ is not None:
             text += f": {self._format_expr(type_)}"
@@ -367,20 +350,20 @@ class Formatter:
 
     def _format_curly_param(self, node: tree_sitter.Node) -> str:
         name = node.child_by_field_name("name")
-        type_ = self._format_expr(self._required(node, "type"))
+        type_ = self._format_expr(required_child(node, "type"))
         text = f"{node_text(name)}: {type_}" if name is not None else type_
         return commented(self._node_comments(node), text)
 
     def _format_field_decl(self, node: tree_sitter.Node) -> str:
         text = "impl " if node.child_by_field_name("impl") is not None else ""
         text += (
-            f"{self._field_text(node, 'name')}: "
-            f"{self._format_expr(self._required(node, 'type'))}"
+            f"{field_text(node, 'name')}: "
+            f"{self._format_expr(required_child(node, 'type'))}"
         )
         return commented(self._node_comments(node), text)
 
     def _format_case_decl(self, node: tree_sitter.Node) -> str:
-        text = self._field_text(node, "name")
+        text = field_text(node, "name")
         fields = [
             self._format_field_decl(f) for f in node.children_by_field_name("field")
         ]
@@ -389,15 +372,15 @@ class Formatter:
         return commented(self._node_comments(node), text)
 
     def _format_field_init(self, node: tree_sitter.Node) -> str:
-        text = self._definition(node, self._field_text(node, "name"))
+        text = self._definition(node, field_text(node, "name"))
         return commented(self._node_comments(node), text)
 
     def _format_if(self, node: tree_sitter.Node, *, multiline: bool = False) -> str:
         """An `if` on one line when all of it fits on one; otherwise each arm
         on lines of its own, with an `else if` starting the next test."""
-        cond = self._format_expr(self._required(node, "condition"))
-        cons_node = self._required(node, "consequence")
-        alt_node = self._required(node, "alternative")
+        cond = self._format_expr(required_child(node, "condition"))
+        cons_node = required_child(node, "consequence")
+        alt_node = required_child(node, "alternative")
         cons = self._format_expr(cons_node)
         chained = alt_node.type == "if_expr" and not self._node_comments(alt_node)
         if not multiline and not chained and "\n" not in cond and "\n" not in cons:
@@ -417,9 +400,9 @@ class Formatter:
         return f"{then_part}\n{indent(alt)}"
 
     def _format_match_arm(self, node: tree_sitter.Node) -> str:
-        head = f"{self._format_pattern(self._required(node, 'pattern'))} =>"
+        head = f"{self._format_pattern(required_child(node, 'pattern'))} =>"
         return commented(
-            self._node_comments(node), self._after(head, self._required(node, "body"))
+            self._node_comments(node), self._after(head, required_child(node, "body"))
         )
 
     def _format_args(self, node: tree_sitter.Node) -> str:
@@ -435,27 +418,15 @@ class Formatter:
             case "hole":
                 return "_"
             case "bind_pattern":
-                return self._field_text(node, "name")
+                return field_text(node, "name")
             case "literal_pattern":
                 val = node.child_by_field_name("value")
                 if val is None:
                     return "()"
                 sign = "-" if node.child_by_field_name("negative") is not None else ""
-                raw = node_text(val)
-                match val.type:
-                    case "int_literal":
-                        return f"{sign}{normalize_int(raw)}"
-                    case "float_literal":
-                        fval = float(raw)
-                        return f"{sign}{repr(fval) if math.isfinite(fval) else raw}"
-                    case "string_literal":
-                        return string_literal(
-                            decode_string(raw, node_loc(self.file, node, self.data))
-                        )
-                    case _:
-                        return raw
+                return sign + self._literal_text(val)
             case "path_pattern":
-                type_ = self._format_expr(self._required(node, "type"))
+                type_ = self._format_expr(required_child(node, "type"))
                 if not any(child.type == "{" for child in node.children):
                     return type_
                 fields = [
@@ -470,7 +441,7 @@ class Formatter:
                 )
 
     def _format_field_pattern(self, node: tree_sitter.Node) -> str:
-        name = self._field_text(node, "name")
+        name = field_text(node, "name")
         pat = node.child_by_field_name("pattern")
         if pat is None:
             return name
@@ -479,13 +450,22 @@ class Formatter:
     def _node_comments(self, node: tree_sitter.Node) -> tuple[str, ...]:
         return self.comments.get(node.id, ())
 
-    def _required(self, node: tree_sitter.Node, name: str) -> tree_sitter.Node:
-        found = node.child_by_field_name(name)
-        assert found is not None, f"missing field {name!r} on {node.type!r}"
-        return found
-
-    def _field_text(self, node: tree_sitter.Node, name: str) -> str:
-        return node_text(self._required(node, name))
+    def _literal_text(self, value: tree_sitter.Node) -> str:
+        """A literal as it is written: a number in its shortest form, and a
+        string with the escapes that it needs."""
+        raw = node_text(value)
+        match value.type:
+            case "int_literal":
+                return normalize_int(raw)
+            case "float_literal":
+                number = float(raw)
+                return repr(number) if math.isfinite(number) else raw
+            case "string_literal":
+                return string_literal(
+                    decode_string(raw, node_loc(self.file, value, self.data))
+                )
+            case _:
+                return raw
 
 
 # The expressions that open a bracket on their first line and close it at
@@ -774,8 +754,8 @@ def string_literal(text: str) -> str:
 
 
 def escape_char(char: str) -> str:
-    if char in ESCAPES:
-        return ESCAPES[char]
+    if char in ESCAPED:
+        return ESCAPED[char]
     code = ord(char)
     if (
         code < 0x20
@@ -791,14 +771,8 @@ def format_literal(pieces: tuple[str, ...]) -> str:
     return string_literal("{}".join(doubled))
 
 
-ESCAPES: dict[str, str] = {
-    "\n": "\\n",
-    "\r": "\\r",
-    "\t": "\\t",
-    "\0": "\\0",
-    "\\": "\\\\",
-    '"': '\\"',
-}
+# How each character that a string escapes is written in one.
+ESCAPED: Mapping[str, str] = {char: f"\\{letter}" for letter, char in ESCAPES.items()}
 
 
 #

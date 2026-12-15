@@ -330,14 +330,12 @@ class FmtExpr:
 class IncludeStrExpr:
     loc: Loc
     path: str
-    text: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
 class IncludeBytesExpr:
     loc: Loc
     path: str
-    data: bytes | None = None
 
 
 type ExprNode = (

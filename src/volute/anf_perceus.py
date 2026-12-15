@@ -3,7 +3,6 @@
 from dataclasses import dataclass, field, replace
 
 from .anf import (
-    PTR_SIZE,
     AllocArc,
     Await,
     BoxDesc,
@@ -13,9 +12,7 @@ from .anf import (
     DropReuse,
     Function,
     If,
-    Layout,
     LocalDecl,
-    Move,
     Program,
     RcArc,
     RcReuse,
@@ -26,21 +23,26 @@ from .anf import (
     TaskRun,
     TaskStart,
     Unreachable,
+    pointer_layout,
+    statements,
 )
 from .anf_ops import (
     EMPTY_RAW,
+    Block,
     RawOwners,
     RetShape,
-    block_terminates,
+    Tail,
     box_size_key,
-    call_facts,
     effect,
-    iter_stmts,
+    extern_names_of,
     join_branches,
+    live_rc_of,
+    map_tails,
     owning_locals,
     ret_shape,
     scan_raw_owners,
     stmt_diverges,
+    tails,
     with_live_rc,
 )
 from .anf_trmc import specialize_trmc
@@ -56,24 +58,16 @@ __all__ = ["apply_perceus"]
 
 def apply_perceus(program: Program) -> Program:
     """Insert Perceus `Retain`/`Drop`, promote `TailCall`, annotate `live_rc`, and verify."""
-    extern_names, never_callees = call_facts(program)
+    extern_names = extern_names_of(program)
     tailcc_shapes = {
         f.name: ret_shape(f) for f in program.functions if f.export is None
     }
     borrowed = compute_borrowed_params(program, extern_names, tailcc_shapes)
     transformed = tuple(
-        FnPerceus(
-            fn,
-            extern_names,
-            never_callees,
-            tailcc_shapes,
-            program.boxes,
-            borrowed,
-        ).run()
+        FnPerceus(fn, extern_names, tailcc_shapes, program.boxes, borrowed).run()
         for fn in program.functions
     )
-    transformed = specialize_trmc(transformed, never_callees)
-    result = replace(program, functions=transformed)
+    result = replace(program, functions=specialize_trmc(transformed))
     verify(result)
     return result
 
@@ -87,7 +81,6 @@ def apply_perceus(program: Program) -> Program:
 class FnPerceus:
     fn: Function
     extern_names: frozenset[str]
-    never_callees: frozenset[str]
     tailcc_shapes: dict[str, RetShape]
     boxes: tuple[BoxDesc, ...]
     borrowed: dict[str, frozenset[int]]
@@ -115,7 +108,12 @@ class FnPerceus:
         reused, _ = self._pair_reuse(full_body, [])
         reused, _ = self._finalize_reuse(reused, frozenset())
         promoted = (
-            self._promote_tail_calls(reused, in_tail=self.fn.returns_never)
+            map_tails(
+                reused,
+                self.fn.ret_slot,
+                self._promote_tail_call,
+                in_tail=self.fn.returns_never,
+            )
             if self.fn.export is None
             else reused
         )
@@ -128,7 +126,7 @@ class FnPerceus:
 
     def _fresh_reuse(self, box_id: int) -> int:
         lid = len(self.locals)
-        lay = Layout(PTR_SIZE, PTR_SIZE, "ptr", rc=RcReuse(box_id))
+        lay = pointer_layout(RcReuse(box_id))
         self.locals.append(LocalDecl(lid, "$reuse", "scalar", lay))
         self.owning.add(lid)
         return lid
@@ -214,18 +212,14 @@ class FnPerceus:
                 case AllocArc(reuse=tok) if tok is not None:
                     live.add(tok)
                     rev.append(stmt)
-                case Call() | Await() | TaskRun() | ContResume():
-                    if stmt_diverges(stmt, self.never_callees):
+                case _ if (held := live_rc_of(stmt)) is not None:
+                    if stmt_diverges(stmt):
                         live.clear()
-                    if live:
-                        rev.append(
-                            replace(
-                                stmt,
-                                live_rc=tuple(sorted((*stmt.live_rc, *live))),
-                            )
-                        )
-                    else:
-                        rev.append(stmt)
+                    rev.append(
+                        with_live_rc(stmt, tuple(sorted((*held, *live))))
+                        if live
+                        else stmt
+                    )
                 case _:
                     rev.append(stmt)
         rev.reverse()
@@ -274,7 +268,7 @@ class FnPerceus:
         raw_owners: RawOwners,
     ) -> None:
         eff = effect(stmt, self.extern_names, self.borrowed)
-        diverges = stmt_diverges(stmt, self.never_callees)
+        diverges = stmt_diverges(stmt)
         if diverges:
             live.clear()
         for d in eff.defs:
@@ -314,44 +308,12 @@ class FnPerceus:
             and self.tailcc_shapes.get(call.callee) == ret_shape(self.fn)
         )
 
-    def _promote_tail_calls(
-        self,
-        stmts: tuple[Stmt, ...],
-        target: int | None = None,
-        *,
-        in_tail: bool = False,
-    ) -> tuple[Stmt, ...]:
-        if not stmts:
-            return stmts
-        last = stmts[-1]
-        if isinstance(last, Return):
-            ret_target = (
-                self.fn.ret_slot if self.fn.ret_slot is not None else last.value
-            )
-            prefix = self._promote_tail_calls(stmts[:-1], ret_target, in_tail=True)
-            if block_terminates(prefix, self.never_callees):
-                return prefix
-            return (*prefix, last)
-        if not in_tail:
-            return stmts
-        if isinstance(last, If):
-            return (
-                *stmts[:-1],
-                If(
-                    last.cond,
-                    self._promote_tail_calls(last.then, target, in_tail=True),
-                    self._promote_tail_calls(last.otherwise, target, in_tail=True),
-                ),
-            )
-        if isinstance(last, Call) and self._can_tail_call(last, target):
-            return (*stmts[:-1], TailCall(last.callee, last.args))
-        if isinstance(last, Move) and last.dst == target:
-            prefix = self._promote_tail_calls(stmts[:-1], last.src, in_tail=True)
-            if prefix != stmts[:-1]:
-                if block_terminates(prefix, self.never_callees):
-                    return prefix
-                return (*prefix, last)
-        return stmts
+    def _promote_tail_call(self, tail: Tail) -> Block:
+        match tail.block:
+            case (*before, Call() as call) if self._can_tail_call(call, tail.target):
+                return (*before, TailCall(call.callee, call.args))
+            case _:
+                return tail.block
 
 
 #
@@ -365,7 +327,7 @@ def compute_borrowed_params(
     tailcc_shapes: dict[str, RetShape],
 ) -> dict[str, frozenset[int]]:
     """Compute greatest fixed point of read-only borrowed parameter indices per internal function."""
-    all_stmts_by_fn = {fn.name: iter_stmts(fn.body) for fn in program.functions}
+    all_stmts_by_fn = {fn.name: tuple(statements(fn.body)) for fn in program.functions}
     pinned = {fn.name for fn in program.functions if fn.export is not None}
     for stmts in all_stmts_by_fn.values():
         for stmt in stmts:
@@ -382,11 +344,7 @@ def compute_borrowed_params(
 
     for fn in program.functions:
         stmts = all_stmts_by_fn[fn.name]
-        tail_calls_by_fn[fn.name] = (
-            tail_calls_in(fn.body, fn.ret_slot, in_tail=fn.returns_never)
-            if fn.export is None
-            else []
-        )
+        tail_calls_by_fn[fn.name] = tail_calls(fn) if fn.export is None else []
         if fn.name in pinned:
             continue
         alloc_keys = {
@@ -453,27 +411,12 @@ def compute_borrowed_params(
     return {name: frozenset(idxs) for name, idxs in borrowed.items() if idxs}
 
 
-def tail_calls_in(
-    stmts: tuple[Stmt, ...],
-    ret_slot: int | None,
-    target: int | None = None,
-    *,
-    in_tail: bool = False,
-) -> list[Call]:
-    if not stmts:
-        return []
-    last = stmts[-1]
-    if isinstance(last, Return):
-        ret_target = ret_slot if ret_slot is not None else last.value
-        return tail_calls_in(stmts[:-1], ret_slot, ret_target, in_tail=True)
-    if not in_tail:
-        return []
-    if isinstance(last, If):
-        return tail_calls_in(last.then, ret_slot, target, in_tail=True) + tail_calls_in(
-            last.otherwise, ret_slot, target, in_tail=True
-        )
-    if isinstance(last, Call) and last.dst == target:
-        return [last]
-    if isinstance(last, Move) and last.dst == target:
-        return tail_calls_in(stmts[:-1], ret_slot, last.src, in_tail=True)
-    return []
+def tail_calls(fn: Function) -> list[Call]:
+    """The calls whose result is what `fn` returns."""
+    return [
+        last
+        for tail in tails(fn.body, fn.ret_slot, in_tail=fn.returns_never)
+        if tail.block
+        and isinstance(last := tail.block[-1], Call)
+        and last.dst == tail.target
+    ]

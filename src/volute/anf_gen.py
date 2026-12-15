@@ -8,6 +8,7 @@ insertion, TRMC `$into` specialization, and static ownership verification.
 import struct
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
+from typing import Never
 
 from . import mono, vocab
 from .anf import (
@@ -29,7 +30,6 @@ from .anf import (
     ExternAbi,
     ExternDirect,
     ExternFunc,
-    ExternOptionRef,
     ExternRef,
     Function,
     If,
@@ -44,9 +44,8 @@ from .anf import (
     RcArc,
     RcArray,
     RcCases,
-    RcCont,
     RcFields,
-    RcHostRef,
+    RcHandle,
     RcPlan,
     RcReuse,
     RcSpan,
@@ -65,14 +64,15 @@ from .anf import (
     Unreachable,
     ValType,
     align_up,
+    pointer_layout,
+    statements,
 )
-from .anf_ops import iter_stmts
 from .anf_perceus import apply_perceus
 from .anf_verify import verify
 from .excepts import InternalError, UserError
 from .source import Loc
 
-__all__ = ["iter_stmts", "lower", "verify"]
+__all__ = ["lower", "verify"]
 
 
 #
@@ -146,7 +146,6 @@ class Lowerer:
                 payload = self.layout_of(target)
                 bid = self.box_ids[target]
                 self.box_descs[bid] = BoxDesc(
-                    id=bid,
                     name=mono.describe(target),
                     payload=payload,
                     header=max(PTR_SIZE, payload.align),
@@ -156,7 +155,6 @@ class Lowerer:
                 elem = self.layout_of(elem_ty)
                 sid = self.span_ids[elem_ty]
                 self.span_descs[sid] = SpanBufDesc(
-                    id=sid,
                     name=mono.describe(elem_ty),
                     element=elem,
                     header=max(PTR_SIZE * 2, elem.align),
@@ -198,7 +196,7 @@ class Lowerer:
             case mono.PrimitiveType(name="unit" | "never"):
                 lay = Layout(0, 1, None)
             case mono.PrimitiveType(name=name):
-                vt, size = PRIM_LAYOUT[name]
+                vt, size, _ = PRIMITIVES[name]
                 lay = Layout(size, size, vt, prim=name)
             case mono.BuiltinType(name=name, target=target):
                 lay = self._builtin_layout(name, target)
@@ -218,7 +216,7 @@ class Lowerer:
                     )
                     lay = Layout(total, elem.align, None, rc=rc)
             case mono.DataType(decl=mono.DataDecl(kind="extern")):
-                lay = Layout(PTR_SIZE, PTR_SIZE, "ptr", rc=RcHostRef(0))
+                lay = pointer_layout(RcHandle(0, "host_ref"))
             case mono.DataType(decl=decl):
                 if type_ in self.visiting:
                     raise UserError(
@@ -242,11 +240,11 @@ class Lowerer:
                 return Layout(PTR_SIZE * 3, PTR_SIZE, None, rc=RcSpan(0, sid))
             case "Arc":
                 bid = self.box_id_of(target)
-                return Layout(PTR_SIZE, PTR_SIZE, "ptr", rc=RcArc(0, bid))
+                return pointer_layout(RcArc(0, bid))
             case "Ptr":
-                return Layout(PTR_SIZE, PTR_SIZE, "ptr")
+                return pointer_layout()
             case "Cont":
-                return Layout(PTR_SIZE, PTR_SIZE, "ptr", rc=RcCont(0))
+                return pointer_layout(RcHandle(0, "cont"))
 
     def _pack_fields(
         self, field_types: Iterable[mono.Type], *, start: int = 0
@@ -283,7 +281,7 @@ class Lowerer:
                     inner_lay = case_non_zero[some_tag][0]
                     if (
                         inner_lay.scalar == "ptr"
-                        and isinstance(inner_lay.rc, RcArc | RcHostRef | RcCont)
+                        and isinstance(inner_lay.rc, RcArc | RcHandle)
                         and not inner_lay.rc.nullable
                     ):
                         return Layout(
@@ -334,8 +332,12 @@ class Lowerer:
             return None
         # A struct whose one counted field is a handle has that field's plan,
         # and is still a struct: only a pointer is a handle.
-        if lay.scalar == "ptr" and isinstance(lay.rc, RcHostRef):
-            return ExternOptionRef() if lay.rc.nullable else ExternRef()
+        if (
+            lay.scalar == "ptr"
+            and isinstance(lay.rc, RcHandle)
+            and lay.rc.kind == "host_ref"
+        ):
+            return ExternRef(lay.rc.nullable)
         if self._has_forbidden_extern_rc(ty, lay.rc):
             raise UserError(
                 loc,
@@ -353,9 +355,11 @@ class Lowerer:
             # A handle in a struct, an enum or a span goes to C as the address
             # of its `VoluteHostRef`, and comes back as one that
             # `volute_host_ref` made.
-            case None | RcSpan() | RcHostRef():
+            case None | RcSpan():
                 return False
-            case RcArc() | RcCont() | RcReuse():
+            case RcHandle(kind=kind):
+                return kind != "host_ref"
+            case RcArc() | RcReuse():
                 return True
             case RcFields(fields=fields):
                 return any(
@@ -442,6 +446,17 @@ class FnLowerer:
     def emit(self, stmt: Stmt) -> None:
         self.stmts.append(stmt)
 
+    def diverge(self) -> Never:
+        """End the block: nothing after here is reached."""
+        self.emit(Unreachable())
+        raise Diverged
+
+    def local_of(self, node: mono.Local) -> int | None:
+        """The local that holds `node`, which none does where it has no size."""
+        if node.type == mono.NEVER:
+            self.diverge()
+        return self.tir_locals[node.id]
+
     def capture_block(self, fn: Callable[[], None]) -> tuple[tuple[Stmt, ...], bool]:
         saved_stmts = self.stmts
         self.stmts = []
@@ -504,10 +519,7 @@ class FnLowerer:
 
     def _lower_discarded(self, node: mono.Expr) -> None:
         if isinstance(node, mono.Local):
-            if node.type == mono.NEVER:
-                self.emit(Unreachable())
-                raise Diverged
-            src = self.tir_locals[node.id]
+            src = self.local_of(node)
             if src is not None and self.locals[src].layout.has_rc:
                 src_decl = self.locals[src]
                 if src_decl.storage != "view":
@@ -521,14 +533,11 @@ class FnLowerer:
         of an `Arc(T)`, that is a view of it in its box, so that reading a field
         copies and counts that field alone."""
         if isinstance(node, mono.Local):
-            if node.type == mono.NEVER:
-                self.emit(Unreachable())
-                raise Diverged
-            return self.tir_locals[node.id]
+            return self.local_of(node)
         arc = arc_get_source(node)
         if arc is None or not self.layout_of(node.type).is_aggregate:
             return self._lower_val(node, name)
-        return self._borrow_arc(self._lower_scalar(arc), node.type, name)
+        return self._borrow_arc(self._lower_sized(arc), node.type, name)
 
     def _borrow_arc(self, arc: int, payload: mono.Type, name: str) -> int:
         view = self.new_local(name, self.layout_of(payload), "view")
@@ -537,10 +546,7 @@ class FnLowerer:
 
     def _lower_val(self, node: mono.Expr, name: str = "$v") -> int | None:
         if isinstance(node, mono.Local):
-            if node.type == mono.NEVER:
-                self.emit(Unreachable())
-                raise Diverged
-            src = self.tir_locals[node.id]
+            src = self.local_of(node)
             if src is None or self.locals[src].storage != "view":
                 return src
         lay = self.layout_of(node.type)
@@ -551,8 +557,9 @@ class FnLowerer:
         self._lower_into(node, tmp)
         return tmp
 
-    def _lower_scalar(self, node: mono.Expr) -> int:
-        lid = self._lower_val(node, "$s")
+    def _lower_sized(self, node: mono.Expr, name: str = "$s") -> int:
+        """A local that holds the value of `node`, which has a size."""
+        lid = self._lower_val(node, name)
         assert lid is not None
         return lid
 
@@ -570,11 +577,8 @@ class FnLowerer:
                     and not isinstance(value, bytes)
                 )
                 self.emit(ConstScalar(dst, value))
-            case mono.Local(id=local_id):
-                if node.type == mono.NEVER:
-                    self.emit(Unreachable())
-                    raise Diverged
-                src = self.tir_locals[local_id]
+            case mono.Local():
+                src = self.local_of(node)
                 if src is not None and dst is not None:
                     if self.locals[src].storage == "view":
                         self.emit(Project(dst, src, 0))
@@ -605,16 +609,16 @@ class FnLowerer:
                 self._lower_tag(subject, dst)
             case mono.Convert(value=value):
                 assert dst is not None
-                val = self._lower_scalar(value)
+                val = self._lower_sized(value)
                 self.emit(Convert(dst, val))
             case mono.Unary(operator=op, operand=operand):
                 assert dst is not None
-                val = self._lower_scalar(operand)
+                val = self._lower_sized(operand)
                 self.emit(Unary(dst, op, val))
             case mono.Binary(operator=op, left=left, right=right):
                 assert dst is not None
-                lhs = self._lower_scalar(left)
-                rhs = self._lower_scalar(right)
+                lhs = self._lower_sized(left)
+                rhs = self._lower_sized(right)
                 self.emit(Binary(dst, op, lhs, rhs))
             case mono.Array():
                 self._lower_array(node, dst)
@@ -622,17 +626,15 @@ class FnLowerer:
                 self._lower_build(node, dst)
             case mono.Intrinsic():
                 self._lower_intrinsic(node, dst)
-            case mono.Call(callee=callee, arguments=arguments):
-                arg_ids = self._lower_arg_list(arguments)
-                is_never = node.type == mono.NEVER
-                self.emit(Call(None if is_never else dst, callee, arg_ids))
-                if is_never:
-                    raise Diverged
-            case mono.Await(callee=callee, arguments=arguments):
+            case (
+                mono.Call(callee=callee, arguments=arguments)
+                | mono.Await(callee=callee, arguments=arguments)
+            ):
+                made = Call if isinstance(node, mono.Call) else Await
                 arg_ids = self._lower_arg_list(arguments)
                 is_never = node.type == mono.NEVER
                 self.emit(
-                    Await(
+                    made(
                         None if is_never else dst,
                         callee,
                         arg_ids,
@@ -645,7 +647,7 @@ class FnLowerer:
     def _lower_if(
         self, cond: mono.Expr, then: mono.Expr, otherwise: mono.Expr, dst: int | None
     ) -> None:
-        cond_loc = self._lower_scalar(cond)
+        cond_loc = self._lower_sized(cond)
         then_stmts, then_div = self.capture_block(lambda: self._lower_into(then, dst))
         else_stmts, else_div = self.capture_block(
             lambda: self._lower_into(otherwise, dst)
@@ -664,8 +666,7 @@ class FnLowerer:
             cur = cur.receiver
         src = self._lower_ref(cur, "$recv")
         if node.type == mono.NEVER:
-            self.emit(Unreachable())
-            raise Diverged
+            self.diverge()
         if src is None or dst is None:
             return
         self.emit(Project(dst, src, offset))
@@ -675,26 +676,23 @@ class FnLowerer:
     ) -> None:
         recv_ty = receiver.type
         src = self._lower_ref(receiver, "$seq")
-        idx = self._lower_scalar(index)
+        idx = self._lower_sized(index)
         if isinstance(recv_ty, mono.BuiltinType):
             assert src is not None
             stride = self.layout_of(recv_ty.target).size
             self.emit(IndexLoad(dst, src, idx, stride))
             if recv_ty.target == mono.NEVER:
-                self.emit(Unreachable())
-                raise Diverged
+                self.diverge()
             return
         assert isinstance(recv_ty, mono.ArrayType)
         if recv_ty.length == 0:
-            self.emit(Unreachable())
-            raise Diverged
+            self.diverge()
         elem_lay = self.layout_of(recv_ty.element)
         if src is None:
             # Zero-size array (e.g. `Arr(unit, 2)`): still bounds-check!
             self.emit(IndexLoad(None, None, idx, 0, recv_ty.length))
             if recv_ty.element == mono.NEVER:
-                self.emit(Unreachable())
-                raise Diverged
+                self.diverge()
             return
         self.emit(IndexLoad(dst, src, idx, elem_lay.size, recv_ty.length))
 
@@ -776,7 +774,7 @@ class FnLowerer:
             case mono.Const(value=value, type=mono.PrimitiveType(name=name)) if (
                 not isinstance(value, bytes)
             ):
-                return struct.pack(PRIM_PACK[name], value)
+                return struct.pack(PRIMITIVES[name][2], value)
             case mono.Array(elements=elements):
                 buf = bytearray()
                 for element in elements:
@@ -805,22 +803,14 @@ class FnLowerer:
                 return None
 
     def _lower_arg_list(self, arguments: tuple[mono.Expr, ...]) -> tuple[int, ...]:
-        arg_ids: list[int] = []
-        for arg in arguments:
-            if self.layout_of(arg.type).zero_size:
-                self._lower_discarded(arg)
-                continue
-            val = self._lower_val(arg, "$arg")
-            assert val is not None
-            arg_ids.append(val)
-        return tuple(arg_ids)
+        values = [self._lower_val(arg, "$arg") for arg in arguments]
+        return tuple(value for value in values if value is not None)
 
     def _lower_intrinsic(self, node: mono.Intrinsic, dst: int | None) -> None:
         all_args = node.arguments
         match node.name:
             case "trap":
-                self.emit(Unreachable())
-                raise Diverged
+                self.diverge()
             case "arc_new":
                 assert dst is not None and isinstance(node.type, mono.BuiltinType)
                 bid = self.lowerer.box_id_of(node.type.target)
@@ -831,17 +821,16 @@ class FnLowerer:
                 src = self._lower_val(all_args[0], "$box")
                 self.emit(AllocArc(dst, src, bid))
             case "arc_get":
-                src = self._lower_scalar(all_args[0])
+                src = self._lower_sized(all_args[0])
                 if node.type == mono.NEVER:
-                    self.emit(Unreachable())
-                    raise Diverged
+                    self.diverge()
                 if dst is not None:
                     view = self._borrow_arc(src, node.type, "$payload")
                     self.emit(Project(dst, view, 0))
             case "arc_ptr_eq":
                 assert dst is not None
-                lhs = self._lower_scalar(all_args[0])
-                rhs = self._lower_scalar(all_args[1])
+                lhs = self._lower_sized(all_args[0])
+                rhs = self._lower_sized(all_args[1])
                 self.emit(Binary(dst, "==", lhs, rhs))
             case "array_index" | "span_index":
                 self._lower_index(all_args[0], all_args[1], dst)
@@ -866,11 +855,8 @@ class FnLowerer:
                 self.emit(Call(dst, callee, (parts, count)))
             case "text_join_span":
                 assert dst is not None
-                parts = self._lower_val(all_args[0], "$parts")
-                assert parts is not None
-                data = self.new_local(
-                    "$parts_data", Layout(PTR_SIZE, PTR_SIZE, "ptr"), "scalar"
-                )
+                parts = self._lower_sized(all_args[0], "$parts")
+                data = self.new_local("$parts_data", pointer_layout(), "scalar")
                 count = self.new_local(
                     "$parts_len", self.layout_of(mono.USIZE), "scalar"
                 )
@@ -883,52 +869,44 @@ class FnLowerer:
                 self.emit(ConstBytes(dst, b""))
             case "span_alloc":
                 assert dst is not None and isinstance(node.type, mono.BuiltinType)
-                count = self._lower_scalar(all_args[0])
+                count = self._lower_sized(all_args[0])
                 fill = self._lower_val(all_args[1], "$fill")
                 sid = self.lowerer.span_id_of(node.type.target)
                 self.emit(SpanAlloc(dst, count, fill, sid))
-            case "span_len":
+            case "span_len" | "span_raw":
                 assert dst is not None
-                src = self._lower_val(all_args[0], "$span")
-                assert src is not None
-                self.emit(SpanLen(dst, src))
+                made = SpanLen if node.name == "span_len" else SpanRaw
+                self.emit(made(dst, self._lower_sized(all_args[0], "$span")))
             case "span_subspan":
                 assert dst is not None and isinstance(node.type, mono.BuiltinType)
-                src = self._lower_val(all_args[0], "$span")
-                assert src is not None
-                start = self._lower_scalar(all_args[1])
-                length = self._lower_scalar(all_args[2])
+                src = self._lower_sized(all_args[0], "$span")
+                start = self._lower_sized(all_args[1])
+                length = self._lower_sized(all_args[2])
                 sid = self.lowerer.span_id_of(node.type.target)
                 self.emit(SpanSubspan(dst, src, start, length, sid))
             case "span_set":
                 assert dst is not None and isinstance(node.type, mono.BuiltinType)
-                src = self._lower_val(all_args[0], "$span")
-                assert src is not None
-                idx = self._lower_scalar(all_args[1])
+                src = self._lower_sized(all_args[0], "$span")
+                idx = self._lower_sized(all_args[1])
                 val = self._lower_val(all_args[2], "$val")
                 sid = self.lowerer.span_id_of(node.type.target)
                 self.emit(SpanSet(dst, src, idx, val, sid))
-            case "span_raw":
-                assert dst is not None
-                src = self._lower_val(all_args[0], "$span")
-                assert src is not None
-                self.emit(SpanRaw(dst, src))
             case "task_start":
                 assert dst is not None
                 body_lid = self._lower_val(all_args[0], "$body")
-                stack_lid = self._lower_scalar(all_args[1])
+                stack_lid = self._lower_sized(all_args[1])
                 entry_fn = mono.closure_apply(all_args[0].type).name
                 self.emit(TaskStart(dst, body_lid, stack_lid, entry_fn))
             case "task_run":
-                task_lid = self._lower_scalar(all_args[0])
+                task_lid = self._lower_sized(all_args[0])
                 self.emit(TaskRun(task_lid))
             case "cont_resume":
-                cont_lid = self._lower_scalar(all_args[0])
+                cont_lid = self._lower_sized(all_args[0])
                 val_lid = self._lower_val(all_args[1], "$val")
                 self.emit(ContResume(cont_lid, val_lid))
             case "cont_bind":
                 assert dst is not None
-                cont_lid = self._lower_scalar(all_args[0])
+                cont_lid = self._lower_sized(all_args[0])
                 val_lid = self._lower_val(all_args[1], "$val")
                 self.emit(ContBind(dst, cont_lid, val_lid))
             case name:
@@ -972,48 +950,26 @@ def suspending_functions(functions: Iterable[Function]) -> frozenset[str]:
     return frozenset(suspending)
 
 
-def statements(body: Iterable[Stmt]) -> Iterable[Stmt]:
-    for stmt in body:
-        yield stmt
-        if isinstance(stmt, If):
-            yield from statements(stmt.then)
-            yield from statements(stmt.otherwise)
-
-
-PRIM_LAYOUT: Mapping[vocab.PrimitiveType, tuple[ValType, int]] = {
-    "bool": ("i1", 1),
-    "i8": ("i8", 1),
-    "u8": ("i8", 1),
-    "i16": ("i16", 2),
-    "u16": ("i16", 2),
-    "i32": ("i32", 4),
-    "u32": ("i32", 4),
-    "i64": ("i64", 8),
-    "u64": ("i64", 8),
-    "usize": ("i64", 8),
-    "f32": ("f32", 4),
-    "f64": ("f64", 8),
-}
-
-PRIM_PACK: Mapping[vocab.PrimitiveType, str] = {
-    "bool": "<?",
-    "i8": "<b",
-    "u8": "<B",
-    "i16": "<h",
-    "u16": "<H",
-    "i32": "<i",
-    "u32": "<I",
-    "i64": "<q",
-    "u64": "<Q",
-    "usize": "<Q",
-    "f32": "<f",
-    "f64": "<d",
+# The scalar that holds each primitive, its size, and how `struct` writes it.
+PRIMITIVES: Mapping[vocab.PrimitiveType, tuple[ValType, int, str]] = {
+    "bool": ("i1", 1, "<?"),
+    "i8": ("i8", 1, "<b"),
+    "u8": ("i8", 1, "<B"),
+    "i16": ("i16", 2, "<h"),
+    "u16": ("i16", 2, "<H"),
+    "i32": ("i32", 4, "<i"),
+    "u32": ("i32", 4, "<I"),
+    "i64": ("i64", 8, "<q"),
+    "u64": ("i64", 8, "<Q"),
+    "usize": ("i64", 8, "<Q"),
+    "f32": ("f32", 4, "<f"),
+    "f64": ("f64", 8, "<d"),
 }
 
 
 def append_rc_field(items: list[tuple[int, RcPlan]], offset: int, plan: RcPlan) -> None:
     match plan:
-        case RcArc() | RcSpan() | RcHostRef() | RcCont():
+        case RcArc() | RcSpan() | RcHandle():
             items.append((0, replace(plan, offset=offset + plan.offset)))
         case RcFields(fields=sub):
             for sub_off, child in sub:

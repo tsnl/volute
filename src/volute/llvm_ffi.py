@@ -17,11 +17,11 @@ from .llvm_abi import (
     alloca_opaque,
     byte_gep,
     c_abi_tag,
-    c_extern_type,
     c_param_attr,
     c_param_type,
     has_result_drop,
     incompatible_extern,
+    memory_scalar,
     validate_link_name,
 )
 from .llvm_rc import RcEmitter
@@ -46,7 +46,7 @@ class FfiEmitter:
     ffi_wrappers: list[str] = field(default_factory=list)
 
     def _register_host_sig(self, sym: str, ext: anf.ExternFunc) -> None:
-        ref_result = isinstance(ext.result, anf.ExternRef | anf.ExternOptionRef)
+        ref_result = isinstance(ext.result, anf.ExternRef)
         ret_tag = (
             "host_ref"
             if ref_result
@@ -72,7 +72,7 @@ class FfiEmitter:
         self._register_host_sig(sym, ext)
         wrapper = self.rt.funcs[ext.name]
         b = ir.IRBuilder(wrapper.append_basic_block("entry"))
-        ref_result = isinstance(ext.result, anf.ExternRef | anf.ExternOptionRef)
+        ref_result = isinstance(ext.result, anf.ExternRef)
         out_arg: ir.Value | None = wrapper.args[0] if ext.returns_aggregate else None
         first = 1 if ext.returns_aggregate else 0
         raw_params = wrapper.args[first : first + len(ext.params)]
@@ -94,10 +94,10 @@ class FfiEmitter:
 
         for abi, arg in zip(ext.params, raw_params, strict=True):
             if isinstance(abi, anf.ExternDirect):
-                c_param_types.append(c_extern_type(abi))
+                c_param_types.append(memory_scalar(abi.valtype))
                 c_param_attrs.append(c_param_attr(abi.prim))
                 c_args.append(b.zext(arg, I8) if abi.valtype == "i1" else arg)
-            elif isinstance(abi, anf.ExternRef):
+            elif not abi.nullable:
                 # `arg` is the stb-style `ptr` pointing directly to `VoluteHostRef`.
                 val = b.load(arg, typ=PTR, align=anf.PTR_SIZE)
                 c_param_types.append(PTR)
@@ -135,7 +135,7 @@ class FfiEmitter:
             b.call(callee, [tmp, *c_args])
             host_val = b.load(tmp, typ=PTR, align=anf.PTR_SIZE)
             is_null = b.icmp_unsigned("==", host_val, NULL_PTR)
-            if isinstance(ext.result, anf.ExternOptionRef):
+            if isinstance(ext.result, anf.ExternRef) and ext.result.nullable:
                 null_bb = wrapper.append_basic_block("ret_none")
                 some_bb = wrapper.append_basic_block("ret_some")
                 b.cbranch(is_null, null_bb, some_bb)
@@ -148,14 +148,14 @@ class FfiEmitter:
             ok_bb = wrapper.append_basic_block("not_null")
             b.cbranch(is_null, trap_bb, ok_bb)
             b.position_at_end(trap_bb)
-            b.call(self.rt.trap_fn(), [])
+            b.call(self.rt.linked("llvm.trap"), [])
             b.unreachable()
             b.position_at_end(ok_bb)
             b.ret(self._alloc_host_ref(b, host_val, tmp))
             return
 
         c_ret = (
-            c_extern_type(ext.result)
+            memory_scalar(ext.result.valtype)
             if isinstance(ext.result, anf.ExternDirect)
             else VOID
         )
@@ -169,7 +169,7 @@ class FfiEmitter:
         )
         raw = b.call(callee, c_args)
         if ext.returns_never:
-            b.call(self.rt.trap_fn(), [])
+            b.call(self.rt.linked("llvm.trap"), [])
             b.unreachable()
             return
         if isinstance(ext.result, anf.ExternDirect):
@@ -184,7 +184,7 @@ class FfiEmitter:
         self, b: ir.IRBuilder, host_val: ir.Value, tmp: ir.Value
     ) -> ir.Value:
         base = b.call(
-            self.rt.volute_alloc_fn(),
+            self.rt.linked("volute_alloc"),
             [
                 I64(HOST_REF_HEADER + HOST_REF_SIZE),
                 I64(anf.PTR_SIZE),

@@ -16,7 +16,6 @@ from .excepts import InternalError, UserError
 from .mono import (
     BOOL,
     BYTES,
-    EXPRS,
     INT32,
     NEVER,
     UNIT,
@@ -539,7 +538,7 @@ class Body:
                 return self.made(made, case, items)
             case core.Project(receiver=receiver, index=index):
                 subject = self.residual(receiver, env)
-                if not isinstance(subject, EXPRS):
+                if not isinstance(subject, Expr):
                     projected = core_nbe.project(subject, index)
                     if (
                         isinstance(projected, core.NVar)
@@ -564,7 +563,7 @@ class Body:
                     return core_nbe.evaluate(term, env)
                 left_res = self.residual(left, env)
                 right_res = self.residual(right, env)
-                if not isinstance(left_res, EXPRS) and not isinstance(right_res, EXPRS):
+                if not isinstance(left_res, Expr) and not isinstance(right_res, Expr):
                     return core.MakeValue(made, 0, (left_res, right_res))
                 return self.made(made, 0, (self.lift(left_res), self.lift(right_res)))
             case core.Split(left_type=lt, right_type=rt, receiver=receiver, side=side):
@@ -579,7 +578,7 @@ class Body:
                 if core_nbe.is_unit(rv):
                     return self.residual(receiver, env)
                 subject = self.residual(receiver, env)
-                if not isinstance(subject, EXPRS):
+                if not isinstance(subject, Expr):
                     projected = core_nbe.project(subject, side)
                     if (
                         isinstance(projected, core.NVar)
@@ -596,7 +595,7 @@ class Body:
                 condition=condition, consequence=consequence, alternative=alternative
             ):
                 test = self.residual(condition, env)
-                if not isinstance(test, EXPRS):
+                if not isinstance(test, Expr):
                     test = core_nbe.force(test)
                 if isinstance(test, core.Lit):
                     return self.residual(
@@ -731,7 +730,7 @@ class Body:
 
     def lift(self, value: Residual) -> Expr:
         """A value known while compiling, as the expression that makes it."""
-        if isinstance(value, EXPRS):
+        if isinstance(value, Expr):
             return value
         value = core_nbe.force(value)
         match value:
@@ -794,7 +793,7 @@ class Body:
                 )
         else:
             bound = self.residual(value, env)
-        if not isinstance(bound, EXPRS):
+        if not isinstance(bound, Expr):
             forced = core_nbe.force(bound)
             # Share a non-static `arc_new` binding through one local so repeated
             # uses increment its refcount instead of re-allocating on every use.
@@ -820,7 +819,7 @@ class Body:
     ) -> Residual:
         """A match on a known value is its one arm; on any other, a test of
         the tag for each case, with the fields an arm uses read where it starts."""
-        if not isinstance(subject, EXPRS):
+        if not isinstance(subject, Expr):
             subject = core_nbe.force(subject)
             assert isinstance(subject, core.MakeValue)
             arm = arms[subject.case]
@@ -860,7 +859,7 @@ class Body:
     def call(
         self, function: Residual, arguments: tuple[core.Term, ...], env: core.Env
     ) -> Residual:
-        if isinstance(function, EXPRS):
+        if isinstance(function, Expr):
             apply = closure_apply(function.type)
             passed_terms = (
                 arguments[:-1] if len(arguments) == len(apply.params) else arguments
@@ -964,7 +963,7 @@ class Body:
                 callee_env = core_nbe.bind(callee_env, param.name, value)
             else:
                 res = self.residual(argument, env)
-                if isinstance(res, EXPRS):
+                if isinstance(res, Expr):
                     raw = None
                     runtimes.append(res)
                 else:
@@ -1012,7 +1011,7 @@ class Body:
             res = self.residual(term, env)
             if isinstance(res, core.MakeValue) and len(res.fields) == 2:
                 return self.split_context_value(param_type, res)
-            if isinstance(res, EXPRS):
+            if isinstance(res, Expr):
                 if core_nbe.is_static_only(param_type):
                     raise UserError(
                         self.loc,
@@ -1022,7 +1021,7 @@ class Body:
                 return "runtime", [], [res], runtime(core.Name("$ctx"))
             return "static", [res], [], res
         res = self.residual(term, env)
-        if isinstance(res, EXPRS):
+        if isinstance(res, Expr):
             if core_nbe.is_static_only(param_type):
                 raise UserError(
                     self.loc,
@@ -1156,7 +1155,7 @@ class Body:
     def await_(
         self, function: Residual, arguments: tuple[core.Term, ...], env: core.Env
     ) -> Expr:
-        if isinstance(function, EXPRS):
+        if isinstance(function, Expr):
             callee = closure_apply(function.type)
             passed_terms = (
                 arguments[:-1]
