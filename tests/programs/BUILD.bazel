@@ -11,14 +11,14 @@ filegroup(
 cc_library(
     name = "guard",
     srcs = ["guard.c"],
-    deps = ["//volute/runtime"],
+    deps = ["//src/volute/runtime"],
 )
 
 # The host of the `Handle = extern struct;` programs.
 cc_library(
     name = "host_ref",
     srcs = ["host_ref.c"],
-    deps = ["//volute/runtime"],
+    deps = ["//src/volute/runtime"],
 )
 
 # Host functions that return narrow values with dirty upper bits.
@@ -37,7 +37,7 @@ cc_library(
 cc_library(
     name = "enum_abi",
     srcs = ["enum_abi.c"],
-    deps = ["//volute/runtime"],
+    deps = ["//src/volute/runtime"],
 )
 
 # What each program needs besides the prelude and the runtime.
@@ -49,32 +49,23 @@ DEPS = {
     "host_ref_ffi/03": [":host_ref"],
     "narrow_extern_ints/01": [":narrow_ints"],
     "abandoned_cont_and_task_forced_unwind_drop_zero_leaks/01": [":guard"],
-    "cpu_ops_views_broadcast_and_batched_matmul/01": [
-        "//src/tensor:cpu",
-        "//src/tensor:shape",
-        "//src:tensor",
-    ],
+    "cpu_ops_views_broadcast_and_batched_matmul/01": ["//packages/tensor"],
     "nested_forced_unwind_fiber_holding_another_cont/01": [":guard"],
     "nested_handler_await_cont_never_and_stack_overflow_guard/01": [":guard"],
     "nested_handler_await_cont_never_and_stack_overflow_guard/02": [":guard"],
     "nested_handler_await_cont_never_and_stack_overflow_guard/04": [":guard"],
-    "symbolic_grad_and_second_derivative/01": [
-        "//src/tensor:cpu",
-        "//src/tensor:shape",
-        "//src/tensor:sym",
-        "//src:tensor",
-    ],
+    "symbolic_grad_and_second_derivative/01": ["//packages/tensor"],
     "review_regressions/01": [
         ":guard",
-        "//src/tensor:cpu",
-        "//src/tensor:shape",
-        "//src/tensor:sym",
-        "//src:tensor",
+        "//packages/tensor",
     ],
     "trmc_forced_unwind_drops_partial_chain_zero_leaks/01": [":guard"],
-    "effects/03": ["//src:list"],
-    "list/01": ["//src:list"],
-    "xml/01": ["//src:xml"],
+    "effects/03": ["//packages/list"],
+    "list/01": ["//packages/list"],
+    "xml/01": [
+        "//packages/list",
+        "//packages/xml",
+    ],
 }
 
 # The files a program includes.

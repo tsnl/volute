@@ -11,7 +11,7 @@ exports_files(["run_program.py"])
         srcs = ["lint.py"],
         args = flags,
         main = "lint.py",
-        deps = ["//volute"],
+        deps = ["//src/volute"],
     )
     for name, flags in [
         (

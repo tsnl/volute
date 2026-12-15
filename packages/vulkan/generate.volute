@@ -979,7 +979,7 @@ module_of (registry: Registry) Text = text.join(
   [
     exports(registry),
     "\nimport {\n  vulkan.base { Flags, Flags64, flags, flags64, none, has, absent, only, words, make_api_version, VkResult, check }\n}\n\n",
-    "#\n# Public API\n#\n# Vulkan, as vk.xml has it. src/vulkan/generate.volute writes this file, and\n# doc/vulkan.md says how a name and a type here follow from one there.\n#\n",
+    "#\n# Public API\n#\n# Vulkan, as vk.xml has it. packages/vulkan/generate.volute writes this file,\n# and doc/vulkan.md says how a name and a type here follow from one there.\n#\n",
     "#\n# Constants\n#\n",
     each(numbers(registry), lambda (node: xml.Node) => fmt("{} = the({}, {});\n\n", number_name(node), scalar(attr(node, "type")), number_text(attr(node, "value")))),
     "#\n# Handles\n#\n",
@@ -1176,7 +1176,7 @@ bridge_of (registry: Registry) Text = (
   given = given_records(registry);
   text.join(
     [
-      "/* The commands of `vulkan`, as vk.xml has them: src/vulkan/generate.volute\n   writes this file. A struct here is the Volute record of the same name, field\n   for field, and a handle in one is the address of its VoluteHostRef. */\n\n#include \"bridge.h\"\n\n",
+      "/* The commands of `vulkan`, as vk.xml has them: packages/vulkan/generate.volute\n   writes this file. A struct here is the Volute record of the same name, field\n   for field, and a handle in one is the address of its VoluteHostRef. */\n\n#include \"bridge.h\"\n\n",
       fmt(
         "const char *result_name(int32_t result) {{\n    switch (result) {{\n{}    default: return \"a VkResult that vk.xml has no name for\";\n    }}\n}}\n\n",
         each(entries(registry, "VkResult"), lambda (entry: Entry) => fmt("    case {}: return \"{}\";\n", entry.value, entry.name)),

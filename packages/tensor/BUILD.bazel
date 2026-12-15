@@ -1,0 +1,19 @@
+load("//bazel:defs.bzl", "volute_binary", "volute_library")
+
+filegroup(
+    name = "sources",
+    srcs = glob(["**/*.volute"]),
+    visibility = ["//tests:__pkg__"],
+)
+
+volute_library(
+    name = "tensor",
+    srcs = glob(["src/**/*.volute"]),
+    visibility = ["//visibility:public"],
+)
+
+volute_binary(
+    name = "demo",
+    src = "app/demo.volute",
+    deps = [":tensor"],
+)

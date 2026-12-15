@@ -1,4 +1,4 @@
-/* The commands of `vulkan`, as vk.xml has them: src/vulkan/generate.volute
+/* The commands of `vulkan`, as vk.xml has them: packages/vulkan/generate.volute
    writes this file. A struct here is the Volute record of the same name, field
    for field, and a handle in one is the address of its VoluteHostRef. */
 

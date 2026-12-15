@@ -90,6 +90,7 @@ type DiagnosticId = Literal[
     "signature-mismatch",
     "specialization-limit",
     "type-mismatch",
+    "undeclared-dependency",
     "unreachable-arm",
     "unused-parameter",
 ]

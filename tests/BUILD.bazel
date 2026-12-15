@@ -6,16 +6,17 @@ py_library(
     name = "helpers",
     srcs = ["helpers.py"],
     imports = [".."],
-    deps = ["//volute"],
+    deps = ["//src/volute"],
 )
 
 # What each test reads besides the compiler and its standard library.
 DATA = {
     "test_formatter": [
-        "//app:sources",
         "//examples:sources",
-        "//src:sources",
-        "//src/tensor:sources",
+        "//packages/list:sources",
+        "//packages/tensor:sources",
+        "//packages/vulkan:sources",
+        "//packages/xml:sources",
         "//tests/programs:sources",
     ],
     "test_parser": [

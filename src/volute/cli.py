@@ -5,7 +5,7 @@ import contextlib
 import os
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from pprint import pformat
@@ -13,7 +13,7 @@ from typing import cast
 
 from . import elaborator, formatter, llvm, mir, perceus, tir, vocab
 from .excepts import InternalError, UserError
-from .parser import Parser, make_ts_parser
+from .parser import Package, Parser, make_ts_parser
 
 __all__ = ["main", "run"]
 
@@ -58,7 +58,9 @@ def run(*, with_large_stack: bool = False) -> None:
 
 def run_compiler(parser: Parser, args: CompileArgs) -> None:
     """Write `<output>.ast`, `<output>.ll`, `<output>_ffi.c` and `<output>.h`."""
-    parsed = parser.parse_program(args.path, args.src_root, args.config)
+    parsed = parser.parse_program(
+        args.path, args.dependencies, args.packages, args.config
+    )
     entry_file = parsed.modules[parsed.entry]
     checked = elaborator.elaborate(parsed, args.entry)
     unit = llvm.emit(perceus.apply(mir.lower(tir.specialize(checked))))
@@ -144,7 +146,8 @@ class CompileArgs:
     path: Path
     entry: str
     output: Path
-    src_root: Path
+    dependencies: tuple[str, ...]
+    packages: Mapping[str, Package]
     config: vocab.BuildConfig
 
     @staticmethod
@@ -154,12 +157,20 @@ class CompileArgs:
             raise ValueError(
                 f"invalid output path {str(output)!r}: expected a file stem"
             )
-        src_root = cast(Path | None, args.src_root)
+        dependencies = tuple(cast(list[str], args.dependency))
+        packages = dict(map(named_package, cast(list[list[str]], args.package)))
+        named = {
+            *dependencies,
+            *(name for package in packages.values() for name in package.dependencies),
+        }
+        if missing := sorted(named - packages.keys()):
+            raise ValueError(f"no --package for {', '.join(missing)}")
         return CompileArgs(
             path=cast(Path, args.path),
             entry=cast(str, args.entry),
             output=output,
-            src_root=Path.cwd() / "src" if src_root is None else src_root,
+            dependencies=dependencies,
+            packages=packages,
             config=vocab.build_config(cast(str | None, args.target)),
         )
 
@@ -173,6 +184,17 @@ class FormatArgs:
     def from_argparse_namespace(args: argparse.Namespace) -> FormatArgs:
         paths = tuple(cast(list[Path], args.paths)) or (Path("."),)
         return FormatArgs(paths=paths, check=cast(bool, args.check))
+
+
+def named_package(written: list[str]) -> tuple[str, Package]:
+    match written:
+        case [name, root, *dependencies]:
+            return name, Package(Path(root), tuple(dependencies))
+        case _:
+            raise ValueError(
+                "--package takes a name, then the directory of its modules, then"
+                " the packages it depends on"
+            )
 
 
 def parse_cli_args(args_parser: argparse.ArgumentParser) -> CliArgs:
@@ -214,10 +236,21 @@ def configure_compile_arguments(parser: argparse.ArgumentParser) -> None:
         help="the function the program starts in (default: main)",
     )
     parser.add_argument(
-        "--src-root",
-        type=Path,
-        default=None,
-        help="library module root directory (default: ./src)",
+        "--dependency",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="a package the program imports from; give one for each",
+    )
+    parser.add_argument(
+        "--package",
+        action="append",
+        default=[],
+        nargs="+",
+        metavar=("NAME ROOT", "DEPENDENCY"),
+        help="a package: the modules NAME and NAME.* are the files under ROOT,"
+        " and import from each DEPENDENCY; give one for each package the"
+        " program reaches",
     )
     parser.add_argument(
         "--target",

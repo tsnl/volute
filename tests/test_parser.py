@@ -8,7 +8,7 @@ import tree_sitter_volute
 from tests.helpers import run_cli
 from volute import ast, source, vocab
 from volute.excepts import UserError
-from volute.parser import Parser
+from volute.parser import Package, Parser
 
 __all__ = ["ParserTests"]
 
@@ -492,7 +492,7 @@ class ParserTests(unittest.TestCase):
             )
             self.assertIn("volute_run", stage("fib.part.h").read_text(encoding="utf-8"))
 
-    def test_cli_resolves_cwd_src(self) -> None:
+    def test_cli_resolves_packages(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "src/math").mkdir(parents=True)
@@ -512,12 +512,21 @@ class ParserTests(unittest.TestCase):
                 "other = lambda () i32 => 0;\n",
                 encoding="utf-8",
             )
+            compile_math = ("compile", "app/math.volute", "-o", "out/math")
+            package = ("--dependency", "math", "--package", "math", "src")
             for extra in ((), ("--entry", "other")):
-                result = run_cli(
-                    root, "compile", "app/math.volute", "-o", "out/math", *extra
-                )
+                result = run_cli(root, *compile_math, *extra, *package)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertTrue((root / "out/math.ll").is_file())
+            # The entry imports from the packages it names, and from no other.
+            undeclared = run_cli(root, *compile_math, "--package", "math", "src")
+            self.assertEqual(undeclared.returncode, 1)
+            self.assertIn("error[undeclared-dependency]", undeclared.stderr)
+            # A package that is named is one that is given.
+            for bad in (("--dependency", "math"), ("--package", "math")):
+                usage = run_cli(root, *compile_math, *bad)
+                self.assertEqual(usage.returncode, 2)
+                self.assertIn("--package", usage.stderr)
 
     def test_example_and_cli(self) -> None:
         path = Path(__file__).parents[1] / "examples/fibonacci.volute"
@@ -577,7 +586,7 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(lam.round[0].loc.span.beg.column, 22)
 
         # Missing active `cfg`-guarded import raises `missing-module` (not `KeyError`),
-        # and CLI rejects empty output stems (`-o .` / `-o /`) and supports `--src-root`.
+        # and CLI rejects empty output stems (`-o .` / `-o /`).
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             entry = root / "app.volute"
@@ -587,7 +596,10 @@ class ParserTests(unittest.TestCase):
             )
             with self.assertRaises(UserError) as raised:
                 Parser().parse_program(
-                    entry, root / "src", vocab.build_config("x86_64-unknown-linux-gnu")
+                    entry,
+                    ("missing",),
+                    {"missing": Package(root / "src", ())},
+                    vocab.build_config("x86_64-unknown-linux-gnu"),
                 )
             self.assertEqual(raised.exception.id, "missing-module")
 
@@ -607,10 +619,13 @@ class ParserTests(unittest.TestCase):
                 root,
                 "compile",
                 str(ok_entry),
-                "--src-root",
-                str(root / "alt_src"),
                 "-o",
                 str(root / "out/ok"),
+                "--dependency",
+                "m",
+                "--package",
+                "m",
+                str(root / "alt_src"),
             )
             self.assertEqual(good_out.returncode, 0, good_out.stderr)
             self.assertTrue((root / "out/ok.ll").exists())

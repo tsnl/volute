@@ -531,11 +531,10 @@ class FormatterTests(unittest.TestCase):
 ROOT = Path(__file__).parents[1]
 SOURCES = sorted(
     [
-        *ROOT.glob("app/*.volute"),
         *ROOT.glob("examples/*.volute"),
-        *ROOT.glob("src/**/*.volute"),
+        *ROOT.glob("packages/**/*.volute"),
+        *ROOT.glob("src/volute/lib/**/*.volute"),
         *ROOT.glob("tests/programs/*/*.volute"),
-        *ROOT.glob("volute/lib/**/*.volute"),
     ]
 )
 parser = Parser()

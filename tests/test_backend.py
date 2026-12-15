@@ -661,10 +661,11 @@ class BackendTests(unittest.TestCase):
                     "app/main.volute": "import { helper { Helper } }\nmain = lambda () => ();",
                 }
             )
-        self.assertEqual(raised.exception.id, "missing-module")
+        self.assertEqual(raised.exception.id, "undeclared-dependency")
         failures = {
             "import { geo.points { Hidden } }": "missing-symbol",
-            "import { nowhere { Thing } }": "missing-module",
+            "import { nowhere { Thing } }": "undeclared-dependency",
+            "import { geo.nowhere { Thing } }": "missing-module",
             "import { geo.points { Point } }\nPoint = struct {};": "duplicate-name",
             "import { geo.points { Point } }\n"
             "impl _ = Eq(Point) { eq = lambda (_, _) => true };": "orphan-impl",
@@ -697,8 +698,51 @@ class BackendTests(unittest.TestCase):
                 "main = lambda () => (_ = points.area_of(points.Point { x = 1, y = 2 }); ());",
             }
         )
-        # `prelude` and `std` are reserved stdlib namespaces: workspace files under `src/`
-        # cannot shadow them or be compiled as stdlib modules.
+        # A package imports from itself, from the standard library and from the
+        # packages it depends on, and what one of those depends on is not its own.
+        packaged = {
+            "src/units.volute": "export { Meters }\nMeters = struct { value: i32 };",
+            "src/shapes.volute": """\
+                export { Square, one, side }
+                import {
+                  shapes.sides { side }
+                  units { Meters }
+                }
+                Square = struct { side: Meters };
+                one = lambda () Square => Square { side = Meters { value = 1 } };
+                """,
+            "src/shapes/sides.volute": """\
+                export { side }
+                import { units { Meters } }
+                side = lambda (length: Meters) i32 => length.value;
+                """,
+            "app/main.volute": """\
+                import { shapes { one, side } }
+                main = lambda () i32 => side(one().side);
+                """,
+        }
+        through = {
+            **packaged,
+            "app/main.volute": "import { units { Meters } }\nmain = lambda () => ();",
+        }
+        declared = {"shapes": ("units",), "units": ()}
+        load_program(packaged, dependencies=("shapes",), packages=declared)
+        undeclared = {
+            "which shapes does not name": (
+                packaged,
+                ("shapes",),
+                {**declared, "shapes": ()},
+            ),
+            "which this program does not name": (packaged, (), declared),
+            "units is in the package units": (through, ("shapes",), declared),
+        }
+        for message, (files_, dependencies, packages) in undeclared.items():
+            with self.subTest(message=message), self.assertRaises(UserError) as raised:
+                load_program(files_, dependencies=dependencies, packages=packages)
+            self.assertEqual(raised.exception.id, "undeclared-dependency")
+            self.assertIn(message, raised.exception.message)
+        # `prelude` and `std` are reserved stdlib namespaces: a package cannot shadow
+        # them, and no other file is compiled as a stdlib module.
         with self.assertRaises(UserError) as raised:
             load_program(
                 {
@@ -712,8 +756,14 @@ class BackendTests(unittest.TestCase):
                 self.subTest(reserved=reserved),
                 self.assertRaises(UserError) as raised,
             ):
-                load_program({reserved: "main = lambda () => ();"}, entry=reserved)
-            self.assertEqual(raised.exception.id, "duplicate-name")
+                load_program(
+                    {
+                        reserved: 'stop = intrinsic Pi () never from "trap";\n'
+                        "main = lambda () => ();"
+                    },
+                    entry=reserved,
+                )
+            self.assertEqual(raised.exception.id, "intrinsic-outside-stdlib")
         for reserved_name in ("prelude", "prelude.extra", "std", "std.webgpu"):
             with (
                 self.subTest(reserved_name=reserved_name),
@@ -766,7 +816,7 @@ class BackendTests(unittest.TestCase):
                 encoding="utf-8",
             )
             parsed = parser.Parser().parse_program(
-                main_path, root / "src", vocab.build_config()
+                main_path, (), {}, vocab.build_config()
             )
             checked = elaborator.elaborate(parsed, "main")
             lowered = perceus.apply(mir.lower(tir.specialize(checked)))
@@ -796,7 +846,7 @@ class BackendTests(unittest.TestCase):
             )
             with self.assertRaises(UserError) as raised:
                 parsed = parser.Parser().parse_program(
-                    main_path, root / "src", vocab.build_config()
+                    main_path, (), {}, vocab.build_config()
                 )
                 elaborator.elaborate(parsed, "main")
             self.assertEqual(raised.exception.id, "include-failed")

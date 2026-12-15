@@ -1,11 +1,12 @@
 # Vulkan
 
-`vulkan` (`src/vulkan.volute`, the Bazel target `//src:vulkan`) is Vulkan as its
-C API has it: the same objects, commands and structs, under the same names, in
-Volute's values. It is written from `vk.xml`, the registry that Vulkan is
-specified in, by a Volute program. `app/vulkan_compute.volute` uses it to
-square numbers on the GPU, and `app/vulkan_picture.volute` to draw a triangle,
-to trace rays at the same one, and to copy a picture.
+`vulkan` (the package `packages/vulkan`, the Bazel target `//packages/vulkan`)
+is Vulkan as its C API has it: the same objects, commands and structs, under
+the same names, in Volute's values. It is written from `vk.xml`, the registry
+that Vulkan is specified in, by a Volute program.
+`packages/vulkan/app/compute.volute` uses it to square numbers on the GPU, and
+`packages/vulkan/app/picture.volute` to draw a triangle, to trace rays at the
+same one, and to copy a picture.
 
 - [From C to Volute](#from-c-to-volute)
 - [What extends a record](#what-extends-a-record)
@@ -273,7 +274,7 @@ handed (commands: vulkan.CommandBuffer, image: vulkan.Image, old_layout: vulkan.
 );
 ```
 
-`app/vulkan_picture.volute` hands its picture on like this:
+`packages/vulkan/app/picture.volute` hands its picture on like this:
 
 | The picture goes | from | to |
 | --- | --- | --- |
@@ -343,21 +344,20 @@ The `traced` entry of the example goes through all of it:
 
 ## How it is written
 
-`src/vulkan/generate.volute` is a Volute program that reads `vk.xml` with
-`xml`, a parser in `src/xml.volute` that gives a tree of `list`s
-(`src/list.volute`), and prints the two files that `vulkan` is:
+`packages/vulkan/generate.volute` is a Volute program that reads `vk.xml` with
+`xml`, a parser in `packages/xml` that gives a tree of `list`s
+(`packages/list`), and prints the two files that `vulkan` is:
 
-- `src/vulkan.volute`: the constants, handles, enumerations, flags, records
-  and commands.
-- `src/vulkan/commands.c`: for each record, the C that is laid out as Volute
-  lays it out and what turns one into Vulkan's; for each command, the function
-  that an extern in `vulkan.volute` names.
+- `packages/vulkan/src/vulkan.volute`: the constants, handles, enumerations,
+  flags, records and commands.
+- `packages/vulkan/commands.c`: for each record, the C that is laid out as
+  Volute lays it out and what turns one into Vulkan's; for each command, the
+  function that an extern in `vulkan.volute` names.
 
-Both are committed, as the parser tree-sitter generates is.
-`bazelisk run //src/vulkan:generate` writes them from the registry in the
-Vulkan headers that `MODULE.bazel` pins, and
-`bazelisk test //src/vulkan:generated_test` fails when they are not what the
-generator writes.
+Both are committed, as the parser tree-sitter generates is. `bazelisk run
+//packages/vulkan:generate` writes them from the registry in the Vulkan headers
+that `MODULE.bazel` pins, and `bazelisk test //packages/vulkan:generated_test`
+fails when they are not what the generator writes.
 
 The generator starts from a list of commands and follows the registry from
 there: the records in their parameters, the records in those and the structs
@@ -367,10 +367,11 @@ Vulkan and its extensions give it. A new command is its name in that list.
 
 Three files are written by hand:
 
-- `src/vulkan/base.volute`: `Flags`, `Flags64`, `VkResult`, `check`, and
-  `none`, `absent`, `only` and `words`, the bytes of a SPIR-V module as the
+- `packages/vulkan/src/vulkan/base.volute`: `Flags`, `Flags64`, `VkResult`,
+  `check`, and `none`, `absent`, `only` and `words`, the bytes of a SPIR-V
+  module as the
   32-bit words Vulkan takes.
-- `src/vulkan/bridge.c`: objects and what they hold, memory, and addresses.
+- `packages/vulkan/bridge.c`: objects and what they hold, memory, and addresses.
 - The lists at the top of the generator, for what the registry does not say:
   which commands have no effect, which structs are bound of those that extend
   another, what holds what once a command has run, what is for a render pass,
@@ -450,9 +451,9 @@ Bazel downloads the Vulkan headers and volk. A program needs a Vulkan loader
 and a driver where it runs, and no more:
 
 ```sh
-bazelisk run //app:vulkan_compute
-bazelisk run //app:vulkan_picture_drawn
-bazelisk test //app:vulkan_compute_test //app:vulkan_picture_copied_test //app:vulkan_picture_drawn_test //app:vulkan_picture_traced_test
+bazelisk run //packages/vulkan:compute
+bazelisk run //packages/vulkan:picture_drawn
+bazelisk test //packages/vulkan:compute_test //packages/vulkan:picture_copied_test //packages/vulkan:picture_drawn_test //packages/vulkan:picture_traced_test
 ```
 
 The picture is of a triangle, the same whether it is drawn or traced:
@@ -470,20 +471,20 @@ The picture is of a triangle, the same whether it is drawn or traced:
 
 Drawing needs Vulkan 1.3, and tracing a driver with ray tracing pipelines.
 These tests are tagged `manual`, since `bazelisk test //...` runs on machines
-with no Vulkan; CI runs them on Linux with Mesa's lavapipe, a driver that
-needs no GPU, and the traced one where that Mesa traces rays. On NixOS the
-loader is not where a program built by Bazel looks, so name it:
+with no Vulkan; CI runs them on Linux with Mesa's lavapipe, a driver that needs
+no GPU, and the traced one where that Mesa traces rays. On NixOS the loader is
+not where a program built by Bazel looks, so name it:
 `--test_env=LD_LIBRARY_PATH=<vulkan-loader>/lib`, or `LD_LIBRARY_PATH` for
-`bazelisk run`. `bazelisk test //src/vulkan:values_test` needs no driver: it
-looks at what the module has of the registry.
+`bazelisk run`. `bazelisk test //packages/vulkan:values_test` needs no driver:
+it looks at what the module has of the registry.
 
-The shaders of the picture are in `app/shaders`, with the SPIR-V that
-`glslc --target-env=vulkan1.3 triangle.vert -o triangle.vert.spv` and its like
-make of them.
+The shaders of the picture are in `packages/vulkan/app/shaders`, with the
+SPIR-V that `glslc --target-env=vulkan1.3 triangle.vert -o triangle.vert.spv`
+and its like make of them.
 
 The Khronos validation layer checks every command, and so checks the bridge:
 name it in `enabled_layer_names`, or set
 `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation`, and
 `VK_LAYER_VALIDATE_SYNC=1` for it to check who waits for whom. Run the
-program itself for that, `bazel-bin/app/vulkan_picture_drawn`: a test's
+program itself for that, `bazel-bin/packages/vulkan/picture_drawn`: a test's
 sandbox does not have what the loader finds the layer by.

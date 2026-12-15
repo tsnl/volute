@@ -14,6 +14,7 @@ from . import ast, source, vocab
 from .excepts import InternalError, UserError
 
 __all__ = [
+    "Package",
     "Parser",
     "check_syntax",
     "decode_format",
@@ -33,6 +34,17 @@ def make_ts_parser() -> tree_sitter.Parser:
     return tree_sitter.Parser(tree_sitter.Language(tree_sitter_volute.language()))
 
 
+@dataclass(frozen=True)
+class Package:
+    """The modules of one name, `geo` and every `geo.*`, which are the files
+    `geo.volute` and `geo/**.volute` under `root`. They import one another,
+    the standard library, and the modules of `dependencies`. A program is the
+    package of its entry, which nothing imports."""
+
+    root: Path
+    dependencies: tuple[str, ...]
+
+
 @dataclass
 class Parser:
     """Reuse one Tree-sitter parser across source files and module graphs."""
@@ -50,21 +62,23 @@ class Parser:
         return Builder(file, data).build_file(root)
 
     def parse_program(
-        self, entry: Path, src_root: Path, config: vocab.BuildConfig
+        self,
+        entry: Path,
+        dependencies: tuple[str, ...],
+        packages: Mapping[str, Package],
+        config: vocab.BuildConfig,
     ) -> ast.Program:
-        """Parse the entry module, active transitive imports, and the prelude."""
-        entry_name = entry_module_name(entry, src_root)
-        if is_stdlib_module(entry_name):
-            raise reserved_namespace_error(file_start_loc(entry), entry_name)
+        """Parse the entry module, which imports from `dependencies`, with its
+        active transitive imports and the prelude."""
         loaded = load_graph(
             self,
-            src_root,
-            entry_name,
+            {**packages, **STDLIB, ENTRY: Package(entry.parent, dependencies)},
+            ENTRY,
             entry,
             config,
             initial=self._prelude(config),
         )
-        return ast.Program(entry_name, loaded, config)
+        return ast.Program(ENTRY, loaded, config)
 
     def program_from_file(
         self, name: str, file: ast.File, config: vocab.BuildConfig
@@ -98,11 +112,7 @@ class Parser:
         cached = self._prelude_cache.get(config)
         if cached is None:
             cached = load_graph(
-                self,
-                STDLIB_ROOT,
-                "prelude",
-                resolve_module_path("prelude", STDLIB_ROOT),
-                config,
+                self, STDLIB, "prelude", module_path("prelude", STDLIB), config
             )
             self._prelude_cache[config] = cached
         return cached
@@ -191,13 +201,16 @@ def decode_format(text: str, loc: source.Loc) -> tuple[str, ...]:
 #
 
 
+ENTRY = "<entry>"
 STDLIB_ROOT = Path(__file__).parent / "lib"
-STDLIB_NAMESPACES = frozenset(("prelude", "std"))
+STDLIB: Mapping[str, Package] = {
+    name: Package(STDLIB_ROOT, ()) for name in ("prelude", "std")
+}
 
 
 def load_graph(
     parser: Parser,
-    src_root: Path,
+    packages: Mapping[str, Package],
     entry_name: str,
     entry_path: Path,
     config: vocab.BuildConfig,
@@ -214,9 +227,34 @@ def load_graph(
         selected = select_file(parser.read_file(path, cause), config)
         loaded[name] = selected
         for imp in selected.imports:
-            target = resolve_module_path(imp.module, src_root)
+            target = imported_path(imp, package_of(name), packages)
             pending.append((imp.module, target, imp))
     return loaded
+
+
+def imported_path(
+    imp: ast.Import, importer: str, packages: Mapping[str, Package]
+) -> Path:
+    """The file of the module `imp` names, for the package that imports it."""
+    package = package_of(imp.module)
+    if package not in (importer, *STDLIB, *packages[importer].dependencies):
+        whose = "this program" if importer == ENTRY else importer
+        raise UserError(
+            imp.loc,
+            "undeclared-dependency",
+            f"{imp.module} is in the package {package}, which {whose} does"
+            " not name as a dependency",
+        )
+    return module_path(imp.module, packages)
+
+
+def module_path(name: str, packages: Mapping[str, Package]) -> Path:
+    root = packages[package_of(name)].root
+    return root.joinpath(*name.split(".")).with_suffix(".volute")
+
+
+def package_of(module: str) -> str:
+    return module.split(".", 1)[0]
 
 
 def select_file(file: ast.File, config: vocab.BuildConfig) -> ast.File:
@@ -448,21 +486,8 @@ def load_included(file: source.File, path_str: str, loc: source.Loc) -> bytes:
         ) from None
 
 
-def entry_module_name(entry: Path, src_root: Path) -> str:
-    try:
-        relative = entry.resolve().relative_to(src_root.resolve())
-    except ValueError:
-        return "<entry>"
-    return ".".join(relative.with_suffix("").parts)
-
-
-def file_start_loc(path: Path) -> source.Loc:
-    zero = source.Cursor(0, 0, 0)
-    return source.Loc(source.File(path, ""), source.Span(zero, zero))
-
-
 def is_stdlib_module(name: str) -> bool:
-    return name.split(".", 1)[0] in STDLIB_NAMESPACES
+    return package_of(name) in STDLIB
 
 
 def reserved_namespace_error(loc: source.Loc, name: str) -> UserError:
@@ -473,11 +498,6 @@ def reserved_namespace_error(loc: source.Loc, name: str) -> UserError:
         f"a module cannot be named {namespace}: that namespace is reserved"
         " for the standard library",
     )
-
-
-def resolve_module_path(name: str, src_root: Path) -> Path:
-    root = STDLIB_ROOT if is_stdlib_module(name) else src_root
-    return root.joinpath(*name.split(".")).with_suffix(".volute")
 
 
 def char_column(data: bytes, byte_offset: int) -> int:

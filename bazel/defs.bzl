@@ -18,9 +18,10 @@ load("@rules_python//python:defs.bzl", "py_test")
 def volute_binary(name, src, entry = "main", deps = [], data = [], **kwargs):
     """An executable that runs `entry`, in the program that `src` begins.
 
-    `deps` are the `volute_library` targets `src` imports, and the
-    `cc_library` targets that define its externs. `data` are the files `src`
-    reads with `include_str` and `include_bytes`.
+    `deps` are the `volute_library` targets `src` imports from, and the
+    `cc_library` targets that define its externs. `src` imports from no other
+    package. `data` are the files `src` reads with `include_str` and
+    `include_bytes`.
     """
     _volute_program(name, src, entry, deps, data, kwargs)
 
@@ -45,7 +46,7 @@ def volute_cc_library(name, src, entry = "main", deps = [], data = [], **kwargs)
         srcs = [compiled],
         hdrs = [":" + name + "_header"],
         copts = ["-std=c11", "-fexceptions"],
-        deps = deps + [Label("//volute/runtime")],
+        deps = deps + [Label("//src/volute/runtime")],
         **kwargs
     )
 
@@ -81,20 +82,37 @@ def volute_test(name, src, out = None, entry = "main", deps = [], data = [], **k
 #
 
 VoluteInfo = provider(
-    doc = "The modules a library needs, its own and those it imports, with the files they include.",
-    fields = {"srcs": "depset of `.volute` modules and `include_str` files"},
+    doc = "A package, with those it reaches through what it imports.",
+    fields = {
+        "name": "the package's name: its modules are that name, and every name under it",
+        "packages": "depset of each package reached and this one: its name, the directory of its modules, and the names of the packages it imports from",
+        "srcs": "depset of their `.volute` modules and `include_str` files",
+    },
 )
 
 def _volute_library_impl(ctx):
+    libraries = _volute_libraries(ctx.attr.deps)
+    root = "/".join([part for part in (ctx.label.workspace_root, ctx.label.package, "src") if part])
+    package = (ctx.label.name, root) + tuple([library.name for library in libraries])
     return [
         DefaultInfo(files = depset(ctx.files.srcs)),
-        VoluteInfo(srcs = depset(ctx.files.srcs, transitive = [_volute_srcs(ctx.attr.deps)])),
+        VoluteInfo(
+            name = ctx.label.name,
+            packages = depset([package], transitive = [library.packages for library in libraries]),
+            srcs = depset(ctx.files.srcs, transitive = [library.srcs for library in libraries]),
+        ),
         cc_common.merge_cc_infos(cc_infos = [dep[CcInfo] for dep in ctx.attr.deps if CcInfo in dep]),
     ]
 
 volute_library = rule(
     implementation = _volute_library_impl,
-    doc = "Volute modules under `src/`, with the libraries they need.",
+    doc = """A package: the module of the target's name and every module under that name.
+
+    They are `src/<name>.volute` and the files under `src/<name>/`, beside the
+    BUILD file. The compiler lets them import from one another, from the
+    standard library and from the `volute_library` targets in `deps`, and from
+    nothing else.
+    """,
     attrs = {
         "srcs": attr.label_list(
             allow_files = True,
@@ -102,14 +120,14 @@ volute_library = rule(
         ),
         "deps": attr.label_list(
             providers = [[VoluteInfo], [CcInfo]],
-            doc = "The `volute_library` targets these modules import, and the `cc_library` targets that define their externs.",
+            doc = "The `volute_library` targets these modules import from, and the `cc_library` targets that define their externs.",
         ),
     },
     provides = [VoluteInfo, CcInfo],
 )
 
-def _volute_srcs(deps):
-    return depset(transitive = [dep[VoluteInfo].srcs for dep in deps if VoluteInfo in dep])
+def _volute_libraries(deps):
+    return [dep[VoluteInfo] for dep in deps if VoluteInfo in dep]
 
 #
 # Programs
@@ -120,7 +138,7 @@ def _volute_program(name, src, entry, deps, data, kwargs):
         name = name,
         srcs = [_volute_compiled(name, src, entry, deps, data, kwargs)],
         copts = ["-std=c11", "-fexceptions"],
-        deps = deps + [Label("//volute/runtime:main")],
+        deps = deps + [Label("//src/volute/runtime:main")],
         **kwargs
     )
 
@@ -148,10 +166,19 @@ def _volute_compile_impl(ctx):
     args.add("-o", outputs[".ll"].path.removesuffix(".ll"))
     args.add("--entry", ctx.attr.entry)
     args.add("--target", _target_triple(ctx))
+    libraries = _volute_libraries(ctx.attr.deps)
+    args.add_all([library.name for library in libraries], before_each = "--dependency")
+    args.add_all(
+        depset(transitive = [library.packages for library in libraries]),
+        map_each = _package_arguments,
+    )
     ctx.actions.run(
         executable = ctx.executable._compiler,
         arguments = [args],
-        inputs = depset([ctx.file.src] + ctx.files.data, transitive = [_volute_srcs(ctx.attr.deps)]),
+        inputs = depset(
+            [ctx.file.src] + ctx.files.data,
+            transitive = [library.srcs for library in libraries],
+        ),
         outputs = outputs.values(),
         mnemonic = "VoluteCompile",
         progress_message = "Compiling Volute %{label}",
@@ -165,6 +192,9 @@ def _volute_compile_impl(ctx):
             header = depset([outputs[".h"]]),
         ),
     ]
+
+def _package_arguments(package):
+    return ["--package"] + list(package)
 
 def _compile_llvm_ir(ctx, ll):
     """Compile LLVM IR as the C toolchain compiles C, with the same flags."""
@@ -238,7 +268,7 @@ _volute_compile = rule(
         "deps": attr.label_list(providers = [[VoluteInfo], [CcInfo]]),
         "data": attr.label_list(allow_files = True),
         "_compiler": attr.label(
-            default = Label("//volute:volutec"),
+            default = Label("//src/volute:volutec"),
             executable = True,
             cfg = "exec",
         ),

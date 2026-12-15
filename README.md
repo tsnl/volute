@@ -75,7 +75,7 @@ main () {IO} = (
 - **LLVM (`llvmlite`) backend & guaranteed TCO**: emits LLVM 18+ IR with
   `tailcc` (`musttail call tailcc` gives arbitrary-signature O(1)-stack tail
   calls even at `-O0`), thin C FFI wrappers, a C ABI header, and a single
-  native C11 runtime (`volute/runtime/`), built and linked by Bazel with
+  native C11 runtime (`src/volute/runtime/`), built and linked by Bazel with
   `clang`.
 
 See [doc/language.md](doc/language.md) for the full language, compiler, and
@@ -97,37 +97,46 @@ bazelisk build -c opt //examples:fibonacci
 bazelisk test //...
 ```
 
-A program is a `volute_binary`, which runs its `main` (or pass
-`entry = "<function>"`). Its `deps` are the `volute_library` targets it
-imports, and the `cc_library` targets that define its externs:
+A package is a directory under `packages/`, and a `volute_library` of its
+name: the modules under its `src/`, which import from one another and from
+the packages in `deps`, and from no other. A program is a `volute_binary`,
+which runs its `main` (or pass `entry = "<function>"`). Its `deps` are the
+packages it imports from, and the `cc_library` targets that define its
+externs:
 
 ```starlark
-load("//bazel:defs.bzl", "volute_binary")
+load("//bazel:defs.bzl", "volute_binary", "volute_library")
+
+volute_library(
+    name = "xml",
+    srcs = glob(["src/**/*.volute"]),
+    deps = ["//packages/list"],
+)
 
 volute_binary(
-    name = "tensor_demo",
-    src = "tensor_demo.volute",
-    deps = [
-        "//src:tensor",
-        "//src/tensor:cpu",
-        "//src/tensor:sym",
-    ],
+    name = "demo",
+    src = "app/demo.volute",
+    deps = [":tensor"],
 )
 ```
 
-`bazelisk run //app:tensor_demo` differentiates a small network and takes a
-step down its gradient.
+The compiler is told what each depends on, and an import from a package that
+is not among them is an error, even where another dependency reaches it.
 
-`//src:vulkan` is Vulkan itself, a function for each command
+`bazelisk run //packages/tensor:demo` differentiates a small network and takes
+a step down its gradient.
+
+`//packages/vulkan` is Vulkan itself, a function for each command
 ([doc/vulkan.md](doc/vulkan.md)), written from the registry that Vulkan is
-specified in by a Volute program: `src/vulkan/generate.volute`, over the XML
-parser in `src/xml.volute`. `src/vulkan/BUILD.bazel` gives it a `cc_library`
-of its C, over headers that Bazel downloads, and it finds the system's Vulkan
-when a program first makes an instance: `bazelisk run //app:vulkan_compute`
-squares numbers on the GPU wherever there is a driver, and `bazelisk test
-//app:vulkan_compute_test` checks what it prints. `app/vulkan_picture.volute`
-renders a triangle into an image with `bazelisk run //app:vulkan_picture_drawn`,
-and traces rays at the same triangle with `//app:vulkan_picture_traced`.
+specified in by a Volute program: `packages/vulkan/generate.volute`, over the
+XML parser in `packages/xml`. `packages/vulkan/BUILD.bazel` gives it a
+`cc_library` of its C, over headers that Bazel downloads, and it finds the
+system's Vulkan when a program first makes an instance: `bazelisk run
+//packages/vulkan:compute` squares numbers on the GPU wherever there is a
+driver, and `bazelisk test //packages/vulkan:compute_test` checks what it
+prints. `packages/vulkan/app/picture.volute` renders a triangle into an image
+with `bazelisk run //packages/vulkan:picture_drawn`, and traces rays at the
+same triangle with `//packages/vulkan:picture_traced`.
 
 Bazel's platform sets the `cfg(os = ..., arch = ...)` a program is compiled
 for, and `select()` picks a C library for a platform. The toolchain
@@ -136,13 +145,17 @@ cross-compiles from any of them: `bazelisk build
 Windows executable. CI builds and runs programs on x86-64 Linux, aarch64 Linux
 and aarch64 macOS; Windows executables build, but have never run.
 
-`bazelisk run //volute:volutec -- compile FILE.volute -o OUT` writes
+`bazelisk run //src/volute:volutec -- compile FILE.volute -o OUT` writes
 `OUT.ast`, `OUT.ll`, `OUT_ffi.c` and `OUT.h`; `--target <triple>` picks the
-platform.
+platform. `--package NAME ROOT [DEPENDENCY ...]` gives a package, and
+`--dependency NAME` one that the program imports from, as Bazel does for
+`deps`.
 
 ## Development
 
-Targets Python 3.14 and C11, with `bazelisk` and `uv`:
+Targets Python 3.14 and C11. The compiler is a uv project in `src/volute`,
+built with `uv_build`: `uv sync` installs it in `.venv` for an editor and the
+type checker, and Bazel builds what runs. With `bazelisk` and `uv`:
 
 - `bazelisk test //...` — the compiler's tests, a check that the parser in
   `tree-sitter-volute/src` is what `grammar.js` generates, and every program in
@@ -154,8 +167,8 @@ Targets Python 3.14 and C11, with `bazelisk` and `uv`:
 - `bazelisk run //bazel:format` — format Python and Volute files.
 - `bazelisk run //tree-sitter-volute:generate` — generate the parser from
   `grammar.js`, after changing it.
-- `bazelisk run //src/vulkan:generate` — write `vulkan` from `vk.xml`, after
-  changing its generator or the Vulkan headers that `MODULE.bazel` pins.
+- `bazelisk run //packages/vulkan:generate` — write `vulkan` from `vk.xml`,
+  after changing its generator or the Vulkan headers that `MODULE.bazel` pins.
 - `bazelisk run //tests:fuzz -- tests/programs/fuzz SEED ROUNDS` — write random
   programs with what they must print, for `bazelisk test` to run.
 
