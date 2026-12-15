@@ -3095,6 +3095,35 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(raised.exception.id, "overlapping-impls")
         self.assertIn("Display(Tag)", str(raised.exception))
 
+    def test_register_returns_for_small_aggregates(self) -> None:
+        unit = llvm_gen.emit(
+            compile_text(
+                textwrap.dedent("""\
+                Pair = struct { a: u64, b: u64 };
+                Triple = struct { a: u64, b: u64, c: u64 };
+                Quad = struct { a: u64, b: u64, c: u64, d: u64 };
+                mk_pair (x: u64) Pair = Pair { a = x, b = x + 1 };
+                mk_triple (x: u64) Triple = Triple { a = x, b = x + 1, c = x + 2 };
+                mk_quad (x: u64) Quad = Quad { a = x, b = x + 1, c = x + 2, d = x + 3 };
+                rec_pair (n: u64, a: u64, b: u64) Pair =
+                  if (n == 0) Pair { a = a, b = b } else rec_pair(n - 1, b, a + b);
+                main () Pair = (
+                  p = mk_pair(1);
+                  t = mk_triple(p.a);
+                  q = mk_quad(t.c);
+                  rec_pair(4, q.a, q.d)
+                );
+                """)
+            )
+        )
+        # 2-word and 3-word internal functions return directly in registers.
+        self.assertIn("define internal tailcc {i64, i64} @", unit.ir)
+        self.assertIn("define internal tailcc {i64, i64, i64} @", unit.ir)
+        self.assertIn("musttail call tailcc {i64, i64} @", unit.ir)
+        # 4-word aggregates (> 24 bytes) and exported `volute_main` keep slot returns.
+        self.assertIn('define internal tailcc void @"volute_mk_quad"(ptr ', unit.ir)
+        self.assertIn('define void @"volute_main"(ptr ', unit.ir)
+
 
 if __name__ == "__main__":
     run_unittest()

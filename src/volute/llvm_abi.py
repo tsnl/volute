@@ -46,9 +46,10 @@ __all__ = [
     "has_result_drop",
     "incompatible_extern",
     "int_width",
-    "llvm_return",
+    "llvm_fn_return",
     "llvm_scalar",
     "load_packed_value",
+    "load_reg_return",
     "local_scalar",
     "may_unwind",
     "memory_scalar",
@@ -56,12 +57,14 @@ __all__ = [
     "padded",
     "param_types",
     "primitive",
+    "reg_return_type",
     "returns_in_slot",
     "scalar_constant",
     "span_box",
     "span_data",
     "span_len",
     "stack_padding",
+    "store_reg_return",
     "symbol_names",
     "validate_link_name",
     "win64_tail_plan",
@@ -282,6 +285,77 @@ def llvm_return(vt: anf.ValType | None) -> ir.Type:
     return VOID if vt is None else SCALAR_LAYOUT[vt][0]
 
 
+# Internal `tailcc` functions return aggregates up to 3 words (24 bytes:
+# RAX/RDX/RCX on x86-64, X0-X2 on AArch64) directly in registers instead of
+# through a caller-supplied stack slot.
+REG_RETURN_MAX_BYTES = anf.PTR_SIZE * 3
+REG_RETURN_MAX_CHUNKS = 3
+
+
+def reg_return_chunks(
+    layout: anf.Layout,
+) -> tuple[tuple[int, ir.IntType, int], ...] | None:
+    """`(offset, int_type, align)` chunks packing `layout` into return registers."""
+    if layout.size == 0 or layout.size > REG_RETURN_MAX_BYTES:
+        return None
+    chunks: list[tuple[int, ir.IntType, int]] = []
+    offset = 0
+    remaining = layout.size
+    for width in (8, 4, 2, 1):
+        while remaining >= width:
+            chunks.append((offset, ir.IntType(width * 8), min(layout.align, width)))
+            offset += width
+            remaining -= width
+    return tuple(chunks) if len(chunks) <= REG_RETURN_MAX_CHUNKS else None
+
+
+def reg_return_type(fn: anf.Function) -> ir.Type | None:
+    """Register return type for an internal aggregate-returning `fn`, or `None`."""
+    if fn.export is not None or fn.ret_slot is None:
+        return None
+    chunks = reg_return_chunks(fn.locals[fn.ret_slot].layout)
+    if chunks is None:
+        return None
+    if len(chunks) == 1:
+        return chunks[0][1]
+    return ir.LiteralStructType([ty for _, ty, _ in chunks])
+
+
+def llvm_fn_return(fn: anf.Function) -> ir.Type:
+    reg_ty = reg_return_type(fn)
+    return reg_ty if reg_ty is not None else llvm_return(fn.result_scalar)
+
+
+def load_reg_return(
+    b: ir.IRBuilder, ptr: ir.Value, layout: anf.Layout, ret_ty: ir.Type
+) -> ir.Value:
+    """Pack an aggregate at `ptr` into its register return SSA value."""
+    chunks = reg_return_chunks(layout)
+    assert chunks is not None
+    if len(chunks) == 1:
+        off, ty, align = chunks[0]
+        return b.load(byte_gep(b, ptr, off), typ=ty, align=align)
+    agg: ir.Value = ir.Constant(ret_ty, ir.Undefined)
+    for index, (off, ty, align) in enumerate(chunks):
+        part = b.load(byte_gep(b, ptr, off), typ=ty, align=align)
+        agg = b.insert_value(agg, part, index)
+    return agg
+
+
+def store_reg_return(
+    b: ir.IRBuilder, ptr: ir.Value, layout: anf.Layout, value: ir.Value
+) -> None:
+    """Unpack a register return SSA `value` into the destination slot at `ptr`."""
+    chunks = reg_return_chunks(layout)
+    assert chunks is not None
+    if len(chunks) == 1:
+        off, _, align = chunks[0]
+        b.store(value, byte_gep(b, ptr, off), align=align)
+        return
+    for index, (off, _, align) in enumerate(chunks):
+        b.store(b.extract_value(value, index), byte_gep(b, ptr, off), align=align)
+
+
 def memory_scalar(vt: anf.ValType | None) -> ir.Type:
     """The scalar as memory and C hold it: a `bool` is a byte there."""
     return I8 if vt == "i1" else llvm_scalar(vt)
@@ -294,7 +368,7 @@ def returns_in_slot(callee: Callee) -> bool:
     """Whether a call of `callee` passes where its result goes."""
     if isinstance(callee, anf.ExternFunc):
         return callee.returns_aggregate
-    return callee.ret_slot is not None
+    return callee.ret_slot is not None and reg_return_type(callee) is None
 
 
 def may_unwind(callee: Callee) -> bool:
@@ -305,7 +379,7 @@ def may_unwind(callee: Callee) -> bool:
 def param_types(fn: anf.Function) -> list[ir.Type]:
     """What `fn` takes: where its result goes, if that is a slot, then its
     parameters."""
-    result = [PTR] if fn.ret_slot is not None else []
+    result = [PTR] if returns_in_slot(fn) else []
     return [*result, *(param_type(fn.locals[pid]) for pid in fn.param_locals)]
 
 

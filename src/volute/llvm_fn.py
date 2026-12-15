@@ -27,16 +27,19 @@ from .llvm_abi import (
     emit_unary,
     int_width,
     load_packed_value,
+    load_reg_return,
     local_scalar,
     may_unwind,
     pack_layouts,
     padded,
     primitive,
+    reg_return_type,
     returns_in_slot,
     scalar_constant,
     span_box,
     span_data,
     span_len,
+    store_reg_return,
 )
 from .llvm_rc import RcEmitter
 from .llvm_rt import Runtime
@@ -75,7 +78,8 @@ class FunctionEmitter:
         entry = self.ir_fn.append_basic_block("entry")
         self.b = ir.IRBuilder(entry)
         ir_args = iter(self.ir_fn.args)
-        if self.fn.ret_slot is not None:
+        if returns_in_slot(self.fn):
+            assert self.fn.ret_slot is not None
             self.param_vals[self.fn.ret_slot] = next(ir_args)
         slot_params: list[tuple[int, ir.Value]] = []
         for pid, ir_arg in zip(self.fn.param_locals, ir_args, strict=False):
@@ -108,7 +112,11 @@ class FunctionEmitter:
 
         self._statements(self.fn.body)
         if not self._terminated():
-            if self.fn.returns_never or self.fn.result_scalar is not None:
+            if (
+                self.fn.returns_never
+                or self.fn.result_scalar is not None
+                or reg_return_type(self.fn) is not None
+            ):
                 self.b.unreachable()
             else:
                 self.b.ret_void()
@@ -323,10 +331,18 @@ class FunctionEmitter:
                 case anf.If(cond, yes, no):
                     self._emit_if(cond, yes, no)
                 case anf.Return(s):
-                    if s is None:
-                        b.ret_void()
-                    else:
+                    if s is not None:
                         b.ret(self._val(s))
+                    elif (ret_ty := reg_return_type(self.fn)) is not None:
+                        assert self.fn.ret_slot is not None
+                        layout = self.fn.locals[self.fn.ret_slot].layout
+                        b.ret(
+                            load_reg_return(
+                                b, self._slot(self.fn.ret_slot), layout, ret_ty
+                            )
+                        )
+                    else:
+                        b.ret_void()
                 case anf.Unreachable():
                     b.call(self.rt.linked("llvm.trap"), [])
                     b.unreachable()
@@ -701,9 +717,32 @@ class FunctionEmitter:
         if returns_in_slot(callee_def):
             assert dst is not None
             values.insert(0, self._slot(dst))
+        callee_reg = (
+            reg_return_type(callee_def)
+            if isinstance(callee_def, anf.Function)
+            else None
+        )
         if tail:
+            caller_reg = reg_return_type(self.fn)
+            if caller_reg != callee_reg or returns_in_slot(self.fn) != returns_in_slot(
+                callee_def
+            ):
+                res = self.rt.call(b, callee, values)
+                assert self.fn.ret_slot is not None
+                layout = self.fn.locals[self.fn.ret_slot].layout
+                if callee_reg is not None:
+                    store_reg_return(b, self._slot(self.fn.ret_slot), layout, res)
+                    b.ret_void()
+                else:
+                    assert caller_reg is not None
+                    b.ret(
+                        load_reg_return(
+                            b, self._slot(self.fn.ret_slot), layout, caller_reg
+                        )
+                    )
+                return
             res = self.rt.tail_call(b, self.fn.name, callee, values)
-            if self.fn.result_scalar is not None:
+            if self.fn.result_scalar is not None or caller_reg is not None:
                 b.ret(res)
             else:
                 b.ret_void()
@@ -715,7 +754,10 @@ class FunctionEmitter:
         if returns_never:
             b.unreachable()
         elif dst is not None and not returns_in_slot(callee_def):
-            self._store_local(dst, res)
+            if callee_reg is not None:
+                store_reg_return(b, self._slot(dst), self.fn.locals[dst].layout, res)
+            else:
+                self._store_local(dst, res)
 
     def _emit_call_into(
         self,
