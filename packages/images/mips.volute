@@ -1,8 +1,9 @@
 # Mip levels: their sizes, a halving in sRGB, in linear light and weighed by
-# alpha, and channels picked from a picture.
+# alpha, channels picked from a picture, and alpha that keeps its coverage.
 
 import {
-  images { Image, halved, mipmapped, picked }
+  images { Image, halved, mipmapped, picked, coverage, with_coverage }
+  std.math
   std.span
   std.text
 }
@@ -25,7 +26,31 @@ main () {IO} = (
   print(fmt("{}\n", shown(halved(red_among_clear, true).samples)));
   # Green and blue, then grey as red, green and blue.
   print(fmt("{}\n", shown(picked(red_among_clear, array.span([the(usize, 1), 2])).samples)));
-  print(fmt("{}\n", shown(picked(grey(2, 1, array.span([the(u8, 7), 9])), array.span([the(usize, 0), 0, 0])).samples)))
+  print(fmt("{}\n", shown(picked(grey(2, 1, array.span([the(u8, 7), 9])), array.span([the(usize, 0), 0, 0])).samples)));
+  # Of alphas 0, 127, 128 and 255, a test at 128 keeps half.
+  alphas = Image(u8) { width = 2, height = 2, channels = 2, samples = array.span([the(u8, 9), 0, 9, 127, 9, 128, 9, 255]) };
+  print(fmt("{}\n", coverage(alphas, 128) == 0.5));
+  # Soft dots in every other cell of a checker blur away below the first
+  # level. With its alpha scaled, each level of 256 texels or more keeps the
+  # first one's coverage to 1%; as it is, a level below 64 by 64 does not.
+  levels = mipmapped(dots(128), true);
+  wanted = coverage(levels[0], cutoff);
+  print(fmt("{}\n", with_coverage(levels[0], cutoff, wanted) == levels[0]));
+  span.each(
+    levels,
+    lambda (level: Image(u8)) =>
+      if (level.width * level.height < 256)
+        ()
+      else print(
+        fmt(
+          "{}x{}: {} {}\n",
+          level.width,
+          level.height,
+          is_near(coverage(with_coverage(level, cutoff, wanted), cutoff), wanted),
+          is_near(coverage(level, cutoff), wanted),
+        ),
+      ),
+  )
 );
 
 grey (width: usize, height: usize, samples: Span(u8)) Image(u8) = Image(u8) { width = width, height = height, channels = 1, samples = samples };
@@ -33,3 +58,34 @@ grey (width: usize, height: usize, samples: Span(u8)) Image(u8) = Image(u8) { wi
 sizes (levels: Span(Image(u8))) Text = text.joined(span.map(levels, lambda (level: Image(u8)) => fmt("{}x{}", level.width, level.height)), " ");
 
 shown (samples: Span(u8)) Text = text.joined(span.map(samples, lambda (sample: u8) => fmt("{}", sample)), " ");
+
+#
+# Soft dots
+#
+cutoff = the(u8, 128);
+
+is_near (share: f32, wanted: f32) bool = share - wanted <= 0.01 and wanted - share <= 0.01;
+
+# `size` by `size` texels of green, whose alpha rises to 255 in every other
+# cell of a checker of cells 18.5 texels wide and 14.5 high.
+dots (size: usize) Image(u8) = Image(u8) {
+  width = size,
+  height = size,
+  channels = 4,
+  samples = span.build(
+    size * size * 4,
+    lambda (index: usize) =>
+      if (index % 4 == 3)
+        dot_alpha(index / 4 % size, index / 4 / size)
+      else if (index % 4 == 1)
+        160
+      else
+        40,
+  ),
+};
+
+dot_alpha (x: usize, y: usize) u8 = (
+  across = math.sin(6.283185307179586 * (f64(x) + 0.5) / 37.0);
+  down = math.sin(6.283185307179586 * (f64(y) + 0.5) / 29.0);
+  u8(255.0 * math.max(0.0, across * down) + 0.5)
+);
