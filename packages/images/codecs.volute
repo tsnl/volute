@@ -2,8 +2,10 @@
 # wrote, and from a file of each kind that `images` writes.
 
 import {
+  images
   images { Image, Format, decode, decode_as, decode_linear, encode, encode_hdr }
   std.fs { Files, on_disk }
+  std.result
 }
 
 main () {IO} = (
@@ -44,13 +46,7 @@ why_not (result: Result(Image(u8), Text)) Text = match (result) {
 
 is_kept (image: Image(u8), format: Format) bool = picture(decode(encode(image, format))) == image;
 
-is_saved (path: Text, image: Image(u8)) {Files} bool = match (write_file(path, encode(image, Format.Tga))) {
-  Result(unit, Text).Ok => match (read_file(path)) {
-    Result(Span(u8), Text).Ok { value } => picture(decode(value)) == image,
-    Result(Span(u8), Text).Err => false,
-  },
-  Result(unit, Text).Err => false,
-};
+is_saved (path: Text, image: Image(u8)) {Files} bool = result.then(images.write(path, image, Format.Tga), lambda (_: unit) => images.read(path)) == Result(Image(u8), Text).Ok { value = image };
 
 #
 # A picture's samples

@@ -1,4 +1,9 @@
-export { Image, Format, decode, decode_as, decode_linear, encode, encode_hdr }
+export { Image, Format, read, write, decode, decode_as, decode_linear, encode, encode_hdr }
+
+import {
+  std.fs { Files }
+  std.result
+}
 
 #
 # Public API
@@ -12,6 +17,13 @@ Image (T: Type) = struct { width: usize, height: usize, channels: usize, samples
 # What `encode` writes a picture as. A JPEG keeps no alpha, and its `quality`
 # is from 1, the smallest file, to 100.
 Format = enum { Png, Jpeg { quality: u8 }, Bmp, Tga };
+
+# The picture in the file at `path`, as `decode` reads one, or why there is
+# none.
+read (path: Text) {Files} Result(Image(u8), Text) = result.then(read_file(path), decode);
+
+# `image` as the file at `path`, or why it could not be written.
+write (path: Text, image: Image(u8), format: Format) {Files} Result(unit, Text) = write_file(path, encode(image, format));
 
 # The picture that `bytes`, a file of PNG, JPEG, BMP, TGA, GIF, PSD, PNM or
 # Radiance HDR, holds, with the channels it has there, or why it holds none.
