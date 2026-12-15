@@ -16,6 +16,7 @@ from tests.helpers import (
 from volute import (
     anf,
     anf_gen,
+    anf_verify,
     ast,
     ast_gen,
     core_gen,
@@ -1235,7 +1236,7 @@ class BackendTests(unittest.TestCase):
         )
         for label, fn, expected in cases:
             with self.subTest(case=label), self.assertRaises(InternalError) as raised:
-                anf_gen.verify(anf.Program((fn,), (), vocab.build_config()))
+                anf_verify.verify(anf.Program((fn,), (), vocab.build_config()))
             self.assertIn(expected, str(raised.exception))
 
         # Passing the same owned local to both an owned and a borrowed param must fail
@@ -1277,7 +1278,9 @@ class BackendTests(unittest.TestCase):
                 (*make_zero, call_stmt, anf.Return(None)),
             )
             with self.subTest(case=label), self.assertRaises(InternalError) as raised:
-                anf_gen.verify(anf.Program((callee, caller), (), vocab.build_config()))
+                anf_verify.verify(
+                    anf.Program((callee, caller), (), vocab.build_config())
+                )
             self.assertIn("use/drop of unowned local", str(raised.exception))
 
     def test_static_calls_infer_type_arguments(self) -> None:
