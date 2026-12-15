@@ -69,6 +69,7 @@ compute_module (done: Writer, size: Arr(u32, 2)) Span(u32) = flat(
       words_of(done.module.globals),
       ins(54, [void, entry_point, 0, action]),
       ins(248, [entry_label]),
+      words_of(done.module.variables),
       words_of(done.body),
     ],
   ),
@@ -88,6 +89,7 @@ Module = struct {
   interface: List(u32),
   annotations: List(u32),
   globals: List(u32),
+  variables: List(u32),
   failure: Option(Text),
 };
 
@@ -110,6 +112,7 @@ started (size: Arr(u32, 2)) Writer = Writer {
     interface = list.empty(u32),
     annotations = list.empty(u32),
     globals = list.empty(u32),
+    variables = list.empty(u32),
     failure = Option(Text).None,
   },
   size = size,
@@ -129,8 +132,8 @@ scoped (writer: Writer, seen: Map(Value, Written)) Writer = Writer { module = wr
 remembered (wrote: Wrote, value: Value) Writer = scoped(wrote.writer, map.put(wrote.writer.seen, value, wrote.written));
 
 fresh (writer: Writer) Made = match (writer.module) {
-  Module { next, declared, capabilities, interface, annotations, globals, failure } => Made {
-    writer = with_module(writer, Module { next = next + 1, declared = declared, capabilities = capabilities, interface = interface, annotations = annotations, globals = globals, failure = failure }),
+  Module { next, declared, capabilities, interface, annotations, globals, variables, failure } => Made {
+    writer = with_module(writer, Module { next = next + 1, declared = declared, capabilities = capabilities, interface = interface, annotations = annotations, globals = globals, variables = variables, failure = failure }),
     id = next,
   },
 };
@@ -138,31 +141,36 @@ fresh (writer: Writer) Made = match (writer.module) {
 fresh_ids (writer: Writer, count: usize) Many = made_each(writer, count, lambda (it: Writer, _: usize) => fresh(it));
 
 named (writer: Writer, key: Text, id: u32) Writer = match (writer.module) {
-  Module { next, declared, capabilities, interface, annotations, globals, failure } => with_module(writer, Module { next = next, declared = map.put(declared, key, id), capabilities = capabilities, interface = interface, annotations = annotations, globals = globals, failure = failure }),
+  Module { next, declared, capabilities, interface, annotations, globals, variables, failure } => with_module(writer, Module { next = next, declared = map.put(declared, key, id), capabilities = capabilities, interface = interface, annotations = annotations, globals = globals, variables = variables, failure = failure }),
 };
 
 capable (writer: Writer, capability: u32) Writer =
   if (list.any(writer.module.capabilities, lambda (it: u32) => it == capability))
     writer
   else match (writer.module) {
-    Module { next, declared, capabilities, interface, annotations, globals, failure } => with_module(writer, Module { next = next, declared = declared, capabilities = list.cons(capability, capabilities), interface = interface, annotations = annotations, globals = globals, failure = failure }),
+    Module { next, declared, capabilities, interface, annotations, globals, variables, failure } => with_module(writer, Module { next = next, declared = declared, capabilities = list.cons(capability, capabilities), interface = interface, annotations = annotations, globals = globals, variables = variables, failure = failure }),
   };
 
 interfaced (writer: Writer, id: u32) Writer = match (writer.module) {
-  Module { next, declared, capabilities, interface, annotations, globals, failure } => with_module(writer, Module { next = next, declared = declared, capabilities = capabilities, interface = list.cons(id, interface), annotations = annotations, globals = globals, failure = failure }),
+  Module { next, declared, capabilities, interface, annotations, globals, variables, failure } => with_module(writer, Module { next = next, declared = declared, capabilities = capabilities, interface = list.cons(id, interface), annotations = annotations, globals = globals, variables = variables, failure = failure }),
 };
 
 annotated (writer: Writer, words: Span(u32)) Writer = match (writer.module) {
-  Module { next, declared, capabilities, interface, annotations, globals, failure } => with_module(writer, Module { next = next, declared = declared, capabilities = capabilities, interface = interface, annotations = put(annotations, words), globals = globals, failure = failure }),
+  Module { next, declared, capabilities, interface, annotations, globals, variables, failure } => with_module(writer, Module { next = next, declared = declared, capabilities = capabilities, interface = interface, annotations = put(annotations, words), globals = globals, variables = variables, failure = failure }),
+};
+
+# A variable of the function, which its first block declares.
+local (writer: Writer, words: Span(u32)) Writer = match (writer.module) {
+  Module { next, declared, capabilities, interface, annotations, globals, variables, failure } => with_module(writer, Module { next = next, declared = declared, capabilities = capabilities, interface = interface, annotations = annotations, globals = globals, variables = put(variables, words), failure = failure }),
 };
 
 global (writer: Writer, words: Span(u32)) Writer = match (writer.module) {
-  Module { next, declared, capabilities, interface, annotations, globals, failure } => with_module(writer, Module { next = next, declared = declared, capabilities = capabilities, interface = interface, annotations = annotations, globals = put(globals, words), failure = failure }),
+  Module { next, declared, capabilities, interface, annotations, globals, variables, failure } => with_module(writer, Module { next = next, declared = declared, capabilities = capabilities, interface = interface, annotations = annotations, globals = put(globals, words), variables = variables, failure = failure }),
 };
 
 # The first failure is the one the module reports.
 failed (writer: Writer, why: Text) Writer = match (writer.module) {
-  Module { next, declared, capabilities, interface, annotations, globals, failure } => with_module(writer, Module { next = next, declared = declared, capabilities = capabilities, interface = interface, annotations = annotations, globals = globals, failure = Option(Text).Some { value = option.unwrap_or(failure, why) } }),
+  Module { next, declared, capabilities, interface, annotations, globals, variables, failure } => with_module(writer, Module { next = next, declared = declared, capabilities = capabilities, interface = interface, annotations = annotations, globals = globals, variables = variables, failure = Option(Text).Some { value = option.unwrap_or(failure, why) } }),
 };
 
 #
@@ -302,6 +310,7 @@ value_written (writer: Writer, it: Node, inputs: Span(Written)) Wrote = match (i
   Op.Constant { bits } => leaf(constant_of(writer, it.ty, bits)),
   Op.Apply { f } => if (f == Function.Select) leaves(selected(writer, it, inputs)) else leaf(applied(singles(writer, it, inputs), f, it)),
   Op.Part { index } => part_written(writer, it, index, inputs[0]),
+  Op.Element => leaves(element_written(writer, it, inputs)),
   Op.With { index } => with_written(writer, it, index, inputs[0], inputs[1]),
   Op.Zero => leaves(made_each(writer, span.len(leaves_of(it.ty)), lambda (so_far: Writer, index: usize) => null_of(so_far, leaves_of(it.ty)[index]))),
   Op.Load => leaves(loaded(writer, it, inputs, 0)),
@@ -364,6 +373,37 @@ with_written (writer: Writer, it: Node, index: usize, whole: Written, part: Writ
       Wrote { writer = put_in.writer, written = Written.Leaves { ids = ids } }
     ),
   }
+);
+
+# An element of an array at a staged place: a vector's by
+# `OpVectorExtractDynamic`, another's from a Function variable of each leaf of
+# its elements.
+element_written (writer: Writer, it: Node, inputs: Span(Written)) Many = (
+  whole = input_ids(writer, it, inputs, 0);
+  at = input_ids(whole.writer, it, inputs, 1);
+  types = leaves_of(it.ty);
+  match (look(it.inputs[0]).ty) {
+    Ty.Vector => made_each(at.writer, 1, lambda (so_far: Writer, _: usize) => op_of(so_far, 77, it.ty, array.span([whole.ids[0], at.ids[0]]))),
+    Ty.Array { count } => made_each(
+      at.writer,
+      span.len(types),
+      lambda (so_far: Writer, leaf: usize) => leaf_element(so_far, types[leaf], span.build(count, lambda (index: usize) => whole.ids[index * span.len(types) + leaf]), at.ids[0]),
+    ),
+    _ => trap(),
+  }
+);
+
+# The one of `ids` at `at`, kept in a Function variable of an array of them.
+leaf_element (writer: Writer, ty: Ty, ids: Span(u32), at: u32) Made = (
+  leaf = type_of(writer, ty);
+  length = constant_of(leaf.writer, uint, u64(span.len(ids)));
+  kept = declaration(length.writer, fmt("array {} {}", leaf.id, length.id), lambda (so_far: Writer, id: u32) => global(so_far, ins(28, [id, leaf.id, length.id])));
+  pointer = pointer_to_id(kept.writer, 7, kept.id);
+  variable = fresh(pointer.writer);
+  made = op(local(variable.writer, ins(59, [pointer.id, variable.id, 7])), 80, kept.id, ids);
+  element = pointer_to(stmt(made.writer, 62, array.span([variable.id, made.id])), 7, ty);
+  reached = op(element.writer, 65, element.id, array.span([variable.id, at]));
+  op_of(reached.writer, 61, ty, array.span([reached.id]))
 );
 
 is_vector (ty: Ty) bool = match (ty) {
