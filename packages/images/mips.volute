@@ -1,5 +1,6 @@
 # Mip levels: their sizes, a halving in sRGB, in linear light and weighed by
-# alpha, channels picked from a picture, and alpha that keeps its coverage.
+# alpha, one of each channel alone, channels picked from a picture, and alpha
+# that keeps its coverage.
 
 import {
   images { Image, halved, mipmapped, picked, coverage, with_coverage }
@@ -24,6 +25,10 @@ main () {IO} = (
     samples = array.span([the(u8, 255), 0, 0, 255, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0]),
   };
   print(fmt("{}\n", shown(halved(red_among_clear, true).samples)));
+  # Not in sRGB, each channel is averaged alone, and none weighs another.
+  print(fmt("{}\n", shown(halved(red_among_clear, false).samples)));
+  two_channels = Image(u8) { width = 2, height = 2, channels = 2, samples = array.span([the(u8, 200), 0, 100, 255, 0, 0, 0, 0]) };
+  print(fmt("{}\n", shown(halved(two_channels, false).samples)));
   # Green and blue, then grey as red, green and blue.
   print(fmt("{}\n", shown(picked(red_among_clear, array.span([the(usize, 1), 2])).samples)));
   print(fmt("{}\n", shown(picked(grey(2, 1, array.span([the(u8, 7), 9])), array.span([the(usize, 0), 0, 0])).samples)));

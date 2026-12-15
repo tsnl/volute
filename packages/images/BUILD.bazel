@@ -45,9 +45,9 @@ volute_test(
     deps = [":images"],
 )
 
-# Mip levels, halved in sRGB, in linear light and weighed by alpha; channels
-# picked from a picture; and alpha scaled so that a test at a cutoff keeps as
-# much of each level as of the first.
+# Mip levels, halved in sRGB, in linear light and weighed by alpha, and each
+# channel alone; channels picked from a picture; and alpha scaled so that a
+# test at a cutoff keeps as much of each level as of the first.
 volute_test(
     name = "mips_test",
     src = "mips.volute",
