@@ -118,8 +118,10 @@ library (the prelude and `std`), and the packages listed in its `deps`:
 -   `packages/graph_vulkan` (`//packages/graph_vulkan`, manual tests `numbers_test` and `picture_test`) — a program
     of `graph` run on Vulkan, its kernels written as SPIR-V by `graph_vulkan.spirv`, and triangles drawn by the
     operator of `graph_vulkan.raster`.
--   `packages/images` (`//packages/images`) — reads and writes pictures over `stb_image` and `stb_image_write`
-    (`codecs.c`, `@stb`).
+-   `packages/images` (`//packages/images`) — reads and writes pictures over `stb_image` and `stb_image_write`, and
+    makes their mip levels over `stb_image_resize2` (`codecs.c`, `@stb`).
+-   `packages/bcn` (`//packages/bcn`) — encodes pictures as BC1, BC3, BC4 and BC5 blocks over `stb_dxt`
+    (`encoders.c`, `@stb`).
 -   `packages/json` (`//packages/json`) — pure Volute JSON parser, reading JSON as RFC 8259 writes it into a `Json`
     tree.
 -   `packages/gltf` (`//packages/gltf`, sample models under `models/`) — reads a glTF or GLB file, over `json` and
