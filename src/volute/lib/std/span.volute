@@ -1,0 +1,88 @@
+# `Span(T)`: what the prelude's `span` has, and what is written with it.
+
+export { empty, alloc, len, subspan, set, raw, build, map, fold, each, position, find, any, all, contains, appended }
+
+import {
+  prelude.core { Option, Eq }
+  prelude.span { empty, alloc, len, subspan, set, raw }
+}
+
+#
+# Public API
+#
+# What `item` gives for each index below `count`, in order.
+build [T: Type, E: Type] (count: usize, item: Fn (index: usize) {E} T) {E} Span(T) = if (count == 0) empty() else built_from(alloc(count, item(0)), 1, item);
+
+# What `f` gives for each value, in order.
+map [T: Type, U: Type, E: Type] (items: Span(T), f: Fn (item: T) {E} U) {E} Span(U) = build(
+  len(items),
+  lambda (index: usize) => f(items[index]),
+);
+
+# What `f` makes of `so_far` and each value in turn.
+fold [T: Type, A: Type, E: Type] (items: Span(T), so_far: A, f: Fn (so_far: A, item: T) {E} A) {E} A = folded_from(
+  items,
+  0,
+  so_far,
+  f,
+);
+
+# `f` of each value in turn.
+each [T: Type, E: Type] (items: Span(T), f: Fn (item: T) {E} unit) {E} unit = folded_from(
+  items,
+  0,
+  (),
+  lambda (_: unit, item: T) => f(item),
+);
+
+# Where the first value that is `wanted` is.
+position [T: Type, E: Type] (items: Span(T), wanted: Fn (item: T) {E} bool) {E} Option(usize) = position_from(
+  items,
+  0,
+  wanted,
+);
+
+# The first value that is `wanted`.
+find [T: Type, E: Type] (items: Span(T), wanted: Fn (item: T) {E} bool) {E} Option(T) = match (position(items, wanted)) {
+  Option(usize).Some { value } => Option(T).Some { value = items[value] },
+  Option(usize).None => Option(T).None,
+};
+
+any [T: Type, E: Type] (items: Span(T), wanted: Fn (item: T) {E} bool) {E} bool = match (position(items, wanted)) {
+  Option(usize).Some => true,
+  Option(usize).None => false,
+};
+
+all [T: Type, E: Type] (items: Span(T), wanted: Fn (item: T) {E} bool) {E} bool =
+  !any(
+    items,
+    lambda (item: T) => !wanted(item),
+  );
+
+contains [T: Type] (items: Span(T), item: T) {Eq(T)} bool = any(items, lambda (it: T) => it == item);
+
+# The values of `first`, and then those of `second`.
+appended [T: Type] (first: Span(T), second: Span(T)) Span(T) = build(
+  len(first) + len(second),
+  lambda (index: usize) => if (index < len(first)) first[index] else second[index - len(first)],
+);
+
+#
+# By index
+#
+built_from [T: Type, E: Type] (built: Span(T), index: usize, item: Fn (index: usize) {E} T) {E} Span(T) = if (index >= len(built)) built else built_from(set(built, index, item(index)), index + 1, item);
+
+folded_from [T: Type, A: Type, E: Type] (
+  items: Span(T),
+  index: usize,
+  so_far: A,
+  f: Fn (so_far: A, item: T) {E} A,
+) {E} A = if (index >= len(items)) so_far else folded_from(items, index + 1, f(so_far, items[index]), f);
+
+position_from [T: Type, E: Type] (items: Span(T), index: usize, wanted: Fn (item: T) {E} bool) {E} Option(usize) =
+  if (index >= len(items))
+    Option(usize).None
+  else if (wanted(items[index]))
+    Option(usize).Some { value = index }
+  else
+    position_from(items, index + 1, wanted);

@@ -1,0 +1,15 @@
+[key] [some value] [key = some value]
+true false true false
+3 11 none
+true false true
+[a] [b=c] [abc] []
+4[a|b||c] 1[abc] 1[] 2[|]
+2[one|two] 3[one||two] 0[] 1[]
+[a, b, c] [] [alone]
+volute 5 ÉtÉ VOLUTE 5 éTé
+0 -42 9223372036854775807 -9223372036854775808
+none none none none
+255 255 5 1295
+none 18446744073709551615 none
+> snail é€🐌 17
+1000 cdefghijkl

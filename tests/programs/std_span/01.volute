@@ -1,0 +1,39 @@
+# `std.span` is the prelude's `span` and what is written with it: a span made
+# from a function of the index, and one walked by a function of each value.
+
+import {
+  std.span
+}
+
+main () {IO} = (
+  squares = span.build(5, lambda (index: usize) => index * index);
+  print(fmt("{} {}\n", shown(squares), span.len(span.build(0, lambda (index: usize) => index))));
+  print(fmt("{}\n", shown(span.map(squares, lambda (it: usize) => it + 1))));
+  print(fmt("{}\n", span.fold(squares, 0, lambda (sum: usize, it: usize) => sum + it)));
+  print(fmt("{} {}\n", place(squares, 9), place(squares, 10)));
+  print(fmt("{} {}\n", found(span.find(squares, lambda (it: usize) => it > 4)), found(span.find(squares, lambda (it: usize) => it > 16))));
+  print(fmt("{} {}\n", span.any(squares, lambda (it: usize) => it == 16), span.any(squares, lambda (it: usize) => it == 17)));
+  print(fmt("{} {}\n", span.all(squares, lambda (it: usize) => it < 17), span.all(squares, lambda (it: usize) => it < 16)));
+  print(fmt("{} {}\n", span.contains(squares, 4), span.contains(squares, 5)));
+  print(fmt("{}\n", shown(span.appended(span.subspan(squares, 3, 2), span.subspan(squares, 0, 2)))));
+  print(fmt("{}\n", span.len(span.appended(span.empty(), squares))));
+  # A function that has an effect is called for each value in turn.
+  span.each(squares, lambda (it: usize) {IO} => print(fmt("{};", it)));
+  texts = span.map(
+    squares,
+    lambda (it: usize) {IO} => (
+      print(".");
+      fmt("<{}>", it)
+    ),
+  );
+  print(fmt("\n{}\n", text.join_span(texts)))
+);
+
+shown (items: Span(usize)) Text = text.join_span(span.map(items, lambda (it: usize) => fmt(" {}", it)));
+
+place (items: Span(usize), wanted: usize) Text = found(span.position(items, lambda (it: usize) => it == wanted));
+
+found (it: Option(usize)) Text = match (it) {
+  Option(usize).Some { value } => fmt("some {}", value),
+  Option(usize).None => "none",
+};

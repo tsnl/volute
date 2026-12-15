@@ -1,0 +1,51 @@
+# Numbers: the lesser and the greater of two, and the functions of C's
+# `<math.h>` under the names it gives them, each with an `f` for `f32`.
+
+export { min, max, clamp, sqrt, sqrtf, exp, expf, log, logf, pow, powf, sin, sinf, cos, cosf, tanh, tanhf, floor, floorf, ceil, ceilf }
+
+import {
+  prelude.core { Ord }
+}
+
+min [T: Type] (a: T, b: T) {Ord(T)} T = if (b < a) b else a;
+
+max [T: Type] (a: T, b: T) {Ord(T)} T = if (a < b) b else a;
+
+# `it`, or the nearer of `least` and `most` where it is outside them.
+clamp [T: Type] (it: T, least: T, most: T) {Ord(T)} T = max(least, min(it, most));
+
+sqrt = extern Fn (x: f64) f64 from "sqrt";
+
+sqrtf = extern Fn (x: f32) f32 from "sqrtf";
+
+exp = extern Fn (x: f64) f64 from "exp";
+
+expf = extern Fn (x: f32) f32 from "expf";
+
+log = extern Fn (x: f64) f64 from "log";
+
+logf = extern Fn (x: f32) f32 from "logf";
+
+pow = extern Fn (x: f64, y: f64) f64 from "pow";
+
+powf = extern Fn (x: f32, y: f32) f32 from "powf";
+
+sin = extern Fn (x: f64) f64 from "sin";
+
+sinf = extern Fn (x: f32) f32 from "sinf";
+
+cos = extern Fn (x: f64) f64 from "cos";
+
+cosf = extern Fn (x: f32) f32 from "cosf";
+
+tanh = extern Fn (x: f64) f64 from "tanh";
+
+tanhf = extern Fn (x: f32) f32 from "tanhf";
+
+floor = extern Fn (x: f64) f64 from "floor";
+
+floorf = extern Fn (x: f32) f32 from "floorf";
+
+ceil = extern Fn (x: f64) f64 from "ceil";
+
+ceilf = extern Fn (x: f32) f32 from "ceilf";

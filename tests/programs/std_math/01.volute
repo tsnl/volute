@@ -1,0 +1,29 @@
+# `std.math`: the lesser and the greater of two of anything that has an
+# order, and C's `<math.h>`, and `std.ascii`: bytes as characters.
+
+import {
+  std.ascii
+  std.math
+}
+
+main () {IO} = (
+  print(fmt("{} {} {} {}\n", math.min(3, 7), math.max(3, 7), math.min(2.5, -1.0), math.max("pear", "apple")));
+  print(fmt("{} {} {}\n", math.clamp(15, 0, 10), math.clamp(-3, 0, 10), math.clamp(4, 0, 10)));
+  print(fmt("{} {} {} {}\n", math.sqrt(16.0), math.exp(0.0), math.log(1.0), math.pow(2.0, 10.0)));
+  print(fmt("{} {} {} {}\n", math.sin(0.0), math.cos(0.0), math.tanh(0.0), math.floor(-2.5) + math.ceil(2.5)));
+  print(fmt("{} {} {} {}\n", math.sqrtf(2.25), math.expf(0.0), math.logf(1.0), math.powf(3.0, 4.0)));
+  print(fmt("{} {} {} {}\n", math.sinf(0.0), math.cosf(0.0), math.tanhf(0.0), math.floorf(-2.5) + math.ceilf(2.5)));
+  off = math.exp(1.0) - 2.718281828459045;
+  print(fmt("{}\n", math.max(off, -off) < 1e-12));
+  # `A`, `z`, `5`, a space, and `_`.
+  print(fmt("{} {} {} {}\n", ascii.is_upper(65), ascii.is_upper(122), ascii.is_lower(122), ascii.is_lower(53)));
+  print(fmt("{} {} {} {}\n", ascii.is_letter(65), ascii.is_letter(95), ascii.is_digit(53), ascii.is_digit(32)));
+  print(fmt("{} {} {} {}\n", ascii.is_space(32), ascii.is_space(10), ascii.is_space(95), ascii.lower(65)));
+  print(fmt("{} {} {}\n", ascii.lower(122), ascii.upper(122), ascii.upper(53)));
+  print(fmt("{} {} {} {}\n", digit(53), digit(97), digit(90), digit(95)))
+);
+
+digit (byte: u8) Text = match (ascii.digit(byte)) {
+  Option(u32).Some { value } => fmt("{}", value),
+  Option(u32).None => "none",
+};

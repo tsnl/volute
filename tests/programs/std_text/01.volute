@@ -1,0 +1,47 @@
+# `std.text` is the prelude's `text` and what is written with it: parts of a
+# text, where one is in another, a text split and joined, numbers read, and a
+# text written a byte at a time.
+
+import {
+  std.span
+  std.text
+}
+
+main () {IO} = (
+  line = "  key = some value \n";
+  print(fmt("[{}] [{}] [{}]\n", text.part(line, 2, 5), text.drop(text.trimmed(line), 6), text.trimmed(line)));
+  print(fmt("{} {} {} {}\n", text.starts_with(line, "  key"), text.starts_with("k", "key"), text.ends_with(line, "\n"), text.ends_with(line, "key")));
+  print(fmt("{} {} {}\n", place(text.find(line, "e")), place(text.find_from(line, "e", 4)), place(text.find(line, "keys"))));
+  print(fmt("{} {} {}\n", text.contains(line, "some"), text.contains(line, "same"), text.contains(line, "")));
+  print(fmt("[{}] [{}] [{}] [{}]\n", text.before("a=b=c", "="), text.after("a=b=c", "="), text.before("abc", "="), text.after("abc", "=")));
+  print(fmt("{} {} {} {}\n", listed(text.split("a, b, , c", ", ")), listed(text.split("abc", ", ")), listed(text.split("", ", ")), listed(text.split(", ", ", "))));
+  print(fmt("{} {} {} {}\n", listed(text.lines("one\ntwo\n")), listed(text.lines("one\n\ntwo")), listed(text.lines("")), listed(text.lines("\n"))));
+  print(fmt("[{}] [{}] [{}]\n", text.joined(text.split("a b c", " "), ", "), text.joined(span.empty(), ", "), text.joined(text.split("alone", " "), ", ")));
+  print(fmt("{} {}\n", text.lower("Volute 5 ÉTÉ"), text.upper("Volute 5 été")));
+  print(fmt("{} {} {} {}\n", int(text.parse_int("0")), int(text.parse_int("-42")), int(text.parse_int("9223372036854775807")), int(text.parse_int("-9223372036854775808"))));
+  print(fmt("{} {} {} {}\n", int(text.parse_int("")), int(text.parse_int("-")), int(text.parse_int("12a")), int(text.parse_int("9223372036854775808"))));
+  print(fmt("{} {} {} {}\n", number(text.parse_base("ff", 16)), number(text.parse_base("FF", 16)), number(text.parse_base("101", 2)), number(text.parse_base("zz", 36))));
+  print(fmt("{} {} {}\n", number(text.parse_base("12", 2)), number(text.parse_base("18446744073709551615", 10)), number(text.parse_base("18446744073709551616", 10))));
+  # A builder's room grows, and a character is written as UTF-8.
+  written = text.put_char(text.put_char(text.put_char(text.put_text(text.put(text.builder(0), 62), " snail "), 233), 8364), 128012);
+  print(fmt("{} {}\n", text.built(written), text.len(text.built(written))));
+  long = span.fold(span.build(1000, lambda (index: usize) => u8(index % 26) + 97), text.builder(4), text.put);
+  print(fmt("{} {}\n", text.len(text.built(long)), text.part(text.built(long), 990, 1000)))
+);
+
+listed (parts: Span(Text)) Text = fmt("{}[{}]", span.len(parts), text.joined(parts, "|"));
+
+place (it: Option(usize)) Text = match (it) {
+  Option(usize).Some { value } => fmt("{}", value),
+  Option(usize).None => "none",
+};
+
+int (it: Option(i64)) Text = match (it) {
+  Option(i64).Some { value } => fmt("{}", value),
+  Option(i64).None => "none",
+};
+
+number (it: Option(u64)) Text = match (it) {
+  Option(u64).Some { value } => fmt("{}", value),
+  Option(u64).None => "none",
+};

@@ -1,0 +1,51 @@
+# `std.option` and `std.result`: a value that may not be there is used
+# without a `match`, and the first error of a run of steps ends it.
+
+import {
+  std.option
+  std.result
+}
+
+main () {IO} = (
+  some = Option(i32).Some { value = 12 };
+  none = Option(i32).None;
+  print(fmt("{} {}\n", option.is_some(some), option.is_some(none)));
+  print(fmt("{} {} {}\n", option.unwrap(some), option.unwrap_or(some, 0), option.unwrap_or(none, 0)));
+  print(fmt("{} {}\n", shown(option.map(some, lambda (it: i32) => it + 1)), shown(option.map(none, lambda (it: i32) => it + 1))));
+  print(fmt("{} {} {}\n", shown(option.then(some, half)), shown(halved(some, 2)), shown(halved(some, 3))));
+  ok = Result(i32, Text).Ok { value = 12 };
+  lost = Result(i32, Text).Err { error = "lost" };
+  print(fmt("{} {}\n", result.is_ok(ok), result.is_ok(lost)));
+  print(fmt("{} {} {}\n", result.unwrap(ok), result.unwrap_or(ok, 0), result.unwrap_or(lost, 0)));
+  print(fmt("{} {}\n", told(result.map(ok, lambda (it: i32) => it + 1)), told(result.map(lost, lambda (it: i32) => it + 1))));
+  print(fmt("{} {}\n", told(result.map_error(ok, text.len)), told(result.map_error(lost, text.len))));
+  print(fmt("{} {} {}\n", told(result.then(ok, even_half)), told(result.then(result.then(result.then(ok, even_half), even_half), even_half)), told(result.then(lost, even_half))));
+  # A function that has an effect is called where there is a value, and only
+  # there.
+  _ = option.map(some, lambda (it: i32) {IO} => print(fmt("saw {}\n", it)));
+  _ = option.map(none, lambda (it: i32) {IO} => print(fmt("saw {}\n", it)));
+  _ = result.then(
+    ok,
+    lambda (it: i32) {IO} => (
+      print(fmt("then {}\n", it));
+      lost
+    ),
+  );
+);
+
+half (it: i32) Option(i32) = if (it % 2 == 0) Option(i32).Some { value = it / 2 } else Option(i32).None;
+
+# `it`, halved `times` times, while it is even.
+halved (it: Option(i32), times: i32) Option(i32) = if (times == 0) it else halved(option.then(it, half), times - 1);
+
+even_half (it: i32) Result(i32, Text) = if (it % 2 == 0) Result(i32, Text).Ok { value = it / 2 } else Result(i32, Text).Err { error = fmt("{} is odd", it) };
+
+shown (it: Option(i32)) Text = match (it) {
+  Option(i32).Some { value } => fmt("some {}", value),
+  Option(i32).None => "none",
+};
+
+told [T: Type, Why: Type] (it: Result(T, Why)) {Display(T), Display(Why)} Text = match (it) {
+  Result(T, Why).Ok { value } => fmt("ok {}", value),
+  Result(T, Why).Err { error } => fmt("err {}", error),
+};
