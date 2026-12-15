@@ -86,19 +86,15 @@ region (results: Span(Value), starts: Span(Value), outside: Map(Value, bool)) Re
 visited (around: Around, walk: Walk, value: Value) Walk =
   if (map.has(walk.seen, value))
     walk
+  else if (is_start(look(value).op))
+    failed(walk, "a state that a region starts from is used outside it")
   else match (look(value).op) {
     Op.Branch => with_regions(around, walk, value),
     Op.Loop => with_regions(around, walk, value),
-    Op.Entry => failed(walk, escaped),
-    Op.Arm => failed(walk, escaped),
-    Op.Top => failed(walk, escaped),
-    Op.Carried => failed(walk, escaped),
     _ => taking(around, stepped(all_visited(around, walk, look(value).inputs), value, Step.Plain { value = value }), value),
   };
 
 all_visited (around: Around, walk: Walk, values: Span(Value)) Walk = span.fold(values, walk, lambda (so_far: Walk, value: Value) => visited(around, so_far, value));
-
-escaped = "a state that a region starts from is used outside it";
 
 # A branch or a loop, after what it takes from the region it is in and what
 # its own regions need that this one works out before it.
@@ -233,18 +229,25 @@ is_free (sort: Sorted, value: Value) bool = option.unwrap_or(map.get(sort.free, 
 # Whether a value may be worked out in a region other than the one that
 # needs it: arithmetic may, but not a load, an effect, the start of a
 # region, a branch or a loop.
-is_movable (op: Op) bool = match (op) {
-  Op.Load => false,
-  Op.Read => false,
-  Op.Store => false,
-  Op.StateOf => false,
-  Op.Branch => false,
-  Op.Loop => false,
-  Op.Entry => false,
-  Op.Arm => false,
-  Op.Top => false,
-  Op.Carried => false,
-  _ => true,
+is_movable (op: Op) bool =
+  !is_start(op) and match (op) {
+    Op.Load => false,
+    Op.Read => false,
+    Op.Store => false,
+    Op.StateOf => false,
+    Op.Branch => false,
+    Op.Loop => false,
+    _ => true,
+  };
+
+# Whether a value is where a region starts: its state, or a loop's value at
+# the top of its body.
+is_start (op: Op) bool = match (op) {
+  Op.Entry => true,
+  Op.Arm => true,
+  Op.Top => true,
+  Op.Carried => true,
+  _ => false,
 };
 
 #
