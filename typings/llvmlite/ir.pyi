@@ -27,6 +27,9 @@ class ArrayType(Type):
     count: int
     def __init__(self, element: Type, count: int) -> None: ...
 
+class VectorType(Type):
+    def __init__(self, element: Type, count: int) -> None: ...
+
 class LiteralStructType(Type):
     def __init__(self, elems: Sequence[Type], packed: bool = False) -> None: ...
 

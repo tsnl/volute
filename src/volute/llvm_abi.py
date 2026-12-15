@@ -89,9 +89,9 @@ I8 = ir.IntType(8)
 I16 = ir.IntType(16)
 I32 = ir.IntType(32)
 I64 = ir.IntType(64)
-I128 = ir.IntType(128)
 F16 = ir.HalfType()
 BF16 = BFloatType()
+V2I64 = ir.VectorType(I64, 2)
 F32 = ir.FloatType()
 F64 = ir.DoubleType()
 VOID = ir.VoidType()
@@ -355,10 +355,15 @@ def stack_padding(params: list[ir.Type], config: vocab.BuildConfig) -> list[ir.T
     call reserve only what the arguments take, so where that is an odd number
     of words, the last word the callee writes is the caller's nearest local.
 
-    An `i128` goes on the stack at a multiple of 16 bytes, so one that comes
-    last leaves no such word. Parameters that fit AArch64's eight registers of
-    either kind use no stack and need none. Where it is the floats that do not
-    fit, nine words that no register takes send the `i128` to the stack too.
+    A 16-byte vector goes on the stack at a multiple of 16 bytes, so one that
+    comes last leaves no such word. It goes there once the eight registers
+    that take floats and vectors are full, so doubles fill those that the
+    parameters leave. Parameters that fit AArch64's eight registers of either
+    kind use no stack and need none.
+
+    Not an `i128`, which LLVM passes in two halves: LLVM 23's GlobalISel, which
+    builds AArch64 code at -O0, puts the second 16 bytes after the first in a
+    tail call, past the arguments (fixed upstream by llvm/llvm-project#244130).
     """
     if config.arch != "aarch64":
         return []
@@ -366,9 +371,9 @@ def stack_padding(params: list[ir.Type], config: vocab.BuildConfig) -> list[ir.T
         isinstance(param, ir.HalfType | BFloatType | ir.FloatType | ir.DoubleType)
         for param in params
     )
-    if floats > 8:
-        return [ir.ArrayType(I64, 9), I128]
-    return [I128] if argument_words(params) - floats > 8 else []
+    if floats <= 8 and argument_words(params) - floats <= 8:
+        return []
+    return [*(F64 for _ in range(8 - floats)), V2I64]
 
 
 def padded(target: ir.Function, values: list[ir.Value]) -> list[ir.Value]:

@@ -2274,15 +2274,19 @@ class BackendTests(unittest.TestCase):
         # A `tailcc` function pops its stack arguments rounded up to 16 bytes
         # and may write all of that, and on AArch64 an ordinary call reserves
         # only what they take. Arguments that do not fit eight registers
-        # therefore end with an `i128`, which the stack has at a multiple of 16.
+        # therefore end with a 16-byte vector, which the stack has at a
+        # multiple of 16 once doubles fill the registers that take floats.
         program = textwrap.dedent("""\
             Wide = struct { a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64 };
             seed = extern Fn () {IO} u64 from "host_seed";
             ends = lambda (it: Wide) {IO} u64 => it.a + it.i + seed();
             both = lambda (a: u64, b: u64) {IO} u64 => a + b + seed();
+            nine = lambda (a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64, i: f64) {IO} u64 =>
+              u64(a + b + c + d + e + f + g + h + i) + seed();
             main = lambda () {IO} u64 => (
               n = seed();
-              both(ends(Wide { a = n, b = n, c = n, d = n, e = n, f = n, g = n, h = n, i = n }), n)
+              x = f64(n);
+              both(ends(Wide { a = n, b = n, c = n, d = n, e = n, f = n, g = n, h = n, i = n }), nine(x, x, x, x, x, x, x, x, x))
             );
             """)
         unit = llvm_gen.emit(
@@ -2290,20 +2294,26 @@ class BackendTests(unittest.TestCase):
         )
         defined: dict[str, str] = dict(
             re.findall(
-                r'define internal tailcc i64 @"volute_(ends|both)"\(([^)]*)\)', unit.ir
+                r'define internal tailcc i64 @"volute_(ends|both|nine)"\(([^)]*)\)',
+                unit.ir,
             )
         )
-        self.assertRegex(defined["ends"], r'^\[9 x i64\] %"[^"]+", i128 %"[^"]+"$')
-        self.assertNotIn("i128", defined["both"])
+        self.assertRegex(
+            defined["ends"],
+            r'^\[9 x i64\] %"[^"]+", (double %"[^"]+", ){8}<2 x i64> %"[^"]+"$',
+        )
+        self.assertRegex(defined["nine"], r'^(double %"[^"]+", ){9}<2 x i64> %"[^"]+"$')
+        self.assertNotIn("<2 x i64>", defined["both"])
         self.assertRegex(
             unit.ir,
-            r'call tailcc i64 @"volute_ends"\(\[9 x i64\] %"[^"]+", i128 undef\)',
+            r'call tailcc i64 @"volute_ends"\(\[9 x i64\] %"[^"]+", (double undef, ){8}'
+            r"<2 x i64> <i64 undef, i64 undef>\)",
         )
         # Only AArch64 needs it.
         elsewhere = llvm_gen.emit(
             compile_text(program, vocab.build_config("x86_64-unknown-linux-gnu"))
         )
-        self.assertNotIn("i128 undef", elsewhere.ir)
+        self.assertNotIn("<2 x i64>", elsewhere.ir)
 
     def test_entry_result_has_a_drop_for_its_c_caller(self) -> None:
         def unit_of(result: str, value: str) -> llvm.Unit:

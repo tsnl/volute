@@ -1,0 +1,21 @@
+add_ten (a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64, i: f64, j: f64) f64 = a + b + c + d + e + f + g + h + i + j;
+
+forward_ten (a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64, i: f64, j: f64) f64 = add_ten(a, b, c, d, e, f, g, h, i, j);
+
+squares_and_sum (a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64, i: f64, j: f64) f64 = (
+  sum = forward_ten(a, b, c, d, e, f, g, h, i, j);
+  sum + a + b * 2.0 + c * 3.0 + d * 4.0 + e * 5.0 + f * 6.0 + g * 7.0 + h * 8.0 + i * 9.0 + j * j
+);
+
+add_nine (a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64) u64 = a + b + c + d + e + f + g + h + i;
+
+forward_nine (a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64) u64 = add_nine(a, b, c, d, e, f, g, h, i);
+
+show_ten () {IO} = print(fmt("{}\n", squares_and_sum(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0)));
+
+show_nine () {IO} = print(fmt("{}\n", forward_nine(1, 2, 3, 4, 5, 6, 7, 8, 9)));
+
+main () {IO} = (
+  show_ten();
+  show_nine()
+);
