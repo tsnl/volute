@@ -1,4 +1,4 @@
-export { Program, Buffer, Source, View, Step, Folding, Expr, of, starts, outputs_from, word_at, shown }
+export { Program, Buffer, Source, View, Step, Folding, Expr, of, starts, outputs_from, word_at, gathered, shown }
 
 import {
   graph { Value, Node, Op, Folder, Function, Custom, Kind, Data, Tensor, look, scalar, fold_of, length, kind_of }

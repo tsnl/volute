@@ -51,11 +51,12 @@ main () {IO} = (
   network = program.of(array.span([loss.node, slopes[0].node]));
   weights = graph.tensor(array.span([the(f32, 0.2), -0.3, 0.4, 0.1, -0.5, 0.25]), array.span([the(usize, 3), 2]));
   print(fmt("{}\n", agree(gpu, network, array.span([given[0], weights]), 0.0001)));
-  # Numbers that are not `f32` are moved, which the host has no form for.
+  # Numbers that are not `f32` are moved, on the host as on a GPU.
   u = graph.param(u32, 0, two_by_three);
   moved = program.of(span.only(graph.reshape(graph.t(u), array.span([the(usize, 6)])).node));
   counted = span.only(graph.tensor(array.span([the(u32, 1), 2, 3, 4, 4000000000, 6]), two_by_three));
-  print(fmt("{} {}\n", shown(on_gpu(gpu, moved, counted)[0]), result.is_ok(cpu.run(moved, counted))))
+  there = on_gpu(gpu, moved, counted)[0];
+  print(fmt("{} {}\n", shown(there), there == result.unwrap(cpu.run(moved, counted))[0]))
 );
 
 on_gpu (gpu: Gpu, lowered: Program, params: Span(Tensor)) {IO} Span(Tensor) = result.unwrap(

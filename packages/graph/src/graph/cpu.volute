@@ -1,8 +1,8 @@
 export { run }
 
 import {
-  graph { Tensor, Data, scalar, fold_of }
-  graph.program { Program, View, Step, Folding, Expr, starts, outputs_from, word_at }
+  graph { Tensor, Data, scalar, fold_of, numbers }
+  graph.program { Program, View, Step, Folding, Expr, starts, outputs_from, word_at, gathered }
   graph.shape { numel, strides }
   std.result
   std.span
@@ -12,9 +12,8 @@ import {
 # Public API
 #
 # What `program` gives, worked out on the host: `params` are what it is
-# given, each the tensor of the param of its place. An error where a step has
-# no form on the host: arithmetic is on `f32`, and an operator of the
-# program's own is for a GPU alone.
+# given, each the tensor of the param of its place. An error where it has an
+# operator of its own, which is for a GPU alone.
 run (program: Program, params: Span(Tensor)) Result(Span(Tensor), Text) = result.map(
   span.fold(
     program.steps,
@@ -27,26 +26,18 @@ run (program: Program, params: Span(Tensor)) Result(Span(Tensor), Text) = result
 #
 # Steps
 #
-# The buffers after `step`.
+# The buffers after `step`. A kernel that only loads a view copies its
+# numbers, of whatever kind.
 after (filled: Span(Data), step: Step) Result(Span(Data), Text) = match (step) {
-  Step.Kernel { buffer, grid, loads, expr, fold } => result.map(
-    floats(filled, loads),
-    lambda (sources: Span(Span(f32))) => span.set(filled, buffer, Data.F32 { values = worked(sources, grid, loads, expr, fold) }),
+  Step.Kernel { buffer, loads, expr = Expr.Load { input }, fold = Option(Folding).None } => Result(Span(Data), Text).Ok {
+    value = span.set(filled, buffer, gathered(filled[loads[input].buffer], loads[input])),
+  },
+  Step.Kernel { buffer, grid, loads, expr, fold } => (
+    sources = span.map(loads, lambda (view: View) => numbers(filled[view.buffer]));
+    Result(Span(Data), Text).Ok { value = span.set(filled, buffer, Data.F32 { values = worked(sources, grid, loads, expr, fold) }) }
   ),
   Step.Custom { op } => Result(Span(Data), Text).Err { error = fmt("{} has no form on the host", op.name) },
 };
-
-# The numbers that each of `loads` reads: the host has arithmetic on `f32`
-# alone.
-floats (filled: Span(Data), loads: Span(View)) Result(Span(Span(f32)), Text) = result.all(
-  span.map(
-    loads,
-    lambda (view: View) Result(Span(f32), Text) => match (filled[view.buffer]) {
-      Data.F32 { values } => Result(Span(f32), Text).Ok { value = values },
-      _ => Result(Span(f32), Text).Err { error = "numbers that are not f32 are moved on a GPU alone" },
-    },
-  ),
-);
 
 # `expr` at each place of `grid`, folded where `fold` says.
 worked (
@@ -57,40 +48,43 @@ worked (
   fold: Option(Folding),
 ) Span(f32) = (
   steps = strides(grid);
-  number = folded_where(evaluated(expr, sources), loads, fold);
+  number = folded_where(expr, sources, loads, fold);
   span.build(
     numel(grid),
-    lambda (index: usize) => number(span.map(loads, lambda (view: View) => word_at(view, grid, steps, index))),
+    lambda (index: usize) => number(span.map(loads, lambda (view: View) => word_at(view, grid, steps, index)), 0),
   )
 );
 
-# A number from the word that each load reads.
-Place = Pi (words: Span(usize)) f32;
+# A number from the word that each load reads at the place, `along` places
+# along a fold from it.
+Place = Pi (words: Span(usize), along: usize) f32;
 
-# `expr`, with each function of numbers in it looked up once.
-evaluated (expr: Expr, sources: Span(Span(f32))) Place = match (expr) {
+# `expr`, with each function of numbers in it looked up once. A load moves
+# by its own of `pitches` for each place along.
+evaluated (expr: Expr, sources: Span(Span(f32)), pitches: Span(usize)) Place = match (expr) {
   Expr.Load { input } => (
     source = sources[input];
-    lambda (words: Span(usize)) f32 => source[words[input]]
+    pitch = pitches[input];
+    lambda (words: Span(usize), along: usize) f32 => source[words[input] + along * pitch]
   ),
-  Expr.Number { value } => lambda (_: Span(usize)) f32 => value,
+  Expr.Number { value } => lambda (_: Span(usize), _: usize) f32 => value,
   Expr.Apply { f, operands } => (
     apply = scalar(f).apply;
-    first = evaluated(operands[0], sources);
-    second = evaluated(if (span.len(operands) > 1) operands[1] else Expr.Number { value = 0.0 }, sources);
-    lambda (words: Span(usize)) f32 => apply(first(words), second(words))
+    first = evaluated(operands[0], sources, pitches);
+    second = evaluated(if (span.len(operands) > 1) operands[1] else Expr.Number { value = 0.0 }, sources, pitches);
+    lambda (words: Span(usize), along: usize) f32 => apply(first(words, along), second(words, along))
   ),
 };
 
-# `number`, or where `fold` says, `number` at each place along its axis
-# folded into one.
-folded_where (number: Place, loads: Span(View), fold: Option(Folding)) Place = match (fold) {
-  Option(Folding).None => number,
+# `expr`, or where `fold` says, `expr` at each place along its axis folded
+# into one.
+folded_where (expr: Expr, sources: Span(Span(f32)), loads: Span(View), fold: Option(Folding)) Place = match (fold) {
+  Option(Folding).None => evaluated(expr, sources, span.alloc(span.len(loads), the(usize, 0))),
   Option(Folding).Some { value = folding } => (
-    fold = fold_of(folding.f);
-    step = scalar(fold.step).apply;
-    pitches = span.map(loads, lambda (view: View) => view.pitch[folding.axis]);
-    lambda (words: Span(usize)) f32 => folded_from(step, number, words, pitches, folding.extent, 0, fold.start)
+    by = fold_of(folding.f);
+    step = scalar(by.step).apply;
+    number = evaluated(expr, sources, span.map(loads, lambda (view: View) => view.pitch[folding.axis]));
+    lambda (words: Span(usize), _: usize) f32 => folded_from(step, number, words, folding.extent, 0, by.start)
   ),
 };
 
@@ -98,19 +92,7 @@ folded_from (
   step: Pi (a: f32, b: f32) f32,
   number: Place,
   words: Span(usize),
-  pitches: Span(usize),
   extent: usize,
   along: usize,
   so_far: f32,
-) f32 =
-  if (along >= extent)
-    so_far
-  else folded_from(
-    step,
-    number,
-    words,
-    pitches,
-    extent,
-    along + 1,
-    step(so_far, number(span.build(span.len(words), lambda (load: usize) => words[load] + along * pitches[load]))),
-  );
+) f32 = if (along >= extent) so_far else folded_from(step, number, words, extent, along + 1, step(so_far, number(words, along)));
