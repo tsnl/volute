@@ -122,10 +122,13 @@ weight.
 
 `graph_vulkan.open()` finds a GPU that renders without a render pass, and
 `graph_vulkan.compile(gpu, program, operators)` makes a buffer on it for each
-of the program's, and records every step into one command
-buffer, a kernel as a compute pipeline, with a barrier after each step.
+of the program's, and records every step into one command buffer, a kernel as
+a compute pipeline, with a barrier after each step.
 `graph_vulkan.run(compiled, params)` writes the params, runs the command
-buffer and reads back what was wanted.
+buffer and reads back what was wanted. `compile` gives an error where the
+program has an operator of its own that none of `operators` is named for, and
+`run`, as `graph.cpu.run` does, where the params are not of the kinds and
+sizes of the program's. A failure of Vulkan itself ends the program.
 
 The shader of a step is written as SPIR-V by `graph_vulkan.spirv`: every
 shape, and every place a view starts at, is a constant of the shader, and a
@@ -138,10 +141,10 @@ host alone links no Vulkan. Its tests need a driver, which
 ## Operators of a program's own
 
 An operator that a program brings is a `graph.Custom` in the graph, made by
-`graph.custom`, and the host has no form for it. `graph_vulkan.compile` is
-given an `Operator` of the same name for each,
-whose `record` is given the buffers of its inputs and of its value, and
-records its passes into the command buffer: as many as it needs.
+`graph.custom`, and the host has no form for it. `graph_vulkan.compile` takes
+the `Operator` of the same name from its `operators`, whose `record` is given
+the buffers of its inputs and of its value, and records its passes into the
+command buffer: as many as it needs.
 
 `graph_vulkan.raster` is such an operator: triangles drawn as a picture.
 `drawing(V, name, vertex, fragment)` is a `Drawing(V)`, a way of drawing
