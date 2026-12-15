@@ -3,7 +3,6 @@
 from dataclasses import dataclass, field, replace
 
 from .anf import (
-    PTR_SIZE,
     AllocArc,
     Await,
     BoxDesc,
@@ -13,7 +12,6 @@ from .anf import (
     DropReuse,
     Function,
     If,
-    Layout,
     LocalDecl,
     Program,
     RcArc,
@@ -25,6 +23,7 @@ from .anf import (
     TaskRun,
     TaskStart,
     Unreachable,
+    pointer_layout,
     statements,
 )
 from .anf_ops import (
@@ -127,7 +126,7 @@ class FnPerceus:
 
     def _fresh_reuse(self, box_id: int) -> int:
         lid = len(self.locals)
-        lay = Layout(PTR_SIZE, PTR_SIZE, "ptr", rc=RcReuse(box_id))
+        lay = pointer_layout(RcReuse(box_id))
         self.locals.append(LocalDecl(lid, "$reuse", "scalar", lay))
         self.owning.add(lid)
         return lid

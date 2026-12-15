@@ -103,7 +103,7 @@ class Runtime:
                 llvm_scalar(ext.result.valtype)
                 if isinstance(ext.result, anf.ExternDirect)
                 else PTR
-                if isinstance(ext.result, anf.ExternRef | anf.ExternOptionRef)
+                if isinstance(ext.result, anf.ExternRef)
                 else VOID
             )
             ir_fn = ir.Function(

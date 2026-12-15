@@ -46,7 +46,7 @@ class FfiEmitter:
     ffi_wrappers: list[str] = field(default_factory=list)
 
     def _register_host_sig(self, sym: str, ext: anf.ExternFunc) -> None:
-        ref_result = isinstance(ext.result, anf.ExternRef | anf.ExternOptionRef)
+        ref_result = isinstance(ext.result, anf.ExternRef)
         ret_tag = (
             "host_ref"
             if ref_result
@@ -72,7 +72,7 @@ class FfiEmitter:
         self._register_host_sig(sym, ext)
         wrapper = self.rt.funcs[ext.name]
         b = ir.IRBuilder(wrapper.append_basic_block("entry"))
-        ref_result = isinstance(ext.result, anf.ExternRef | anf.ExternOptionRef)
+        ref_result = isinstance(ext.result, anf.ExternRef)
         out_arg: ir.Value | None = wrapper.args[0] if ext.returns_aggregate else None
         first = 1 if ext.returns_aggregate else 0
         raw_params = wrapper.args[first : first + len(ext.params)]
@@ -97,7 +97,7 @@ class FfiEmitter:
                 c_param_types.append(memory_scalar(abi.valtype))
                 c_param_attrs.append(c_param_attr(abi.prim))
                 c_args.append(b.zext(arg, I8) if abi.valtype == "i1" else arg)
-            elif isinstance(abi, anf.ExternRef):
+            elif not abi.nullable:
                 # `arg` is the stb-style `ptr` pointing directly to `VoluteHostRef`.
                 val = b.load(arg, typ=PTR, align=anf.PTR_SIZE)
                 c_param_types.append(PTR)
@@ -135,7 +135,7 @@ class FfiEmitter:
             b.call(callee, [tmp, *c_args])
             host_val = b.load(tmp, typ=PTR, align=anf.PTR_SIZE)
             is_null = b.icmp_unsigned("==", host_val, NULL_PTR)
-            if isinstance(ext.result, anf.ExternOptionRef):
+            if isinstance(ext.result, anf.ExternRef) and ext.result.nullable:
                 null_bb = wrapper.append_basic_block("ret_none")
                 some_bb = wrapper.append_basic_block("ret_some")
                 b.cbranch(is_null, null_bb, some_bb)

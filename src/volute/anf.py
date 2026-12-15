@@ -29,9 +29,9 @@ __all__ = [
     "ExternAbi",
     "ExternDirect",
     "ExternFunc",
-    "ExternOptionRef",
     "ExternRef",
     "Function",
+    "HandleKind",
     "If",
     "IndexLoad",
     "InitBytes",
@@ -44,9 +44,8 @@ __all__ = [
     "RcArc",
     "RcArray",
     "RcCases",
-    "RcCont",
     "RcFields",
-    "RcHostRef",
+    "RcHandle",
     "RcPlan",
     "RcReuse",
     "RcSpan",
@@ -69,6 +68,7 @@ __all__ = [
     "ValType",
     "WriteArcHole",
     "align_up",
+    "pointer_layout",
     "statements",
 ]
 
@@ -83,6 +83,11 @@ PTR_SIZE = 8
 
 def align_up(offset: int, align: int) -> int:
     return (offset + align - 1) & ~(align - 1) if align > 1 else offset
+
+
+def pointer_layout(rc: RcPlan | None = None) -> Layout:
+    """The layout of a pointer, counted as `rc` says."""
+    return Layout(PTR_SIZE, PTR_SIZE, "ptr", rc=rc)
 
 
 def statements(body: Iterable[Stmt]) -> Iterable[Stmt]:
@@ -122,19 +127,16 @@ class RcSpan:
     span_id: int
 
 
-@dataclass(frozen=True)
-class RcHostRef:
-    """An 8-byte stb-style `VoluteHostRef` pointer (`rc` at `ptr - 8`)."""
-
-    offset: int
-    nullable: bool = False
+type HandleKind = Literal["host_ref", "cont"]
 
 
 @dataclass(frozen=True)
-class RcCont:
-    """An 8-byte stb-style one-shot `Cont(T)` pointer (`rc` at `ptr - 8`)."""
+class RcHandle:
+    """An 8-byte stb-style pointer (`rc` at `ptr - 8`) to what the runtime lets
+    go of: a `VoluteHostRef`, or a one-shot `Cont(T)`."""
 
     offset: int
+    kind: HandleKind
     nullable: bool = False
 
 
@@ -168,9 +170,7 @@ class RcCases:
     cases: tuple[tuple[int, RcPlan], ...]
 
 
-type RcPlan = (
-    RcArc | RcSpan | RcHostRef | RcCont | RcReuse | RcFields | RcArray | RcCases
-)
+type RcPlan = RcArc | RcSpan | RcHandle | RcReuse | RcFields | RcArray | RcCases
 
 
 @dataclass(frozen=True)
@@ -211,7 +211,6 @@ class Layout:
 class BoxDesc:
     """Heap layout of an stb-style `Arc(T)` allocation (`rc` at `ptr - 8`)."""
 
-    id: int
     name: str
     payload: Layout
     header: int
@@ -221,7 +220,6 @@ class BoxDesc:
 class SpanBufDesc:
     """Heap layout of an stb-style `ArrayBuf(T)` (`backing_len` at `-16`, `rc` at `-8`)."""
 
-    id: int
     name: str
     element: Layout
     header: int
@@ -259,15 +257,12 @@ class ExternDirect:
 
 @dataclass(frozen=True)
 class ExternRef:
-    pass
+    """A handle, which is null for no handle where `nullable`."""
+
+    nullable: bool
 
 
-@dataclass(frozen=True)
-class ExternOptionRef:
-    pass
-
-
-type ExternAbi = ExternDirect | ExternRef | ExternOptionRef
+type ExternAbi = ExternDirect | ExternRef
 
 
 @dataclass(frozen=True)

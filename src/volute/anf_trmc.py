@@ -3,13 +3,11 @@
 from dataclasses import replace
 
 from .anf import (
-    PTR_SIZE,
     AllocArc,
     Assemble,
     Call,
     CallInto,
     Function,
-    Layout,
     LocalDecl,
     RcArc,
     Return,
@@ -17,6 +15,7 @@ from .anf import (
     TailCall,
     Unreachable,
     WriteArcHole,
+    pointer_layout,
     statements,
 )
 from .anf_ops import (
@@ -126,7 +125,7 @@ def build_trmc_pair(
     locals_list = list(fn.locals)
     b_set = frozenset(fn.borrowed_params)
     owning = owning_locals(fn, b_set)
-    ptr_layout = Layout(PTR_SIZE, PTR_SIZE, "ptr")
+    ptr_layout = pointer_layout()
     out_ptr = len(locals_list)
     locals_list.append(LocalDecl(out_ptr, "$out_ptr", "scalar", ptr_layout))
 
@@ -138,7 +137,7 @@ def build_trmc_pair(
     def fresh_res() -> int:
         assert fn.result_rc is not None
         lid = len(locals_list)
-        lay = Layout(PTR_SIZE, PTR_SIZE, "ptr", rc=fn.result_rc)
+        lay = pointer_layout(fn.result_rc)
         locals_list.append(LocalDecl(lid, "$trmc_res", "scalar", lay))
         owning.add(lid)
         return lid
@@ -202,14 +201,7 @@ def build_trmc_pair(
             w_borrowed.append(idx)
     res_lid = len(w_locals)
     assert fn.result_rc is not None
-    w_locals.append(
-        LocalDecl(
-            res_lid,
-            "$res",
-            "scalar",
-            Layout(PTR_SIZE, PTR_SIZE, "ptr", rc=fn.result_rc),
-        )
-    )
+    w_locals.append(LocalDecl(res_lid, "$res", "scalar", pointer_layout(fn.result_rc)))
     wrapper = replace(
         fn,
         locals=tuple(w_locals),

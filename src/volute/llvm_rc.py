@@ -7,6 +7,7 @@ from llvmlite import ir
 
 from . import anf
 from .llvm_abi import (
+    HANDLE_RELEASE,
     HOST_REF_HEADER,
     I32,
     I64,
@@ -76,12 +77,8 @@ class RcEmitter:
         match plan:
             case anf.RcArc(box_id=bid):
                 return self.drop_arc_fn(bid)
-            case anf.RcHostRef():
-                return self.drop_stb_fn(
-                    "drop_host_ref", self.rt.linked("volute_release_host_ref")
-                )
-            case anf.RcCont():
-                return self.drop_stb_fn("drop_cont", self.rt.linked("volute_cont_drop"))
+            case anf.RcHandle(kind=kind):
+                return self.drop_handle_fn(kind)
             case anf.RcReuse(box_id=bid):
                 return self.drop_reuse_fn(bid)
             case _:
@@ -188,7 +185,7 @@ class RcEmitter:
         match plan:
             case None | anf.RcReuse():
                 return False
-            case anf.RcHostRef() | anf.RcCont():
+            case anf.RcHandle():
                 return True
             case anf.RcArc(box_id=bid):
                 if bid in seen:
@@ -238,7 +235,9 @@ class RcEmitter:
 
         return self.helper("drop_span", span_id, [PTR], body)
 
-    def drop_stb_fn(self, kind: str, release_fn: ir.Function) -> ir.Function:
+    def drop_handle_fn(self, kind: anf.HandleKind) -> ir.Function:
+        release_fn = self.rt.linked(HANDLE_RELEASE[kind])
+
         def body(fn: ir.Function, b: ir.IRBuilder) -> None:
             ctrl = fn.args[0]
             kept_bb = emit_dec_rc(fn, b, ctrl, nullable=True)
@@ -248,7 +247,7 @@ class RcEmitter:
             b.position_at_end(kept_bb)
             b.ret_void()
 
-        return self.helper(kind, None, [PTR], body)
+        return self.helper(f"drop_{kind}", None, [PTR], body)
 
     def drop_reuse_fn(self, box_id: int) -> ir.Function:
         header = self.rt.program.boxes[box_id].header
@@ -323,11 +322,7 @@ class RcEmitter:
         def body(fn: ir.Function, b: ir.IRBuilder) -> None:
             base = fn.args[0]
             match plan:
-                case (
-                    anf.RcArc(offset=off)
-                    | anf.RcHostRef(offset=off)
-                    | anf.RcCont(offset=off)
-                ):
+                case anf.RcArc(offset=off) | anf.RcHandle(offset=off):
                     ptr = b.load(byte_gep(b, base, off), typ=PTR, align=anf.PTR_SIZE)
                     if retain:
                         emit_inc_scalar_rc(fn, b, ptr, plan)

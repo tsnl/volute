@@ -14,6 +14,7 @@ __all__ = [
     "DATA_LAYOUTS",
     "F32",
     "F64",
+    "HANDLE_RELEASE",
     "HOST_REF_HEADER",
     "HOST_REF_SIZE",
     "I1",
@@ -231,6 +232,12 @@ RESERVED_LINK_PREFIXES: tuple[str, ...] = (
     "volute_task_entry_",
     "volute_await_thunk_",
 )
+
+# What the runtime lets go of each kind of handle with.
+HANDLE_RELEASE: Mapping[anf.HandleKind, str] = {
+    "host_ref": "volute_release_host_ref",
+    "cont": "volute_cont_drop",
+}
 
 HOST_REF_SIZE = anf.PTR_SIZE * 2
 HOST_REF_HEADER = anf.PTR_SIZE
@@ -555,7 +562,7 @@ def emit_inc_scalar_rc(
     match plan:
         case anf.RcArc(nullable=nullable):
             emit_inc_rc(fn, b, box, nullable=nullable, immortal=True)
-        case anf.RcHostRef(nullable=nullable) | anf.RcCont(nullable=nullable):
+        case anf.RcHandle(nullable=nullable):
             emit_inc_rc(fn, b, box, nullable=nullable, immortal=False)
         case _:
             raise AssertionError(f"unexpected scalar RcPlan {plan!r}")
