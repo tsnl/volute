@@ -134,6 +134,7 @@ memory_for (gpu: Gpu, needed: vulkan.MemoryRequirements, wanted: vulkan.MemoryPr
 
 # A stage of a pipeline that runs the SPIR-V `code` from its `main`.
 shader_stage (gpu: Gpu, stage: vulkan.ShaderStageFlags, code: Span(u32)) {IO} vulkan.PipelineShaderStageCreateInfo = vulkan.PipelineShaderStageCreateInfo {
+  next = vulkan.absent(),
   flags = vulkan.none(),
   stage = stage,
   module = Option(vulkan.ShaderModule).Some {

@@ -155,6 +155,7 @@ square_kernel (gpu: Gpu) {IO} Kernel = (
         vulkan.ComputePipelineCreateInfo {
           flags = vulkan.none(),
           stage = vulkan.PipelineShaderStageCreateInfo {
+            next = vulkan.absent(),
             flags = vulkan.none(),
             stage = vulkan.shader_stage_compute,
             module = Option(vulkan.ShaderModule).Some { value = module },

@@ -780,6 +780,7 @@ rasterizer (gpu: Gpu) {IO} vulkan.Pipeline = (
 );
 
 shader (gpu: Gpu, stage: vulkan.ShaderStageFlags, code: Span(u8)) {IO} vulkan.PipelineShaderStageCreateInfo = vulkan.PipelineShaderStageCreateInfo {
+  next = vulkan.absent(),
   flags = vulkan.none(),
   stage = stage,
   module = Option(vulkan.ShaderModule).Some {
