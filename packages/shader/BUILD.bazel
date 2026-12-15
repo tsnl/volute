@@ -84,3 +84,29 @@ volute_test(
     out = "schedule.out",
     deps = [":shader"],
 )
+
+# doc/shader.md's compute kernels: `written_test` checks each module with
+# SPIRV-Tools, and `kernels_test` runs them on the device.
+KERNELS = {
+    "ran": "kernels_test",
+    "written": "written_test",
+}
+
+[
+    volute_test(
+        name = name,
+        src = "kernels.volute",
+        out = entry + ".out",
+        entry = entry,
+        tags = [
+            "gpu",
+            "manual",
+        ],
+        deps = [
+            ":shader",
+            "//packages/spirv_check",
+            "//packages/vulkan",
+        ],
+    )
+    for entry, name in KERNELS.items()
+]
