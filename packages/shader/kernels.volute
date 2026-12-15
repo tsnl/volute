@@ -164,78 +164,78 @@ functions (state: State, _: Rep(Invocation), given: Rep(Checking)) {Compute, Sco
       a - b,
       a * b,
       a / b,
-      of1(F.Neg, a),
-      of2(F.Min, a, b),
-      of2(F.Max, a, b),
-      of1(F.Abs, f(4)),
-      of1(F.Floor, f(4)),
-      of1(F.Sqrt, f(5)),
-      of1(F.Exp, f(6)),
-      of1(F.Log, f(7)),
-      of1(F.Sin, f(6)),
-      of1(F.Cos, f(6)),
-      of1(F.Tanh, f(6)),
-      of2(F.Pow, f(8), f(9)),
-      of2(F.Max, b, nan),
-      converted(f32, u(0)),
-      converted(f32, i(1)),
-      reduced(F.Dot, array.span([v(0).node, v(1).node])),
-      reduced(F.Length, span.only(v(2).node)),
-      part(of1(F.Normalize, v(3)), 2),
-      part(of2(F.Cross, v(4), v(5)), 2),
-      part(v(0) * f(8), 1),
-      part(v(0) + v(1), 0),
+      -a,
+      shader.min(a, b),
+      shader.max(a, b),
+      shader.abs(f(4)),
+      shader.floor(f(4)),
+      shader.sqrt(f(5)),
+      shader.exp(f(6)),
+      shader.log(f(7)),
+      shader.sin(f(6)),
+      shader.cos(f(6)),
+      shader.tanh(f(6)),
+      shader.pow(f(8), f(9)),
+      shader.max(b, nan),
+      shader.convert(f32, u(0)),
+      shader.convert(f32, i(1)),
+      shader.dot(v(0), v(1)),
+      shader.length(v(2)),
+      shader.normalized(v(3))[2],
+      shader.cross(v(4), v(5))[2],
+      (v(0) * f(8))[1],
+      (v(0) + v(1))[0],
     ],
   );
   integers = array.span(
     [
       i(0) / i(1),
-      of2(F.Rem, i(0), i(1)),
+      i(0) % i(1),
       i(2) / i(3),
       i(0) / i(4),
-      of2(F.Rem, i(0), i(4)),
-      of2(F.Rem, i(2), i(3)),
-      of1(F.Neg, i(0)),
-      of1(F.Abs, i(1)),
-      of2(F.Min, i(0), i(1)),
-      of2(F.Max, i(0), i(1)),
-      of2(F.Shr, i(5), i(7)),
-      of2(F.Shl, i(0), i(6)),
-      converted(i32, f(4)),
-      converted(i32, big),
-      converted(i32, of1(F.Neg, big)),
-      converted(i32, nan),
+      i(0) % i(4),
+      i(2) % i(3),
+      -i(0),
+      shader.abs(i(1)),
+      shader.min(i(0), i(1)),
+      shader.max(i(0), i(1)),
+      i(5) >> i(7),
+      i(0) << i(6),
+      shader.convert(i32, f(4)),
+      shader.convert(i32, big),
+      shader.convert(i32, -big),
+      shader.convert(i32, nan),
     ],
   );
   words = array.span(
     [
       u(0) / u(1),
-      of2(F.Rem, u(0), u(1)),
+      u(0) % u(1),
       u(0) / u(4),
-      of2(F.Rem, u(0), u(4)),
-      of2(F.Shl, u(2), u(3)),
-      of2(F.Shr, u(5), u(3)),
-      of1(F.LeadingZeros, u(1)),
-      of1(F.LeadingZeros, u(2)),
-      of1(F.LeadingZeros, u(5)),
-      of2(F.And, u(0), u(3)),
-      of2(F.Or, u(0), u(3)),
-      of2(F.Xor, u(0), u(3)),
-      of1(F.Not, u(1)),
-      converted(u32, f(4)),
-      converted(u32, big),
-      converted(u32, nan),
-      converted(u32, a),
-      converted(u32, lt(b, a)),
-      converted(u32, compared(F.Le, a, a)),
-      converted(u32, compared(F.Gt, b, a)),
-      converted(u32, compared(F.Ge, a, b)),
-      converted(u32, compared(F.Eq, nan, nan)),
-      converted(u32, compared(F.Ne, nan, nan)),
-      converted(u32, lt(i(1), i(0))),
+      u(0) % u(4),
+      u(2) << u(3),
+      u(5) >> u(3),
+      shader.leading_zeros(u(1)),
+      shader.leading_zeros(u(2)),
+      shader.leading_zeros(u(5)),
+      u(0) & u(3),
+      u(0) | u(3),
+      u(0) ^ u(3),
+      ~u(1),
+      shader.convert(u32, f(4)),
+      shader.convert(u32, big),
+      shader.convert(u32, nan),
+      shader.convert(u32, a),
+      shader.convert(u32, lt(b, a)),
+      shader.convert(u32, shader.le(a, a)),
+      shader.convert(u32, shader.gt(b, a)),
+      shader.convert(u32, shader.ge(a, b)),
+      shader.convert(u32, shader.eq(nan, nan)),
+      shader.convert(u32, shader.ne(nan, nan)),
+      shader.convert(u32, lt(i(1), i(0))),
       as_word(f(7)),
-      of2(F.Min, u(0), u(3)),
-      of2(F.Max, u(0), u(3)),
+      shader.min(u(0), u(3)),
+      shader.max(u(0), u(3)),
       shader.select(lt(b, a), u(0), u(3)),
     ],
   );
@@ -249,26 +249,7 @@ functions (state: State, _: Rep(Invocation), given: Rep(Checking)) {Compute, Sco
 
 Stored = struct { state: State, count: u32 };
 
-F = shader.Function;
-
-of1 [T: Type] (f: shader.Function, x: Rep(T)) Rep(T) = shader.rep(shader.node(shader.Op.Apply { f = f }, span.only(x.node), shader.look(x.node).ty));
-
-of2 [T: Type] (f: shader.Function, x: Rep(T), y: Rep(T)) Rep(T) = shader.rep(shader.node(shader.Op.Apply { f = f }, array.span([x.node, y.node]), shader.look(x.node).ty));
-
-reduced (f: shader.Function, inputs: Span(shader.Value)) Rep(f32) = shader.rep(shader.node(shader.Op.Apply { f = f }, inputs, shader.ty_of(f32)));
-
-compared [T: Type] (f: shader.Function, x: Rep(T), y: Rep(T)) Rep(bool) = shader.rep(shader.node(shader.Op.Apply { f = f }, array.span([x.node, y.node]), shader.ty_of(bool)));
-
-converted [T: Type] (U: Type, x: Rep(T)) Rep(U) = shader.rep(shader.node(shader.Op.Apply { f = shader.Function.Convert { to = kind_of(U) } }, span.only(x.node), shader.ty_of(U)));
-
-kind_of (U: Type) shader.Kind = match (shader.ty_of(U)) {
-  shader.Ty.Scalar { kind } => kind,
-  _ => trap(),
-};
-
-part [T: Type] (x: Rep(Arr(T, 3)), index: usize) Rep(T) = x[index];
-
-bits_of (x: Rep(i32)) Rep(u32) = shader.rep(shader.node(shader.Op.Apply { f = shader.Function.Bitcast { to = shader.Kind.U32 } }, span.only(x.node), shader.ty_of(u32)));
+bits_of (x: Rep(i32)) Rep(u32) = bitcast(u32, x);
 
 input (given: Rep(Given), i: usize) Rep(Address(u32)) = field(given, "table")[field(given, "words")[2 + i]];
 
@@ -289,11 +270,9 @@ word_of (view: View, indices: Span(Rep(u32))) Rep(u32) = span.fold(
   lambda (so_far: Rep(u32), it: Rep(u32)) Rep(u32) => so_far + it,
 );
 
-as_f32 (word: Rep(u32)) Rep(f32) = shader.rep(shader.node(shader.Op.Apply { f = shader.Function.Bitcast { to = shader.Kind.F32 } }, span.only(word.node), shader.ty_of(f32)));
+as_f32 (word: Rep(u32)) Rep(f32) = bitcast(f32, word);
 
-maximum (a: Rep(f32), b: Rep(f32)) Rep(f32) = shader.rep(shader.node(shader.Op.Apply { f = shader.Function.Max }, array.span([a.node, b.node]), shader.ty_of(f32)));
-
-affine (loaded: Span(Rep(f32))) Rep(f32) = maximum(loaded[0] * loaded[2] + loaded[1], constant(the(f32, 0.0)));
+affine (loaded: Span(Rep(f32))) Rep(f32) = shader.max(loaded[0] * loaded[2] + loaded[1], constant(the(f32, 0.0)));
 
 #
 # Running them
