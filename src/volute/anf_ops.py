@@ -54,7 +54,6 @@ __all__ = [
     "RawOwners",
     "RetShape",
     "Tail",
-    "block_terminates",
     "box_size_key",
     "effect",
     "extern_names_of",

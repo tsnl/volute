@@ -87,7 +87,6 @@ __all__ = [
     "field_types",
     "force",
     "free_names",
-    "function_type",
     "is_and",
     "is_io",
     "is_pending",
