@@ -264,20 +264,20 @@ Placement = struct { node: Json, world: Transform };
 placements_of (document: Json) Result(Span(Placement), Text) = (
   nodes = json.items(member_of(document, "nodes"));
   scene = item_of(document, "scenes", Option(usize).Some { value = index_or(document, "scene", 0) });
-  placed_from(nodes, placed_under(nodes, member_of(scene, "nodes"), space.identity), list.empty(Placement), 0)
+  placed_from(nodes, placed_under(nodes, member_of(scene, "nodes"), space.identity), list.empty(Span(Placement)), 0)
 );
 
-# The placements of `level` and of the levels under it, after the `count` of
-# `above`, the last of which is first.
-placed_from (nodes: Span(Json), level: Span(Placement), above: List(Placement), count: usize) Result(Span(Placement), Text) =
+# The placements of `level` and of the levels under it, after the `count`
+# placements of the levels `above`, the last of which is first.
+placed_from (nodes: Span(Json), level: Span(Placement), above: List(Span(Placement)), count: usize) Result(Span(Placement), Text) =
   if (span.len(level) == 0)
-    ok(list.to_span(list.reversed(above)))
+    ok(flattened(list.to_span(list.reversed(above))))
   else if (count + span.len(level) > span.len(nodes))
     failed("a node under itself, or under two nodes")
   else placed_from(
     nodes,
     flattened(span.map(level, lambda (it: Placement) => placed_under(nodes, member_of(it.node, "children"), it.world))),
-    span.fold(level, above, lambda (so_far: List(Placement), it: Placement) => list.cons(it, so_far)),
+    list.cons(level, above),
     count + span.len(level),
   );
 
