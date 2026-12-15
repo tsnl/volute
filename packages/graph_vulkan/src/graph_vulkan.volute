@@ -1,10 +1,10 @@
-export { Gpu, open, Operator, Bound, Recorded, Compiled, compile, run, memory_type }
+export { Gpu, open, Operator, Bound, Compiled, compile, run, memory_type, shader_stage }
 
 import {
   graph { Tensor, Data, Kind }
   graph.program { Program, Buffer, Source, View, Step, checked_params, outputs_from }
-  graph.shape { numel }
   graph.spirv
+  std.math
   std.result
   std.span
   vulkan
@@ -15,9 +15,9 @@ import {
 # Public API
 #
 # A program of `graph`, run on a GPU through Vulkan. `compile` makes it
-# buffers and a pipeline for each of its steps, and `run` gives it its params
-# and reads back what it works out. A failure of Vulkan itself ends the
-# program, naming its `VkResult`.
+# buffers and records each of its steps into a command buffer, and `run`
+# gives it its params, runs it and reads back what it works out. A failure of
+# Vulkan itself ends the program, naming its `VkResult`.
 #
 # A device and its queue.
 Gpu = struct {
@@ -55,77 +55,49 @@ open () {IO} Gpu = open_from(
   0,
 );
 
-# How Vulkan works out an operator that a program brings: `prepare` is given
-# the buffers of its inputs and the one it fills, and gives what records its
-# passes, which are as many as it needs, into a command buffer. It is found
-# by the name that the `graph.Custom` has.
-Operator = struct { name: Text, prepare: Pi (gpu: Gpu, inputs: Span(Bound), filled: Bound) {IO} Recorded };
-
-# A buffer of an operator, with the shape and kind of the numbers in it.
-Bound = struct { buffer: vulkan.Buffer, dims: Span(usize), kind: Kind };
-
-Recorded = Pi (commands: vulkan.CommandBuffer) {IO} unit;
-
-# A program with its buffers on a GPU and a pipeline for each step.
-Compiled = struct {
-  gpu: Gpu,
-  program: Program,
-  held: Span(Held),
-  stages: Span(Stage),
-  commands: vulkan.CommandPool,
+# How Vulkan works out an operator that a program brings: `record` is given
+# the buffers of its inputs and the one it fills, and records its passes,
+# which are as many as it needs, into `commands`. It is found by the name
+# that the `graph.Custom` has.
+Operator = struct {
+  name: Text,
+  record: Pi (gpu: Gpu, commands: vulkan.CommandBuffer, inputs: Span(Bound), filled: Bound) {IO} unit,
 };
 
-# `program`, made ready to run on `gpu`. An error where it has an operator
-# of its own that none of `operators` is for.
+# A buffer of an operator, with the shape of the numbers in it.
+Bound = struct { buffer: vulkan.Buffer, dims: Span(usize) };
+
+# A program with its buffers on a GPU and its steps recorded.
+Compiled = struct { gpu: Gpu, program: Program, held: Span(Held), commands: vulkan.CommandBuffer };
+
+# `program`, made ready to run on `gpu`: every step in one command buffer, in
+# order. An error where it has an operator of its own that none of
+# `operators` is for.
 compile (gpu: Gpu, program: Program, operators: Span(Operator)) {IO} Result(Compiled, Text) = (
   held = span.map(program.buffers, lambda (buffer: Buffer) {IO} => held_for(gpu, buffer));
+  commands = begun(gpu);
+  pool = pool_for(gpu, program.steps);
   result.map(
-    result.all(span.map(program.steps, lambda (step: Step) {IO} => stage(gpu, held, step, operators))),
-    lambda (stages: Span(Stage)) {IO} => Compiled {
-      gpu = gpu,
-      program = program,
-      held = held,
-      stages = stages,
-      commands = check(
-        vulkan.create_command_pool(
-          gpu.device,
-          vulkan.CommandPoolCreateInfo { flags = vulkan.none(), queue_family_index = gpu.queue_family },
-        ),
-      ),
-    },
+    result.all(span.map(program.steps, lambda (step: Step) {IO} => recorded(gpu, commands, pool, program, held, operators, step))),
+    lambda (_: Span(unit)) {IO} => (
+      check(vulkan.end_command_buffer(commands));
+      Compiled { gpu = gpu, program = program, held = held, commands = commands }
+    ),
   )
 );
 
 # What the program gives for `params`, each the tensor of the param of its
-# place: every step in one command buffer, in order.
+# place.
 run (compiled: Compiled, params: Span(Tensor)) {IO} Result(Span(Tensor), Text) = result.map(
   checked_params(compiled.program, params),
   lambda (params: Span(Tensor)) {IO} => (
-    span.each(
-      compiled.held,
-      lambda (held: Held) {IO} => match (held.source) {
-        Source.Param { slot } => written(compiled.gpu, held, params[slot].data),
+    span.build(
+      span.len(compiled.held),
+      lambda (index: usize) {IO} => match (compiled.program.buffers[index].source) {
+        Source.Param { slot } => written(compiled.gpu, compiled.held[index], params[slot].data),
         _ => (),
       },
     );
-    command_buffers = check(
-      vulkan.allocate_command_buffers(
-        compiled.gpu.device,
-        vulkan.CommandBufferAllocateInfo {
-          command_pool = compiled.commands,
-          level = vulkan.command_buffer_level_primary,
-          command_buffer_count = 1,
-        },
-      ),
-    );
-    check(
-      vulkan.begin_command_buffer(
-        command_buffers[0],
-        vulkan.CommandBufferBeginInfo { flags = vulkan.none(), inheritance_info = vulkan.absent() },
-      ),
-    );
-    span.each(compiled.stages, lambda (it: Stage) {IO} => recorded(command_buffers[0], it));
-    check(vulkan.end_command_buffer(command_buffers[0]));
     check(
       vulkan.queue_submit(
         compiled.gpu.queue,
@@ -133,7 +105,7 @@ run (compiled: Compiled, params: Span(Tensor)) {IO} Result(Span(Tensor), Text) =
           vulkan.SubmitInfo {
             wait_semaphores = vulkan.absent(),
             wait_dst_stage_mask = vulkan.absent(),
-            command_buffers = command_buffers,
+            command_buffers = vulkan.only(compiled.commands),
             signal_semaphores = vulkan.absent(),
           },
         ),
@@ -141,7 +113,10 @@ run (compiled: Compiled, params: Span(Tensor)) {IO} Result(Span(Tensor), Text) =
       ),
     );
     check(vulkan.queue_wait_idle(compiled.gpu.queue));
-    outputs_from(compiled.program, lambda (buffer: usize) {IO} => read(compiled.gpu, compiled.held[buffer]))
+    outputs_from(
+      compiled.program,
+      lambda (buffer: usize) {IO} => read(compiled.gpu, compiled.held[buffer], compiled.program.buffers[buffer]),
+    )
   ),
 );
 
@@ -152,6 +127,17 @@ memory_type (gpu: Gpu, allowed: u32, wanted: vulkan.MemoryPropertyFlags) u32 = m
   wanted,
   0,
 );
+
+# A stage of a pipeline that runs the SPIR-V `code` from its `main`.
+shader_stage (gpu: Gpu, stage: vulkan.ShaderStageFlags, code: Span(u32)) {IO} vulkan.PipelineShaderStageCreateInfo = vulkan.PipelineShaderStageCreateInfo {
+  flags = vulkan.none(),
+  stage = stage,
+  module = Option(vulkan.ShaderModule).Some {
+    value = check(vulkan.create_shader_module(gpu.device, vulkan.ShaderModuleCreateInfo { flags = vulkan.none(), code = code })),
+  },
+  name = "main",
+  specialization_info = vulkan.absent(),
+};
 
 #
 # A device
@@ -215,15 +201,16 @@ open_device (physical_device: vulkan.PhysicalDevice, queue_family: u32) {IO} Gpu
 # A buffer of the program on the GPU, in memory that the host reads and
 # writes. A step reads and fills it as storage, and an operator may draw from
 # it or copy to it.
-Held = struct { buffer: vulkan.Buffer, memory: vulkan.DeviceMemory, words: usize, kind: Kind, source: Source };
+Held = struct { buffer: vulkan.Buffer, memory: vulkan.DeviceMemory };
 
+# A buffer has a word at least: Vulkan has none of no size.
 held_for (gpu: Gpu, of: Buffer) {IO} Held = (
   buffer = check(
     vulkan.create_buffer(
       gpu.device,
       vulkan.BufferCreateInfo {
         flags = vulkan.none(),
-        size = bytes_of(of.words),
+        size = 4 * u64(math.max(of.words, 1)),
         usage = vulkan.buffer_usage_storage_buffer | vulkan.buffer_usage_transfer_src | vulkan.buffer_usage_transfer_dst | vulkan.buffer_usage_vertex_buffer | vulkan.buffer_usage_index_buffer,
         sharing_mode = vulkan.sharing_mode_exclusive,
         queue_family_indices = vulkan.absent(),
@@ -247,16 +234,13 @@ held_for (gpu: Gpu, of: Buffer) {IO} Held = (
     ),
   );
   check(vulkan.bind_buffer_memory(gpu.device, buffer, memory, 0));
-  held = Held { buffer = buffer, memory = memory, words = of.words, kind = of.kind, source = of.source };
+  held = Held { buffer = buffer, memory = memory };
   match (of.source) {
     Source.Const { values } => written(gpu, held, values),
     _ => (),
   };
   held
 );
-
-# A buffer has a word at least: Vulkan has none of no size.
-bytes_of (words: usize) u64 = if (words == 0) 4 else 4 * u64(words);
 
 memory_type_from (
   memory: vulkan.PhysicalDeviceMemoryProperties,
@@ -279,51 +263,123 @@ written (gpu: Gpu, held: Held, data: Data) {IO} unit = match (data) {
   ),
 };
 
-read (gpu: Gpu, held: Held) {IO} Data = match (held.kind) {
-  Kind.F32 => Data.F32 { values = check(vulkan.read_memory_f32(gpu.device, held.memory, 0, held.words)) },
-  Kind.U32 => Data.U32 { values = check(vulkan.read_memory_u32(gpu.device, held.memory, 0, held.words)) },
+read (gpu: Gpu, held: Held, of: Buffer) {IO} Data = match (of.kind) {
+  Kind.F32 => Data.F32 { values = check(vulkan.read_memory_f32(gpu.device, held.memory, 0, of.words)) },
+  Kind.U32 => Data.U32 { values = check(vulkan.read_memory_u32(gpu.device, held.memory, 0, of.words)) },
   Kind.I32 => Data.I32 {
-    values = span.map(check(vulkan.read_memory_u32(gpu.device, held.memory, 0, held.words)), lambda (it: u32) => i32(it)),
+    values = span.map(check(vulkan.read_memory_u32(gpu.device, held.memory, 0, of.words)), lambda (it: u32) => i32(it)),
   },
 };
 
 #
 # Steps
 #
-# A step made ready: a kernel as a compute pipeline over its buffers, with
-# how many workgroups cover its places, and an operator as what records it.
-Stage = enum {
-  Kernel { pipeline: vulkan.Pipeline, layout: vulkan.PipelineLayout, sets: Span(vulkan.DescriptorSet), groups: u32 },
-  Custom { record: Recorded },
+# A primary command buffer, begun, that the steps are recorded into.
+begun (gpu: Gpu) {IO} vulkan.CommandBuffer = (
+  commands = check(
+    vulkan.allocate_command_buffers(
+      gpu.device,
+      vulkan.CommandBufferAllocateInfo {
+        command_pool = check(
+          vulkan.create_command_pool(
+            gpu.device,
+            vulkan.CommandPoolCreateInfo { flags = vulkan.none(), queue_family_index = gpu.queue_family },
+          ),
+        ),
+        level = vulkan.command_buffer_level_primary,
+        command_buffer_count = 1,
+      },
+    ),
+  )[0];
+  check(
+    vulkan.begin_command_buffer(
+      commands,
+      vulkan.CommandBufferBeginInfo { flags = vulkan.none(), inheritance_info = vulkan.absent() },
+    ),
+  );
+  commands
+);
+
+# A set of descriptors for each kernel, with a storage buffer for each buffer
+# it binds.
+pool_for (gpu: Gpu, steps: Span(Step)) {IO} vulkan.DescriptorPool = check(
+  vulkan.create_descriptor_pool(
+    gpu.device,
+    vulkan.DescriptorPoolCreateInfo {
+      flags = vulkan.none(),
+      max_sets = counted(steps, sets_of),
+      pool_sizes = vulkan.only(
+        vulkan.DescriptorPoolSize {
+          type = vulkan.descriptor_type_storage_buffer,
+          descriptor_count = counted(steps, bindings_of),
+        },
+      ),
+    },
+  ),
+);
+
+# The total of `of` over `steps`, and one at least: Vulkan makes no pool with
+# room for none.
+counted (steps: Span(Step), of: Pi (step: Step) usize) u32 = u32(
+  math.max(span.fold(steps, the(usize, 0), lambda (so_far: usize, step: Step) => so_far + of(step)), 1),
+);
+
+sets_of (step: Step) usize = match (step) {
+  Step.Kernel => 1,
+  Step.Custom => 0,
 };
 
-stage (gpu: Gpu, held: Span(Held), step: Step, operators: Span(Operator)) {IO} Result(Stage, Text) = match (step) {
-  Step.Kernel { buffer, grid, loads, expr, fold } => Result(Stage, Text).Ok {
-    value = kernel(
-      gpu,
-      spirv.kernel(grid, loads, expr, fold),
-      span.appended(span.map(loads, lambda (view: View) => held[view.buffer]), vulkan.only(held[buffer])),
-      held[buffer].words,
-    ),
-  },
-  Step.Custom { buffer, dims, op, inputs } => match (span.find(operators, lambda (it: Operator) => it.name == op.name)) {
-    Option(Operator).Some { value } => Result(Stage, Text).Ok {
-      value = Stage.Custom {
-        record = value.prepare(
+bindings_of (step: Step) usize = match (step) {
+  Step.Kernel { loads } => span.len(loads) + 1,
+  Step.Custom => 0,
+};
+
+# A step's commands, and after them a barrier.
+recorded (
+  gpu: Gpu,
+  commands: vulkan.CommandBuffer,
+  pool: vulkan.DescriptorPool,
+  program: Program,
+  held: Span(Held),
+  operators: Span(Operator),
+  step: Step,
+) {IO} Result(unit, Text) = result.map(
+  match (step) {
+    Step.Kernel { buffer, grid, loads, expr, fold } => Result(unit, Text).Ok {
+      value = kernel(
+        gpu,
+        commands,
+        pool,
+        spirv.kernel(grid, loads, expr, fold),
+        span.appended(span.map(loads, lambda (view: View) => held[view.buffer].buffer), span.only(held[buffer].buffer)),
+        program.buffers[buffer].words,
+      ),
+    },
+    Step.Custom { buffer, dims, op, inputs } => match (span.find(operators, lambda (it: Operator) => it.name == op.name)) {
+      Option(Operator).Some { value } => Result(unit, Text).Ok {
+        value = value.record(
           gpu,
-          span.map(inputs, lambda (view: View) => Bound { buffer = held[view.buffer].buffer, dims = view.dims, kind = held[view.buffer].kind }),
-          Bound { buffer = held[buffer].buffer, dims = dims, kind = held[buffer].kind },
+          commands,
+          span.map(inputs, lambda (view: View) => Bound { buffer = held[view.buffer].buffer, dims = view.dims }),
+          Bound { buffer = held[buffer].buffer, dims = dims },
         ),
       },
+      Option(Operator).None => Result(unit, Text).Err { error = fmt("{} has no form on Vulkan among the operators given", op.name) },
     },
-    Option(Operator).None => Result(Stage, Text).Err { error = fmt("{} has no form on Vulkan among the operators given", op.name) },
   },
-};
+  lambda (_: unit) {IO} => written_through(commands),
+);
 
 # A compute pipeline of the shader `code` over `bound`, each a storage
-# buffer at the binding of its place, for `places` places.
-kernel (gpu: Gpu, code: Span(u32), bound: Span(Held), places: usize) {IO} Stage = (
-  count = u32(span.len(bound));
+# buffer at the binding of its place, run over `places` places.
+kernel (
+  gpu: Gpu,
+  commands: vulkan.CommandBuffer,
+  pool: vulkan.DescriptorPool,
+  code: Span(u32),
+  bound: Span(vulkan.Buffer),
+  places: usize,
+) {IO} unit = (
   set_layout = check(
     vulkan.create_descriptor_set_layout(
       gpu.device,
@@ -352,9 +408,6 @@ kernel (gpu: Gpu, code: Span(u32), bound: Span(Held), places: usize) {IO} Stage 
       },
     ),
   );
-  module = check(
-    vulkan.create_shader_module(gpu.device, vulkan.ShaderModuleCreateInfo { flags = vulkan.none(), code = code }),
-  );
   pipelines = check(
     vulkan.create_compute_pipelines(
       gpu.device,
@@ -362,30 +415,12 @@ kernel (gpu: Gpu, code: Span(u32), bound: Span(Held), places: usize) {IO} Stage 
       vulkan.only(
         vulkan.ComputePipelineCreateInfo {
           flags = vulkan.none(),
-          stage = vulkan.PipelineShaderStageCreateInfo {
-            flags = vulkan.none(),
-            stage = vulkan.shader_stage_compute,
-            module = Option(vulkan.ShaderModule).Some { value = module },
-            name = "main",
-            specialization_info = vulkan.absent(),
-          },
+          stage = shader_stage(gpu, vulkan.shader_stage_compute, code),
           layout = Option(vulkan.PipelineLayout).Some { value = layout },
           base_pipeline_handle = Option(vulkan.Pipeline).None,
           base_pipeline_index = -1,
         },
       ),
-    ),
-  );
-  pool = check(
-    vulkan.create_descriptor_pool(
-      gpu.device,
-      vulkan.DescriptorPoolCreateInfo {
-        flags = vulkan.none(),
-        max_sets = 1,
-        pool_sizes = vulkan.only(
-          vulkan.DescriptorPoolSize { type = vulkan.descriptor_type_storage_buffer, descriptor_count = count },
-        ),
-      },
     ),
   );
   sets = check(
@@ -408,9 +443,9 @@ kernel (gpu: Gpu, code: Span(u32), bound: Span(Held), places: usize) {IO} Stage 
         image_info = vulkan.absent(),
         buffer_info = vulkan.only(
           vulkan.DescriptorBufferInfo {
-            buffer = Option(vulkan.Buffer).Some { value = bound[index].buffer },
+            buffer = Option(vulkan.Buffer).Some { value = bound[index] },
             offset = 0,
-            range = bytes_of(bound[index].words),
+            range = vulkan.whole_size,
           },
         ),
         texel_buffer_view = vulkan.absent(),
@@ -418,34 +453,26 @@ kernel (gpu: Gpu, code: Span(u32), bound: Span(Held), places: usize) {IO} Stage 
     ),
     vulkan.absent(),
   );
-  Stage.Kernel { pipeline = pipelines[0], layout = layout, sets = sets, groups = u32((places + 63) / 64) }
+  vulkan.cmd_bind_pipeline(commands, vulkan.pipeline_bind_point_compute, pipelines[0]);
+  vulkan.cmd_bind_descriptor_sets(commands, vulkan.pipeline_bind_point_compute, layout, 0, sets, vulkan.absent());
+  vulkan.cmd_dispatch(commands, u32((places + 63) / 64), 1, 1)
 );
 
-# A step's commands, and after them a barrier: what the step wrote is there
-# for the next to read.
-recorded (commands: vulkan.CommandBuffer, it: Stage) {IO} unit = (
-  match (it) {
-    Stage.Kernel { pipeline, layout, sets, groups } => (
-      vulkan.cmd_bind_pipeline(commands, vulkan.pipeline_bind_point_compute, pipeline);
-      vulkan.cmd_bind_descriptor_sets(commands, vulkan.pipeline_bind_point_compute, layout, 0, sets, vulkan.absent());
-      vulkan.cmd_dispatch(commands, groups, 1, 1)
+# What a step wrote is there for the next step to read, and for the host
+# once all are done.
+written_through (commands: vulkan.CommandBuffer) {IO} unit = vulkan.cmd_pipeline_barrier_2(
+  commands,
+  vulkan.DependencyInfo {
+    dependency_flags = vulkan.none(),
+    memory_barriers = vulkan.only(
+      vulkan.MemoryBarrier2 {
+        src_stage_mask = vulkan.pipeline_stage_2_all_commands,
+        src_access_mask = vulkan.access_2_memory_write,
+        dst_stage_mask = vulkan.pipeline_stage_2_all_commands | vulkan.pipeline_stage_2_host,
+        dst_access_mask = vulkan.access_2_memory_read | vulkan.access_2_memory_write | vulkan.access_2_host_read,
+      },
     ),
-    Stage.Custom { record } => record(commands),
-  };
-  vulkan.cmd_pipeline_barrier_2(
-    commands,
-    vulkan.DependencyInfo {
-      dependency_flags = vulkan.none(),
-      memory_barriers = vulkan.only(
-        vulkan.MemoryBarrier2 {
-          src_stage_mask = vulkan.pipeline_stage_2_all_commands,
-          src_access_mask = vulkan.access_2_memory_write,
-          dst_stage_mask = vulkan.pipeline_stage_2_all_commands,
-          dst_access_mask = vulkan.access_2_memory_read | vulkan.access_2_memory_write,
-        },
-      ),
-      buffer_memory_barriers = vulkan.absent(),
-      image_memory_barriers = vulkan.absent(),
-    },
-  )
+    buffer_memory_barriers = vulkan.absent(),
+    image_memory_barriers = vulkan.absent(),
+  },
 );

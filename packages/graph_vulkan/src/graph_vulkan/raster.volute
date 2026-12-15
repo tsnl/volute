@@ -1,11 +1,10 @@
-export { Drawing, drawn, operator }
+export { Drawing, drawing, drawn, operator }
 
 import {
   graph
   graph { Flow, Custom, Host }
   graph.shape { numel }
-  graph_vulkan { Gpu, Operator, Bound, Recorded, memory_type }
-  std.hash
+  graph_vulkan { Gpu, Operator, Bound, memory_type, shader_stage }
   std.list
   std.reflect
   std.reflect { Info }
@@ -21,27 +20,45 @@ import {
 # takes two passes, one that draws into an image and one that copies the
 # image to the buffer of its value.
 #
-# A way of drawing: the shaders, as SPIR-V, that work out a corner and a
-# pixel. `name` tells one way from another in a program.
-Drawing = struct { name: Text, vertex: Span(u32), fragment: Span(u32) };
+# A way of drawing corners that are `V`s: the shaders, as SPIR-V, that work
+# out a corner and a pixel, and how far apart the corners are and where each
+# input of the vertex shader is in one. `name` tells one way from another in
+# a program.
+Drawing (V: Type) = struct {
+  name: Text,
+  vertex: Span(u32),
+  fragment: Span(u32),
+  stride: u32,
+  inputs: Span(vulkan.VertexInputAttributeDescription),
+  of: Phantom(V),
+};
+
+# A way of drawing with these shaders, whose vertex shader takes a field of
+# `V` for each of its inputs in order.
+drawing (V: Type, name: Text, vertex: Span(u32), fragment: Span(u32)) Drawing(V) = Drawing(V) {
+  name = name,
+  vertex = vertex,
+  fragment = fragment,
+  stride = u32(reflect.size_of(V)),
+  inputs = inputs_of(reflect.of(V)),
+  of = phantom,
+};
 
 # The picture that the triangles are drawn as: `height` rows of `width`
-# pixels, each a red, a green, a blue and an alpha. `corners` are what the
-# vertex shader takes, a field of `V` for each of its inputs in order, and
-# `order` joins them, three to a triangle.
-drawn [V: Type] (how: Drawing, corners: Flow(V), order: Flow(u32), width: usize, height: usize) Flow(Arr(f32, 4)) = graph.custom(
+# pixels, each a red, a green, a blue and an alpha. `order` joins `corners`,
+# three to a triangle.
+drawn [V: Type] (how: Drawing(V), corners: Flow(V), order: Flow(u32), width: usize, height: usize) Flow(Arr(f32, 4)) = graph.custom(
   Arr(f32, 4),
-  Custom { name = how.name, key = hash.mix(u64(width), u64(height)), run = Option(Host).None },
+  Custom { name = how.name, key = 0, run = Option(Host).None },
   array.span([corners.node, order.node]),
   array.span([height, width]),
 );
 
-# How Vulkan works `how` out, for corners that are `V`s.
-operator (V: Type, how: Drawing) Operator = (
-  stride = u32(reflect.size_of(V));
-  inputs = inputs_of(reflect.of(V));
-  Operator { name = how.name, prepare = lambda (gpu: Gpu, given: Span(Bound), filled: Bound) {IO} => prepared(gpu, how, stride, inputs, given, filled) }
-);
+# How Vulkan works `how` out.
+operator [V: Type] (how: Drawing(V)) Operator = Operator {
+  name = how.name,
+  record = lambda (gpu: Gpu, commands: vulkan.CommandBuffer, given: Span(Bound), filled: Bound) {IO} => recorded(gpu, commands, how, given, filled),
+};
 
 #
 # A vertex
@@ -56,7 +73,7 @@ inputs_of (info: Info) Span(vulkan.VertexInputAttributeDescription) = match (inf
       lambda (index: usize) => vulkan.VertexInputAttributeDescription {
         location = u32(index),
         binding = 0,
-        format = floats(size_of(listed[index].info) / 4),
+        format = float_formats[floats_in(listed[index].info) - 1],
         offset = u32(listed[index].offset),
       },
     )
@@ -64,40 +81,28 @@ inputs_of (info: Info) Span(vulkan.VertexInputAttributeDescription) = match (inf
   _ => trap(),
 };
 
-size_of (info: Info) usize = match (info) {
-  Info.Number { size } => size,
-  Info.Array { size } => size,
-  Info.Struct { size } => size,
-  Info.Other { size } => size,
+floats_in (info: Info) usize = match (info) {
+  Info.Number => 1,
+  Info.Array { count } => count,
+  _ => trap(),
 };
 
-floats (count: usize) vulkan.Format =
-  if (count == 1)
-    vulkan.format_r32_sfloat
-  else if (count == 2)
-    vulkan.format_r32g32_sfloat
-  else if (count == 3)
-    vulkan.format_r32g32b32_sfloat
-  else if (count == 4)
-    vulkan.format_r32g32b32a32_sfloat
-  else
-    trap();
+# The format of an input of one `f32` and of two, three and four.
+float_formats = [
+  vulkan.format_r32_sfloat,
+  vulkan.format_r32g32_sfloat,
+  vulkan.format_r32g32b32_sfloat,
+  vulkan.format_r32g32b32a32_sfloat,
+];
 
 #
 # The two passes
 #
 picture_format = vulkan.format_r32g32b32a32_sfloat;
 
-# What records the drawing: an image of the picture's size and a pipeline
-# are made once, and each run draws into the image and copies it.
-prepared (
-  gpu: Gpu,
-  how: Drawing,
-  stride: u32,
-  inputs: Span(vulkan.VertexInputAttributeDescription),
-  given: Span(Bound),
-  filled: Bound,
-) {IO} Recorded = (
+# An image of the picture's size and a pipeline, and the commands that draw
+# into the image and copy it.
+recorded [V: Type] (gpu: Gpu, commands: vulkan.CommandBuffer, how: Drawing(V), given: Span(Bound), filled: Bound) {IO} unit = (
   extent = vulkan.Extent2D { width = u32(filled.dims[1]), height = u32(filled.dims[0]) };
   whole = vulkan.Rect2D { offset = vulkan.Offset2D { x = 0, y = 0 }, extent = extent };
   image = image_of(gpu, extent);
@@ -119,80 +124,73 @@ prepared (
       },
     ),
   );
-  pipeline = pipeline_of(gpu, how, stride, inputs);
-  corners = given[0].buffer;
-  order = given[1].buffer;
-  count = u32(numel(given[1].dims));
-  target = filled.buffer;
-  lambda (commands: vulkan.CommandBuffer) {IO} => (
-    handed(commands, image, vulkan.image_layout_undefined, vulkan.pipeline_stage_2_none, vulkan.access_2_none, vulkan.pipeline_stage_2_color_attachment_output, vulkan.access_2_color_attachment_write);
-    vulkan.cmd_begin_rendering(
-      commands,
-      vulkan.RenderingInfo {
-        flags = vulkan.none(),
-        render_area = whole,
-        layer_count = 1,
-        view_mask = 0,
-        color_attachments = vulkan.only(
-          vulkan.RenderingAttachmentInfo {
-            image_view = Option(vulkan.ImageView).Some { value = view },
-            image_layout = vulkan.image_layout_general,
-            resolve_mode = vulkan.none(),
-            resolve_image_view = Option(vulkan.ImageView).None,
-            resolve_image_layout = vulkan.image_layout_undefined,
-            load_op = vulkan.attachment_load_op_clear,
-            store_op = vulkan.attachment_store_op_store,
-            clear_value = vulkan.ClearValue.Color {
-              color = vulkan.ClearColorValue.Float32 { float_32 = [the(f32, 0.0), 0.0, 0.0, 0.0] },
-            },
+  handed(commands, image, vulkan.image_layout_undefined, nobody, painter);
+  vulkan.cmd_begin_rendering(
+    commands,
+    vulkan.RenderingInfo {
+      flags = vulkan.none(),
+      render_area = whole,
+      layer_count = 1,
+      view_mask = 0,
+      color_attachments = vulkan.only(
+        vulkan.RenderingAttachmentInfo {
+          image_view = Option(vulkan.ImageView).Some { value = view },
+          image_layout = vulkan.image_layout_general,
+          resolve_mode = vulkan.none(),
+          resolve_image_view = Option(vulkan.ImageView).None,
+          resolve_image_layout = vulkan.image_layout_undefined,
+          load_op = vulkan.attachment_load_op_clear,
+          store_op = vulkan.attachment_store_op_store,
+          clear_value = vulkan.ClearValue.Color {
+            color = vulkan.ClearColorValue.Float32 { float_32 = [the(f32, 0.0), 0.0, 0.0, 0.0] },
           },
-        ),
-        depth_attachment = vulkan.absent(),
-        stencil_attachment = vulkan.absent(),
+        },
+      ),
+      depth_attachment = vulkan.absent(),
+      stencil_attachment = vulkan.absent(),
+    },
+  );
+  vulkan.cmd_bind_pipeline(commands, vulkan.pipeline_bind_point_graphics, pipeline_of(gpu, how));
+  vulkan.cmd_set_viewport(
+    commands,
+    0,
+    vulkan.only(
+      vulkan.Viewport {
+        x = 0.0,
+        y = 0.0,
+        width = f32(extent.width),
+        height = f32(extent.height),
+        min_depth = 0.0,
+        max_depth = 1.0,
       },
-    );
-    vulkan.cmd_bind_pipeline(commands, vulkan.pipeline_bind_point_graphics, pipeline);
-    vulkan.cmd_set_viewport(
-      commands,
-      0,
-      vulkan.only(
-        vulkan.Viewport {
-          x = 0.0,
-          y = 0.0,
-          width = f32(extent.width),
-          height = f32(extent.height),
-          min_depth = 0.0,
-          max_depth = 1.0,
+    ),
+  );
+  vulkan.cmd_set_scissor(commands, 0, vulkan.only(whole));
+  vulkan.cmd_bind_vertex_buffers(commands, 0, vulkan.only(given[0].buffer), vulkan.only(the(u64, 0)));
+  vulkan.cmd_bind_index_buffer(commands, Option(vulkan.Buffer).Some { value = given[1].buffer }, 0, vulkan.index_type_uint32);
+  vulkan.cmd_draw_indexed(commands, u32(numel(given[1].dims)), 1, 0, 0, 0);
+  vulkan.cmd_end_rendering(commands);
+  handed(commands, image, vulkan.image_layout_general, painter, copier);
+  vulkan.cmd_copy_image_to_buffer(
+    commands,
+    image,
+    vulkan.image_layout_general,
+    filled.buffer,
+    vulkan.only(
+      vulkan.BufferImageCopy {
+        buffer_offset = 0,
+        buffer_row_length = 0,
+        buffer_image_height = 0,
+        image_subresource = vulkan.ImageSubresourceLayers {
+          aspect_mask = vulkan.image_aspect_color,
+          mip_level = 0,
+          base_array_layer = 0,
+          layer_count = 1,
         },
-      ),
-    );
-    vulkan.cmd_set_scissor(commands, 0, vulkan.only(whole));
-    vulkan.cmd_bind_vertex_buffers(commands, 0, vulkan.only(corners), vulkan.only(the(u64, 0)));
-    vulkan.cmd_bind_index_buffer(commands, Option(vulkan.Buffer).Some { value = order }, 0, vulkan.index_type_uint32);
-    vulkan.cmd_draw_indexed(commands, count, 1, 0, 0, 0);
-    vulkan.cmd_end_rendering(commands);
-    handed(commands, image, vulkan.image_layout_general, vulkan.pipeline_stage_2_color_attachment_output, vulkan.access_2_color_attachment_write, vulkan.pipeline_stage_2_copy, vulkan.access_2_transfer_read);
-    vulkan.cmd_copy_image_to_buffer(
-      commands,
-      image,
-      vulkan.image_layout_general,
-      target,
-      vulkan.only(
-        vulkan.BufferImageCopy {
-          buffer_offset = 0,
-          buffer_row_length = 0,
-          buffer_image_height = 0,
-          image_subresource = vulkan.ImageSubresourceLayers {
-            aspect_mask = vulkan.image_aspect_color,
-            mip_level = 0,
-            base_array_layer = 0,
-            layer_count = 1,
-          },
-          image_offset = vulkan.Offset3D { x = 0, y = 0, z = 0 },
-          image_extent = vulkan.Extent3D { width = extent.width, height = extent.height, depth = 1 },
-        },
-      ),
-    )
+        image_offset = vulkan.Offset3D { x = 0, y = 0, z = 0 },
+        image_extent = vulkan.Extent3D { width = extent.width, height = extent.height, depth = 1 },
+      },
+    ),
   )
 );
 
@@ -240,17 +238,21 @@ image_of (gpu: Gpu, extent: vulkan.Extent2D) {IO} vulkan.Image = (
   image
 );
 
+# A stage of the pipeline, and what it does to what it uses.
+Use = struct { stage: vulkan.PipelineStageFlags2, access: vulkan.AccessFlags2 };
+
+nobody = Use { stage = vulkan.pipeline_stage_2_none, access = vulkan.access_2_none };
+
+painter = Use {
+  stage = vulkan.pipeline_stage_2_color_attachment_output,
+  access = vulkan.access_2_color_attachment_write,
+};
+
+copier = Use { stage = vulkan.pipeline_stage_2_copy, access = vulkan.access_2_transfer_read };
+
 # The image goes from one use to the next, which waits for the one before,
 # and is in the general layout from then on.
-handed (
-  commands: vulkan.CommandBuffer,
-  image: vulkan.Image,
-  old_layout: vulkan.ImageLayout,
-  before: vulkan.PipelineStageFlags2,
-  did: vulkan.AccessFlags2,
-  next: vulkan.PipelineStageFlags2,
-  does: vulkan.AccessFlags2,
-) {IO} = vulkan.cmd_pipeline_barrier_2(
+handed (commands: vulkan.CommandBuffer, image: vulkan.Image, old_layout: vulkan.ImageLayout, before: Use, next: Use) {IO} = vulkan.cmd_pipeline_barrier_2(
   commands,
   vulkan.DependencyInfo {
     dependency_flags = vulkan.none(),
@@ -258,10 +260,10 @@ handed (
     buffer_memory_barriers = vulkan.absent(),
     image_memory_barriers = vulkan.only(
       vulkan.ImageMemoryBarrier2 {
-        src_stage_mask = before,
-        src_access_mask = did,
-        dst_stage_mask = next,
-        dst_access_mask = does,
+        src_stage_mask = before.stage,
+        src_access_mask = before.access,
+        dst_stage_mask = next.stage,
+        dst_access_mask = next.access,
         old_layout = old_layout,
         new_layout = vulkan.image_layout_general,
         src_queue_family_index = vulkan.queue_family_ignored,
@@ -273,7 +275,7 @@ handed (
   },
 );
 
-pipeline_of (gpu: Gpu, how: Drawing, stride: u32, inputs: Span(vulkan.VertexInputAttributeDescription)) {IO} vulkan.Pipeline = (
+pipeline_of [V: Type] (gpu: Gpu, how: Drawing(V)) {IO} vulkan.Pipeline = (
   layout = check(
     vulkan.create_pipeline_layout(
       gpu.device,
@@ -302,18 +304,18 @@ pipeline_of (gpu: Gpu, how: Drawing, stride: u32, inputs: Span(vulkan.VertexInpu
           ),
           flags = vulkan.none(),
           stage_count = 2,
-          stages = array.span([shader(gpu, vulkan.shader_stage_vertex, how.vertex), shader(gpu, vulkan.shader_stage_fragment, how.fragment)]),
+          stages = array.span([shader_stage(gpu, vulkan.shader_stage_vertex, how.vertex), shader_stage(gpu, vulkan.shader_stage_fragment, how.fragment)]),
           vertex_input_state = vulkan.only(
             vulkan.PipelineVertexInputStateCreateInfo {
               flags = vulkan.none(),
               vertex_binding_descriptions = vulkan.only(
                 vulkan.VertexInputBindingDescription {
                   binding = 0,
-                  stride = stride,
+                  stride = how.stride,
                   input_rate = vulkan.vertex_input_rate_vertex,
                 },
               ),
-              vertex_attribute_descriptions = inputs,
+              vertex_attribute_descriptions = how.inputs,
             },
           ),
           input_assembly_state = vulkan.only(
@@ -394,13 +396,3 @@ pipeline_of (gpu: Gpu, how: Drawing, stride: u32, inputs: Span(vulkan.VertexInpu
     ),
   )[0]
 );
-
-shader (gpu: Gpu, stage: vulkan.ShaderStageFlags, code: Span(u32)) {IO} vulkan.PipelineShaderStageCreateInfo = vulkan.PipelineShaderStageCreateInfo {
-  flags = vulkan.none(),
-  stage = stage,
-  module = Option(vulkan.ShaderModule).Some {
-    value = check(vulkan.create_shader_module(gpu.device, vulkan.ShaderModuleCreateInfo { flags = vulkan.none(), code = code })),
-  },
-  name = "main",
-  specialization_info = vulkan.absent(),
-};

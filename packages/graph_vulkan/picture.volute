@@ -7,9 +7,7 @@ import {
   graph.cpu
   graph.program
   graph_vulkan
-  graph_vulkan { Compiled }
   graph_vulkan.raster
-  graph_vulkan.raster { Drawing }
   std.result
   std.span
   std.text
@@ -20,11 +18,12 @@ import {
 Corner = struct { position: Arr(f32, 2), color: Arr(f32, 3) };
 
 main () {IO} = (
-  how = Drawing {
-    name = "triangles",
-    vertex = vulkan.words(include_bytes("shaders/corner.vert.spv")),
-    fragment = vulkan.words(include_bytes("shaders/pixel.frag.spv")),
-  };
+  how = raster.drawing(
+    Corner,
+    "triangles",
+    vulkan.words(include_bytes("shaders/corner.vert.spv")),
+    vulkan.words(include_bytes("shaders/pixel.frag.spv")),
+  );
   # The corners are given as numbers, five to a corner, at half their size:
   # a step of the graph doubles where each is before it is drawn.
   numbers = graph.param(f32, 0, array.span([the(usize, 3), 5]));
@@ -45,7 +44,7 @@ main () {IO} = (
     ],
   );
   gpu = graph_vulkan.open();
-  made = result.unwrap(graph_vulkan.run(result.unwrap(graph_vulkan.compile(gpu, lowered, span.only(raster.operator(Corner, how)))), given));
+  made = result.unwrap(graph_vulkan.run(result.unwrap(graph_vulkan.compile(gpu, lowered, span.only(raster.operator(how)))), given));
   print(fmt("{}\n{}\n", rows(graph.numbers(made[0].data)), graph.numbers(made[1].data)[0]));
   # The host has no form for the operator, and neither has a GPU that is not
   # given one: each says so.

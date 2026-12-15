@@ -103,10 +103,10 @@ A function of numbers says its slope where it is written, and so does a fold.
 
 `graph_vulkan.open()` finds a GPU that renders without a render pass, and
 `graph_vulkan.compile(gpu, program, operators)` makes a buffer of the program
-on it for each of the program's, and a compute pipeline for each step.
-`graph_vulkan.run(compiled, params)` writes the params, runs every step in one
-command buffer, with a barrier between one step and the next, and reads back
-what was wanted.
+on it for each of the program's, and records every step into one command
+buffer, a kernel as a compute pipeline, with a barrier after each step.
+`graph_vulkan.run(compiled, params)` writes the params, runs the command
+buffer and reads back what was wanted.
 
 The shader of a step is written as SPIR-V by `graph.spirv`: every shape, and
 every place a view starts at, is a constant of the shader, and a fold is a
@@ -121,13 +121,14 @@ host alone links no Vulkan. Its tests need a driver, which
 An operator that a program brings is a `graph.Custom` in the graph, made by
 `graph.custom`, with what the host makes of its inputs where it has a form
 there. `graph_vulkan.compile` is given an `Operator` of the same name for each,
-which is given the buffers of its inputs and of its value, and gives what
-records its passes into a command buffer: as many as it needs.
+which is given the buffers of its inputs and of its value, and records its
+passes into the command buffer: as many as it needs.
 
 `graph_vulkan.raster` is such an operator: triangles drawn as a picture.
+`drawing(V, name, vertex, fragment)` is a way of drawing corners that are
+`V`s, whose fields are the inputs of the vertex shader in order.
 `drawn(how, corners, order, width, height)` is the picture, whose pixels are
-each a red, a green, a blue and an alpha, and `operator(V, how)` is how Vulkan
-draws it, for corners that are `V`s, whose fields are the inputs of the
-vertex shader in order. It takes two passes, one that draws into an image and
+each a red, a green, a blue and an alpha, and `operator(how)` is how Vulkan
+draws it. It takes two passes, one that draws into an image and
 one that copies the image to the buffer of its value, and the host has no
 form for it. Once drawn, the picture is numbers as any other.
