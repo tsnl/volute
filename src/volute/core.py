@@ -6,6 +6,7 @@ from enum import Enum
 from typing import Literal
 
 from . import vocab
+from .excepts import DiagnosticId
 from .source import Loc
 
 __all__ = [
@@ -534,9 +535,12 @@ class Incomplete(Exception):
 
 @dataclass
 class StaticTrap(Exception):
-    """An operation that would abort the program, met while compiling."""
+    """An operation that would abort the program, met while compiling. Its
+    `id` is the error it is where it is met: `not-comptime`, unless the
+    program asks of a type what it lacks."""
 
     message: str
+    id: DiagnosticId = "not-comptime"
 
 
 @dataclass

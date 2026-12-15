@@ -1,0 +1,13 @@
+# A field that a type lacks is a `missing-field` error where a type names it.
+
+import {
+  std.reflect
+}
+
+Sums = struct { total: f32, count: u32 };
+
+FieldOf (T: Type, name: Text) Type = reflect.part_of(T, reflect.index_of(T, name));
+
+inputs_of (it: Sums) FieldOf(Sums, "inputs") = it.count;
+
+main () {IO} = print(fmt("{}\n", inputs_of(Sums { total = 1.0, count = 2 })));

@@ -77,6 +77,7 @@ from .core import (
 from .excepts import InternalError
 
 __all__ = [
+    "TYPE_QUESTIONS",
     "and_type",
     "apply",
     "apply_primitive",
@@ -1377,6 +1378,19 @@ def is_neutral(value: Value) -> bool:
             return False
 
 
+# The intrinsics that ask what a type is made of: only the compiler answers.
+TYPE_QUESTIONS = frozenset(
+    {
+        "type_kind",
+        "type_name",
+        "type_count",
+        "type_part",
+        "type_part_name",
+        "type_index_of",
+    }
+)
+
+
 def fold_intrinsic(primitive: Supplied, arguments: tuple[Value, ...]) -> Value | None:
     """What an intrinsic gives when its arguments are known, for the few
     that can run while compiling."""
@@ -1434,9 +1448,20 @@ def fold_intrinsic(primitive: Supplied, arguments: tuple[Value, ...]) -> Value |
             Lit(value=int() as at),
         ) if (made := made_of(type_)) is not None:
             if at >= len(made.parts):
-                raise StaticTrap(f"{describe(type_)} has no part {at}")
+                raise StaticTrap(f"{describe(type_)} has no part {at}", "missing-field")
             name, part = made.parts[at]
             return part if primitive.name == "type_part" else Lit(name.encode(), BYTES)
+        case "type_index_of", (
+            type_,
+            MakeValue(fields=(Lit(value=bytes() as wanted),)),
+        ) if (made := made_of(type_)) is not None:
+            names = [name.encode() for name, _ in made.parts]
+            if wanted not in names:
+                raise StaticTrap(
+                    f"{describe(type_)} has no field {wanted.decode('utf-8', 'replace')}",
+                    "missing-field",
+                )
+            return Lit(names.index(wanted), "usize")
         case _:
             return None
 

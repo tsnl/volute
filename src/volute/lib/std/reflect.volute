@@ -1,6 +1,17 @@
 # What a type is made of, as a value that a program can look at: `of(T)`.
 
-export { Info, Field, of, size_of }
+export {
+  Info,
+  Field,
+  of,
+  size_of,
+  kind_of,
+  count_of,
+  part_of,
+  part_name,
+  offset_of,
+  index_of,
+}
 
 import {
   prelude.arc
@@ -40,6 +51,25 @@ of (T: Type) Info =
 # How many bytes a `T` takes.
 size_of = intrinsic Fn (T: Type) usize from "size_of";
 
+# 0 for a number or `bool`, 1 for an array, 2 for a struct, 3 for any other.
+kind_of = intrinsic Fn (T: Type) usize from "type_kind";
+
+# How many elements an array has, or fields a struct.
+count_of = intrinsic Fn (T: Type) usize from "type_count";
+
+# The type of an array's elements, or of a struct's field at `index`.
+part_of = intrinsic Fn (T: Type, index: usize) Type from "type_part";
+
+# The name of a struct's field at `index`, in UTF-8.
+part_name = intrinsic Fn (T: Type, index: usize) Span(u8) from "type_part_name";
+
+# How many bytes into a struct its field at `index` is.
+offset_of = intrinsic Fn (T: Type, index: usize) usize from "offset_of";
+
+# The index of a struct's field named `name`, worked out while compiling: a
+# type that has no such field is a `missing-field` error.
+index_of = intrinsic Fn (T: Type, name: Text) usize from "type_index_of";
+
 #
 # What the compiler says of a type
 #
@@ -53,17 +83,4 @@ fields_from (T: Type, index: usize, _: Phantom(index)) List(Field) =
     fields_from(T, index + 1, phantom),
   );
 
-# 0 for a number or `bool`, 1 for an array, 2 for a struct, 3 for any other.
-kind_of = intrinsic Fn (T: Type) usize from "type_kind";
-
 name_of = intrinsic Fn (T: Type) Span(u8) from "type_name";
-
-# How many elements an array has, or fields a struct.
-count_of = intrinsic Fn (T: Type) usize from "type_count";
-
-# The type of an array's elements, or of a struct's field at `index`.
-part_of = intrinsic Fn (T: Type, index: usize) Type from "type_part";
-
-part_name = intrinsic Fn (T: Type, index: usize) Span(u8) from "type_part_name";
-
-offset_of = intrinsic Fn (T: Type, index: usize) usize from "offset_of";

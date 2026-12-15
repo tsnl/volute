@@ -165,7 +165,7 @@ def run_eval[T](compute: Callable[[], T], loc: Loc) -> T:
             " its own definition",
         ) from None
     except StaticTrap as error:
-        raise UserError(loc, "not-comptime", error.message) from None
+        raise UserError(loc, error.id, error.message) from None
     except SameFailed as error:
         raise UserError(
             error.node.loc, "type-mismatch", same_failed_message(error)
