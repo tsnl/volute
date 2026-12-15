@@ -314,7 +314,7 @@ Op = enum {
   Map { f: Function },
   # Every number along `axis` folded into one.
   Reduce { f: Folder, axis: usize },
-  # The same numbers, placed otherwise: these copy nothing.
+  # The same numbers, placed otherwise, as views of what they place.
   Reshape,
   Transpose { first: usize, second: usize },
   Broadcast,

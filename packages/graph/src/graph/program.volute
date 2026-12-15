@@ -30,7 +30,8 @@ Source = enum { Param { slot: usize }, Const { values: Data }, Made };
 # Numbers of a buffer as a grid of the shape `dims`: the one at an index is
 # at `offset`, and `pitch` of each axis times the index along it. An axis of
 # pitch 0 repeats one number. A value that only places numbers otherwise is a
-# view of the buffer they are in, and copies nothing.
+# view of the buffer they are in, and copies nothing unless it gives another
+# shape to numbers that are not one after another.
 derive(Eq)
 View = struct { buffer: usize, offset: usize, dims: Span(usize), pitch: Span(usize) };
 

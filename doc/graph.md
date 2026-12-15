@@ -70,7 +70,10 @@ that fill them in order.
 
 - A value that only places numbers otherwise is a view of the buffer they are
   in: an offset, and a pitch for each axis, of 0 along an axis that is
-  stretched. It copies nothing.
+  stretched. It copies nothing, but where a view is given another shape and
+  its numbers are not one after another, or is handed to an operator of a
+  program's own and they are not one after another from the start of its
+  buffer: it is then first copied to a buffer of its own.
 - A function of numbers that one value alone uses is worked out in the step of
   that value. A step is so a tree of functions of numbers, each a number
   loaded from a view at its leaves.
