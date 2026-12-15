@@ -46,7 +46,7 @@ indent-style = "space"
 docstring-code-format = true
 
 [tool.basedpyright]
-include = ["src", "tests", "bazel", "doc", "editors", "tree-sitter-volute/generate.py"]
+include = ["src", "tests", "bazel", "benches", "doc", "editors", "tree-sitter-volute/generate.py"]
 # The tree-sitter binding is built by Bazel; its stub is beside its source.
 extraPaths = ["tree-sitter-volute/bindings/python"]
 pythonVersion = "3.14"

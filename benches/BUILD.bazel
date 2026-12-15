@@ -1,0 +1,9 @@
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["run_bench.py"])
+
+filegroup(
+    name = "sources",
+    srcs = ["//benches/fibonacci:sources"],
+    visibility = ["//tests:__pkg__"],
+)

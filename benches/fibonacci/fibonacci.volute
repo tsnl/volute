@@ -1,0 +1,59 @@
+# Fibonacci benchmarks: iterative (tail-recursive), recursive fast doubling,
+# tail-recursive bit-loop fast doubling, and naive recursion.
+
+Pair = struct { a: u64, b: u64 };
+
+# O(n) Fibonacci via local tail-recursive accumulator.
+fib_iter (n: u64) u64 = (
+  go (rem: u64, a: u64, b: u64) u64 = if (rem == 0) a else go(rem - 1, b, a + b);
+  go(n, 0, 1)
+);
+
+# O(log n) fast-doubling Fibonacci returning a 2-word struct.
+fib_fast (n: u64) u64 = (
+  go (k: u64) Pair =
+    if (k == 0)
+      Pair { a = 0, b = 1 }
+    else (
+      p = go(k >> 1);
+      c = p.a * ((p.b << 1) - p.a);
+      d = p.a * p.a + p.b * p.b;
+      if ((k & 1) == 0) Pair { a = c, b = d } else Pair { a = d, b = c + d }
+    );
+  go(n).a
+);
+
+# O(log n) tail-recursive bit-loop fast doubling (zero call stack).
+fib_fast_iter (n: u64) u64 = (
+  step (bit: u64, a: u64, b: u64) u64 =
+    if (bit == 0)
+      a
+    else (
+      c = a * ((b << 1) - a);
+      d = a * a + b * b;
+      if ((n & bit) == 0) step(bit >> 1, c, d) else step(bit >> 1, d, c + d)
+    );
+  step(the(u64, 1) << 63, 0, 1)
+);
+
+# Classic O(phi^n) recursive Fibonacci (pure call-overhead benchmark).
+fib_naive (n: i32) i32 = if (n <= 1) n else fib_naive(n - 1) + fib_naive(n - 2);
+
+verify () {IO} = (print(fmt("{} {} {} {}\n", fib_iter(92), fib_fast(92), fib_fast_iter(92), fib_naive(20))));
+
+bench_iter () {IO} = (
+  loop (i: u64, acc: u64) u64 = if (i == 0) acc else loop(i - 1, acc * 31 + fib_iter(60 + (i & 63)));
+  print(fmt("{}\n", loop(20000000, 0)))
+);
+
+bench_fast () {IO} = (
+  loop (i: u64, acc: u64) u64 = if (i == 0) acc else loop(i - 1, acc ^ fib_fast(1000000000 + i));
+  print(fmt("{}\n", loop(10000000, 0)))
+);
+
+bench_fast_iter () {IO} = (
+  loop (i: u64, acc: u64) u64 = if (i == 0) acc else loop(i - 1, acc ^ fib_fast_iter(1000000000 + i));
+  print(fmt("{}\n", loop(10000000, 0)))
+);
+
+bench_naive () {IO} = print(fmt("{}\n", fib_naive(42)));

@@ -12,6 +12,7 @@ py_library(
 # What each test reads besides the compiler and its standard library.
 DATA = {
     "test_formatter": [
+        "//benches:sources",
         "//examples:sources",
         "//packages/list:sources",
         "//packages/tensor:sources",

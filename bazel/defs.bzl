@@ -206,10 +206,15 @@ def _compile_llvm_ir(ctx, ll):
         requested_features = ctx.features,
         unsupported_features = ctx.disabled_features,
     )
+    opt_flags = (
+        ["-O3"]
+        if cc_common.is_enabled(feature_configuration = features, feature_name = "opt")
+        else []
+    )
     variables = cc_common.create_compile_variables(
         feature_configuration = features,
         cc_toolchain = cc_toolchain,
-        user_compile_flags = ctx.fragments.cpp.copts + [
+        user_compile_flags = ctx.fragments.cpp.copts + opt_flags + [
             "-Wno-override-module",
             "-Wno-unused-command-line-argument",
             # The register allocator of an optimized build, at every level.
