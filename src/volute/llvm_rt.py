@@ -14,15 +14,18 @@ from .llvm_abi import (
     I8,
     I32,
     I64,
+    MUST_TAIL,
     NO_TAIL,
     PTR,
     VOID,
+    Callee,
     VoluteFunction,
-    agg_param_type,
     byte_gep,
+    emit_call,
     incompatible_extern,
     llvm_return,
     llvm_scalar,
+    param_types,
     stack_padding,
     symbol_names,
     win64_tail_plan,
@@ -48,9 +51,7 @@ class Runtime:
     funcs: dict[str, ir.Function] = field(default_factory=dict)
     extern_decls: dict[str, ir.Function] = field(default_factory=dict)
     constants: dict[tuple[bytes, int], ir.GlobalVariable] = field(default_factory=dict)
-    aggregate_results: set[str] = field(default_factory=set)
-    extern_names: set[str] = field(default_factory=set)
-    calm_callees: set[str] = field(default_factory=set)
+    callees: dict[str, Callee] = field(init=False)
     win64_slots: dict[str, int] = field(default_factory=dict)
     win64_pad: dict[str, int] = field(default_factory=dict)
 
@@ -63,29 +64,14 @@ class Runtime:
         self.names = symbol_names(self.program)
         if self.program.config.os == "windows" and self.program.config.arch == "x86_64":
             self.win64_slots, self.win64_pad = win64_tail_plan(self.program)
-        for fn in self.program.functions:
-            if fn.ret_slot is not None:
-                self.aggregate_results.add(fn.name)
-            if fn.never_suspends:
-                self.calm_callees.add(fn.name)
-        for ext in self.program.externs:
-            self.extern_names.add(ext.name)
-            if ext.returns_aggregate:
-                self.aggregate_results.add(ext.name)
+        self.callees = {
+            callee.name: callee
+            for callee in (*self.program.functions, *self.program.externs)
+        }
 
     def declare_functions(self) -> None:
         for fn in self.program.functions:
-            params: list[ir.Type] = []
-            if fn.ret_slot is not None:
-                params.append(PTR)
-            for pid in fn.param_locals:
-                decl = fn.locals[pid]
-                params.append(
-                    llvm_scalar(decl.layout.scalar)
-                    if decl.storage == "scalar"
-                    else agg_param_type(decl.layout)
-                )
-            params.extend([I64] * self.win64_pad.get(fn.name, 0))
+            params = param_types(fn) + [I64] * self.win64_pad.get(fn.name, 0)
             ret = llvm_return(fn.result_scalar)
             if fn.export is None:
                 params += stack_padding(params, self.program.config)
@@ -106,7 +92,7 @@ class Runtime:
             self.funcs[fn.name] = ir_fn
 
         for ext in self.program.externs:
-            params = [PTR] if ext.returns_aggregate else []
+            params: list[ir.Type] = [PTR] if ext.returns_aggregate else []
             for abi in ext.params:
                 params.append(
                     llvm_scalar(abi.valtype)
@@ -287,15 +273,23 @@ class Runtime:
             fn.calling_convention = "tailcc"
         return fn
 
-    def pad_win64_args(self, callee: str, values: list[ir.Value]) -> None:
-        pad = self.win64_pad.get(callee, 0)
-        if pad:
-            values.extend([I64(0)] * pad)
+    def call(
+        self, b: ir.IRBuilder, callee: str, values: list[ir.Value]
+    ) -> ir.CallInstr:
+        """A call of `callee` that its caller goes on after. On Win64, LLVM cannot
+        make a tail call of what takes arguments on the stack, and is told not
+        to try."""
+        tail = NO_TAIL if self.win64_slots.get(callee, 0) > 4 else False
+        return emit_call(b, self.funcs[callee], values, tail=tail)
 
-    def can_musttail(self, caller: str, callee: str) -> bool:
-        if not self.win64_slots:
-            return True
-        return max(4, self.win64_slots[callee]) <= max(4, self.win64_slots[caller])
-
-    def non_tail_marker(self, callee: str) -> bool | str:
-        return NO_TAIL if self.win64_slots.get(callee, 0) > 4 else False
+    def tail_call(
+        self, b: ir.IRBuilder, caller: str, callee: str, values: list[ir.Value]
+    ) -> ir.CallInstr:
+        """A call of `callee` that is the last thing `caller` does: one in
+        constant stack, but on Win64 where `callee` takes more of it."""
+        fits = not self.win64_slots or (
+            max(4, self.win64_slots[callee]) <= max(4, self.win64_slots[caller])
+        )
+        return emit_call(
+            b, self.funcs[callee], values, tail=MUST_TAIL if fits else NO_TAIL
+        )

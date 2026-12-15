@@ -1,7 +1,7 @@
 """LLVM primitive types, target data layouts, C ABI tables, and pure IR helpers."""
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 
 from llvmlite import ir
 
@@ -27,6 +27,7 @@ __all__ = [
     "NULL_PTR",
     "PTR",
     "VOID",
+    "Callee",
     "VoluteFunction",
     "agg_param_type",
     "alloca_opaque",
@@ -36,6 +37,7 @@ __all__ = [
     "c_param_attr",
     "c_param_type",
     "element_ptr",
+    "emit_call",
     "emit_counted_loop",
     "emit_inc_rc",
     "emit_inc_scalar_rc",
@@ -47,9 +49,12 @@ __all__ = [
     "llvm_scalar",
     "load_packed_value",
     "local_scalar",
+    "may_unwind",
     "pack_layouts",
     "padded",
+    "param_types",
     "primitive",
+    "returns_in_slot",
     "scalar_constant",
     "span_box",
     "span_data",
@@ -273,10 +278,39 @@ def llvm_return(vt: anf.ValType | None) -> ir.Type:
     return VOID if vt is None else SCALAR_LAYOUT[vt][0]
 
 
-def agg_param_slots(layout: anf.Layout) -> int:
-    word_bytes = min(layout.align, anf.PTR_SIZE)
-    assert layout.size > 0 and layout.size % word_bytes == 0
-    return layout.size // word_bytes
+type Callee = anf.Function | anf.ExternFunc
+
+
+def returns_in_slot(callee: Callee) -> bool:
+    """Whether a call of `callee` passes where its result goes."""
+    if isinstance(callee, anf.ExternFunc):
+        return callee.returns_aggregate
+    return callee.ret_slot is not None
+
+
+def may_unwind(callee: Callee) -> bool:
+    """Whether a call of `callee` needs a way to unwind: it may suspend its task."""
+    return isinstance(callee, anf.Function) and not callee.never_suspends
+
+
+def param_types(fn: anf.Function) -> list[ir.Type]:
+    """What `fn` takes: where its result goes, if that is a slot, then its
+    parameters."""
+    result = [PTR] if fn.ret_slot is not None else []
+    return [*result, *(param_type(fn.locals[pid]) for pid in fn.param_locals)]
+
+
+def param_type(decl: anf.LocalDecl) -> ir.Type:
+    if decl.storage == "scalar":
+        return llvm_scalar(decl.layout.scalar)
+    return agg_param_type(decl.layout)
+
+
+def argument_words(params: Sequence[ir.Type]) -> int:
+    """The words that arguments of `params` take: an aggregate is an array of them."""
+    return sum(
+        param.count if isinstance(param, ir.ArrayType) else 1 for param in params
+    )
 
 
 def has_result_drop(main_fn: anf.Function) -> bool:
@@ -303,12 +337,9 @@ def stack_padding(params: list[ir.Type], config: vocab.BuildConfig) -> list[ir.T
     if config.arch != "aarch64":
         return []
     floats = sum(isinstance(param, ir.FloatType | ir.DoubleType) for param in params)
-    words = sum(
-        param.count if isinstance(param, ir.ArrayType) else 1 for param in params
-    )
     if floats > 8:
         return [ir.ArrayType(I64, 9), I128]
-    return [I128] if words - floats > 8 else []
+    return [I128] if argument_words(params) - floats > 8 else []
 
 
 def padded(target: ir.Function, values: list[ir.Value]) -> list[ir.Value]:
@@ -322,10 +353,27 @@ def padded(target: ir.Function, values: list[ir.Value]) -> list[ir.Value]:
     ]
 
 
+def emit_call(
+    b: ir.IRBuilder,
+    target: ir.Function,
+    values: list[ir.Value],
+    *,
+    tail: bool | str = False,
+) -> ir.CallInstr:
+    """A call of `target` as it is declared."""
+    return b.call(
+        target,
+        padded(target, values),
+        cconv=target.calling_convention or None,
+        tail=tail,
+    )
+
+
 def agg_param_type(layout: anf.Layout) -> ir.Type:
     """Word-chunked LLVM array type for passing aggregates by value across `tailcc`."""
     word_bytes = min(layout.align, anf.PTR_SIZE)
-    return ir.ArrayType(ir.IntType(word_bytes * 8), agg_param_slots(layout))
+    assert layout.size > 0 and layout.size % word_bytes == 0
+    return ir.ArrayType(ir.IntType(word_bytes * 8), layout.size // word_bytes)
 
 
 def win64_tail_plan(program: anf.Program) -> tuple[dict[str, int], dict[str, int]]:
@@ -341,7 +389,7 @@ def win64_tail_plan(program: anf.Program) -> tuple[dict[str, int], dict[str, int
     for fn in program.functions:
         if fn.export is not None:
             continue
-        slots[fn.name] = win64_arg_slots(fn)
+        slots[fn.name] = argument_words(param_types(fn))
         edges[fn.name] = {
             stmt.callee
             for stmt in anf.statements(fn.body)
@@ -359,14 +407,6 @@ def win64_tail_plan(program: anf.Program) -> tuple[dict[str, int], dict[str, int
                 pad[name] = widest - slots[name]
                 slots[name] = widest
     return slots, pad
-
-
-def win64_arg_slots(fn: anf.Function) -> int:
-    total = 1 if fn.ret_slot is not None else 0
-    for pid in fn.param_locals:
-        decl = fn.locals[pid]
-        total += 1 if decl.storage == "scalar" else agg_param_slots(decl.layout)
-    return total
 
 
 def strongly_connected_components(

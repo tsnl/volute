@@ -19,7 +19,6 @@ from .llvm_abi import (
     emit_inc_scalar_rc,
     load_packed_value,
     pack_layouts,
-    padded,
     span_box,
 )
 from .llvm_rt import Runtime
@@ -314,18 +313,10 @@ class RcEmitter:
         fn = self.rt.internal_fn(name, [PTR], tailcc=False, nounwind=False)
         self.task_entry_thunks[key] = fn
         b = ir.IRBuilder(fn.append_basic_block("entry"))
-        target = self.rt.funcs[entry_fn]
-        cconv = target.calling_convention or None
         args: list[ir.Value] = []
         if not body_layout.zero_size:
             args.append(load_packed_value(b, fn.args[0], body_layout))
-        self.rt.pad_win64_args(entry_fn, args)
-        b.call(
-            target,
-            padded(target, args),
-            cconv=cconv,
-            tail=self.rt.non_tail_marker(entry_fn),
-        )
+        self.rt.call(b, entry_fn, args)
         b.ret_void()
         return fn
 
@@ -347,14 +338,7 @@ class RcEmitter:
             for lay, off in zip(arg_layouts, offsets, strict=True)
         ]
         call_args.append(cont_ptr)
-        self.rt.pad_win64_args(callee, call_args)
-        target = self.rt.funcs[callee]
-        b.call(
-            target,
-            padded(target, call_args),
-            cconv=target.calling_convention or None,
-            tail=self.rt.non_tail_marker(callee),
-        )
+        self.rt.call(b, callee, call_args)
         b.ret_void()
         return fn
 
