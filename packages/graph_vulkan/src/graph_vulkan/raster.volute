@@ -21,17 +21,8 @@ import {
 # image to the buffer of its value.
 #
 # A way of drawing corners that are `V`s: the shaders, as SPIR-V, that work
-# out a corner and a pixel, and how far apart the corners are and where each
-# input of the vertex shader is in one. `name` tells one way from another in
-# a program.
-Drawing (V: Type) = struct {
-  name: Text,
-  vertex: Span(u32),
-  fragment: Span(u32),
-  stride: u32,
-  inputs: Span(vulkan.VertexInputAttributeDescription),
-  of: Phantom(V),
-};
+# out a corner and a pixel. `name` tells one way from another in a program.
+Drawing (V: Type) = struct { name: Text, vertex: Span(u32), fragment: Span(u32), of: Phantom(V) };
 
 # A way of drawing with these shaders, whose vertex shader takes a field of
 # `V` for each of its inputs in order.
@@ -39,8 +30,6 @@ drawing (V: Type, name: Text, vertex: Span(u32), fragment: Span(u32)) Drawing(V)
   name = name,
   vertex = vertex,
   fragment = fragment,
-  stride = u32(reflect.size_of(V)),
-  inputs = inputs_of(reflect.of(V)),
   of = phantom,
 };
 
@@ -301,11 +290,11 @@ pipeline_of [V: Type] (gpu: Gpu, how: Drawing(V)) {IO} vulkan.Pipeline = (
               vertex_binding_descriptions = vulkan.only(
                 vulkan.VertexInputBindingDescription {
                   binding = 0,
-                  stride = how.stride,
+                  stride = u32(reflect.size_of(V)),
                   input_rate = vulkan.vertex_input_rate_vertex,
                 },
               ),
-              vertex_attribute_descriptions = how.inputs,
+              vertex_attribute_descriptions = inputs_of(reflect.of(V)),
             },
           ),
           input_assembly_state = vulkan.only(
