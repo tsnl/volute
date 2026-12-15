@@ -1,0 +1,8 @@
+# An array has elements and no fields: `index_of` finds no field in it, not
+# even by the empty name.
+
+import {
+  std.reflect
+}
+
+main () {IO} = print(fmt("{}\n", reflect.index_of(Arr(f32, 3), "")));

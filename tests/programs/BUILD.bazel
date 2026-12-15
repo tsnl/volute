@@ -83,6 +83,7 @@ ERRORS = {
     "effects/06": "type-mismatch",
     "std_reflect/04": "missing-field",
     "std_reflect/05": "invalid-conversion",
+    "std_reflect/06": "missing-field",
 }
 
 # A program prints exactly its .out file and leaks nothing, or, without one,

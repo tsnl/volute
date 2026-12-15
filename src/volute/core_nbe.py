@@ -1462,7 +1462,8 @@ def fold_intrinsic(primitive: Supplied, arguments: tuple[Value, ...]) -> Value |
             type_,
             MakeValue(fields=(Lit(value=bytes() as wanted),)),
         ) if (made := made_of(type_)) is not None:
-            names = [name.encode() for name, _ in made.parts]
+            fields = made.parts if made.kind == A_STRUCT else ()
+            names = [name.encode() for name, _ in fields]
             if wanted not in names:
                 raise StaticTrap(
                     f"{describe(type_)} has no field {wanted.decode('utf-8', 'replace')}",
