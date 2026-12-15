@@ -39,16 +39,20 @@ main () {IO} = (
   # Each level of its texture of 256 texels or more keeps as much as the
   # picture does, to the 2% that BC3's alpha allows, as the picture's own
   # level of 16 by 16 does not.
-  card = scene(dotted(), [0.0, 0.0, 0.0]).textures[2];
+  textures = scene(textured(), [0.0, 0.0, 0.0]).textures;
   wanted = images.coverage(dots(), 128);
   levels = images.mipmapped(dots(), true);
   span.each(
     span.build(span.len(levels), lambda (index: usize) => index),
     lambda (index: usize) => (
       width = levels[index].width;
-      if (width < 16) () else print(fmt("{}x{}: {} {}\n", width, width, is_near(decoded_coverage(card.levels[index], width), wanted), is_near(images.coverage(levels[index], 128), wanted)))
+      if (width < 16) () else print(fmt("{}x{}: {} {}\n", width, width, is_near(decoded_coverage(textures[2].levels[index], width), wanted), is_near(images.coverage(levels[index], 128), wanted)))
     ),
-  )
+  );
+  # Its metallic-roughness holds the picture's green and blue, and its normals
+  # are made a length of 1 at each level: (200, 200, 255) is (184, 184), and
+  # the mean of it and (128, 128, 255), (164, 164, 255), is (161, 161).
+  print(fmt("metallic-roughness: {}\nnormals: {}\n", highest(textures[3]), highest(textures[4])))
 );
 
 # The files that the models are in. quads.gltf names its second picture by
@@ -256,8 +260,10 @@ plain (alpha: Alpha, double_sided: bool) gltf.Material = gltf.Material {
   emissive_texture = Option(usize).None,
 };
 
-# One card of `dots` at half their alpha, cut at a quarter.
-dotted () Model = Model {
+# One card: its base colour `dots` at half their alpha, cut at a quarter,
+# its metallic-roughness a texel of red 10, green 200 and blue 50, and its
+# normals a texel of (200, 200, 255) beside one of (128, 128, 255).
+textured () Model = Model {
   placed = scattered(span.only(plain(Alpha.Opaque, false)), 1).placed,
   materials = span.only(
     gltf.Material {
@@ -269,13 +275,13 @@ dotted () Model = Model {
       alpha = Alpha.Mask { cutoff = 0.25 },
       double_sided = false,
       base_color_texture = Option(usize).Some { value = 0 },
-      metallic_roughness_texture = Option(usize).None,
-      normal_texture = Option(usize).None,
+      metallic_roughness_texture = Option(usize).Some { value = 1 },
+      normal_texture = Option(usize).Some { value = 2 },
       emissive_texture = Option(usize).None,
     },
   ),
-  textures = span.only(gltf.Texture { image = 0, wrap_s = Wrap.Repeat, wrap_t = Wrap.Repeat }),
-  images = span.only(dots()),
+  textures = span.build(3, lambda (image: usize) => gltf.Texture { image = image, wrap_s = Wrap.Repeat, wrap_t = Wrap.Repeat }),
+  images = array.span([dots(), Image(u8) { width = 1, height = 1, channels = 4, samples = array.span([the(u8, 10), 200, 50, 255]) }, Image(u8) { width = 2, height = 1, channels = 4, samples = array.span([the(u8, 200), 200, 255, 255, 128, 128, 255, 255]) }]),
   cameras = span.empty(),
 };
 
@@ -311,8 +317,11 @@ random (seed: u32) f32 = (
 );
 
 #
-# BC3 alpha
+# Blocks
 #
+# The highest of each channel in the first BC5 block of each level.
+highest (it: Texture) Text = text.joined(span.map(it.levels, lambda (level: Span(u8)) => fmt("{} {}", level[0], level[8])), ", ");
+
 # The share of the texels of a level of BC3 blocks, `width` texels wide and
 # a whole number of blocks high, whose alpha is 128 or more.
 decoded_coverage (level: Span(u8), width: usize) f32 = (

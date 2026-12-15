@@ -55,3 +55,5 @@ nothing
 64x64: true true
 32x32: true true
 16x16: true false
+metallic-roughness: 200 50
+normals: 184 184, 161 161
