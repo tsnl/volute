@@ -180,21 +180,28 @@ class RcEmitter:
                 return None
         return None
 
-    def _has_side_effect_drop(self, plan: anf.RcPlan | None, seen: set[int]) -> bool:
-        """Return True if dropping `plan` may invoke a host-provided release callback."""
+    def _has_side_effect_drop(
+        self, plan: anf.RcPlan | None, seen: set[tuple[str, int]]
+    ) -> bool:
+        """Return True if dropping `plan` may invoke a host-provided release
+        callback. A box or a span already `seen` is one the walk is inside of,
+        as a type that holds itself is."""
         match plan:
             case None | anf.RcReuse():
                 return False
             case anf.RcHandle():
                 return True
             case anf.RcArc(box_id=bid):
-                if bid in seen:
+                if ("box", bid) in seen:
                     return False
-                seen.add(bid)
+                seen.add(("box", bid))
                 return self._has_side_effect_drop(
                     self.rt.program.boxes[bid].payload.rc, seen
                 )
             case anf.RcSpan(span_id=sid):
+                if ("span", sid) in seen:
+                    return False
+                seen.add(("span", sid))
                 return self._has_side_effect_drop(
                     self.rt.program.span_bufs[sid].element.rc, seen
                 )

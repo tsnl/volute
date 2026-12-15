@@ -1,0 +1,20 @@
+# A type that holds a span of itself, kept in a box after a counted pointer.
+# Dropping the box asks whether dropping the span may call into the host,
+# which walks into the span's element and so into the span again.
+
+Tree = enum { Leaf { value: i32 }, Branch { children: Span(Tree) } };
+
+Holder = struct { count: Arc(i32), tree: Span(Tree) };
+
+total (tree: Tree) i32 = match (tree) {
+  Tree.Leaf { value } => value,
+  Tree.Branch { children } => summed(children, 0, 0),
+};
+
+summed (trees: Span(Tree), index: usize, sum: i32) i32 = if (index >= span.len(trees)) sum else summed(trees, index + 1, sum + total(trees[index]));
+
+main () {IO} = (
+  leaves = span.alloc(3, Tree.Leaf { value = 2 });
+  holder = arc.new(Holder { count = arc.new(1), tree = span.alloc(2, Tree.Branch { children = leaves }) });
+  print(fmt("{} {}\n", arc.get(arc.get(holder).count), summed(arc.get(holder).tree, 0, 0)))
+);
