@@ -1,10 +1,9 @@
-"""Syntax tree nodes for Volute.
+"""Abstract syntax tree datatypes for Volute (`ast.Program`).
 
-A file is a list of bindings, and everything else is an expression: a
-function, a function type, a struct and an enum are all values. `parser.py`
-desugars blocks, `x:f(a)` calls and `derive` while it builds this tree.
-Formatting works directly from the Tree-sitter CST (`formatter.py`), so
-nothing here carries comments or formatting metadata.
+A file is a list of bindings, and everything else is an expression: a function,
+a function type, a struct and an enum are all values. Formatting works directly
+from the Tree-sitter CST (`cst.py`, `formatter.py`), so nothing here carries
+comments or formatting metadata.
 """
 
 from collections.abc import Mapping
@@ -102,11 +101,11 @@ class CfgPredicate:
 @dataclass(frozen=True, kw_only=True)
 class Import:
     """The names brought in from a module, or the module itself under its
-    last name when `names` is `None`."""
+    last name when `filter_names` is `None`."""
 
     loc: Loc
     module: str
-    names: tuple[str, ...] | None = None
+    filter_names: tuple[str, ...] | None = None
     cfgs: tuple[CfgPredicate, ...] = ()
 
 

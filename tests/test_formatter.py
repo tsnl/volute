@@ -6,9 +6,9 @@ from pathlib import Path
 from typing import cast
 
 from tests.helpers import run_cli
-from volute import ast, source
+from volute import ast, ast_gen, source
+from volute.cst_gen import Parser
 from volute.formatter import format_source
-from volute.parser import Parser
 
 __all__ = ["FormatterTests"]
 
@@ -547,7 +547,7 @@ def format_text(text: str) -> str:
 
 
 def parse(text: str, path: Path = Path("test.volute")) -> ast.File:
-    return parser.parse(source.File(path, text))
+    return ast_gen.lower_file(parser.parse(source.File(path, text)))
 
 
 def without_locations(value: object) -> object:

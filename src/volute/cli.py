@@ -9,13 +9,23 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from pprint import pformat
-from typing import cast
+from typing import assert_never, cast
 
-from . import elaborator, formatter, llvm, mir, perceus, tir, vocab
+from . import (
+    anf_gen,
+    ast_gen,
+    core_gen,
+    cst,
+    cst_gen,
+    formatter,
+    llvm_gen,
+    modules,
+    mono_gen,
+    vocab,
+)
 from .excepts import InternalError, UserError
-from .parser import Package, Parser, make_ts_parser
 
-__all__ = ["main", "run"]
+__all__ = ["main"]
 
 
 #
@@ -25,10 +35,6 @@ __all__ = ["main", "run"]
 
 def main() -> None:
     """Entry point for the `volute` CLI."""
-    run(with_large_stack=True)
-
-
-def run(*, with_large_stack: bool = False) -> None:
     # `bazel run` starts a program among its runfiles; work where it was asked.
     if workdir := os.environ.get("BUILD_WORKING_DIRECTORY"):
         os.chdir(workdir)
@@ -37,12 +43,11 @@ def run(*, with_large_stack: bool = False) -> None:
     try:
         match args:
             case CompileArgs():
-                if with_large_stack:
-                    run_with_large_stack(lambda: run_compiler(Parser(), args))
-                else:
-                    run_compiler(Parser(), args)
+                run_with_large_stack(lambda: run_compiler(cst_gen.Parser(), args))
             case FormatArgs():
                 run_format(args)
+            case _:
+                assert_never(args)
     except UserError as error:
         args_parser.exit(1, f"{error}\n")
     except InternalError as error:
@@ -56,22 +61,28 @@ def run(*, with_large_stack: bool = False) -> None:
 #
 
 
-def run_compiler(parser: Parser, args: CompileArgs) -> None:
+def run_compiler(parser: cst_gen.Parser, args: CompileArgs) -> None:
     """Write `<output>.ast`, `<output>.ll`, `<output>_ffi.c` and `<output>.h`."""
-    parsed = parser.parse_program(
+    concrete = parser.parse_program(
         args.path, args.dependencies, args.packages, args.config
     )
+    parsed = ast_gen.lower(concrete)
     entry_file = parsed.modules[parsed.entry]
-    checked = elaborator.elaborate(parsed, args.entry)
-    unit = llvm.emit(perceus.apply(mir.lower(tir.specialize(checked))))
     write_output(args.output, ".ast", pformat(entry_file, sort_dicts=False) + "\n")
+
+    graph = modules.resolve(parsed)
+    checked = core_gen.elaborate(parsed, graph, args.entry)
+    specialized = mono_gen.specialize(checked)
+    lowered = anf_gen.lower(specialized)
+
+    unit = llvm_gen.emit(lowered)
     write_output(args.output, ".ll", unit.ir)
     write_output(args.output, "_ffi.c", unit.ffi)
     write_output(args.output, ".h", unit.header)
 
 
 def run_format(args: FormatArgs) -> None:
-    changed = formatter.format_files(args.paths, make_ts_parser(), check=args.check)
+    changed = formatter.format_files(args.paths, cst.make_ts_parser(), check=args.check)
     if args.check and changed:
         for path in changed:
             print(path)
@@ -94,13 +105,20 @@ def run_with_large_stack(action: Callable[[], None]) -> None:
     previous_stack = threading.stack_size()
     sys.setrecursionlimit(max(previous_limit, RECURSION_LIMIT))
     try:
-        thread = make_large_stack_thread(action)
-        if thread is None:
+        if not set_thread_stack_size():
             action()
             return
         outcome: list[BaseException] = []
-        target = thread
-        target(outcome)
+
+        def guarded() -> None:
+            try:
+                action()
+            except BaseException as error:
+                outcome.append(error)
+
+        thread = threading.Thread(target=guarded)
+        thread.start()
+        thread.join()
         if outcome:
             raise outcome[0]
     finally:
@@ -109,28 +127,14 @@ def run_with_large_stack(action: Callable[[], None]) -> None:
             threading.stack_size(previous_stack)
 
 
-def make_large_stack_thread(
-    action: Callable[[], None],
-) -> Callable[[list[BaseException]], None] | None:
+def set_thread_stack_size() -> bool:
     for size in STACK_SIZES:
         try:
             threading.stack_size(size)
         except ValueError:
             continue
-
-        def runner(outcome: list[BaseException]) -> None:
-            def guarded() -> None:
-                try:
-                    action()
-                except BaseException as error:
-                    outcome.append(error)
-
-            t = threading.Thread(target=guarded)
-            t.start()
-            t.join()
-
-        return runner
-    return None
+        return True
+    return False
 
 
 #
@@ -147,7 +151,7 @@ class CompileArgs:
     entry: str
     output: Path
     dependencies: tuple[str, ...]
-    packages: Mapping[str, Package]
+    packages: Mapping[str, cst_gen.Package]
     config: vocab.BuildConfig
 
     @staticmethod
@@ -186,10 +190,10 @@ class FormatArgs:
         return FormatArgs(paths=paths, check=cast(bool, args.check))
 
 
-def named_package(written: list[str]) -> tuple[str, Package]:
+def named_package(written: list[str]) -> tuple[str, cst_gen.Package]:
     match written:
         case [name, root, *dependencies]:
-            return name, Package(Path(root), tuple(dependencies))
+            return name, cst_gen.Package(Path(root), tuple(dependencies))
         case _:
             raise ValueError(
                 "--package takes a name, then the directory of its modules, then"

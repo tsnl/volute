@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from tests.helpers import compile_text, elaborate_text, main_program
-from volute import formatter, llvm, parser, source, vocab
+from volute import ast_gen, cst_gen, formatter, llvm_gen, source, vocab
 from volute.excepts import UserError
 
 __all__ = ["CoroutineTests"]
@@ -38,7 +38,9 @@ class CoroutineTests(unittest.TestCase):
             formatted,
         )
         # Parse roundtrip
-        parsed = parser.Parser().parse(source.File(Path("coro.volute"), formatted))
+        parsed = ast_gen.lower_file(
+            cst_gen.Parser().parse(source.File(Path("coro.volute"), formatted))
+        )
         self.assertTrue(parsed.bindings)
 
         # `await` calls a function whose last parameter is a `Cont(T)` and
@@ -70,7 +72,7 @@ class CoroutineTests(unittest.TestCase):
                 compute = lambda (x: i32) i32 => leaf(x) * 2;
                 """),
         )
-        ir_text = llvm.emit(compile_text(src)).ir
+        ir_text = llvm_gen.emit(compile_text(src)).ir
         # A function that never awaits, and calls none that does, carries no
         # landing pad and no personality pointer.
         compute_ir = ir_text.split('define internal tailcc i32 @"volute_compute"')[
@@ -94,7 +96,7 @@ class CoroutineTests(unittest.TestCase):
                 """),
         )
         held_ir = (
-            llvm.emit(compile_text(suspending))
+            llvm_gen.emit(compile_text(suspending))
             .ir.split('define internal tailcc i32 @"volute_held"')[1]
             .split("\n}\n")[0]
         )
@@ -105,7 +107,7 @@ class CoroutineTests(unittest.TestCase):
         win_src = main_program(
             "task.run(task.start(lambda () {IO} => (), task.default_stack_size))"
         )
-        win_ir = llvm.emit(
+        win_ir = llvm_gen.emit(
             compile_text(
                 win_src,
                 vocab.BuildConfig(
@@ -224,7 +226,7 @@ class CoroutineTests(unittest.TestCase):
         self.assertFalse(by_name["run_helper"].never_suspends)
         self.assertFalse(by_name["outer"].never_suspends)
         outer_ir = (
-            llvm.emit(nested)
+            llvm_gen.emit(nested)
             .ir.split('define internal tailcc void @"volute_outer"')[1]
             .split("\n}\n")[0]
         )

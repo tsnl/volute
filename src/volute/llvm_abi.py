@@ -1,0 +1,706 @@
+"""LLVM primitive types, target data layouts, C ABI tables, and pure IR helpers."""
+
+import re
+from collections.abc import Callable, Mapping
+
+from llvmlite import ir
+
+from . import anf, vocab
+from .excepts import InternalError, UserError
+from .source import Loc
+
+__all__ = [
+    "C_SCALAR_TYPES",
+    "DATA_LAYOUTS",
+    "F32",
+    "F64",
+    "HOST_REF_HEADER",
+    "HOST_REF_SIZE",
+    "I1",
+    "I8",
+    "I32",
+    "I64",
+    "LP_TY",
+    "MEM_TYPES",
+    "MUST_TAIL",
+    "NO_TAIL",
+    "NULL_PTR",
+    "PTR",
+    "VOID",
+    "VoluteFunction",
+    "agg_param_type",
+    "alloca_opaque",
+    "byte_gep",
+    "c_abi_tag",
+    "c_extern_type",
+    "c_param_attr",
+    "c_param_type",
+    "element_ptr",
+    "emit_counted_loop",
+    "emit_inc_rc",
+    "emit_inc_scalar_rc",
+    "emit_unary",
+    "has_result_drop",
+    "incompatible_extern",
+    "int_width",
+    "llvm_return",
+    "llvm_scalar",
+    "load_packed_value",
+    "local_scalar",
+    "pack_layouts",
+    "padded",
+    "primitive",
+    "scalar_constant",
+    "span_box",
+    "span_data",
+    "span_len",
+    "stack_padding",
+    "symbol_names",
+    "validate_link_name",
+    "win64_tail_plan",
+]
+
+
+#
+# Public API
+#
+
+
+I1 = ir.IntType(1)
+I8 = ir.IntType(8)
+I16 = ir.IntType(16)
+I32 = ir.IntType(32)
+I64 = ir.IntType(64)
+I128 = ir.IntType(128)
+F32 = ir.FloatType()
+F64 = ir.DoubleType()
+VOID = ir.VoidType()
+PTR = ir.PointerType()
+NULL_PTR = ir.Constant(PTR, None)
+
+SCALAR_LAYOUT: Mapping[anf.ValType, tuple[ir.Type, int]] = {
+    "i1": (I1, 1),
+    "i8": (I8, 1),
+    "i16": (I16, 2),
+    "i32": (I32, 4),
+    "i64": (I64, 8),
+    "f32": (F32, 4),
+    "f64": (F64, 8),
+    "ptr": (PTR, anf.PTR_SIZE),
+}
+
+MEM_TYPES: Mapping[vocab.PrimitiveType, tuple[ir.Type, int]] = {
+    "bool": (I8, 1),
+    "i8": (I8, 1),
+    "u8": (I8, 1),
+    "i16": (I16, 2),
+    "u16": (I16, 2),
+    "i32": (I32, 4),
+    "u32": (I32, 4),
+    "i64": (I64, 8),
+    "u64": (I64, 8),
+    "usize": (I64, 8),
+    "f32": (F32, 4),
+    "f64": (F64, 8),
+}
+
+C_SCALAR_TYPES: Mapping[anf.ValType | None, str] = {
+    None: "void",
+    "i1": "bool",
+    "i8": "uint8_t",
+    "i16": "uint16_t",
+    "i32": "uint32_t",
+    "i64": "uint64_t",
+    "f32": "float",
+    "f64": "double",
+    "ptr": "void *",
+}
+
+C_PRIM_TYPES: Mapping[vocab.PrimitiveType, str] = {
+    "bool": "bool",
+    "i8": "int8_t",
+    "u8": "uint8_t",
+    "i16": "int16_t",
+    "u16": "uint16_t",
+    "i32": "int32_t",
+    "u32": "uint32_t",
+    "i64": "int64_t",
+    "u64": "uint64_t",
+    "usize": "size_t",
+    "f32": "float",
+    "f64": "double",
+}
+
+DATA_LAYOUTS: Mapping[tuple[vocab.Os, vocab.Arch], str] = {
+    (
+        "linux",
+        "x86_64",
+    ): "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
+    ("linux", "aarch64"): "e-m:e-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128",
+    ("macos", "aarch64"): "e-m:o-i64:64-i128:128-n32:64-S128",
+    (
+        "windows",
+        "x86_64",
+    ): "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
+    ("windows", "aarch64"): "e-m:w-p:64:64-i32:32-i64:64-i128:128-n32:64-S128",
+}
+
+C_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+C_KEYWORDS: frozenset[str] = frozenset(
+    (
+        "auto",
+        "break",
+        "case",
+        "char",
+        "const",
+        "continue",
+        "default",
+        "do",
+        "double",
+        "else",
+        "enum",
+        "extern",
+        "float",
+        "for",
+        "goto",
+        "if",
+        "inline",
+        "int",
+        "long",
+        "register",
+        "restrict",
+        "return",
+        "short",
+        "signed",
+        "sizeof",
+        "static",
+        "struct",
+        "switch",
+        "typedef",
+        "union",
+        "unsigned",
+        "void",
+        "volatile",
+        "while",
+        "_Alignas",
+        "_Alignof",
+        "_Atomic",
+        "_Bool",
+        "_Complex",
+        "_Generic",
+        "_Imaginary",
+        "_Noreturn",
+        "_Static_assert",
+        "_Thread_local",
+    )
+)
+
+RESERVED_LINK_NAMES: frozenset[str] = frozenset(
+    (
+        "main",
+        "volute_main",
+        "volute_main_result_drop",
+        "volute_run",
+        "volute_alloc",
+        "volute_free",
+        "volute_release_host_ref",
+        "volute_report_leaks",
+        "volute_fiber_suspend",
+        "volute_task_start",
+        "volute_task_run",
+        "volute_cont_resume",
+        "volute_cont_bind",
+        "volute_cont_drop",
+        "VoluteHostRef",
+        "VoluteSpan",
+        "__gcc_personality_v0",
+        "__gcc_personality_seh0",
+    )
+)
+
+RESERVED_LINK_PREFIXES: tuple[str, ...] = (
+    "volute_ffi_",
+    "volute_const_",
+    "volute_retain_",
+    "volute_drop_",
+    "volute_ext_",
+    "volute_c_drop_",
+    "volute_task_entry_",
+    "volute_await_thunk_",
+)
+
+HOST_REF_SIZE = anf.PTR_SIZE * 2
+HOST_REF_HEADER = anf.PTR_SIZE
+LP_TY = ir.LiteralStructType([PTR, I32])
+
+# LLVM refuses a `musttail` call it cannot make in constant stack, where a
+# `tail` call quietly becomes an ordinary one.
+MUST_TAIL = "musttail"
+NO_TAIL = "notail"
+
+
+class VoluteFunction(ir.Function):
+    """`ir.Function` subclass emitting stack-probe and personality attributes."""
+
+    personality: str | None = None
+    probe_stack: bool = False
+
+    def descr_prototype(self, buf: list[str]) -> None:
+        super().descr_prototype(buf)
+        if not self.blocks:
+            return
+        extra = ""
+        if self.probe_stack:
+            extra += ' "probe-stack"="inline-asm"'
+        if self.personality:
+            extra += f' personality ptr @"{self.personality}"'
+        if extra:
+            buf[-1] = buf[-1].rstrip("\n") + extra + "\n"
+
+
+#
+# ABI, layout, and IR helpers
+#
+
+
+def llvm_scalar(vt: anf.ValType | None) -> ir.Type:
+    assert vt is not None
+    return SCALAR_LAYOUT[vt][0]
+
+
+def llvm_return(vt: anf.ValType | None) -> ir.Type:
+    return VOID if vt is None else SCALAR_LAYOUT[vt][0]
+
+
+def agg_param_slots(layout: anf.Layout) -> int:
+    word_bytes = min(layout.align, anf.PTR_SIZE)
+    assert layout.size > 0 and layout.size % word_bytes == 0
+    return layout.size // word_bytes
+
+
+def has_result_drop(main_fn: anf.Function) -> bool:
+    """Whether the entry gives its caller a result to let go of."""
+    return not main_fn.returns_never and (
+        main_fn.ret_slot is not None or main_fn.result_rc is not None
+    )
+
+
+def stack_padding(params: list[ir.Type], config: vocab.BuildConfig) -> list[ir.Type]:
+    """What ends a `tailcc` function's parameters on AArch64, for those that go
+    on the stack.
+
+    The function pops its stack arguments rounded up to 16 bytes, and may write
+    all of that when it tail-calls another. On AArch64, LLVM has an ordinary
+    call reserve only what the arguments take, so where that is an odd number
+    of words, the last word the callee writes is the caller's nearest local.
+
+    An `i128` goes on the stack at a multiple of 16 bytes, so one that comes
+    last leaves no such word. Parameters that fit AArch64's eight registers of
+    either kind use no stack and need none. Where it is the floats that do not
+    fit, nine words that no register takes send the `i128` to the stack too.
+    """
+    if config.arch != "aarch64":
+        return []
+    floats = sum(isinstance(param, ir.FloatType | ir.DoubleType) for param in params)
+    words = sum(
+        param.count if isinstance(param, ir.ArrayType) else 1 for param in params
+    )
+    if floats > 8:
+        return [ir.ArrayType(I64, 9), I128]
+    return [I128] if words - floats > 8 else []
+
+
+def padded(target: ir.Function, values: list[ir.Value]) -> list[ir.Value]:
+    """`values`, and nothing in particular for the padding `target` takes after them."""
+    return [
+        *values,
+        *(
+            ir.Constant(param, ir.Undefined)
+            for param in target.ftype.args[len(values) :]
+        ),
+    ]
+
+
+def agg_param_type(layout: anf.Layout) -> ir.Type:
+    """Word-chunked LLVM array type for passing aggregates by value across `tailcc`."""
+    word_bytes = min(layout.align, anf.PTR_SIZE)
+    return ir.ArrayType(ir.IntType(word_bytes * 8), agg_param_slots(layout))
+
+
+def win64_tail_plan(program: anf.Program) -> tuple[dict[str, int], dict[str, int]]:
+    """Plan Win64 `tailcc` slot counts and cyclic SCC padding.
+
+    LLVM's Win64 prologue cannot shift the return address for a `tailcc` callee
+    that takes more stack slots than its caller (`> 4` register slots). Padding
+    each multi-function tail-call cycle to its widest member keeps every cycle
+    a `musttail` jump in O(1) stack.
+    """
+    slots: dict[str, int] = {}
+    edges: dict[str, set[str]] = {}
+    for fn in program.functions:
+        if fn.export is not None:
+            continue
+        slots[fn.name] = win64_arg_slots(fn)
+        edges[fn.name] = tail_callees(fn.body)
+    pad: dict[str, int] = {}
+    for scc in strongly_connected_components(edges):
+        if len(scc) < 2:
+            continue
+        widest = max(slots[name] for name in scc)
+        if widest <= 4:
+            continue
+        for name in scc:
+            if slots[name] < widest:
+                pad[name] = widest - slots[name]
+                slots[name] = widest
+    return slots, pad
+
+
+def win64_arg_slots(fn: anf.Function) -> int:
+    total = 1 if fn.ret_slot is not None else 0
+    for pid in fn.param_locals:
+        decl = fn.locals[pid]
+        total += 1 if decl.storage == "scalar" else agg_param_slots(decl.layout)
+    return total
+
+
+def tail_callees(stmts: tuple[anf.Stmt, ...]) -> set[str]:
+    callees: set[str] = set()
+    for stmt in stmts:
+        match stmt:
+            case anf.TailCall(callee=callee):
+                callees.add(callee)
+            case anf.If(then=then, otherwise=otherwise):
+                callees.update(tail_callees(then))
+                callees.update(tail_callees(otherwise))
+            case _:
+                pass
+    return callees
+
+
+def strongly_connected_components(
+    edges: dict[str, set[str]],
+) -> list[list[str]]:
+    index_by_node: dict[str, int] = {}
+    lowlink: dict[str, int] = {}
+    on_stack: set[str] = set()
+    stack: list[str] = []
+    sccs: list[list[str]] = []
+    next_index = 0
+
+    def visit(node: str) -> None:
+        nonlocal next_index
+        index_by_node[node] = next_index
+        lowlink[node] = next_index
+        next_index += 1
+        stack.append(node)
+        on_stack.add(node)
+        for nxt in edges.get(node, ()):
+            if nxt not in edges:
+                continue
+            if nxt not in index_by_node:
+                visit(nxt)
+                lowlink[node] = min(lowlink[node], lowlink[nxt])
+            elif nxt in on_stack:
+                lowlink[node] = min(lowlink[node], index_by_node[nxt])
+        if lowlink[node] == index_by_node[node]:
+            component: list[str] = []
+            while True:
+                member = stack.pop()
+                on_stack.remove(member)
+                component.append(member)
+                if member == node:
+                    break
+            sccs.append(component)
+
+    for node in edges:
+        if node not in index_by_node:
+            visit(node)
+    return sccs
+
+
+def local_scalar(decl: anf.LocalDecl) -> tuple[ir.Type, int]:
+    assert decl.storage == "scalar" and decl.layout.scalar is not None
+    return SCALAR_LAYOUT[decl.layout.scalar]
+
+
+def opaque(val: ir.Value) -> ir.Value:
+    val.type = PTR
+    return val
+
+
+def alloca_opaque(
+    b: ir.IRBuilder, ty: ir.Type, align: int, name: str
+) -> ir.AllocaInstr:
+    al = b.alloca(ty, name=name)
+    al.align = align
+    al.type = PTR
+    return al
+
+
+def byte_gep(b: ir.IRBuilder, base: ir.Value, offset: int) -> ir.Value:
+    return (
+        base
+        if offset == 0
+        else opaque(b.gep(base, [I64(offset)], inbounds=True, source_etype=I8))
+    )
+
+
+def element_ptr(
+    b: ir.IRBuilder, base: ir.Value, index: ir.Value, stride: int
+) -> ir.Value:
+    return opaque(
+        b.gep(base, [b.mul(index, I64(stride))], inbounds=True, source_etype=I8)
+    )
+
+
+def pack_layouts(
+    layouts: tuple[anf.Layout, ...],
+) -> tuple[tuple[int, ...], int, int]:
+    offsets: list[int] = []
+    offset, max_align = 0, 1
+    for lay in layouts:
+        offset = anf.align_up(offset, lay.align)
+        offsets.append(offset)
+        offset += lay.size
+        max_align = max(max_align, lay.align)
+    total = anf.align_up(offset, max_align) if offset else 0
+    return tuple(offsets), total, max_align
+
+
+def span_data(b: ir.IRBuilder, span: ir.Value) -> ir.Value:
+    return b.load(span, typ=PTR, align=anf.PTR_SIZE)
+
+
+def span_len(b: ir.IRBuilder, span: ir.Value) -> ir.Value:
+    return b.load(byte_gep(b, span, anf.PTR_SIZE), typ=I64, align=anf.PTR_SIZE)
+
+
+def span_box(b: ir.IRBuilder, span: ir.Value) -> ir.Value:
+    return b.load(byte_gep(b, span, anf.PTR_SIZE * 2), typ=PTR, align=anf.PTR_SIZE)
+
+
+def emit_counted_loop(
+    fn: ir.Function,
+    b: ir.IRBuilder,
+    count: ir.Value,
+    body: Callable[[ir.Value], object],
+) -> None:
+    """Emit `body(index)` for each index below `count`, and leave `b` after the loop."""
+    entry = b.block
+    assert entry is not None
+    loop_bb = fn.append_basic_block("loop")
+    body_bb = fn.append_basic_block("loop_body")
+    after_bb = fn.append_basic_block("loop_end")
+    b.branch(loop_bb)
+    b.position_at_end(loop_bb)
+    index = b.phi(I64, name="i")
+    index.add_incoming(I64(0), entry)
+    b.cbranch(b.icmp_unsigned("<", index, count), body_bb, after_bb)
+    b.position_at_end(body_bb)
+    body(index)
+    latch = b.block
+    assert latch is not None
+    index.add_incoming(b.add(index, I64(1)), latch)
+    b.branch(loop_bb)
+    b.position_at_end(after_bb)
+
+
+def load_packed_value(b: ir.IRBuilder, ptr: ir.Value, layout: anf.Layout) -> ir.Value:
+    """Load a Volute value from its natural C memory representation into an SSA value."""
+    if layout.scalar == "ptr":
+        return b.load(ptr, typ=PTR, align=anf.PTR_SIZE)
+    if layout.prim is not None:
+        mem_ty, align = MEM_TYPES[layout.prim]
+        raw = b.load(ptr, typ=mem_ty, align=align)
+        return b.icmp_unsigned("!=", raw, I8(0)) if layout.prim == "bool" else raw
+    return b.load(ptr, typ=agg_param_type(layout), align=layout.align)
+
+
+def emit_inc_scalar_rc(
+    fn: ir.Function, b: ir.IRBuilder, box: ir.Value, plan: anf.RcPlan
+) -> None:
+    match plan:
+        case anf.RcArc(nullable=nullable):
+            emit_inc_rc(fn, b, box, nullable=nullable, immortal=True)
+        case anf.RcHostRef(nullable=nullable) | anf.RcCont(nullable=nullable):
+            emit_inc_rc(fn, b, box, nullable=nullable, immortal=False)
+        case _:
+            raise AssertionError(f"unexpected scalar RcPlan {plan!r}")
+
+
+def emit_inc_rc(
+    fn: ir.Function,
+    b: ir.IRBuilder,
+    box: ir.Value,
+    *,
+    nullable: bool,
+    immortal: bool = False,
+) -> None:
+    done_bb: ir.Block | None = None
+    if nullable:
+        inc_bb = fn.append_basic_block("rc_inc")
+        done_bb = fn.append_basic_block("rc_done")
+        b.cbranch(b.icmp_unsigned("!=", box, NULL_PTR), inc_bb, done_bb)
+        b.position_at_end(inc_bb)
+    rc_ptr = byte_gep(b, box, -anf.PTR_SIZE)
+    if immortal:
+        rc = b.load_atomic(rc_ptr, "monotonic", anf.PTR_SIZE, typ=I64)
+        store_bb = fn.append_basic_block("rc_store")
+        if done_bb is None:
+            done_bb = fn.append_basic_block("rc_done")
+        b.cbranch(b.icmp_signed(">", rc, I64(0)), store_bb, done_bb)
+        b.position_at_end(store_bb)
+    b.atomic_rmw("add", rc_ptr, I64(1), "monotonic")
+    if done_bb is not None:
+        b.branch(done_bb)
+        b.position_at_end(done_bb)
+
+
+def c_extern_type(abi: anf.ExternDirect) -> ir.Type:
+    return I8 if abi.valtype == "i1" else llvm_scalar(abi.valtype)
+
+
+def c_param_attr(prim: vocab.PrimitiveType | None) -> str | None:
+    if prim in ("bool", "u8", "u16"):
+        return "zeroext"
+    if prim in ("i8", "i16"):
+        return "signext"
+    return None
+
+
+def c_param_type(abi: anf.ExternDirect) -> str:
+    if abi.prim is not None:
+        return C_PRIM_TYPES[abi.prim]
+    return C_SCALAR_TYPES[abi.valtype]
+
+
+def c_abi_tag(abi: anf.ExternDirect) -> str:
+    match abi.prim:
+        case "bool":
+            return "bool"
+        case "i8":
+            return "i8s"
+        case "u8":
+            return "i8u"
+        case "i16":
+            return "i16s"
+        case "u16":
+            return "i16u"
+        case _:
+            return abi.valtype
+
+
+def primitive(local: anf.LocalDecl) -> vocab.PrimitiveType:
+    assert local.layout.prim is not None
+    return local.layout.prim
+
+
+def int_width(prim: vocab.PrimitiveType) -> int:
+    return 1 if prim == "bool" else vocab.INT_BITS[prim]
+
+
+def scalar_constant(value: int | float | bool, vt: anf.ValType | None) -> ir.Value:
+    match vt:
+        case "i1":
+            return I1(1 if value else 0)
+        case "i8":
+            return I8(int(value) & 0xFF)
+        case "i16":
+            return I16(int(value) & 0xFFFF)
+        case "i32":
+            return I32(int(value) & 0xFFFFFFFF)
+        case "i64":
+            return I64(int(value) & 0xFFFFFFFFFFFFFFFF)
+        case "f32":
+            return F32(float(value))
+        case "f64":
+            return F64(float(value))
+        case "ptr":
+            assert int(value) == 0
+            return NULL_PTR
+        case None:
+            raise AssertionError("zero-size scalar constant")
+
+
+def emit_unary(
+    b: ir.IRBuilder,
+    op: vocab.UnaryOperator,
+    ty: vocab.PrimitiveType,
+    val: ir.Value,
+) -> ir.Value:
+    match op:
+        case "-":
+            if ty in vocab.FLOATS:
+                return b.fneg(val)
+            return b.sub(ir.IntType(int_width(ty))(0), val)
+        case "!":
+            return b.xor(val, I1(1))
+        case "~":
+            w = int_width(ty)
+            return b.xor(val, ir.IntType(w)((1 << w) - 1))
+
+
+def symbol_names(program: anf.Program) -> dict[str, str]:
+    used: set[str] = set(RESERVED_LINK_NAMES)
+    for ext in program.externs:
+        used.add(validate_link_name(ext))
+    names: dict[str, str] = {}
+    exported: set[str] = set()
+    for fn in program.functions:
+        if fn.export is not None:
+            sym = f"volute_{fn.export}"
+            if sym in exported or (fn.export != "main" and sym in used):
+                raise InternalError(f"duplicate exported symbol {sym!r}")
+            exported.add(sym)
+            names[fn.name] = sym
+            used.add(sym)
+    for fn in program.functions:
+        if fn.export is None:
+            base = f"volute_{sanitize(fn.name)}"
+            if base.startswith(RESERVED_LINK_PREFIXES):
+                base = f"volute_fn_{sanitize(fn.name)}"
+            names[fn.name] = reserve_name(base, used)
+    for ext in program.externs:
+        names[ext.name] = reserve_name(f"volute_ext_{sanitize(ext.name)}", used)
+    return names
+
+
+def reserve_name(base: str, used: set[str]) -> str:
+    candidate = base
+    n = 1
+    while candidate in used:
+        candidate = f"{base}_{n}"
+        n += 1
+    used.add(candidate)
+    return candidate
+
+
+def sanitize(name: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9_]", "_", name)
+    return cleaned or "fn"
+
+
+def validate_link_name(ext: anf.ExternFunc) -> str:
+    name = ext.link_name
+    if not C_IDENTIFIER.fullmatch(name) or name in C_KEYWORDS:
+        raise UserError(
+            ext.loc,
+            "extern-signature",
+            f"extern link name {name!r} is not a valid C identifier",
+        )
+    if name in RESERVED_LINK_NAMES or name.startswith(RESERVED_LINK_PREFIXES):
+        raise UserError(
+            ext.loc,
+            "extern-signature",
+            f"extern link name {name!r} is reserved by the Volute runtime",
+        )
+    return name
+
+
+def incompatible_extern(name: str, loc: Loc | None) -> UserError | InternalError:
+    message = f"incompatible extern declarations for {name!r}"
+    if loc is None:
+        return InternalError(message)
+    return UserError(loc, "extern-signature", message)

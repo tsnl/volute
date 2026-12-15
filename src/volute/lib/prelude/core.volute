@@ -1,5 +1,4 @@
-# Option, trapping, and the typeclasses that the operators go through. The
-# compiler supplies their instances for the number types and `bool`.
+# Option, trapping, and the typeclasses that the operators go through.
 
 export { Pure, Option, Result, phantom, trap, the, trust, Index, Eq, Ord, Add, Sub, Mul, Div, Rem, Neg, Not, BitNot, BitAnd, BitOr, BitXor, Shl, Shr }
 

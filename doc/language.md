@@ -522,7 +522,7 @@ holds none.
 
 ### Perceus ownership
 
-The compiler inserts exact Perceus reference counting (`src/volute/perceus.py`)
+The compiler inserts exact Perceus reference counting (`src/volute/anf_perceus.py`)
 and statically verifies balanced ownership on every control-flow path before
 code generation:
 
@@ -929,45 +929,58 @@ each package the entry imports from.
 
 ### Compiler pipeline
 
-- `src/volute/parser.py` — parses a module graph (including the prelude) from
-  Tree-sitter parse trees into the syntax tree `ast.Program`
-  (`src/volute/ast.py`), writing blocks as nested bindings, `x:f(a)` as a call,
-  and each `derive` as the instance it stands for.
-- `src/volute/formatter.py` — formats `.volute` source directly from Tree-sitter
-  CSTs, preserving comments and magic trailing commas without polluting `ast.py`.
-- `src/volute/core.py` — core terms and values, and the evaluator that the next
-  two passes run: normalization by evaluation, where a call unfolds, a binding
-  substitutes, and an unknown is carried along. Comparing two values answers
-  the same, different, or stuck.
-- `src/volute/elaborator.py` — elaborates `ast.Program -> core.Program`:
-  resolves names and unqualified implicit operations, infers square arguments
-  and open effect variables, searches for instances and handlers, enforces
-  second-class context rules, compiles patterns to decision trees, and checks
-  each binding once, evaluating types as it goes. It marks what is static and
-  leaves each stuck comparison in the term.
-- `src/volute/tir.py` — writes one closed function for each copy
-  (`core.Program -> tir.Program`): static code and static `impl`s specialize
-  away, zero-sized `IO`/`Pure` context parameters are erased, and the rest is
-  written down as a typed expression with every type closed. A function passed
-  as a value becomes a case of an enum, one enum for each function type, and a
-  call of such a value a match on the case.
-- `src/volute/mir.py` — computes natural C11-aligned layouts, structural
-  `RcPlan`s, and resolved extern ABIs, and lowers function bodies to raw
-  value-level ANF MIR (`mir.Program`, no RC ops).
-- `src/volute/perceus.py` — runs 2-fact backward liveness (`last` / `dead`),
-  inserts exact Perceus `Retain`/`Drop` (keeping a `Span(T)` alive across uses
-  of its `span.raw` pointer, and an `Arc(T)` across reads of its payload in
-  place), infers borrowed parameters, pairs a dying `Arc(T)` with the
-  allocation that can reuse it, promotes tail calls to `TailCall`, splits
-  tail-constructor recursion into an `$into` variant that fills its caller's
-  box, annotates each call with the owned locals live across it (`live_rc`),
-  and statically verifies balanced ownership on every path (`perceus.verify`).
-- `src/volute/llvm.py` — emits LLVM 18+ opaque-pointer IR (`<entry>.ll`) via
-  `llvmlite.ir` using `tailcc` for internal functions and `ccc` for exports and
-  externs, plus thin C FFI wrappers (`<entry>_ffi.c`) and a C ABI header
-  (`<entry>.h`). A call that can suspend with owned locals live across it is an
-  `invoke` whose landing pad drops them, which is what cancelling a task runs;
-  calls to externs and to functions that never `await` need none.
+Each IR stage lives in a pure datatype module (`src/volute/<stage>.py`),
+optional focused helper submodules (`src/volute/<stage>_*.py`), and a
+thin-interface producer module (`src/volute/<stage>_gen.py`):
+
+- `src/volute/cst.py` & `src/volute/cst_gen.py` — Tree-sitter CST datatypes
+  (`cst.File`, `cst.Program`), package dependency checks, and module-graph
+  parser (`cst_gen.Parser`, `cst_gen.Package`).
+- `src/volute/formatter.py` — formats `.volute` source directly from `cst.py`,
+  preserving comments and magic trailing commas without depending on `ast.py`.
+- `src/volute/ast.py` & `src/volute/ast_gen.py` — abstract syntax tree datatypes
+  (`ast.Program`) and CST-to-AST lowering (`ast_gen.lower`, `ast_gen.lower_file`):
+  desugars blocks, `x:f(a)` calls, and `derive`, filters `cfg(...)`, and
+  resolves `include_str`/`include_bytes`.
+- `src/volute/modules.py` — three-phase module declaration, memoized export
+  table, and visible-scope resolution (`ast.Program -> modules.ModuleGraph`),
+  catching duplicate names, dangling exports, and cyclic re-exports before
+  elaboration.
+- `src/volute/core.py`, `src/volute/core_nbe.py`, `src/volute/core_demand.py`,
+  `src/volute/core_search.py`, `src/volute/core_match.py`,
+  `src/volute/core_coerce.py`, `src/volute/core_ops.py`,
+  `src/volute/core_data.py`, `src/volute/core_calls.py`, &
+  `src/volute/core_gen.py` — Core IR datatypes (`core.Program`),
+  normalization-by-evaluation interpreter & unifier (`core_nbe`), static-demand
+  & compile-time predicates (`core_demand`), backtracking implicit/instance
+  search (`core_search`), pattern decision-tree compilation (`core_match`),
+  function/context coercion & eta-lifting (`core_coerce`), operators & `fmt`
+  (`core_ops`), data types/constructions/fields (`core_data`), functions/calls/
+  packs/`await` (`core_calls`), and top-level elaborator (`core_gen.elaborate`).
+- `src/volute/mono.py` & `src/volute/mono_gen.py` — closed, first-order
+  monomorphized IR datatypes (`mono.Program`) and monomorphizer
+  (`mono_gen.specialize`): static code and static `impl`s specialize away,
+  zero-sized `IO`/`Pure` context parameters are erased, and closures lower to
+  tagged enum cases.
+- `src/volute/anf.py`, `src/volute/anf_ops.py`, `src/volute/anf_trmc.py`,
+  `src/volute/anf_perceus.py`, `src/volute/anf_verify.py`, &
+  `src/volute/anf_gen.py` — ANF IR datatypes (`anf.Program`: natural
+  C11-aligned layouts, `RcPlan`s, extern ABIs, statements), shared
+  statement/effect queries (`anf_ops`), box-last-field TRMC `$into`
+  specialization (`anf_trmc`), 2-fact backward Perceus ownership insertion,
+  reuse pairing, borrowing analysis, & `TailCall` promotion (`anf_perceus`),
+  static ownership verifier (`anf_verify`), and layout + body lowering
+  (`anf_gen.lower`, `anf_gen.verify`).
+- `src/volute/llvm.py`, `src/volute/llvm_abi.py`, `src/volute/llvm_rt.py`,
+  `src/volute/llvm_rc.py`, `src/volute/llvm_ffi.py`, `src/volute/llvm_fn.py`, &
+  `src/volute/llvm_gen.py` — compiled output unit (`llvm.Unit`), LLVM primitive
+  types & C ABI helpers (`llvm_abi`), module/runtime declarations & Win64 tail
+  plan (`llvm_rt`), Perceus retain/drop/reuse & coroutine thunks (`llvm_rc`),
+  C FFI shims, `_ffi.c`, & `.h` header emission (`llvm_ffi`), ANF function-body
+  lowering (`llvm_fn`), and top-level emitter (`llvm_gen.emit`) via
+  `llvmlite.ir`. Uses `tailcc` for internal functions and `ccc` for exports and
+  externs; calls that can suspend with owned locals live across them emit an
+  `invoke` whose landing pad drops them on cancellation.
 - `src/volute/cli.py` — `volute compile` writes the program's syntax tree
   (`.ast`), `.ll`, `_ffi.c`, and `.h`.
 - `bazel/defs.bzl` — `volute_library`, `volute_binary` and `volute_test`. Bazel

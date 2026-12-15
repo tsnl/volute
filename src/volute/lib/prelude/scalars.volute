@@ -1,0 +1,321 @@
+# Builtin scalar operator instances for the prelude's operator typeclasses.
+
+import {
+  prelude.core { Eq, Ord, Add, Sub, Mul, Div, Rem, Neg, Not, BitNot, BitAnd, BitOr, BitXor, Shl, Shr }
+}
+
+builtin_add = intrinsic Pi [T: Type] (a: T, b: T) T from "add";
+
+builtin_sub = intrinsic Pi [T: Type] (a: T, b: T) T from "sub";
+
+builtin_mul = intrinsic Pi [T: Type] (a: T, b: T) T from "mul";
+
+builtin_div = intrinsic Pi [T: Type] (a: T, b: T) T from "div";
+
+builtin_rem = intrinsic Pi [T: Type] (a: T, b: T) T from "rem";
+
+builtin_bit_and = intrinsic Pi [T: Type] (a: T, b: T) T from "bit_and";
+
+builtin_bit_or = intrinsic Pi [T: Type] (a: T, b: T) T from "bit_or";
+
+builtin_bit_xor = intrinsic Pi [T: Type] (a: T, b: T) T from "bit_xor";
+
+builtin_shl = intrinsic Pi [T: Type] (a: T, b: T) T from "shl";
+
+builtin_shr = intrinsic Pi [T: Type] (a: T, b: T) T from "shr";
+
+builtin_neg = intrinsic Pi [T: Type] (a: T) T from "neg";
+
+builtin_not = intrinsic Pi [T: Type] (a: T) T from "not";
+
+builtin_bit_not = intrinsic Pi [T: Type] (a: T) T from "bit_not";
+
+builtin_eq = intrinsic Pi [T: Type] (a: T, b: T) bool from "eq";
+
+builtin_lt = intrinsic Pi [T: Type] (a: T, b: T) bool from "lt";
+
+# bool
+impl _ = Not(bool, bool) { not = builtin_not };
+
+impl _ = Eq(bool) { eq = builtin_eq };
+
+# i8
+impl _ = Add(i8, i8, i8) { add = builtin_add };
+
+impl _ = Sub(i8, i8, i8) { sub = builtin_sub };
+
+impl _ = Mul(i8, i8, i8) { mul = builtin_mul };
+
+impl _ = Div(i8, i8, i8) { div = builtin_div };
+
+impl _ = Rem(i8, i8, i8) { rem = builtin_rem };
+
+impl _ = BitAnd(i8, i8, i8) { bit_and = builtin_bit_and };
+
+impl _ = BitOr(i8, i8, i8) { bit_or = builtin_bit_or };
+
+impl _ = BitXor(i8, i8, i8) { bit_xor = builtin_bit_xor };
+
+impl _ = Shl(i8, i8, i8) { shl = builtin_shl };
+
+impl _ = Shr(i8, i8, i8) { shr = builtin_shr };
+
+impl _ = Neg(i8, i8) { neg = builtin_neg };
+
+impl _ = BitNot(i8, i8) { bit_not = builtin_bit_not };
+
+impl _ = Eq(i8) { eq = builtin_eq };
+
+impl _ = Ord(i8) { lt = builtin_lt };
+
+# i16
+impl _ = Add(i16, i16, i16) { add = builtin_add };
+
+impl _ = Sub(i16, i16, i16) { sub = builtin_sub };
+
+impl _ = Mul(i16, i16, i16) { mul = builtin_mul };
+
+impl _ = Div(i16, i16, i16) { div = builtin_div };
+
+impl _ = Rem(i16, i16, i16) { rem = builtin_rem };
+
+impl _ = BitAnd(i16, i16, i16) { bit_and = builtin_bit_and };
+
+impl _ = BitOr(i16, i16, i16) { bit_or = builtin_bit_or };
+
+impl _ = BitXor(i16, i16, i16) { bit_xor = builtin_bit_xor };
+
+impl _ = Shl(i16, i16, i16) { shl = builtin_shl };
+
+impl _ = Shr(i16, i16, i16) { shr = builtin_shr };
+
+impl _ = Neg(i16, i16) { neg = builtin_neg };
+
+impl _ = BitNot(i16, i16) { bit_not = builtin_bit_not };
+
+impl _ = Eq(i16) { eq = builtin_eq };
+
+impl _ = Ord(i16) { lt = builtin_lt };
+
+# i32
+impl _ = Add(i32, i32, i32) { add = builtin_add };
+
+impl _ = Sub(i32, i32, i32) { sub = builtin_sub };
+
+impl _ = Mul(i32, i32, i32) { mul = builtin_mul };
+
+impl _ = Div(i32, i32, i32) { div = builtin_div };
+
+impl _ = Rem(i32, i32, i32) { rem = builtin_rem };
+
+impl _ = BitAnd(i32, i32, i32) { bit_and = builtin_bit_and };
+
+impl _ = BitOr(i32, i32, i32) { bit_or = builtin_bit_or };
+
+impl _ = BitXor(i32, i32, i32) { bit_xor = builtin_bit_xor };
+
+impl _ = Shl(i32, i32, i32) { shl = builtin_shl };
+
+impl _ = Shr(i32, i32, i32) { shr = builtin_shr };
+
+impl _ = Neg(i32, i32) { neg = builtin_neg };
+
+impl _ = BitNot(i32, i32) { bit_not = builtin_bit_not };
+
+impl _ = Eq(i32) { eq = builtin_eq };
+
+impl _ = Ord(i32) { lt = builtin_lt };
+
+# i64
+impl _ = Add(i64, i64, i64) { add = builtin_add };
+
+impl _ = Sub(i64, i64, i64) { sub = builtin_sub };
+
+impl _ = Mul(i64, i64, i64) { mul = builtin_mul };
+
+impl _ = Div(i64, i64, i64) { div = builtin_div };
+
+impl _ = Rem(i64, i64, i64) { rem = builtin_rem };
+
+impl _ = BitAnd(i64, i64, i64) { bit_and = builtin_bit_and };
+
+impl _ = BitOr(i64, i64, i64) { bit_or = builtin_bit_or };
+
+impl _ = BitXor(i64, i64, i64) { bit_xor = builtin_bit_xor };
+
+impl _ = Shl(i64, i64, i64) { shl = builtin_shl };
+
+impl _ = Shr(i64, i64, i64) { shr = builtin_shr };
+
+impl _ = Neg(i64, i64) { neg = builtin_neg };
+
+impl _ = BitNot(i64, i64) { bit_not = builtin_bit_not };
+
+impl _ = Eq(i64) { eq = builtin_eq };
+
+impl _ = Ord(i64) { lt = builtin_lt };
+
+# u8
+impl _ = Add(u8, u8, u8) { add = builtin_add };
+
+impl _ = Sub(u8, u8, u8) { sub = builtin_sub };
+
+impl _ = Mul(u8, u8, u8) { mul = builtin_mul };
+
+impl _ = Div(u8, u8, u8) { div = builtin_div };
+
+impl _ = Rem(u8, u8, u8) { rem = builtin_rem };
+
+impl _ = BitAnd(u8, u8, u8) { bit_and = builtin_bit_and };
+
+impl _ = BitOr(u8, u8, u8) { bit_or = builtin_bit_or };
+
+impl _ = BitXor(u8, u8, u8) { bit_xor = builtin_bit_xor };
+
+impl _ = Shl(u8, u8, u8) { shl = builtin_shl };
+
+impl _ = Shr(u8, u8, u8) { shr = builtin_shr };
+
+impl _ = BitNot(u8, u8) { bit_not = builtin_bit_not };
+
+impl _ = Eq(u8) { eq = builtin_eq };
+
+impl _ = Ord(u8) { lt = builtin_lt };
+
+# u16
+impl _ = Add(u16, u16, u16) { add = builtin_add };
+
+impl _ = Sub(u16, u16, u16) { sub = builtin_sub };
+
+impl _ = Mul(u16, u16, u16) { mul = builtin_mul };
+
+impl _ = Div(u16, u16, u16) { div = builtin_div };
+
+impl _ = Rem(u16, u16, u16) { rem = builtin_rem };
+
+impl _ = BitAnd(u16, u16, u16) { bit_and = builtin_bit_and };
+
+impl _ = BitOr(u16, u16, u16) { bit_or = builtin_bit_or };
+
+impl _ = BitXor(u16, u16, u16) { bit_xor = builtin_bit_xor };
+
+impl _ = Shl(u16, u16, u16) { shl = builtin_shl };
+
+impl _ = Shr(u16, u16, u16) { shr = builtin_shr };
+
+impl _ = BitNot(u16, u16) { bit_not = builtin_bit_not };
+
+impl _ = Eq(u16) { eq = builtin_eq };
+
+impl _ = Ord(u16) { lt = builtin_lt };
+
+# u32
+impl _ = Add(u32, u32, u32) { add = builtin_add };
+
+impl _ = Sub(u32, u32, u32) { sub = builtin_sub };
+
+impl _ = Mul(u32, u32, u32) { mul = builtin_mul };
+
+impl _ = Div(u32, u32, u32) { div = builtin_div };
+
+impl _ = Rem(u32, u32, u32) { rem = builtin_rem };
+
+impl _ = BitAnd(u32, u32, u32) { bit_and = builtin_bit_and };
+
+impl _ = BitOr(u32, u32, u32) { bit_or = builtin_bit_or };
+
+impl _ = BitXor(u32, u32, u32) { bit_xor = builtin_bit_xor };
+
+impl _ = Shl(u32, u32, u32) { shl = builtin_shl };
+
+impl _ = Shr(u32, u32, u32) { shr = builtin_shr };
+
+impl _ = BitNot(u32, u32) { bit_not = builtin_bit_not };
+
+impl _ = Eq(u32) { eq = builtin_eq };
+
+impl _ = Ord(u32) { lt = builtin_lt };
+
+# u64
+impl _ = Add(u64, u64, u64) { add = builtin_add };
+
+impl _ = Sub(u64, u64, u64) { sub = builtin_sub };
+
+impl _ = Mul(u64, u64, u64) { mul = builtin_mul };
+
+impl _ = Div(u64, u64, u64) { div = builtin_div };
+
+impl _ = Rem(u64, u64, u64) { rem = builtin_rem };
+
+impl _ = BitAnd(u64, u64, u64) { bit_and = builtin_bit_and };
+
+impl _ = BitOr(u64, u64, u64) { bit_or = builtin_bit_or };
+
+impl _ = BitXor(u64, u64, u64) { bit_xor = builtin_bit_xor };
+
+impl _ = Shl(u64, u64, u64) { shl = builtin_shl };
+
+impl _ = Shr(u64, u64, u64) { shr = builtin_shr };
+
+impl _ = BitNot(u64, u64) { bit_not = builtin_bit_not };
+
+impl _ = Eq(u64) { eq = builtin_eq };
+
+impl _ = Ord(u64) { lt = builtin_lt };
+
+# usize
+impl _ = Add(usize, usize, usize) { add = builtin_add };
+
+impl _ = Sub(usize, usize, usize) { sub = builtin_sub };
+
+impl _ = Mul(usize, usize, usize) { mul = builtin_mul };
+
+impl _ = Div(usize, usize, usize) { div = builtin_div };
+
+impl _ = Rem(usize, usize, usize) { rem = builtin_rem };
+
+impl _ = BitAnd(usize, usize, usize) { bit_and = builtin_bit_and };
+
+impl _ = BitOr(usize, usize, usize) { bit_or = builtin_bit_or };
+
+impl _ = BitXor(usize, usize, usize) { bit_xor = builtin_bit_xor };
+
+impl _ = Shl(usize, usize, usize) { shl = builtin_shl };
+
+impl _ = Shr(usize, usize, usize) { shr = builtin_shr };
+
+impl _ = BitNot(usize, usize) { bit_not = builtin_bit_not };
+
+impl _ = Eq(usize) { eq = builtin_eq };
+
+impl _ = Ord(usize) { lt = builtin_lt };
+
+# f32
+impl _ = Add(f32, f32, f32) { add = builtin_add };
+
+impl _ = Sub(f32, f32, f32) { sub = builtin_sub };
+
+impl _ = Mul(f32, f32, f32) { mul = builtin_mul };
+
+impl _ = Div(f32, f32, f32) { div = builtin_div };
+
+impl _ = Neg(f32, f32) { neg = builtin_neg };
+
+impl _ = Eq(f32) { eq = builtin_eq };
+
+impl _ = Ord(f32) { lt = builtin_lt };
+
+# f64
+impl _ = Add(f64, f64, f64) { add = builtin_add };
+
+impl _ = Sub(f64, f64, f64) { sub = builtin_sub };
+
+impl _ = Mul(f64, f64, f64) { mul = builtin_mul };
+
+impl _ = Div(f64, f64, f64) { div = builtin_div };
+
+impl _ = Neg(f64, f64) { neg = builtin_neg };
+
+impl _ = Eq(f64) { eq = builtin_eq };
+
+impl _ = Ord(f64) { lt = builtin_lt };

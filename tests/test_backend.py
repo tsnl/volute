@@ -11,8 +11,22 @@ from tests.helpers import (
     load_program,
     main_program,
     parse,
+    run_unittest,
 )
-from volute import ast, elaborator, llvm, mir, parser, perceus, tir, vocab
+from volute import (
+    anf,
+    anf_gen,
+    ast,
+    ast_gen,
+    core_gen,
+    cst_gen,
+    llvm,
+    llvm_gen,
+    modules,
+    mono_gen,
+    source,
+    vocab,
+)
 from volute.excepts import InternalError, UserError
 
 __all__ = ["BackendTests"]
@@ -25,7 +39,7 @@ __all__ = ["BackendTests"]
 
 class BackendTests(unittest.TestCase):
     def test_externs_are_declared_under_their_link_names(self) -> None:
-        src = llvm.emit(compile_text(main_program('print("hello")'))).ir
+        src = llvm_gen.emit(compile_text(main_program('print("hello")'))).ir
         self.assertIn('declare void @"volute_runtime__print_utf8"(ptr', src)
         # The host supplies one function for an import, not one per type.
         with self.assertRaises(UserError) as raised:
@@ -33,12 +47,21 @@ class BackendTests(unittest.TestCase):
                 main_program("()", 'f = extern Pi [T: Type] (x: T) unit from "f";')
             )
         self.assertEqual(raised.exception.id, "extern-signature")
-        # Only the standard library binds a compiler intrinsic.
+        # User code can alias a compiler intrinsic directly (both at comptime and runtime).
+        compile_text(
+            main_program(
+                "show(my_add(20, 22))",
+                'my_add = intrinsic Pi (a: i32, b: i32) i32 from "add";',
+            )
+        )
         with self.assertRaises(UserError) as raised:
             compile_text(
-                main_program("()", 'f = intrinsic Pi () usize from "heap_base";')
+                main_program(
+                    'bad_add("a", "b")',
+                    'bad_add = intrinsic Pi (a: Text, b: Text) Text from "add";',
+                )
             )
-        self.assertEqual(raised.exception.id, "intrinsic-outside-stdlib")
+        self.assertEqual(raised.exception.id, "type-mismatch")
 
     def test_rule_diagnostics(self) -> None:
         typeclass = (
@@ -337,7 +360,7 @@ class BackendTests(unittest.TestCase):
         # An effect leaves nothing in the program: with and without it, a
         # function is the same code.
         marked, plain = (
-            llvm.emit(
+            llvm_gen.emit(
                 compile_text(
                     f"f = lambda (x: i32){pack} i32 => x + 1;\nmain = lambda () {{IO}} => f(1);"
                 )
@@ -358,7 +381,7 @@ class BackendTests(unittest.TestCase):
         )
         names = [fn.name for fn in program.functions]
         self.assertEqual(names, ["main", "identity(i32)"])
-        self.assertNotIn("never lowered", llvm.emit(program).ir)
+        self.assertNotIn("never lowered", llvm_gen.emit(program).ir)
 
     def test_static_calls_and_extern_signatures(self) -> None:
         file = parse(
@@ -371,7 +394,7 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(print_binding.value.link_name, "print")
         self.assertFalse(print_binding.value.is_intrinsic)
         self.assertIsInstance(main_binding.value.body, ast.CallExpr)
-        src = llvm.emit(
+        src = llvm_gen.emit(
             compile_text(
                 'print = extern Pi (text: Text) {IO} unit from "print";\n'
                 'main = lambda () {IO} => print("hello");'
@@ -399,14 +422,6 @@ class BackendTests(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(UserError) as raised:
                 compile_text(main_program("()", text))
             self.assertEqual(raised.exception.id, "extern-signature")
-        # `intrinsic` is reserved for the standard library.
-        for text in (
-            'f = intrinsic Pi () usize from "heap_base";',
-            'f = intrinsic Pi [T: Type] () usize from "size_of";',
-        ):
-            with self.subTest(text=text), self.assertRaises(UserError) as raised:
-                compile_text(main_program("()", text))
-            self.assertEqual(raised.exception.id, "intrinsic-outside-stdlib")
         # A function value that is not the extern itself is not one.
         with self.assertRaises(UserError) as raised:
             compile_text(main_program("()", 'f = extern Pi (x) unit from "f";'))
@@ -416,7 +431,7 @@ class BackendTests(unittest.TestCase):
         # A struct with one handle in it is counted as that handle is, and
         # still goes to C by address, as any struct does, and comes back
         # through the pointer that C takes first.
-        src = llvm.emit(
+        src = llvm_gen.emit(
             compile_text(
                 textwrap.dedent("""\
                 Handle = extern struct;
@@ -464,7 +479,7 @@ class BackendTests(unittest.TestCase):
             main_program('line(Console { tag = 1 }, "x")', declarations)
         )
         self.assertIn(
-            'declare void @"volute_runtime__write_to"(ptr', llvm.emit(console).ir
+            'declare void @"volute_runtime__write_to"(ptr', llvm_gen.emit(console).ir
         )
         console_write = next(
             e for e in console.externs if e.link_name == "volute_runtime__write_to"
@@ -515,7 +530,7 @@ class BackendTests(unittest.TestCase):
             );
             """)
         compiled = compile_text(program)
-        src = llvm.emit(compiled).ir
+        src = llvm_gen.emit(compiled).ir
         self.assertNotIn("Wrapped", src)
         self.assertNotIn("Marker", src)
         # Only the two numbers of `Mixed` are stored; a copy for `unit` takes nothing.
@@ -538,8 +553,8 @@ class BackendTests(unittest.TestCase):
         )
         joins = [
             s
-            for s in perceus.iter_stmts(fmt_main.body)
-            if isinstance(s, mir.Call) and s.callee == "$text_join"
+            for s in anf_gen.iter_stmts(fmt_main.body)
+            if isinstance(s, anf.Call) and s.callee == "$text_join"
         ]
         self.assertEqual(len(joins), 1)
         failures = {
@@ -566,7 +581,7 @@ class BackendTests(unittest.TestCase):
         # Longer than an instruction can list; equal literals share their data.
         long = "x" * 20000
         text = main_program(f'(print("{long}\\n"); print("{long}\\n"))')
-        self.assertEqual(llvm.emit(compile_text(text)).ir.count("x" * 20000), 1)
+        self.assertEqual(llvm_gen.emit(compile_text(text)).ir.count("x" * 20000), 1)
         for literal in (
             r'"\q"',
             r'"\x41"',
@@ -698,6 +713,38 @@ class BackendTests(unittest.TestCase):
                 "main = lambda () => (_ = points.area_of(points.Point { x = 1, y = 2 }); ());",
             }
         )
+        # Mutual module imports and chained re-exports resolve; cyclic or dangling exports fail.
+        load_program(
+            {
+                "src/a.volute": "export { f }\nimport { b { g } }\nf (n: i32) i32 = if (n == 0) 0 else g(n - 1);",
+                "src/b.volute": "export { g }\nimport { a { f } }\ng (n: i32) i32 = if (n == 0) 1 else f(n - 1);",
+                "src/re1.volute": "export { f }\nimport { a { f } }",
+                "src/re2.volute": "export { f }\nimport { re1 { f } }",
+                "app/main.volute": "import { re2 { f } }\nmain () i32 = f(4);",
+            },
+            dependencies=("re2",),
+            packages={"a": ("b",), "b": ("a",), "re1": ("a",), "re2": ("re1",)},
+        )
+        for bad_modules, bad_pkgs in (
+            (
+                {
+                    "src/ca.volute": "export { X }\nimport { cb { X } }",
+                    "src/cb.volute": "export { X }\nimport { ca { X } }",
+                    "app/main.volute": "import { ca { X } }\nmain () = ();",
+                },
+                {"ca": ("cb",), "cb": ("ca",)},
+            ),
+            (
+                {
+                    "src/dangling.volute": "export { Missing }\n",
+                    "app/main.volute": "import { dangling }\nmain () = ();",
+                },
+                {"dangling": ()},
+            ),
+        ):
+            with self.assertRaises(UserError) as raised:
+                load_program(bad_modules, packages=bad_pkgs)
+            self.assertEqual(raised.exception.id, "missing-symbol")
         # A package imports from itself, from the standard library and from the
         # packages it depends on, and what one of those depends on is not its own.
         packaged = {
@@ -751,27 +798,16 @@ class BackendTests(unittest.TestCase):
                 }
             )
         self.assertEqual(raised.exception.id, "missing-symbol")
-        for reserved in ("src/prelude.volute", "src/std/webgpu.volute"):
-            with (
-                self.subTest(reserved=reserved),
-                self.assertRaises(UserError) as raised,
-            ):
-                load_program(
-                    {
-                        reserved: 'stop = intrinsic Pi () never from "trap";\n'
-                        "main = lambda () => ();"
-                    },
-                    entry=reserved,
-                )
-            self.assertEqual(raised.exception.id, "intrinsic-outside-stdlib")
         for reserved_name in ("prelude", "prelude.extra", "std", "std.webgpu"):
             with (
                 self.subTest(reserved_name=reserved_name),
                 self.assertRaises(UserError) as raised,
             ):
-                parser.Parser().program_from_file(
+                cst_gen.Parser().program_from_file(
                     reserved_name,
-                    parse("main = lambda () => ();"),
+                    cst_gen.Parser().parse(
+                        source.File(Path("reserved.volute"), "main = lambda () => ();")
+                    ),
                     vocab.build_config(),
                 )
             self.assertEqual(raised.exception.id, "duplicate-name")
@@ -804,7 +840,7 @@ class BackendTests(unittest.TestCase):
             "src/gfx/frag.wgsl": "@fragment\nfn fs() -> @location(0) vec4f\n",
         }
         # Each file is found next to the source that includes it.
-        ir = llvm.emit(load_program(files)).ir
+        ir = llvm_gen.emit(load_program(files)).ir
         # `include_bytes` takes a file as it is, text or not.
         blob = bytes(range(256))
         with tempfile.TemporaryDirectory() as directory:
@@ -815,14 +851,15 @@ class BackendTests(unittest.TestCase):
                 'main = lambda () usize => span.len(include_bytes("blob.bin",));',
                 encoding="utf-8",
             )
-            parsed = parser.Parser().parse_program(
+            concrete = cst_gen.Parser().parse_program(
                 main_path, (), {}, vocab.build_config()
             )
-            checked = elaborator.elaborate(parsed, "main")
-            lowered = perceus.apply(mir.lower(tir.specialize(checked)))
+            parsed = ast_gen.lower(concrete)
+            checked = core_gen.elaborate(parsed, modules.resolve(parsed), "main")
+            lowered = anf_gen.lower(mono_gen.specialize(checked))
             self.assertIn(
                 "".join(f"\\{byte:02x}" for byte in blob[128:136]),
-                llvm.emit(lowered).ir.lower(),
+                llvm_gen.emit(lowered).ir.lower(),
             )
         for included in ("fn vs() -> @builtin", "// shared ", "fn fs() -> @location"):
             self.assertIn(included, ir)
@@ -845,10 +882,11 @@ class BackendTests(unittest.TestCase):
                 'main = lambda () Text => include_str("bad.bin");', encoding="utf-8"
             )
             with self.assertRaises(UserError) as raised:
-                parsed = parser.Parser().parse_program(
+                concrete = cst_gen.Parser().parse_program(
                     main_path, (), {}, vocab.build_config()
                 )
-                elaborator.elaborate(parsed, "main")
+                parsed = ast_gen.lower(concrete)
+                core_gen.elaborate(parsed, modules.resolve(parsed), "main")
             self.assertEqual(raised.exception.id, "include-failed")
 
     def test_patterns_are_checked(self) -> None:
@@ -1103,27 +1141,27 @@ class BackendTests(unittest.TestCase):
             self.assertEqual(raised.exception.id, id_)
 
     def test_mir_verifier(self) -> None:
-        span_layout = mir.Layout(24, 8, None, rc=mir.RcSpan(0, 0))
-        bool_layout = mir.Layout(1, 1, "i32", prim="bool")
-        owned_slot = mir.LocalDecl(0, "s", "slot", span_layout)
-        flag = mir.LocalDecl(1, "cond", "scalar", bool_layout)
-        make_zero = (mir.ConstBytes(0, b""),)
-        cases: tuple[tuple[str, mir.Function, str], ...] = (
+        span_layout = anf.Layout(24, 8, None, rc=anf.RcSpan(0, 0))
+        bool_layout = anf.Layout(1, 1, "i32", prim="bool")
+        owned_slot = anf.LocalDecl(0, "s", "slot", span_layout)
+        flag = anf.LocalDecl(1, "cond", "scalar", bool_layout)
+        make_zero = (anf.ConstBytes(0, b""),)
+        cases: tuple[tuple[str, anf.Function, str], ...] = (
             (
                 "leak-on-return",
-                mir.Function(
+                anf.Function(
                     "leak",
                     (owned_slot, flag),
                     (),
                     None,
                     None,
-                    (*make_zero, mir.Return(None)),
+                    (*make_zero, anf.Return(None)),
                 ),
                 "leaked owned locals on return",
             ),
             (
                 "double-drop",
-                mir.Function(
+                anf.Function(
                     "double_drop",
                     (owned_slot, flag),
                     (),
@@ -1131,16 +1169,16 @@ class BackendTests(unittest.TestCase):
                     None,
                     (
                         *make_zero,
-                        mir.Drop(0),
-                        mir.Drop(0),
-                        mir.Return(None),
+                        anf.Drop(0),
+                        anf.Drop(0),
+                        anf.Return(None),
                     ),
                 ),
                 "use/drop of unowned local",
             ),
             (
                 "overwrite-owned",
-                mir.Function(
+                anf.Function(
                     "overwrite",
                     (owned_slot, flag),
                     (),
@@ -1149,85 +1187,85 @@ class BackendTests(unittest.TestCase):
                     (
                         *make_zero,
                         *make_zero,
-                        mir.Drop(0),
-                        mir.Return(None),
+                        anf.Drop(0),
+                        anf.Return(None),
                     ),
                 ),
                 "overwriting owned local",
             ),
             (
                 "branch-mismatch",
-                mir.Function(
+                anf.Function(
                     "branch_mismatch",
                     (owned_slot, flag),
                     (1,),
                     None,
                     None,
                     (
-                        mir.If(1, make_zero, ()),
-                        mir.Return(None),
+                        anf.If(1, make_zero, ()),
+                        anf.Return(None),
                     ),
                 ),
                 "branch ownership mismatch",
             ),
             (
                 "leak-before-tailcall",
-                mir.Function(
+                anf.Function(
                     "leak_tail",
                     (owned_slot, flag),
                     (),
                     None,
                     None,
-                    (*make_zero, mir.TailCall("leak_tail", ())),
+                    (*make_zero, anf.TailCall("leak_tail", ())),
                 ),
                 "leaked owned locals before TailCall",
             ),
         )
         for label, fn, expected in cases:
             with self.subTest(case=label), self.assertRaises(InternalError) as raised:
-                perceus.verify(mir.Program((fn,), (), vocab.build_config()))
+                anf_gen.verify(anf.Program((fn,), (), vocab.build_config()))
             self.assertIn(expected, str(raised.exception))
 
         # Passing the same owned local to both an owned and a borrowed param must fail
         # regardless of parameter order (`(owned, borrowed)` or `(borrowed, owned)`).
-        p0 = mir.LocalDecl(0, "a", "slot", span_layout)
-        p1 = mir.LocalDecl(1, "b", "slot", span_layout)
+        p0 = anf.LocalDecl(0, "a", "slot", span_layout)
+        p1 = anf.LocalDecl(1, "b", "slot", span_layout)
         for label, borrowed_p, call_stmt in (
             (
                 "alias-owned-borrowed-call",
                 (1,),
-                mir.Call(None, "callee", (0, 0), live_rc=()),
+                anf.Call(None, "callee", (0, 0), live_rc=()),
             ),
             (
                 "alias-borrowed-owned-call",
                 (0,),
-                mir.Call(None, "callee", (0, 0), live_rc=()),
+                anf.Call(None, "callee", (0, 0), live_rc=()),
             ),
             (
                 "alias-borrowed-owned-tailcall",
                 (0,),
-                mir.TailCall("callee", (0, 0)),
+                anf.TailCall("callee", (0, 0)),
             ),
         ):
-            callee = mir.Function(
+            callee = anf.Function(
                 "callee",
                 (p0, p1),
                 (0, 1),
                 None,
                 None,
-                (mir.Drop(0 if borrowed_p == (1,) else 1), mir.Return(None)),
+                (anf.Drop(0 if borrowed_p == (1,) else 1), anf.Return(None)),
                 borrowed_params=borrowed_p,
             )
-            caller = mir.Function(
+            caller = anf.Function(
                 "caller",
                 (owned_slot,),
                 (),
                 None,
                 None,
-                (*make_zero, call_stmt, mir.Return(None)),
+                (*make_zero, call_stmt, anf.Return(None)),
             )
             with self.subTest(case=label), self.assertRaises(InternalError) as raised:
-                perceus.verify(mir.Program((callee, caller), (), vocab.build_config()))
+                anf_gen.verify(anf.Program((callee, caller), (), vocab.build_config()))
             self.assertIn("use/drop of unowned local", str(raised.exception))
 
     def test_static_calls_infer_type_arguments(self) -> None:
@@ -1443,7 +1481,7 @@ class BackendTests(unittest.TestCase):
                 declarations,
             )
         )
-        src = llvm.emit(prog).ir
+        src = llvm_gen.emit(prog).ir
         self.assertNotIn("other_os_kind", src)
         self.assertNotIn("other_arch", src)
         self.assertIn("active64", src)
@@ -1460,13 +1498,13 @@ class BackendTests(unittest.TestCase):
                 kind = extern Pi () Text from "windows_kind";
                 """),
         )
-        mac_ir = llvm.emit(
+        mac_ir = llvm_gen.emit(
             compile_text(cross_src, vocab.build_config("aarch64-apple-darwin"))
         ).ir
         self.assertIn('target triple = "aarch64-apple-darwin"', mac_ir)
         self.assertIn("macos_kind", mac_ir)
         self.assertNotIn("linux_kind", mac_ir)
-        win_ir = llvm.emit(
+        win_ir = llvm_gen.emit(
             compile_text(cross_src, vocab.build_config("x86_64-w64-windows-gnu"))
         ).ir
         self.assertIn('target triple = "x86_64-w64-windows-gnu"', win_ir)
@@ -1687,9 +1725,9 @@ class BackendTests(unittest.TestCase):
         # `array.span(arr)` of an `Arr(f32, 2)` made a `Span(f32)`.
         main = next(fn for fn in program.functions if fn.name == "main")
         to_span = next(
-            s for s in perceus.iter_stmts(main.body) if isinstance(s, mir.ArrayToSpan)
+            s for s in anf_gen.iter_stmts(main.body) if isinstance(s, anf.ArrayToSpan)
         )
-        self.assertIsInstance(main.locals[to_span.dst].layout.rc, mir.RcSpan)
+        self.assertIsInstance(main.locals[to_span.dst].layout.rc, anf.RcSpan)
         # Built-in generic arity, kind, opacity, reserved-name and orphan checks.
         other_failures = (
             ("S = struct { a: Arc };", "type-mismatch"),
@@ -1753,7 +1791,7 @@ class BackendTests(unittest.TestCase):
                 elaborate_text(bad + "\nmain = lambda () => ();")
             self.assertEqual(raised.exception.id, err_id)
         # An instance of a local typeclass for `Ptr(T)`, and `Ptr(T)` inside structs
-        # and `Option(Ptr(T))`, lower cleanly through MIR and C.
+        # and `Option(Ptr(T))`, lower cleanly through ANF and C.
         ptr_prog = compile_text(
             textwrap.dedent("""\
                 Tag = lambda (T: Type) => struct { tag: Pi (it: T) i32 };
@@ -1777,7 +1815,7 @@ class BackendTests(unittest.TestCase):
                 );
                 """)
         )
-        ptr_ir = llvm.emit(ptr_prog).ir
+        ptr_ir = llvm_gen.emit(ptr_prog).ir
         self.assertIn('declare ptr @"ffi_make_ptr"()', ptr_ir)
         self.assertIn('declare void @"ffi_take_ptr"(ptr', ptr_ir)
         self.assertIn("store ptr", ptr_ir)
@@ -1787,7 +1825,7 @@ class BackendTests(unittest.TestCase):
         # `VOLUTE_OPTION` and `VOLUTE_RESULT` in volute_runtime.h are these
         # layouts: a tag of four bytes, and then each case's fields where a C
         # struct that began with that tag would have them.
-        program = tir.specialize(
+        program = mono_gen.specialize(
             elaborate_text(
                 textwrap.dedent("""\
                     H = extern struct;
@@ -1816,7 +1854,7 @@ class BackendTests(unittest.TestCase):
                     """)
             )
         )
-        lowerer = mir.Lowerer(program)
+        lowerer = anf_gen.Lowerer(program)
         probe = next(fn for fn in program.functions if fn.name == "probe")
         layouts = {param.name: lowerer.layout_of(param.type) for param in probe.params}
         described = {
@@ -1841,7 +1879,7 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(layouts["pointer"].scalar, "ptr")
 
     def test_natural_c_alignment_layouts(self) -> None:
-        program = tir.specialize(
+        program = mono_gen.specialize(
             elaborate_text(
                 textwrap.dedent("""\
                     Empty = struct {};
@@ -1887,7 +1925,7 @@ class BackendTests(unittest.TestCase):
                     """)
             )
         )
-        lowerer = mir.Lowerer(program)
+        lowerer = anf_gen.Lowerer(program)
         probe = next(fn for fn in program.functions if fn.name == "probe")
         tys = {param.name: param.type for param in probe.params}
 
@@ -1958,11 +1996,11 @@ class BackendTests(unittest.TestCase):
 
         arc = lowerer.layout_of(tys["arc"])
         self.assertEqual((arc.size, arc.align, arc.scalar), (8, 8, "ptr"))
-        self.assertIsInstance(arc.rc, mir.RcArc)
+        self.assertIsInstance(arc.rc, anf.RcArc)
 
         sp = lowerer.layout_of(tys["sp"])
         self.assertEqual((sp.size, sp.align, sp.scalar), (24, 8, None))
-        self.assertIsInstance(sp.rc, mir.RcSpan)
+        self.assertIsInstance(sp.rc, anf.RcSpan)
 
         ptr = lowerer.layout_of(tys["ptr"])
         self.assertEqual((ptr.size, ptr.align, ptr.scalar, ptr.rc), (8, 8, "ptr", None))
@@ -1972,11 +2010,11 @@ class BackendTests(unittest.TestCase):
             (lst.size, lst.align, lst.tag_size, lst.case_offsets),
             (16, 8, 4, ((), (4, 8))),
         )
-        assert isinstance(lst.rc, mir.RcCases)
+        assert isinstance(lst.rc, anf.RcCases)
         self.assertEqual(len(lst.rc.cases), 1)
         self.assertEqual(lst.rc.cases[0][0], 1)
-        self.assertIsInstance(lst.rc.cases[0][1], mir.RcArc)
-        assert isinstance(lst.rc.cases[0][1], mir.RcArc)
+        self.assertIsInstance(lst.rc.cases[0][1], anf.RcArc)
+        assert isinstance(lst.rc.cases[0][1], anf.RcArc)
         self.assertEqual(lst.rc.cases[0][1].offset, 8)
 
         with self.assertRaises(UserError) as raised:
@@ -1996,14 +2034,14 @@ class BackendTests(unittest.TestCase):
                 main = lambda () i32 => add1(41);
                 """)
         )
-        unit = llvm.emit(prog)
+        unit = llvm_gen.emit(prog)
         self.assertIn("define internal tailcc i32", unit.ir)
         self.assertIn('define i32 @"volute_main"()', unit.ir)
         self.assertNotIn('define tailcc i32 @"volute_main"', unit.ir)
 
         # A tail call, in a function or a drop helper, is `musttail`: LLVM makes
         # it a jump or refuses to compile it.
-        tail_ir = llvm.emit(
+        tail_ir = llvm_gen.emit(
             compile_text(
                 textwrap.dedent("""\
                     Chain = enum { End, Link { rest: Arc(Chain) } };
@@ -2026,7 +2064,7 @@ class BackendTests(unittest.TestCase):
         # `musttail`, while an acyclic call to a wider (> 4 slots) callee drops
         # `musttail` because Win64 SEH prologues cannot shift the return slot.
         win64 = vocab.build_config("x86_64-w64-windows-gnu")
-        win64_tail_ir = llvm.emit(
+        win64_tail_ir = llvm_gen.emit(
             compile_text(
                 textwrap.dedent("""\
                     even = lambda (n: i64, buf: Span(i64)) i64 =>
@@ -2068,13 +2106,13 @@ class BackendTests(unittest.TestCase):
                 );
                 """)
         )
-        ffi_unit = llvm.emit(ffi_prog)
+        ffi_unit = llvm_gen.emit(ffi_prog)
         self.assertIn("VoluteHostRef *out", ffi_unit.ffi)
         self.assertIn("host_open(", ffi_unit.ffi)
         self.assertIn("host_maybe_open(", ffi_unit.ffi)
         # Duplicate/colliding/reserved extern link names are `extern-signature` errors at the extern,
         # while compatible `Handle` + `Option(Handle)` share one `_ffi.c` wrapper.
-        dedup_unit = llvm.emit(
+        dedup_unit = llvm_gen.emit(
             compile_text(
                 textwrap.dedent("""\
                     Handle = extern struct;
@@ -2109,12 +2147,12 @@ class BackendTests(unittest.TestCase):
         )
         for bad in bad_externs:
             with self.subTest(bad_extern=bad), self.assertRaises(UserError) as raised:
-                llvm.emit(compile_text(bad))
+                llvm_gen.emit(compile_text(bad))
             self.assertEqual(raised.exception.id, "extern-signature")
             self.assertGreater(raised.exception.loc.span.beg.offset, 0)
 
         # Internal function whose sanitized name matches an extern link_name does not collide.
-        collide_unit = llvm.emit(
+        collide_unit = llvm_gen.emit(
             compile_text(
                 textwrap.dedent("""\
                     call = extern Pi () unit from "volute_bar";
@@ -2127,7 +2165,7 @@ class BackendTests(unittest.TestCase):
         self.assertIn('define internal tailcc void @"volute_bar_1"()', collide_unit.ir)
 
         # `returns_never` functions and calls terminate blocks with `unreachable` (no `ret void`).
-        never_unit = llvm.emit(
+        never_unit = llvm_gen.emit(
             compile_text(
                 textwrap.dedent("""\
                     die = extern Pi () never from "host_die";
@@ -2156,7 +2194,7 @@ class BackendTests(unittest.TestCase):
               both(ends(Wide { a = n, b = n, c = n, d = n, e = n, f = n, g = n, h = n, i = n }), n)
             );
             """)
-        unit = llvm.emit(
+        unit = llvm_gen.emit(
             compile_text(program, vocab.build_config("aarch64-unknown-linux-gnu"))
         )
         defined: dict[str, str] = dict(
@@ -2171,14 +2209,16 @@ class BackendTests(unittest.TestCase):
             r'call tailcc i64 @"volute_ends"\(\[9 x i64\] %"[^"]+", i128 undef\)',
         )
         # Only AArch64 needs it.
-        elsewhere = llvm.emit(
+        elsewhere = llvm_gen.emit(
             compile_text(program, vocab.build_config("x86_64-unknown-linux-gnu"))
         )
         self.assertNotIn("i128 undef", elsewhere.ir)
 
     def test_entry_result_has_a_drop_for_its_c_caller(self) -> None:
         def unit_of(result: str, value: str) -> llvm.Unit:
-            return llvm.emit(compile_text(f"main = lambda () {result} => {value};\n"))
+            return llvm_gen.emit(
+                compile_text(f"main = lambda () {result} => {value};\n")
+            )
 
         # An aggregate is written through a pointer and let go of through one.
         text = unit_of("Result(Text, i32)", 'Result(Text, i32).Ok { value = "made" }')
@@ -2229,14 +2269,14 @@ class BackendTests(unittest.TestCase):
         use_at = next(
             i
             for i, stmt in enumerate(branch_raw.body)
-            if isinstance(stmt, mir.Call) and "use_ptr" in stmt.callee
+            if isinstance(stmt, anf.Call) and "use_ptr" in stmt.callee
         )
         use = branch_raw.body[use_at]
-        assert isinstance(use, mir.Call)
+        assert isinstance(use, anf.Call)
         self.assertEqual(len(use.live_rc), 2)
         self.assertEqual(
             [type(stmt) for stmt in branch_raw.body[use_at + 1 :]],
-            [mir.Drop, mir.Drop, mir.Return],
+            [anf.Drop, anf.Drop, anf.Return],
         )
 
     def test_phase5_optimizations(self) -> None:
@@ -2405,8 +2445,8 @@ class BackendTests(unittest.TestCase):
         # Immortal `ConstArc` emitted for `arc.new(List.Nil)`.
         self.assertTrue(
             any(
-                isinstance(s, mir.ConstArc)
-                for s in perceus.iter_stmts(by_name["main"].body)
+                isinstance(s, anf.ConstArc)
+                for s in anf_gen.iter_stmts(by_name["main"].body)
             )
         )
         # TRMC `$into` variants generated with `WriteArcHole(..., reuse=...)` + `TailCall`.
@@ -2418,25 +2458,25 @@ class BackendTests(unittest.TestCase):
             "odd_map$into",
         ):
             self.assertIn(fn_name, by_name)
-            stmts = list(perceus.iter_stmts(by_name[fn_name].body))
-            self.assertTrue(any(isinstance(s, mir.DropReuse) for s in stmts))
+            stmts = list(anf_gen.iter_stmts(by_name[fn_name].body))
+            self.assertTrue(any(isinstance(s, anf.DropReuse) for s in stmts))
             self.assertTrue(
                 any(
-                    isinstance(s, mir.WriteArcHole) and s.reuse is not None
+                    isinstance(s, anf.WriteArcHole) and s.reuse is not None
                     for s in stmts
                 )
             )
-            self.assertTrue(any(isinstance(s, mir.TailCall) for s in stmts))
+            self.assertTrue(any(isinstance(s, anf.TailCall) for s in stmts))
         # `inc_tree` also TRMC-specializes its right spine (`inc_tree$into`), reusing
         # `DropReuse` tokens via BOTH `AllocArc(reuse=...)` (Leaf) and `WriteArcHole(reuse=...)` (Node)!
-        inc_stmts = list(perceus.iter_stmts(by_name["inc_tree$into"].body))
-        self.assertTrue(any(isinstance(s, mir.DropReuse) for s in inc_stmts))
+        inc_stmts = list(anf_gen.iter_stmts(by_name["inc_tree$into"].body))
+        self.assertTrue(any(isinstance(s, anf.DropReuse) for s in inc_stmts))
         self.assertTrue(
-            any(isinstance(s, mir.AllocArc) and s.reuse is not None for s in inc_stmts)
+            any(isinstance(s, anf.AllocArc) and s.reuse is not None for s in inc_stmts)
         )
         self.assertTrue(
             any(
-                isinstance(s, mir.WriteArcHole) and s.reuse is not None
+                isinstance(s, anf.WriteArcHole) and s.reuse is not None
                 for s in inc_stmts
             )
         )
@@ -2468,14 +2508,14 @@ class BackendTests(unittest.TestCase):
         mix_fn = b_fns["mix"]
         self.assertEqual(sum_fn.borrowed_params, (sum_fn.param_locals[0],))
         self.assertTrue(
-            any(isinstance(s, mir.TailCall) for s in perceus.iter_stmts(sum_fn.body))
+            any(isinstance(s, anf.TailCall) for s in anf_gen.iter_stmts(sum_fn.body))
         )
         self.assertEqual(mix_fn.borrowed_params, (mix_fn.param_locals[0],))
         # Calling `sum_at(s, ...)` twice retains nothing; only `mix(s, s)` retains, once.
         main_retains = [
             s
-            for s in perceus.iter_stmts(b_fns["main"].body)
-            if isinstance(s, mir.Retain)
+            for s in anf_gen.iter_stmts(b_fns["main"].body)
+            if isinstance(s, anf.Retain)
         ]
         self.assertEqual(len(main_retains), 1)
 
@@ -2612,11 +2652,11 @@ class BackendTests(unittest.TestCase):
         by_name = {f.name: f for f in never_prog.functions}
         self.assertTrue(
             any(
-                isinstance(s, mir.TailCall)
-                for s in perceus.iter_stmts(by_name["spin"].body)
+                isinstance(s, anf.TailCall)
+                for s in anf_gen.iter_stmts(by_name["spin"].body)
             )
         )
-        ir_text = llvm.emit(never_prog).ir
+        ir_text = llvm_gen.emit(never_prog).ir
         self.assertIn("target datalayout = ", ir_text)
         self.assertIn("atomicrmw add ptr", ir_text)
         self.assertIn("atomicrmw sub ptr", ir_text)
@@ -2773,7 +2813,7 @@ class BackendTests(unittest.TestCase):
         # `IO` is completely erased from lowered function signatures.
         helper = next(fn for fn in program.functions if fn.name == "io_helper")
         self.assertEqual(len(helper.param_locals), 1)
-        ir_text = llvm.emit(program).ir
+        ir_text = llvm_gen.emit(program).ir
         self.assertIn('define internal tailcc i32 @"volute_io_helper"(i32 %', ir_text)
 
     def test_implicits_review_regressions(self) -> None:
@@ -3014,4 +3054,4 @@ class BackendTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    run_unittest()

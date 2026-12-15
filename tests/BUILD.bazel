@@ -35,9 +35,10 @@ py_library(
 [
     py_test(
         name = name,
-        size = "medium" if name == "test_backend" else "small",
+        size = "small",
         srcs = [name + ".py"],
         data = DATA.get(name, []),
+        shard_count = 4 if name == "test_backend" else 1,
         deps = [":helpers"] + ([":fuzz_lib"] if name == "test_backend" else []),
     )
     for name in [
