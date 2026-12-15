@@ -21,6 +21,8 @@ main () {IO} = (
   # that is not in order is given another shape.
   print(fmt("{} {}\n", worked(graph.t(a)), worked(graph.reshape(graph.t(a), array.span([the(usize, 6)])))));
   print(fmt("{}\n", worked(graph.slice(graph.t(a), 0, 1, 2) * 2.0 - 1.0)));
+  # A row past the first is a view from past the start of the buffer.
+  print(fmt("{}\n", worked(graph.slice(a, 0, 1, 1))));
   print(fmt("{} {} {}\n", worked(graph.sum(a, 1)), worked(graph.max(a, 1)), worked(graph.sum_all(a))));
   print(fmt("{}\n", worked(graph.sum_keepdim(a, 0))));
   print(fmt("{}\n", is_near(graph.sum(graph.softmax(a, 1), 1), array.span([the(f32, 1.0), 1.0]))));
