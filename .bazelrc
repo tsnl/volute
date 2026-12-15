@@ -7,6 +7,9 @@ test:linux --test_env=PATH=/bin:/usr/bin:/usr/local/bin:/run/current-system/sw/b
 # Python asks WMI for a Windows host's processor, and where that fails, this
 # variable, which a test has only if it is passed on.
 test:windows --test_env=PROCESSOR_ARCHITECTURE
+# SPIRV-Tools' generators start under python3, found on PATH; NixOS keeps
+# it out of /usr/bin.
+build:linux --action_env=PATH=/bin:/usr/bin:/usr/local/bin:/run/current-system/sw/bin
 
 # Keep relative runfiles lookups working on Windows, matching Linux and macOS.
 startup --windows_enable_symlinks

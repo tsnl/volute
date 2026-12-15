@@ -1,0 +1,5 @@
+two vec3s, the second 12 bytes in: valid
+the second 8 bytes in: Structure id 6 decorated as Block for variable in StorageBuffer storage class must follow scalar storage buffer layout rules: member 1 at offset 8 overlaps previous member ending at offset 11
+  %_struct_6 = OpTypeStruct %v3float %v3float
+no size: [VUID-StandaloneSpirv-None-10685] In the Vulkan environment, GLCompute execution model entry points require either the LocalSize or LocalSizeId execution mode or an object decorated with WorkgroupSize must be specified.
+  OpEntryPoint GLCompute %1 "main"

@@ -1,0 +1,96 @@
+# SPIRV-Tools takes a block of two vec3s packed together, which only scalar
+# block layout allows, and refuses one whose second vec3 is inside its first,
+# and a compute shader of no size, which Vulkan does not run.
+
+import {
+  spirv_check { spirv_check }
+  std.span
+  std.text
+}
+
+main () {IO} = (
+  print(checked("two vec3s, the second 12 bytes in", spirv_check(shader(12, true))));
+  print(checked("the second 8 bytes in", spirv_check(shader(8, true))));
+  print(checked("no size", spirv_check(shader(12, false))))
+);
+
+checked (what: Text, found: Result(unit, Text)) Text = match (found) {
+  Result(unit, Text).Ok => fmt("{}: valid\n", what),
+  Result(unit, Text).Err { error } => fmt("{}: {}\n", what, text.trimmed(error)),
+};
+
+# A compute shader that does nothing, of a buffer of two vec3s, the second
+# `second` bytes in, run in workgroups of one where it is `sized`:
+#
+#   OpCapability Shader
+#   OpMemoryModel Logical GLSL450
+#   OpEntryPoint GLCompute %entry "main"
+#   OpExecutionMode %entry LocalSize 1 1 1
+#   OpDecorate %block Block
+#   OpMemberDecorate %block 0 Offset 0
+#   OpMemberDecorate %block 1 Offset second
+#   OpDecorate %buffer DescriptorSet 0
+#   OpDecorate %buffer Binding 0
+#   %void = OpTypeVoid
+#   %action = OpTypeFunction %void
+#   %float = OpTypeFloat 32
+#   %vec3 = OpTypeVector %float 3
+#   %block = OpTypeStruct %vec3 %vec3
+#   %pointer = OpTypePointer StorageBuffer %block
+#   %buffer = OpVariable %pointer StorageBuffer
+#   %entry = OpFunction %void None %action
+#   %start = OpLabel
+#   OpReturn
+#   OpFunctionEnd
+shader (second: u32, sized: bool) Span(u32) = span.fold(
+  array.span(
+    [
+      ins(17, [1]),
+      ins(14, [0, 1]),
+      ins(15, [5, entry, 1852399981, 0]),
+      if (sized) ins(16, [entry, 17, 1, 1, 1]) else span.empty(),
+      ins(71, [block, 2]),
+      ins(72, [block, 0, 35, 0]),
+      ins(72, [block, 1, 35, second]),
+      ins(71, [buffer, 34, 0]),
+      ins(71, [buffer, 33, 0]),
+      ins(19, [void]),
+      ins(33, [action, void]),
+      ins(22, [float, 32]),
+      ins(23, [vec3, float, 3]),
+      ins(30, [block, vec3, vec3]),
+      ins(32, [pointer, 12, block]),
+      ins(59, [pointer, buffer, 12]),
+      ins(54, [void, entry, 0, action]),
+      ins(248, [start]),
+      ins(253, the(Arr(u32, 0), [])),
+      ins(56, the(Arr(u32, 0), [])),
+    ],
+  ),
+  array.span(header),
+  span.appended,
+);
+
+entry = the(u32, 1);
+
+void = the(u32, 2);
+
+action = the(u32, 3);
+
+float = the(u32, 4);
+
+vec3 = the(u32, 5);
+
+block = the(u32, 6);
+
+pointer = the(u32, 7);
+
+buffer = the(u32, 8);
+
+start = the(u32, 9);
+
+# SPIR-V 1.6, and ids below 10.
+header = [the(u32, 119734787), 67072, 0, 10, 0];
+
+# An instruction: its length and opcode in one word, then its operands.
+ins [n: usize] (opcode: u32, operands: Arr(u32, n)) Span(u32) = span.appended(span.only(u32(n + 1) << 16 | opcode), array.span(operands));

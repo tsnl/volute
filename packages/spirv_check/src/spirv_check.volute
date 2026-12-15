@@ -1,0 +1,9 @@
+export { spirv_check }
+
+#
+# Public API
+#
+# Nothing where SPIRV-Tools finds `words` a SPIR-V module that Vulkan 1.3
+# takes, with blocks laid out as scalar block layout allows; otherwise what it
+# finds wrong.
+spirv_check = extern Fn (words: Span(u32)) Result(unit, Text) from "volute_spirv_check__spirv_check";
