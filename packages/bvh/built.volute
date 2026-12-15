@@ -4,7 +4,6 @@
 # them to be.
 
 import {
-  bvh
   bvh { Slot, Triangle, Ray, Hit, Built, none, built, closest_here, occluded_here }
   std.math
   std.reflect

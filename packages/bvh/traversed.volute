@@ -5,7 +5,6 @@
 # an infinity.
 
 import {
-  bvh
   bvh { Ray, Hit, tested, single_sided, none, built, closest_here, occluded_here, brute_closest }
   std.span
 }
