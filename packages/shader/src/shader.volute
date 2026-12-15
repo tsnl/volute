@@ -78,6 +78,7 @@ import {
     node,
     look,
     ty_of,
+    kind_of,
     applied,
     part_value,
     with_value,
@@ -232,10 +233,10 @@ leading_zeros [T: Type] (it: Rep(T)) {Integer(T)} Rep(T) = unary(Function.Leadin
 
 # `it` as numbers of `U`'s kind: a float to an integer truncates toward zero
 # and saturates, NaN to 0.
-convert [T: Type] (U: Type, it: Rep(T)) Rep(U) = rep(applied(Function.Convert { to = kind_of(U) }, span.only(it.node), ty_of(U)));
+convert [T: Type] (U: Type, it: Rep(T)) Rep(U) = rep(applied(Function.Convert { to = kind_of(ty_of(U)) }, span.only(it.node), ty_of(U)));
 
 # The same bits, as a `U` of the same size.
-bitcast [T: Type] (U: Type, it: Rep(T)) Rep(U) = if (reflect.size_of(U) != reflect.size_of(T)) trap() else rep(applied(Function.Bitcast { to = kind_of(U) }, span.only(it.node), ty_of(U)));
+bitcast [T: Type] (U: Type, it: Rep(T)) Rep(U) = if (reflect.size_of(U) != reflect.size_of(T)) trap() else rep(applied(Function.Bitcast { to = kind_of(ty_of(U)) }, span.only(it.node), ty_of(U)));
 
 dot [n: usize] (a: Rep(Arr(f32, n)), b: Rep(Arr(f32, n))) Rep(f32) = rep(applied(Function.Dot, array.span([a.node, b.node]), ty_of(f32)));
 
@@ -345,10 +346,3 @@ lerped (a: Value, b: Value, t: Value) Value = (
 
 # A value of the type of `whole`, made of `count` parts.
 rebuilt (whole: Value, count: usize, part: Fn (index: usize) Value) Value = node(Op.Composite, span.build(count, part), look(whole).ty);
-
-# The kind of the numbers of `U`.
-kind_of (U: Type) Kind = match (ty_of(U)) {
-  Ty.Scalar { kind } => kind,
-  Ty.Vector { kind } => kind,
-  _ => trap(),
-};

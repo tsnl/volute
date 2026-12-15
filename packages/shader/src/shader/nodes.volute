@@ -10,6 +10,7 @@ export {
   node,
   look,
   ty_of,
+  kind_of,
   applied,
   part_value,
   with_value,
@@ -108,6 +109,13 @@ look (value: Value) Node = arc.get(value.held);
 # How a `T` is laid out: what `std.reflect` says of it. An enum, `Span`,
 # `Text`, `Arc`, `Ptr`, a function or a number no shader has is `Unstaged`.
 ty_of (T: Type) Ty = ty_in(reflect.of(T), "it");
+
+# The kind of a number, or of a vector's numbers.
+kind_of (ty: Ty) Kind = match (ty) {
+  Ty.Scalar { kind } => kind,
+  Ty.Vector { kind } => kind,
+  _ => trap(),
+};
 
 # `f` of `inputs`, giving a value of `ty`. Only what is exact folds: a
 # function of constants, by the table; `x * 1`, `1 * x` and `x / 1`; and of
@@ -270,7 +278,7 @@ is_constant (value: Value) bool = match (look(value).op) {
 
 # A constant value, as the host holds it.
 known_of (value: Value) Known = match (look(value).op) {
-  Op.Constant { bits } => Known.Number { kind = scalar_kind(look(value).ty), bits = bits },
+  Op.Constant { bits } => Known.Number { kind = kind_of(look(value).ty), bits = bits },
   Op.Zero => zero_known(look(value).ty),
   Op.Composite => Known.Parts { parts = span.map(look(value).inputs, known_of) },
   _ => trap(),
@@ -353,12 +361,6 @@ vector_or_array (element: Ty, count: usize) Ty = match (element) {
 # The kind that `kind_name` calls `name`.
 kind_named (name: Text) Option(Kind) = span.find(array.span([Kind.Bool, Kind.F32, Kind.I32, Kind.U32, Kind.U64]), lambda (kind: Kind) => kind_name(kind) == name);
 
-# The kind of a number.
-scalar_kind (ty: Ty) Kind = match (ty) {
-  Ty.Scalar { kind } => kind,
-  _ => trap(),
-};
-
 part_ty (whole: Ty, index: usize) Ty = match (whole) {
   Ty.Struct { parts } => parts[index],
   Ty.Vector { kind } => Ty.Scalar { kind = kind },
@@ -400,7 +402,7 @@ known_from [E: Type] (order: Order, given: Fn (node: Node) {E} Known, at: usize,
   );
 
 worked_at [E: Type] (it: Node, inputs: Span(Known), given: Fn (node: Node) {E} Known) {E} Known = match (it.op) {
-  Op.Constant { bits } => Known.Number { kind = scalar_kind(it.ty), bits = bits },
+  Op.Constant { bits } => Known.Number { kind = kind_of(it.ty), bits = bits },
   Op.Apply { f } => worked_out(f, inputs),
   Op.Part { index } => parts_of(inputs[0])[index],
   Op.With { index } => Known.Parts { parts = span.set(parts_of(inputs[0]), index, inputs[1]) },
@@ -423,7 +425,7 @@ line (at: usize, it: Node, inputs: Span(usize)) Text = fmt(
 
 op_text (it: Node) Text = match (it.op) {
   Op.Input { slot } => fmt("input {}: {}", slot, shown_ty(it.ty)),
-  Op.Constant { bits } => shown_known(Known.Number { kind = scalar_kind(it.ty), bits = bits }),
+  Op.Constant { bits } => shown_known(Known.Number { kind = kind_of(it.ty), bits = bits }),
   Op.Apply { f } => name_of(f),
   Op.Part { index } => fmt("part {}", index),
   Op.With { index } => fmt("with {}", index),
