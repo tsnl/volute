@@ -1,3 +1,169 @@
+## Onboarding
+
+Building and testing need only `bazelisk` (which fetches the Bazel version in `.bazelversion`) and `uv` (which
+installs `ruff` and `basedpyright` from `uv.lock`). Bazel downloads a hermetic LLVM/clang toolchain (`@llvm`,
+including C headers and runtimes for every target), Python 3.14, pinned pip dependencies from `uv.lock`, Vulkan
+headers + `volk`, and the `tree-sitter` CLI. Run `uv sync` if you want `.venv` populated for an editor. On NixOS,
+`tools/bazel` and `.bazelrc` point Bazel at the system `bash`.
+
+Common commands:
+
+-   **Format Python and Volute:** `bazelisk run //bazel:format`
+-   **Lint, format-check, and strict `basedpyright` (no explicit or inferred `Any`):** `bazelisk run //bazel:check`
+-   **Fast compiler test suite (5 Python test targets; `test_backend` is 4-way sharded):** `bazelisk test //tests:all`
+-   **Full test suite** (compiler tests, parser/Vulkan generated-file freshness tests, C-caller test, `tests/programs`,
+    and `examples`): `bazelisk test //...`
+-   **Test native programs optimized:** `bazelisk test -c opt //tests/programs/... //examples/...`
+-   **Run an example or package binary:** `bazelisk run //examples:hello_world`, `bazelisk run //packages/tensor:demo`
+-   **Run the compiler CLI directly** (writes `OUT.ast`, `OUT.ll`, `OUT_ffi.c`, `OUT.h`):
+    `bazelisk run //src/volute:volutec -- compile FILE.volute -o OUT [--entry NAME] [--target TRIPLE] [--dependency PKG] [--package NAME ROOT [DEP ...]]`
+-   **Format Volute files directly:** `bazelisk run //src/volute:volutec -- format [--check] [PATHS...]`
+-   **Cross-compile** (`linux_x86_64`, `linux_aarch64`, `macos_aarch64`, `windows_x86_64`, `windows_aarch64`):
+    `bazelisk build --platforms=@llvm//platforms:<platform> //src/volute/runtime //examples:hello_world`
+-   **Regenerate committed generated files** after changing their inputs:
+    -   Tree-sitter parser (`tree-sitter-volute/src/`): `bazelisk run //tree-sitter-volute:generate`
+    -   Vulkan bindings (`packages/vulkan/src/vulkan.volute`, `commands.c`): `bazelisk run //packages/vulkan:generate`
+    -   Zed snippets (`editors/zed/snippets/volute.json`): `bazelisk run //editors/zed:write_snippets`
+    -   Zed grammar pin (only after a parser PR lands on `main`; see [Changing the Parser](#changing-the-parser)):
+        `bazelisk run //editors/zed:pin_grammar`
+-   **Manual Vulkan driver tests** (need a system Vulkan driver or Mesa lavapipe):
+    `bazelisk test //packages/vulkan:compute_test //packages/vulkan:picture_copied_test //packages/vulkan:picture_drawn_test`
+    (and `//packages/vulkan:picture_traced_test` where `VK_KHR_ray_tracing_pipeline` is available).
+-   **Generate fuzz tests:** `bazelisk run //tests:fuzz -- tests/programs/fuzz SEED ROUNDS`
+
+CI (`.github/workflows/ci.yml`) runs `//bazel:check`, `bazelisk test //...`, optimized program tests, and
+`hello_world` on x86-64 Linux, aarch64 Linux, aarch64 macOS, and x86-64 Windows; Linux also runs the Vulkan tests
+on Mesa lavapipe and cross-compiles for the remaining platforms including aarch64 Windows.
+
+## Repository Inventory
+
+### Compiler (`src/volute/`, targets `//src/volute`, `//src/volute:volutec`)
+
+Python 3.14 compiler arranged flat under `src/volute/` with stage-prefixed modules:
+
+-   **CLI, shared vocabulary, and tooling:**
+    -   `cli.py` — `volutec` entry point (`compile` and `format` subcommands), flat pipeline driver, and large-stack
+        thread wrapper for deep compile-time recursion.
+    -   `vocab.py` — primitive scalar types, operators, numeric limits, and target OS/arch/ABI `BuildConfig`.
+    -   `source.py` — source span representation (`Loc`) and file reader.
+    -   `excepts.py` — structured `UserError` diagnostics (codes, spans, messages) and `InternalError`.
+    -   `formatter.py` — canonical Volute source formatter (depends only on `cst`).
+-   **Frontend (`cst` -> `ast` -> `modules`):**
+    -   `cst.py`, `cst_gen.py` — concrete syntax tree helpers over `tree_sitter_volute`, `Package` descriptors, and
+        `Parser` (module loading and package-dependency enforcement).
+    -   `ast.py`, `ast_gen.py` — surface AST dataclasses, `cfg(...)` pruning, and CST-to-AST lowering.
+    -   `modules.py` — module graph construction, export/import resolution, cycle and visibility checks.
+-   **Core & Elaboration (`core`):**
+    -   `core.py` — dependently-typed core IR (`Term`, `Value`, `Def`, `Meta`, `Env`).
+    -   `core_nbe.py` — normalization-by-evaluation (`evaluate`, `quote`), unifier (`unify`), and constant folding.
+    -   `core_demand.py` — demand analysis (static-only checks, IO/effect/never/continuation queries, static eval).
+    -   `core_search.py` — scopes, typing context, implicit/typeclass instance search, deferred goals and coercions.
+    -   `core_coerce.py` — implicit and effect wrapper synthesis and coercion composition.
+    -   `core_calls.py`, `core_data.py`, `core_ops.py`, `core_match.py` — focused elaborators for calls/`Pi`/lambdas,
+        structs/enums/types, operators/intrinsics/conversions, and exhaustive pattern-match compilation.
+    -   `core_gen.py` — thin `elaborate` entry point coordinating the interleaved elaboration walk.
+-   **Monomorphization (`mono`):**
+    -   `mono.py`, `mono_gen.py` — specializes polymorphic and static-value-parameterized Core definitions into
+        concrete first-order functions and data declarations (`specialize`).
+-   **ANF & Memory Management (`anf`):**
+    -   `anf.py` — A-normal form IR, C11 struct/enum layout and alignment, and RC descriptors.
+    -   `anf_ops.py` — statement traversal, operand ownership effects, liveness, and raw-pointer owner tracking.
+    -   `anf_trmc.py` — tail-recursion-modulo-constructor specialization (O(1)-stack recursive builders).
+    -   `anf_perceus.py` — Perceus atomic reference counting, drop/reuse insertion, and `Span` copy-on-write.
+    -   `anf_verify.py` — static ownership-balance verifier over every ANF path.
+    -   `anf_gen.py` — lowers `mono.Program` through TRMC, Perceus, and verification (`lower`).
+-   **LLVM Backend & C FFI (`llvm`):**
+    -   `llvm.py` — emitted compilation `Unit` (`ir`, `ffi`, `header`).
+    -   `llvm_abi.py` — target data layouts, `tailcc` and C ABI lowering, Win64/AArch64 padding, and RC primitives.
+    -   `llvm_rt.py` — `Runtime` owning the `llvmlite` `ir.Module`, runtime prototypes, and call emission.
+    -   `llvm_rc.py` — drop, clone, reuse, and iterative O(1)-stack drop helper emission.
+    -   `llvm_ffi.py` — C wrapper (`_ffi.c`) and C ABI header (`.h`) emission.
+    -   `llvm_fn.py` — per-function LLVM IR emission (`tailcc`, `musttail`, coroutines, forced unwind).
+    -   `llvm_gen.py` — thin `emit` entry point.
+
+### Standard Library (`src/volute/lib/`)
+
+Bundled as data of `//src/volute` and implicitly available to every program:
+
+-   `prelude.volute` re-exporting `prelude/core.volute` (core traits, `Option`, `Result`, `Ordering`, `IO`, `print`,
+    `panic`, `trust`), `scalars.volute` (scalar operator `impl`s via `intrinsic`), `arc.volute`, `array.volute`,
+    `span.volute`, `text.volute` (UTF-8 strings and `fmt`), `cont.volute`, and `task.volute`.
+
+### Native Runtime (`src/volute/runtime/`, targets `//src/volute/runtime`, `//src/volute/runtime:main`)
+
+Single C11 runtime linked into every Volute executable and `volute_cc_library`:
+
+-   `volute_runtime.c`, `volute_runtime.h` — atomic Perceus `Arc`/box allocation, exit-time leak checker, `Span`
+    allocation and COW helpers, panic/trap, I/O, and host-ref support.
+-   `volute_fiber.c`, `volute_fiber.h` — stackful coroutines (`Task`, `Cont`), guarded fiber stacks, and forced
+    unwind when a continuation is dropped unresumed.
+-   `fcontext_x86_64_sysv.S`, `fcontext_x86_64_win.S`, `fcontext_aarch64_aapcs.S`, `fcontext_aarch64_win.S` —
+    context-switch assembly for all 5 supported platforms.
+-   `main.c` — executable entry shim (`//src/volute/runtime:main`) that calls `volute_main` and checks for leaks.
+
+### Packages (`packages/`)
+
+Each package is a `volute_library` whose modules live under `src/` and may import only from itself, the prelude,
+and the packages listed in its `deps`:
+
+-   `packages/list` (`//packages/list`) — persistent singly-linked list (`List(T)`).
+-   `packages/xml` (`//packages/xml`, depends on `//packages/list`) — pure Volute XML parser.
+-   `packages/tensor` (`//packages/tensor`, demo `//packages/tensor:demo`) — N-dimensional tensors with broadcasting
+    and views (`tensor/shape.volute`), CPU kernels and batched matmul (`tensor/cpu.volute`), and symbolic
+    differentiation (`tensor/sym.volute`).
+-   `packages/vulkan` (`//packages/vulkan`, docs in `doc/vulkan.md`) — Vulkan C API bindings generated from Khronos
+    `vk.xml` by a Volute program (`generate.volute`, driven by `generate.py` via `//packages/vulkan:generate`), C
+    bridge (`bridge.c`, `bridge.h`, generated `commands.c` over `@volk` and `@vulkan_headers`), driverless registry
+    test (`values_test`), and GPU apps (`compute`, `picture_copied`, `picture_drawn`, `picture_traced` with SPIR-V
+    shaders under `app/shaders/`).
+
+### Tree-sitter Grammar (`tree-sitter-volute/`)
+
+-   `grammar.js`, `tree-sitter.json` — Volute's Tree-sitter grammar source.
+-   `src/` — committed generated C parser (`parser.c`, `grammar.json`, `node-types.json`), built as
+    `//tree-sitter-volute:parser` and checked by `//tree-sitter-volute:generated_test`.
+-   `generate.py` — generator and `--check` script invoked by `//tree-sitter-volute:generate` and `:generated_test`.
+-   `bindings/python/` — CPython extension (`binding.c`) and `.pyi` stub consumed by `//src/volute` and
+    `basedpyright`.
+
+### Bazel Build System & Tooling (`bazel/`, `third_party/`, `tools/`, `typings/`)
+
+-   `bazel/defs.bzl` — Starlark rules `volute_library` (`VoluteInfo` provider), `volute_binary`,
+    `volute_cc_library` (exposes `<name>_volute.h` to C callers), and `volute_test`; runs `volutec` and compiles the
+    emitted `.ll` with the hermetic clang toolchain (`-mllvm -optimize-regalloc`).
+-   `bazel/BUILD.bazel` — `//bazel:check`, `//bazel:format`, and the 5 platform `config_setting` targets.
+-   `bazel/lint.py` — workspace linter/formatter wrapper invoking `uv`, `ruff`, `basedpyright`, and `volute.formatter`.
+-   `bazel/run_program.py` — test harness behind `volute_test` checking stdout, empty stderr, and exit code against
+    a `.out` file (or `--fails`).
+-   `MODULE.bazel`, `.bazelrc`, `.bazelversion`, `tools/bazel` (`bazel.bat`) — hermetic Bazel module configuration
+    and NixOS/Windows shims.
+-   `third_party/` — Bazel `BUILD` overlays for `@vulkan_headers` and `@volk`.
+-   `typings/llvmlite/` — local `.pyi` type stubs for `llvmlite.ir`.
+-   `pyproject.toml`, `uv.lock` — Python project metadata (`uv_build`), `ruff`, and strict `basedpyright` settings.
+
+### Tests & Examples (`tests/`, `examples/`)
+
+-   `tests/test_parser.py` — syntax, Zed highlight query validity, and CST/AST lowering tests.
+-   `tests/test_formatter.py` — formatter idempotence and preservation across all repository `.volute` files.
+-   `tests/test_diagnostics.py` — diagnostic error codes, spans, and failure cases.
+-   `tests/test_coro.py` — coroutine, fiber, and unwind semantics tests.
+-   `tests/test_backend.py` — end-to-end elaboration, specialization, ANF, LLVM IR, and ABI tests (4-way sharded).
+-   `tests/helpers.py`, `tests/fuzz.py` (`//tests:fuzz`) — shared test helpers and random program fuzzer.
+-   `tests/programs/` — end-to-end native `volute_test` programs covering language features, Perceus/TRMC, fibers,
+    packages, and C FFI (`counter.c`, `enum_abi.c`, `guard.c`, `host_ref.c`, `narrow_ints.c`).
+-   `tests/c/` — C-to-Volute interop test (`caller.c` calling `volute_cc_library` target `quotient`).
+-   `examples/` — runnable tutorial programs (`hello_world`, `fibonacci`, `arrays_records`, `generics`, `shapes`,
+    `traits`), each with a golden `.out` `volute_test`.
+
+### Editors & Documentation (`editors/`, `doc/`, `README.md`)
+
+-   `editors/zed/` — Zed extension (`extension.toml`, `languages/volute/config.toml`, `highlights.scm`, generated
+    `snippets/volute.json`) plus `//editors/zed:pin_grammar` and `//editors/zed:write_snippets`.
+-   `doc/language.md` — full reference for Volute's syntax, type system, memory model, and toolchain.
+-   `doc/vulkan.md` — Vulkan package design and usage guide.
+-   `README.md`, `.editorconfig`, `.vscode/`, `.zed/`, `.agents/`, `.claude/` — overview, editor defaults, and
+    repository agent skills (`CLAUDE.md` is a symlink to `AGENTS.md`).
+
 ## Design
 
 Write code as Per Vognsen's Bitwise is written ([pervognsen/bitwise](https://github.com/pervognsen/bitwise),
