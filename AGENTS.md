@@ -91,8 +91,8 @@ Bundled as data of `//src/volute`:
     `Option`, `Result`, `Ordering`, `IO`, `print`, `panic`, `trust`), `scalars.volute` (scalar operator `impl`s via
     `intrinsic`), `arc.volute`, `array.volute`, `span.volute`, `text.volute` (UTF-8 strings and `fmt`),
     `cont.volute`, and `task.volute`.
--   `std/` — `option`, `result`, `math`, `ascii`, `span`, `text`, `list`, `map`, `hash`, `reflect` and `fs`, each
-    imported by name (`import { std.list }`) and listed in `doc/language.md`.
+-   `std/` — `option`, `result`, `math`, `ascii`, `span`, `text`, `list`, `map`, `hash`, `reflect`, `fs` and
+    `process`, each imported by name (`import { std.list }`) and listed in `doc/language.md`.
 
 ### Native Runtime (`src/volute/runtime/`, targets `//src/volute/runtime`, `//src/volute/runtime:main`)
 
