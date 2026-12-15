@@ -1,7 +1,7 @@
 export { grad, grads }
 
 import {
-  graph { Flow, Value, Node, Op, Folder, flow, look, reshaped, transposed, filled, folded, scalar, fold_of }
+  graph { Flow, Value, Node, Op, Folder, flow, look, reshaped, transposed, like, folded, scalar, fold_of }
   graph.shape { numel, stretched_at }
   std.list
   std.list { List }
@@ -27,12 +27,12 @@ grads [T: Type] (loss: Flow(f32), wrts: Span(Flow(T))) Span(Flow(T)) =
     walk = walked(Walk { seen = the(Map(Value, bool), map.empty()), order = list.empty(Value) }, loss.node);
     slopes = list.fold(
       walk.order,
-      map.put(the(Map(Value, Value), map.empty()), loss.node, filled(look(loss.node).shape, 1.0)),
+      map.put(the(Map(Value, Value), map.empty()), loss.node, like(loss.node, 1.0)),
       back,
     );
     span.map(
       wrts,
-      lambda (wrt: Flow(T)) Flow(T) => flow(option.unwrap_or(map.get(slopes, wrt.node), filled(look(wrt.node).shape, 0.0))),
+      lambda (wrt: Flow(T)) Flow(T) => flow(option.unwrap_or(map.get(slopes, wrt.node), like(wrt.node, 0.0))),
     )
   );
 

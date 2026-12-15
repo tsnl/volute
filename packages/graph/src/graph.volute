@@ -41,7 +41,7 @@ export {
   look,
   reshaped,
   transposed,
-  filled,
+  like,
   folded,
   tensor,
   numbers,
@@ -111,13 +111,10 @@ field [T: Type] (F: Type, it: Flow(T), name: Text) Flow(F) = match (reflect.of(T
 # The same numbers in another shape, of as many.
 reshape [T: Type] (it: Flow(T), dims: Span(usize)) Flow(T) = flow(reshaped(it.node, grid(T, dims)));
 
-# `it` with the axes `first` and `second` in each other's place.
-transpose [T: Type] (it: Flow(T), first: usize, second: usize) Flow(T) = flow(transposed(it.node, first, second));
-
 # `it` with its last two axes in each other's place.
 t [T: Type] (it: Flow(T)) Flow(T) = (
   rank = span.len(shape(it));
-  if (rank < 2) trap() else transpose(it, rank - 2, rank - 1)
+  if (rank < 2) trap() else flow(transposed(it.node, rank - 2, rank - 1))
 );
 
 # The `count` places from `start` on along `axis`.
@@ -396,10 +393,8 @@ sliced (it: Value, axis: usize, start: usize, count: usize) Value = (
   if (axis >= span.len(whole.shape) or start + count > whole.shape[axis]) trap() else node(Op.Slice { axis = axis, start = start }, span.only(it), span.set(whole.shape, axis, count), whole.kind)
 );
 
-filled (dims: Span(usize), value: f32) Value = node(Op.Fill { value = value }, span.empty(), dims, Kind.F32);
-
 # `value` at every place of the shape of `it`.
-like (it: Value, value: f32) Value = filled(look(it).shape, value);
+like (it: Value, value: f32) Value = node(Op.Fill { value = value }, span.empty(), look(it).shape, Kind.F32);
 
 # `f` of each number.
 mapped (f: Function, it: Value) Value = if (look(it).kind != Kind.F32) trap() else node(Op.Map { f = f }, span.only(it), look(it).shape, Kind.F32);
