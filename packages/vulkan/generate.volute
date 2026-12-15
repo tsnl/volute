@@ -1154,18 +1154,12 @@ command_text (registry: Registry, command: Command) Text = (
   taken = list.keep(inputs, lambda (param: Field) => is_bound(shape_of(registry, param, inputs)));
   params = separated(taken, lambda (param: Field) => fmt("{}: {}", field_name(param), volute_type(shape_of(registry, param, inputs))));
   made = made_type(registry, command);
-  if (command.returns != "VkResult") fmt(
+  fmt(
     "{} = extern Fn ({}){} {} from \"volute_vk__{}\";\n\n",
     command.name,
     params,
     if (is_in(list.of(array.span(pure)), command.c_name)) "" else " {IO}",
-    made,
-    command.name,
-  ) else fmt(
-    "{} = extern Fn ({}) {{IO}} Result({}, VkResult) from \"volute_vk__{}\";\n\n",
-    command.name,
-    params,
-    made,
+    if (command.returns == "VkResult") fmt("Result({}, VkResult)", made) else made,
     command.name,
   )
 );
