@@ -782,6 +782,34 @@ the address of its `VoluteHostRef`. An enum of one empty case and one case holdi
 such as `Option(GpuBuffer)`, bridges to a nullable `void *` in parameters and
 a nullable `VoluteHostRef` in results.
 
+### Calling Volute from C
+
+`volute_cc_library` in `//bazel:defs.bzl` builds a program as a library for a
+C program that has a `main` of its own. Its header, `<name>_volute.h`,
+declares the entry as `volute_main`, and a program links one such library.
+
+An entry that gives an aggregate writes it through a pointer to
+`volute_main_result`, storage of the size and alignment the result has, and
+the C reads it as the type it is. What the entry gives is its caller's:
+`volute_main_result_drop` lets go of it, once, and of every reference in it.
+
+```volute
+main = λ! () Result(Text, i32) => ...;
+```
+
+```c
+typedef VOLUTE_RESULT(VoluteSpan, int32_t) Quotient;
+
+union { volute_main_result storage; Quotient value; } given;
+volute_main(&given.storage);
+if (given.value.tag == VOLUTE_OK) volute_runtime__print_utf8(&given.value.ok.value);
+volute_main_result_drop(&given.storage);
+```
+
+An entry that gives a scalar returns it. Where that is a reference, an
+`Arc(T)` or a handle, the drop takes the pointer itself; a number has none.
+`tests/c` is a C program that does this.
+
 ## Modules, exports, and imports
 
 Each `.volute` file is a module:
@@ -897,7 +925,9 @@ A single native C11 runtime lives under `volute/runtime/`:
   `volute_host_ref`), the layout of an enum for one to read or write
   (`VOLUTE_OPTION`, `VOLUTE_RESULT`), standard input as a text,
   `VoluteHostRef` release, `snprintf`-backed number formatting, UTF-8 text
-  concatenation and stdout output, and the standalone `main()` entry point.
+  concatenation and stdout output.
+- `main.c` is the `main()` of an executable, which a library for C has none
+  of.
 - `volute_fiber.h` and `volute_fiber.c` provide tasks and continuations: a pool
   of guard-paged stacks, the queue that runs resumed tasks in constant stack,
   and cancellation, which unwinds a suspended task's stack with

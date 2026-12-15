@@ -90,6 +90,19 @@ const char *const *c_strings(Call *call, const VoluteSpan *texts);
 void text_of(VoluteSpan *out, const char *string);
 /* The Vulkan handles of a span of handles, each noted. */
 void *vk_handles(Call *call, const VoluteSpan *handles);
+/* `link` goes where `next` points, and what comes after it goes in its pNext. */
+const void **chained_at(const void **next, void *link);
+
+/* A place in a buffer, as Volute's `DeviceAddress` is: the address of it in
+   device memory, with the buffer noted. No buffer is no address. */
+typedef struct {
+    const VoluteHostRef *buffer;
+    uint64_t offset;
+} DeviceAddress;
+
+VkDeviceAddress address_of(Call *call, const DeviceAddress *given);
+/* The number that an instance refers to an acceleration structure by. */
+VkDeviceAddress structure_address(Object *structure);
 
 void die(const char *command, const char *problem);
 
@@ -101,6 +114,12 @@ void die(const char *command, const char *problem);
 void load_vulkan(void);
 /* Memory knows its size and whether the host can map it. */
 void memory_allocated(Object *memory, Object *device, uint64_t size, uint32_t type_index);
+/* `vkMapMemory` gives an address, which Volute has no use for: these map,
+   copy and unmap. Memory that the host cannot map, or a range past its end,
+   is VK_ERROR_MEMORY_MAP_FAILED. */
+void write_memory(UnitResult *out, void *device, void *memory, uint64_t offset, const void *data, size_t size);
+void read_memory(SpanResult *out, void *device, void *memory, uint64_t offset, size_t count, size_t size,
+                 const char *type_name);
 
 /* The name of a `VkResult`, in commands.c. */
 const char *result_name(int32_t result);

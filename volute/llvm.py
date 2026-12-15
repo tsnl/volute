@@ -49,6 +49,7 @@ I8 = ir.IntType(8)
 I16 = ir.IntType(16)
 I32 = ir.IntType(32)
 I64 = ir.IntType(64)
+I128 = ir.IntType(128)
 F32 = ir.FloatType()
 F64 = ir.DoubleType()
 VOID = ir.VoidType()
@@ -177,6 +178,7 @@ RESERVED_LINK_NAMES: frozenset[str] = frozenset(
     (
         "main",
         "volute_main",
+        "volute_main_result_drop",
         "volute_run",
         "volute_alloc",
         "volute_free",
@@ -323,6 +325,8 @@ class Emitter:
                 )
             params.extend([I64] * self.win64_pad.get(fn.name, 0))
             ret = llvm_return(fn.result_scalar)
+            if fn.export is None:
+                params += stack_padding(params, self.program.config)
             ir_fn = VoluteFunction(
                 self.module, ir.FunctionType(ret, params), self.names[fn.name]
             )
@@ -355,7 +359,11 @@ class Emitter:
                 else VOID
             )
             ir_fn = ir.Function(
-                self.module, ir.FunctionType(ret, params), self.names[ext.name]
+                self.module,
+                ir.FunctionType(
+                    ret, params + stack_padding(params, self.program.config)
+                ),
+                self.names[ext.name],
             )
             ir_fn.linkage = "internal"
             ir_fn.calling_convention = "tailcc"
@@ -790,7 +798,12 @@ class Emitter:
         if not body_layout.zero_size:
             args.append(load_packed_value(b, fn.args[0], body_layout))
         self.pad_win64_args(entry_fn, args)
-        b.call(target, args, cconv=cconv, tail=self.non_tail_marker(entry_fn))
+        b.call(
+            target,
+            padded(target, args),
+            cconv=cconv,
+            tail=self.non_tail_marker(entry_fn),
+        )
         b.ret_void()
         return fn
 
@@ -816,7 +829,7 @@ class Emitter:
         target = self.funcs[callee]
         b.call(
             target,
-            call_args,
+            padded(target, call_args),
             cconv=target.calling_convention or None,
             tail=self.non_tail_marker(callee),
         )
@@ -953,7 +966,8 @@ class Emitter:
         b = ir.IRBuilder(wrapper.append_basic_block("entry"))
         ref_result = isinstance(ext.result, mir.ExternRef | mir.ExternOptionRef)
         out_arg: ir.Value | None = wrapper.args[0] if ext.returns_aggregate else None
-        raw_params = wrapper.args[1:] if ext.returns_aggregate else wrapper.args
+        first = 1 if ext.returns_aggregate else 0
+        raw_params = wrapper.args[first : first + len(ext.params)]
 
         # Allocate host-ref return buffer in entry block for clean SROA.
         tmp = (
@@ -1107,23 +1121,33 @@ class Emitter:
         target = self.funcs[main_fn.name]
         if main_fn.ret_slot is not None:
             layout = main_fn.locals[main_fn.ret_slot].layout
-            slot = alloca_opaque(
+            result = alloca_opaque(
                 b, ir.ArrayType(I8, max(layout.size, 1)), layout.align, "res"
             )
-            b.call(target, [slot])
-            if main_fn.returns_never:
-                b.unreachable()
-                return
-            if layout.rc is not None:
-                b.call(self.rc_helper(layout.rc, False), [slot], cconv="tailcc")
+            b.call(target, [result])
         else:
-            res = b.call(target, [])
-            if main_fn.returns_never:
-                b.unreachable()
-                return
-            if main_fn.result_rc is not None:
-                b.call(self.scalar_drop_fn(main_fn.result_rc), [res], cconv="tailcc")
+            result = b.call(target, [])
+        if main_fn.returns_never:
+            b.unreachable()
+            return
+        if has_result_drop(main_fn):
+            b.call(self._emit_result_drop(main_fn), [result])
         b.ret_void()
+
+    def _emit_result_drop(self, main_fn: mir.Function) -> ir.Function:
+        drop = ir.Function(
+            self.module,
+            ir.FunctionType(VOID, [PTR]),
+            f"{self.names[main_fn.name]}_result_drop",
+        )
+        b = ir.IRBuilder(drop.append_basic_block("entry"))
+        if main_fn.ret_slot is None:
+            assert main_fn.result_rc is not None
+            b.call(self.scalar_drop_fn(main_fn.result_rc), drop.args, cconv="tailcc")
+        elif main_fn.result_rc is not None:
+            b.call(self.rc_helper(main_fn.result_rc, False), drop.args, cconv="tailcc")
+        b.ret_void()
+        return drop
 
     def _render_ffi(self) -> str:
         parts = ['#include <stdbool.h>\n#include "volute_runtime.h"\n']
@@ -1148,9 +1172,12 @@ class Emitter:
                     f"typedef struct {{ _Alignas({layout.align}) unsigned char bytes[{max(layout.size, 1)}]; }} {name}_result;"
                 )
                 lines.append(f"void {name}({name}_result *out);")
+                result = f"{name}_result *"
             else:
-                ret = C_SCALAR_TYPES[main_fn.result_scalar]
-                lines.append(f"{ret} {name}(void);")
+                result = C_SCALAR_TYPES[main_fn.result_scalar]
+                lines.append(f"{result} {name}(void);")
+            if has_result_drop(main_fn):
+                lines.append(f"void {name}_result_drop({result} result);")
             lines.append("void volute_run(void);")
         lines.append("size_t volute_report_leaks(void);")
         lines.append("")
@@ -1824,6 +1851,7 @@ class FunctionEmitter:
             values.insert(0, self._slot(dst))
         self.emitter.pad_win64_args(callee, values)
         target = self.emitter.funcs[callee]
+        values = padded(target, values)
         cconv = target.calling_convention or None
         if tail:
             if self.emitter.can_musttail(self.fn.name, callee):
@@ -1857,9 +1885,10 @@ class FunctionEmitter:
         live_rc: tuple[int, ...],
     ) -> None:
         self.b.store(NULL_PTR, self.allocas[dst], align=mir.PTR_SIZE)
+        target = self.emitter.funcs[callee]
         values = [self.allocas[dst], *self._marshal_call_args(args, is_extern=False)]
         self.emitter.pad_win64_args(callee, values)
-        target = self.emitter.funcs[callee]
+        values = padded(target, values)
         cconv = target.calling_convention or None
         if callee in self.emitter.calm_callees:
             self.b.call(
@@ -2156,6 +2185,49 @@ def agg_param_slots(layout: mir.Layout) -> int:
     word_bytes = min(layout.align, mir.PTR_SIZE)
     assert layout.size > 0 and layout.size % word_bytes == 0
     return layout.size // word_bytes
+
+
+def has_result_drop(main_fn: mir.Function) -> bool:
+    """Whether the entry gives its caller a result to let go of."""
+    return not main_fn.returns_never and (
+        main_fn.ret_slot is not None or main_fn.result_rc is not None
+    )
+
+
+def stack_padding(params: list[ir.Type], config: vocab.BuildConfig) -> list[ir.Type]:
+    """What ends a `tailcc` function's parameters on AArch64, for those that go
+    on the stack.
+
+    The function pops its stack arguments rounded up to 16 bytes, and may write
+    all of that when it tail-calls another. On AArch64, LLVM has an ordinary
+    call reserve only what the arguments take, so where that is an odd number
+    of words, the last word the callee writes is the caller's nearest local.
+
+    An `i128` goes on the stack at a multiple of 16 bytes, so one that comes
+    last leaves no such word. Parameters that fit AArch64's eight registers of
+    either kind use no stack and need none. Where it is the floats that do not
+    fit, nine words that no register takes send the `i128` to the stack too.
+    """
+    if config.arch != "aarch64":
+        return []
+    floats = sum(isinstance(param, ir.FloatType | ir.DoubleType) for param in params)
+    words = sum(
+        param.count if isinstance(param, ir.ArrayType) else 1 for param in params
+    )
+    if floats > 8:
+        return [ir.ArrayType(I64, 9), I128]
+    return [I128] if words - floats > 8 else []
+
+
+def padded(target: ir.Function, values: list[ir.Value]) -> list[ir.Value]:
+    """`values`, and nothing in particular for the padding `target` takes after them."""
+    return [
+        *values,
+        *(
+            ir.Constant(param, ir.Undefined)
+            for param in target.ftype.args[len(values) :]
+        ),
+    ]
 
 
 def agg_param_type(layout: mir.Layout) -> ir.Type:

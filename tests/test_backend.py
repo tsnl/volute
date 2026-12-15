@@ -1,3 +1,4 @@
+import re
 import tempfile
 import textwrap
 import unittest
@@ -2078,6 +2079,61 @@ class BackendTests(unittest.TestCase):
         )
         self.assertIn("unreachable", never_unit.ir)
         self.assertIn("volute_main_result", never_unit.header)
+
+    def test_stack_arguments_end_at_a_multiple_of_16_bytes(self) -> None:
+        # A `tailcc` function pops its stack arguments rounded up to 16 bytes
+        # and may write all of that, and on AArch64 an ordinary call reserves
+        # only what they take. Arguments that do not fit eight registers
+        # therefore end with an `i128`, which the stack has at a multiple of 16.
+        program = textwrap.dedent("""\
+            Wide = struct { a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64 };
+            seed = extern Π! () u64 from "host_seed";
+            ends = λ! (it: Wide) u64 => it.a + it.i + seed();
+            both = λ! (a: u64, b: u64) u64 => a + b + seed();
+            main = λ! () u64 => (
+              n = seed();
+              both(ends(Wide { a = n, b = n, c = n, d = n, e = n, f = n, g = n, h = n, i = n }), n)
+            );
+            """)
+        unit = llvm.emit(
+            compile_text(program, vocab.build_config("aarch64-unknown-linux-gnu"))
+        )
+        defined: dict[str, str] = dict(
+            re.findall(
+                r'define internal tailcc i64 @"volute_(ends|both)"\(([^)]*)\)', unit.ir
+            )
+        )
+        self.assertRegex(defined["ends"], r'^\[9 x i64\] %"[^"]+", i128 %"[^"]+"$')
+        self.assertNotIn("i128", defined["both"])
+        self.assertRegex(
+            unit.ir,
+            r'call tailcc i64 @"volute_ends"\(\[9 x i64\] %"[^"]+", i128 undef\)',
+        )
+        # Only AArch64 needs it.
+        elsewhere = llvm.emit(
+            compile_text(program, vocab.build_config("x86_64-unknown-linux-gnu"))
+        )
+        self.assertNotIn("i128 undef", elsewhere.ir)
+
+    def test_entry_result_has_a_drop_for_its_c_caller(self) -> None:
+        def unit_of(result: str, value: str) -> llvm.Unit:
+            return llvm.emit(compile_text(f"main = λ () {result} => {value};\n"))
+
+        # An aggregate is written through a pointer and let go of through one.
+        text = unit_of("Result(Text, i32)", 'Result(Text, i32).Ok { value = "made" }')
+        self.assertIn("void volute_main(volute_main_result *out);", text.header)
+        self.assertIn(
+            "void volute_main_result_drop(volute_main_result * result);", text.header
+        )
+        self.assertIn('define void @"volute_main_result_drop"(ptr', text.ir)
+        # A reference is returned, and its drop takes it.
+        counted = unit_of("Arc(i32)", "arc.new(1)")
+        self.assertIn("void * volute_main(void);", counted.header)
+        self.assertIn("void volute_main_result_drop(void * result);", counted.header)
+        # A number is nobody's to let go of.
+        number = unit_of("i32", "1")
+        self.assertNotIn("volute_main_result_drop", number.header)
+        self.assertNotIn("volute_main_result_drop", number.ir)
 
     def test_perceus_arc_span_cow_and_drop(self) -> None:
         # `span.raw` keeps its backing `Span(T)` alive across `Ptr(T)` uses
