@@ -47,7 +47,7 @@ main () {IO} = (
 
 # The numbers that `it` is, where its one param is `at`.
 worked (it: Flow(f32), at: Tensor) Span(f32) = match (cpu.run(program.of(span.only(it.node)), span.only(at))) {
-  Result(Span(Tensor), Text).Ok { value } => graph.numbers(value[0]),
+  Result(Span(Tensor), Text).Ok { value } => graph.numbers(value[0].data),
   Result(Span(Tensor), Text).Err => trap(),
 };
 

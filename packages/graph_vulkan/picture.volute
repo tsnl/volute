@@ -46,7 +46,7 @@ main () {IO} = (
   );
   gpu = graph_vulkan.open();
   made = result.unwrap(graph_vulkan.run(result.unwrap(graph_vulkan.compile(gpu, lowered, span.only(raster.operator(Corner, how)))), given));
-  print(fmt("{}\n{}\n", rows(graph.numbers(made[0])), graph.numbers(made[1])[0]));
+  print(fmt("{}\n{}\n", rows(graph.numbers(made[0].data)), graph.numbers(made[1].data)[0]));
   # The host has no form for the operator, and neither has a GPU that is not
   # given one: each says so.
   print(fmt("{}\n", why_not(cpu.run(lowered, given))));

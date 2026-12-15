@@ -1,4 +1,4 @@
-export { numel, strides, broadcast, extent_at, without_axis, swapped, shown }
+export { numel, strides, broadcast, stretched_at, without_axis, swapped, shown }
 
 import {
   std.math
@@ -41,9 +41,15 @@ broadcast (a: Span(usize), b: Span(usize)) Span(usize) = (
   )
 );
 
+# Whether `shape`, stretched to the shape `to`, repeats its numbers along
+# `axis` of `to`: it does not have the axis, or has it of another extent.
+stretched_at (shape: Span(usize), to: Span(usize), axis: usize) bool = lacks_axis(shape, span.len(to), axis) or extent_at(shape, span.len(to), axis) != to[axis];
+
 # The extent that `shape` has at `axis` of a shape of `rank` axes, of which
 # it is the last: 1 at an axis before its own.
-extent_at (shape: Span(usize), rank: usize, axis: usize) usize = if (axis + span.len(shape) < rank) 1 else shape[axis + span.len(shape) - rank];
+extent_at (shape: Span(usize), rank: usize, axis: usize) usize = if (lacks_axis(shape, rank, axis)) 1 else shape[axis + span.len(shape) - rank];
+
+lacks_axis (shape: Span(usize), rank: usize, axis: usize) bool = axis + span.len(shape) < rank;
 
 without_axis (shape: Span(usize), axis: usize) Span(usize) = if (axis >= span.len(shape)) trap() else span.build(span.len(shape) - 1, lambda (index: usize) => shape[if (index < axis) index else index + 1]);
 

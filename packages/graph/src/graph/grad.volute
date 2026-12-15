@@ -2,7 +2,7 @@ export { grad, grads }
 
 import {
   graph { Flow, Value, Node, Op, Function, Folder, flow, look, reshaped, transposed, filled, mapped_with, folded, scalar, fold_of }
-  graph.shape { numel }
+  graph.shape { numel, stretched_at }
   std.list
   std.list { List }
   std.map
@@ -96,12 +96,11 @@ passed_back (it: Node, value: Value, slope: Value) Span(Value) = match (it.op) {
 # shape of `slope` from `dims`: what a number was repeated to is summed.
 unstretched (slope: Value, dims: Span(usize)) Value = (
   whole = look(slope).shape;
-  added_axes = span.len(whole) - span.len(dims);
   reshaped(
     span.fold(
       span.build(span.len(whole), lambda (axis: usize) => axis),
       slope,
-      lambda (so_far: Value, axis: usize) => if (axis < added_axes or dims[axis - added_axes] != whole[axis]) folded(Folder.Sum, so_far, axis) else so_far,
+      lambda (so_far: Value, axis: usize) => if (stretched_at(dims, whole, axis)) folded(Folder.Sum, so_far, axis) else so_far,
     ),
     dims,
   )

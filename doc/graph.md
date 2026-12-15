@@ -31,10 +31,10 @@ y = graph.tanh(graph.matmul(x, w) + 0.5);
 
 | What | Values |
 | --- | --- |
-| Arithmetic of numbers in the same place, the two grids stretched to each other | `+`, `-`, `*`, `/`, unary `-`, `maximum`, `gt_mask`, `eq_mask` |
+| Arithmetic of numbers in the same place, the two grids stretched to each other | `+`, `-`, `*`, `/`, unary `-`, `gt_mask` |
 | A function of each number | `exp`, `log`, `sqrt`, `tanh`, `relu`, `sigmoid`, `square` |
 | A fold along an axis | `sum_keepdim`, `max_keepdim`, `sum`, `max`, `sum_all`, `mean_all`, `softmax` |
-| The same numbers, placed otherwise | `reshape`, `transpose`, `t`, `broadcast_to`, `slice`, `cast`, `field` |
+| The same numbers, placed otherwise | `reshape`, `t`, `slice`, `cast`, `field` |
 | The product of matrices | `matmul` |
 
 A shape that does not fit, such as two grids that do not stretch to each

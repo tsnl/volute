@@ -1,9 +1,9 @@
-export { Program, Buffer, Source, View, Step, Folding, Expr, of, is_dense, is_given, length, kind_of, gathered, word_from, shown }
+export { Program, Buffer, Source, View, Step, Folding, Expr, of, is_dense, is_given, gathered, word_from, shown }
 
 import {
-  graph { Value, Node, Op, Scalar, Fold, Function, Custom, Kind, Data, Tensor, look, scalar, fold_of }
+  graph { Value, Node, Op, Fold, Function, Custom, Kind, Data, Tensor, look, scalar, fold_of, length, kind_of }
   graph.shape
-  graph.shape { numel, strides, swapped }
+  graph.shape { numel, strides, swapped, stretched_at }
   std.list
   std.list { List }
   std.map
@@ -45,7 +45,7 @@ Folding = struct { f: Fold, axis: usize };
 
 # A number at a place: the one that the view `input` of the step has there, a
 # number that is the same everywhere, or a function of others.
-Expr = enum { Load { input: usize }, Number { value: f32 }, Apply { f: Scalar, operands: Span(Expr) } };
+Expr = enum { Load { input: usize }, Number { value: f32 }, Apply { f: Function, operands: Span(Expr) } };
 
 # The program that works out `outputs`.
 of (outputs: Span(Value)) Program = (
@@ -82,18 +82,6 @@ is_given (program: Program, params: Span(Tensor)) bool = span.all(
     _ => true,
   },
 );
-
-length (data: Data) usize = match (data) {
-  Data.F32 { values } => span.len(values),
-  Data.I32 { values } => span.len(values),
-  Data.U32 { values } => span.len(values),
-};
-
-kind_of (data: Data) Kind = match (data) {
-  Data.F32 => Kind.F32,
-  Data.I32 => Kind.I32,
-  Data.U32 => Kind.U32,
-};
 
 # The numbers that `view` has of `data`, one after another.
 gathered (data: Data, view: View) Data = match (data) {
@@ -220,12 +208,9 @@ made_view (state: Lowering, value: Value) With(View) = (
 
 # The pitch of `under` stretched to the shape `dims`: 0 along an axis that it
 # does not have, or is stretched along.
-stretched_pitch (under: View, dims: Span(usize)) Span(usize) = (
-  more = span.len(dims) - span.len(under.dims);
-  span.build(
-    span.len(dims),
-    lambda (axis: usize) usize => if (axis < more or under.dims[axis - more] != dims[axis]) 0 else under.pitch[axis - more],
-  )
+stretched_pitch (under: View, dims: Span(usize)) Span(usize) = span.build(
+  span.len(dims),
+  lambda (axis: usize) usize => if (stretched_at(under.dims, dims, axis)) 0 else under.pitch[axis + span.len(under.dims) - span.len(dims)],
 );
 
 # A view of `value` that is all of a buffer, in order.
@@ -338,7 +323,7 @@ applied (fusing: Fusing, f: Function, inputs: Span(Value)) Fused(Expr) = (
       Fused(List(Expr)) { fusing = one.fusing, it = list.cons(one.it, so_far.it) }
     ),
   );
-  Fused(Expr) { fusing = operands.fusing, it = Expr.Apply { f = scalar(f), operands = list.to_span(list.reversed(operands.it)) } }
+  Fused(Expr) { fusing = operands.fusing, it = Expr.Apply { f = f, operands = list.to_span(list.reversed(operands.it)) } }
 );
 
 loaded (fusing: Fusing, value: Value) Fused(Expr) = (
@@ -387,7 +372,7 @@ shown_expr (expr: Expr, loads: Span(View)) Text = match (expr) {
   Expr.Number { value } => fmt("{}", value),
   Expr.Apply { f, operands } => fmt(
     "{}({})",
-    f.name,
+    scalar(f).name,
     text.joined(span.map(operands, lambda (operand: Expr) => shown_expr(operand, loads)), ", "),
   ),
 };

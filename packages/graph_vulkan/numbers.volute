@@ -68,7 +68,7 @@ agree (gpu: Gpu, lowered: Program, params: Span(Tensor), most: f32) {IO} bool = 
   there = on_gpu(gpu, lowered, params);
   here = result.unwrap(cpu.run(lowered, params));
   span.len(there) == span.len(here) and span.all(
-    span.build(span.len(here), lambda (index: usize) => there[index].dims == here[index].dims and is_near(graph.numbers(there[index]), graph.numbers(here[index]), most)),
+    span.build(span.len(here), lambda (index: usize) => there[index].dims == here[index].dims and is_near(graph.numbers(there[index].data), graph.numbers(here[index].data), most)),
     lambda (same: bool) => same,
   )
 );

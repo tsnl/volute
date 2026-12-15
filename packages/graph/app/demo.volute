@@ -37,12 +37,12 @@ main () {IO} = (
   step = program.of(array.span([loss.node, slopes[0].node, slopes[1].node, slopes[2].node, slopes[3].node]));
   print(fmt("{} buffers, {} steps\n", span.len(step.buffers), span.len(step.steps)));
   before = result.unwrap(cpu.run(step, weights));
-  print(fmt("loss: {}\n", graph.numbers(before[0])[0]));
+  print(fmt("loss: {}\n", graph.numbers(before[0].data)[0]));
   # A step down the slope lowers the loss.
   moved = span.build(4, lambda (index: usize) => downhill(weights[index], before[index + 1], 0.2));
   after = result.unwrap(cpu.run(step, moved));
-  print(fmt("after a step: {}\n", graph.numbers(after[0])[0]));
-  if (graph.numbers(after[0])[0] < graph.numbers(before[0])[0]) () else trap()
+  print(fmt("after a step: {}\n", graph.numbers(after[0].data)[0]));
+  if (graph.numbers(after[0].data)[0] < graph.numbers(before[0].data)[0]) () else trap()
 );
 
 forward (x: Flow(f32), w1: Flow(f32), b1: Flow(f32), w2: Flow(f32), b2: Flow(f32)) Flow(f32) =
@@ -54,8 +54,8 @@ forward (x: Flow(f32), w1: Flow(f32), b1: Flow(f32), w2: Flow(f32), b2: Flow(f32
 # `weight`, moved `rate` of its slope down it.
 downhill (weight: Tensor, slope: Tensor, rate: f32) Tensor = graph.tensor(
   span.build(
-    span.len(graph.numbers(weight)),
-    lambda (index: usize) => graph.numbers(weight)[index] - rate * graph.numbers(slope)[index],
+    span.len(graph.numbers(weight.data)),
+    lambda (index: usize) => graph.numbers(weight.data)[index] - rate * graph.numbers(slope.data)[index],
   ),
   weight.dims,
 );

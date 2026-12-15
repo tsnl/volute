@@ -57,14 +57,14 @@ ran (made: Result(Span(Tensor), Text)) Text = match (made) {
   Result(Span(Tensor), Text).Ok { value } => fmt(
     "{}:{}",
     shape.shown(value[0].dims),
-    text.join_span(span.map(graph.numbers(value[0]), lambda (number: f32) => fmt(" {}", number))),
+    text.join_span(span.map(graph.numbers(value[0].data), lambda (number: f32) => fmt(" {}", number))),
   ),
   Result(Span(Tensor), Text).Err { error } => error,
 };
 
 is_near (it: Flow(f32), wanted: Span(f32)) bool = match (cpu.run(program.of(span.only(it.node)), span.empty())) {
   Result(Span(Tensor), Text).Ok { value } => span.all(
-    span.build(span.len(wanted), lambda (index: usize) => graph.numbers(value[0])[index] - wanted[index]),
+    span.build(span.len(wanted), lambda (index: usize) => graph.numbers(value[0].data)[index] - wanted[index]),
     lambda (off: f32) => off < 0.0001 and off > -0.0001,
   ),
   Result(Span(Tensor), Text).Err => false,

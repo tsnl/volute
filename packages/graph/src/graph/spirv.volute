@@ -1,8 +1,7 @@
 export { kernel }
 
 import {
-  graph { Scalar, Emit }
-  graph { scalar }
+  graph { Function }
   graph.program { View, Expr, Folding }
   graph.shape { numel, strides }
   std.list
@@ -313,7 +312,7 @@ value_of (writer: Writer, expr: Expr, scope: Scope) Made = match (expr) {
   ),
 };
 
-applied (writer: Writer, f: Scalar, operands: Span(u32)) Made = match (f.emit) {
+applied (writer: Writer, f: Function, operands: Span(u32)) Made = match (emitted(f)) {
   Emit.Instruction { opcode } => op(writer, opcode, float, operands),
   Emit.Glsl { number } => op(writer, 12, float, span.appended(i2(glsl, number), operands)),
   Emit.Compare { opcode } => (
@@ -322,6 +321,25 @@ applied (writer: Writer, f: Scalar, operands: Span(u32)) Made = match (f.emit) {
     no = constant(yes.writer, float, math.f32_bits(0.0));
     op(no.writer, 169, float, i3(holds.id, yes.id, no.id))
   ),
+};
+
+# How SPIR-V works out a function of numbers: by an instruction, one of its
+# GLSL set, or a comparison, which gives 1 or 0.
+Emit = enum { Instruction { opcode: u32 }, Glsl { number: u32 }, Compare { opcode: u32 } };
+
+emitted (f: Function) Emit = match (f) {
+  Function.Add => Emit.Instruction { opcode = 129 },
+  Function.Sub => Emit.Instruction { opcode = 131 },
+  Function.Mul => Emit.Instruction { opcode = 133 },
+  Function.Div => Emit.Instruction { opcode = 136 },
+  Function.Max => Emit.Glsl { number = 40 },
+  Function.Gt => Emit.Compare { opcode = 186 },
+  Function.Eq => Emit.Compare { opcode = 180 },
+  Function.Neg => Emit.Instruction { opcode = 127 },
+  Function.Exp => Emit.Glsl { number = 27 },
+  Function.Log => Emit.Glsl { number = 28 },
+  Function.Sqrt => Emit.Glsl { number = 31 },
+  Function.Tanh => Emit.Glsl { number = 21 },
 };
 
 # `expr` at each of `extent` places along the folded axis, folded into one
@@ -347,7 +365,7 @@ folded (writer: Writer, expr: Expr, scope: Scope, fold: Folding, extent: usize) 
   inside = stmt(stmt(more.writer, 250, i3(more.id, loop_body, loop_done)), 248, i1(loop_body));
   next = value_of(inside, expr, Scope { loads = scope.loads, coords = scope.coords, along = along.id, axis = fold.axis });
   so_far = op(next.writer, 61, float, i1(folding));
-  stepped = applied(so_far.writer, scalar(fold.f.step), i2(so_far.id, next.id));
+  stepped = applied(so_far.writer, fold.f.step, i2(so_far.id, next.id));
   further = op(
     stmt(stmt(stmt(stepped.writer, 62, i2(folding, stepped.id)), 249, i1(loop_continue)), 248, i1(loop_continue)),
     128,

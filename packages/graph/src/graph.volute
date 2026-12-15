@@ -3,40 +3,31 @@ export {
   Value,
   Node,
   Op,
-  Scalar,
   Fold,
   Function,
   Folder,
   scalar,
   fold_of,
-  Emit,
   Custom,
   Host,
   Kind,
   Data,
   Tensor,
-  Element,
   flow,
   param,
   constant,
-  full,
   custom,
-  shape,
   cast,
   field,
   reshape,
-  transpose,
   t,
-  broadcast_to,
   slice,
   exp,
   log,
   sqrt,
   tanh,
   relu,
-  maximum,
   gt_mask,
-  eq_mask,
   square,
   sigmoid,
   softmax,
@@ -47,22 +38,16 @@ export {
   sum_all,
   mean_all,
   matmul,
-  zeros_like,
-  ones_like,
-  node,
   look,
-  kind,
-  inner,
   reshaped,
   transposed,
-  stretched,
-  sliced,
   filled,
-  mapped,
   mapped_with,
   folded,
   tensor,
   numbers,
+  length,
+  kind_of,
 }
 
 import {
@@ -92,16 +77,13 @@ Flow (T: Type) = struct { node: Value, of: Phantom(T) };
 flow [T: Type] (value: Value) Flow(T) = Flow(T) { node = value, of = phantom };
 
 # A value that is given when the program runs, the `slot`th of them.
-param (T: Type, slot: usize, dims: Span(usize)) Flow(T) = flow(node(Op.Param { slot = slot }, span.empty(), span.appended(dims, inner(T)), kind(T)));
+param (T: Type, slot: usize, dims: Span(usize)) Flow(T) = flow(node(Op.Param { slot = slot }, span.empty(), grid(T, dims), kind(T)));
 
 # The numbers `values`, in the shape `dims`.
-constant [T: Type] (values: Span(T), dims: Span(usize)) {Element(T)} Flow(T) = if (span.len(values) != numel(dims)) trap() else flow(node(Op.Const { values = data(values) }, span.empty(), dims, kind(T)));
-
-# `value` at every place of the shape `dims`.
-full (dims: Span(usize), value: f32) Flow(f32) = flow(filled(dims, value));
+constant [T: Type] (values: Span(T), dims: Span(usize)) {Element(T)} Flow(T) = flow(node(Op.Const { values = tensor(values, dims).data }, span.empty(), dims, kind(T)));
 
 # What `op` makes of `inputs`: `T`s in the shape `dims`.
-custom (T: Type, op: Custom, inputs: Span(Value), dims: Span(usize)) Flow(T) = flow(node(Op.Custom { op = op }, inputs, span.appended(dims, inner(T)), kind(T)));
+custom (T: Type, op: Custom, inputs: Span(Value), dims: Span(usize)) Flow(T) = flow(node(Op.Custom { op = op }, inputs, grid(T, dims), kind(T)));
 
 # The shape of the grid, without the axis that the numbers of one `T` are.
 shape [T: Type] (it: Flow(T)) Span(usize) = span.subspan(look(it.node).shape, 0, span.len(look(it.node).shape) - span.len(inner(T)));
@@ -128,7 +110,7 @@ field [T: Type] (F: Type, it: Flow(T), name: Text) Flow(F) = match (reflect.of(T
 };
 
 # The same numbers in another shape, of as many.
-reshape [T: Type] (it: Flow(T), dims: Span(usize)) Flow(T) = flow(reshaped(it.node, span.appended(dims, inner(T))));
+reshape [T: Type] (it: Flow(T), dims: Span(usize)) Flow(T) = flow(reshaped(it.node, grid(T, dims)));
 
 # `it` with the axes `first` and `second` in each other's place.
 transpose [T: Type] (it: Flow(T), first: usize, second: usize) Flow(T) = flow(transposed(it.node, first, second));
@@ -138,9 +120,6 @@ t [T: Type] (it: Flow(T)) Flow(T) = (
   rank = span.len(shape(it));
   if (rank < 2) trap() else transpose(it, rank - 2, rank - 1)
 );
-
-# `it` stretched to the shape `dims`: an axis of extent 1 is repeated.
-broadcast_to [T: Type] (it: Flow(T), dims: Span(usize)) Flow(T) = flow(stretched(it.node, span.appended(dims, inner(T))));
 
 # The `count` places from `start` on along `axis`.
 slice [T: Type] (it: Flow(T), axis: usize, start: usize, count: usize) Flow(T) = flow(sliced(it.node, axis, start, count));
@@ -156,12 +135,8 @@ tanh [T: Type] (it: Flow(T)) Flow(T) = flow(mapped(Function.Tanh, it.node));
 # The greater of each number and 0.
 relu [T: Type] (it: Flow(T)) Flow(T) = flow(mapped_with(Function.Max, it.node, like(it.node, 0.0)));
 
-maximum [T: Type] (it: Flow(T), other: Flow(T)) Flow(T) = flow(mapped_with(Function.Max, it.node, other.node));
-
 # 1 where a number of `it` is greater than the one of `other`, and 0 elsewhere.
 gt_mask [T: Type] (it: Flow(T), other: Flow(T)) Flow(T) = flow(mapped_with(Function.Gt, it.node, other.node));
-
-eq_mask [T: Type] (it: Flow(T), other: Flow(T)) Flow(T) = flow(mapped_with(Function.Eq, it.node, other.node));
 
 square [T: Type] (it: Flow(T)) Flow(T) = it * it;
 
@@ -198,12 +173,9 @@ matmul (it: Flow(f32), other: Flow(f32)) Flow(f32) = (
     rows = span.appended(a, span.only(1));
     columns = span.appended(span.appended(span.subspan(b, 0, span.len(b) - 2), span.only(1)), span.subspan(b, span.len(b) - 2, 2));
     products = reshape(it, rows) * reshape(other, columns);
-    middle = span.len(shape(products)) - 2;
-    reshape(sum_keepdim(products, middle), without_axis(shape(products), middle))
+    sum(products, span.len(shape(products)) - 2)
   )
 );
-
-zeros_like [T: Type] (it: Flow(T)) Flow(T) = flow(like(it.node, 0.0));
 
 ones_like [T: Type] (it: Flow(T)) Flow(T) = flow(like(it.node, 1.0));
 
@@ -242,10 +214,22 @@ Tensor = struct { dims: Span(usize), data: Data };
 
 tensor [T: Type] (values: Span(T), dims: Span(usize)) {Element(T)} Tensor = if (span.len(values) != numel(dims)) trap() else Tensor { dims = dims, data = data(values) };
 
-# The numbers of a tensor of `f32`s.
-numbers (it: Tensor) Span(f32) = match (it.data) {
+# The numbers of data of `f32`s.
+numbers (data: Data) Span(f32) = match (data) {
   Data.F32 { values } => values,
   _ => trap(),
+};
+
+length (data: Data) usize = match (data) {
+  Data.F32 { values } => span.len(values),
+  Data.I32 { values } => span.len(values),
+  Data.U32 { values } => span.len(values),
+};
+
+kind_of (data: Data) Kind = match (data) {
+  Data.F32 => Kind.F32,
+  Data.I32 => Kind.I32,
+  Data.U32 => Kind.U32,
 };
 
 # A kind of number that the host has spans of.
@@ -286,6 +270,9 @@ inner (T: Type) Span(usize) = match (reflect.of(T)) {
   _ => span.only(reflect.size_of(T) / 4),
 };
 
+# The shape of the numbers of a flow of `T`s in the shape `dims`.
+grid (T: Type, dims: Span(usize)) Span(usize) = span.appended(dims, inner(T));
+
 #
 # Nodes
 #
@@ -320,19 +307,14 @@ Op = enum {
   Custom { op: Custom },
 };
 
-# A function of one or two numbers: how the host works it out, how SPIR-V
-# does, and how much each input changes what it gives, as a value of the
-# graph for each input, or none where it never does.
+# A function of one or two numbers: how the host works it out, and how much
+# each input changes what it gives, as a value of the graph for each input,
+# or none where it never does.
 Scalar = struct {
   name: Text,
   apply: Pi (a: f32, b: f32) f32,
-  emit: Emit,
   slopes: Pi (inputs: Span(Value), out: Value, adjoint: Value) Span(Value),
 };
-
-# An instruction of SPIR-V, one of its GLSL set, or a comparison, which gives
-# 1 or 0.
-Emit = enum { Instruction { opcode: u32 }, Glsl { number: u32 }, Compare { opcode: u32 } };
 
 # What folds the numbers along an axis into one, from `start` on, and how
 # much each of them changes what it gives.
@@ -454,141 +436,97 @@ Function = enum { Add, Sub, Mul, Div, Max, Gt, Eq, Neg, Exp, Log, Sqrt, Tanh };
 derive(Eq)
 Folder = enum { Sum, Max };
 
-# What a function is: each is written once, below.
+# What a function is: each is written here, and nowhere else.
 scalar (f: Function) Scalar = match (f) {
-  Function.Add => add_op(),
-  Function.Sub => sub_op(),
-  Function.Mul => mul_op(),
-  Function.Div => div_op(),
-  Function.Max => max_op(),
-  Function.Gt => gt_op(),
-  Function.Eq => eq_op(),
-  Function.Neg => neg_op(),
-  Function.Exp => exp_op(),
-  Function.Log => log_op(),
-  Function.Sqrt => sqrt_op(),
-  Function.Tanh => tanh_op(),
+  Function.Add => Scalar {
+    name = "add",
+    apply = lambda (a: f32, b: f32) => a + b,
+    slopes = lambda (_: Span(Value), _: Value, adjoint: Value) => array.span([adjoint, adjoint]),
+  },
+  Function.Sub => Scalar {
+    name = "sub",
+    apply = lambda (a: f32, b: f32) => a - b,
+    slopes = lambda (_: Span(Value), _: Value, adjoint: Value) => array.span([adjoint, mapped(Function.Neg, adjoint)]),
+  },
+  Function.Mul => Scalar {
+    name = "mul",
+    apply = lambda (a: f32, b: f32) => a * b,
+    slopes = lambda (inputs: Span(Value), _: Value, adjoint: Value) => array.span([mapped_with(Function.Mul, adjoint, inputs[1]), mapped_with(Function.Mul, adjoint, inputs[0])]),
+  },
+  Function.Div => Scalar {
+    name = "div",
+    apply = lambda (a: f32, b: f32) => a / b,
+    slopes = lambda (inputs: Span(Value), out: Value, adjoint: Value) => (
+      over = mapped_with(Function.Div, adjoint, inputs[1]);
+      array.span([over, mapped(Function.Neg, mapped_with(Function.Mul, over, out))])
+    ),
+  },
+  # The greater of two, and what is no number where either is none. All of
+  # the slope goes to the greater, and to the first of two that are equal.
+  Function.Max => Scalar {
+    name = "max",
+    apply = lambda (a: f32, b: f32) => if (a < b or b != b) b else a,
+    slopes = lambda (inputs: Span(Value), _: Value, adjoint: Value) => (
+      second = mapped_with(Function.Gt, inputs[1], inputs[0]);
+      array.span([mapped_with(Function.Mul, adjoint, mapped_with(Function.Sub, like(second, 1.0), second)), mapped_with(Function.Mul, adjoint, second)])
+    ),
+  },
+  Function.Gt => Scalar {
+    name = "gt",
+    apply = lambda (a: f32, b: f32) => if (a > b) 1.0 else 0.0,
+    slopes = lambda (_: Span(Value), _: Value, _: Value) => span.empty(),
+  },
+  Function.Eq => Scalar {
+    name = "eq",
+    apply = lambda (a: f32, b: f32) => if (a == b) 1.0 else 0.0,
+    slopes = lambda (_: Span(Value), _: Value, _: Value) => span.empty(),
+  },
+  Function.Neg => Scalar {
+    name = "neg",
+    apply = lambda (a: f32, _: f32) => -a,
+    slopes = lambda (_: Span(Value), _: Value, adjoint: Value) => span.only(mapped(Function.Neg, adjoint)),
+  },
+  Function.Exp => Scalar {
+    name = "exp",
+    apply = lambda (a: f32, _: f32) => math.expf(a),
+    slopes = lambda (_: Span(Value), out: Value, adjoint: Value) => span.only(mapped_with(Function.Mul, adjoint, out)),
+  },
+  Function.Log => Scalar {
+    name = "log",
+    apply = lambda (a: f32, _: f32) => math.logf(a),
+    slopes = lambda (inputs: Span(Value), _: Value, adjoint: Value) => span.only(mapped_with(Function.Div, adjoint, inputs[0])),
+  },
+  Function.Sqrt => Scalar {
+    name = "sqrt",
+    apply = lambda (a: f32, _: f32) => math.sqrtf(a),
+    slopes = lambda (_: Span(Value), out: Value, adjoint: Value) => span.only(mapped_with(Function.Div, adjoint, mapped_with(Function.Mul, out, like(out, 2.0)))),
+  },
+  Function.Tanh => Scalar {
+    name = "tanh",
+    apply = lambda (a: f32, _: f32) => math.tanhf(a),
+    slopes = lambda (_: Span(Value), out: Value, adjoint: Value) => span.only(
+      mapped_with(Function.Mul, adjoint, mapped_with(Function.Sub, like(out, 1.0), mapped_with(Function.Mul, out, out))),
+    ),
+  },
 };
 
 fold_of (f: Folder) Fold = match (f) {
-  Folder.Sum => sum_fold(),
-  Folder.Max => max_fold(),
-};
-
-# Each is a value: to add one is to write it here, and nowhere else.
-add_op () Scalar = Scalar {
-  name = "add",
-  apply = lambda (a: f32, b: f32) => a + b,
-  emit = Emit.Instruction { opcode = 129 },
-  slopes = lambda (_: Span(Value), _: Value, adjoint: Value) => array.span([adjoint, adjoint]),
-};
-
-sub_op () Scalar = Scalar {
-  name = "sub",
-  apply = lambda (a: f32, b: f32) => a - b,
-  emit = Emit.Instruction { opcode = 131 },
-  slopes = lambda (_: Span(Value), _: Value, adjoint: Value) => array.span([adjoint, mapped(Function.Neg, adjoint)]),
-};
-
-mul_op () Scalar = Scalar {
-  name = "mul",
-  apply = lambda (a: f32, b: f32) => a * b,
-  emit = Emit.Instruction { opcode = 133 },
-  slopes = lambda (inputs: Span(Value), _: Value, adjoint: Value) => array.span([mapped_with(Function.Mul, adjoint, inputs[1]), mapped_with(Function.Mul, adjoint, inputs[0])]),
-};
-
-div_op () Scalar = Scalar {
-  name = "div",
-  apply = lambda (a: f32, b: f32) => a / b,
-  emit = Emit.Instruction { opcode = 136 },
-  slopes = lambda (inputs: Span(Value), out: Value, adjoint: Value) => (
-    over = mapped_with(Function.Div, adjoint, inputs[1]);
-    array.span([over, mapped(Function.Neg, mapped_with(Function.Mul, over, out))])
-  ),
-};
-
-# The greater of two, and what is no number where either is none. All of the
-# slope goes to the greater, and to the first of two that are equal.
-max_op () Scalar = Scalar {
-  name = "max",
-  apply = lambda (a: f32, b: f32) => if (a < b or b != b) b else a,
-  emit = Emit.Glsl { number = 40 },
-  slopes = lambda (inputs: Span(Value), _: Value, adjoint: Value) => (
-    second = mapped_with(Function.Gt, inputs[1], inputs[0]);
-    array.span([mapped_with(Function.Mul, adjoint, mapped_with(Function.Sub, like(second, 1.0), second)), mapped_with(Function.Mul, adjoint, second)])
-  ),
-};
-
-gt_op () Scalar = Scalar {
-  name = "gt",
-  apply = lambda (a: f32, b: f32) => if (a > b) 1.0 else 0.0,
-  emit = Emit.Compare { opcode = 186 },
-  slopes = lambda (_: Span(Value), _: Value, _: Value) => span.empty(),
-};
-
-eq_op () Scalar = Scalar {
-  name = "eq",
-  apply = lambda (a: f32, b: f32) => if (a == b) 1.0 else 0.0,
-  emit = Emit.Compare { opcode = 180 },
-  slopes = lambda (_: Span(Value), _: Value, _: Value) => span.empty(),
-};
-
-neg_op () Scalar = Scalar {
-  name = "neg",
-  apply = lambda (a: f32, _: f32) => -a,
-  emit = Emit.Instruction { opcode = 127 },
-  slopes = lambda (_: Span(Value), _: Value, adjoint: Value) => span.only(mapped(Function.Neg, adjoint)),
-};
-
-exp_op () Scalar = Scalar {
-  name = "exp",
-  apply = lambda (a: f32, _: f32) => math.expf(a),
-  emit = Emit.Glsl { number = 27 },
-  slopes = lambda (_: Span(Value), out: Value, adjoint: Value) => span.only(mapped_with(Function.Mul, adjoint, out)),
-};
-
-log_op () Scalar = Scalar {
-  name = "log",
-  apply = lambda (a: f32, _: f32) => math.logf(a),
-  emit = Emit.Glsl { number = 28 },
-  slopes = lambda (inputs: Span(Value), _: Value, adjoint: Value) => span.only(mapped_with(Function.Div, adjoint, inputs[0])),
-};
-
-sqrt_op () Scalar = Scalar {
-  name = "sqrt",
-  apply = lambda (a: f32, _: f32) => math.sqrtf(a),
-  emit = Emit.Glsl { number = 31 },
-  slopes = lambda (_: Span(Value), out: Value, adjoint: Value) => span.only(mapped_with(Function.Div, adjoint, mapped_with(Function.Mul, out, like(out, 2.0)))),
-};
-
-tanh_op () Scalar = Scalar {
-  name = "tanh",
-  apply = lambda (a: f32, _: f32) => math.tanhf(a),
-  emit = Emit.Glsl { number = 21 },
-  slopes = lambda (_: Span(Value), out: Value, adjoint: Value) => span.only(
-    mapped_with(Function.Mul, adjoint, mapped_with(Function.Sub, like(out, 1.0), mapped_with(Function.Mul, out, out))),
-  ),
-};
-
-#
-# Folds
-#
-sum_fold () Fold = Fold {
-  name = "sum",
-  start = 0.0,
-  step = Function.Add,
-  slope = lambda (input: Value, _: Value, adjoint: Value, _: usize) => stretched(adjoint, look(input).shape),
-};
-
-# The slope of a greatest number goes to it, shared among those that tie.
-max_fold () Fold = Fold {
-  name = "max",
-  start = math.f32_of_bits(4286578688),
-  step = Function.Max,
-  slope = lambda (input: Value, out: Value, adjoint: Value, axis: usize) => (
-    dims = look(input).shape;
-    greatest = mapped_with(Function.Eq, input, stretched(out, dims));
-    share = mapped_with(Function.Div, greatest, stretched(folded(Folder.Sum, greatest, axis), dims));
-    mapped_with(Function.Mul, stretched(adjoint, dims), share)
-  ),
+  Folder.Sum => Fold {
+    name = "sum",
+    start = 0.0,
+    step = Function.Add,
+    slope = lambda (input: Value, _: Value, adjoint: Value, _: usize) => stretched(adjoint, look(input).shape),
+  },
+  # The slope of a greatest number goes to it, shared among those that tie.
+  Folder.Max => Fold {
+    name = "max",
+    start = math.f32_of_bits(4286578688),
+    step = Function.Max,
+    slope = lambda (input: Value, out: Value, adjoint: Value, axis: usize) => (
+      dims = look(input).shape;
+      greatest = mapped_with(Function.Eq, input, stretched(out, dims));
+      share = mapped_with(Function.Div, greatest, stretched(folded(Folder.Sum, greatest, axis), dims));
+      mapped_with(Function.Mul, stretched(adjoint, dims), share)
+    ),
+  },
 };

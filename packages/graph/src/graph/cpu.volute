@@ -1,8 +1,8 @@
 export { run }
 
 import {
-  graph { Tensor, Data, Kind, Fold, Host, scalar }
-  graph.program { Program, Buffer, Source, View, Step, Folding, Expr, gathered, word_from, is_given, length, kind_of }
+  graph { Tensor, Data, Kind, Host, scalar, numbers, length, kind_of }
+  graph.program { Program, Buffer, Source, View, Step, Folding, Expr, gathered, word_from, is_given }
   graph.shape { numel, strides }
   std.result
   std.span
@@ -81,49 +81,49 @@ worked (
   expr: Expr,
   fold: Option(Folding),
 ) Span(f32) = (
-  sources = span.map(loads, lambda (view: View) => floats(filled[view.buffer]));
+  sources = span.map(loads, lambda (view: View) => numbers(filled[view.buffer]));
   match (fold) {
     Option(Folding).None => (
-      at = Site { sources = sources, loads = loads, dims = domain, steps = strides(domain), axis = 0 };
-      span.build(numel(domain), lambda (index: usize) => value_at(expr, at, index, 0))
+      number = evaluated(expr, Site { sources = sources, loads = loads, dims = domain, steps = strides(domain), axis = 0 });
+      span.build(numel(domain), lambda (index: usize) => number(index, 0))
     ),
     Option(Folding).Some { value = folding } => (
       dims = span.set(domain, folding.axis, 1);
-      at = Site { sources = sources, loads = loads, dims = dims, steps = strides(dims), axis = folding.axis };
-      span.build(
-        numel(dims),
-        lambda (index: usize) => folded_from(folding.f, expr, at, index, domain[folding.axis], 0, folding.f.start),
-      )
+      number = evaluated(expr, Site { sources = sources, loads = loads, dims = dims, steps = strides(dims), axis = folding.axis });
+      step = scalar(folding.f.step).apply;
+      span.build(numel(dims), lambda (index: usize) => folded_from(step, number, index, domain[folding.axis], 0, folding.f.start))
     ),
   }
 );
 
-floats (data: Data) Span(f32) = match (data) {
-  Data.F32 { values } => values,
-  _ => trap(),
-};
-
-# `expr` at the place `index` of the grid, `along` places further along the
+# A number at the place `index` of the grid, `along` places further along the
 # axis that is folded.
-value_at (expr: Expr, at: Site, index: usize, along: usize) f32 = match (expr) {
+Place = Pi (index: usize, along: usize) f32;
+
+# `expr` at each place, with each function of numbers in it looked up once.
+evaluated (expr: Expr, at: Site) Place = match (expr) {
   Expr.Load { input } => (
     view = at.loads[input];
-    word = word_from(view, at.dims, at.steps, index, 0, view.offset);
-    at.sources[input][if (along == 0) word else word + along * view.pitch[at.axis]]
+    source = at.sources[input];
+    lambda (index: usize, along: usize) f32 => (
+      word = word_from(view, at.dims, at.steps, index, 0, view.offset);
+      source[if (along == 0) word else word + along * view.pitch[at.axis]]
+    )
   ),
-  Expr.Number { value } => value,
-  Expr.Apply { f, operands } => f.apply(
-    value_at(operands[0], at, index, along),
-    if (span.len(operands) > 1) value_at(operands[1], at, index, along) else 0.0,
+  Expr.Number { value } => lambda (_: usize, _: usize) f32 => value,
+  Expr.Apply { f, operands } => (
+    apply = scalar(f).apply;
+    first = evaluated(operands[0], at);
+    second = evaluated(if (span.len(operands) > 1) operands[1] else Expr.Number { value = 0.0 }, at);
+    lambda (index: usize, along: usize) f32 => apply(first(index, along), second(index, along))
   ),
 };
 
 folded_from (
-  f: Fold,
-  expr: Expr,
-  at: Site,
+  step: Pi (a: f32, b: f32) f32,
+  number: Place,
   index: usize,
   extent: usize,
   along: usize,
   so_far: f32,
-) f32 = if (along >= extent) so_far else folded_from(f, expr, at, index, extent, along + 1, scalar(f.step).apply(so_far, value_at(expr, at, index, along)));
+) f32 = if (along >= extent) so_far else folded_from(step, number, index, extent, along + 1, step(so_far, number(index, along)));
