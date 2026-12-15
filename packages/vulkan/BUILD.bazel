@@ -137,6 +137,8 @@ PICTURES = {
     for entry in PICTURES
 ]
 
+# A test tagged `rays` needs a driver that traces rays, which CI asks
+# vulkaninfo for before it runs one.
 [
     volute_test(
         name = "picture_%s_test" % entry,
@@ -144,7 +146,7 @@ PICTURES = {
         out = out,
         data = PICTURE_SHADERS,
         entry = entry,
-        tags = ["manual", "gpu"],
+        tags = ["manual", "gpu"] + (["rays"] if entry == "traced" else []),
         deps = [":vulkan"],
     )
     for entry, out in PICTURES.items()

@@ -30,7 +30,9 @@ Common commands:
         `bazelisk run //editors/zed:pin_grammar`
 -   **GPU tests** (tagged `manual` and `gpu`; they need a system Vulkan driver or Mesa lavapipe, or build
     SPIRV-Tools):
-    `bazelisk test $(bazelisk query 'attr(tags, "\bgpu\b", tests(//...))')`. Under the validation layer, as CI runs
+    `bazelisk test $(bazelisk query 'attr(tags, "\bgpu\b", tests(//...)) except attr(tags, "\brays\b", tests(//...))')`.
+    Those also tagged `rays` need a device that lists `VK_KHR_ray_tracing_pipeline`:
+    `bazelisk test $(bazelisk query 'attr(tags, "\brays\b", tests(//...))')`. Under the validation layer, as CI runs
     them, add `--test_env=VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation --test_env=VK_LAYER_VALIDATE_SYNC=1`, and
     for a layer newer than CI's 1.3.275 to count what shaders read and write,
     `--test_env=VK_LAYER_SYNCVAL_SHADER_ACCESSES_HEURISTIC=1`. On NixOS a test finds the loader and the layer with
@@ -39,7 +41,8 @@ Common commands:
 
 CI (`.github/workflows/ci.yml`) runs `//bazel:check`, `bazelisk test //...`, optimized program tests, and
 `hello_world` on x86-64 Linux, aarch64 Linux, aarch64 macOS, and x86-64 Windows; x86-64 Linux also runs the GPU tests
-on Mesa lavapipe under the validation layer and cross-compiles for the remaining platforms including aarch64 Windows.
+on Mesa lavapipe under the validation layer, those tagged `rays` only where lavapipe lists
+`VK_KHR_ray_tracing_pipeline`, and cross-compiles for the remaining platforms including aarch64 Windows.
 
 ## Repository Inventory
 
