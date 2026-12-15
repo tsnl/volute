@@ -1,0 +1,81 @@
+# `bf16`, bfloat16: the exponent of an `f32` with 8 bits of precision. Each
+# line shows a number worked out while compiling, from literals, and then by
+# the running program, from what `the` returns; the two agree.
+
+import {
+  std.reflect
+  std.reflect { Info }
+}
+
+Weights = struct { first: bf16, rest: Arr(bf16, 3) };
+
+Reading = enum { Missing, Taken { value: bf16 } };
+
+main () {IO} = (
+  # A literal is the nearest `bf16`, ties to even: 257 lies between 256 and 258.
+  each(bf16(257.0), bf16(the(f64, 257.0)));
+  each(bf16(259.0), bf16(the(f64, 259.0)));
+  each(bf16(0.1), bf16(the(f64, 0.1)));
+  each(bf16(12345.0), bf16(the(f64, 12345.0)));
+  each(bf16(3.39e+38), bf16(the(f64, 3.39e+38)));
+  # Each operation rounds to `bf16`, so 1 added to 256 is lost each time.
+  each(bf16(256.0) + 1.0 + 1.0, the(bf16, 256.0) + 1.0 + 1.0);
+  each(bf16(1.0) / 3.0, the(bf16, 1.0) / 3.0);
+  each(bf16(0.1) * 3.0 - 0.3, the(bf16, 0.1) * 3.0 - 0.3);
+  # Overflow is an infinity, and nothing is not a number.
+  each(bf16(3.39e+38) * 2.0, the(bf16, 3.39e+38) * 2.0);
+  each(-bf16(3.39e+38) - 1e+36, -the(bf16, 3.39e+38) - 1e+36);
+  each(bf16(3.4e+38), bf16(the(f64, 3.4e+38)));
+  each(bf16(0.0) / 0.0, the(bf16, 0.0) / 0.0);
+  # Below 2^-126 a `bf16` is subnormal, down to 2^-133.
+  each(bf16(1.1754943508222875e-38) / 4.0, the(bf16, 1.1754943508222875e-38) / 4.0);
+  each(bf16(9.183549615799121e-41) * 3.0 / 2.0, the(bf16, 9.183549615799121e-41) * 3.0 / 2.0);
+  each(bf16(9.183549615799121e-41) / 2.0, the(bf16, 9.183549615799121e-41) / 2.0);
+  each(bf16(1e-45), bf16(the(f64, 1e-45)));
+  each(bf16(1.0) / -(bf16(9.183549615799121e-41) / 2.0), the(bf16, 1.0) / -(the(bf16, 9.183549615799121e-41) / 2.0));
+  # Comparisons, and a NaN equal to nothing.
+  print(fmt("{} {} {}\n", bf16(257.0) == 256.0, bf16(0.0) / 0.0 != bf16(0.0) / 0.0, bf16(-1.0) < 0.5));
+  nan = the(bf16, 0.0) / 0.0;
+  print(fmt("{} {} {}\n", the(bf16, 257.0) == 256.0, nan != nan, the(bf16, -1.0) < 0.5));
+  # To and from every other number. An integer becomes an `f32` first, so
+  # 2^24 + 2^16 + 1 rounds to 2^24 + 2^16, a tie that rounds to 2^24.
+  each(bf16(16842753), bf16(the(i32, 16842753)));
+  each(bf16(u64(0) - 1), bf16(the(u64, 18446744073709551615)));
+  each(bf16(i64(0) - 9223372036854775807 - 1), bf16(the(i64, -9223372036854775807 - 1)));
+  each(i32(bf16(3000000000.0)), i32(the(bf16, 3000000000.0)));
+  each(u8(bf16(-0.5)), u8(the(bf16, -0.5)));
+  each(i16(bf16(-100000.0)), i16(the(bf16, -100000.0)));
+  each(i64(bf16(0.0) / 0.0), i64(nan));
+  each(u64(bf16(1e+30)), u64(the(bf16, 1e+30)));
+  each(bf16(f32(1.00390625)), bf16(the(f32, 1.00390625)));
+  each(bf16(f16(65504.0)), bf16(the(f16, 65504.0)));
+  each(f16(bf16(65536.0)), f16(the(bf16, 65536.0)));
+  each(f16(bf16(1e-10)), f16(the(bf16, 1e-10)));
+  each(f64(bf16(0.1)), f64(the(bf16, 0.1)));
+  each(f32(bf16(-3.39e+38)), f32(the(bf16, -3.39e+38)));
+  # In arrays, spans, structs and enums.
+  xs = [the(bf16, 0.5), 1.5, 257.0];
+  ys = array.span(xs);
+  weights = Weights { first = ys[2], rest = xs };
+  print(fmt("{} {} {} {}\n", xs[0] + xs[1], ys[2], weights.first * weights.rest[1], ys == array.span([the(bf16, 0.5), 1.5, 256.0])));
+  print(fmt("{} {}\n", taken(Reading.Taken { value = ys[1] }), taken(Reading.Missing)));
+  # What `std.reflect` says of it.
+  print(fmt("{} {} {}\n", named(reflect.of(bf16)), reflect.size_of(Weights), reflect.size_of(Arr(bf16, 3))));
+  # More than eight `bf16` arguments, so that some go on the stack.
+  print(fmt("{}\n", sum_of_ten(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0)))
+);
+
+each [T: Type] (compiled: T, run: T) {Display(T), IO} = print(fmt("{} {}\n", compiled, run));
+
+taken (reading: Reading) bf16 = match (reading) {
+  Reading.Missing => -1.0,
+  Reading.Taken { value } => value,
+};
+
+# A number's name and size.
+named (info: Info) Text = match (info) {
+  Info.Number { name, size } => fmt("{}:{}", name, size),
+  _ => "not a number",
+};
+
+sum_of_ten (a: bf16, b: bf16, c: bf16, d: bf16, e: bf16, f: bf16, g: bf16, h: bf16, i: bf16, j: bf16) bf16 = if (j == 0.0) a + b + c + d + e + f + g + h + i else sum_of_ten(a, b, c, d, e, f, g, h, i + j, 0.0);

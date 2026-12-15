@@ -61,6 +61,11 @@ impl _ = Display(u64) { display = format_u64 };
 
 impl _ = Display(usize) { display (it) = format_u64(u64(it)) };
 
+# Enough digits to read an `f16` or a `bf16` back as the same number.
+impl _ = Display(f16) { display (it) = format_float(f64(it), 5) };
+
+impl _ = Display(bf16) { display (it) = format_float(f64(it), 4) };
+
 impl _ = Display(f32) { display (it) = format_float(f64(it), 7) };
 
 impl _ = Display(f64) { display (it) = format_float(it, 15) };

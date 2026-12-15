@@ -52,6 +52,8 @@ type PrimitiveType = Literal[
     "u32",
     "u64",
     "usize",
+    "f16",
+    "bf16",
     "f32",
     "f64",
     "bool",
@@ -105,6 +107,8 @@ INT_BITS: Mapping[PrimitiveType, int] = {
 
 # The bits of precision of each float type, and its greatest exponent.
 FLOAT_FORMATS: Mapping[PrimitiveType, tuple[int, int]] = {
+    "f16": (11, 15),
+    "bf16": (8, 127),
     "f32": (24, 127),
     "f64": (53, 1023),
 }

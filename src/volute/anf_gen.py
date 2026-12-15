@@ -844,7 +844,8 @@ class FnLowerer:
             case mono.Const(value=value, type=mono.PrimitiveType(name=name)) if (
                 not isinstance(value, bytes)
             ):
-                return struct.pack(PRIMITIVES[name][2], value)
+                _, size, packed = PRIMITIVES[name]
+                return struct.pack(packed, value)[-size:]
             case mono.Array(elements=elements):
                 buf = bytearray()
                 for element in elements:
@@ -1040,7 +1041,8 @@ def suspending_functions(functions: Iterable[Function]) -> frozenset[str]:
     return frozenset(suspending)
 
 
-# The scalar that holds each primitive, its size, and how `struct` writes it.
+# The scalar that holds each primitive, its size, and how `struct` writes it:
+# a `bf16` is the high half of the `f32` that it is.
 PRIMITIVES: Mapping[vocab.PrimitiveType, tuple[ValType, int, str]] = {
     "bool": ("i1", 1, "<?"),
     "i8": ("i8", 1, "<b"),
@@ -1052,6 +1054,8 @@ PRIMITIVES: Mapping[vocab.PrimitiveType, tuple[ValType, int, str]] = {
     "i64": ("i64", 8, "<q"),
     "u64": ("i64", 8, "<Q"),
     "usize": ("i64", 8, "<Q"),
+    "f16": ("f16", 2, "<e"),
+    "bf16": ("bf16", 2, "<f"),
     "f32": ("f32", 4, "<f"),
     "f64": ("f64", 8, "<d"),
 }

@@ -1,0 +1,81 @@
+# `f16`, IEEE binary16. Each line shows a number worked out while compiling,
+# from literals, and then by the running program, from what `the` returns;
+# the two agree.
+
+import {
+  std.reflect
+  std.reflect { Info }
+}
+
+Pixel = struct { level: f16, weight: f16 };
+
+Reading = enum { Missing, Taken { value: f16 } };
+
+main () {IO} = (
+  # A literal is the nearest `f16`, ties to even: 2049 lies between 2048 and 2050.
+  each(f16(2049.0), f16(the(f64, 2049.0)));
+  each(f16(2051.0), f16(the(f64, 2051.0)));
+  each(f16(0.1), f16(the(f64, 0.1)));
+  each(f16(65519.0), f16(the(f64, 65519.0)));
+  # Each operation rounds to `f16`, so 1 added to 2048 is lost each time.
+  each(f16(2048.0) + 1.0 + 1.0, the(f16, 2048.0) + 1.0 + 1.0);
+  each(f16(1.0) / 3.0, the(f16, 1.0) / 3.0);
+  each(f16(0.1) * 3.0 - 0.3, the(f16, 0.1) * 3.0 - 0.3);
+  # Overflow is an infinity, and nothing is not a number.
+  each(f16(65504.0) + 32.0, the(f16, 65504.0) + 32.0);
+  each(f16(65504.0) * -2.0, the(f16, 65504.0) * -2.0);
+  each(f16(65520.0), f16(the(f64, 65520.0)));
+  each(f16(1.0) / 0.0, the(f16, 1.0) / 0.0);
+  each(f16(0.0) / 0.0, the(f16, 0.0) / 0.0);
+  # Below 2^-14 an `f16` is subnormal, down to 2^-24.
+  each(f16(6.103515625e-05) / 4.0, the(f16, 6.103515625e-05) / 4.0);
+  each(f16(5.960464477539063e-08) * 3.0 / 2.0, the(f16, 5.960464477539063e-08) * 3.0 / 2.0);
+  each(f16(5.960464477539063e-08) / 2.0, the(f16, 5.960464477539063e-08) / 2.0);
+  each(f16(1e-08), f16(the(f64, 1e-08)));
+  each(f16(1.0) / -(f16(5.960464477539063e-08) / 2.0), the(f16, 1.0) / -(the(f16, 5.960464477539063e-08) / 2.0));
+  # Comparisons, and a NaN equal to nothing.
+  print(fmt("{} {} {}\n", f16(2049.0) == 2048.0, f16(0.0) / 0.0 != f16(0.0) / 0.0, f16(-1.0) < 0.5));
+  nan = the(f16, 0.0) / 0.0;
+  print(fmt("{} {} {}\n", the(f16, 2049.0) == 2048.0, nan != nan, the(f16, -1.0) < 0.5));
+  # To and from every other number.
+  each(i8(f16(65504.0)), i8(the(f16, 65504.0)));
+  each(u8(f16(-1.5)), u8(the(f16, -1.5)));
+  each(i32(f16(-2.75)), i32(the(f16, -2.75)));
+  each(i8(f16(0.0) / 0.0), i8(nan));
+  each(u64(f16(65504.0)), u64(the(f16, 65504.0)));
+  each(f16(70000), f16(the(i32, 70000)));
+  each(f16(2049), f16(the(i32, 2049)));
+  each(f16(u64(0) - 1), f16(the(u64, 18446744073709551615)));
+  each(f16(f32(3.14159)), f16(the(f32, 3.14159)));
+  each(f16(bf16(1.0078125)), f16(the(bf16, 1.0078125)));
+  each(f16(bf16(1e+20)), f16(the(bf16, 1e+20)));
+  each(f64(f16(0.1)), f64(the(f16, 0.1)));
+  each(f32(f16(-65504.0)), f32(the(f16, -65504.0)));
+  each(bf16(f16(1.0009765625)), bf16(the(f16, 1.0009765625)));
+  each(bf16(f16(5.960464477539063e-08)), bf16(the(f16, 5.960464477539063e-08)));
+  # In arrays, spans, structs and enums.
+  xs = [the(f16, 0.5), 1.5, 2049.0];
+  ys = array.span(xs);
+  pixel = Pixel { level = ys[0], weight = xs[2] };
+  print(fmt("{} {} {} {}\n", xs[0] + xs[1], ys[2], pixel.level * pixel.weight, ys == array.span([the(f16, 0.5), 1.5, 2048.0])));
+  print(fmt("{} {}\n", taken(Reading.Taken { value = ys[1] }), taken(Reading.Missing)));
+  # What `std.reflect` says of it.
+  print(fmt("{} {} {}\n", named(reflect.of(f16)), reflect.size_of(Pixel), reflect.size_of(Arr(f16, 3))));
+  # More than eight `f16` arguments, so that some go on the stack.
+  print(fmt("{}\n", sum_of_ten(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0)))
+);
+
+each [T: Type] (compiled: T, run: T) {Display(T), IO} = print(fmt("{} {}\n", compiled, run));
+
+taken (reading: Reading) f16 = match (reading) {
+  Reading.Missing => -1.0,
+  Reading.Taken { value } => value,
+};
+
+# A number's name and size.
+named (info: Info) Text = match (info) {
+  Info.Number { name, size } => fmt("{}:{}", name, size),
+  _ => "not a number",
+};
+
+sum_of_ten (a: f16, b: f16, c: f16, d: f16, e: f16, f: f16, g: f16, h: f16, i: f16, j: f16) f16 = if (j == 0.0) a + b + c + d + e + f + g + h + i else sum_of_ten(a, b, c, d, e, f, g, h, i + j, 0.0);
