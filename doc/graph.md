@@ -129,30 +129,36 @@ control, 16-bit storage and float16, dynamic rendering, synchronization2),
 turns them on, and
 also turns on ray tracing, cooperative matrices and bfloat16 where the device
 lists them: a device without them opens all the same.
-`graph_vulkan.pipelines(gpu)` is what
-its pipelines are made with: one layout, of 256 bytes of push constants, and
-the pipelines made so far, each once. `graph_vulkan.compile(gpu, pipelines,
-program, operators)` makes a buffer on it for each of the program's, and a
-*table* that holds, at each buffer's slot (its place among the program's
-buffers), the buffer's address and its count of words. It records every step
-into one command buffer, a kernel as a compute pipeline, with a barrier after
-each step, and the `Compiled` program hands its pipelines on to the next
-program compiled. `graph_vulkan.run(compiled, params)` writes the params, runs
-the command buffer and reads back what was wanted. `compile` gives an error
-where the program has an operator of its own that none of `operators` is
-named for, and `run`, as `graph.cpu.run` does, where the params are not of the
-kinds and sizes of the program's. A failure of Vulkan itself ends the program.
+`graph_vulkan.pipelines(gpu)` is the cache that pipelines are made in: one
+layout for every pipeline, of the texture set and 256 bytes of push constants,
+and the pipeline of each `shader.Shader` made so far, each made once
+(doc/shader.md). `graph_vulkan.compile(gpu, pipelines, program, operators)`
+makes a buffer on the GPU for each of the program's, each with a device
+address, and a *table* that holds, at each buffer's slot (its place among the
+program's buffers), the buffer's address and its count of words, as a
+`shader.Address(u32)` is laid out. It records every step into one command
+buffer, with a barrier after each step, and the `Compiled` program holds the
+table, which no command names, and hands its pipelines on to the next program
+compiled. `graph_vulkan.run(compiled, params)` writes the params, runs the
+command buffer and reads back what was wanted. `compile` gives an error where
+the program has an operator of its own that none of `operators` is named for,
+and `run`, as `graph.cpu.run` does, where the params are not of the kinds and
+sizes of the program's. A failure of Vulkan itself ends the program.
 
-Every step is given the same push constants, `Given`: the table's address and
-count, then 60 words. Word 0 is the slot of the buffer that the step fills,
-word 1 its number of places, then come the slots of the buffers it reads, in
-order, of the other buffers it fills, and the step's own numbers.
+Every step is given the same push constants, a `graph_vulkan.Given`: the
+table's address and count, then 60 words. Word 0 is the slot of the buffer
+that the step fills, word 1 its number of places, then come the slots of the
+buffers it reads, in order, of the other buffers it fills, and the step's own
+numbers. A step of no places records nothing, and one given more than 60 words
+is an error.
 
-The shader of a step is written as SPIR-V by `graph_vulkan.spirv`: every
+The shader of a kernel is written as SPIR-V by `graph_vulkan.spirv`: every
 shape, and every place a view starts at, is a constant of the shader, and a
 fold is a loop in it. It finds its buffers in the table by the slots of its
-push words, so steps that differ only in their buffers share one pipeline. No
-GLSL is written, and no compiler is run.
+push words, so steps that differ only in their buffers have one shader. Until
+`shader` builds it (G1a in doc/renderer.md), a kernel's pipeline is made for
+its step alone, with the one layout, and its words are among
+`graph_vulkan.modules`. No GLSL is written, and no compiler is run.
 
 `graph_vulkan` is a package of its own, so that a program that runs on the
 host alone links no Vulkan. Its tests need a driver, which
@@ -164,17 +170,18 @@ Mesa's lavapipe under the validation layer.
 An operator that a program brings is a `graph.Custom` in the graph, made by
 `graph.custom`, and the host has no form for it. `graph_vulkan.compile` takes
 the `Operator` of the same name from its `operators`, whose `record` is given
-a `Recording` (the commands, the pipelines and the table's address) and the
-`Bound` buffers of its inputs and of its value, each with its slot and shape.
-It records its passes into the command buffer, as many as it needs, with
-`written_through` between them, and gives back the recording with any
-pipeline it made among its pipelines.
-`graph_vulkan.pass(name, built)` is an operator of one pass: `built` makes a
-`Pass` of the bound buffers, a compute shader, its own numbers and its number
-of places, and `dispatched` records it with its push constants, and records
-nothing for no places. `packages/graph_vulkan/pass.volute` reverses each row
-of a value by such a pass, whose shader `graph_vulkan.spirv` writes until
-`shader` builds it.
+a `Recording` (the GPU, the commands, the pipelines and the table's address)
+and the `Bound` buffers of its inputs and of its value, each with its slot and
+shape. It records its passes into the command buffer, as many as it needs,
+with a barrier between one and the next, and gives back the recording with any
+pipeline it made among its pipelines. `graph_vulkan.pass(name, built)` is an
+operator of one pass: `built` makes a `Pass` of the bound buffers, a
+`shader.Shader` of a compute stage, its own numbers and its number of places,
+which is recorded with its push constants in a 2-D grid of workgroups, as a
+kernel is, its pipeline made once among the recording's.
+`packages/graph_vulkan/pass.volute` reverses each row of a value by such a
+pass, built with `shader`, between kernels, and a second program compiled with
+the first's pipelines keeps the pass's.
 
 `graph_vulkan.raster` is such an operator: triangles drawn as a picture.
 `drawing(V, name, vertex, fragment)` is a `Drawing(V)`, a way of drawing
@@ -184,5 +191,6 @@ takes the fields of a `V` as its inputs in order.
 each a red, a green, a blue and an alpha, and `operator(how)` is how Vulkan
 draws it. It takes two passes, one that draws into an image and
 one that copies the image to the buffer of its value, and the host has no
-form for it. Its pipeline is made once among the recording's, with the one
-layout. Once drawn, the picture is numbers as any other.
+form for it. Its pipeline is made with the one layout each time it is
+recorded, until `shader` builds its stages (S3 in doc/renderer.md). Once
+drawn, the picture is numbers as any other.

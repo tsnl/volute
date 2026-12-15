@@ -126,11 +126,11 @@ library (the prelude and `std`), and the packages listed in its `deps`:
     program works out when it runs, as a graph: lowered to a program by `graph.program`, run on the host by
     `graph.cpu`, with slopes in `graph.grad` and shapes in `graph.shape`.
 -   `packages/graph_vulkan` (`//packages/graph_vulkan`, GPU tests `features_test`, `numbers_test`, `pass_test` and
-    `picture_test`) — a program of `graph` run on Vulkan: its buffers reached by address through a table, every
-    step given the same push constants, its kernels written as SPIR-V by `graph_vulkan.spirv`, operators of passes
-    made by `graph_vulkan.pass`, the features and extensions a device is opened with by `graph_vulkan.features`,
-    triangles drawn by the operator of `graph_vulkan.raster`, and the shaders of `shader` dispatched through
-    `Pipelines`, which makes each one's pipeline once.
+    `picture_test`) — a program of `graph` run on Vulkan: its buffers reached by address through a table, every step
+    given the same push constants (`Given`), its kernels written as SPIR-V by `graph_vulkan.spirv`, operators of one
+    pass of a `shader` compute stage made by `graph_vulkan.pass`, the features and extensions a device is opened
+    with by `graph_vulkan.features`, triangles drawn by the operator of `graph_vulkan.raster`, and the shaders of
+    `shader` dispatched through `Pipelines`, which makes each one's pipeline once.
 -   `packages/shader` (`//packages/shader`, docs in `doc/shader.md`) — shaders as values: the graph of what a GPU
     program works out, built by the host as it runs: its nodes in `shader.nodes`, the table of functions of numbers
     in `shader.functions`, a region for each value in `shader.schedule`, and a scheduled compute stage written as
