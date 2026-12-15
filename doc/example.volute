@@ -1,0 +1,48 @@
+Vec2 = struct { x: f32, y: f32 };
+
+scale (v: Vec2, k: f32) Vec2 = Vec2 { x = v.x * k, y = v.y * k };
+
+impl _ = Display(Vec2) { display (it) = fmt("({}, {})", it.x, it.y) };
+
+# A typeclass is a function from a type to a struct of functions.
+Area (T: Type) = struct { area: Pi (it: T) f32 };
+
+Shape = enum {
+  Circle { radius: f32 },
+  Rect { size: Vec2 },
+};
+
+impl _ = Area(Shape) {
+  area (it) = match (it) {
+    Shape.Circle { radius } => 3.14159 * radius * radius,
+    Shape.Rect { size } => size.x * size.y,
+  },
+};
+
+List (T: Type) = enum {
+  Nil,
+  Cons { head: T, tail: Arc(List(T)) },
+};
+
+nil (T: Type) Arc(List(T)) = arc.new(List(T).Nil);
+
+cons [T: Type] (head: T, tail: Arc(List(T))) Arc(List(T)) = arc.new(
+  List(T).Cons { head = head, tail = tail },
+);
+
+total [T: Type] (items: Arc(List(T))) {Area(T)} f32 = (
+  go (rest: Arc(List(T)), acc: f32) {Area(T)} f32 = match (arc.get(rest)) {
+    List(T).Nil => acc,
+    List(T).Cons { head, tail } => go(tail, acc + area(head)),
+  };
+  go(items, 0.0)
+);
+
+main () {IO} = (
+  size = Vec2 { x = 3.0, y = 4.0 }:scale(2.0);
+  shapes = cons(
+    Shape.Circle { radius = 2.0 },
+    cons(Shape.Rect { size = size }, nil(Shape)),
+  );
+  print(fmt("size={} total={}\n", size, total(shapes)))
+);

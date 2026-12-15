@@ -23,6 +23,7 @@ Common commands:
 -   **Regenerate committed generated files** after changing their inputs:
     -   Tree-sitter parser (`tree-sitter-volute/src/`): `bazelisk run //tree-sitter-volute:generate`
     -   Vulkan bindings (`packages/vulkan/src/vulkan.volute`, `commands.c`): `bazelisk run //packages/vulkan:generate`
+    -   README example screenshot (`doc/example.svg`): `bazelisk run //doc:render_example`
     -   Zed snippets (`editors/zed/snippets/volute.json`): `bazelisk run //editors/zed:write_snippets`
     -   Zed grammar pin (only after a parser PR lands on `main`; see [Changing the Parser](#changing-the-parser)):
         `bazelisk run //editors/zed:pin_grammar`
@@ -159,6 +160,10 @@ and the packages listed in its `deps`:
 
 -   `editors/zed/` — Zed extension (`extension.toml`, `languages/volute/config.toml`, `highlights.scm`, generated
     `snippets/volute.json`) plus `//editors/zed:pin_grammar` and `//editors/zed:write_snippets`.
+-   `doc/example.volute`, `doc/example.out`, `doc/example.svg`, `doc/render_example.py` (`//doc:example`,
+    `//doc:example_test`, `//doc:render_example`, `//doc:render_example_test`) — the runnable README example and Python
+    script that bakes its syntax-highlighted SVG screenshot from `tree-sitter-volute` and
+    `editors/zed/languages/volute/highlights.scm`.
 -   `doc/language.md` — full reference for Volute's syntax, type system, memory model, and toolchain.
 -   `doc/vulkan.md` — Vulkan package design and usage guide.
 -   `README.md`, `.editorconfig`, `.vscode/`, `.zed/`, `.agents/`, `.claude/` — overview, editor defaults, and

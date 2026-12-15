@@ -1,0 +1,49 @@
+load("@rules_python//python:defs.bzl", "py_binary", "py_test")
+load("//bazel:defs.bzl", "volute_binary", "volute_test")
+
+volute_binary(
+    name = "example",
+    src = "example.volute",
+)
+
+volute_test(
+    name = "example_test",
+    src = "example.volute",
+    out = "example.out",
+)
+
+RENDER_DATA = [
+    "example.volute",
+    "//editors/zed:highlights",
+]
+
+RENDER_DEPS = [
+    "//tree-sitter-volute/bindings/python:tree_sitter_volute",
+    "@pip//tree_sitter",
+]
+
+# `bazelisk run //doc:render_example` bakes doc/example.svg from doc/example.volute.
+py_binary(
+    name = "render_example",
+    srcs = ["render_example.py"],
+    args = [
+        "$(rootpath example.volute)",
+        "$(rootpath //editors/zed:highlights)",
+    ],
+    data = RENDER_DATA,
+    deps = RENDER_DEPS,
+)
+
+py_test(
+    name = "render_example_test",
+    size = "small",
+    srcs = ["render_example.py"],
+    args = [
+        "$(rootpath example.volute)",
+        "$(rootpath //editors/zed:highlights)",
+        "--check",
+    ],
+    data = RENDER_DATA + ["example.svg"],
+    main = "render_example.py",
+    deps = RENDER_DEPS,
+)
