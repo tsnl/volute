@@ -1,0 +1,44 @@
+# What is not read is refused, with why: a sparse accessor, an extension that
+# a file requires and that is not read, a primitive of lines, and an image
+# that is neither a PNG nor a JPEG. So are files that the reader would
+# otherwise trap on or loop over.
+
+import {
+  gltf
+  gltf { Model }
+  std.fs { Files }
+  std.span
+}
+
+main () {IO} = (
+  impl _ = Files {
+    read_file (path) = match (span.find(array.span(files), lambda (it: File) => it.path == path)) {
+      Option(File).Some { value } => Result(Span(u8), Text).Ok { value = value.bytes },
+      Option(File).None => Result(Span(u8), Text).Err { error = "no such file" },
+    },
+    write_file (_, _) = Result(unit, Text).Err { error = "nowhere to write" },
+  };
+  print(text.join_span(span.map(array.span(files), lambda (it: File) => why_not(it.path, gltf.read(it.path)))));
+  print(why_not("a file that is not there", gltf.read("models/refused/nowhere.gltf")));
+  print(why_not("a buffer whose file is not there", gltf.parsed("{\"buffers\": [{\"byteLength\": 4, \"uri\": \"nowhere.bin\"}]}".bytes, "models/")));
+  print(why_not("a buffer of what is not base64", gltf.parsed("{\"buffers\": [{\"byteLength\": 3, \"uri\": \"data:application/octet-stream;base64,AA*A\"}]}".bytes, "")));
+  print(why_not("a node under itself", gltf.parsed("{\"scenes\": [{\"nodes\": [0]}], \"nodes\": [{\"children\": [1]}, {\"children\": [0]}]}".bytes, "")));
+  print(why_not("what is not JSON", gltf.parsed("a model".bytes, "")));
+  print(why_not("a GLB of version 1", gltf.parsed(array.span([the(u8, 103), 108, 84, 70, 1, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), "")))
+);
+
+File = struct { path: Text, bytes: Span(u8) };
+
+files = [
+  File { path = "models/refused/sparse.gltf", bytes = include_bytes("models/refused/sparse.gltf") },
+  File { path = "models/refused/draco.gltf", bytes = include_bytes("models/refused/draco.gltf") },
+  File { path = "models/refused/lines.gltf", bytes = include_bytes("models/refused/lines.gltf") },
+  File { path = "models/refused/bitmap.gltf", bytes = include_bytes("models/refused/bitmap.gltf") },
+  File { path = "models/refused/short.gltf", bytes = include_bytes("models/refused/short.gltf") },
+  File { path = "models/refused/stray.gltf", bytes = include_bytes("models/refused/stray.gltf") },
+];
+
+why_not (what: Text, read: Result(Model, Text)) Text = match (read) {
+  Result(Model, Text).Ok => fmt("{}: read\n", what),
+  Result(Model, Text).Err { error } => fmt("{}: {}\n", what, error),
+};

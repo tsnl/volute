@@ -34,3 +34,12 @@ volute_test(
     ],
     deps = [":gltf"],
 )
+
+# What is not read is refused, with why.
+volute_test(
+    name = "refused_test",
+    src = "refused.volute",
+    out = "refused.out",
+    data = glob(["models/refused/*.gltf"]),
+    deps = [":gltf"],
+)
