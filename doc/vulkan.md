@@ -143,6 +143,9 @@ refused (made: Result(vulkan.Instance, vulkan.VkResult)) Text = match (made) {
 };
 ```
 
+A second success, such as `VK_TIMEOUT`, is an `Ok` as `VK_SUCCESS` is. So
+`wait_for_fences` takes no timeout: it waits until the fences are signalled.
+
 The C writes the `Result` itself. An enum has a layout that C can write
 ([Externs](language.md#externs-and-host-interop)), and `volute_runtime.h` has
 it for a `Result` as `VOLUTE_RESULT(T, E)`, so the function that an extern
@@ -181,12 +184,17 @@ holds what the driver may still read through it:
 | An acceleration structure | what it was built from: the buffers of its geometry, and the scratch |
 | Memory | the acceleration structures of the instances written to it |
 | A command buffer | each handle of a `cmd_…` that names it, and the buffer of each address |
-| A queue | what it was handed to run, until `queue_wait_idle` |
+| A fence | what a queue was handed to run with it, until `reset_fences` |
+| A queue | what it was handed to run without a fence, until `queue_wait_idle` |
 
 An object is destroyed after its handle and its holders are gone, and before
 what it holds. A queue waits for what it is running before it lets go, and a
-device waits before it is destroyed. All but the first row are not in the
+device waits before it is destroyed, as does a fence that is not signalled,
+since what it was handed may still run. All but the first row are not in the
 registry: the generator has them as a list.
+
+So a program that runs a frame after another, each with a fence that it waits
+for and resets, holds no more after the last than after the first.
 
 A command buffer that is recorded again, and memory that instances are
 written to again, hold what they held before as well, until they are
@@ -375,8 +383,8 @@ Three files are written by hand:
 - The lists at the top of the generator, for what the registry does not say:
   which commands have no effect, which structs are bound of those that extend
   another, what holds what once a command has run, what is for a render pass,
-  and how the few handles that `vkDestroy…(device, handle, NULL)` does not
-  destroy are destroyed.
+  what a parameter is always given, and how the few handles that
+  `vkDestroy…(device, handle, NULL)` does not destroy are destroyed.
 
 An enum goes to C as the union that
 [the language reference](language.md#externs-and-host-interop) says it is, so
@@ -395,15 +403,17 @@ Vulkan at all.
 
 ## What is bound, and what is not yet
 
-Enough to run a compute shader, to render into an image, and to trace rays:
-61 of Vulkan's commands, with the 114 records, 25 handles, 36 enumerations, 48
-flag sets and 37 constants they reach, and 19 structs that extend a record.
+Enough to run a compute shader, to render into an image, to trace rays, and
+to run frame after frame: 64 of Vulkan's commands, with the 115 records, 25
+handles, 36 enumerations, 49 flag sets and 37 constants they reach, and 19
+structs that extend a record.
 
 | | |
 | --- | --- |
 | Instances | `create_instance` |
 | Physical devices | `enumerate_physical_devices`, `enumerate_device_extension_properties`, `get_physical_device_properties`, `get_physical_device_properties_2`, `get_physical_device_features_2`, `get_physical_device_queue_family_properties`, `get_physical_device_memory_properties`, `get_physical_device_cooperative_matrix_properties_khr`, and a `get_…` for each struct of features and properties that is bound |
 | Devices and queues | `create_device`, `device_wait_idle`, `get_device_queue`, `queue_submit`, `queue_wait_idle` |
+| Fences | `create_fence`, `wait_for_fences`, `reset_fences` |
 | Shaders and pipelines | `create_shader_module`, `create_descriptor_set_layout`, `create_pipeline_layout`, `create_compute_pipelines`, `create_graphics_pipelines`, `create_ray_tracing_pipelines_khr`, `get_ray_tracing_shader_group_handles_khr` |
 | Descriptors | `create_descriptor_pool`, `allocate_descriptor_sets`, `update_descriptor_sets` |
 | Buffers and memory | `create_buffer`, `get_buffer_memory_requirements`, `get_buffer_device_address`, `allocate_memory`, `bind_buffer_memory`, and `write_memory_…` and `read_memory_…` of `f32`, `u32` and `u8` |
@@ -415,10 +425,10 @@ flag sets and 37 constants they reach, and 19 structs that extend a record.
 | Drawing | `cmd_begin_rendering`, `cmd_end_rendering`, `cmd_set_viewport`, `cmd_set_scissor`, `cmd_set_cull_mode`, `cmd_bind_vertex_buffers`, `cmd_bind_index_buffer`, `cmd_draw`, `cmd_draw_indexed` |
 | Rays | `cmd_trace_rays_khr` |
 
-The examples run these, but for `create_sampler`, `device_wait_idle`,
-`cmd_push_constants`, `cmd_fill_buffer`, `cmd_set_cull_mode` and `cmd_draw`,
-and for most of what asks a physical device about itself. Of that they call
-`enumerate_device_extension_properties`,
+The examples and `packages/vulkan/fences.volute` run these, but for
+`create_sampler`, `device_wait_idle`, `cmd_push_constants`, `cmd_fill_buffer`,
+`cmd_set_cull_mode` and `cmd_draw`, and for most of what asks a physical
+device about itself. Of that they call `enumerate_device_extension_properties`,
 `get_physical_device_queue_family_properties`,
 `get_physical_device_memory_properties`, and the `get_…` of the features of
 dynamic rendering and of the two structs of properties that ray tracing has.
@@ -439,9 +449,8 @@ refuses a command that needs one, by name, when it is run:
 
 And what is not bound at all:
 
-- A window: surfaces, swapchains and presenting, with the fences and
-  semaphores that go with them. The records have their handles, which a
-  program writes as none.
+- A window: surfaces, swapchains and presenting, with the semaphores that go
+  with them. The records have their handles, which a program writes as none.
 - Render passes and framebuffers, which rendering has no use for.
 
 ## Building and running
@@ -452,7 +461,7 @@ and a driver where it runs, and no more:
 ```sh
 bazelisk run //packages/vulkan:compute
 bazelisk run //packages/vulkan:picture_drawn
-bazelisk test //packages/vulkan:compute_test //packages/vulkan:picture_copied_test //packages/vulkan:picture_drawn_test //packages/vulkan:picture_traced_test
+bazelisk test //packages/vulkan:compute_test //packages/vulkan:fences_test //packages/vulkan:picture_copied_test //packages/vulkan:picture_drawn_test //packages/vulkan:picture_traced_test
 ```
 
 The picture is of a triangle, the same whether it is drawn or traced:

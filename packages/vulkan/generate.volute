@@ -97,6 +97,9 @@ bound = [
   "vkCmdPushConstants",
   "vkCmdFillBuffer",
   "vkCmdSetCullMode",
+  "vkCreateFence",
+  "vkWaitForFences",
+  "vkResetFences",
   "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR",
 ];
 
@@ -156,7 +159,13 @@ is_written_count (field: Field) bool = field.owner == "VkWriteDescriptorSet" and
 # descriptor of a storage image has no sampler, and one of a sampler no view.
 may_be_left_out (owner: Text, c_name: Text) bool = owner == "VkDescriptorImageInfo" and (c_name == "sampler" or c_name == "imageView");
 
-# How a handle is destroyed, where it is not by `vkDestroy…(device, handle, NULL)`.
+# What a parameter is always given, as an `sType` is: a wait for fences waits
+# until they are signalled, since `VK_TIMEOUT`, a second success, is not
+# reported.
+always_given (owner: Text, c_name: Text) Text = if (owner == "vkWaitForFences" and c_name == "timeout") "UINT64_MAX" else "";
+
+# How a handle is destroyed, where it is not by `vkDestroy…(device, handle,
+# NULL)`. A fence that is not signalled may be in a submit that has not run.
 destroyed (handle: Text) Text =
   if (handle == "VkInstance")
     "vkDestroyInstance(HANDLE(VkInstance, object), NULL);"
@@ -166,6 +175,8 @@ destroyed (handle: Text) Text =
     "vkDeviceWaitIdle(HANDLE(VkDevice, object));\n    vkDestroyDevice(HANDLE(VkDevice, object), NULL);"
   else if (handle == "VkQueue")
     "vkQueueWaitIdle(HANDLE(VkQueue, object));"
+  else if (handle == "VkFence")
+    "if (vkGetFenceStatus(DEVICE(object), HANDLE(VkFence, object)) == VK_NOT_READY) vkDeviceWaitIdle(DEVICE(object));\n    vkDestroyFence(DEVICE(object), HANDLE(VkFence, object), NULL);"
   else if (handle == "VkDeviceMemory")
     "vkFreeMemory(DEVICE(object), HANDLE(VkDeviceMemory, object), NULL);"
   else if (handle == "VkDescriptorSet")
@@ -186,8 +197,15 @@ before (command: Text) Text =
   else
     "";
 
-# What it does once Vulkan has done it.
-after (command: Text) Text = if (command == "vkQueueWaitIdle") "    object_release_held(queue, 1);\n" else "";
+# What it does once Vulkan has done it: a queue that has run what it was
+# handed, and a fence that is reset, let go of it.
+after (command: Text) Text =
+  if (command == "vkQueueWaitIdle")
+    "    object_release_held(queue, 1);\n"
+  else if (command == "vkResetFences")
+    "    for (size_t i = 0; i < fences->len; ++i) object_release_held(object_at(fences, i), 1);\n"
+  else
+    "";
 
 # What it does with the `object` of what Vulkan `made`.
 on_made (command: Text) Text =
@@ -198,16 +216,18 @@ on_made (command: Text) Text =
   else
     "";
 
-# The argument that holds the handles a command is handed, by its place: a
-# command buffer what is bound in it, a queue what it is to run, and a buffer
-# its memory.
-holder (command: Text) Option(usize) =
-  if (starts_with(command, "vkCmd") or starts_with(command, "vkQueueSubmit"))
-    Option(usize).Some { value = 0 }
-  else if (starts_with(command, "vkBind") and ends_with(command, "Memory"))
-    Option(usize).Some { value = 1 }
+# What holds the handles a command is handed: a command buffer what is bound
+# in it, a buffer its memory, and the fence of a submit what the queue is to
+# run, or the queue where the submit has no fence.
+holder (command: Command) Text =
+  if (starts_with(command.c_name, "vkQueueSubmit"))
+    "fence ? fence : queue"
+  else if (starts_with(command.c_name, "vkCmd"))
+    field_name(list.at(command.params, 0))
+  else if (starts_with(command.c_name, "vkBind") and ends_with(command.c_name, "Memory"))
+    field_name(list.at(command.params, 1))
   else
-    Option(usize).None;
+    "";
 
 # The member of a record that holds the other handles in it: a descriptor set
 # what is written to it, and an acceleration structure what it is built from.
@@ -397,7 +417,7 @@ Field = struct {
   divisor: Text,
   is_terminated: bool,
   is_optional: bool,
-  # The `sType` that says which record this is, on that member.
+  # What it is always given: on `sType`, what says which record this is.
   values: Text,
   # On a union, the member that says which of its members is meant, and on a
   # member of a union, what that one is when this is meant.
@@ -422,7 +442,7 @@ field_of (owner: Text, node: xml.Node) Field = (
     divisor = trimmed(text.after(counted, "/")),
     is_terminated = contains(len, "null-terminated"),
     is_optional = starts_with(attr(node, "optional"), "true") or may_be_left_out(owner, inner(node, "name")),
-    values = attr(node, "values"),
+    values = if (attr(node, "values") == "") always_given(owner, inner(node, "name")) else attr(node, "values"),
     selector = attr(node, "selector"),
     selection = attr(node, "selection"),
   }
@@ -509,14 +529,14 @@ Shape = enum {
   Bytes,
   Array { element: Arc(Shape) },
   Fixed { element: Arc(Shape), length: Text },
-  # `sType`, a count that a span has, what the case of a union says, and what
-  # is for a render pass.
+  # What is always given, as `sType` is, a count that a span has, what the
+  # case of a union says, and what is for a render pass.
   Skipped,
   Unbound,
 };
 
 shape_of (registry: Registry, field: Field, siblings: List(Field)) Shape =
-  if (field.c_name == "sType" or counts(field, siblings) or selects(field, siblings) or is_of_render_pass(field))
+  if (field.values != "" or counts(field, siblings) or selects(field, siblings) or is_of_render_pass(field))
     Shape.Skipped
   else if (field.c_name == "pNext")
     (if (is_chain(registry, field)) Shape.Chain { name = field.owner } else Shape.Skipped)
@@ -1619,6 +1639,7 @@ command_code (registry: Registry, command: Command) Text = (
         ),
       ),
       each(inputs, lambda (param: Field) => fmt("    {} vk_{} = {{0}};\n", param.declared, param.c_name)),
+      each(list.keep(inputs, lambda (param: Field) => param.values != ""), lambda (param: Field) => fmt("    vk_{} = {};\n", param.c_name, param.values)),
       each(
         taken,
         lambda (param: Field) => taken_code(
@@ -1634,10 +1655,7 @@ command_code (registry: Registry, command: Command) Text = (
       ),
       before(command.c_name),
       output_code(registry, command, output, fails),
-      match (holder(command.c_name)) {
-        Option(usize).Some { value } => fmt("    hold_noted(call, {}, 0);\n", field_name(list.at(command.params, value))),
-        Option(usize).None => "",
-      },
+      if (holder(command) == "") "" else fmt("    hold_noted(call, {}, 0);\n", holder(command)),
       after(command.c_name),
       "    call_end(call);\n",
       if (returned(command) != "" or (!fails and makes_one_handle(registry, command))) "    return given;\n" else "",

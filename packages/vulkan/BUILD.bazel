@@ -83,6 +83,16 @@ volute_test(
     deps = [":vulkan"],
 )
 
+# A queue that runs frame after frame, each with a fence, holds no more after
+# the last. It runs where there is a Vulkan driver: name it to run it.
+volute_test(
+    name = "fences_test",
+    src = "fences.volute",
+    out = "fences.out",
+    tags = ["manual"],
+    deps = [":vulkan"],
+)
+
 volute_binary(
     name = "compute",
     src = "app/compute.volute",

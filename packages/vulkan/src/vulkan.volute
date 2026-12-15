@@ -1270,6 +1270,9 @@ export {
   build_acceleration_structure_allow_opacity_micromap_update_khr,
   build_acceleration_structure_allow_disable_opacity_micromaps_khr,
   build_acceleration_structure_micromap_lossy_khr,
+  FenceCreateFlagBits,
+  FenceCreateFlags,
+  fence_create_signaled,
   GeometryInstanceFlagBitsKHR,
   GeometryInstanceFlagsKHR,
   geometry_instance_triangle_facing_cull_disable_khr,
@@ -1418,6 +1421,7 @@ export {
   RayTracingPipelineInterfaceCreateInfoKHR,
   RayTracingPipelineCreateInfoKHR,
   StridedDeviceAddressRegionKHR,
+  FenceCreateInfo,
   TransformMatrixKHR,
   AccelerationStructureInstanceKHR,
   PhysicalDeviceLimits,
@@ -1512,6 +1516,9 @@ export {
   cmd_push_constants,
   cmd_fill_buffer,
   cmd_set_cull_mode,
+  create_fence,
+  wait_for_fences,
+  reset_fences,
   get_physical_device_cooperative_matrix_properties_khr,
   write_memory_f32,
   read_memory_f32,
@@ -4106,6 +4113,12 @@ build_acceleration_structure_allow_disable_opacity_micromaps_khr = flags(BuildAc
 
 build_acceleration_structure_micromap_lossy_khr = flags(BuildAccelerationStructureFlagBitsKHR, 1024);
 
+FenceCreateFlagBits = struct {};
+
+FenceCreateFlags = Flags(FenceCreateFlagBits);
+
+fence_create_signaled = flags(FenceCreateFlagBits, 1);
+
 GeometryInstanceFlagBitsKHR = struct {};
 
 GeometryInstanceFlagsKHR = Flags(GeometryInstanceFlagBitsKHR);
@@ -5007,6 +5020,10 @@ StridedDeviceAddressRegionKHR = struct {
   size: u64,
 };
 
+FenceCreateInfo = struct {
+  flags: FenceCreateFlags,
+};
+
 TransformMatrixKHR = struct {
   matrix: Arr(f32, 12),
 };
@@ -5393,6 +5410,12 @@ cmd_push_constants = extern Fn (command_buffer: CommandBuffer, layout: PipelineL
 cmd_fill_buffer = extern Fn (command_buffer: CommandBuffer, dst_buffer: Buffer, dst_offset: u64, size: u64, data: u32) {IO} unit from "volute_vk__cmd_fill_buffer";
 
 cmd_set_cull_mode = extern Fn (command_buffer: CommandBuffer, cull_mode: CullModeFlags) {IO} unit from "volute_vk__cmd_set_cull_mode";
+
+create_fence = extern Fn (device: Device, create_info: FenceCreateInfo) {IO} Result(Fence, VkResult) from "volute_vk__create_fence";
+
+wait_for_fences = extern Fn (device: Device, fences: Span(Fence), wait_all: bool) {IO} Result(unit, VkResult) from "volute_vk__wait_for_fences";
+
+reset_fences = extern Fn (device: Device, fences: Span(Fence)) {IO} Result(unit, VkResult) from "volute_vk__reset_fences";
 
 get_physical_device_cooperative_matrix_properties_khr = extern Fn (physical_device: PhysicalDevice) Result(Span(CooperativeMatrixPropertiesKHR), VkResult) from "volute_vk__get_physical_device_cooperative_matrix_properties_khr";
 

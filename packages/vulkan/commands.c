@@ -2427,6 +2427,16 @@ static void to_StridedDeviceAddressRegionKHR(Call *call, VkStridedDeviceAddressR
 }
 
 typedef struct {
+    uint32_t flags;
+} FenceCreateInfo;
+
+static void to_FenceCreateInfo(Call *call, VkFenceCreateInfo *out, const FenceCreateInfo *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    out->flags = (VkFenceCreateFlags)given->flags;
+}
+
+typedef struct {
     float matrix[12];
 } TransformMatrixKHR;
 
@@ -2983,6 +2993,11 @@ static void destroy_acceleration_structure_khr(Object *object) {
     vkDestroyAccelerationStructureKHR(DEVICE(object), HANDLE(VkAccelerationStructureKHR, object), NULL);
 }
 
+static void destroy_fence(Object *object) {
+    if (vkGetFenceStatus(DEVICE(object), HANDLE(VkFence, object)) == VK_NOT_READY) vkDeviceWaitIdle(DEVICE(object));
+    vkDestroyFence(DEVICE(object), HANDLE(VkFence, object), NULL);
+}
+
 void volute_vk__create_instance(HandleResult *out, const InstanceCreateInfo *create_info) {
     Call frame = {0};
     Call *call = &frame;
@@ -3146,7 +3161,7 @@ void volute_vk__queue_submit(UnitResult *out, void *queue, const VoluteSpan *sub
         out->err.tag = VOLUTE_ERR;
         out->err.error = result;
     }
-    hold_noted(call, queue, 0);
+    hold_noted(call, fence ? fence : queue, 0);
     call_end(call);
 }
 
@@ -4596,6 +4611,75 @@ void volute_vk__cmd_set_cull_mode(void *command_buffer, const uint32_t *cull_mod
     vk_cullMode = (VkCullModeFlags)(*cull_mode);
     vkCmdSetCullMode(vk_commandBuffer, vk_cullMode);
     hold_noted(call, command_buffer, 0);
+    call_end(call);
+}
+
+void volute_vk__create_fence(HandleResult *out, void *device, const FenceCreateInfo *create_info) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkDevice vk_device = {0};
+    const VkFenceCreateInfo* vk_pCreateInfo = {0};
+    vk_device = HANDLE(VkDevice, note(call, device));
+    {
+        VkFenceCreateInfo *one = call_allocate(call, 1, sizeof *one);
+        to_FenceCreateInfo(call, one, &(*create_info));
+        vk_pCreateInfo = one;
+    }
+    VkFence made = VK_NULL_HANDLE;
+    VkResult result = vkCreateFence(vk_device, vk_pCreateInfo, NULL, &made);
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    } else {
+        Object *object = object_new(made, device, destroy_fence);
+        object_hold(object, device);
+        hold_noted(call, object, 0);
+        out->ok.tag = VOLUTE_OK;
+        out->ok.value = boxed(object);
+    }
+    call_end(call);
+}
+
+void volute_vk__wait_for_fences(UnitResult *out, void *device, const VoluteSpan *fences, uint32_t wait_all) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkDevice vk_device = {0};
+    uint32_t vk_fenceCount = {0};
+    const VkFence* vk_pFences = {0};
+    VkBool32 vk_waitAll = {0};
+    uint64_t vk_timeout = {0};
+    vk_timeout = UINT64_MAX;
+    vk_device = HANDLE(VkDevice, note(call, device));
+    if ((*fences).len) vk_pFences = vk_handles(call, &(*fences));
+    if (!vk_fenceCount) vk_fenceCount = (*fences).len;
+    if ((*fences).len && (*fences).len != vk_fenceCount) die("vkWaitForFences", "pFences and fenceCount differ");
+    vk_waitAll = wait_all ? VK_TRUE : VK_FALSE;
+    VkResult result = vkWaitForFences(vk_device, vk_fenceCount, vk_pFences, vk_waitAll, vk_timeout);
+    out->tag = VOLUTE_OK;
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    }
+    call_end(call);
+}
+
+void volute_vk__reset_fences(UnitResult *out, void *device, const VoluteSpan *fences) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkDevice vk_device = {0};
+    uint32_t vk_fenceCount = {0};
+    const VkFence* vk_pFences = {0};
+    vk_device = HANDLE(VkDevice, note(call, device));
+    if ((*fences).len) vk_pFences = vk_handles(call, &(*fences));
+    if (!vk_fenceCount) vk_fenceCount = (*fences).len;
+    if ((*fences).len && (*fences).len != vk_fenceCount) die("vkResetFences", "pFences and fenceCount differ");
+    VkResult result = vkResetFences(vk_device, vk_fenceCount, vk_pFences);
+    out->tag = VOLUTE_OK;
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    }
+    for (size_t i = 0; i < fences->len; ++i) object_release_held(object_at(fences, i), 1);
     call_end(call);
 }
 
