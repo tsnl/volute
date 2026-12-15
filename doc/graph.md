@@ -119,8 +119,8 @@ host alone links no Vulkan. Its tests need a driver, which
 ## Operators of a program's own
 
 An operator that a program brings is a `graph.Custom` in the graph, made by
-`graph.custom`, with what the host makes of its inputs where it has a form
-there. `graph_vulkan.compile` is given an `Operator` of the same name for each,
+`graph.custom`, and the host has no form for it. `graph_vulkan.compile` is
+given an `Operator` of the same name for each,
 whose `record` is given the buffers of its inputs and of its value, and
 records its passes into the command buffer: as many as it needs.
 

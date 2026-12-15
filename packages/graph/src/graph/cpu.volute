@@ -1,7 +1,7 @@
 export { run }
 
 import {
-  graph { Tensor, Data, Host, scalar, length }
+  graph { Tensor, Data, scalar }
   graph.program { Program, Buffer, Source, View, Step, Folding, Expr, checked_params, outputs_from, word_from }
   graph.shape { numel, strides }
   std.result
@@ -14,7 +14,7 @@ import {
 # What `program` gives, worked out on the host: `params` are what it is
 # given, each the tensor of the param of its place. An error where a step has
 # no form on the host: arithmetic is on `f32`, and an operator of the
-# program's own may be for a GPU alone.
+# program's own is for a GPU alone.
 run (program: Program, params: Span(Tensor)) Result(Span(Tensor), Text) = result.map(
   span.fold(
     program.steps,
@@ -50,17 +50,7 @@ after (filled: Span(Data), step: Step) Result(Span(Data), Text) = match (step) {
     floats(filled, loads),
     lambda (sources: Span(Span(f32))) => span.set(filled, buffer, Data.F32 { values = worked(sources, grid, loads, expr, fold) }),
   ),
-  Step.Custom { buffer, dims, op, inputs } => match (op.run) {
-    Option(Host).Some { value = run_on_host } => (
-      made = run_on_host(span.map(inputs, lambda (view: View) => Tensor { dims = view.dims, data = filled[view.buffer] }));
-      if (made.dims == dims and length(made.data) == numel(dims))
-        Result(Span(Data), Text).Ok { value = span.set(filled, buffer, made.data) }
-      else Result(Span(Data), Text).Err {
-        error = fmt("{} gave a tensor of another shape than it said", op.name),
-      }
-    ),
-    Option(Host).None => Result(Span(Data), Text).Err { error = fmt("{} has no form on the host", op.name) },
-  },
+  Step.Custom { op } => Result(Span(Data), Text).Err { error = fmt("{} has no form on the host", op.name) },
 };
 
 # The numbers that each of `loads` reads: the host has arithmetic on `f32`

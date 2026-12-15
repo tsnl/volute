@@ -2,7 +2,7 @@ export { Drawing, drawing, drawn, operator }
 
 import {
   graph
-  graph { Flow, Custom, Host }
+  graph { Flow, Custom }
   graph.shape { numel }
   graph_vulkan { Gpu, Operator, Bound, memory_type, shader_stage }
   std.list
@@ -49,7 +49,7 @@ drawing (V: Type, name: Text, vertex: Span(u32), fragment: Span(u32)) Drawing(V)
 # three to a triangle.
 drawn [V: Type] (how: Drawing(V), corners: Flow(V), order: Flow(u32), width: usize, height: usize) Flow(Arr(f32, 4)) = graph.custom(
   Arr(f32, 4),
-  Custom { name = how.name, key = 0, run = Option(Host).None },
+  Custom { name = how.name },
   array.span([corners.node, order.node]),
   array.span([height, width]),
 );

@@ -9,7 +9,6 @@ export {
   scalar,
   fold_of,
   Custom,
-  Host,
   Kind,
   Data,
   Tensor,
@@ -331,15 +330,10 @@ Fold = struct {
   slope: Pi (input: Value, out: Value, adjoint: Value, axis: usize) Value,
 };
 
-# An operator that a program brings: its name, `key` for whatever else tells
-# two uses of it apart, and how the host works it out, where it can. How
-# Vulkan does is given to `graph_vulkan` under the same name.
-Custom = struct { name: Text, key: u64, run: Option(Host) };
-
-impl _ = Eq(Custom) { eq (a, b) = a.name == b.name and a.key == b.key };
-
-# What an operator makes of its inputs, on the host.
-Host = Pi (inputs: Span(Tensor)) Tensor;
+# An operator that a program brings, by its name: how Vulkan works it out
+# is given to `graph_vulkan` under the same name.
+derive(Eq)
+Custom = struct { name: Text };
 
 node (op: Op, inputs: Span(Value), dims: Span(usize), of: Kind) Value = Value {
   held = arc.new(
@@ -421,7 +415,7 @@ key (op: Op) u64 = match (op) {
   Op.Transpose { first, second } => hash.mix(hash.mix(7, u64(first)), u64(second)),
   Op.Broadcast => 8,
   Op.Slice { axis, start } => hash.mix(hash.mix(9, u64(axis)), u64(start)),
-  Op.Custom { op } => hash.mix(hash.mix(10, hash.of_bytes(op.name.bytes)), op.key),
+  Op.Custom { op } => hash.mix(10, hash.of_bytes(op.name.bytes)),
 };
 
 data_hash (values: Data) u64 = match (values) {
