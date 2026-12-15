@@ -97,7 +97,7 @@ picture_format = vulkan.format_r32g32b32a32_sfloat;
 recorded [V: Type] (it: Recording, how: Drawing(V), given: Span(Bound), filled: Bound) {IO} Recording = (
   gpu = it.gpu;
   commands = it.commands;
-  made = pipeline_of(gpu, it, how);
+  made = pipeline_of(it, how);
   extent = vulkan.Extent2D { width = u32(filled.dims[1]), height = u32(filled.dims[0]) };
   whole = vulkan.Rect2D { offset = vulkan.Offset2D { x = 0, y = 0 }, extent = extent };
   image = image_of(gpu, extent);
@@ -263,14 +263,14 @@ handed (commands: vulkan.CommandBuffer, image: vulkan.Image, old_layout: vulkan.
 
 # The pipeline of `how`'s two shaders, made once among the recording's: what
 # it has besides them is how a corner is laid out.
-pipeline_of [V: Type] (gpu: Gpu, it: Recording, how: Drawing(V)) {IO} Cached = cached(
+pipeline_of [V: Type] (it: Recording, how: Drawing(V)) {IO} Cached = cached(
   it.pipelines,
   array.span([how.vertex, how.fragment]),
   span.appended(
     span.only(u32(reflect.size_of(V))),
     flat(span.map(inputs_of(reflect.of(V)), lambda (input: vulkan.VertexInputAttributeDescription) => array.span([u32(input.format.raw), input.offset]))),
   ),
-  lambda () {IO} => pipeline_made(gpu, it.pipelines.layout, how),
+  lambda () {IO} => pipeline_made(it.gpu, it.pipelines.layout, how),
 );
 
 flat [T: Type] (parts: Span(Span(T))) Span(T) = span.fold(parts, the(Span(T), span.empty()), span.appended);
