@@ -30,7 +30,7 @@ put [K: Type, V: Type] (it: Map(K, V), key: K, value: V) {Hash(K), Eq(K)} Map(K,
 get [K: Type, V: Type] (it: Map(K, V), key: K) {Hash(K), Eq(K)} Option(V) =
   if (it.count == 0)
     Option(V).None
-  else match (it.slots[slot_from(it.slots, key, home(it.slots, key))]) {
+  else match (it.slots[slot_of(it.slots, key)]) {
     Slot(K, V).Full { value } => Option(V).Some { value = value },
     Slot(K, V).Empty => Option(V).None,
   };
@@ -45,7 +45,7 @@ has [K: Type, V: Type] (it: Map(K, V), key: K) {Hash(K), Eq(K)} bool = option.is
 # empty slot. The slots are a power of two in number.
 Slot (K: Type, V: Type) = enum { Empty, Full { key: K, value: V } };
 
-home [K: Type, V: Type] (slots: Span(Slot(K, V)), key: K) {Hash(K)} usize = usize(hash(key) >> 32) & span.len(slots) - 1;
+slot_of [K: Type, V: Type] (slots: Span(Slot(K, V)), key: K) {Hash(K), Eq(K)} usize = slot_from(slots, key, usize(hash(key) >> 32) & span.len(slots) - 1);
 
 # The slot of `key`, or the empty one it goes in, from `index` on.
 slot_from [K: Type, V: Type] (slots: Span(Slot(K, V)), key: K, index: usize) {Eq(K)} usize = match (slots[index]) {
@@ -56,7 +56,7 @@ slot_from [K: Type, V: Type] (slots: Span(Slot(K, V)), key: K, index: usize) {Eq
 # `slots` of `count` keys, with `value` under `key`. Whether the slot was
 # empty is read before it is set, so that the set is the last use of `slots`.
 placed [K: Type, V: Type] (slots: Span(Slot(K, V)), count: usize, key: K, value: V) {Hash(K), Eq(K)} Map(K, V) = (
-  at = slot_from(slots, key, home(slots, key));
+  at = slot_of(slots, key);
   counted = match (slots[at]) {
     Slot(K, V).Empty => count + 1,
     Slot(K, V).Full => count,
