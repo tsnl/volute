@@ -19,7 +19,7 @@ Value = struct { held: Arc(Node) };
 Node = struct { op: Op, inputs: Span(Value), ty: Ty, hash: u64 };
 ```
 
-This is graph's node with a `Ty` in place of shape and kind; `shader` keeps its own copy. A hash is worked out when the node is made, from its op and its inputs' hashes. Two values are equal when they are one node, or when their hashes, ops, types and inputs' hashes are equal: one level down, then 64-bit hashes, as graph's. Checked: `(x * 2.0).node == (x * 2.0).node` printed `true`. A `Rep(T)` is a pointer on the host; the value it stands for has `T`'s layout.
+This is graph's node with a `Ty` in place of shape and kind; `shader` keeps its own copy. A hash is worked out when the node is made, from its op, its type and its inputs' hashes, with the op's tag stirred before what the op holds is mixed in: `hash.mix(1, 4)` is `hash.mix(2, 7)`, so mixing them as graph's `key` does would make `input 4` and the constant 7 hash alike, and two values made alike of them one (`nodes_test`). Two values are equal when they are one node, or when their hashes, ops, types and inputs' hashes are equal: one level down, then 64-bit hashes, as graph's. Checked: `(x * 2.0).node == (x * 2.0).node` printed `true`. A `Rep(T)` is a pointer on the host; the value it stands for has `T`'s layout.
 
 `Ty` is the layout the writer declares, from `std.reflect`:
 

@@ -1,4 +1,5 @@
-# How records are laid out in a shader, and a value made twice is one node.
+# How records are laid out in a shader; a value made twice is one node, and
+# two made of values that differ only in their ops' tags or in kind are two.
 
 import {
   shader
@@ -23,7 +24,13 @@ main () {IO} = (
   summed = shader.node(Op.Apply { f = Function.Add }, array.span([doubled, again]), Ty.Scalar { kind = Kind.F32 });
   print(fmt("{}\n{}\n", doubled == again, shader.shown(array.span([summed, again]))));
   order = shader.ordered(array.span([summed, again]));
-  print(fmt("{} nodes, the values at {} and {}\n", span.len(order.nodes), order.roots[0], order.roots[1]))
+  print(fmt("{} nodes, the values at {} and {}\n", span.len(order.nodes), order.roots[0], order.roots[1]));
+  four = shader.node(Op.Input { slot = 4 }, span.empty(), Ty.Scalar { kind = Kind.U32 });
+  seven = shader.node(Op.Constant { bits = 7 }, span.empty(), Ty.Scalar { kind = Kind.U32 });
+  signed_four = shader.node(Op.Input { slot = 4 }, span.empty(), Ty.Scalar { kind = Kind.I32 });
+  print(fmt("{} {}\n", as_f32(four) == as_f32(seven), as_f32(four) == as_f32(signed_four)))
 );
 
 two () Value = shader.node(Op.Constant { bits = u64(math.f32_bits(2.0)) }, span.empty(), Ty.Scalar { kind = Kind.F32 });
+
+as_f32 (it: Value) Value = shader.node(Op.Apply { f = Function.Convert { to = Kind.F32 } }, span.only(it), Ty.Scalar { kind = Kind.F32 });

@@ -62,7 +62,7 @@ node (op: Op, inputs: Span(Value), ty: Ty) Value = Value {
       op = op,
       inputs = inputs,
       ty = ty,
-      hash = span.fold(inputs, key(op), lambda (so_far: u64, input: Value) => hash.mix(so_far, stored_hash(input))),
+      hash = span.fold(inputs, hash.mix(key(op), ty_hash(ty)), lambda (so_far: u64, input: Value) => hash.mix(so_far, stored_hash(input))),
     },
   ),
 };
@@ -134,10 +134,16 @@ stored_hash (value: Value) u64 = arc.get(value.held).hash;
 made_alike (a: Node, b: Node) bool = a.op == b.op and a.ty == b.ty and span.map(a.inputs, stored_hash) == span.map(b.inputs, stored_hash);
 
 key (op: Op) u64 = match (op) {
-  Op.Input { slot } => hash.mix(1, u64(slot)),
-  Op.Constant { bits } => hash.mix(2, bits),
-  Op.Apply { f } => hash.mix(3, hash.of_bytes(name_of(f).bytes)),
+  Op.Input { slot } => tagged(1, u64(slot)),
+  Op.Constant { bits } => tagged(2, bits),
+  Op.Apply { f } => tagged(3, hash.of_bytes(name_of(f).bytes)),
 };
+
+# An op's tag, stirred before what it holds is mixed in: `hash.mix(1, 4)`
+# is `hash.mix(2, 7)`.
+tagged (tag: u64, held: u64) u64 = hash.mix(hash.mix(0, tag), held);
+
+ty_hash (ty: Ty) u64 = hash.of_bytes(shown_ty(ty).bytes);
 
 #
 # Types

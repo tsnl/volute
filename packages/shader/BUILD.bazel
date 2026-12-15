@@ -23,7 +23,8 @@ volute_test(
     deps = [":shader"],
 )
 
-# How records are laid out, and a value made twice is one node.
+# How records are laid out; a value made twice is one node, and two made of
+# values that differ only in their ops' tags or in kind are two.
 volute_test(
     name = "nodes_test",
     src = "nodes.volute",
