@@ -21,14 +21,8 @@ main () {IO} = (
   two_by_three = array.span([the(usize, 2), 3]);
   given = span.only(graph.tensor(array.span([the(f32, 1.0), 2.0, 3.0, 4.0, 5.0, 6.0]), two_by_three));
   # Each row reversed, then doubled and raised by one: a pass, then a kernel.
-  first = result.unwrap(
-    graph_vulkan.compile(
-      gpu,
-      result.unwrap(graph_vulkan.pipelines(gpu)),
-      program.of(span.only((reversed(graph.param(f32, 0, two_by_three)) * 2.0 + 1.0).node)),
-      span.only(reversal),
-    ),
-  );
+  raised = program.of(span.only((reversed(graph.param(f32, 0, two_by_three)) * 2.0 + 1.0).node));
+  first = result.unwrap(graph_vulkan.compile(gpu, result.unwrap(graph_vulkan.pipelines(gpu)), raised, span.only(reversal)));
   print(fmt("{}\n", ran(first, given)));
   # A kernel before them moves their buffers to other slots, and they keep
   # their pipelines: one more is made.
@@ -40,7 +34,21 @@ main () {IO} = (
       span.only(reversal),
     ),
   );
-  print(fmt("{}\n", ran(second, given)))
+  print(fmt("{}\n", ran(second, given)));
+  # Steps of no places record nothing, and make no pipeline.
+  none = array.span([the(usize, 0), 3]);
+  empty = result.unwrap(
+    graph_vulkan.compile(
+      gpu,
+      second.pipelines,
+      program.of(span.only((reversed(graph.param(f32, 0, none)) * 2.0 + 1.0).node)),
+      span.only(reversal),
+    ),
+  );
+  print(fmt("{}\n", ran(empty, span.only(graph.tensor(the(Span(f32), span.empty()), none)))));
+  # A pass given all 60 words is made, and one given more is an error.
+  print(fmt("{}\n", why_not(graph_vulkan.compile(gpu, empty.pipelines, raised, span.only(reversing(56))))));
+  print(fmt("{}\n", why_not(graph_vulkan.compile(gpu, empty.pipelines, raised, span.only(reversing(57))))))
 );
 
 # Each row of `it` reversed: a value that only a pass makes.
@@ -48,14 +56,22 @@ reversed (it: Flow(f32)) Flow(f32) = graph.custom(f32, Custom { name = "reversed
 
 # How a GPU reverses rows: one pass over the places of its value, whose own
 # number is how long a row is.
-reversal = graph_vulkan.pass(
+reversal = reversing(0);
+
+# The same, given `more` numbers of its own after that one.
+reversing (more: usize) Operator = graph_vulkan.pass(
   "reversed",
   lambda (inputs: Span(Bound), filled: Span(Bound)) => Pass {
     shader = Shader { words = spirv.reversal(), invocations = spirv.places_per_group },
-    own = span.only(u32(inputs[0].dims[1])),
+    own = span.appended(span.only(u32(inputs[0].dims[1])), span.build(more, lambda (_: usize) => the(u32, 0))),
     places = numel(filled[0].dims),
   },
 );
+
+why_not [T: Type] (made: Result(T, Text)) Text = match (made) {
+  Result(T, Text).Ok => "made all the same",
+  Result(T, Text).Err { error } => error,
+};
 
 # What a program gives, and how many pipelines have been made by then.
 ran (compiled: graph_vulkan.Compiled, given: Span(Tensor)) {IO} Text = (
