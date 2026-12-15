@@ -129,8 +129,10 @@ library (the prelude and `std`), and the packages listed in its `deps`:
     of `graph` run on Vulkan, its kernels written as SPIR-V by `graph_vulkan.spirv`, the features and extensions a
     device is opened with by `graph_vulkan.features`, and triangles drawn by the operator of `graph_vulkan.raster`.
 -   `packages/shader` (`//packages/shader`, docs in `doc/shader.md`) — shaders as values: the graph of what a GPU
-    program works out, built by the host as it runs: its nodes in `shader.nodes`, and the table of functions of
-    numbers in `shader.functions`.
+    program works out, built by the host as it runs: its nodes in `shader.nodes`, the table of functions of numbers
+    in `shader.functions`, a region for each value in `shader.schedule`, and a scheduled compute stage written as
+    SPIR-V by `shader.spirv` (manual GPU tests `written_test`, which checks doc/shader.md's kernels with
+    `spirv_check`, and `kernels_test`, which runs them).
 -   `packages/images` (`//packages/images`) — reads and writes pictures over `stb_image` and `stb_image_write`, and
     makes their mip levels over `stb_image_resize2` (`codecs.c`, `@stb`).
 -   `packages/bcn` (`//packages/bcn`) — encodes pictures as BC1, BC3, BC4 and BC5 blocks over `stb_dxt`
