@@ -259,7 +259,8 @@ texture_in (it: Json, name: Text, count: usize) Option(usize) = option.then(inde
 Placement = struct { node: Json, world: Transform };
 
 # The nodes of the default scene, and those under them, each after its
-# parent. A node under itself, or under two nodes, makes the nodes no tree.
+# parent: a node under two nodes is placed under each. A walk that places
+# more nodes than the file has is refused, so a node under itself is.
 placements_of (document: Json) Result(Span(Placement), Text) = (
   nodes = json.items(member_of(document, "nodes"));
   scene = item_of(document, "scenes", Option(usize).Some { value = index_or(document, "scene", 0) });
