@@ -94,14 +94,14 @@ cast [T: Type] (U: Type, it: Flow(T)) Flow(U) = (
   if (whole.kind != kind(U) or span.subspan(whole.shape, last, span.len(inside)) != inside) trap() else flow(it.node)
 );
 
-# The field `name` of each `T`, which is an `F`.
+# The field `name` of each `T`, as `F`s.
 field [T: Type] (F: Type, it: Flow(T), name: Text) Flow(F) = match (reflect.of(T)) {
   Info.Struct { fields } => (
     value = option.unwrap(list.find(fields, lambda (one: reflect.Field) => one.name == name));
-    whole = look(it.node).shape;
-    last = span.len(whole) - 1;
-    part = sliced(it.node, last, value.offset / 4, reflect.size_of(F) / 4);
-    flow(if (span.len(inner(F)) == 0) reshaped(part, span.subspan(whole, 0, last)) else part)
+    dims = shape(it);
+    inside = inner_in(value.info);
+    part = sliced(it.node, span.len(dims), value.offset / 4, numel(inside));
+    cast(F, the(Flow(F), flow(reshaped(part, span.appended(dims, inside)))))
   ),
   _ => trap(),
 };
@@ -259,9 +259,13 @@ kind_in (info: Info) Kind = match (info) {
 };
 
 # The axis that the numbers of one `T` are: none for a number.
-inner (T: Type) Span(usize) = match (reflect.of(T)) {
+inner (T: Type) Span(usize) = inner_in(reflect.of(T));
+
+inner_in (info: Info) Span(usize) = match (info) {
   Info.Number => span.empty(),
-  _ => span.only(reflect.size_of(T) / 4),
+  Info.Array { size } => span.only(size / 4),
+  Info.Struct { size } => span.only(size / 4),
+  Info.Other => trap(),
 };
 
 # The shape of the numbers of a flow of `T`s in the shape `dims`.
