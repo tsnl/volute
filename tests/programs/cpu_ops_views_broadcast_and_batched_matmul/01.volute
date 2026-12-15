@@ -42,6 +42,8 @@ main () {IO} = (
     graph.constant(array.span([the(f32, 1.0), 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]), array.span([the(usize, 2), 5])),
   );
   print(fmt("{} {}\n", worked(graph.cast(f32, graph.field(Arr(f32, 2), corners, "color"))), worked(graph.field(f32, corners, "weight"))));
+  # Taken as `f32`s, a field of two numbers is both of them, as the last axis.
+  print(fmt("{}\n", worked(graph.field(f32, corners, "color"))));
   # What a program is given when it runs.
   x = graph.param(f32, 0, array.span([the(usize, 3)]));
   doubled = program.of(span.only((x + x).node));
