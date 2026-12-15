@@ -472,6 +472,7 @@ run (gpu: Gpu, kernel: Shader, pushed: Span(u32), groups: u32, held: Span(Buffer
         vulkan.ComputePipelineCreateInfo {
           flags = vulkan.none(),
           stage = vulkan.PipelineShaderStageCreateInfo {
+            next = vulkan.absent(),
             flags = vulkan.none(),
             stage = vulkan.shader_stage_compute,
             module = Option(vulkan.ShaderModule).Some { value = module },
