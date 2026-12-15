@@ -1,0 +1,32 @@
+load("//bazel:defs.bzl", "volute_library", "volute_test")
+
+filegroup(
+    name = "sources",
+    srcs = glob(["**/*.volute"]),
+    visibility = ["//tests:__pkg__"],
+)
+
+# Shaders as values: the graph of what a GPU program works out, which the
+# host builds as it runs, and the table of functions of numbers.
+volute_library(
+    name = "shader",
+    srcs = glob(["src/**/*.volute"]),
+    visibility = ["//visibility:public"],
+)
+
+# Each function of the table agrees with Volute's operators where Volute
+# defines it, and gives what the table defines where GPUs do not.
+volute_test(
+    name = "functions_test",
+    src = "functions.volute",
+    out = "functions.out",
+    deps = [":shader"],
+)
+
+# How records are laid out, and a value made twice is one node.
+volute_test(
+    name = "nodes_test",
+    src = "nodes.volute",
+    out = "nodes.out",
+    deps = [":shader"],
+)

@@ -1,0 +1,29 @@
+# How records are laid out in a shader, and a value made twice is one node.
+
+import {
+  shader
+  shader { Function, Kind, Op, Ty, Value }
+  std.math
+  std.span
+}
+
+Particle = struct { position: Arr(f32, 3), weight: f32, id: u32 };
+
+Pixel = struct { position: Arr(f32, 4), primitive: u32, front: bool };
+
+# A part of no size, numbers no shader has, and what has no layout.
+Odd = struct { kernel: Arr(f32, 5), single: Arr(u32, 1), none: Phantom(u32), color: Arr(u8, 4), name: Text, address: u64, inside: Particle };
+
+main () {IO} = (
+  print(fmt("{}\n{}\n{}\n", shader.shown_ty(shader.ty_of(Particle)), shader.shown_ty(shader.ty_of(Pixel)), shader.shown_ty(shader.ty_of(Odd))));
+  print(fmt("{} {} {}\n", shader.shown_ty(shader.ty_of(Option(u32))), shader.shown_ty(shader.ty_of(unit)), shader.shown_ty(shader.ty_of(Arr(bool, 2)))));
+  x = shader.node(Op.Input { slot = 0 }, span.empty(), Ty.Scalar { kind = Kind.F32 });
+  doubled = shader.node(Op.Apply { f = Function.Mul }, array.span([x, two()]), Ty.Scalar { kind = Kind.F32 });
+  again = shader.node(Op.Apply { f = Function.Mul }, array.span([x, two()]), Ty.Scalar { kind = Kind.F32 });
+  summed = shader.node(Op.Apply { f = Function.Add }, array.span([doubled, again]), Ty.Scalar { kind = Kind.F32 });
+  print(fmt("{}\n{}\n", doubled == again, shader.shown(array.span([summed, again]))));
+  order = shader.ordered(array.span([summed, again]));
+  print(fmt("{} nodes, the values at {} and {}\n", span.len(order.nodes), order.roots[0], order.roots[1]))
+);
+
+two () Value = shader.node(Op.Constant { bits = u64(math.f32_bits(2.0)) }, span.empty(), Ty.Scalar { kind = Kind.F32 });

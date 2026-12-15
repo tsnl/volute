@@ -1,0 +1,27 @@
+# Shaders as values: the graph of what a GPU program works out, which the
+# host builds as it runs (doc/shader.md).
+
+export {
+  Kind,
+  Function,
+  Known,
+  name_of,
+  Value,
+  Node,
+  Op,
+  Ty,
+  node,
+  look,
+  ty_of,
+  Order,
+  ordered,
+  evaluated,
+  shown,
+  shown_ty,
+  shown_known,
+}
+
+import {
+  shader.functions { Kind, Function, Known, name_of }
+  shader.nodes { Value, Node, Op, Ty, node, look, ty_of, Order, ordered, evaluated, shown, shown_ty, shown_known }
+}
