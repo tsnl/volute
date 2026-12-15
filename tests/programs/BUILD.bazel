@@ -81,24 +81,15 @@ ARGS = {
 # fails.
 [
     volute_test(
-        name = src.removesuffix(".volute"),
-        src = src,
+        name = name,
+        src = name + ".volute",
         out = (glob(
-            [src.removesuffix(".volute") + ".out"],
+            [name + ".out"],
             allow_empty = True,
         ) or [None])[0],
-        args = ARGS.get(
-            src.removesuffix(".volute"),
-            [],
-        ),
-        data = DATA.get(
-            src.removesuffix(".volute"),
-            [],
-        ),
-        deps = DEPS.get(
-            src.removesuffix(".volute"),
-            [],
-        ),
+        args = ARGS.get(name, []),
+        data = DATA.get(name, []),
+        deps = DEPS.get(name, []),
     )
-    for src in glob(["*/*.volute"])
+    for name in [src.removesuffix(".volute") for src in glob(["*/*.volute"])]
 ]
