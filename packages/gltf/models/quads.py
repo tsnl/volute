@@ -11,6 +11,7 @@ each space as `%20`.
 """
 
 import base64
+import itertools
 import json
 import struct
 import zlib
@@ -46,9 +47,9 @@ def main() -> None:
         struct.pack("<6I", *TRIANGLES),
         png(),
     ]
-    starts = [sum(padded(len(view)) for view in views[:index]) for index in range(8)]
-    buffer = b"".join(view + bytes(padded(len(view)) - len(view)) for view in views)
-    document = model(buffer, starts, [len(view) for view in views])
+    aligned = [view + bytes(-len(view) % 4) for view in views]
+    starts = list(itertools.accumulate((len(view) for view in aligned[:-1]), initial=0))
+    document = model(b"".join(aligned), starts, [len(view) for view in views])
     path = Path(__file__).with_name("quads.gltf")
     path.write_text(written(document, "") + "\n", encoding="utf-8")
 
@@ -233,10 +234,6 @@ def written(value: Json, indent: str) -> str:
             return "[\n" + ",\n".join(items) + f"\n{indent}]"
         case _:
             return json.dumps(value)
-
-
-def padded(length: int) -> int:
-    return (length + 3) // 4 * 4
 
 
 def png() -> bytes:
