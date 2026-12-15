@@ -5,7 +5,7 @@
 import {
   shader
   shader { State, Rep, Invocation, Address, Writable, Subgroups, Compute, Scope, Shader, Next }
-  shader { field, with, zero, constant, nothing, after, branch, loop, store, read, writable, lt, as_word }
+  shader { field, with, zero, constant, nothing, after, branch, loop, store, read, writable, lt, bitcast }
   shader.schedule
   shader.spirv
   spirv_check { spirv_check }
@@ -273,6 +273,8 @@ bits_of (x: Rep(i32)) Rep(u32) = shader.rep(shader.node(shader.Op.Apply { f = sh
 input (given: Rep(Given), i: usize) Rep(Address(u32)) = field(given, "table")[field(given, "words")[2 + i]];
 
 filled (given: Rep(Given)) Rep(Writable(u32)) = writable(field(given, "table")[field(given, "words")[0]]);
+
+as_word (x: Rep(f32)) Rep(u32) = bitcast(u32, x);
 
 # Where the place is along each axis of `grid`.
 indices_of (place: Rep(u32), grid: Span(u32)) Span(Rep(u32)) = span.build(span.len(grid), lambda (axis: usize) Rep(u32) => place / stride_of(grid, axis) % grid[axis]);

@@ -3,7 +3,7 @@
 export { written }
 
 import {
-  shader { Kind, Ty, Function, Op, Value, Node, Stage, look, leaves_of, carried_of }
+  shader { Kind, Ty, Function, Op, Value, Node, Stage, look, carried_of }
   shader.schedule { Step, Scheduled }
   std.list
   std.list { List }
@@ -305,12 +305,15 @@ known (writer: Writer, value: Value) Written = match (look(value).ty) {
 
 # A value of the node `it`, made of the values its inputs are.
 value_written (writer: Writer, it: Node, inputs: Span(Written)) Wrote = match (it.op) {
-  Op.Invocation => Wrote { writer = writer, written = Written.Invocation },
+  # A compute stage's one input is its invocation.
+  Op.Input => Wrote { writer = writer, written = Written.Invocation },
   Op.Pushed => Wrote { writer = push_declared(writer, it.ty), written = Written.Pushed { first = 0 } },
   Op.Constant { bits } => leaf(constant_of(writer, it.ty, bits)),
   Op.Apply { f } => if (f == Function.Select) leaves(selected(writer, it, inputs)) else leaf(applied(singles(writer, it, inputs), f, it)),
   Op.Part { index } => part_written(writer, it, index, inputs[0]),
+  Op.Composite => leaves(composite_written(writer, it, inputs)),
   Op.Element => leaves(element_written(writer, it, inputs)),
+  Op.Replaced => leaves(replaced_written(writer, it, inputs)),
   Op.With { index } => with_written(writer, it, index, inputs[0], inputs[1]),
   Op.Zero => leaves(made_each(writer, span.len(leaves_of(it.ty)), lambda (so_far: Writer, index: usize) => null_of(so_far, leaves_of(it.ty)[index]))),
   Op.Load => leaves(loaded(writer, it, inputs, 0)),
@@ -324,6 +327,18 @@ leaf (made: Made) Wrote = Wrote { writer = made.writer, written = Written.Leaves
 leaves (many: Many) Wrote = Wrote { writer = many.writer, written = Written.Leaves { ids = many.ids } };
 
 no_leaves (writer: Writer) Wrote = Wrote { writer = writer, written = Written.Leaves { ids = span.empty() } };
+
+# The numbers and vectors that a value of `ty` is made of, in order: what
+# the writer keeps it as. A part with no layout is one, which the writer
+# reports where it declares its type.
+leaves_of (ty: Ty) Span(Ty) = match (ty) {
+  Ty.Scalar => span.only(ty),
+  Ty.Vector => span.only(ty),
+  Ty.Array { element, count } => flat(span.build(count, lambda (_: usize) => leaves_of(element[0]))),
+  Ty.Struct { parts } => flat(span.map(parts, leaves_of)),
+  Ty.Unstaged => span.only(ty),
+  _ => span.empty(),
+};
 
 # The leaves of the input `index` of `it`, read where they are not yet.
 input_ids (writer: Writer, it: Node, inputs: Span(Written), index: usize) Many = ids_of(writer, inputs[index], look(it.inputs[index]).ty);
@@ -371,6 +386,45 @@ with_written (writer: Writer, it: Node, index: usize, whole: Written, part: Writ
       count = span.len(put_in.ids);
       ids = span.build(span.len(before.ids), lambda (k: usize) => if (k >= at and k < at + count) put_in.ids[k - at] else before.ids[k]);
       Wrote { writer = put_in.writer, written = Written.Leaves { ids = ids } }
+    ),
+  }
+);
+
+# A vector of its numbers, by `OpCompositeConstruct`; an array or a struct
+# is the leaves of its parts.
+composite_written (writer: Writer, it: Node, inputs: Span(Written)) Many = (
+  parts = span.fold(
+    span.build(span.len(inputs), lambda (index: usize) => index),
+    Many { writer = writer, ids = span.empty() },
+    lambda (so_far: Many, index: usize) => (
+      part = input_ids(so_far.writer, it, inputs, index);
+      Many { writer = part.writer, ids = span.appended(so_far.ids, part.ids) }
+    ),
+  );
+  match (it.ty) {
+    Ty.Vector => made_each(parts.writer, 1, lambda (so_far: Writer, _: usize) => op_of(so_far, 80, it.ty, parts.ids)),
+    _ => parts,
+  }
+);
+
+# An array with its element at a staged place replaced: a vector's by
+# `OpVectorInsertDynamic`; another's leaves each the new element's where the
+# place is that element's.
+replaced_written (writer: Writer, it: Node, inputs: Span(Written)) Many = (
+  whole = input_ids(writer, it, inputs, 0);
+  at = input_ids(whole.writer, it, inputs, 1);
+  value = input_ids(at.writer, it, inputs, 2);
+  types = leaves_of(look(it.inputs[2]).ty);
+  match (it.ty) {
+    Ty.Vector => made_each(value.writer, 1, lambda (so_far: Writer, _: usize) => op_of(so_far, 78, it.ty, array.span([whole.ids[0], value.ids[0], at.ids[0]]))),
+    _ => made_each(
+      value.writer,
+      span.len(whole.ids),
+      lambda (so_far: Writer, leaf: usize) => (
+        index = constant_of(so_far, uint, u64(leaf / span.len(types)));
+        here = op_of(index.writer, 170, boolean, array.span([at.ids[0], index.id]));
+        op_of(here.writer, 169, types[leaf % span.len(types)], array.span([here.id, value.ids[leaf % span.len(types)], whole.ids[leaf]]))
+      ),
     ),
   }
 );
