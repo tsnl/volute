@@ -121,9 +121,12 @@ weight.
 ## On a GPU
 
 `graph_vulkan.open()` finds a GPU that has every feature of
-`graph_vulkan.features.required` (64-bit and 16-bit integers, device addresses,
-scalar block layout, the Vulkan memory model, subgroup size control, 16-bit
-storage and float16, dynamic rendering, synchronization2), turns them on, and
+`graph_vulkan.features.required` (64-bit and 16-bit integers, BC texture
+compression, geometry shaders, fragment stores and atomics, dynamic and
+non-uniform indexing of sampled-image arrays, device addresses, scalar block
+layout, the Vulkan memory model, demotion to a helper invocation, subgroup size
+control, 16-bit storage and float16, dynamic rendering, synchronization2),
+turns them on, and
 also turns on ray tracing, cooperative matrices and bfloat16 where the device
 lists them: a device without them opens all the same, and
 `graph_vulkan.compile(gpu, program, operators)` makes a buffer on it for each

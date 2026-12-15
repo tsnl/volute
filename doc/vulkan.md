@@ -432,8 +432,9 @@ device about itself. Of that they call `enumerate_device_extension_properties`,
 `get_physical_device_queue_family_properties`,
 `get_physical_device_memory_properties`, and the `get_…` of the features of
 dynamic rendering and of the two structs of properties that ray tracing has;
-`packages/graph_vulkan/features.volute` also calls the `get_…` of the features
-and properties that `graph_vulkan.open` asks about.
+`graph_vulkan.features` calls the `get_…` of the features that
+`graph_vulkan.open` asks about, and `packages/graph_vulkan/features.volute`
+those of the subgroup, subgroup size control and float controls properties.
 
 What the generator does not write yet. It leaves out of a record, with a
 `# Without` line above it, a member like these that may be null, and it
