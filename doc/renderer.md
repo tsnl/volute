@@ -396,7 +396,7 @@ A camera is `graph.param(Camera, 0, [])`, stretched to every pixel by views of p
 
 ### 3.5 Buffers by address, and the push words
 
-`compile` makes every buffer with `SHADER_DEVICE_ADDRESS` usage from memory allocated with the device-address flag, asks each address once, and writes a **table**: for each slot, its address and its own count of words, an `Address(u32)`, written once at compile. A slot is the buffer's index in `Program.buffers`, always; pooling (V5) keeps it, and gives the entry the address of the memory it shares with its own count (§3.7), so a load past a value's end gives zero with or without pooling. No descriptor sets of buffers: lavapipe caps one at 128 MiB, and a 1080p `Surface` buffer is about 166 MB.
+`compile` makes every buffer with `SHADER_DEVICE_ADDRESS` usage from memory allocated with the device-address flag, asks each address once, and writes a **table**: for each slot, its address and its own count of words, an `Address(u32)`, written once at compile. A slot is the buffer's index in `Program.buffers`, always; pooling (V5) keeps it, and gives the entry the address of the memory it shares with its own count (§3.7), so a load past a value's end gives zero with or without pooling. No descriptor sets of buffers: lavapipe caps one at 128 MiB, and a 1080p `Surface` buffer is about 166 MB. `Compiled` holds the table, as it holds every buffer: the bridge destroys what nothing holds, and no command names a buffer reached only by its address (V1 found the table freed under a running body).
 
 Every step, kernel or pass, gets `Given = struct { table: Address(Address(u32)), words: Arr(u32, 60) }`:
 
@@ -474,7 +474,7 @@ dispatched (it: Recording, pass: Pass, inputs: Span(Bound), filled: Span(Bound))
 written_through (commands: vulkan.CommandBuffer) {IO} unit
 ```
 
-`compile` calls each step's operator once, in order, as it records. A pipeline is made on a cache miss. The hits raster makes its two graphics pipelines through the cache and its attachments as it records; the body holds them. `graph_vulkan.raster` becomes an operator of this form in V1, keeping `Drawing(V)`; S3 changes `Drawing(V)`, which holds SPIR-V words, into `Drawing(C, V)`, which holds stage functions. Its image helpers are exported when `renderer.hits` needs them. `dispatched` with 0 places records nothing.
+`compile` calls each step's operator once, in order, as it records. A pipeline is made on a cache miss. The hits raster makes its two graphics pipelines through the cache and its attachments as it records; the body holds them. `graph_vulkan.raster` becomes an operator of this form in V1, keeping `Drawing(V)`; S3 changes `Drawing(V)`, which holds SPIR-V words, into `Drawing(C, V)`, which holds stage functions. Its image helpers are exported when `renderer.hits` needs them. `dispatched` with 0 places records nothing, and puts no barrier after it: the step's barrier follows. A kernel is recorded as a pass of its own shader, so its push words and dispatch have one home.
 
 **Several values from one operator** (G3c): `graph.customs(op, inputs, made)` gives an `Op.Output { index }` per value, one buffer each, all in the step's `filled`. Scratch is more values the front end drops, so operators never allocate. The sort needs it first.
 
