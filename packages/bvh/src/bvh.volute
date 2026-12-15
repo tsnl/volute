@@ -146,17 +146,6 @@ unmet (ray: Ray) Hit = Hit { t = ray.t_max, u = 0.0, v = 0.0, triangle = none };
 # run along that axis.
 Aim = struct { ray: Ray, inverse: Vec3, x: usize, y: usize, z: usize, shear: Vec3 };
 
-# The ray, or the end of the program where its `t_min` is below 0 or NaN.
-checked (ray: Ray) Ray =
-  if (ray.t_min >= 0.0)
-    ray
-  else trust(
-    lambda () {IO} => (
-      print(fmt("bvh: a ray's t_min must be at least 0, not {}\n", ray.t_min));
-      trap()
-    ),
-  );
-
 aimed (given: Ray) Aim = (
   ray = checked(given);
   d = ray.direction;
@@ -172,6 +161,17 @@ aimed (given: Ray) Aim = (
     shear = [d[x] / d[z], d[y] / d[z], 1.0 / d[z]],
   }
 );
+
+# The ray, or the end of the program where its `t_min` is below 0 or NaN.
+checked (ray: Ray) Ray =
+  if (ray.t_min >= 0.0)
+    ray
+  else trust(
+    lambda () {IO} => (
+      print(fmt("bvh: a ray's t_min must be at least 0, not {}\n", ray.t_min));
+      trap()
+    ),
+  );
 
 longest_axis (d: Vec3) usize = (
   x = magnitude(d[0]);
