@@ -1,0 +1,34 @@
+export { Image, Format, decode, decode_as, decode_linear, encode, encode_hdr }
+
+#
+# Public API
+#
+# A picture: its rows from the top one down, each of `width` pixels from the
+# left, each pixel of `channels` samples. One channel is grey, two are grey and
+# alpha, three are red, green and blue, and four are those and alpha.
+derive(Eq)
+Image (T: Type) = struct { width: usize, height: usize, channels: usize, samples: Span(T) };
+
+# What `encode` writes a picture as. A JPEG keeps no alpha, and its `quality`
+# is from 1, the smallest file, to 100.
+Format = enum { Png, Jpeg { quality: u8 }, Bmp, Tga };
+
+# The picture that `bytes`, a file of PNG, JPEG, BMP, TGA, GIF, PSD, PNM or
+# Radiance HDR, holds, with the channels it has there, or why it holds none.
+# A sample is 8 bits, whatever the file gives one. Of a GIF that moves, the
+# picture is the first.
+decode (bytes: Span(u8)) Result(Image(u8), Text) = decode_as(bytes, 0);
+
+# That picture with `channels` channels, from 1 to 4.
+decode_as = extern Fn (bytes: Span(u8), channels: usize) Result(Image(u8), Text) from "volute_images__decode";
+
+# That picture in linear light: the samples a Radiance HDR file holds, and
+# those of any other file through a gamma of 2.2.
+decode_linear = extern Fn (bytes: Span(u8)) Result(Image(f32), Text) from "volute_images__decode_linear";
+
+# The bytes of a file that holds `image`, which has a pixel and a sample for
+# each channel of each.
+encode = extern Fn (image: Image(u8), format: Format) Span(u8) from "volute_images__encode";
+
+# The bytes of a Radiance HDR file that holds `image`, without its alpha.
+encode_hdr = extern Fn (image: Image(f32)) Span(u8) from "volute_images__encode_hdr";

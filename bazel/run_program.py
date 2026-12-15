@@ -5,10 +5,12 @@
 
 A program passes when it exits 0, prints exactly what the file EXPECTED holds
 (or nothing) and writes nothing to stderr, where the runtime reports a leak.
-With `--fails`, a program passes when it exits with any other status.
+With `--fails`, a program passes when it exits with any other status. It runs
+in the test's own empty directory, where it may write files.
 """
 
 import difflib
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -24,7 +26,12 @@ __all__: tuple[str, ...] = ()
 def main(program: str, *expectation: str) -> str | None:
     """What went wrong, or nothing."""
     result = subprocess.run(
-        (program,), capture_output=True, text=True, encoding="utf-8", check=False
+        (Path(program).resolve(),),
+        cwd=os.environ["TEST_TMPDIR"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
     )
     if expectation == ("--fails",):
         if result.returncode == 0:

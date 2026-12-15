@@ -103,6 +103,15 @@ void volute_format_u64(VoluteSpan *out, uint64_t value);
 void volute_format_f32(VoluteSpan *out, float value);
 void volute_format_f64(VoluteSpan *out, double value);
 
+/* Files, behind `std.fs`: the bytes of the whole of one, a `Result(Span(u8),
+   Text)`, and one made the whole of `bytes`, a `Result(unit, Text)`. A text
+   says why the host refused. */
+typedef VOLUTE_RESULT(VoluteSpan, VoluteSpan) VoluteBytesOrText;
+typedef VOLUTE_RESULT_OF_UNIT(VoluteSpan) VoluteUnitOrText;
+
+void volute_runtime__read_file(VoluteBytesOrText *out, const VoluteSpan *path);
+void volute_runtime__write_file(VoluteUnitOrText *out, const VoluteSpan *path, const VoluteSpan *bytes);
+
 /* Generated entrypoints when a module exports `main`. */
 void volute_run(void);
 

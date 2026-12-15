@@ -1,0 +1,39 @@
+# A function asks for `{Files}`, and whoever calls it says what the files are:
+# the host's, or ones that are made up.
+
+import {
+  std.fs { Files, on_disk }
+}
+
+main () {IO} = (
+  bytes = array.span([the(u8, 1), 2, 3, 255]);
+  print(fmt("{} {}\n", on_disk(lambda () => kept("bytes.bin", bytes)), on_disk(lambda () => kept("empty.bin", span.empty()))));
+  print(fmt("{} {}\n", on_disk(lambda () => is_read("bytes.bin")), on_disk(lambda () => is_read("no/such/file"))));
+  print(fmt("{} {}\n", made_up(lambda () => is_read("greeting")), made_up(lambda () => is_read("bytes.bin"))));
+  print(fmt("{}\n", made_up(lambda () => kept("greeting", bytes))))
+);
+
+# Whether `bytes`, written to the file at `path`, are what is read from it.
+kept (path: Text, bytes: Span(u8)) {Files} bool = match (write_file(path, bytes)) {
+  Result(unit, Text).Ok => read_file(path) == Result(Span(u8), Text).Ok { value = bytes },
+  Result(unit, Text).Err => false,
+};
+
+is_read (path: Text) {Files} bool = match (read_file(path)) {
+  Result(Span(u8), Text).Ok => true,
+  Result(Span(u8), Text).Err => false,
+};
+
+# `action`, whose files are one that holds a greeting, and nowhere to write.
+made_up [A: Type, E: Type] (action: Fn () {E | Files} A) {E} A = (
+  impl _ = Files {
+    read_file (path) =
+      if (path == "greeting")
+        Result(Span(u8), Text).Ok { value = "hello".bytes }
+      else Result(Span(u8), Text).Err {
+        error = "no such file",
+      },
+    write_file (_, _) = Result(unit, Text).Err { error = "nowhere to write" },
+  };
+  action()
+);

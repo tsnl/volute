@@ -53,6 +53,18 @@ http_archive(
     url = "https://github.com/zeux/volk/archive/refs/tags/{}.tar.gz".format(VULKAN_SDK),
 )
 
+# stb_image and stb_image_write, which read and write pictures for
+# packages/images.
+STB_COMMIT = "f1c79c02822848a9bed4315b12c8c8f3761e1296"
+
+http_archive(
+    name = "stb",
+    build_file = "//third_party:stb.BUILD",
+    sha256 = "a39b0f2d96d9b64171ac1fd73295b7c5866f904e653b379da886d050a6900db9",
+    strip_prefix = "stb-" + STB_COMMIT,
+    url = "https://github.com/nothings/stb/archive/{}.tar.gz".format(STB_COMMIT),
+)
+
 # The tree-sitter command-line tool, which generates the parser in
 # tree-sitter-volute/src from its grammar.
 TREE_SITTER_CLI_URL = "https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.1/tree-sitter-cli-{}.zip"

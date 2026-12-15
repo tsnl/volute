@@ -1,0 +1,28 @@
+# Files, each read and written whole.
+
+export { Files, on_disk }
+
+import {
+  prelude.core { Result }
+  prelude.text { Text }
+}
+
+# What a function that asks for `{Files}` may do: `read_file(path)` is the
+# bytes of the file at `path`, and `write_file(path, bytes)` makes `bytes` all
+# that the file there holds. Each gives why it could not. Whoever calls the
+# function says what the files are.
+Files = struct {
+  read_file: Fn (path: Text) Result(Span(u8), Text),
+  write_file: Fn (path: Text, bytes: Span(u8)) Result(unit, Text),
+};
+
+# `action`, whose files are the host's. A path is one the host takes, and a
+# relative one is from the directory the program runs in.
+on_disk [A: Type, E: Type] (action: Fn () {E | Files} A) {E | IO} A = (
+  impl _ = Files { read_file = host_read_file, write_file = host_write_file };
+  action()
+);
+
+host_read_file = extern Fn (path: Text) {IO} Result(Span(u8), Text) from "volute_runtime__read_file";
+
+host_write_file = extern Fn (path: Text, bytes: Span(u8)) {IO} Result(unit, Text) from "volute_runtime__write_file";

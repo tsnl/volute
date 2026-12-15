@@ -1,0 +1,103 @@
+# A picture is read as what was written: from files that other programs
+# wrote, and from a file of each kind that `images` writes.
+
+import {
+  images { Image, Format, decode, decode_as, decode_linear, encode, encode_hdr }
+  std.fs { Files, on_disk }
+}
+
+main () {IO} = (
+  # pixels.png is written with zlib alone, and gradient.jpg by libjpeg from
+  # gradient.ppm.
+  pixels = picture(decode(include_bytes("pixels.png")));
+  print(fmt("{}\n", described(pixels)));
+  print(fmt("{}\n", described(picture(decode_as(include_bytes("pixels.png"), 3)))));
+  print(fmt("{}\n", described(picture(decode_as(include_bytes("pixels.png"), 1)))));
+  gradient = Image(u8) { width = 16, height = 16, channels = 3, samples = gradient_from(span.alloc(768, 0), 0) };
+  print(fmt("{}\n", picture(decode(include_bytes("gradient.ppm"))) == gradient));
+  print(fmt("{}\n", is_near(picture(decode(include_bytes("gradient.jpg"))), gradient, step)));
+  # What `images` writes.
+  grey = picture(decode_as(include_bytes("pixels.png"), 2));
+  print(fmt("{} {} {}\n", is_kept(pixels, Format.Png), is_kept(pixels, Format.Bmp), is_kept(pixels, Format.Tga)));
+  print(fmt("{} {} {}\n", is_kept(grey, Format.Png), is_kept(gradient, Format.Bmp), is_kept(grey, Format.Tga)));
+  print(fmt("{}\n", is_near(picture(decode(encode(gradient, Format.Jpeg { quality = 90 }))), gradient, step)));
+  # Blue, 128 of 255, is 0.2195 of the light of 255.
+  linear = picture(decode_linear(include_bytes("gradient.ppm")));
+  off = linear.samples[2] - 0.2195;
+  print(fmt("{} {}\n", off > -0.001 and off < 0.001, is_near(picture(decode_linear(encode_hdr(linear))), linear, 0.01)));
+  # What is no picture.
+  print(fmt("{}\n", why_not(decode("not a picture".bytes))));
+  print(fmt("{}\n", why_not(decode(span.subspan(include_bytes("pixels.png"), 0, 40))) != "a picture"));
+  # A file on the disk.
+  print(fmt("{}\n", on_disk(lambda () => is_saved("pixels.tga", pixels))))
+);
+
+picture [T: Type] (result: Result(Image(T), Text)) Image(T) = match (result) {
+  Result(Image(T), Text).Ok { value } => value,
+  Result(Image(T), Text).Err => trap(),
+};
+
+why_not (result: Result(Image(u8), Text)) Text = match (result) {
+  Result(Image(u8), Text).Ok => "a picture",
+  Result(Image(u8), Text).Err { error } => error,
+};
+
+is_kept (image: Image(u8), format: Format) bool = picture(decode(encode(image, format))) == image;
+
+is_saved (path: Text, image: Image(u8)) {Files} bool = match (write_file(path, encode(image, Format.Tga))) {
+  Result(unit, Text).Ok => match (read_file(path)) {
+    Result(Span(u8), Text).Ok { value } => picture(decode(value)) == image,
+    Result(Span(u8), Text).Err => false,
+  },
+  Result(unit, Text).Err => false,
+};
+
+#
+# A picture's samples
+#
+described (image: Image(u8)) Text = fmt(
+  "{} by {} of {}:{}",
+  image.width,
+  image.height,
+  image.channels,
+  text.join_span(shown_from(image.samples, span.alloc(span.len(image.samples), ""), 0)),
+);
+
+shown_from (samples: Span(u8), shown: Span(Text), index: usize) Span(Text) = if (index >= span.len(samples)) shown else shown_from(samples, span.set(shown, index, fmt(" {}", samples[index])), index + 1);
+
+# What a JPEG may be off by, which keeps colour at half the size: a step of
+# the gradient.
+step = the(f32, 16.0);
+
+# Red rises to the right and green downward, by a step a pixel, and blue is 128.
+gradient_from (samples: Span(u8), index: usize) Span(u8) =
+  if (index >= span.len(samples))
+    samples
+  else (
+    pixel = index / 3;
+    sample = match (index % 3) {
+      0 => pixel % 16 * 16,
+      1 => pixel / 16 * 16,
+      _ => 128,
+    };
+    gradient_from(span.set(samples, index, u8(sample)), index + 1)
+  );
+
+# Whether the two are of one size, and no sample of one is more than `most`
+# from the sample of the other in its place.
+is_near [T: Type] (a: Image(T), b: Image(T), most: f32) {Sample(T)} bool = if (a.width != b.width or a.height != b.height or a.channels != b.channels) false else furthest_from(a.samples, b.samples, 0, 0.0) <= most;
+
+furthest_from [T: Type] (a: Span(T), b: Span(T), index: usize, so_far: f32) {Sample(T)} f32 =
+  if (index >= span.len(a))
+    so_far
+  else (
+    apart = level(a[index]) - level(b[index]);
+    distance = if (apart < 0.0) -apart else apart;
+    furthest_from(a, b, index + 1, if (distance > so_far) distance else so_far)
+  );
+
+Sample (T: Type) = struct { level: Fn (T) f32 };
+
+impl _ = Sample(u8) { level (it) = f32(it) };
+
+impl _ = Sample(f32) { level (it) = it };

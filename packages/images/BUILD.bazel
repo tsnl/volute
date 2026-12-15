@@ -1,0 +1,49 @@
+load("@rules_cc//cc:defs.bzl", "cc_library")
+load("//bazel:defs.bzl", "volute_library", "volute_test")
+
+filegroup(
+    name = "sources",
+    srcs = glob(["**/*.volute"]),
+    visibility = ["//tests:__pkg__"],
+)
+
+volute_library(
+    name = "images",
+    srcs = glob(["src/**/*.volute"]),
+    visibility = ["//visibility:public"],
+    deps = [":codecs"],
+)
+
+# The externs of images.volute, over stb_image and stb_image_write, whose
+# functions are this file's own: it calls a few of them.
+cc_library(
+    name = "codecs",
+    srcs = ["codecs.c"],
+    copts = [
+        "-std=c11",
+        "-Wno-unused-function",
+    ],
+    deps = [
+        "//src/volute/runtime",
+        "@stb",
+    ],
+)
+
+# A picture is read as what was written, from a file of each kind.
+volute_test(
+    name = "codecs_test",
+    src = "codecs.volute",
+    out = "codecs.out",
+    data = [
+        "gradient.jpg",
+        "gradient.ppm",
+        "pixels.png",
+    ],
+    deps = [":images"],
+)
+
+volute_test(
+    name = "misshapen_test",
+    src = "misshapen.volute",
+    deps = [":images"],
+)

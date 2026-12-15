@@ -1,5 +1,6 @@
 #include "volute_runtime.h"
 
+#include <errno.h>
 #include <float.h>
 #include <inttypes.h>
 #include <limits.h>
@@ -219,18 +220,85 @@ void volute_runtime__print_utf8(const VoluteSpan *span) {
     fflush(stdout);
 }
 
-/* All of standard input. */
-void volute_runtime__read_input(VoluteSpan *out) {
+/* What is left of `file`, for `free` to release. */
+static char *volute_read_rest(FILE *file, size_t *length) {
     size_t capacity = 1 << 16;
-    size_t length = 0;
     char *read = malloc(capacity);
+    *length = 0;
     while (read) {
-        length += fread(read + length, 1, capacity - length, stdin);
-        if (length < capacity) break;
+        *length += fread(read + *length, 1, capacity - *length, file);
+        if (*length < capacity) break;
         capacity *= 2;
         read = realloc(read, capacity);
     }
     if (!read) abort();
+    return read;
+}
+
+/* All of standard input. */
+void volute_runtime__read_input(VoluteSpan *out) {
+    size_t length;
+    char *read = volute_read_rest(stdin, &length);
     volute_write_text_span(out, read, length);
     free(read);
+}
+
+/*
+ * Files
+ */
+
+/* The file that `path` names in UTF-8, or NULL with `errno` saying why not. */
+static FILE *volute_open(const VoluteSpan *path, bool is_written) {
+    if (path->len && memchr(path->data, 0, path->len)) {
+        errno = EINVAL;
+        return NULL;
+    }
+#if defined(_WIN32)
+    int length = (int)path->len;
+    int count = MultiByteToWideChar(CP_UTF8, 0, (const char *)path->data, length, NULL, 0);
+    wchar_t *name = calloc((size_t)count + 1, sizeof *name);
+    if (!name) abort();
+    MultiByteToWideChar(CP_UTF8, 0, (const char *)path->data, length, name, count);
+    FILE *file = _wfopen(name, is_written ? L"wb" : L"rb");
+#else
+    char *name = calloc(path->len + 1, 1);
+    if (!name) abort();
+    if (path->len) memcpy(name, path->data, path->len);
+    FILE *file = fopen(name, is_written ? "wb" : "rb");
+#endif
+    int why = errno;
+    free(name);
+    errno = why;
+    return file;
+}
+
+static void volute_write_errno(VoluteSpan *out) {
+    const char *why = strerror(errno);
+    volute_write_text_span(out, why, strlen(why));
+}
+
+void volute_runtime__read_file(VoluteBytesOrText *out, const VoluteSpan *path) {
+    FILE *file = volute_open(path, false);
+    size_t length = 0;
+    char *read = file ? volute_read_rest(file, &length) : NULL;
+    if (file && !ferror(file)) {
+        out->ok.tag = VOLUTE_OK;
+        volute_write_text_span(&out->ok.value, read, length);
+    } else {
+        out->err.tag = VOLUTE_ERR;
+        volute_write_errno(&out->err.error);
+    }
+    free(read);
+    if (file) fclose(file);
+}
+
+void volute_runtime__write_file(VoluteUnitOrText *out, const VoluteSpan *path, const VoluteSpan *bytes) {
+    FILE *file = volute_open(path, true);
+    bool is_written = file && fwrite(bytes->data, 1, bytes->len, file) == bytes->len;
+    /* A disk that is full may say so only when the file is closed. */
+    if (file && fclose(file) != 0) is_written = false;
+    out->tag = VOLUTE_OK;
+    if (is_written) return;
+    out->err.tag = VOLUTE_ERR;
+    volute_write_errno(&out->err.error);
 }
