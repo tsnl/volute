@@ -886,6 +886,8 @@ class Lowerer:
         lay = self.layout_of(ty)
         if lay.zero_size:
             return None
+        # A struct whose one counted field is a handle has that field's plan,
+        # and is still a struct: only a pointer is a handle.
         if lay.scalar == "ptr" and isinstance(lay.rc, RcHostRef):
             return ExternOptionRef() if lay.rc.nullable else ExternRef()
         if self._has_forbidden_extern_rc(ty, lay.rc):
@@ -902,9 +904,12 @@ class Lowerer:
                 ty.target, self.layout_of(ty.target).rc
             )
         match plan:
-            case None | RcSpan():
+            # A handle in a struct, an enum or a span goes to C as the address
+            # of its `VoluteHostRef`, and comes back as one that
+            # `volute_host_ref` made.
+            case None | RcSpan() | RcHostRef():
                 return False
-            case RcArc() | RcCont() | RcHostRef() | RcReuse():
+            case RcArc() | RcCont() | RcReuse():
                 return True
             case RcFields(fields=fields):
                 return any(

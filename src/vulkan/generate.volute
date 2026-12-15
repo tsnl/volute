@@ -1,0 +1,1530 @@
+# Writes `vulkan` from the registry that Vulkan is specified in. `module`
+# prints vulkan.volute and `bridge` prints commands.c, each from the vk.xml on
+# its standard input.
+
+import {
+  vec
+  xml
+}
+
+#
+# Entry points
+#
+module = λ! () => printed(registry_of(xml.parse(read_input())), module_of);
+
+bridge = λ! () => printed(registry_of(xml.parse(read_input())), bridge_of);
+
+# What `write` gives for the registry. Where a command that is bound has what
+# the generator cannot write, that is said instead, and the program fails.
+printed = λ! (registry: Registry, write: Π (registry: Registry) Text) => (
+  problems = problems_of(registry);
+  if (text.len(problems) == 0)
+    print(write(registry))
+  else (
+    print(problems);
+    trap()
+  )
+);
+
+#
+# What the registry does not say
+#
+# The commands that are bound.
+bound = [
+  "vkCreateInstance",
+  "vkEnumeratePhysicalDevices",
+  "vkGetPhysicalDeviceProperties",
+  "vkGetPhysicalDeviceQueueFamilyProperties",
+  "vkGetPhysicalDeviceMemoryProperties",
+  "vkCreateDevice",
+  "vkGetDeviceQueue",
+  "vkQueueSubmit",
+  "vkQueueWaitIdle",
+  "vkCreateShaderModule",
+  "vkCreateDescriptorSetLayout",
+  "vkCreatePipelineLayout",
+  "vkCreateComputePipelines",
+  "vkCreateDescriptorPool",
+  "vkAllocateDescriptorSets",
+  "vkUpdateDescriptorSets",
+  "vkCreateBuffer",
+  "vkGetBufferMemoryRequirements",
+  "vkAllocateMemory",
+  "vkBindBufferMemory",
+  "vkCreateCommandPool",
+  "vkAllocateCommandBuffers",
+  "vkBeginCommandBuffer",
+  "vkEndCommandBuffer",
+  "vkCmdBindPipeline",
+  "vkCmdBindDescriptorSets",
+  "vkCmdDispatch",
+];
+
+# Those that only read what cannot change, and so have no effect.
+pure = [
+  "vkGetPhysicalDeviceProperties",
+  "vkGetPhysicalDeviceQueueFamilyProperties",
+  "vkGetPhysicalDeviceMemoryProperties",
+  "vkGetBufferMemoryRequirements",
+  "vkGetDeviceQueue",
+];
+
+# How a handle is destroyed, where it is not by `vkDestroy…(device, handle, NULL)`.
+destroyed = λ (handle: Text) Text =>
+  if (handle == "VkInstance")
+    "vkDestroyInstance(HANDLE(VkInstance, object), NULL);"
+  else if (handle == "VkPhysicalDevice")
+    "(void)object;"
+  else if (handle == "VkDevice")
+    "vkDeviceWaitIdle(HANDLE(VkDevice, object));\n    vkDestroyDevice(HANDLE(VkDevice, object), NULL);"
+  else if (handle == "VkQueue")
+    "vkQueueWaitIdle(HANDLE(VkQueue, object));"
+  else if (handle == "VkDeviceMemory")
+    "vkFreeMemory(DEVICE(object), HANDLE(VkDeviceMemory, object), NULL);"
+  else if (handle == "VkDescriptorSet")
+    "VkDescriptorSet handle = HANDLE(VkDescriptorSet, object);\n    vkFreeDescriptorSets(DEVICE(object), HANDLE(VkDescriptorPool, object->held[0]), 1, &handle);"
+  else if (handle == "VkCommandBuffer")
+    "VkCommandBuffer handle = HANDLE(VkCommandBuffer, object);\n    vkFreeCommandBuffers(DEVICE(object), HANDLE(VkCommandPool, object->held[0]), 1, &handle);"
+  else
+    fmt("vkDestroy{}(DEVICE(object), HANDLE({}, object), NULL);", drop(handle, 2), handle);
+
+# What a command does before Vulkan is called.
+before = λ (command: Text) Text =>
+  if (command == "vkCreateInstance")
+    "    load_vulkan();\n"
+  else if (command == "vkCreateDescriptorPool")
+    "    ((VkDescriptorPoolCreateInfo *)vk_pCreateInfo)->flags |= VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;\n"
+  else
+    "";
+
+# What it does once Vulkan has done it.
+after = λ (command: Text) Text => if (command == "vkQueueWaitIdle") "    object_release_held(queue, 1);\n" else "";
+
+# What it does with the `object` of what Vulkan `made`.
+on_made = λ (command: Text) Text =>
+  if (command == "vkCreateInstance")
+    "        volkLoadInstance(made);\n"
+  else if (command == "vkAllocateMemory")
+    "        memory_allocated(object, device, vk_pAllocateInfo->allocationSize, vk_pAllocateInfo->memoryTypeIndex);\n"
+  else
+    "";
+
+# The argument that holds the handles a command is handed, by its place: a
+# command buffer what is bound in it, a queue what it is to run, and a buffer
+# its memory.
+holder = λ (command: Text) Option(usize) =>
+  if (starts(command, "vkCmd") or starts(command, "vkQueueSubmit"))
+    Option(usize).Some { value = 0 }
+  else if (starts(command, "vkBind") and ends(command, "Memory"))
+    Option(usize).Some { value = 1 }
+  else
+    Option(usize).None;
+
+# The member of a record that holds the other handles in it.
+holding_member = λ (record: Text) Text => if (record == "VkWriteDescriptorSet" or record == "VkCopyDescriptorSet") "dstSet" else "";
+
+#
+# The registry
+#
+Registry = struct {
+  root: xml.Node,
+  types: Span(xml.Node),
+  type_names: Span(Text),
+  commands: Span(xml.Node),
+  command_names: Span(Text),
+};
+
+registry_of = λ (root: xml.Node) Registry => (
+  types = section(root, "types");
+  commands = section(root, "commands");
+  Registry {
+    root = root,
+    types = types,
+    type_names = mapped(types, type_name),
+    commands = commands,
+    command_names = mapped(commands, command_name),
+  }
+);
+
+section = λ (root: xml.Node, name: Text) Span(xml.Node) => match (xml.child(root, name)) {
+  Option(xml.Node).Some { value } => xml.children(value),
+  Option(xml.Node).None => vec.items(vec.empty(xml.Node)),
+};
+
+# A node's name, and none for one that Vulkan SC alone has.
+type_name = λ (node: xml.Node) Text =>
+  if (attr(node, "api") == "vulkansc")
+    ""
+  else if (attr(node, "name") != "")
+    attr(node, "name")
+  else
+    inner(node, "name");
+
+command_name = λ (node: xml.Node) Text => match (xml.child(node, "proto")) {
+  Option(xml.Node).Some { value } => if (attr(node, "api") == "vulkansc") "" else inner(value, "name"),
+  Option(xml.Node).None => "",
+};
+
+attr = λ (node: xml.Node, name: Text) Text => match (xml.attribute(node, name)) {
+  Option(Text).Some { value } => value,
+  Option(Text).None => "",
+};
+
+# The text of the child named `name`.
+inner = λ (node: xml.Node, name: Text) Text => match (xml.child(node, name)) {
+  Option(xml.Node).Some { value } => xml.content(value),
+  Option(xml.Node).None => "",
+};
+
+# The type named `name`, or the one it is another name for.
+type_of = λ (registry: Registry, name: Text) Option(xml.Node) => (
+  at = index_of(registry.type_names, name, 0);
+  if (at >= span.len(registry.types))
+    Option(xml.Node).None
+  else if (attr(registry.types[at], "alias") != "")
+    type_of(registry, attr(registry.types[at], "alias"))
+  else
+    Option(xml.Node).Some { value = registry.types[at] }
+);
+
+# The name a type is defined under.
+canonical = λ (registry: Registry, name: Text) Text => match (type_of(registry, name)) {
+  Option(xml.Node).Some { value } => type_name(value),
+  Option(xml.Node).None => name,
+};
+
+Kind = enum { Scalar { volute: Text }, Bool, Char, Void, Handle, Enumeration, Flags, Record, Other };
+
+kind_of = λ (registry: Registry, name: Text) Kind =>
+  if (name == "char")
+    Kind.Char
+  else if (name == "void")
+    Kind.Void
+  else if (name == "VkBool32")
+    Kind.Bool
+  else if (scalar(name) != "")
+    Kind.Scalar { volute = scalar(name) }
+  else match (type_of(registry, name)) {
+    Option(xml.Node).Some { value } => category_kind(value, attr(value, "category")),
+    Option(xml.Node).None => Kind.Other,
+  };
+
+category_kind = λ (node: xml.Node, category: Text) Kind =>
+  if (category == "handle")
+    Kind.Handle
+  else if (category == "enum")
+    (if (contains(type_name(node), "FlagBits")) Kind.Flags else Kind.Enumeration)
+  else if (category == "bitmask")
+    (if (inner(node, "type") == "VkFlags") Kind.Flags else Kind.Other)
+  else if (category == "struct")
+    Kind.Record
+  else
+    Kind.Other;
+
+# The Volute type of a C scalar.
+scalar = λ (name: Text) Text =>
+  if (name == "uint32_t" or name == "VkFlags" or name == "VkSampleMask")
+    "u32"
+  else if (name == "int32_t")
+    "i32"
+  else if (name == "uint64_t" or name == "VkDeviceSize" or name == "VkDeviceAddress")
+    "u64"
+  else if (name == "int64_t")
+    "i64"
+  else if (name == "float")
+    "f32"
+  else if (name == "double")
+    "f64"
+  else if (name == "size_t")
+    "usize"
+  else if (name == "uint8_t")
+    "u8"
+  else if (name == "uint16_t")
+    "u16"
+  else
+    "";
+
+# The value of the constant `name`, as `VK_UUID_SIZE` has one.
+constant_value = λ (registry: Registry, name: Text) Text => constant_from(xml.children(registry.root), name, 0);
+
+constant_from = λ (groups: Span(xml.Node), name: Text, index: usize) Text =>
+  if (index >= span.len(groups))
+    ""
+  else (
+    found = named_value(xml.children(groups[index]), name, 0);
+    if (xml.tag(groups[index]) == "enums" and found != "") found else constant_from(groups, name, index + 1)
+  );
+
+named_value = λ (entries: Span(xml.Node), name: Text, index: usize) Text =>
+  if (index >= span.len(entries))
+    ""
+  else if (attr(entries[index], "name") == name)
+    attr(entries[index], "value")
+  else
+    named_value(entries, name, index + 1);
+
+#
+# Fields: the members of a record and the parameters of a command
+#
+Field = struct {
+  c_name: Text,
+  type: Text,
+  # Its C type, as written before its name.
+  declared: Text,
+  pointers: usize,
+  # How long a fixed array is, where it is one.
+  length: Text,
+  # The field that counts it, where it is an array, and what that count is
+  # divided by.
+  count: Text,
+  divisor: Text,
+  is_terminated: bool,
+  is_optional: bool,
+  # The `sType` that says which record this is, on that member.
+  values: Text,
+};
+
+field_of = λ (node: xml.Node) Field => (
+  parts = xml.children(node);
+  name_at = position(parts, "name", 0);
+  declared = trimmed(written(parts, 0, name_at, ""));
+  trailing = written(parts, name_at + 1, span.len(parts), "");
+  len = if (attr(node, "altlen") != "") attr(node, "altlen") else attr(node, "len");
+  counted = if (starts(len, "null-terminated")) "" else head(len, ",");
+  Field {
+    c_name = xml.content(parts[name_at]),
+    type = inner(node, "type"),
+    declared = declared,
+    pointers = count_of(declared.bytes, 42, 0, 0),
+    length = if (contains(trailing, ":")) "?" else between(trailing, "[", "]"),
+    count = trimmed(head(counted, "/")),
+    divisor = trimmed(tail(counted, "/")),
+    is_terminated = contains(len, "null-terminated"),
+    is_optional = starts(attr(node, "optional"), "true"),
+    values = attr(node, "values"),
+  }
+);
+
+position = λ (parts: Span(xml.Node), name: Text, index: usize) usize => if (xml.tag(parts[index]) == name) index else position(parts, name, index + 1);
+
+# The text of the parts from `index` to `end`, without the comments.
+written = λ (parts: Span(xml.Node), index: usize, end: usize, read: Text) Text =>
+  if (index >= end)
+    read
+  else if (xml.tag(parts[index]) == "comment")
+    written(parts, index + 1, end, read)
+  else
+    written(parts, index + 1, end, text.concat(read, xml.content(parts[index])));
+
+members = λ (registry: Registry, record: Text) Span(Field) => match (type_of(registry, record)) {
+  Option(xml.Node).Some { value } => mapped(kept(xml.children(value), is_member), field_of),
+  Option(xml.Node).None => vec.items(vec.empty(Field)),
+};
+
+is_member = λ (node: xml.Node) bool => xml.tag(node) == "member" and attr(node, "api") != "vulkansc";
+
+is_param = λ (node: xml.Node) bool => xml.tag(node) == "param" and attr(node, "api") != "vulkansc";
+
+# The name of a field in Volute: without the `p` of a pointer.
+field_name = λ (field: Field) Text => (
+  bytes = field.c_name.bytes;
+  snake(
+    drop(
+      field.c_name,
+      if (field.pointers == 0)
+        0
+      else if (span.len(bytes) > 2 and bytes[0] == 112 and bytes[1] == 112 and is_upper(bytes[2]))
+        2
+      else if (span.len(bytes) > 1 and bytes[0] == 112 and is_upper(bytes[1]))
+        1
+      else
+        0,
+    ),
+  )
+);
+
+#
+# Shapes: what a field is, in Volute and in C
+#
+Shape = enum {
+  Scalar { volute: Text },
+  Bool,
+  Enumeration { name: Text },
+  Flags { name: Text },
+  Handle { name: Text, is_optional: bool },
+  Record { name: Text },
+  # A pointer to one record, which is there.
+  Pointed { name: Text },
+  # A pointer to one record, or to none: a span of one, or of none.
+  Maybe { name: Text },
+  Chars,
+  CharArray,
+  Strings,
+  Bytes,
+  Array { element: Arc(Shape) },
+  Fixed { element: Arc(Shape), length: Text },
+  # `sType`, `pNext`, and a count that a span has.
+  Skipped,
+  Unbound,
+};
+
+shape_of = λ (registry: Registry, field: Field, siblings: Span(Field)) Shape =>
+  if (field.c_name == "sType" or field.c_name == "pNext" or counts(field, siblings, 0))
+    Shape.Skipped
+  else if (field.pointers == 0 and field.length == "")
+    value_shape(registry, field)
+  else if (field.pointers == 0)
+    fixed_shape(registry, field)
+  else
+    pointer_shape(registry, field);
+
+# Whether `field` is the count of an array that is pointed to and must be
+# there: a span has that count.
+counts = λ (field: Field, siblings: Span(Field), index: usize) bool =>
+  if (index >= span.len(siblings))
+    false
+  else if (siblings[index].count == field.c_name and siblings[index].pointers > 0 and !siblings[index].is_optional)
+    true
+  else
+    counts(field, siblings, index + 1);
+
+value_shape = λ (registry: Registry, field: Field) Shape => match (kind_of(registry, field.type)) {
+  Kind.Scalar { volute } => Shape.Scalar { volute = volute },
+  Kind.Bool => Shape.Bool,
+  Kind.Enumeration => Shape.Enumeration { name = canonical(registry, field.type) },
+  Kind.Flags => Shape.Flags { name = flags_name(canonical(registry, field.type)) },
+  Kind.Handle => Shape.Handle { name = canonical(registry, field.type), is_optional = field.is_optional },
+  Kind.Record => Shape.Record { name = canonical(registry, field.type) },
+  _ => Shape.Unbound,
+};
+
+fixed_shape = λ (registry: Registry, field: Field) Shape => (
+  length = if (is_number(field.length)) field.length else constant_value(registry, field.length);
+  match (kind_of(registry, field.type)) {
+    Kind.Char => Shape.CharArray,
+    Kind.Bool => Shape.Unbound,
+    Kind.Handle => Shape.Unbound,
+    _ => if (is_number(length)) fixed_of(value_shape(registry, field), length) else Shape.Unbound,
+  }
+);
+
+fixed_of = λ (element: Shape, length: Text) Shape => match (element) {
+  Shape.Unbound => Shape.Unbound,
+  _ => Shape.Fixed { element = arc.new(element), length = length },
+};
+
+pointer_shape = λ (registry: Registry, field: Field) Shape => match (kind_of(registry, field.type)) {
+  Kind.Char =>
+    if (field.pointers == 1 and field.is_terminated)
+      Shape.Chars
+    else if (field.pointers == 2 and field.is_terminated)
+      Shape.Strings
+    else
+      Shape.Unbound,
+  Kind.Void => if (field.pointers == 1 and is_name(field.count)) Shape.Bytes else Shape.Unbound,
+  Kind.Bool => Shape.Unbound,
+  Kind.Other => Shape.Unbound,
+  Kind.Record =>
+    if (field.pointers != 1)
+      Shape.Unbound
+    else if (is_name(field.count))
+      Shape.Array { element = arc.new(Shape.Record { name = canonical(registry, field.type) }) }
+    else if (field.count != "")
+      Shape.Unbound
+    else if (field.is_optional)
+      Shape.Maybe { name = canonical(registry, field.type) }
+    else
+      Shape.Pointed { name = canonical(registry, field.type) },
+  _ => if (field.pointers == 1 and is_name(field.count)) array_of(value_shape(registry, field)) else Shape.Unbound,
+};
+
+# An array of handles has none that is missing.
+array_of = λ (element: Shape) Shape => match (element) {
+  Shape.Handle { name } => Shape.Array { element = arc.new(Shape.Handle { name = name, is_optional = false }) },
+  _ => Shape.Array { element = arc.new(element) },
+};
+
+# The `…Flags` that a `…FlagBits` is the bits of, and that itself.
+flags_name = λ (name: Text) Text => replaced(name, "FlagBits", "Flags");
+
+bits_name = λ (name: Text) Text => replaced(name, "Flags", "FlagBits");
+
+volute_type = λ (shape: Shape) Text => match (shape) {
+  Shape.Scalar { volute } => volute,
+  Shape.Bool => "bool",
+  Shape.Enumeration { name } => drop(name, 2),
+  Shape.Flags { name } => drop(name, 2),
+  Shape.Handle { name, is_optional } => if (is_optional) fmt("Option({})", drop(name, 2)) else drop(name, 2),
+  Shape.Record { name } => drop(name, 2),
+  Shape.Pointed { name } => drop(name, 2),
+  Shape.Maybe { name } => fmt("Span({})", drop(name, 2)),
+  Shape.Chars => "Text",
+  Shape.CharArray => "Text",
+  Shape.Strings => "Span(Text)",
+  Shape.Bytes => "Span(u8)",
+  Shape.Array { element } => fmt("Span({})", volute_type(arc.get(element))),
+  Shape.Fixed { element, length } => fmt("Arr({}, {})", volute_type(arc.get(element)), length),
+  Shape.Skipped => "",
+  Shape.Unbound => "",
+};
+
+is_bound = λ (shape: Shape) bool => match (shape) {
+  Shape.Skipped => false,
+  Shape.Unbound => false,
+  _ => true,
+};
+
+# The record that a shape is of, or has.
+record_in = λ (shape: Shape) Text => match (shape) {
+  Shape.Record { name } => name,
+  Shape.Pointed { name } => name,
+  Shape.Maybe { name } => name,
+  Shape.Array { element } => record_in(arc.get(element)),
+  Shape.Fixed { element } => record_in(arc.get(element)),
+  _ => "",
+};
+
+#
+# Commands
+#
+Command = struct {
+  c_name: Text,
+  name: Text,
+  returns: Text,
+  params: Span(Field),
+};
+
+command_of = λ (registry: Registry, c_name: Text) Command => (
+  node = registry.commands[index_of(registry.command_names, c_name, 0)];
+  Command {
+    c_name = c_name,
+    name = snake(drop(c_name, 2)),
+    returns = match (xml.child(node, "proto")) {
+      Option(xml.Node).Some { value } => inner(value, "type"),
+      Option(xml.Node).None => "",
+    },
+    params = mapped(kept(xml.children(node), is_param), field_of),
+  }
+);
+
+commands = λ (registry: Registry) Span(Command) => mapped(array.span(bound), λ (c_name: Text) => command_of(registry, c_name));
+
+# What a command gives through a pointer: nothing, one handle or record, as
+# many as it is asked for twice to count, or as many as an argument says.
+Output = enum { Nothing, One { made: Field }, Counted { count: Field, made: Field }, Sized { made: Field } };
+
+output_of = λ (registry: Registry, params: Span(Field)) Output => output_from(registry, params, 0);
+
+output_from = λ (registry: Registry, params: Span(Field), index: usize) Output =>
+  if (index >= span.len(params))
+    Output.Nothing
+  else if (!is_made(registry, params[index]))
+    output_from(registry, params, index + 1)
+  else if (params[index].count == "")
+    Output.One { made = params[index] }
+  else (
+    counter = index_where(params, λ (param: Field) => param.c_name == params[index].count and param.pointers == 1, 0);
+    if (counter < span.len(params)) Output.Counted { count = params[counter], made = params[index] } else Output.Sized { made = params[index] }
+  );
+
+is_made = λ (registry: Registry, param: Field) bool =>
+  param.pointers == 1 and !starts(param.declared, "const") and match (kind_of(registry, param.type)) {
+    Kind.Handle => true,
+    Kind.Record => true,
+    _ => false,
+  };
+
+# The parameters that a command takes its arguments in.
+inputs_of = λ (registry: Registry, command: Command) Span(Field) => (
+  made = match (output_of(registry, command.params)) {
+    Output.Nothing => "",
+    Output.One { made } => made.c_name,
+    Output.Counted { count = _, made } => made.c_name,
+    Output.Sized { made } => made.c_name,
+  };
+  counter = match (output_of(registry, command.params)) {
+    Output.Counted { count, made = _ } => count.c_name,
+    _ => "",
+  };
+  kept(command.params, λ (param: Field) => param.c_name != made and param.c_name != counter and param.c_name != "pAllocator")
+);
+
+# The type of what a command gives, and of one of them.
+made_type = λ (registry: Registry, command: Command) Text => match (output_of(registry, command.params)) {
+  Output.Nothing => "unit",
+  Output.One { made } => drop(canonical(registry, made.type), 2),
+  Output.Counted { count = _, made } => fmt("Span({})", drop(canonical(registry, made.type), 2)),
+  Output.Sized { made } => fmt("Span({})", drop(canonical(registry, made.type), 2)),
+};
+
+makes_one_handle = λ (registry: Registry, command: Command) bool => match (output_of(registry, command.params)) {
+  Output.One { made } => is_handle(registry, made.type),
+  _ => false,
+};
+
+is_handle = λ (registry: Registry, type: Text) bool => match (kind_of(registry, type)) {
+  Kind.Handle => true,
+  _ => false,
+};
+
+#
+# What cannot be written
+#
+# A line for each thing in the commands that are bound, and in the records they
+# reach, that has no Volute: a member or an argument that must be there, a
+# value given through a pointer, and what a command returns.
+problems_of = λ (registry: Registry) Text => text.concat(
+  each(commands(registry), λ (command: Command) => command_problems(registry, command)),
+  each(
+    records(registry),
+    λ (record: Text) => (
+      all = members(registry, record);
+      each(
+        kept(all, λ (member: Field) => !member.is_optional and is_left_out(shape_of(registry, member, all))),
+        λ (member: Field) => fmt("{}: {} has no Volute\n", record, member.c_name),
+      )
+    ),
+  ),
+);
+
+command_problems = λ (registry: Registry, command: Command) Text => (
+  inputs = inputs_of(registry, command);
+  made = made_field(registry, command);
+  text.join(
+    [
+      each(
+        kept(
+          inputs,
+          λ (param: Field) => (param.pointers > 0 and !starts(param.declared, "const")) or (!param.is_optional and is_left_out(shape_of(registry, param, inputs))),
+        ),
+        λ (param: Field) => fmt("{}: {} has no Volute\n", command.c_name, param.c_name),
+      ),
+      if (command.returns != "VkResult" and command.returns != "void") fmt("{}: returns a {}\n", command.c_name, command.returns) else "",
+      if (command.returns == "VkResult" and made.c_name != "" and !is_handle(registry, made.type)) fmt("{}: gives a record beside its VkResult\n", command.c_name) else "",
+    ],
+  )
+);
+
+#
+# What is reached from the commands that are bound
+#
+# The records that commands take, and those they give, each after the records
+# in it.
+taken_records = λ (registry: Registry) Span(Text) => vec.items(
+  folded(commands(registry), vec.empty(Text), λ (done: vec.Vec(Text), command: Command) => with_fields(registry, done, inputs_of(registry, command), 0)),
+);
+
+given_records = λ (registry: Registry) Span(Text) => vec.items(
+  folded(
+    commands(registry),
+    vec.empty(Text),
+    λ (done: vec.Vec(Text), command: Command) => match (output_of(registry, command.params)) {
+      Output.Nothing => done,
+      Output.One { made } => with_made(registry, done, made),
+      Output.Counted { count = _, made } => with_made(registry, done, made),
+      Output.Sized { made } => with_made(registry, done, made),
+    },
+  ),
+);
+
+with_made = λ (registry: Registry, done: vec.Vec(Text), made: Field) vec.Vec(Text) => if (is_handle(registry, made.type)) done else with_record(registry, done, canonical(registry, made.type));
+
+with_record = λ (registry: Registry, done: vec.Vec(Text), record: Text) vec.Vec(Text) => if (record == "" or is_in(vec.items(done), record)) done else vec.push(with_fields(registry, done, members(registry, record), 0), record);
+
+with_fields = λ (registry: Registry, done: vec.Vec(Text), fields: Span(Field), index: usize) vec.Vec(Text) =>
+  if (index >= span.len(fields))
+    done
+  else with_fields(
+    registry,
+    with_record(registry, done, record_in(shape_of(registry, fields[index], fields))),
+    fields,
+    index + 1,
+  );
+
+# Every record, each once.
+records = λ (registry: Registry) Span(Text) => vec.items(
+  folded(given_records(registry), folded(taken_records(registry), vec.empty(Text), with_name), with_name),
+);
+
+with_name = λ (names: vec.Vec(Text), name: Text) vec.Vec(Text) => if (name == "" or is_in(vec.items(names), name)) names else vec.push(names, name);
+
+# Every field: of the commands, and of the records.
+fields = λ (registry: Registry) Span(Field) => vec.items(
+  folded(
+    records(registry),
+    folded(commands(registry), vec.empty(Field), λ (all: vec.Vec(Field), command: Command) => folded(command.params, all, with_field)),
+    λ (all: vec.Vec(Field), record: Text) => folded(members(registry, record), all, with_field),
+  ),
+);
+
+with_field = λ (all: vec.Vec(Field), field: Field) vec.Vec(Field) => vec.push(all, field);
+
+# The names of the types of one kind that the fields have, each once.
+of_kind = λ (registry: Registry, wanted: Π (kind: Kind) bool, name_of: Π (name: Text) Text) Span(Text) => vec.items(
+  folded(
+    fields(registry),
+    vec.empty(Text),
+    λ (names: vec.Vec(Text), field: Field) => if (wanted(kind_of(registry, field.type))) with_name(names, name_of(canonical(registry, field.type))) else names,
+  ),
+);
+
+handles = λ (registry: Registry) Span(Text) => of_kind(
+  registry,
+  λ (kind: Kind) => match (kind) {
+    Kind.Handle => true,
+    _ => false,
+  },
+  λ (name: Text) => name,
+);
+
+enumerations = λ (registry: Registry) Span(Text) => vec.items(
+  folded(
+    of_kind(
+      registry,
+      λ (kind: Kind) => match (kind) {
+        Kind.Enumeration => true,
+        _ => false,
+      },
+      λ (name: Text) => name,
+    ),
+    vec.push(vec.empty(Text), "VkResult"),
+    with_name,
+  ),
+);
+
+all_flags = λ (registry: Registry) Span(Text) => of_kind(
+  registry,
+  λ (kind: Kind) => match (kind) {
+    Kind.Flags => true,
+    _ => false,
+  },
+  flags_name,
+);
+
+#
+# The values of an enumeration, and the bits of flags
+#
+Entry = struct { name: Text, value: i64 };
+
+# What the registry gives `group`: in its own block, and in each version of
+# Vulkan that adds to it.
+entries = λ (registry: Registry, group: Text) Span(Entry) => vec.items(
+  folded(
+    xml.children(registry.root),
+    vec.empty(Entry),
+    λ (found: vec.Vec(Entry), node: xml.Node) =>
+      if (xml.tag(node) == "enums" and attr(node, "name") == group)
+        folded(xml.children(node), found, with_entry)
+      else if (xml.tag(node) == "feature" and attr(node, "api") != "vulkansc") folded(
+        xml.children(node),
+        found,
+        λ (added: vec.Vec(Entry), require: xml.Node) => folded(
+          xml.children(require),
+          added,
+          λ (all: vec.Vec(Entry), entry: xml.Node) => if (attr(entry, "extends") == group) with_entry(all, entry) else all,
+        ),
+      ) else
+        found,
+  ),
+);
+
+with_entry = λ (found: vec.Vec(Entry), node: xml.Node) vec.Vec(Entry) => if (xml.tag(node) != "enum" or attr(node, "alias") != "" or attr(node, "api") == "vulkansc" or has_entry(vec.items(found), attr(node, "name"), 0)) found else vec.push(found, Entry { name = attr(node, "name"), value = entry_value(node) });
+
+has_entry = λ (found: Span(Entry), name: Text, index: usize) bool =>
+  if (index >= span.len(found))
+    false
+  else if (found[index].name == name)
+    true
+  else
+    has_entry(found, name, index + 1);
+
+# A value is written, is a bit, or is an offset in the block of numbers that
+# an extension has.
+entry_value = λ (node: xml.Node) i64 =>
+  if (attr(node, "value") != "")
+    number(attr(node, "value"))
+  else if (attr(node, "bitpos") != "")
+    the(i64, 1) << number(attr(node, "bitpos"))
+  else (
+    value = 1000000000 + (number(attr(node, "extnumber")) - 1) * 1000 + number(attr(node, "offset"));
+    if (attr(node, "dir") == "-") 0 - value else value
+  );
+
+# The name of a value in Volute: `VK_BUFFER_USAGE_STORAGE_BUFFER_BIT` is
+# `buffer_usage_storage_buffer`.
+value_name = λ (name: Text) Text => replaced(replaced(drop(lower(name), 3), "_bit_", "_"), "_bit", "");
+
+#
+# The module
+#
+module_of = λ (registry: Registry) Text => text.join(
+  [
+    exports(registry),
+    "\nimport {\n  vulkan.base { Flags, flags, none, has, absent, only, words, make_api_version, Result, Outcome, check, Raw, made, given, done }\n}\n\n",
+    "#\n# Public API\n#\n# Vulkan, as vk.xml has it. src/vulkan/generate.volute writes this file, and\n# doc/vulkan.md says how a name and a type here follow from one there.\n#\n",
+    "#\n# Handles\n#\n",
+    each(handles(registry), λ (handle: Text) => fmt("{} = extern struct;\n\n", drop(handle, 2))),
+    "#\n# Enumerations\n#\n",
+    each(enumerations(registry), λ (name: Text) => enumeration_text(registry, name)),
+    "#\n# Flags\n#\n",
+    each(all_flags(registry), λ (name: Text) => flags_text(registry, name)),
+    "#\n# Records\n#\n",
+    each(records(registry), λ (record: Text) => record_text(registry, record)),
+    "#\n# Commands\n#\n",
+    each(commands(registry), λ (command: Command) => command_text(registry, command)),
+    module_custom,
+  ],
+);
+
+# What is bound by hand, in place of `vkMapMemory`, whose address Volute has
+# no use for.
+module_custom = "#\n# Memory\n#\n# In place of `vkMapMemory`: copy `values` to host-visible memory from the\n# byte at `offset` on, and read `count` values back from there.\nwrite_memory_f32 = λ! (device: Device, memory: DeviceMemory, offset: u64, values: Span(f32)) Outcome(unit) => done(\"vkMapMemory\", write_memory_f32_raw(device, memory, offset, values));\n\nwrite_memory_f32_raw = extern Π! (device: Device, memory: DeviceMemory, offset: u64, values: Span(f32)) Result from \"volute_vk__write_memory_f32\";\n\nread_memory_f32 = λ! (device: Device, memory: DeviceMemory, offset: u64, count: usize) Outcome(Span(f32)) => given(\"vkMapMemory\", read_memory_f32_raw(device, memory, offset, count));\n\nread_memory_f32_raw = extern Π! (device: Device, memory: DeviceMemory, offset: u64, count: usize) Raw(Span(f32)) from \"volute_vk__read_memory_f32\";\n";
+
+exports = λ (registry: Registry) Text => fmt(
+  "export {{\n  Flags,\n  none,\n  has,\n  absent,\n  only,\n  words,\n  make_api_version,\n  Outcome,\n  check,\n  write_memory_f32,\n  read_memory_f32,\n{}{}{}{}{}}}\n",
+  each(handles(registry), λ (handle: Text) => fmt("  {},\n", drop(handle, 2))),
+  each(
+    enumerations(registry),
+    λ (name: Text) => fmt(
+      "  {},\n{}",
+      drop(name, 2),
+      each(entries(registry, name), λ (entry: Entry) => fmt("  {},\n", value_name(entry.name))),
+    ),
+  ),
+  each(
+    all_flags(registry),
+    λ (name: Text) => fmt(
+      "  {},\n  {},\n{}",
+      drop(bits_name(name), 2),
+      drop(name, 2),
+      each(entries(registry, bits_name(name)), λ (entry: Entry) => fmt("  {},\n", value_name(entry.name))),
+    ),
+  ),
+  each(records(registry), λ (record: Text) => fmt("  {},\n", drop(record, 2))),
+  each(commands(registry), λ (command: Command) => fmt("  {},\n", command.name)),
+);
+
+# `Result` is in `vulkan.base`, with what is written with it.
+enumeration_text = λ (registry: Registry, name: Text) Text => fmt(
+  "{}{}",
+  if (name == "VkResult") "" else fmt("derive(Eq)\n{} = struct {{ raw: i32 }};\n\n", drop(name, 2)),
+  each(
+    entries(registry, name),
+    λ (entry: Entry) => fmt("{} = {} {{ raw = {} }};\n\n", value_name(entry.name), drop(name, 2), entry.value),
+  ),
+);
+
+flags_text = λ (registry: Registry, name: Text) Text => fmt(
+  "{} = struct {{}};\n\n{} = Flags({});\n\n{}",
+  drop(bits_name(name), 2),
+  drop(name, 2),
+  drop(bits_name(name), 2),
+  each(
+    entries(registry, bits_name(name)),
+    λ (entry: Entry) => fmt("{} = flags({}, {});\n\n", value_name(entry.name), drop(bits_name(name), 2), entry.value),
+  ),
+);
+
+record_text = λ (registry: Registry, record: Text) Text => (
+  all = members(registry, record);
+  left_out = kept(all, λ (member: Field) => is_left_out(shape_of(registry, member, all)));
+  fmt(
+    "{}{} = struct {{\n{}}};\n\n",
+    if (span.len(left_out) == 0) "" else fmt("# Without{}.\n", each(left_out, λ (member: Field) => fmt(" `{}`", member.c_name))),
+    drop(record, 2),
+    each(
+      kept(all, λ (member: Field) => is_bound(shape_of(registry, member, all))),
+      λ (member: Field) => fmt("  {}: {},\n", field_name(member), volute_type(shape_of(registry, member, all))),
+    ),
+  )
+);
+
+is_left_out = λ (shape: Shape) bool => match (shape) {
+  Shape.Unbound => true,
+  _ => false,
+};
+
+command_text = λ (registry: Registry, command: Command) Text => (
+  inputs = inputs_of(registry, command);
+  taken = kept(inputs, λ (param: Field) => is_bound(shape_of(registry, param, inputs)));
+  params = separated(taken, λ (param: Field) => fmt("{}: {}", field_name(param), volute_type(shape_of(registry, param, inputs))));
+  arguments = separated(taken, field_name);
+  made = made_type(registry, command);
+  if (command.returns != "VkResult") fmt(
+    "{} = extern {} ({}) {} from \"volute_vk__{}\";\n\n",
+    command.name,
+    if (is_in(array.span(pure), command.c_name)) "Π" else "Π!",
+    params,
+    made,
+    command.name,
+  ) else fmt(
+    "{} = λ! ({}) Outcome({}) => {}(\"{}\", {}_raw({}));\n\n{}_raw = extern Π! ({}) {} from \"volute_vk__{}\";\n\n",
+    command.name,
+    params,
+    made,
+    if (made == "unit")
+      "done"
+    else if (makes_one_handle(registry, command))
+      "made"
+    else
+      "given",
+    command.c_name,
+    command.name,
+    arguments,
+    command.name,
+    params,
+    if (made == "unit")
+      "Result"
+    else if (makes_one_handle(registry, command))
+      fmt("Raw(Option({}))", made)
+    else
+      fmt("Raw({})", made),
+    command.name,
+  )
+);
+
+#
+# The bridge
+#
+bridge_of = λ (registry: Registry) Text => text.join(
+  [
+    "/* The commands of `vulkan`, as vk.xml has them: src/vulkan/generate.volute\n   writes this file. A struct here is the Volute record of the same name, field\n   for field, and a handle in one is the address of its VoluteHostRef. */\n\n#include \"bridge.h\"\n\n",
+    "typedef struct {\n    int32_t result;\n    void *value;\n} MadeHandle;\n\ntypedef struct {\n    int32_t result;\n    VoluteSpan value;\n} MadeSpan;\n\n",
+    fmt(
+      "const char *result_name(int32_t result) {{\n    switch (result) {{\n{}    default: return \"a VkResult that vk.xml has no name for\";\n    }}\n}}\n\n",
+      each(entries(registry, "VkResult"), λ (entry: Entry) => fmt("    case {}: return \"{}\";\n", entry.value, entry.name)),
+    ),
+    each(records(registry), λ (record: Text) => record_code(registry, record)),
+    each(made_handles(registry), λ (handle: Text) => fmt("static void destroy_{}(Object *object) {{\n    {}\n}}\n\n", snake(drop(handle, 2)), destroyed(handle))),
+    each(commands(registry), λ (command: Command) => command_code(registry, command)),
+  ],
+);
+
+# The handles that the commands make, each once.
+made_handles = λ (registry: Registry) Span(Text) => vec.items(
+  folded(
+    commands(registry),
+    vec.empty(Text),
+    λ (names: vec.Vec(Text), command: Command) => with_name(names, made_handle(registry, command)),
+  ),
+);
+
+# The type of the handle that a command makes, where it makes one or more.
+made_handle = λ (registry: Registry, command: Command) Text => (
+  made = made_field(registry, command);
+  if (made.c_name != "" and is_handle(registry, made.type)) canonical(registry, made.type) else ""
+);
+
+made_field = λ (registry: Registry, command: Command) Field => match (output_of(registry, command.params)) {
+  Output.Nothing => no_field,
+  Output.One { made } => made,
+  Output.Counted { count = _, made } => made,
+  Output.Sized { made } => made,
+};
+
+no_field = Field {
+  c_name = "",
+  type = "",
+  declared = "",
+  pointers = 0,
+  length = "",
+  count = "",
+  divisor = "",
+  is_terminated = false,
+  is_optional = false,
+  values = "",
+};
+
+#
+# Records in C
+#
+# The C struct that is laid out as the Volute record is, and what turns one
+# into Vulkan's, and Vulkan's into one.
+record_code = λ (registry: Registry, record: Text) Text => (
+  all = members(registry, record);
+  bare = drop(record, 2);
+  kept_members = kept(all, λ (member: Field) => is_bound(shape_of(registry, member, all)));
+  text.join(
+    [
+      fmt(
+        "typedef struct {{\n{}}} {};\n\n",
+        each(kept_members, λ (member: Field) => mirror_field(shape_of(registry, member, all), field_name(member))),
+        bare,
+      ),
+      if (is_in(taken_records(registry), record)) fmt(
+        "static void to_{}(Call *call, {} *out, const {} *given) {{\n    memset(out, 0, sizeof *out);\n{}{}{}{}}}\n\n",
+        bare,
+        record,
+        bare,
+        if (holding_member(record) == "") "" else "    size_t noted = call->noted_count;\n",
+        each(kept(all, λ (member: Field) => member.values != ""), λ (member: Field) => fmt("    out->{} = {};\n", member.c_name, member.values)),
+        each(
+          kept_members,
+          λ (member: Field) => taken_code(
+            Slot {
+              field = member,
+              shape = shape_of(registry, member, all),
+              value = fmt("given->{}", field_name(member)),
+              object = fmt("given->{}->value", field_name(member)),
+              target = fmt("out->{}", member.c_name),
+              count_target = fmt("out->{}", member.count),
+              sets_count = counts(field_named(all, member.count), all, 0),
+              owner = record,
+            },
+          ),
+        ),
+        if (holding_member(record) == "") "" else fmt("    hold_noted(call, given->{}->value, noted);\n", snake(holding_member(record))),
+      ) else
+        "",
+      if (is_in(given_records(registry), record)) fmt(
+        "static void from_{}({} *out, const {} *given) {{\n    memset(out, 0, sizeof *out);\n{}}}\n\n",
+        bare,
+        bare,
+        record,
+        each(kept_members, λ (member: Field) => given_code(shape_of(registry, member, all), member, field_name(member))),
+      ) else
+        "",
+    ],
+  )
+);
+
+field_named = λ (all: Span(Field), c_name: Text) Field => (
+  at = index_where(all, λ (field: Field) => field.c_name == c_name, 0);
+  if (at < span.len(all)) all[at] else no_field
+);
+
+mirror_field = λ (shape: Shape, name: Text) Text => match (shape) {
+  Shape.Fixed { element, length } => fmt("    {} {}[{}];\n", mirror_type(arc.get(element)), name, length),
+  _ => fmt("    {} {};\n", mirror_type(shape), name),
+};
+
+mirror_type = λ (shape: Shape) Text => match (shape) {
+  Shape.Scalar { volute } => c_scalar(volute),
+  Shape.Bool => "uint8_t",
+  Shape.Enumeration => "int32_t",
+  Shape.Flags => "uint32_t",
+  Shape.Handle => "const VoluteHostRef *",
+  Shape.Record { name } => drop(name, 2),
+  Shape.Pointed { name } => drop(name, 2),
+  _ => "VoluteSpan",
+};
+
+c_scalar = λ (volute: Text) Text =>
+  if (volute == "u32")
+    "uint32_t"
+  else if (volute == "i32")
+    "int32_t"
+  else if (volute == "u64")
+    "uint64_t"
+  else if (volute == "i64")
+    "int64_t"
+  else if (volute == "f32")
+    "float"
+  else if (volute == "f64")
+    "double"
+  else if (volute == "usize")
+    "size_t"
+  else if (volute == "u8")
+    "uint8_t"
+  else
+    "uint16_t";
+
+# A value that Volute hands over, and where in Vulkan's it goes.
+Slot = struct {
+  field: Field,
+  shape: Shape,
+  # The value, as its mirror type, and as an object where it is a handle.
+  value: Text,
+  object: Text,
+  # Where it goes, and where the count of it goes when it is an array.
+  target: Text,
+  count_target: Text,
+  # Whether the array says the count, or must agree with one that is written.
+  sets_count: bool,
+  # The record or the command it is in.
+  owner: Text,
+};
+
+taken_code = λ (slot: Slot) Text => match (slot.shape) {
+  Shape.Scalar => fmt("    {} = {};\n", slot.target, slot.value),
+  Shape.Bool => fmt("    {} = {} ? VK_TRUE : VK_FALSE;\n", slot.target, slot.value),
+  Shape.Enumeration => fmt("    {} = ({}){};\n", slot.target, slot.field.type, slot.value),
+  Shape.Flags => fmt("    {} = ({}){};\n", slot.target, slot.field.type, slot.value),
+  Shape.Handle { name, is_optional } => if (is_optional) fmt("    {} = {} ? HANDLE({}, note(call, {})) : VK_NULL_HANDLE;\n", slot.target, slot.value, name, slot.object) else fmt("    {} = HANDLE({}, note(call, {}));\n", slot.target, name, slot.object),
+  Shape.Record { name } => fmt("    to_{}(call, &{}, &{});\n", drop(name, 2), slot.target, slot.value),
+  Shape.Pointed { name } => fmt(
+    "    {{\n        {} *one = call_allocate(call, 1, sizeof *one);\n        to_{}(call, one, &{});\n        {} = one;\n    }}\n",
+    name,
+    drop(name, 2),
+    slot.value,
+    slot.target,
+  ),
+  Shape.Maybe { name } => fmt(
+    "    if ({}.len) {{\n        {} *one = call_allocate(call, 1, sizeof *one);\n        to_{}(call, one, (const {} *){}.data);\n        {} = one;\n    }}\n",
+    slot.value,
+    name,
+    drop(name, 2),
+    drop(name, 2),
+    slot.value,
+    slot.target,
+  ),
+  Shape.Chars => fmt("    {} = c_string(call, &{});\n", slot.target, slot.value),
+  Shape.Strings => fmt("    if ({}.len) {} = c_strings(call, &{});\n{}", slot.value, slot.target, slot.value, count_code(slot)),
+  Shape.Bytes => fmt("    {} = {}.data;\n{}", slot.target, slot.value, count_code(slot)),
+  Shape.Array { element } => fmt("{}{}", array_code(slot, arc.get(element)), count_code(slot)),
+  Shape.Fixed { element, length } => match (arc.get(element)) {
+    Shape.Record { name } => fmt(
+      "    for (size_t i = 0; i < {}; ++i) to_{}(call, &{}[i], &{}[i]);\n",
+      length,
+      drop(name, 2),
+      slot.target,
+      slot.value,
+    ),
+    _ => fmt("    memcpy({}, {}, sizeof {});\n", slot.target, slot.value, slot.target),
+  },
+  _ => "",
+};
+
+array_code = λ (slot: Slot, element: Shape) Text => match (element) {
+  Shape.Handle => fmt("    if ({}.len) {} = vk_handles(call, &{});\n", slot.value, slot.target, slot.value),
+  Shape.Record { name } => fmt(
+    "    if ({}.len) {{\n        {} *many = call_allocate(call, {}.len, sizeof *many);\n        for (size_t i = 0; i < {}.len; ++i) to_{}(call, &many[i], (const {} *){}.data + i);\n        {} = many;\n    }}\n",
+    slot.value,
+    name,
+    slot.value,
+    slot.value,
+    drop(name, 2),
+    drop(name, 2),
+    slot.value,
+    slot.target,
+  ),
+  _ => fmt("    {} = (const {} *){}.data;\n", slot.target, slot.field.type, slot.value),
+};
+
+# An array that must be there says its count, the longest where arrays share
+# one. One that may be left out agrees with a count that is written.
+count_code = λ (slot: Slot) Text => (
+  length = if (slot.field.divisor == "") fmt("{}.len", slot.value) else fmt("{}.len * {}", slot.value, slot.field.divisor);
+  if (slot.sets_count)
+    fmt("    if ({} > {}) {} = {};\n", length, slot.count_target, slot.count_target, length)
+  else fmt(
+    "    if ({}.len && {} != {}) die(\"{}\", \"{} and {} differ\");\n",
+    slot.value,
+    length,
+    slot.count_target,
+    slot.owner,
+    slot.field.c_name,
+    slot.field.count,
+  )
+);
+
+# What Vulkan gives, as the Volute record.
+given_code = λ (shape: Shape, field: Field, name: Text) Text => match (shape) {
+  Shape.Scalar => fmt("    out->{} = given->{};\n", name, field.c_name),
+  Shape.Bool => fmt("    out->{} = given->{} != 0;\n", name, field.c_name),
+  Shape.Enumeration => fmt("    out->{} = (int32_t)given->{};\n", name, field.c_name),
+  Shape.Flags => fmt("    out->{} = (uint32_t)given->{};\n", name, field.c_name),
+  Shape.Record { name = record } => fmt("    from_{}(&out->{}, &given->{});\n", drop(record, 2), name, field.c_name),
+  Shape.CharArray => fmt("    text_of(&out->{}, given->{});\n", name, field.c_name),
+  Shape.Fixed { element, length } => match (arc.get(element)) {
+    Shape.Record { name = record } => fmt(
+      "    for (size_t i = 0; i < {}; ++i) from_{}(&out->{}[i], &given->{}[i]);\n",
+      length,
+      drop(record, 2),
+      name,
+      field.c_name,
+    ),
+    _ => fmt("    memcpy(out->{}, given->{}, sizeof out->{});\n", name, field.c_name, name),
+  },
+  _ => "",
+};
+
+#
+# Commands in C
+#
+command_code = λ (registry: Registry, command: Command) Text => (
+  inputs = inputs_of(registry, command);
+  taken = kept(inputs, λ (param: Field) => is_bound(shape_of(registry, param, inputs)));
+  output = output_of(registry, command.params);
+  fails = command.returns == "VkResult";
+  text.join(
+    [
+      fmt(
+        "{} volute_vk__{}({}) {{\n    Call frame = {{0}};\n    Call *call = &frame;\n",
+        if (!fails and makes_one_handle(registry, command)) "VoluteHostRef" else "void",
+        command.name,
+        separated_texts(
+          vec.items(
+            folded(
+              taken,
+              out_param(registry, command, output, fails),
+              λ (params: vec.Vec(Text), param: Field) => vec.push(params, param_text(shape_of(registry, param, inputs), field_name(param))),
+            ),
+          ),
+        ),
+      ),
+      each(inputs, λ (param: Field) => fmt("    {} vk_{} = {{0}};\n", param.declared, param.c_name)),
+      each(
+        taken,
+        λ (param: Field) => taken_code(
+          Slot {
+            field = param,
+            shape = shape_of(registry, param, inputs),
+            value = param_value(shape_of(registry, param, inputs), field_name(param)),
+            object = field_name(param),
+            target = fmt("vk_{}", param.c_name),
+            count_target = fmt("vk_{}", param.count),
+            sets_count = true,
+            owner = command.c_name,
+          },
+        ),
+      ),
+      before(command.c_name),
+      output_code(registry, command, output, fails),
+      match (holder(command.c_name)) {
+        Option(usize).Some { value } => fmt("    hold_noted(call, {}, 0);\n", field_name(command.params[value])),
+        Option(usize).None => "",
+      },
+      after(command.c_name),
+      "    call_end(call);\n",
+      if (!fails and makes_one_handle(registry, command)) "    return given;\n" else "",
+      "}\n\n",
+    ],
+  )
+);
+
+# The pointer that the C writes what it gives through, where it gives more
+# than a handle alone.
+out_param = λ (registry: Registry, command: Command, _: Output, fails: bool) vec.Vec(Text) => (
+  made = made_field(registry, command);
+  none = vec.empty(Text);
+  if (fails and made.c_name == "")
+    vec.push(none, "int32_t *out")
+  else if (fails and makes_one_handle(registry, command))
+    vec.push(none, "MadeHandle *out")
+  else if (fails)
+    vec.push(none, "MadeSpan *out")
+  else if (made.c_name == "" or makes_one_handle(registry, command))
+    none
+  else if (made.count == "")
+    vec.push(none, fmt("{} *out", drop(canonical(registry, made.type), 2)))
+  else
+    vec.push(none, "VoluteSpan *out")
+);
+
+param_text = λ (shape: Shape, name: Text) Text => match (shape) {
+  Shape.Scalar { volute } => fmt("{} {}", abi_scalar(volute), name),
+  Shape.Bool => fmt("uint32_t {}", name),
+  Shape.Handle => fmt("void *{}", name),
+  Shape.Enumeration => fmt("const int32_t *{}", name),
+  Shape.Flags => fmt("const uint32_t *{}", name),
+  Shape.Record { name = record } => fmt("const {} *{}", drop(record, 2), name),
+  Shape.Pointed { name = record } => fmt("const {} *{}", drop(record, 2), name),
+  _ => fmt("const VoluteSpan *{}", name),
+};
+
+# A scalar as an argument: one narrower than 32 bits is passed as 32.
+abi_scalar = λ (volute: Text) Text =>
+  if (volute == "u64" or volute == "i64" or volute == "usize")
+    "uint64_t"
+  else if (volute == "f32")
+    "float"
+  else if (volute == "f64")
+    "double"
+  else
+    "uint32_t";
+
+param_value = λ (shape: Shape, name: Text) Text => match (shape) {
+  Shape.Scalar => name,
+  Shape.Bool => name,
+  Shape.Handle => name,
+  _ => fmt("(*{})", name),
+};
+
+# The call of Vulkan's command, with `made` and `counted` where it gives what
+# it makes and how many.
+call_text = λ (command: Command, output: Output, made: Text, counted: Text) Text => fmt(
+  "{}({})",
+  command.c_name,
+  separated(
+    command.params,
+    λ (param: Field) =>
+      if (param.c_name == "pAllocator")
+        "NULL"
+      else match (output) {
+        Output.Nothing => fmt("vk_{}", param.c_name),
+        Output.One { made = field } => if (param.c_name == field.c_name) made else fmt("vk_{}", param.c_name),
+        Output.Sized { made = field } => if (param.c_name == field.c_name) made else fmt("vk_{}", param.c_name),
+        Output.Counted { count, made = field } =>
+          if (param.c_name == field.c_name)
+            made
+          else if (param.c_name == count.c_name)
+            counted
+          else
+            fmt("vk_{}", param.c_name),
+      },
+  ),
+);
+
+output_code = λ (registry: Registry, command: Command, output: Output, fails: bool) Text => match (output) {
+  Output.Nothing => if (fails) fmt("    *out = {};\n", call_text(command, output, "", "")) else fmt("    {};\n", call_text(command, output, "", "")),
+  Output.One { made } =>
+    if (!is_handle(registry, made.type)) fmt(
+      "    {} made;\n    memset(&made, 0, sizeof made);\n    {};\n    from_{}(out, &made);\n",
+      made.type,
+      call_text(command, output, "&made", ""),
+      drop(canonical(registry, made.type), 2),
+    ) else if (fails) fmt(
+      "    {} made = VK_NULL_HANDLE;\n    out->result = {};\n    out->value = NULL;\n    if (out->result >= 0) {{\n{}{}        out->value = boxed(object);\n    }}\n",
+      made.type,
+      call_text(command, output, "&made", ""),
+      object_code(registry, command, made, "made"),
+      on_made(command.c_name),
+    ) else fmt(
+      "    {} made = VK_NULL_HANDLE;\n    {};\n{}    VoluteHostRef given = handle_of(object);\n",
+      made.type,
+      call_text(command, output, "&made", ""),
+      dedented(object_code(registry, command, made, "made")),
+    ),
+  Output.Sized { made } => fmt(
+    "    memset(out, 0, sizeof *out);\n    uint32_t count = vk_{};\n    {} *made = call_allocate(call, count, sizeof *made);\n    out->result = {};\n    if (out->result >= 0) {{\n{}    }}\n",
+    made.count,
+    made.type,
+    call_text(command, output, "made", ""),
+    objects_code(registry, command, made, "&out->value"),
+  ),
+  Output.Counted { count, made } => text.join(
+    [
+      fmt("    uint32_t count = 0;\n    {} *made = NULL;\n", made.type),
+      if (fails) fmt(
+        "    memset(out, 0, sizeof *out);\n    do {{\n        out->result = {};\n        if (out->result < 0) break;\n        made = call_allocate(call, count, sizeof *made);\n        out->result = {};\n    }} while (out->result == VK_INCOMPLETE);\n    if (out->result >= 0) {{\n{}    }}\n",
+        call_text(command, output, "NULL", "&count"),
+        call_text(command, output, "made", "&count"),
+        counted_code(registry, command, made, "&out->value"),
+      ) else fmt(
+        "    {};\n    made = call_allocate(call, count, sizeof *made);\n    {};\n    {{\n{}    }}\n",
+        call_text(command, output, "NULL", "&count"),
+        call_text(command, output, "made", "&count"),
+        counted_code(registry, command, made, "out"),
+      ),
+    ],
+  ),
+};
+
+counted_code = λ (registry: Registry, command: Command, made: Field, target: Text) Text =>
+  if (is_handle(registry, made.type))
+    objects_code(registry, command, made, target)
+  else fmt(
+    "        {} *given = volute_alloc_span({}, count, sizeof *given, \"Span({})\");\n        for (uint32_t i = 0; i < count; ++i) from_{}(&given[i], &made[i]);\n",
+    drop(canonical(registry, made.type), 2),
+    target,
+    drop(canonical(registry, made.type), 2),
+    drop(canonical(registry, made.type), 2),
+  );
+
+# A span of the handles that a command made.
+objects_code = λ (registry: Registry, command: Command, made: Field, target: Text) Text => fmt(
+  "        void **given = volute_alloc_span({}, count, sizeof *given, \"Span({})\");\n        for (uint32_t i = 0; i < count; ++i) {{\n{}            given[i] = boxed(object);\n        }}\n",
+  target,
+  drop(canonical(registry, made.type), 2),
+  indented(object_code(registry, command, made, "made[i]")),
+);
+
+# The object of a handle that Vulkan made. It holds what it was made from
+# first, and then every handle the command was handed.
+object_code = λ (registry: Registry, command: Command, made: Field, handle: Text) Text => (
+  made_type = canonical(registry, made.type);
+  parent_type = match (type_of(registry, made_type)) {
+    Option(xml.Node).Some { value } => head(attr(value, "parent"), ","),
+    Option(xml.Node).None => "",
+  };
+  parent = parent_text(registry, command, parent_type);
+  fmt(
+    "        Object *object = object_new({}, {}, destroy_{});\n{}        hold_noted(call, object, 0);\n",
+    handle,
+    if (parent == "" or made_type == "VkDevice" or parent_type == "VkInstance" or parent_type == "VkPhysicalDevice")
+      "NULL"
+    else if (parent_type == "VkDevice")
+      parent
+    else
+      fmt("((Object *){})->device", parent),
+    snake(drop(made_type, 2)),
+    if (parent == "") "" else fmt("        object_hold(object, {});\n", parent),
+  )
+);
+
+# The argument that is the parent of what a command makes: one of its own, or
+# a member of the record it is handed.
+parent_text = λ (registry: Registry, command: Command, parent_type: Text) Text => (
+  inputs = inputs_of(registry, command);
+  direct = index_where(inputs, λ (param: Field) => param.pointers == 0 and canonical(registry, param.type) == parent_type, 0);
+  if (parent_type == "")
+    ""
+  else if (direct < span.len(inputs))
+    field_name(inputs[direct])
+  else folded(
+    inputs,
+    "",
+    λ (found: Text, param: Field) => (
+      inside = members(registry, canonical(registry, param.type));
+      at = index_where(inside, λ (member: Field) => member.pointers == 0 and canonical(registry, member.type) == parent_type, 0);
+      if (found != "" or at >= span.len(inside)) found else fmt("{}->{}->value", field_name(param), field_name(inside[at]))
+    ),
+  )
+);
+
+# Lines moved four columns in, and four columns out.
+indented = λ (lines: Text) Text => each(split_lines(lines), λ (line: Text) => fmt("    {}\n", line));
+
+dedented = λ (lines: Text) Text => each(split_lines(lines), λ (line: Text) => fmt("{}\n", drop(line, 4)));
+
+split_lines = λ (lines: Text) Span(Text) => vec.items(lines_from(vec.empty(Text), lines));
+
+lines_from = λ (found: vec.Vec(Text), rest: Text) vec.Vec(Text) => if (text.len(rest) == 0) found else lines_from(vec.push(found, head(rest, "\n")), tail(rest, "\n"));
+
+separated_texts = λ (texts: Span(Text)) Text => separated(texts, λ (it: Text) => it);
+
+#
+# Spans
+#
+mapped = λ [T: Type, U: Type] (items: Span(T), f: Π (item: T) U) Span(U) => vec.items(
+  folded(items, vec.empty(U), λ (made: vec.Vec(U), item: T) => vec.push(made, f(item))),
+);
+
+kept = λ [T: Type] (items: Span(T), wanted: Π (item: T) bool) Span(T) => vec.items(
+  folded(items, vec.empty(T), λ (made: vec.Vec(T), item: T) => if (wanted(item)) vec.push(made, item) else made),
+);
+
+folded = λ [T: Type, A: Type] (items: Span(T), start: A, f: Π (so_far: A, item: T) A) A => folded_from(items, start, f, 0);
+
+folded_from = λ [T: Type, A: Type] (items: Span(T), so_far: A, f: Π (so_far: A, item: T) A, index: usize) A => if (index >= span.len(items)) so_far else folded_from(items, f(so_far, items[index]), f, index + 1);
+
+index_where = λ [T: Type] (items: Span(T), wanted: Π (item: T) bool, index: usize) usize => if (index >= span.len(items) or wanted(items[index])) index else index_where(items, wanted, index + 1);
+
+index_of = λ (names: Span(Text), name: Text, index: usize) usize => if (index >= span.len(names) or names[index] == name) index else index_of(names, name, index + 1);
+
+is_in = λ (names: Span(Text), name: Text) bool => index_of(names, name, 0) < span.len(names);
+
+#
+# Text
+#
+# What `f` writes for each of `items`, one after another.
+each = λ [T: Type] (items: Span(T), f: Π (item: T) Text) Text => Text {
+  bytes = vec.items(folded(items, vec.empty(u8), λ (out: vec.Vec(u8), item: T) => appended(out, f(item).bytes, 0))),
+};
+
+# The same, with a comma between one and the next.
+separated = λ [T: Type] (items: Span(T), f: Π (item: T) Text) Text => Text {
+  bytes = vec.items(
+    folded(
+      items,
+      vec.empty(u8),
+      λ (out: vec.Vec(u8), item: T) => appended(if (out.len == 0) out else appended(out, ", ".bytes, 0), f(item).bytes, 0),
+    ),
+  ),
+};
+
+appended = λ (out: vec.Vec(u8), bytes: Span(u8), index: usize) vec.Vec(u8) => if (index >= span.len(bytes)) out else appended(vec.push(out, bytes[index]), bytes, index + 1);
+
+drop = λ (it: Text, count: usize) Text => Text { bytes = span.subspan(it.bytes, count, span.len(it.bytes) - count) };
+
+part = λ (it: Text, start: usize, end: usize) Text => Text { bytes = span.subspan(it.bytes, start, end - start) };
+
+starts = λ (it: Text, prefix: Text) bool => text.len(it) >= text.len(prefix) and part(it, 0, text.len(prefix)) == prefix;
+
+ends = λ (it: Text, suffix: Text) bool => text.len(it) >= text.len(suffix) and drop(it, text.len(it) - text.len(suffix)) == suffix;
+
+# Where `wanted` first is in `it`, from `at` on, or the length of `it`.
+found_at = λ (it: Text, wanted: Text, at: usize) usize =>
+  if (at + text.len(wanted) > text.len(it))
+    text.len(it)
+  else if (part(it, at, at + text.len(wanted)) == wanted)
+    at
+  else
+    found_at(it, wanted, at + 1);
+
+contains = λ (it: Text, wanted: Text) bool => found_at(it, wanted, 0) < text.len(it);
+
+# What is before the first `separator`, and what is after it.
+head = λ (it: Text, separator: Text) Text => part(it, 0, found_at(it, separator, 0));
+
+tail = λ (it: Text, separator: Text) Text => (
+  at = found_at(it, separator, 0);
+  if (at >= text.len(it)) "" else drop(it, at + text.len(separator))
+);
+
+between = λ (it: Text, open: Text, close: Text) Text => trimmed(head(tail(it, open), close));
+
+replaced = λ (it: Text, old: Text, new: Text) Text => (
+  at = found_at(it, old, 0);
+  if (at >= text.len(it)) it else text.join([part(it, 0, at), new, drop(it, at + text.len(old))])
+);
+
+trimmed = λ (it: Text) Text => (
+  start = spaces_end(it.bytes, 0);
+  part(it, start, spaces_start(it.bytes, text.len(it), start))
+);
+
+spaces_end = λ (bytes: Span(u8), at: usize) usize => if (at < span.len(bytes) and bytes[at] <= 32) spaces_end(bytes, at + 1) else at;
+
+spaces_start = λ (bytes: Span(u8), end: usize, start: usize) usize => if (end > start and bytes[end - 1] <= 32) spaces_start(bytes, end - 1, start) else end;
+
+count_of = λ (bytes: Span(u8), byte: u8, index: usize, count: usize) usize => if (index >= span.len(bytes)) count else count_of(bytes, byte, index + 1, if (bytes[index] == byte) count + 1 else count);
+
+is_upper = λ (byte: u8) bool => byte >= 65 and byte <= 90;
+
+is_lower = λ (byte: u8) bool => byte >= 97 and byte <= 122;
+
+is_digit = λ (byte: u8) bool => byte >= 48 and byte <= 57;
+
+is_number = λ (it: Text) bool => text.len(it) > 0 and index_where(it.bytes, λ (byte: u8) => !is_digit(byte), 0) >= text.len(it);
+
+# Whether `it` is one name, as against a path or a sum.
+is_name = λ (it: Text) bool => text.len(it) > 0 and index_where(it.bytes, λ (byte: u8) => !(is_upper(byte) or is_lower(byte) or is_digit(byte) or byte == 95), 0) >= text.len(it);
+
+lower = λ (it: Text) Text => Text { bytes = mapped(it.bytes, λ (byte: u8) => if (is_upper(byte)) byte + 32 else byte) };
+
+# `maxImageDimension2D` as `max_image_dimension_2d`.
+snake = λ (name: Text) Text => Text { bytes = vec.items(snake_from(vec.empty(u8), name.bytes, 0)) };
+
+snake_from = λ (out: vec.Vec(u8), bytes: Span(u8), index: usize) vec.Vec(u8) =>
+  if (index >= span.len(bytes))
+    out
+  else snake_from(
+    vec.push(if (starts_word(bytes, index)) vec.push(out, 95) else out, if (is_upper(bytes[index])) bytes[index] + 32 else bytes[index]),
+    bytes,
+    index + 1,
+  );
+
+# A word starts at a capital or a digit after a small letter, and at the
+# capital that a small letter follows in a run of capitals.
+starts_word = λ (bytes: Span(u8), index: usize) bool =>
+  if (index == 0)
+    false
+  else if (is_lower(bytes[index - 1]))
+    is_upper(bytes[index]) or is_digit(bytes[index])
+  else
+    is_upper(bytes[index]) and is_upper(bytes[index - 1]) and index + 1 < span.len(bytes) and is_lower(bytes[index + 1]);
+
+# A number as the registry writes one: `12`, `-7`, `0x1F`.
+number = λ (it: Text) i64 =>
+  if (starts(it, "-"))
+    0 - number(drop(it, 1))
+  else if (starts(it, "0x"))
+    digits(it.bytes, 2, 16, 0)
+  else
+    digits(it.bytes, 0, 10, 0);
+
+digits = λ (bytes: Span(u8), index: usize, base: i64, value: i64) i64 => if (index >= span.len(bytes)) value else digits(bytes, index + 1, base, value * base + digit(bytes[index]));
+
+digit = λ (byte: u8) i64 =>
+  if (is_digit(byte))
+    i64(byte) - 48
+  else if (is_lower(byte))
+    i64(byte) - 87
+  else
+    i64(byte) - 55;
+
+read_input = extern Π! () Text from "volute_runtime__read_input";
+
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";

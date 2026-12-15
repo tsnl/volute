@@ -434,10 +434,8 @@ class Elaborator:
                     if predicted is None:
                         return None
                     result = core.quote(predicted)
-                self.static_if_result_is(params, predicted, expr.loc)
-                return core.PiValue(
-                    core.Pi(params, result, expr.round is not None), ctx.env
-                )
+                signature = self.signature(expr, params, result, predicted)
+                return core.PiValue(signature, ctx.env)
             case _:
                 return None
 
@@ -581,9 +579,9 @@ class Elaborator:
                 goals.append(Goal(meta, param_type))
             env = core.bind(env, param.name, core.MetaValue(meta))
         rest_params = actual.node.params[len(holes) :]
-        rest = core.Pi(rest_params, actual.node.result)
+        rest = replace(actual.node, params=rest_params)
         waiting = core.PiValue(rest, env)
-        self.unify(waiting, expected, expr.loc)
+        self.unify(with_effect_of(waiting, expected), expected, expr.loc)
         self.solve_goals(goals, ctx, expr.loc, [], final=True)
         for hole in holes:
             if hole.term is None:
@@ -686,6 +684,9 @@ class Elaborator:
             case ast.IncludeStrExpr():
                 assert expr.text is not None
                 return self.literal(expr.text, None, expr.loc)
+            case ast.IncludeBytesExpr():
+                assert expr.data is not None
+                return core.Lit(expr.data, core.BYTES), BYTE_SPAN
 
     def literal(
         self, value: ast.LiteralValue, hint: core.Value | None, loc: Loc
@@ -810,8 +811,7 @@ class Elaborator:
             result = self.run(lambda: core.evaluate(promised, expected_env), expr.loc)
             result_term = core.quote(result)
         if result is not None and result_term is not None:
-            self.static_if_result_is(params, result, expr.loc)
-            signature = core.Pi(params, result_term, has_round_pack)
+            signature = self.signature(expr, params, result_term, result)
             if owner is not None:
                 owner.definition.type = core.PiValue(signature, ctx.env)
             if isinstance(expr.body, ast.LambdaExpr):
@@ -824,14 +824,15 @@ class Elaborator:
                 body, result = self.function(expr.body, inner, None, owner)
             else:
                 body, result = self.infer(expr.body, inner)
-            self.static_if_result_is(params, result, expr.loc)
-            signature = core.Pi(params, core.quote(result), has_round_pack)
+            signature = self.signature(expr, params, core.quote(result), result)
         if not has_round_pack or self.run(
             lambda: core.is_static_only(result), expr.body.loc
         ):
             # Square-only functions and functions returning static-only types
             # run while compiling, so their bodies must be static.
             self.require_static(body, expr.body.loc)
+        if not expr.is_effectful:
+            self.require_no_effect(body, expr.body.loc)
         check_used_params(
             (*expr.square, *(expr.round or ())), params, signature.result, body
         )
@@ -846,17 +847,32 @@ class Elaborator:
         params, inner, _, _ = self.header(expr.square, expr.round, ctx, None, None)
         result = self.check(expr.result, core.TYPE, inner)
         result_type = self.evaluate(result, inner, expr.result.loc)
-        self.static_if_result_is(params, result_type, expr.loc)
-        return core.Pi(params, result, expr.round is not None), core.TYPE
+        return self.signature(expr, params, result, result_type), core.TYPE
 
-    def static_if_result_is(
-        self, params: tuple[core.Param, ...], result: core.Value, loc: Loc
-    ) -> None:
-        """A function whose result exists only while compiling, as a type
-        does, runs then, so it needs every argument then."""
-        if self.run(lambda: core.is_static_only(result), loc):
+    def signature(
+        self,
+        expr: ast.LambdaExpr | ast.PiExpr,
+        params: tuple[core.Param, ...],
+        result: core.Term,
+        result_type: core.Value,
+    ) -> core.Pi:
+        """The function type that `expr` writes. A function whose result
+        exists only while compiling, as a type does, runs then, as one with
+        only a square pack does: it needs every argument then, and has no
+        effect."""
+        runs_while_compiling = expr.round is None
+        if self.run(lambda: core.is_static_only(result_type), expr.loc):
+            runs_while_compiling = True
             for param in params:
                 param.name.is_static = True
+        if expr.is_effectful and runs_while_compiling:
+            raise UserError(
+                expr.loc,
+                "signature-mismatch",
+                "a function that gives a type, or has only a square pack, runs"
+                " while compiling, where nothing has an effect: it takes no `!`",
+            )
+        return core.Pi(params, result, expr.round is not None, expr.is_effectful)
 
     def header(
         self,
@@ -953,7 +969,9 @@ class Elaborator:
         if isinstance(type_, core.PiValue):
             terms, result, _ = self.open_pack(type_, expr.arguments, pending, False)
             self.settle(pending, result, expected)
-            called = core.App(function, as_terms(terms), expr.loc)
+            called = core.App(
+                function, as_terms(terms), expr.loc, type_.node.is_effectful
+            )
             if apply_result:
                 return self.apply_square(called, result, ctx, expr.loc, expected)
             return called, result
@@ -1016,7 +1034,8 @@ class Elaborator:
         pending = Pending(ctx, loc)
         terms, result, _ = self.open_pack(type_, arguments, pending, False)
         self.settle(pending, result, expected)
-        return core.App(function, as_terms(terms), loc), result
+        called = core.App(function, as_terms(terms), loc, type_.node.is_effectful)
+        return called, result
 
     def open_pack(
         self,
@@ -1139,7 +1158,7 @@ class Elaborator:
                 "`await` calls a function whose last parameter is a `Cont(T)`"
                 " and whose result is unit",
             )
-        return core.Await(function, terms), resumed.arguments[0]
+        return core.Await(function, terms, expr.loc), resumed.arguments[0]
 
     #
     # Instance search
@@ -2131,9 +2150,11 @@ class Elaborator:
     def expect(
         self, term: core.Term, actual: core.Value, expected: core.Value, loc: Loc
     ) -> core.Term:
+        """`term`, of type `actual`, where an `expected` is wanted. A function
+        with no effect is taken where one that may have one is wanted."""
         if is_never(actual):
             return term
-        return self.same(actual, expected, loc)(term)
+        return self.same(with_effect_of(actual, expected), expected, loc)(term)
 
     def same(self, actual: core.Value, expected: core.Value, loc: Loc) -> Wrap:
         """Require two types to be the same. Where that is stuck on a value
@@ -2153,16 +2174,27 @@ class Elaborator:
                 )
 
     def require_static(self, term: core.Term, loc: Loc) -> None:
-        effect = effect_in(term)
-        if effect is not None:
+        step = first_step(term, runs_only_in_the_program)
+        if step is not None:
             raise UserError(
                 loc,
                 "not-comptime",
                 f"a type depends on this, so it is worked out while compiling,"
-                f" where {effect} cannot run",
+                f" where {step_text(step)} cannot run",
             )
         for name in core.free_names(term):
             self.demand(name, loc)
+
+    def require_no_effect(self, body: core.Term, loc: Loc) -> None:
+        """A function written without `!` calls nothing that has an effect."""
+        step = first_step(body, has_effect)
+        if step is not None:
+            raise UserError(
+                step.loc or loc,
+                "effect-in-pure",
+                f"{step_text(step)} has an effect, and this function has none:"
+                " write it `λ!`",
+            )
 
     def demand(self, name: core.Name, loc: Loc) -> None:
         """Make `name` static: a type mentions it."""
@@ -2538,6 +2570,9 @@ class Other:
 SEARCH_DEPTH = 32
 STDLIB_NAMESPACES = frozenset(("prelude", "std"))
 
+# What `include_bytes` gives: a `Span(u8)`.
+BYTE_SPAN = core.PrimValue(core.TYPE_PRIMITIVES["Span"], (core.builtin_type("u8"),))
+
 
 def is_stdlib_module(name: str) -> bool:
     return name.split(".", 1)[0] in STDLIB_NAMESPACES
@@ -2791,51 +2826,97 @@ def data_nodes(value: core.Value) -> Iterator[core.Data]:
             pass
 
 
-def effect_in(term: core.Term) -> str | None:
-    """What in `term` can only happen while the program runs, if anything.
+def with_effect_of(actual: core.Value, expected: core.Value) -> core.Value:
+    """The type `actual` of a function with no effect, as the type of one
+    that may have one, where `expected` is such a type: the two are one kind
+    of value in the program, and calling the first where the second is
+    allowed breaks nothing."""
+    actual, expected = core.force(actual), core.force(expected)
+    if (
+        isinstance(actual, core.PiValue)
+        and isinstance(expected, core.PiValue)
+        and expected.node.is_effectful
+    ):
+        return core.PiValue(replace(actual.node, is_effectful=True), actual.env)
+    return actual
+
+
+# A call or an `await`: what a term does when it is run.
+type Step = core.App | core.Await
+
+
+def first_step(term: core.Term, is_wanted: Callable[[Step], bool]) -> Step | None:
+    """The first step that running `term` takes and `is_wanted` holds for.
     A function's body runs only when it is called."""
     match term:
-        case core.App(function=function) if (name := extern_name(function)) is not None:
-            return name
-        case core.Await():
-            return "`await`"
-        case core.App(function=function, arguments=arguments):
-            return first_effect((function, *arguments))
+        case core.App() | core.Await() if is_wanted(term):
+            return term
+        case (
+            core.App(function=function, arguments=arguments)
+            | core.Await(function=function, arguments=arguments)
+        ):
+            parts: tuple[core.Term, ...] = (function, *arguments)
         case core.Make(type=type_, fields=fields):
-            return first_effect((type_, *fields))
+            parts = (type_, *fields)
         case core.Project(receiver=receiver):
-            return effect_in(receiver)
+            parts = (receiver,)
         case core.Match(scrutinee=scrutinee, arms=arms):
-            return first_effect((scrutinee, *(arm.body for arm in arms)))
+            parts = (scrutinee, *(arm.body for arm in arms))
         case core.If(
             condition=condition, consequence=consequence, alternative=alternative
         ):
-            return first_effect((condition, consequence, alternative))
+            parts = (condition, consequence, alternative)
         case core.Let(value=value, body=body):
-            return first_effect((value, body))
+            parts = (value, body)
         case core.Same(body=body):
-            return effect_in(body)
+            parts = (body,)
         case core.With(bindings=bindings, body=body):
-            return first_effect((*(value for _, value in bindings), body))
+            parts = (*(value for _, value in bindings), body)
         case core.MetaTerm(meta=meta) if meta.term is not None:
-            return effect_in(meta.term)
+            parts = (meta.term,)
         case _:
-            return None
+            parts = ()
+    return next(
+        (found for p in parts if (found := first_step(p, is_wanted)) is not None),
+        None,
+    )
 
 
-def extern_name(function: core.Term) -> str | None:
-    """The link name of the extern that `function` is, or is bound to."""
+def has_effect(step: Step) -> bool:
+    return isinstance(step, core.Await) or step.is_effectful
+
+
+def runs_only_in_the_program(step: Step) -> bool:
+    """Whether `step` cannot be taken while compiling: it has an effect, or
+    it calls what the host supplies."""
+    return has_effect(step) or is_extern(step.function)
+
+
+def is_extern(function: core.Term) -> bool:
+    """Whether `function` is an extern, or is bound to one."""
     if isinstance(function, core.Def):
         function = function.definition.term or function
     match function:
-        case core.Prim(primitive=core.Supplied(name=name, is_intrinsic=False)):
-            return name
+        case core.Prim(primitive=core.Supplied(is_intrinsic=False)):
+            return True
         case _:
-            return None
+            return False
 
 
-def first_effect(terms: Iterable[core.Term]) -> str | None:
-    return next((found for t in terms if (found := effect_in(t)) is not None), None)
+def step_text(step: Step) -> str:
+    """`step` as an error names it: by the function it calls, where that
+    has a name."""
+    match step:
+        case core.Await():
+            return "`await`"
+        case core.App(function=core.Def(definition=definition)):
+            return definition.name
+        case core.App(function=core.Var(name=name)):
+            return name.text
+        case core.App(function=core.Prim(primitive=primitive)):
+            return core.primitive_name(primitive)
+        case _:
+            return "this call"
 
 
 def same_failed_message(error: core.SameFailed) -> str:

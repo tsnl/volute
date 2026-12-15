@@ -5,6 +5,6 @@ value = λ () i32 => (
   if (id(true)) first else 0
 );
 
-main = λ () => print(fmt("{}\n", value()));
+main = λ! () => print(fmt("{}\n", value()));
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";

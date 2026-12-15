@@ -58,6 +58,7 @@ type DiagnosticId = Literal[
     "cannot-infer",
     "comptime-cycle",
     "duplicate-name",
+    "effect-in-pure",
     "extern-signature",
     "extern-struct-construction",
     "field-mismatch",

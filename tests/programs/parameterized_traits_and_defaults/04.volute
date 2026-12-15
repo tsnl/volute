@@ -21,11 +21,11 @@ impl _ = λ [A: Type, B: Type, impl a: Add(A, A, A), impl c: Convert(B, A)] => F
 
 feed = λ [S: Type, T: Type, impl f: Feed(S, T)] (it: S, item: T) i64 => f.feed(it, item);
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
 
-show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-main = λ () => (
+main = λ! () => (
   h = Holder(i64) { acc = 10 };
   n = the(i32, 5);
   show(feed(h, n))

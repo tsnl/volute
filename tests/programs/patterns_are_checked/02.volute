@@ -5,11 +5,11 @@ One = enum { Only { value: i32 } };
 
 P = struct { x: bool, y: bool };
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
 
-show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-main = λ () => show(
+main = λ! () => show(
   match ("b") {
     "a" => 1,
     "b" => 2,

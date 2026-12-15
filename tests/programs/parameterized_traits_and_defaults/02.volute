@@ -18,11 +18,11 @@ double_combine = λ [T: Type, impl c: Combine(T, T, T)] (x: T) T => combine(x, x
 
 scale = λ [T: Type, impl c: Combine(T, f32, T)] (x: T, s: f32) T => combine(x, s);
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
 
-show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-main = λ () => (
+main = λ! () => (
   v = Vec2 { x = 2.0, y = 3.0 };
   scaled = combine(v, 4.0);
   ufcs = combine(v, 3.0);

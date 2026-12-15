@@ -1,3 +1,3 @@
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
 
-main = λ () => print("\t|\\|\"|é|🐚|\0|\n");
+main = λ! () => print("\t|\\|\"|é|🐚|\0|\n");

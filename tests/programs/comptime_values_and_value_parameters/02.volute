@@ -15,11 +15,11 @@ deep_non_tail = λ (x: i32) i32 => if (x == 0) 0 else 1 + deep_non_tail(x - 1);
 # nothing.
 known = λ (n: usize) usize => array.len(array.fill(n, ()));
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
 
-show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-main = λ () => (
+main = λ! () => (
   fib_arr = the(Arr(i32, fib(6)), [1, 2, 3, 4, 5, 6, 7, 8]);
   sum_arr = the(Arr(i32, sum_to(3)), [1, 2, 3, 4, 5, 6]);
   bit_arr = the(Arr(u8, bits()), [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);

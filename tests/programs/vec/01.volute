@@ -1,0 +1,17 @@
+# A vec grows as values are pushed, and gives them back in order.
+
+import {
+  vec
+}
+
+main = λ! () => (
+  squares = vec.items(filled(vec.empty(i64), 0, 1000));
+  print(fmt("{} values: {} {} {} ... {}\n", span.len(squares), squares[0], squares[1], squares[2], squares[999]));
+  words = vec.items(vec.push(vec.push(vec.push(vec.empty(Text), "a"), "vec"), "of texts"));
+  print(fmt("{} {} {}\n", words[0], words[1], words[2]));
+  print(fmt("{} in an empty one\n", span.len(vec.items(vec.empty(f32)))))
+);
+
+filled = λ (it: vec.Vec(i64), index: i64, count: i64) vec.Vec(i64) => if (index >= count) it else filled(vec.push(it, index * index), index + 1, count);
+
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";

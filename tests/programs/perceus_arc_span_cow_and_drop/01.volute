@@ -6,11 +6,11 @@ ignore = λ (_: Arc(Text), keep: i32) i32 => keep;
 
 fill_span = λ (s: Span(i32), i: usize, n: usize) Span(i32) => if (i >= n) s else fill_span(span.set(s, i, i32(i * 10)), i + 1, n);
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
 
-show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-main = λ () => (
+main = λ! () => (
   x = arc.new(21);
   dup_sum = dup_use(x, x);
   p = Pair(Arc(Text)) { a = arc.new(fmt("v{}", 1)), b = arc.new(fmt("v{}", 2)) };

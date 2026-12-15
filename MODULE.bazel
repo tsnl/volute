@@ -31,37 +31,26 @@ pip.parse(
 )
 use_repo(pip, "pip")
 
-# wgpu-native, for the GPU tensors in src/tensor, from its release builds.
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
-WGPU_NATIVE_URL = "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-{}-release.zip"
+# The Vulkan headers, and volk, which finds the system's Vulkan when a program
+# first asks for it, for src/vulkan.
+VULKAN_SDK = "vulkan-sdk-1.4.363.0"
 
 http_archive(
-    name = "wgpu_native_linux_x86_64",
-    build_file = "//third_party:wgpu_native.BUILD",
-    sha256 = "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a",
-    url = WGPU_NATIVE_URL.format("linux-x86_64"),
+    name = "vulkan_headers",
+    build_file = "//third_party:vulkan_headers.BUILD",
+    sha256 = "4a078be12bef21cfebc09d878b77a63cff9d68f899254a0b00d0e37ef73e7f7e",
+    strip_prefix = "Vulkan-Headers-" + VULKAN_SDK,
+    url = "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/{}.tar.gz".format(VULKAN_SDK),
 )
 
 http_archive(
-    name = "wgpu_native_linux_aarch64",
-    build_file = "//third_party:wgpu_native.BUILD",
-    sha256 = "015fcdf1dbae82e614a783cc38017e5399ae0927a889fe9b69c9b664bc61b47a",
-    url = WGPU_NATIVE_URL.format("linux-aarch64"),
-)
-
-http_archive(
-    name = "wgpu_native_macos_aarch64",
-    build_file = "//third_party:wgpu_native.BUILD",
-    sha256 = "a5797a37b1adf720bcd5dcffb291edbbd5b7b14be0a3874c28e6393a655a7a3e",
-    url = WGPU_NATIVE_URL.format("macos-aarch64"),
-)
-
-http_archive(
-    name = "wgpu_native_windows_x86_64",
-    build_file = "//third_party:wgpu_native.BUILD",
-    sha256 = "d471e3614733c1d4ddd61bfd19868356477d0d37bf531bf8c6cb64a7f579bd2a",
-    url = WGPU_NATIVE_URL.format("windows-x86_64-gnu"),
+    name = "volk",
+    build_file = "//third_party:volk.BUILD",
+    sha256 = "1547d8d74395d4048fb3f4a6313da56db626e89b55db238d0d7e8944c8a645f3",
+    strip_prefix = "volk-" + VULKAN_SDK,
+    url = "https://github.com/zeux/volk/archive/refs/tags/{}.tar.gz".format(VULKAN_SDK),
 )
 
 # The tree-sitter command-line tool, which generates the parser in

@@ -38,6 +38,7 @@ DEPS = {
     "c_dependency/01": [":counter"],
     "host_ref_ffi/01": [":host_ref"],
     "host_ref_ffi/02": [":host_ref"],
+    "host_ref_ffi/03": [":host_ref"],
     "narrow_extern_ints/01": [":narrow_ints"],
     "abandoned_cont_and_task_forced_unwind_drop_zero_leaks/01": [":guard"],
     "cpu_ops_views_broadcast_and_batched_matmul/01": [
@@ -63,6 +64,13 @@ DEPS = {
         "//src:tensor",
     ],
     "trmc_forced_unwind_drops_partial_chain_zero_leaks/01": [":guard"],
+    "vec/01": ["//src:vec"],
+    "xml/01": ["//src:xml"],
+}
+
+# The files a program includes.
+DATA = {
+    "included_bytes/01": ["included_bytes/bytes.bin"],
 }
 
 # A program prints exactly its .out file and leaks nothing, or, without one,
@@ -75,6 +83,10 @@ DEPS = {
             [src.removesuffix(".volute") + ".out"],
             allow_empty = True,
         ) or [None])[0],
+        data = DATA.get(
+            src.removesuffix(".volute"),
+            [],
+        ),
         deps = DEPS.get(
             src.removesuffix(".volute"),
             [],

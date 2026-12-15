@@ -216,13 +216,13 @@ class Formatter:
                 text = self._format_block(node)
             case "lambda_expr":
                 result = node.child_by_field_name("result")
-                head = f"λ {self._format_packs(node)}" + (
+                head = f"{binder('λ', node)} {self._format_packs(node)}" + (
                     f" {self._format_expr(result)}" if result is not None else ""
                 )
                 text = self._after(f"{head} =>", self._required(node, "body"))
             case "pi_expr":
                 result = self._format_expr(self._required(node, "result"))
-                text = f"Π {self._format_packs(node)} {result}"
+                text = f"{binder('Π', node)} {self._format_packs(node)} {result}"
             case "if_expr":
                 text = self._format_if(node)
             case "extern_expr" | "intrinsic_expr":
@@ -280,12 +280,12 @@ class Formatter:
                     ),
                 ]
                 text = "fmt" + listed("(", items, ")", has_trailing(node))
-            case "include_str_expr":
+            case "include_str_expr" | "include_bytes_expr":
                 path_str = decode_string(
                     self._field_text(node, "path"),
                     node_loc(self.file, node, self.data),
                 )
-                text = "include_str" + listed(
+                text = node.type.removesuffix("_expr") + listed(
                     "(", [string_literal(path_str)], ")", has_trailing(node)
                 )
             case "index_expr":
@@ -485,6 +485,7 @@ HUGGING = frozenset(
         "enum_expr",
         "field_expr",
         "fmt_expr",
+        "include_bytes_expr",
         "include_str_expr",
         "index_expr",
         "lambda_expr",
@@ -700,6 +701,11 @@ def comment_line_text(comment: tree_sitter.Node) -> str:
 
 def normalize_int(raw: str) -> str:
     return raw.lstrip("0") or "0"
+
+
+def binder(letter: str, node: tree_sitter.Node) -> str:
+    """`λ` or `Π`, with the `!` of a function whose calls may have an effect."""
+    return letter + ("!" if node.child_by_field_name("effect") is not None else "")
 
 
 def has_trailing(node: tree_sitter.Node | None) -> bool:

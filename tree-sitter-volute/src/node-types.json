@@ -68,6 +68,10 @@
             "named": true
           },
           {
+            "type": "include_bytes_expr",
+            "named": true
+          },
+          {
             "type": "include_str_expr",
             "named": true
           },
@@ -191,6 +195,10 @@
           },
           {
             "type": "if_expr",
+            "named": true
+          },
+          {
+            "type": "include_bytes_expr",
             "named": true
           },
           {
@@ -325,6 +333,10 @@
           },
           {
             "type": "fmt_expr",
+            "named": true
+          },
+          {
+            "type": "include_bytes_expr",
             "named": true
           },
           {
@@ -492,6 +504,10 @@
             "named": true
           },
           {
+            "type": "include_bytes_expr",
+            "named": true
+          },
+          {
             "type": "include_str_expr",
             "named": true
           },
@@ -642,6 +658,10 @@
             "named": true
           },
           {
+            "type": "include_bytes_expr",
+            "named": true
+          },
+          {
             "type": "include_str_expr",
             "named": true
           },
@@ -755,6 +775,10 @@
           },
           {
             "type": "if_expr",
+            "named": true
+          },
+          {
+            "type": "include_bytes_expr",
             "named": true
           },
           {
@@ -899,6 +923,10 @@
           },
           {
             "type": "fmt_expr",
+            "named": true
+          },
+          {
+            "type": "include_bytes_expr",
             "named": true
           },
           {
@@ -1105,6 +1133,10 @@
             "named": true
           },
           {
+            "type": "include_bytes_expr",
+            "named": true
+          },
+          {
             "type": "include_str_expr",
             "named": true
           },
@@ -1202,6 +1234,10 @@
           },
           {
             "type": "fmt_expr",
+            "named": true
+          },
+          {
+            "type": "include_bytes_expr",
             "named": true
           },
           {
@@ -1328,6 +1364,10 @@
           },
           {
             "type": "if_expr",
+            "named": true
+          },
+          {
+            "type": "include_bytes_expr",
             "named": true
           },
           {
@@ -1489,6 +1529,10 @@
             "named": true
           },
           {
+            "type": "include_bytes_expr",
+            "named": true
+          },
+          {
             "type": "include_str_expr",
             "named": true
           },
@@ -1618,6 +1662,10 @@
             "named": true
           },
           {
+            "type": "include_bytes_expr",
+            "named": true
+          },
+          {
             "type": "include_str_expr",
             "named": true
           },
@@ -1721,6 +1769,10 @@
           },
           {
             "type": "fmt_expr",
+            "named": true
+          },
+          {
+            "type": "include_bytes_expr",
             "named": true
           },
           {
@@ -1831,6 +1883,10 @@
           },
           {
             "type": "if_expr",
+            "named": true
+          },
+          {
+            "type": "include_bytes_expr",
             "named": true
           },
           {
@@ -2045,6 +2101,10 @@
             "named": true
           },
           {
+            "type": "include_bytes_expr",
+            "named": true
+          },
+          {
             "type": "include_str_expr",
             "named": true
           },
@@ -2181,6 +2241,10 @@
             "named": true
           },
           {
+            "type": "include_bytes_expr",
+            "named": true
+          },
+          {
             "type": "include_str_expr",
             "named": true
           },
@@ -2291,6 +2355,10 @@
             "named": true
           },
           {
+            "type": "include_bytes_expr",
+            "named": true
+          },
+          {
             "type": "include_str_expr",
             "named": true
           },
@@ -2398,6 +2466,10 @@
           },
           {
             "type": "if_expr",
+            "named": true
+          },
+          {
+            "type": "include_bytes_expr",
             "named": true
           },
           {
@@ -2541,6 +2613,10 @@
             "named": true
           },
           {
+            "type": "include_bytes_expr",
+            "named": true
+          },
+          {
             "type": "include_str_expr",
             "named": true
           },
@@ -2667,6 +2743,32 @@
     }
   },
   {
+    "type": "include_bytes_expr",
+    "named": true,
+    "fields": {
+      "path": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "string_literal",
+            "named": true
+          }
+        ]
+      },
+      "trailing_comma": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": ",",
+            "named": false
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "include_str_expr",
     "named": true,
     "fields": {
@@ -2761,6 +2863,10 @@
             "named": true
           },
           {
+            "type": "include_bytes_expr",
+            "named": true
+          },
+          {
             "type": "include_str_expr",
             "named": true
           },
@@ -2848,6 +2954,10 @@
           },
           {
             "type": "fmt_expr",
+            "named": true
+          },
+          {
+            "type": "include_bytes_expr",
             "named": true
           },
           {
@@ -2957,6 +3067,10 @@
             "named": true
           },
           {
+            "type": "include_bytes_expr",
+            "named": true
+          },
+          {
             "type": "include_str_expr",
             "named": true
           },
@@ -3061,6 +3175,10 @@
             "named": true
           },
           {
+            "type": "include_bytes_expr",
+            "named": true
+          },
+          {
             "type": "include_str_expr",
             "named": true
           },
@@ -3106,6 +3224,16 @@
           }
         ]
       },
+      "effect": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "!",
+            "named": false
+          }
+        ]
+      },
       "result": {
         "multiple": false,
         "required": false,
@@ -3148,6 +3276,10 @@
           },
           {
             "type": "fmt_expr",
+            "named": true
+          },
+          {
+            "type": "include_bytes_expr",
             "named": true
           },
           {
@@ -3331,6 +3463,10 @@
             "named": true
           },
           {
+            "type": "include_bytes_expr",
+            "named": true
+          },
+          {
             "type": "include_str_expr",
             "named": true
           },
@@ -3457,6 +3593,10 @@
             "named": true
           },
           {
+            "type": "include_bytes_expr",
+            "named": true
+          },
+          {
             "type": "include_str_expr",
             "named": true
           },
@@ -3570,6 +3710,10 @@
           },
           {
             "type": "if_expr",
+            "named": true
+          },
+          {
+            "type": "include_bytes_expr",
             "named": true
           },
           {
@@ -3718,6 +3862,10 @@
           },
           {
             "type": "if_expr",
+            "named": true
+          },
+          {
+            "type": "include_bytes_expr",
             "named": true
           },
           {
@@ -3902,6 +4050,10 @@
             "named": true
           },
           {
+            "type": "include_bytes_expr",
+            "named": true
+          },
+          {
             "type": "include_str_expr",
             "named": true
           },
@@ -3997,6 +4149,16 @@
     "type": "pi_expr",
     "named": true,
     "fields": {
+      "effect": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "!",
+            "named": false
+          }
+        ]
+      },
       "result": {
         "multiple": false,
         "required": true,
@@ -4039,6 +4201,10 @@
           },
           {
             "type": "fmt_expr",
+            "named": true
+          },
+          {
+            "type": "include_bytes_expr",
             "named": true
           },
           {
@@ -4241,6 +4407,10 @@
           },
           {
             "type": "fmt_expr",
+            "named": true
+          },
+          {
+            "type": "include_bytes_expr",
             "named": true
           },
           {
@@ -4468,6 +4638,10 @@
   },
   {
     "type": "import",
+    "named": false
+  },
+  {
+    "type": "include_bytes",
     "named": false
   },
   {

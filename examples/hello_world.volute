@@ -1,5 +1,5 @@
 # The smallest program.
 
-main = λ () => print("Hello, world!\n");
+main = λ! () => print("Hello, world!\n");
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";

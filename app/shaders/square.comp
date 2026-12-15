@@ -1,0 +1,20 @@
+// The kernel of vulkan_compute.volute: target[i] = source[i] * source[i].
+// square.spv is this file compiled: glslc square.comp -o square.spv
+#version 450
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0) readonly buffer Source {
+    float values[];
+} source;
+
+layout(set = 0, binding = 1) writeonly buffer Target {
+    float values[];
+} target;
+
+void main() {
+    uint index = gl_GlobalInvocationID.x;
+    if (index < source.values.length()) {
+        target.values[index] = source.values[index] * source.values[index];
+    }
+}
