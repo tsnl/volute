@@ -135,18 +135,14 @@ scale_between (counts: Span(usize), cutoff: u8, wanted: f32, low: f32, high: f32
       scale_between(counts, cutoff, wanted, low, middle, steps - 1)
   );
 
-with_alpha_scaled (image: Image(u8), scale: f32) Image(u8) = (
-  alpha = alpha_channel(image);
-  Image(u8) {
-    width = image.width,
-    height = image.height,
-    channels = image.channels,
-    samples = span.build(
-      span.len(image.samples),
-      lambda (index: usize) => if (index % image.channels == alpha) scaled(image.samples[index], scale) else image.samples[index],
-    ),
-  }
-);
+with_alpha_scaled (image: Image(u8), scale: f32) Image(u8) = Image(u8) {
+  width = image.width,
+  height = image.height,
+  channels = image.channels,
+  samples = alphas_scaled_from(image.samples, alpha_channel(image), image.channels, scale),
+};
+
+alphas_scaled_from (samples: Span(u8), at: usize, step: usize, scale: f32) Span(u8) = if (at >= span.len(samples)) samples else alphas_scaled_from(span.set(samples, at, scaled(samples[at], scale)), at + step, step, scale);
 
 # Rounded, and 255 at most.
 scaled (alpha: u8, scale: f32) u8 = u8(f32(alpha) * scale + 0.5);
