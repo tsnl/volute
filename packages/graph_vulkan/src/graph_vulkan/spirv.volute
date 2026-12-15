@@ -1,4 +1,4 @@
-export { kernel, places_per_group }
+export { kernel, places_per_group, groups_per_row }
 
 import {
   graph { Function, fold_of }
@@ -24,7 +24,9 @@ import {
 # along y.
 kernel (grid: Span(usize), loads: Span(View), expr: Expr, fold: Option(Folding)) Span(u32) = (
   filled = u32(span.len(loads));
-  place = place_of(addressed(started(filled + 1), filled));
+  start = addressed(Writer { next = buffers + filled + 1, globals = list.empty(u32), body = list.empty(u32) }, filled);
+  row = loaded(start, in_uint, i2(gid, one));
+  place = moved(loaded(row.writer, in_uint, i2(gid, zero)), row.id, usize(groups_per_row * places_per_group));
   inside = op_with_constant(place.writer, 176, truth, place.id, u32(numel(grid)));
   entered = branched(stmt(inside.writer, 247, i2(merge, 0)), inside.id, inner, merge);
   at = coords_from(Coords { writer = entered, ids = span.alloc(span.len(grid), the(u32, 0)) }, place.id, grid, strides(grid), 0);
@@ -36,7 +38,11 @@ kernel (grid: Span(usize), loads: Span(View), expr: Expr, fold: Option(Folding))
       _ => bits_of(value_of(at.writer, expr, scope)),
     },
   };
-  module(stored(word.writer, in_buffer(filled, place.id), word.id))
+  done = stmt(stmt(jumped(stored(word.writer, in_buffer(filled, place.id), word.id), merge), 253, span.empty()), 56, span.empty());
+  span.appended(
+    span.appended(header(done.next), list.to_span(list.reversed(done.globals))),
+    span.appended(function_start(), list.to_span(list.reversed(done.body))),
+  )
 );
 
 places_per_group = the(u32, 64);
@@ -52,19 +58,6 @@ groups_per_row = the(u32, 65535);
 # they are needed. Constants are among the globals, which a module has before
 # its function: both are kept last word first until the module is done.
 Writer = struct { next: u32, globals: List(u32), body: List(u32) };
-
-# A writer of a shader of `count` buffers, which has written nothing.
-started (count: u32) Writer = Writer { next = buffers + count, globals = list.empty(u32), body = list.empty(u32) };
-
-# The words of the module whose function `done` has written up to its last
-# block.
-module (done: Writer) Span(u32) = (
-  ended = stmt(stmt(jumped(done, merge), 253, span.empty()), 56, span.empty());
-  span.appended(
-    span.appended(header(ended.next), list.to_span(list.reversed(ended.globals))),
-    span.appended(function_start(), list.to_span(list.reversed(ended.body))),
-  )
-);
 
 Made = struct { writer: Writer, id: u32 };
 
@@ -249,13 +242,6 @@ address_loaded (writer: Writer, binding: u32, word: u32) Writer = (
   slot_at = pushed_word(writer, word);
   at = op(slot_at.writer, 65, slot_block_pointer, i4(table, zero, slot_at.id, zero));
   stmt(at.writer, 61, span.appended(i3(block_pointer, buffers + binding, at.id), i2(aligned, 8)))
-);
-
-# Where the invocation is among all of the dispatch's: workgroups of
-# `places_per_group` along x, and rows of `groups_per_row` of them along y.
-place_of (writer: Writer) Made = (
-  row = loaded(writer, in_uint, i2(gid, one));
-  moved(loaded(row.writer, in_uint, i2(gid, zero)), row.id, usize(groups_per_row * places_per_group))
 );
 
 constant (writer: Writer, of: u32, word: u32) Made = match (writer) {

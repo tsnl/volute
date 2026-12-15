@@ -411,14 +411,11 @@ slot_of (bound: Bound) u32 = bound.slot;
 flat [T: Type] (parts: Span(Span(T))) Span(T) = span.fold(parts, the(Span(T), span.empty()), span.appended);
 
 # The workgroups of a dispatch over `places`, `per_group` to a workgroup: as
-# many rows as it takes, of `groups_per_row` workgroups at most.
+# many rows as it takes, of `spirv.groups_per_row` workgroups at most.
 groups_of (places: usize, per_group: u32) Arr(u32, 3) = (
   groups = u32((places + usize(per_group) - 1) / usize(per_group));
-  [math.min(groups, groups_per_row), (groups + groups_per_row - 1) / groups_per_row, 1]
+  [math.min(groups, spirv.groups_per_row), (groups + spirv.groups_per_row - 1) / spirv.groups_per_row, 1]
 );
-
-# As many workgroups as every GPU runs along an axis.
-groups_per_row = the(u32, 65535);
 
 per_group (stage: Stage) u32 = match (stage) {
   Stage.Compute { size } => size[0] * size[1],
