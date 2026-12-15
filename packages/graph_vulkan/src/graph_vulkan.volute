@@ -3,7 +3,7 @@ export { Gpu, open, Operator, Bound, Compiled, compile, run, memory_for, shader_
 import {
   graph { Tensor, Data, Kind }
   graph.program { Program, Buffer, Source, View, Step, starts, outputs_from }
-  graph.spirv
+  graph_vulkan.spirv
   std.math
   std.result
   std.span

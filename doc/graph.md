@@ -122,9 +122,9 @@ buffer, a kernel as a compute pipeline, with a barrier after each step.
 `graph_vulkan.run(compiled, params)` writes the params, runs the command
 buffer and reads back what was wanted.
 
-The shader of a step is written as SPIR-V by `graph.spirv`: every shape, and
-every place a view starts at, is a constant of the shader, and a fold is a
-loop in it. No GLSL is written, and no compiler is run.
+The shader of a step is written as SPIR-V by `graph_vulkan.spirv`: every
+shape, and every place a view starts at, is a constant of the shader, and a
+fold is a loop in it. No GLSL is written, and no compiler is run.
 
 `graph_vulkan` is a package of its own, so that a program that runs on the
 host alone links no Vulkan. Its tests need a driver, which
