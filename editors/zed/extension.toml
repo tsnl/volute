@@ -13,5 +13,5 @@ snippets = ["./snippets/volute.json"]
 # changed the parser.
 [grammars.volute]
 repository = "https://github.com/tsnl/volute"
-rev = "364b21889ae5d8646cd774b9f449f0900744d411"
+rev = "b9339798db6067c2b5dae71f18fd8e3f072e7c9a"
 path = "tree-sitter-volute"
