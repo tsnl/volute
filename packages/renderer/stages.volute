@@ -1,0 +1,107 @@
+# The stages of a frame that the host works out. A camera: its axes and
+# tangents, where its view-projection puts points, and its numbers, each
+# field's where `reflect.of(Camera)` puts it.
+
+import {
+  graph { Tensor, Data }
+  renderer { Settings, Camera, camera, camera_numbers }
+  std.list
+  std.list { List }
+  std.math
+  std.reflect
+  std.reflect { Info, Field }
+  std.span
+  std.text
+}
+
+main () {IO} = (
+  # A frame of 64 by 48 pixels whose view is 1.5 high at a distance of 1,
+  # and so 2 wide.
+  settings = Settings { width = 64, height = 48, bounces = 2, exposure = 1.0 };
+  eye = [the(f32, 1.0), 2.0, 3.0];
+  it = camera(eye, [4.0, 6.0, 3.0], [0.0, 0.0, 1.0], 1.2870022, settings);
+  print(fmt("at {}, looking along {}, right {}, up {}\n", shown(it.position), shown(it.forward), shown(it.right), shown(it.up)));
+  print(fmt("tangents of half the view across and down {} and {}\n", rounded(it.tan_half_width), rounded(it.tan_half_height)));
+  print(fmt("a pixel spans {}, twice the tangent over the height: {}\n", rounded(it.spread), is_near(it.spread, 2.0 * it.tan_half_height / 48.0)));
+  # Five along the view's axis: the target, the corners of the view there,
+  # and then a point twice as far.
+  ahead = plus(eye, scaled(it.forward, 5.0));
+  corner = plus(scaled(it.right, 5.0 * it.tan_half_width), scaled(it.up, 5.0 * it.tan_half_height));
+  print(fmt("the target at {}, at a depth of near over 5: {}\n", shown_xy(drawn_at(it, ahead)), is_near(drawn_at(it, ahead)[2], it.near / 5.0)));
+  print(fmt("the view's top right corner at {}, its bottom left at {}\n", shown_xy(drawn_at(it, plus(ahead, corner))), shown_xy(drawn_at(it, minus(ahead, corner)))));
+  print(fmt("twice as far, half as deep: {}\n", is_near(drawn_at(it, plus(eye, scaled(it.forward, 10.0)))[2], drawn_at(it, ahead)[2] * 0.5)));
+  numbers = camera_numbers(it);
+  print(fmt("{} numbers, of the shape {}\n", span.len(floats(numbers)), text.joined(span.map(numbers.dims, lambda (dim: usize) => fmt("{}", dim)), " ")));
+  print(fmt("each field where reflect.of(Camera) puts it: {}\n", is_laid_out(it, floats(numbers))));
+  print(fmt("{}\n", text.joined(span.map(list.to_span(camera_fields()), lambda (field: Field) => fmt("{} at {}", field.name, field.offset / 4)), ", ")))
+);
+
+#
+# Where points are drawn
+#
+# Where the view-projection of `it` puts `point`: in Vulkan's normalized
+# device coordinates, its x, its y, which runs down, and its depth.
+drawn_at (it: Camera, point: Arr(f32, 3)) Arr(f32, 3) = (
+  m = it.view_projection;
+  x = m[0] * point[0] + m[4] * point[1] + m[8] * point[2] + m[12];
+  y = m[1] * point[0] + m[5] * point[1] + m[9] * point[2] + m[13];
+  z = m[2] * point[0] + m[6] * point[1] + m[10] * point[2] + m[14];
+  w = m[3] * point[0] + m[7] * point[1] + m[11] * point[2] + m[15];
+  [x / w, y / w, z / w]
+);
+
+#
+# The camera's numbers
+#
+floats (it: Tensor) Span(f32) = match (it.data) {
+  Data.F32 { values } => values,
+  _ => span.empty(),
+};
+
+camera_fields () List(Field) = match (reflect.of(Camera)) {
+  Info.Struct { fields } => fields,
+  _ => list.empty(Field),
+};
+
+# Whether `numbers` are as many as a camera's, and hold each field of `it`
+# at its offset.
+is_laid_out (it: Camera, numbers: Span(f32)) bool = list.fold(
+  camera_fields(),
+  span.len(numbers) * 4 == reflect.size_of(Camera),
+  lambda (so_far: bool, field: Field) => (
+    wanted = field_numbers(it, field.name);
+    so_far and span.len(wanted) > 0 and span.subspan(numbers, field.offset / 4, span.len(wanted)) == wanted
+  ),
+);
+
+field_numbers (it: Camera, name: Text) Span(f32) = match (name) {
+  "position" => array.span(it.position),
+  "spread" => span.only(it.spread),
+  "right" => array.span(it.right),
+  "tan_half_width" => span.only(it.tan_half_width),
+  "up" => array.span(it.up),
+  "tan_half_height" => span.only(it.tan_half_height),
+  "forward" => array.span(it.forward),
+  "near" => span.only(it.near),
+  "view_projection" => array.span(it.view_projection),
+  _ => span.empty(),
+};
+
+#
+# Numbers
+#
+plus (a: Arr(f32, 3), b: Arr(f32, 3)) Arr(f32, 3) = [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+
+minus (a: Arr(f32, 3), b: Arr(f32, 3)) Arr(f32, 3) = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+
+scaled (a: Arr(f32, 3), k: f32) Arr(f32, 3) = [a[0] * k, a[1] * k, a[2] * k];
+
+# Whether `a` is within a millionth of `b`, of `b`'s size.
+is_near (a: f32, b: f32) bool = math.max(a - b, b - a) <= 1e-06 * math.max(b, -b);
+
+# `it` to the nearest thousandth.
+rounded (it: f32) f64 = math.floor(f64(it) * 1000.0 + 0.5) / 1000.0;
+
+shown (numbers: Arr(f32, 3)) Text = fmt("({}, {}, {})", rounded(numbers[0]), rounded(numbers[1]), rounded(numbers[2]));
+
+shown_xy (numbers: Arr(f32, 3)) Text = fmt("({}, {})", rounded(numbers[0]), rounded(numbers[1]));

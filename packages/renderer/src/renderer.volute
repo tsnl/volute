@@ -1,10 +1,12 @@
-export { Scene, Vertex, Material, Sides, Texture, TextureFormat, scene }
+export { Scene, Vertex, Material, Sides, Texture, TextureFormat, scene, Settings, Camera, camera, camera_numbers }
 
 import {
   bcn
   bvh
   gltf
   gltf { Model, Placed, Alpha, Wrap }
+  graph
+  graph { Tensor }
   images
   images { Image }
   std.list
@@ -111,6 +113,57 @@ scene (model: Model, sky: Arr(f32, 3)) Scene = (
     sides = Sides { clusters = span.len(single_sided_clusters) / cluster_size, cards = span.len(single_sided_cards) },
     textures = span.map(uses, lambda (it: Use) => texture_for(model, it)),
   }
+);
+
+# What a frame is: its size in pixels, how many times a path bounces, and
+# what its light is multiplied by before it is tonemapped.
+Settings = struct { width: usize, height: usize, bounces: usize, exposure: f32 };
+
+# A camera as a frame's shaders read it. A ray through a pixel's centre
+# leans from `forward` along `right` and `up` by up to the tangents of half
+# the view across and down, and `spread` is the angle a pixel spans.
+# `view_projection` takes a point in the world, column after column, to
+# Vulkan's clip space, whose y runs down: its depth is `near` over its
+# distance along `forward`, reverse Z with no far plane.
+Camera = struct {
+  position: Arr(f32, 3),
+  spread: f32,
+  right: Arr(f32, 3),
+  tan_half_width: f32,
+  up: Arr(f32, 3),
+  tan_half_height: f32,
+  forward: Arr(f32, 3),
+  near: f32,
+  view_projection: Arr(f32, 16),
+};
+
+# The camera at `eye` that looks at `target`, with `up` above it, and sees
+# `yfov` radians from the bottom of a frame of `settings` to its top.
+camera (eye: Arr(f32, 3), target: Arr(f32, 3), up: Arr(f32, 3), yfov: f32, settings: Settings) Camera = (
+  forward = normalized(minus(target, eye));
+  right = normalized(cross(forward, up));
+  upward = cross(right, forward);
+  tan_half_height = math.sinf(yfov * 0.5) / math.cosf(yfov * 0.5);
+  tan_half_width = tan_half_height * f32(settings.width) / f32(settings.height);
+  Camera {
+    position = eye,
+    spread = 2.0 * tan_half_height / f32(settings.height),
+    right = right,
+    tan_half_width = tan_half_width,
+    up = upward,
+    tan_half_height = tan_half_height,
+    forward = forward,
+    near = near,
+    view_projection = view_projection_of(eye, scaled(right, 1.0 / tan_half_width), scaled(upward, -1.0 / tan_half_height), forward),
+  }
+);
+
+# The numbers of `it`, each field's after those of the fields before it, as
+# a frame is given its camera.
+camera_numbers (it: Camera) Tensor = (
+  parts = [array.span(it.position), span.only(it.spread), array.span(it.right), span.only(it.tan_half_width), array.span(it.up), span.only(it.tan_half_height), array.span(it.forward), span.only(it.near), array.span(it.view_projection)];
+  numbers = joined(starts_of(span.map(array.span(parts), lambda (part: Span(f32)) => span.len(part))), lambda (part: usize, index: usize) => parts[part][index]);
+  graph.tensor(numbers, span.only(span.len(numbers)))
 );
 
 #
@@ -330,6 +383,17 @@ renormalized (level: Image(u8)) Image(u8) = (
 normal_at (samples: Span(u8), at: usize) Vec3 = [f32(samples[at]) / 127.5 - 1.0, f32(samples[at + 1]) / 127.5 - 1.0, f32(samples[at + 2]) / 127.5 - 1.0];
 
 #
+# The camera
+#
+# How far in front of the eye the raster's view begins.
+near = the(f32, 0.001);
+
+# The matrix whose rows give a point's clip space x, y, z and w: its
+# distances along `x` and `y` from `eye`, `near`, and its distance along
+# `forward`.
+view_projection_of (eye: Vec3, x: Vec3, y: Vec3, forward: Vec3) Arr(f32, 16) = [x[0], y[0], 0.0, forward[0], x[1], y[1], 0.0, forward[1], x[2], y[2], 0.0, forward[2], -dot(x, eye), -dot(y, eye), near, -dot(forward, eye)];
+
+#
 # Spans
 #
 # Where each part of `counts` starts, one part after another, and after them
@@ -376,6 +440,8 @@ minus (a: Vec3, b: Vec3) Vec3 = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 scaled (a: Vec3, k: f32) Vec3 = [a[0] * k, a[1] * k, a[2] * k];
 
 dot (a: Vec3, b: Vec3) f32 = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+cross (a: Vec3, b: Vec3) Vec3 = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
 # `it` at a length of 1, and as it is where it has no length.
 normalized (it: Vec3) Vec3 = (
