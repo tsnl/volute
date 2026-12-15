@@ -136,7 +136,8 @@ fold is a loop in it. No GLSL is written, and no compiler is run.
 
 `graph_vulkan` is a package of its own, so that a program that runs on the
 host alone links no Vulkan. Its tests need a driver, which
-`bazelisk test //...` does not ask for: CI runs them on Mesa's lavapipe.
+`bazelisk test //...` does not ask for, and are tagged `gpu`: CI runs them on
+Mesa's lavapipe under the validation layer.
 
 ## Operators of a program's own
 

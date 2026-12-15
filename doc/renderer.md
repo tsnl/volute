@@ -661,18 +661,21 @@ A material without a texture names slot 0, or slot 1 with `normal_scale` 0, so `
 
 ## 7. CI
 
-From C1 the x86_64 Linux job finds GPU tests by tag and runs them on Ubuntu's Mesa under the validation layer:
+From C1 the x86_64 Linux job finds GPU tests by tag and runs them on Ubuntu's Mesa under the validation layer, as built:
 
 ```yaml
-      # Every test tagged `gpu`, on Mesa's lavapipe, under the Khronos
-      # validation layer. Ubuntu's Mesa 25.2.8 has what they need.
+      # Every test tagged `gpu`, on Mesa's lavapipe, a driver that needs no
+      # GPU, under the Khronos validation layer and its checks of
+      # synchronization. The layer prints what it finds on stdout, which a
+      # test compares with its .out. Tests run one at a time, since lavapipe
+      # takes every core.
       - name: Test on lavapipe
         if: matrix.os == 'ubuntu-24.04'
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends libvulkan1 mesa-vulkan-drivers vulkan-tools vulkan-validationlayers
           vulkaninfo --summary
-          bazelisk test --local_test_jobs=1 --test_env=VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation \
+          bazelisk test --local_test_jobs=1 --test_env=VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation --test_env=VK_LAYER_VALIDATE_SYNC=1 \
             $(bazelisk query 'attr(tags, "\bgpu\b", tests(//...))')
 ```
 
@@ -697,11 +700,11 @@ H3 adds, after it:
 ```
 
 - **Tags.** A test that needs a driver, or builds SPIRV-Tools through `spirv_check`, is `["manual", "gpu"]`. `bazel query` sees `manual` targets, `bazelisk test //...` does not, so no list is kept in `ci.yml`, and the other runners never build SPIRV-Tools. C1 tags the existing GPU tests and `fences_test`, and replaces AGENTS.md's list of them with the query. A test that needs ray tracing is also tagged `rays`, and CI runs those only where `vulkaninfo` lists the extensions, as it runs the traced picture today: ray tracing is not required (§10.34).
-- **The layer** is Ubuntu's 1.3.275; any message fails a test. A message about what is not wrong is muted by its VUID (§10.24).
+- **The layer** is Ubuntu's 1.3.275, with its checks of synchronization, which count what shaders read and write; any message fails a test. A message about what is not wrong is muted by its VUID (§10.24); C1 found none on Ubuntu's Mesa.
 - **The cooperative test** is `["manual", "cooperative"]` and runs only in H3's step, gated on the PPA and the extension (which covers lavapipe's AVX2 need). A skip is a warning on the checks and a line in the run's summary; H3 is done only once the test has run there.
 - **Time.** Tests run one at a time (`--local_test_jobs=1`), since llvmpipe takes every core. A GPU test should take at most 15 s on CI; one past 30 s gets a smaller scene or `timeout = "moderate"` (§8.1). About 30 GPU tests make the step some 5 to 10 minutes, plus minutes for SPIRV-Tools when the cache is evicted (§10.25). The job's cap is 45 minutes and its slowest run today 11.5; if it nears 30, the lavapipe step moves to a job of its own, beside the others.
-- **Mesa.** Ubuntu's 25.2.8 has device addresses, descriptor indexing, scalar layout, 16-bit storage, `shaderFloat16`, BC formats, dynamic rendering, synchronization2, ray query, acceleration structures and ray-tracing pipelines. The PPA's is unverified, so the step tests for the extension, not a version. Nix's lavapipe cannot load into a noble process (glibc).
-- **SPIRV-Tools** comes from the BCR (`spirv_tools` 2026.1 to 2026.3) and builds with `-Werror` under the hermetic clang, on the Linux runner only (§10.8).
+- **Mesa.** Ubuntu's 25.2.8 has device addresses, descriptor indexing, scalar layout, 16-bit storage, `shaderFloat16`, BC formats, dynamic rendering, synchronization2, ray query, acceleration structures and ray-tracing pipelines. The PPA's is unverified, so the step tests for the extension, not a version. Nix's lavapipe cannot load into a noble process (glibc); the other way works: noble's Mesa, loader and layer, unpacked from their packages with the libraries they need, run a program built here as CI's step does (C1).
+- **SPIRV-Tools** comes from the BCR (`spirv_tools` 2026.3) and builds under the hermetic clang without a warning, on the Linux runner only (§10.8).
 
 ## 8. Tests
 
@@ -715,7 +718,7 @@ H3 adds, after it:
 - Every module a test builds passes `spirv_check`, through `graph_vulkan.modules` where graph_vulkan built it; every GPU test runs under the layer.
 - Locally only: goldens by PSNR ≥ 40 dB against a 4096-frame host reference; timings on the 5090.
 
-**Calibrate first** on this machine's lavapipe, which matches CI's features within about 2× its speed; pipeline creation is expected to dominate. On NixOS: `--test_env=LD_LIBRARY_PATH=<vulkan-loader>/lib`, and `VK_DRIVER_FILES=<mesa>/share/vulkan/icd.d/lvp_icd.x86_64.json` for lavapipe. **Timeouts**: `volute_test` is `small` (60 s); a test past 30 s here gets `timeout = "moderate"` or a smaller scene (`cornell_test` and `grown_test` may). New Vulkan code is also run by hand, as the binary, on the 5090 and this lavapipe with `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` and `VK_LAYER_VALIDATE_SYNC=1`, printing nothing; here the layer loads only that way.
+**Calibrate first** on this machine's lavapipe, which matches CI's features within about 2× its speed; pipeline creation is expected to dominate. On NixOS: `--test_env=LD_LIBRARY_PATH=<vulkan-loader>/lib`, and `VK_DRIVER_FILES=<mesa>/share/vulkan/icd.d/lvp_icd.x86_64.json` for lavapipe. **Timeouts**: `volute_test` is `small` (60 s); a test past 30 s here gets `timeout = "moderate"` or a smaller scene (`cornell_test` and `grown_test` may). New Vulkan code is also run by hand, as the binary, on the 5090 and this lavapipe with `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation`, `VK_LAYER_VALIDATE_SYNC=1` and `VK_LAYER_SYNCVAL_SHADER_ACCESSES_HEURISTIC=1`, without which this machine's 1.4.363 layer does not count what shaders read and write, printing nothing. Under `bazelisk test` the layer loads here with `--test_env=XDG_DATA_DIRS`.
 
 ### 8.2 What each package tests
 
@@ -811,7 +814,7 @@ Each states the decision taken if no one answers.
 5. **A field of a pack is a view, not its part**: taking the part would work the stage out again in every later step. Fields of maps and gathers are pushed down; for slopes a pack's field passes to its parts.
 6. **Each bounce copies its rays** for traversal: accepted; views with a record pitch if it matters.
 7. **§3.2's rule works values out again** in each step using them: one rule; a buffer for "used by two folds" waits for a measurement.
-8. **SPIRV-Tools may not build** under the hermetic clang (`-Werror`, `-Wconversion`, `-Wshadow`, `-Wundef`). Only the Linux runner builds it; else `--per_file_copt=external/.*spirv_tools.*@-Wno-error`, then the registry's previous version, then Ubuntu's `spirv-val` behind `spirv_check`.
+8. **SPIRV-Tools may not build** under the hermetic clang (`-Werror`, `-Wconversion`, `-Wshadow`, `-Wundef`). It builds (C1) without a warning, with `-Werror` too, which the BCR's patch drops. Its generators start under `python3`, which `.bazelrc` finds on NixOS. Only the Linux runner builds it.
 9. **The kisak PPA's Mesa is unverified.** Only H3 adds it, after the other GPU tests, for `cooperative_test` alone; a skip is a warning, and H3 waits until the test has run once in CI.
 10. **`graph` still moves names.** L1, C1, K1 and P1 start from its final head; pull requests take the names they find.
 11. **Pipelines compile slowly on lavapipe** (about 40 for the frame). Calibrate first; the cache makes each once; CI keeps clusters at 64 or below.
@@ -827,7 +830,7 @@ Each states the decision taken if no one answers.
 21. **No sky texture or sun**: accepted; one more texture and a few lines of `surfaces`.
 22. **Frames run one after another on the GPU** (§3.8): history, params, table and body made once.
 23. **60 push words** after the table: an error past them.
-24. **Validation layers in CI.** Ubuntu's 1.3.275 layer predates the 1.4 headers and may not know what the code chains where a device lists it, such as `VK_KHR_unified_image_layouts`, which `picture.volute` enables where offered, and R1's bfloat16 features. Run it from C1; a message about what is not wrong is muted by its VUID in `VK_LAYER_MESSAGE_ID_FILTER` in CI's step, with a comment saying why, so the rest of validation stays on. New GPU code also runs under a current layer by hand.
+24. **Validation layers in CI.** Ubuntu's 1.3.275 layer predates the 1.4 headers and may not know what the code chains where a device lists it, such as `VK_KHR_unified_image_layouts`, which `picture.volute` enables where offered, and R1's bfloat16 features. Run it from C1; a message about what is not wrong is muted by its VUID in `VK_LAYER_MESSAGE_ID_FILTER` in CI's step, with a comment saying why, so the rest of validation stays on. New GPU code also runs under a current layer by hand. C1 ran every GPU test on noble's Mesa 25.2.8, loader and 1.3.275 layer, unpacked here, with synchronization checked: no message, so nothing is muted. Mesa 26.2.5 offers `VK_KHR_unified_image_layouts`, and the 1.3.275 layer refuses its features in `vkCreateDevice`'s chain as an unknown structure (`VUID-VkDeviceCreateInfo-pNext-pNext`); that is the VUID to mute if CI's Mesa gains the extension.
 25. **CI's cache is over 10 GB**, so SPIRV-Tools is sometimes rebuilt, taking minutes: accepted (§7).
 26. **`halves`** must give conversions, arithmetic, `Display`, `reflect` names, `_Float16` and `__bf16` at externs and LLVM lowering on four targets; it is based on `graph` before `core_*`, with an unreviewed WIP commit. H1 ports it and tests all of these; H1 to H3 go last.
 27. **Building the graph hashes constants** (10 to 200 ms for Sponza at `-O2`): once per scene and size; the app runs at `-c opt`.

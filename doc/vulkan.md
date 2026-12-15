@@ -461,7 +461,7 @@ and a driver where it runs, and no more:
 ```sh
 bazelisk run //packages/vulkan:compute
 bazelisk run //packages/vulkan:picture_drawn
-bazelisk test //packages/vulkan:compute_test //packages/vulkan:fences_test //packages/vulkan:picture_copied_test //packages/vulkan:picture_drawn_test //packages/vulkan:picture_traced_test
+bazelisk test $(bazelisk query 'attr(tags, "\bgpu\b", tests(//packages/vulkan/...))')
 ```
 
 The picture is of a triangle, the same whether it is drawn or traced:
@@ -478,10 +478,11 @@ The picture is of a triangle, the same whether it is drawn or traced:
 ```
 
 Drawing needs Vulkan 1.3, and tracing a driver with ray tracing pipelines.
-These tests are tagged `manual`, since `bazelisk test //...` runs on machines
-with no Vulkan; CI runs them on Linux with Mesa's lavapipe, a driver that needs
-no GPU, and the traced one where that Mesa traces rays. On NixOS the loader is
-not where a program built by Bazel looks, so name it:
+These tests are tagged `manual` and `gpu`: `bazelisk test //...` runs on
+machines with no Vulkan, and the query finds them by the tag. CI runs every
+test tagged `gpu` on Linux with Mesa's lavapipe, a driver that needs no GPU and
+traces rays, under the validation layer. On NixOS the loader is not where a
+program built by Bazel looks, so name it:
 `--test_env=LD_LIBRARY_PATH=<vulkan-loader>/lib`, or `LD_LIBRARY_PATH` for
 `bazelisk run`. `bazelisk test //packages/vulkan:values_test` needs no driver:
 it looks at what the module has of the registry.
@@ -493,6 +494,10 @@ and its like make of them.
 The Khronos validation layer checks every command, and so checks the bridge:
 name it in `enabled_layer_names`, or set
 `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation`, and
-`VK_LAYER_VALIDATE_SYNC=1` for it to check who waits for whom. Run the
-program itself for that, `bazel-bin/packages/vulkan/picture_drawn`: a test's
-sandbox does not have what the loader finds the layer by.
+`VK_LAYER_VALIDATE_SYNC=1` for it to check who waits for whom. Ubuntu's
+1.3.275 layer then counts what shaders read and write; that of the Vulkan SDK
+1.4.363 does so only with `VK_LAYER_SYNCVAL_SHADER_ACCESSES_HEURISTIC=1` as
+well. The layer prints what it finds on stdout, so a test run under it fails
+on any message. A test is given them with `--test_env`; on NixOS the loader
+finds the layer by `XDG_DATA_DIRS`, which a test is given with
+`--test_env=XDG_DATA_DIRS`.
