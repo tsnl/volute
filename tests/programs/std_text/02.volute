@@ -1,0 +1,18 @@
+# A long text is written in place: each byte put into a builder costs no
+# more than the byte, and a span is made and walked without a copy of it.
+
+import {
+  std.span
+  std.text
+}
+
+main () {IO} = (
+  letters = span.build(4000000, lambda (index: usize) => u8(index % 26) + 97);
+  written = text.built(span.fold(letters, text.builder(0), text.put));
+  print(fmt("{} {}\n", text.len(written), text.part(written, 3999990, 4000000)));
+  words = text.split(text.built(span.fold(letters, text.builder(0), spaced)), " ");
+  print(fmt("{} {}\n", span.len(words), text.len(text.joined(words, ", "))))
+);
+
+# `a` as a space, so that the letters are words.
+spaced (out: text.Builder, byte: u8) text.Builder = text.put(out, if (byte == 97) 32 else byte);

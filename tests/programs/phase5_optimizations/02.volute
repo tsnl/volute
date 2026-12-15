@@ -44,8 +44,6 @@ sum_tree (t: Arc(Tree)) i64 = match (arc.get(t)) {
   Tree.Node { left, right } => sum_tree(left) + sum_tree(right),
 };
 
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
-
 main () {IO} = (
   nil = arc.new(List.Nil);
   _ = arc.get(nil);

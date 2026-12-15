@@ -1,0 +1,36 @@
+# `Option(T)`: what is done with a value that may not be there.
+
+export { is_some, unwrap, unwrap_or, map, then }
+
+import {
+  prelude.core { Option, trap }
+}
+
+is_some [T: Type] (it: Option(T)) bool = match (it) {
+  Option(T).Some => true,
+  Option(T).None => false,
+};
+
+# The value. None ends the program.
+unwrap [T: Type] (it: Option(T)) T = match (it) {
+  Option(T).Some { value } => value,
+  Option(T).None => trap(),
+};
+
+# The value, or `fallback` for none.
+unwrap_or [T: Type] (it: Option(T), fallback: T) T = match (it) {
+  Option(T).Some { value } => value,
+  Option(T).None => fallback,
+};
+
+# What `f` gives for the value, where there is one.
+map [T: Type, U: Type, E: Type] (it: Option(T), f: Fn (value: T) {E} U) {E} Option(U) = match (it) {
+  Option(T).Some { value } => Option(U).Some { value = f(value) },
+  Option(T).None => Option(U).None,
+};
+
+# What `f` gives for the value, which may itself be none.
+then [T: Type, U: Type, E: Type] (it: Option(T), f: Fn (value: T) {E} Option(U)) {E} Option(U) = match (it) {
+  Option(T).Some { value } => f(value),
+  Option(T).None => Option(U).None,
+};

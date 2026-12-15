@@ -1,8 +1,12 @@
 export { Node, Attribute, parse, tag, attribute, children, child, content }
 
 import {
-  list
-  list { List }
+  std.ascii
+  std.list
+  std.list { List }
+  std.option
+  std.span
+  std.text
 }
 
 #
@@ -30,10 +34,10 @@ tag (node: Node) Text = match (node) {
 
 # The value of the attribute `name`, where the element has it.
 attribute (node: Node, name: Text) Option(Text) = match (node) {
-  Node.Element { attributes } => match (list.find(attributes, lambda (it: Attribute) => it.name == name)) {
-    Option(Attribute).Some { value } => Option(Text).Some { value = value.value },
-    Option(Attribute).None => Option(Text).None,
-  },
+  Node.Element { attributes } => option.map(
+    list.find(attributes, lambda (it: Attribute) => it.name == name),
+    lambda (it: Attribute) => it.value,
+  ),
   Node.Chars => Option(Text).None,
 };
 
@@ -142,97 +146,55 @@ passed_over_end (bytes: Span(u8), at: usize) usize =
 # Text and its entities
 #
 # The text from `start` to `end`, each `&…;` in it as what it stands for.
-decoded (bytes: Span(u8), start: usize, end: usize) Text = if (has_no(bytes, start, end, ampersand)) slice(bytes, start, end) else written(decoded_into(Out { bytes = span.alloc(end - start, 0), len = 0 }, bytes, start, end));
+# What an entity stands for is no longer than the entity, so a text needs no
+# more room decoded than it has.
+decoded (bytes: Span(u8), start: usize, end: usize) Text = if (span.contains(span.subspan(bytes, start, end - start), ampersand)) text.built(decoded_into(text.builder(end - start), bytes, start, end)) else slice(bytes, start, end);
 
-# Bytes written into room made for them: what an entity stands for is no
-# longer than the entity, so a text needs no more room decoded than it has.
-Out = struct { bytes: Span(u8), len: usize };
-
-put (out: Out, byte: u8) Out = match (out) {
-  Out { bytes, len } => Out { bytes = span.set(bytes, len, byte), len = len + 1 },
-};
-
-written (out: Out) Text = Text { bytes = span.subspan(out.bytes, 0, out.len) };
-
-decoded_into (out: Out, bytes: Span(u8), at: usize, end: usize) Out =
+decoded_into (out: text.Builder, bytes: Span(u8), at: usize, end: usize) text.Builder =
   if (at >= end)
     out
   else if (bytes[at] != ampersand)
-    decoded_into(put(out, bytes[at]), bytes, at + 1, end)
+    decoded_into(text.put(out, bytes[at]), bytes, at + 1, end)
   else (
     name_end = find(bytes, at, semicolon);
     decoded_into(entity_into(out, slice(bytes, at + 1, name_end)), bytes, name_end + 1, end)
   );
 
-entity_into (out: Out, name: Text) Out =
+entity_into (out: text.Builder, name: Text) text.Builder =
   if (name == "lt")
-    put(out, less)
+    text.put(out, less)
   else if (name == "gt")
-    put(out, greater)
+    text.put(out, greater)
   else if (name == "amp")
-    put(out, ampersand)
+    text.put(out, ampersand)
   else if (name == "quot")
-    put(out, double_quote)
+    text.put(out, double_quote)
   else if (name == "apos")
-    put(out, single_quote)
+    text.put(out, single_quote)
   else if (name.bytes[0] != hash)
     trap()
   else if (name.bytes[1] == letter_x)
-    utf8_into(out, number(name.bytes, 2, 16, 0))
+    text.put_char(out, character(text.drop(name, 2), 16))
   else
-    utf8_into(out, number(name.bytes, 1, 10, 0));
+    text.put_char(out, character(text.drop(name, 1), 10));
 
-number (digits: Span(u8), at: usize, base: u32, value: u32) u32 = if (at >= span.len(digits)) value else number(digits, at + 1, base, value * base + digit(digits[at]));
-
-digit (byte: u8) u32 =
-  if (byte >= 48 and byte <= 57)
-    u32(byte) - 48
-  else if (byte >= 97 and byte <= 102)
-    u32(byte) - 87
-  else if (byte >= 65 and byte <= 70)
-    u32(byte) - 55
-  else
-    trap();
-
-# The character numbered `code`, as UTF-8.
-utf8_into (out: Out, code: u32) Out =
-  if (code < 128)
-    put(out, u8(code))
-  else if (code < 2048)
-    put(put(out, u8(192 | code >> 6)), continuation(code))
-  else if (code < 65536)
-    put(put(put(out, u8(224 | code >> 12)), continuation(code >> 6)), continuation(code))
-  else put(
-    put(put(put(out, u8(240 | code >> 18)), continuation(code >> 12)), continuation(code >> 6)),
-    continuation(code),
-  );
-
-continuation (code: u32) u8 = u8(128 | code & 63);
+# The number of a character, which `digits` write in `base`.
+character (digits: Text, base: u64) u32 = u32(option.unwrap(text.parse_base(digits, base)));
 
 #
 # Bytes
 #
 slice (bytes: Span(u8), start: usize, end: usize) Text = Text { bytes = span.subspan(bytes, start, end - start) };
 
-spaces_end (bytes: Span(u8), at: usize) usize = if (at < span.len(bytes) and is_space(bytes[at])) spaces_end(bytes, at + 1) else at;
+spaces_end (bytes: Span(u8), at: usize) usize = if (at < span.len(bytes) and ascii.is_space(bytes[at])) spaces_end(bytes, at + 1) else at;
 
-is_space (byte: u8) bool = byte == 32 or byte == 9 or byte == 10 or byte == 13;
-
-name_end_from (bytes: Span(u8), at: usize) usize = if (is_space(bytes[at]) or bytes[at] == slash or bytes[at] == greater or bytes[at] == equals) at else name_end_from(bytes, at + 1);
+name_end_from (bytes: Span(u8), at: usize) usize = if (ascii.is_space(bytes[at]) or bytes[at] == slash or bytes[at] == greater or bytes[at] == equals) at else name_end_from(bytes, at + 1);
 
 # Past `byte`, which is at `at`.
 after (bytes: Span(u8), at: usize, byte: u8) usize = if (bytes[at] == byte) at + 1 else trap();
 
 # Where `byte` next is, from `at` on.
 find (bytes: Span(u8), at: usize, byte: u8) usize = if (bytes[at] == byte) at else find(bytes, at + 1, byte);
-
-has_no (bytes: Span(u8), at: usize, end: usize, byte: u8) bool =
-  if (at >= end)
-    true
-  else if (bytes[at] == byte)
-    false
-  else
-    has_no(bytes, at + 1, end, byte);
 
 find_text (bytes: Span(u8), at: usize, wanted: Text) usize = if (starts(bytes, at, wanted)) at else find_text(bytes, at + 1, wanted);
 

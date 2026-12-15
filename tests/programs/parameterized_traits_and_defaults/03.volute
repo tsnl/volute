@@ -21,8 +21,6 @@ via_base [U: Type, S: Type] (s: S) {c: Child(S, U)} Option(U) = base(s);
 
 forward_child [V: Type, R: Type] (r: R) {c: Child(R, V)} Option(V) = via_child(r);
 
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
-
 show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
 main () {IO} = (

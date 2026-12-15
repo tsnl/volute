@@ -25,5 +25,3 @@ make_adder (n: i32) Fn (x: i32) i32 = lambda (x: i32) => x + n;
 sum_with (f: Fn (x: i32) i32, n: i32, total: i32) i32 = if (n == 0) total else sum_with(f, n - 1, total + f(n));
 
 show (value: i32) {IO} = print(fmt("{}\n", value));
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

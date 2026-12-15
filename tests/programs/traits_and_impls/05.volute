@@ -38,5 +38,3 @@ total [S: Type] (shape: S) {s: Shape(S)} i32 = twice(shape);
 sized [S: Type] (shape: S) {z: Sized(S)} i32 = area(shape) + 1;
 
 main () {IO} = print(fmt("{}\n", box_area(Box(Rect) { value = Rect { w = 2, h = 5 } })));
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

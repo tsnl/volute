@@ -1,0 +1,11 @@
+true false
+12 12 0
+some 13 none
+some 6 some 3 none
+true false
+12 12 0
+ok 13 err lost
+ok 12 err 4
+ok 6 err 3 is odd err lost
+saw 12
+then 12

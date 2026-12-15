@@ -1,0 +1,33 @@
+# Bytes as the characters of ASCII, which the bytes of UTF-8 below 128 are.
+
+export { is_upper, is_lower, is_letter, is_digit, is_space, lower, upper, digit }
+
+import {
+  prelude.core { Option }
+}
+
+is_upper (byte: u8) bool = byte >= 65 and byte <= 90;
+
+is_lower (byte: u8) bool = byte >= 97 and byte <= 122;
+
+is_letter (byte: u8) bool = is_upper(byte) or is_lower(byte);
+
+is_digit (byte: u8) bool = byte >= 48 and byte <= 57;
+
+# A space, a tab, or the end of a line.
+is_space (byte: u8) bool = byte == 32 or byte == 9 or byte == 10 or byte == 13;
+
+# A capital as its small letter, and any other byte as it is.
+lower (byte: u8) u8 = if (is_upper(byte)) byte + 32 else byte;
+
+upper (byte: u8) u8 = if (is_lower(byte)) byte - 32 else byte;
+
+# What `byte` counts for as a digit in a base of up to 36: `7` is 7, and `a`
+# and `A` are 10.
+digit (byte: u8) Option(u32) =
+  if (is_digit(byte))
+    Option(u32).Some { value = u32(byte) - 48 }
+  else if (is_letter(byte))
+    Option(u32).Some { value = u32(lower(byte)) - 87 }
+  else
+    Option(u32).None;

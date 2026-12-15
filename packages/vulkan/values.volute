@@ -20,5 +20,3 @@ main () {IO} = (
   print(fmt("{} {}\n", vulkan.error_out_of_date_khr.raw, vulkan.error_out_of_date_khr == vulkan.error_device_lost));
   print(fmt("{} {} {}\n", vulkan.queue_family_ignored, vulkan.whole_size, vulkan.max_memory_types))
 );
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

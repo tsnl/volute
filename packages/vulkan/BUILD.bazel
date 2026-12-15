@@ -38,10 +38,7 @@ cc_library(
         name = "write_" + entry,
         src = "generate.volute",
         entry = entry,
-        deps = [
-            "//packages/list",
-            "//packages/xml",
-        ],
+        deps = ["//packages/xml"],
     )
     for entry in [
         "module",

@@ -1,4 +1,10 @@
-export { List, Cell, empty, cons, of, is_empty, length, at, fold, map, keep, find, any, reversed, appended }
+export { List, Cell, empty, cons, of, to_span, is_empty, length, at, fold, map, keep, find, any, reversed, appended }
+
+import {
+  prelude.arc
+  prelude.core { Option, trap }
+  prelude.span
+}
 
 #
 # Public API
@@ -15,6 +21,12 @@ cons [T: Type] (head: T, tail: List(T)) List(T) = arc.new(Cell(T).Cons { head = 
 
 # The values of a span, in order.
 of [T: Type] (items: Span(T)) List(T) = of_before(items, span.len(items), empty(T));
+
+# The values as a span, in order.
+to_span [T: Type] (items: List(T)) Span(T) = match (arc.get(items)) {
+  Cell(T).Nil => span.empty(),
+  Cell(T).Cons { head } => span_from(items, span.alloc(length(items), head), 0),
+};
 
 is_empty [T: Type] (items: List(T)) bool = match (arc.get(items)) {
   Cell(T).Nil => true,
@@ -72,7 +84,13 @@ appended [T: Type] (first: List(T), second: List(T)) List(T) = fold(
 );
 
 #
-# From a span
+# From a span, and to one
 #
+# `into`, with the values of `items` from `index` on.
+span_from [T: Type] (items: List(T), into: Span(T), index: usize) Span(T) = match (arc.get(items)) {
+  Cell(T).Nil => into,
+  Cell(T).Cons { head, tail } => span_from(tail, span.set(into, index, head), index + 1),
+};
+
 # The values before `end`, and then `rest`.
 of_before [T: Type] (items: Span(T), end: usize, rest: List(T)) List(T) = if (end == 0) rest else of_before(items, end - 1, cons(items[end - 1], rest));

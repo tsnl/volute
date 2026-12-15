@@ -74,5 +74,3 @@ fd_loop (
     lm = item(eval_unary(from_span(cpu, span.set(base, i, orig - eps), dims)));
     fd_loop(cpu, dims, base, eps, span.set(grad_span, i, (lp - lm) / (2.0 * eps)), i + 1)
   );
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

@@ -35,5 +35,3 @@ main () {IO} = (
   swapped = swap(Pair(i32, Text) { first = 1, second = "one" });
   print(fmt("{} {}\n", swapped.first, swapped.second))
 );
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

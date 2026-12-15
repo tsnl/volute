@@ -14,8 +14,6 @@ unwrap [T: Type] (it: Box(T)) T = it.inner;
 
 pair [T: Type, U: Type] (_: Box(T), other: U) U = other;
 
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
-
 show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
 main () {IO} = (

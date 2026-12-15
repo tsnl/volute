@@ -557,7 +557,7 @@ class ParserTests(unittest.TestCase):
         bindings = ast_gen.lower_file(
             parser.parse(source.File(path, path.read_bytes().decode("utf-8")))
         ).bindings
-        self.assertEqual([b.name for b in bindings], ["main", "fibonacci", "print"])
+        self.assertEqual([b.name for b in bindings], ["main", "fibonacci"])
         with tempfile.TemporaryDirectory() as directory:
             bad = Path(directory) / "bad.volute"
             bad.write_text("f = lambda () => [;", encoding="utf-8")

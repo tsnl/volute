@@ -45,5 +45,3 @@ main () {IO} = (
 );
 
 expect (cond: bool) = if (cond) () else trap();
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

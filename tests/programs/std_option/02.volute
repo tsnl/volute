@@ -1,0 +1,7 @@
+# To unwrap what is not there ends the program.
+
+import {
+  std.option
+}
+
+main () {IO} = print(fmt("{}\n", option.unwrap(Option(i32).None)));

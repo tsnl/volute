@@ -17,8 +17,6 @@ impl _ = B(S) { name (_) = "b" };
 
 both [T: Type] (value: T) {a: A(T), b: B(T)} Text = text.concat(a.name(value), b.name(value));
 
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
-
 show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
 main () {IO} = (

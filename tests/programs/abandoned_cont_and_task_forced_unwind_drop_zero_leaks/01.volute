@@ -47,8 +47,6 @@ inner (mode: i32) {IO} i32 = (
 
 unrun_body (g: Held) {IO} = print(fmt("UNREACHABLE {}\n", held_id(g)));
 
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
-
 main () {IO} = (
   task.run(task.start(lambda () {IO} => unwind_body(0), task.default_stack_size));
   task.run(task.start(lambda () {IO} => unwind_body(1), task.default_stack_size));

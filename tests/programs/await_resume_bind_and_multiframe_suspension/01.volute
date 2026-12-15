@@ -31,8 +31,6 @@ deep_b (n: i32) {IO} i32 = (
   v * 2
 );
 
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
-
 main () {IO} = (
   w = Worker { seed = 5, label = fmt("hi{}", 7) };
   task.start(lambda () {IO} => work(w), task.default_stack_size):run()

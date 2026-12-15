@@ -8,8 +8,6 @@ impl _ = Convert(i32, i64) { convert (it) = i64(it) };
 
 convert [T: Type, To: Type] (it: T) {c: Convert(T, To)} To = c.convert(it);
 
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
-
 show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
 main () {IO} = (

@@ -1,0 +1,211 @@
+# `Text`: what the prelude's `text` has, and what is written with it. A place
+# in a text is a count of bytes from its start.
+
+export {
+  Text,
+  Display,
+  print,
+  len,
+  byte,
+  concat,
+  join,
+  join_span,
+  part,
+  drop,
+  starts_with,
+  ends_with,
+  find,
+  find_from,
+  contains,
+  before,
+  after,
+  trimmed,
+  split,
+  lines,
+  joined,
+  lower,
+  upper,
+  parse_int,
+  parse_base,
+  Builder,
+  builder,
+  put,
+  put_text,
+  put_char,
+  built,
+}
+
+import {
+  prelude.core { Option, trap }
+  prelude.text { Text, Display, print, len, byte, concat, join, join_span }
+  std.ascii
+  std.span
+}
+
+#
+# Public API
+#
+# The bytes of `it` from `start` up to `end`.
+part (it: Text, start: usize, end: usize) Text = Text { bytes = span.subspan(it.bytes, start, end - start) };
+
+# `it` without its first `count` bytes.
+drop (it: Text, count: usize) Text = part(it, count, len(it));
+
+starts_with (it: Text, prefix: Text) bool = len(it) >= len(prefix) and part(it, 0, len(prefix)) == prefix;
+
+ends_with (it: Text, suffix: Text) bool = len(it) >= len(suffix) and drop(it, len(it) - len(suffix)) == suffix;
+
+# Where `wanted` first is in `it`.
+find (it: Text, wanted: Text) Option(usize) = find_from(it, wanted, 0);
+
+# Where `wanted` first is in `it`, from `start` on.
+find_from (it: Text, wanted: Text, start: usize) Option(usize) =
+  if (start + len(wanted) > len(it))
+    Option(usize).None
+  else if (part(it, start, start + len(wanted)) == wanted)
+    Option(usize).Some { value = start }
+  else
+    find_from(it, wanted, start + 1);
+
+contains (it: Text, wanted: Text) bool = match (find(it, wanted)) {
+  Option(usize).Some => true,
+  Option(usize).None => false,
+};
+
+# What is before the first `separator`: all of `it`, where it has none.
+before (it: Text, separator: Text) Text = match (find(it, separator)) {
+  Option(usize).Some { value } => part(it, 0, value),
+  Option(usize).None => it,
+};
+
+# What is after the first `separator`: nothing, where `it` has none.
+after (it: Text, separator: Text) Text = match (find(it, separator)) {
+  Option(usize).Some { value } => drop(it, value + len(separator)),
+  Option(usize).None => "",
+};
+
+# `it` without the spaces, tabs and ends of lines at its start and its end.
+trimmed (it: Text) Text = (
+  start = spaces_end(it.bytes, 0);
+  part(it, start, spaces_start(it.bytes, len(it), start))
+);
+
+# What is between one `separator` and the next, and before the first and
+# after the last: one text more than `it` has separators. A separator has a
+# byte.
+split (it: Text, separator: Text) Span(Text) = if (len(separator) == 0) trap() else parts_from(span.alloc(count_from(it, separator, 0, 0) + 1, ""), 0, it, separator, 0);
+
+# The lines of `it`, each without the `\n` that ends it. The last needs none.
+lines (it: Text) Span(Text) = (
+  parts = split(it, "\n");
+  last = span.len(parts) - 1;
+  if (len(parts[last]) == 0) span.subspan(parts, 0, last) else parts
+);
+
+# The texts one after another, with `separator` between one and the next.
+joined (parts: Span(Text), separator: Text) Text =
+  if (span.len(parts) == 0)
+    ""
+  else join_span(
+    span.build(
+      2 * span.len(parts) - 1,
+      lambda (index: usize) => if (index % 2 == 0) parts[index / 2] else separator,
+    ),
+  );
+
+# `it` with each capital of ASCII as its small letter.
+lower (it: Text) Text = Text { bytes = span.map(it.bytes, ascii.lower) };
+
+upper (it: Text) Text = Text { bytes = span.map(it.bytes, ascii.upper) };
+
+# The whole number that `it` writes in base 10, after a `-` where it is below
+# zero. None where `it` is anything else, or the number is no `i64`.
+parse_int (it: Text) Option(i64) = (
+  is_negative = starts_with(it, "-");
+  match (parse_base(if (is_negative) drop(it, 1) else it, 10)) {
+    Option(u64).Some { value } =>
+      if (value < 9223372036854775808)
+        Option(i64).Some { value = if (is_negative) 0 - i64(value) else i64(value) }
+      else if (is_negative and value == 9223372036854775808)
+        Option(i64).Some { value = i64(value) }
+      else
+        Option(i64).None,
+    Option(u64).None => Option(i64).None,
+  }
+);
+
+# The number that the digits `it` write in `base`, of up to 36, where the
+# letters count from 10. None where `it` is empty or has anything else in it,
+# or the number is no `u64`.
+parse_base (it: Text, base: u64) Option(u64) = if (len(it) == 0) Option(u64).None else parsed_from(it.bytes, 0, base, 0);
+
+#
+# Writing
+#
+# A text being written: bytes put one after another, into room that grows
+# when it is full.
+Builder = struct { bytes: Span(u8), len: usize };
+
+# A text with nothing written yet, and room for `room` bytes.
+builder (room: usize) Builder = Builder { bytes = span.alloc(room, 0), len = 0 };
+
+put (out: Builder, byte: u8) Builder = match (if (out.len < span.len(out.bytes)) out else grown(out)) {
+  Builder { bytes, len } => Builder { bytes = span.set(bytes, len, byte), len = len + 1 },
+};
+
+put_text (out: Builder, it: Text) Builder = span.fold(it.bytes, out, put);
+
+# The character numbered `code`, as UTF-8.
+put_char (out: Builder, code: u32) Builder =
+  if (code < 128)
+    put(out, u8(code))
+  else if (code < 2048)
+    put(put(out, u8(192 | code >> 6)), continuation(code))
+  else if (code < 65536)
+    put(put(put(out, u8(224 | code >> 12)), continuation(code >> 6)), continuation(code))
+  else put(
+    put(put(put(out, u8(240 | code >> 18)), continuation(code >> 12)), continuation(code >> 6)),
+    continuation(code),
+  );
+
+# What was written.
+built (out: Builder) Text = Text { bytes = span.subspan(out.bytes, 0, out.len) };
+
+grown (out: Builder) Builder = Builder {
+  bytes = span.build(2 * out.len + 16, lambda (index: usize) => if (index < out.len) out.bytes[index] else 0),
+  len = out.len,
+};
+
+continuation (code: u32) u8 = u8(128 | code & 63);
+
+#
+# Scanning
+#
+spaces_end (bytes: Span(u8), at: usize) usize = if (at < span.len(bytes) and ascii.is_space(bytes[at])) spaces_end(bytes, at + 1) else at;
+
+spaces_start (bytes: Span(u8), end: usize, start: usize) usize = if (end > start and ascii.is_space(bytes[end - 1])) spaces_start(bytes, end - 1, start) else end;
+
+# How many times `separator` is in `it` from `start` on, and `count` more.
+count_from (it: Text, separator: Text, start: usize, count: usize) usize = match (find_from(it, separator, start)) {
+  Option(usize).Some { value } => count_from(it, separator, value + len(separator), count + 1),
+  Option(usize).None => count,
+};
+
+parts_from (parts: Span(Text), index: usize, it: Text, separator: Text, start: usize) Span(Text) = match (find_from(it, separator, start)) {
+  Option(usize).Some { value } => parts_from(
+    span.set(parts, index, part(it, start, value)),
+    index + 1,
+    it,
+    separator,
+    value + len(separator),
+  ),
+  Option(usize).None => span.set(parts, index, drop(it, start)),
+};
+
+parsed_from (digits: Span(u8), index: usize, base: u64, so_far: u64) Option(u64) =
+  if (index >= span.len(digits))
+    Option(u64).Some { value = so_far }
+  else match (ascii.digit(digits[index])) {
+    Option(u32).Some { value } => if (u64(value) >= base or so_far > (18446744073709551615 - u64(value)) / base) Option(u64).None else parsed_from(digits, index + 1, base, so_far * base + u64(value)),
+    Option(u32).None => Option(u64).None,
+  };

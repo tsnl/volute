@@ -17,5 +17,3 @@ get [T: Type] (box: Box(T)) T = box.value;
 keep [T: Type, U: Type] (_: Box(T), other: U) U = other;
 
 identity [T: Type] (value: T) T = value;
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

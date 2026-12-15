@@ -16,6 +16,4 @@ never_body () {IO} = (
   print(fmt("UNREACHABLE {} {} {}\n", x, guard_id(g), label))
 );
 
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
-
 main () {IO} = task.run(task.start(never_body, task.default_stack_size));

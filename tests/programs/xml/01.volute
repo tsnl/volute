@@ -1,7 +1,7 @@
 # XML read into a tree: elements, attributes, text and what stands for it.
 
 import {
-  list
+  std.list
   xml
 }
 
@@ -35,5 +35,3 @@ written (value: Option(Text)) Text = match (value) {
   Option(Text).Some { value } => value,
   Option(Text).None => "none",
 };
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

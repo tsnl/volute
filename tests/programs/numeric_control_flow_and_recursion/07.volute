@@ -1,5 +1,3 @@
 value () i32 = if (true or (1 / 0 == 0)) 7 else 9;
 
 main () {IO} = print(fmt("{}\n", value()));
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

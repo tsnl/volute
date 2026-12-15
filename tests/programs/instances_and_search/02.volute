@@ -33,5 +33,3 @@ main () {IO} = (
   print(fmt("{}\n", compare(Grade { points = 3 }, Grade { points = 1 })));
   print(fmt("{}\n", same(Grade { points = 3 }, Grade { points = 3 })))
 );
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

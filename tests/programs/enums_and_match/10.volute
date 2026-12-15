@@ -20,5 +20,3 @@ value () i32 = match (Point { x = 4, y = 5 }) {
 };
 
 main () {IO} = print(fmt("{}\n", value()));
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

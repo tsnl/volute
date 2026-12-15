@@ -1,0 +1,49 @@
+# `Result(T, Why)`: what is done with a value, or why there is none.
+
+export { is_ok, unwrap, unwrap_or, map, map_error, then }
+
+import {
+  prelude.core { Result, trap }
+}
+
+is_ok [T: Type, Why: Type] (it: Result(T, Why)) bool = match (it) {
+  Result(T, Why).Ok => true,
+  Result(T, Why).Err => false,
+};
+
+# The value. An error ends the program.
+unwrap [T: Type, Why: Type] (it: Result(T, Why)) T = match (it) {
+  Result(T, Why).Ok { value } => value,
+  Result(T, Why).Err => trap(),
+};
+
+# The value, or `fallback` for an error.
+unwrap_or [T: Type, Why: Type] (it: Result(T, Why), fallback: T) T = match (it) {
+  Result(T, Why).Ok { value } => value,
+  Result(T, Why).Err => fallback,
+};
+
+# What `f` gives for the value, where there is one.
+map [T: Type, U: Type, Why: Type, E: Type] (it: Result(T, Why), f: Fn (value: T) {E} U) {E} Result(U, Why) = match (it) {
+  Result(T, Why).Ok { value } => Result(U, Why).Ok { value = f(value) },
+  Result(T, Why).Err { error } => Result(U, Why).Err { error = error },
+};
+
+# What `f` gives for the error, where there is one.
+map_error [T: Type, Why: Type, Other: Type, E: Type] (
+  it: Result(T, Why),
+  f: Fn (error: Why) {E} Other,
+) {E} Result(T, Other) = match (it) {
+  Result(T, Why).Ok { value } => Result(T, Other).Ok { value = value },
+  Result(T, Why).Err { error } => Result(T, Other).Err { error = f(error) },
+};
+
+# What `f` gives for the value, which may itself be an error: the first error
+# of a run of steps ends it.
+then [T: Type, U: Type, Why: Type, E: Type] (
+  it: Result(T, Why),
+  f: Fn (value: T) {E} Result(U, Why),
+) {E} Result(U, Why) = match (it) {
+  Result(T, Why).Ok { value } => f(value),
+  Result(T, Why).Err { error } => Result(U, Why).Err { error = error },
+};

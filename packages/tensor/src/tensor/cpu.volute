@@ -1,6 +1,7 @@
 export { Cpu, CpuTensor, contiguous, to_span, item, at, allclose }
 
 import {
+  std.math
   tensor { Tensor, TensorContext }
   tensor.shape { shape_numel, contiguous_strides, is_contiguous, broadcast, broadcast_strides, matmul_shape, swap_axes, swap_strides, replace_axis }
 }
@@ -493,10 +494,10 @@ flat_offset_loop (rem: usize, shape: Span(usize), strides: Span(i64), i: usize, 
 
 apply_unary (x: f32, op: UnaryOp) f32 = match (op) {
   UnaryOp.Neg => -x,
-  UnaryOp.Exp => math_exp(x),
-  UnaryOp.Log => math_log(x),
-  UnaryOp.Sqrt => math_sqrt(x),
-  UnaryOp.Tanh => math_tanh(x),
+  UnaryOp.Exp => math.expf(x),
+  UnaryOp.Log => math.logf(x),
+  UnaryOp.Sqrt => math.sqrtf(x),
+  UnaryOp.Tanh => math.tanhf(x),
   UnaryOp.Relu => if (x > 0.0) x else 0.0,
 };
 
@@ -539,14 +540,3 @@ format_items (
   next = span.set(span.set(parts, i * 2 + 1, item_text), i * 2 + 2, sep);
   if (i + 1 >= count) next else format_items(t, dim, pos, stride, count, i + 1, next)
 );
-
-#
-# libm
-#
-math_exp = extern Fn (x: f32) f32 from "expf";
-
-math_log = extern Fn (x: f32) f32 from "logf";
-
-math_sqrt = extern Fn (x: f32) f32 from "sqrtf";
-
-math_tanh = extern Fn (x: f32) f32 from "tanhf";

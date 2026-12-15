@@ -21,8 +21,6 @@ impl _ [A: Type, B: Type] {a: Add(A, A, A), c: Convert(B, A)} = Feed(Holder(A), 
 
 feed [S: Type, T: Type] (it: S, item: T) {f: Feed(S, T)} i64 = f.feed(it, item);
 
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
-
 show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
 main () {IO} = (

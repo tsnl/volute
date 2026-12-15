@@ -3,6 +3,7 @@
 # triangle, and `copied` fills it from the host by way of another picture.
 
 import {
+  std.span
   vulkan
   vulkan { check }
 }
@@ -233,31 +234,31 @@ open_from (physical_devices: Span(vulkan.PhysicalDevice), index: usize, traces: 
     trap()
   else if (!vulkan.get_physical_device_dynamic_rendering_features(physical_devices[index]).dynamic_rendering)
     open_from(physical_devices, index + 1, traces)
-  else match (graphics_family(vulkan.get_physical_device_queue_family_properties(physical_devices[index]), 0)) {
-    Option(u32).None => open_from(physical_devices, index + 1, traces),
-    Option(u32).Some { value } => open_device(physical_devices[index], value, traces),
+  else match (graphics_family(vulkan.get_physical_device_queue_family_properties(physical_devices[index]))) {
+    Option(usize).None => open_from(physical_devices, index + 1, traces),
+    Option(usize).Some { value } => open_device(physical_devices[index], u32(value), traces),
   };
 
-graphics_family (families: Span(vulkan.QueueFamilyProperties), index: usize) Option(u32) =
-  if (index >= span.len(families))
-    Option(u32).None
-  else if (vulkan.has(families[index].queue_flags, vulkan.queue_graphics))
-    Option(u32).Some { value = u32(index) }
-  else
-    graphics_family(families, index + 1);
+graphics_family (families: Span(vulkan.QueueFamilyProperties)) Option(usize) = span.position(
+  families,
+  lambda (it: vulkan.QueueFamilyProperties) => vulkan.has(it.queue_flags, vulkan.queue_graphics),
+);
 
 # A device asks for what it uses in its `next`: rendering without a render
 # pass, the barriers of synchronization2, and for rays the three features of
 # ray tracing. Where the driver has one layout for every use of an image, it
 # asks for that too.
 open_device (physical_device: vulkan.PhysicalDevice, queue_family: u32, traces: bool) {IO} Gpu = (
-  unifies = is_named(check(vulkan.enumerate_device_extension_properties(physical_device, "")), unified_image_layouts, 0);
+  unifies = span.any(
+    check(vulkan.enumerate_device_extension_properties(physical_device, "")),
+    lambda (it: vulkan.ExtensionProperties) => it.extension_name == unified_image_layouts,
+  );
   device = check(
     vulkan.create_device(
       physical_device,
       vulkan.DeviceCreateInfo {
-        next = joined(
-          joined(array.span([dynamic_rendering, synchronization]), if (traces) array.span(ray_features) else vulkan.absent()),
+        next = span.appended(
+          span.appended(array.span([dynamic_rendering, synchronization]), if (traces) array.span(ray_features) else vulkan.absent()),
           if (unifies) vulkan.only(one_layout) else vulkan.absent(),
         ),
         flags = vulkan.none(),
@@ -269,7 +270,7 @@ open_device (physical_device: vulkan.PhysicalDevice, queue_family: u32, traces: 
           },
         ),
         enabled_layer_names = vulkan.absent(),
-        enabled_extension_names = joined(
+        enabled_extension_names = span.appended(
           if (traces) array.span(ray_extensions) else vulkan.absent(),
           if (unifies) vulkan.only(unified_image_layouts) else vulkan.absent(),
         ),
@@ -284,14 +285,6 @@ open_device (physical_device: vulkan.PhysicalDevice, queue_family: u32, traces: 
     queue_family = queue_family,
   }
 );
-
-is_named (extensions: Span(vulkan.ExtensionProperties), name: Text, index: usize) bool =
-  if (index >= span.len(extensions))
-    false
-  else if (extensions[index].extension_name == name)
-    true
-  else
-    is_named(extensions, name, index + 1);
 
 Feature = vulkan.DeviceCreateInfoNext;
 
@@ -1148,21 +1141,3 @@ region (table: Table, group: u64) vulkan.StridedDeviceAddressRegionKHR = vulkan.
   stride = table.stride,
   size = table.stride,
 };
-
-#
-# Spans, and printing
-#
-# One span after another.
-joined [T: Type] (first: Span(T), second: Span(T)) Span(T) = if (span.len(first) == 0) second else joined_into(first, second, span.alloc(span.len(first) + span.len(second), first[0]), 0);
-
-joined_into [T: Type] (first: Span(T), second: Span(T), into: Span(T), index: usize) Span(T) =
-  if (index >= span.len(into))
-    into
-  else joined_into(
-    first,
-    second,
-    span.set(into, index, if (index < span.len(first)) first[index] else second[index - span.len(first)]),
-    index + 1,
-  );
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";
