@@ -83,7 +83,7 @@ buffer and each step:
 %0 = param 0 of 6
 %1 = param 1 of 6
 %2 = made of 4
-%2 <- sum along 1 of mul(%0+0[3, 1, 0], %1+0[0, 2, 1]) over [2, 3, 2]
+%2 <- sum of 3 along 1 of mul(%0+0[3, 1, 0], %1+0[0, 2, 1]) over [2, 1, 2]
 ```
 
 `graph.cpu.run(program, params)` runs a program on the host, where `params`

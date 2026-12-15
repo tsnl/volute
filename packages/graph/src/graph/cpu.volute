@@ -2,7 +2,7 @@ export { run }
 
 import {
   graph { Tensor, Data, Kind, Host, scalar, numbers, length, kind_of }
-  graph.program { Program, Buffer, Source, View, Step, Folding, Expr, gathered, word_from, is_given }
+  graph.program { Program, Buffer, Source, View, Step, Folding, Expr, checked_params, outputs_from, word_from }
   graph.shape { numel, strides }
   std.result
   std.span
@@ -21,10 +21,7 @@ run (program: Program, params: Span(Tensor)) Result(Span(Tensor), Text) = result
     given(program, params),
     lambda (so_far: Result(Span(Data), Text), step: Step) => result.then(so_far, lambda (filled: Span(Data)) => after(filled, step)),
   ),
-  lambda (filled: Span(Data)) => span.map(
-    program.outputs,
-    lambda (view: View) => Tensor { dims = view.dims, data = gathered(filled[view.buffer], view) },
-  ),
+  lambda (filled: Span(Data)) => outputs_from(program, lambda (buffer: usize) => filled[buffer]),
 );
 
 #
@@ -32,28 +29,26 @@ run (program: Program, params: Span(Tensor)) Result(Span(Tensor), Text) = result
 #
 # The numbers of each buffer before any step: those of a param and of a
 # constant, and none yet of one that a step fills.
-given (program: Program, params: Span(Tensor)) Result(Span(Data), Text) =
-  if (is_given(program, params)) Result(Span(Data), Text).Ok {
-    value = span.map(
-      program.buffers,
-      lambda (buffer: Buffer) => match (buffer.source) {
-        Source.Param { slot } => params[slot].data,
-        Source.Const { values } => values,
-        Source.Made => Data.F32 { values = span.empty() },
-      },
-    ),
-  } else Result(Span(Data), Text).Err {
-    error = "a program is given a tensor of the kind and size of each of its params",
-  };
+given (program: Program, params: Span(Tensor)) Result(Span(Data), Text) = result.map(
+  checked_params(program, params),
+  lambda (params: Span(Tensor)) => span.map(
+    program.buffers,
+    lambda (buffer: Buffer) => match (buffer.source) {
+      Source.Param { slot } => params[slot].data,
+      Source.Const { values } => values,
+      Source.Made => Data.F32 { values = span.empty() },
+    },
+  ),
+);
 
 #
 # Steps
 #
 # The buffers after `step`.
 after (filled: Span(Data), step: Step) Result(Span(Data), Text) = match (step) {
-  Step.Kernel { buffer, domain, loads, expr, fold } =>
+  Step.Kernel { buffer, grid, loads, expr, fold } =>
     if (span.all(loads, lambda (view: View) => kind_of(filled[view.buffer]) == Kind.F32)) Result(Span(Data), Text).Ok {
-      value = span.set(filled, buffer, Data.F32 { values = worked(filled, domain, loads, expr, fold) }),
+      value = span.set(filled, buffer, Data.F32 { values = worked(filled, grid, loads, expr, fold) }),
     } else Result(Span(Data), Text).Err {
       error = "numbers that are not f32 are moved on a GPU alone",
     },
@@ -76,7 +71,7 @@ Site = struct { sources: Span(Span(f32)), loads: Span(View), dims: Span(usize), 
 
 worked (
   filled: Span(Data),
-  domain: Span(usize),
+  grid: Span(usize),
   loads: Span(View),
   expr: Expr,
   fold: Option(Folding),
@@ -84,14 +79,13 @@ worked (
   sources = span.map(loads, lambda (view: View) => numbers(filled[view.buffer]));
   match (fold) {
     Option(Folding).None => (
-      number = evaluated(expr, Site { sources = sources, loads = loads, dims = domain, steps = strides(domain), axis = 0 });
-      span.build(numel(domain), lambda (index: usize) => number(index, 0))
+      number = evaluated(expr, Site { sources = sources, loads = loads, dims = grid, steps = strides(grid), axis = 0 });
+      span.build(numel(grid), lambda (index: usize) => number(index, 0))
     ),
     Option(Folding).Some { value = folding } => (
-      dims = span.set(domain, folding.axis, 1);
-      number = evaluated(expr, Site { sources = sources, loads = loads, dims = dims, steps = strides(dims), axis = folding.axis });
+      number = evaluated(expr, Site { sources = sources, loads = loads, dims = grid, steps = strides(grid), axis = folding.axis });
       step = scalar(folding.f.step).apply;
-      span.build(numel(dims), lambda (index: usize) => folded_from(step, number, index, domain[folding.axis], 0, folding.f.start))
+      span.build(numel(grid), lambda (index: usize) => folded_from(step, number, index, folding.extent, 0, folding.f.start))
     ),
   }
 );

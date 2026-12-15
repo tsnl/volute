@@ -2,7 +2,7 @@ export { Gpu, open, Operator, Bound, Recorded, Compiled, compile, run, memory_ty
 
 import {
   graph { Tensor, Data, Kind }
-  graph.program { Program, Buffer, Source, View, Step, is_given, gathered }
+  graph.program { Program, Buffer, Source, View, Step, checked_params, outputs_from }
   graph.shape { numel }
   graph.spirv
   std.result
@@ -98,10 +98,9 @@ compile (gpu: Gpu, program: Program, operators: Span(Operator)) {IO} Result(Comp
 
 # What the program gives for `params`, each the tensor of the param of its
 # place: every step in one command buffer, in order.
-run (compiled: Compiled, params: Span(Tensor)) {IO} Result(Span(Tensor), Text) =
-  if (!is_given(compiled.program, params))
-    Result(Span(Tensor), Text).Err { error = "a program is given a tensor of the kind and size of each of its params" }
-  else (
+run (compiled: Compiled, params: Span(Tensor)) {IO} Result(Span(Tensor), Text) = result.map(
+  checked_params(compiled.program, params),
+  lambda (params: Span(Tensor)) {IO} => (
     span.each(
       compiled.held,
       lambda (held: Held) {IO} => match (held.source) {
@@ -142,13 +141,9 @@ run (compiled: Compiled, params: Span(Tensor)) {IO} Result(Span(Tensor), Text) =
       ),
     );
     check(vulkan.queue_wait_idle(compiled.gpu.queue));
-    Result(Span(Tensor), Text).Ok {
-      value = span.map(
-        compiled.program.outputs,
-        lambda (view: View) {IO} => Tensor { dims = view.dims, data = gathered(read(compiled.gpu, compiled.held[view.buffer]), view) },
-      ),
-    }
-  );
+    outputs_from(compiled.program, lambda (buffer: usize) {IO} => read(compiled.gpu, compiled.held[buffer]))
+  ),
+);
 
 # The first memory type among `allowed` that is all of `wanted`.
 memory_type (gpu: Gpu, allowed: u32, wanted: vulkan.MemoryPropertyFlags) u32 = memory_type_from(
@@ -303,10 +298,10 @@ Stage = enum {
 };
 
 stage (gpu: Gpu, held: Span(Held), step: Step, operators: Span(Operator)) {IO} Result(Stage, Text) = match (step) {
-  Step.Kernel { buffer, domain, loads, expr, fold } => Result(Stage, Text).Ok {
+  Step.Kernel { buffer, grid, loads, expr, fold } => Result(Stage, Text).Ok {
     value = kernel(
       gpu,
-      spirv.kernel(domain, loads, expr, fold),
+      spirv.kernel(grid, loads, expr, fold),
       span.appended(span.map(loads, lambda (view: View) => held[view.buffer]), vulkan.only(held[buffer])),
       held[buffer].words,
     ),

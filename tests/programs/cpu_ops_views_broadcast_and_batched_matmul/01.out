@@ -8,7 +8,7 @@ true
 %0 = const of 12
 %1 = const of 6
 %2 = made of 8
-%2 <- sum along 2 of mul(%0+0[6, 3, 1, 0], %1+0[0, 0, 2, 1]) over [2, 2, 3, 2]
+%2 <- sum of 3 along 2 of mul(%0+0[6, 3, 1, 0], %1+0[0, 0, 2, 1]) over [2, 2, 1, 2]
 %0 = const of 6
 %1 = made of 6
 %2 = made of 6

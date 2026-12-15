@@ -1,4 +1,4 @@
-export { Program, Buffer, Source, View, Step, Folding, Expr, of, is_dense, is_given, gathered, word_from, shown }
+export { Program, Buffer, Source, View, Step, Folding, Expr, of, checked_params, outputs_from, word_from, shown }
 
 import {
   graph { Value, Node, Op, Fold, Function, Custom, Kind, Data, Tensor, look, scalar, fold_of, length, kind_of }
@@ -30,18 +30,20 @@ Source = enum { Param { slot: usize }, Const { values: Data }, Made };
 # at `offset`, and `pitch` of each axis times the index along it. An axis of
 # pitch 0 repeats one number. A value that only places numbers otherwise is a
 # view of the buffer they are in, and copies nothing.
+derive(Eq)
 View = struct { buffer: usize, offset: usize, dims: Span(usize), pitch: Span(usize) };
 
 Step = enum {
-  # `expr` at each place of the shape `domain`, into `buffer`: a function of
-  # numbers and all that it is of are one step. Where `fold` says, the
-  # places along its axis are folded into one.
-  Kernel { buffer: usize, domain: Span(usize), loads: Span(View), expr: Expr, fold: Option(Folding) },
+  # `expr` at each place of `grid`, into `buffer`: a function of numbers and
+  # all that it is of are one step. Where `fold` says, each place is `expr`
+  # at each place along its axis, folded into one.
+  Kernel { buffer: usize, grid: Span(usize), loads: Span(View), expr: Expr, fold: Option(Folding) },
   # What an operator of the program's own makes of whole buffers.
   Custom { buffer: usize, dims: Span(usize), op: Custom, inputs: Span(View) },
 };
 
-Folding = struct { f: Fold, axis: usize };
+# `extent` places along `axis`, folded into one by `f`.
+Folding = struct { f: Fold, axis: usize, extent: usize };
 
 # A number at a place: the one that the view `input` of the step has there, a
 # number that is the same everywhere, or a function of others.
@@ -49,54 +51,43 @@ Expr = enum { Load { input: usize }, Number { value: f32 }, Apply { f: Function,
 
 # The program that works out `outputs`.
 of (outputs: Span(Value)) Program = (
-  start = Lowering {
-    buffers = list.empty(Buffer),
-    count = 0,
-    steps = list.empty(Step),
-    views = the(Map(Value, View), map.empty()),
-    uses = span.fold(outputs, the(Map(Value, usize), map.empty()), counted),
-  };
-  done = span.fold(
+  done = threaded(
+    Lowering {
+      buffers = list.empty(Buffer),
+      count = 0,
+      steps = list.empty(Step),
+      views = the(Map(Value, View), map.empty()),
+      uses = span.fold(outputs, the(Map(Value, usize), map.empty()), counted),
+    },
     outputs,
-    With(List(View)) { state = start, it = list.empty(View) },
-    lambda (so_far: With(List(View)), value: Value) => (
-      viewed = view_of(so_far.state, value);
-      With(List(View)) { state = viewed.state, it = list.cons(viewed.it, so_far.it) }
-    ),
+    view_of,
   );
   Program {
     buffers = list.to_span(list.reversed(done.state.buffers)),
     steps = list.to_span(list.reversed(done.state.steps)),
-    outputs = list.to_span(list.reversed(done.it)),
+    outputs = done.it,
   }
 );
 
-# Whether the numbers of a view are one after another in its buffer.
-is_dense (view: View) bool = view.pitch == strides(view.dims);
+# `params`, where it has a tensor of the kind and size of each param.
+checked_params (program: Program, params: Span(Tensor)) Result(Span(Tensor), Text) =
+  if (span.all(
+    program.buffers,
+    lambda (buffer: Buffer) => match (buffer.source) {
+      Source.Param { slot } => slot < span.len(params) and length(params[slot].data) == buffer.words and kind_of(params[slot].data) == buffer.kind,
+      _ => true,
+    },
+  ))
+    Result(Span(Tensor), Text).Ok { value = params }
+  else Result(Span(Tensor), Text).Err {
+    error = "a program is given a tensor of the kind and size of each of its params",
+  };
 
-# Whether `params` has a tensor of the kind and size of each param.
-is_given (program: Program, params: Span(Tensor)) bool = span.all(
-  program.buffers,
-  lambda (buffer: Buffer) => match (buffer.source) {
-    Source.Param { slot } => slot < span.len(params) and length(params[slot].data) == buffer.words and kind_of(params[slot].data) == buffer.kind,
-    _ => true,
-  },
+# What the program gives, once `filled` has the numbers of each buffer.
+outputs_from [E: Type] (program: Program, filled: Pi (buffer: usize) {E} Data) {E} Span(Tensor) = span.map(
+  program.outputs,
+  lambda (view: View) {E} => Tensor { dims = view.dims, data = gathered(filled(view.buffer), view) },
 );
-
-# The numbers that `view` has of `data`, one after another.
-gathered (data: Data, view: View) Data = match (data) {
-  Data.F32 { values } => Data.F32 { values = gathered_of(values, view) },
-  Data.I32 { values } => Data.I32 { values = gathered_of(values, view) },
-  Data.U32 { values } => Data.U32 { values = gathered_of(values, view) },
-};
-
-gathered_of [T: Type] (values: Span(T), view: View) Span(T) =
-  if (view.offset == 0 and is_dense(view) and span.len(values) == numel(view.dims))
-    values
-  else (
-    steps = strides(view.dims);
-    span.build(numel(view.dims), lambda (index: usize) => values[word_from(view, view.dims, steps, index, 0, view.offset)])
-  );
 
 # Where in its buffer `view` has the number at the place `index` of a grid of
 # the shape `dims`, which passes over `steps` numbers along each axis.
@@ -119,6 +110,54 @@ shown (program: Program) Text = text.joined(
 );
 
 #
+# Views
+#
+# Whether the numbers of a view are one after another in its buffer.
+is_dense (view: View) bool = view.pitch == strides(view.dims);
+
+# Whether a view is all of its buffer, in order.
+is_whole (view: View) bool = view.offset == 0 and is_dense(view);
+
+# The numbers that `view` has of `data`, one after another.
+gathered (data: Data, view: View) Data = match (data) {
+  Data.F32 { values } => Data.F32 { values = gathered_of(values, view) },
+  Data.I32 { values } => Data.I32 { values = gathered_of(values, view) },
+  Data.U32 { values } => Data.U32 { values = gathered_of(values, view) },
+};
+
+gathered_of [T: Type] (values: Span(T), view: View) Span(T) =
+  if (is_whole(view) and span.len(values) == numel(view.dims))
+    values
+  else (
+    steps = strides(view.dims);
+    span.build(numel(view.dims), lambda (index: usize) => values[word_from(view, view.dims, steps, index, 0, view.offset)])
+  );
+
+# The view of a value that places the numbers of `under` otherwise. A
+# reshape is of a dense view.
+view_after (op: Op, under: View, dims: Span(usize)) View = View {
+  buffer = under.buffer,
+  offset = match (op) {
+    Op.Slice { axis, start } => under.offset + start * under.pitch[axis],
+    _ => under.offset,
+  },
+  dims = dims,
+  pitch = match (op) {
+    Op.Reshape => strides(dims),
+    Op.Transpose { first, second } => swapped(under.pitch, first, second),
+    Op.Broadcast => stretched_pitch(under, dims),
+    _ => under.pitch,
+  },
+};
+
+# The pitch of `under` stretched to the shape `dims`: 0 along an axis that it
+# does not have, or is stretched along.
+stretched_pitch (under: View, dims: Span(usize)) Span(usize) = span.build(
+  span.len(dims),
+  lambda (axis: usize) usize => if (stretched_at(under.dims, dims, axis)) 0 else under.pitch[axis + span.len(under.dims) - span.len(dims)],
+);
+
+#
 # Lowering
 #
 # What has been lowered so far: buffers and steps, the last first, the view
@@ -131,8 +170,22 @@ Lowering = struct {
   uses: Map(Value, usize),
 };
 
-# Something made, and what was lowered to make it.
-With (T: Type) = struct { state: Lowering, it: T };
+# Something made, and the state after making it.
+With (S: Type, T: Type) = struct { state: S, it: T };
+
+# What `f` makes of each of `items`, in order, each from the state that the
+# one before it left.
+threaded [S: Type, T: Type, U: Type] (state: S, items: Span(T), f: Pi (state: S, item: T) With(S, U)) With(S, Span(U)) = (
+  done = span.fold(
+    items,
+    With(S, List(U)) { state = state, it = list.empty(U) },
+    lambda (so_far: With(S, List(U)), item: T) => (
+      one = f(so_far.state, item);
+      With(S, List(U)) { state = one.state, it = list.cons(one.it, so_far.it) }
+    ),
+  );
+  With(S, Span(U)) { state = done.state, it = list.to_span(list.reversed(done.it)) }
+);
 
 counted (uses: Map(Value, usize), value: Value) Map(Value, usize) = (
   before = option.unwrap_or(map.get(uses, value), 0);
@@ -140,197 +193,138 @@ counted (uses: Map(Value, usize), value: Value) Map(Value, usize) = (
   if (before > 0) now else span.fold(look(value).inputs, now, counted)
 );
 
-view_of (state: Lowering, value: Value) With(View) = match (map.get(state.views, value)) {
-  Option(View).Some { value = view } => With(View) { state = state, it = view },
+view_of (state: Lowering, value: Value) With(Lowering, View) = match (map.get(state.views, value)) {
+  Option(View).Some { value = view } => With(Lowering, View) { state = state, it = view },
   Option(View).None => match (made_view(state, value)) {
-    With(View) { state = Lowering { buffers, count, steps, views, uses }, it } => With(View) {
+    With(Lowering, View) { state = Lowering { buffers, count, steps, views, uses }, it } => With(Lowering, View) {
       state = Lowering { buffers = buffers, count = count, steps = steps, views = map.put(views, value, it), uses = uses },
       it = it,
     },
   },
 };
 
-made_view (state: Lowering, value: Value) With(View) = (
+made_view (state: Lowering, value: Value) With(Lowering, View) = (
   it = look(value);
   match (it.op) {
-    Op.Param { slot } => fresh(state, it, Source.Param { slot = slot }),
-    Op.Const { values } => fresh(state, it, Source.Const { values = values }),
-    Op.Reshape => (
-      under = view_of(state, it.inputs[0]);
-      dense = if (is_dense(under.it)) under else copied(under.state, under.it, it.kind);
-      With(View) {
-        state = dense.state,
-        it = View { buffer = dense.it.buffer, offset = dense.it.offset, dims = it.shape, pitch = strides(it.shape) },
-      }
-    ),
-    Op.Transpose { first, second } => (
-      under = view_of(state, it.inputs[0]);
-      With(View) {
-        state = under.state,
-        it = View { buffer = under.it.buffer, offset = under.it.offset, dims = it.shape, pitch = swapped(under.it.pitch, first, second) },
-      }
-    ),
-    Op.Broadcast => (
-      under = view_of(state, it.inputs[0]);
-      With(View) {
-        state = under.state,
-        it = View { buffer = under.it.buffer, offset = under.it.offset, dims = it.shape, pitch = stretched_pitch(under.it, it.shape) },
-      }
-    ),
-    Op.Slice { axis, start } => (
-      under = view_of(state, it.inputs[0]);
-      With(View) {
-        state = under.state,
-        it = View { buffer = under.it.buffer, offset = under.it.offset + start * under.it.pitch[axis], dims = it.shape, pitch = under.it.pitch },
-      }
+    Op.Param { slot } => added(state, it, Source.Param { slot = slot }),
+    Op.Const { values } => added(state, it, Source.Const { values = values }),
+    Op.Fill => kernel(computed(fusing(state), value), it, Option(Folding).None),
+    Op.Map => kernel(computed(fusing(state), value), it, Option(Folding).None),
+    Op.Reduce { f, axis } => kernel(
+      expr_of(fusing(state), it.inputs[0]),
+      it,
+      Option(Folding).Some { value = Folding { f = fold_of(f), axis = axis, extent = look(it.inputs[0]).shape[axis] } },
     ),
     Op.Custom { op } => (
-      inputs = span.fold(
-        it.inputs,
-        With(List(View)) { state = state, it = list.empty(View) },
-        lambda (so_far: With(List(View)), input: Value) => (
-          whole = whole_view(so_far.state, input);
-          With(List(View)) { state = whole.state, it = list.cons(whole.it, so_far.it) }
-        ),
-      );
-      made = fresh(inputs.state, it, Source.Made);
-      With(View) {
-        state = with_step(
-          made.state,
-          Step.Custom { buffer = made.it.buffer, dims = it.shape, op = op, inputs = list.to_span(list.reversed(inputs.it)) },
-        ),
-        it = made.it,
-      }
+      inputs = threaded(state, it.inputs, whole_view);
+      made_by(
+        inputs.state,
+        it.shape,
+        it.kind,
+        lambda (buffer: usize) Step => Step.Custom { buffer = buffer, dims = it.shape, op = op, inputs = inputs.it },
+      )
     ),
-    _ => kernel(state, it),
+    _ => (
+      under = view_of(state, it.inputs[0]);
+      ready = if (it.op != Op.Reshape or is_dense(under.it)) under else copied(under.state, under.it, it.kind);
+      With(Lowering, View) { state = ready.state, it = view_after(it.op, ready.it, it.shape) }
+    ),
   }
-);
-
-# The pitch of `under` stretched to the shape `dims`: 0 along an axis that it
-# does not have, or is stretched along.
-stretched_pitch (under: View, dims: Span(usize)) Span(usize) = span.build(
-  span.len(dims),
-  lambda (axis: usize) usize => if (stretched_at(under.dims, dims, axis)) 0 else under.pitch[axis + span.len(under.dims) - span.len(dims)],
 );
 
 # A view of `value` that is all of a buffer, in order.
-whole_view (state: Lowering, value: Value) With(View) = (
+whole_view (state: Lowering, value: Value) With(Lowering, View) = (
   under = view_of(state, value);
-  if (under.it.offset == 0 and is_dense(under.it)) under else copied(under.state, under.it, look(value).kind)
+  if (is_whole(under.it)) under else copied(under.state, under.it, look(value).kind)
 );
 
 # A buffer of the numbers of `view`, one after another.
-copied (state: Lowering, view: View, kind: Kind) With(View) = (
-  made = added(state, Buffer { words = numel(view.dims), kind = kind, source = Source.Made }, view.dims);
-  With(View) {
-    state = with_step(
-      made.state,
-      Step.Kernel {
-        buffer = made.it.buffer,
-        domain = view.dims,
-        loads = array.span([view]),
-        expr = Expr.Load { input = 0 },
-        fold = Option(Folding).None,
-      },
-    ),
-    it = made.it,
-  }
-);
-
-# A buffer for the numbers of `it`.
-fresh (state: Lowering, it: Node, source: Source) With(View) = added(
+copied (state: Lowering, view: View, kind: Kind) With(Lowering, View) = made_by(
   state,
-  Buffer { words = numel(it.shape), kind = it.kind, source = source },
-  it.shape,
+  view.dims,
+  kind,
+  lambda (buffer: usize) Step => Step.Kernel {
+    buffer = buffer,
+    grid = view.dims,
+    loads = span.only(view),
+    expr = Expr.Load { input = 0 },
+    fold = Option(Folding).None,
+  },
 );
 
-added (state: Lowering, buffer: Buffer, dims: Span(usize)) With(View) = match (state) {
-  Lowering { buffers, count, steps, views, uses } => With(View) {
-    state = Lowering { buffers = list.cons(buffer, buffers), count = count + 1, steps = steps, views = views, uses = uses },
-    it = View { buffer = count, offset = 0, dims = dims, pitch = strides(dims) },
+# A buffer for the numbers of `it`, which `source` gives.
+added (state: Lowering, it: Node, source: Source) With(Lowering, View) = match (state) {
+  Lowering { buffers, count, steps, views, uses } => With(Lowering, View) {
+    state = Lowering {
+      buffers = list.cons(Buffer { words = numel(it.shape), kind = it.kind, source = source }, buffers),
+      count = count + 1,
+      steps = steps,
+      views = views,
+      uses = uses,
+    },
+    it = View { buffer = count, offset = 0, dims = it.shape, pitch = strides(it.shape) },
   },
 };
 
-with_step (state: Lowering, step: Step) Lowering = match (state) {
-  Lowering { buffers, count, steps, views, uses } => Lowering {
-    buffers = buffers,
-    count = count,
-    steps = list.cons(step, steps),
-    views = views,
-    uses = uses,
+# A buffer for numbers of the shape `dims`, and the step that fills it.
+made_by (state: Lowering, dims: Span(usize), kind: Kind, step: Pi (buffer: usize) Step) With(Lowering, View) = match (state) {
+  Lowering { buffers, count, steps, views, uses } => With(Lowering, View) {
+    state = Lowering {
+      buffers = list.cons(Buffer { words = numel(dims), kind = kind, source = Source.Made }, buffers),
+      count = count + 1,
+      steps = list.cons(step(count), steps),
+      views = views,
+      uses = uses,
+    },
+    it = View { buffer = count, offset = 0, dims = dims, pitch = strides(dims) },
   },
 };
 
 #
 # Kernels
 #
-# What a kernel is being made of: the views it loads, the last first.
-Fusing = struct { state: Lowering, loads: List(View), count: usize };
+# What a kernel is being made of: the views it loads, each once.
+Fusing = struct { state: Lowering, loads: Span(View) };
 
-Fused (T: Type) = struct { fusing: Fusing, it: T };
+fusing (state: Lowering) Fusing = Fusing { state = state, loads = span.empty() };
 
-# The step that works out a fill, a function of numbers, or a fold.
-kernel (state: Lowering, it: Node) With(View) = (
-  start = Fusing { state = state, loads = list.empty(View), count = 0 };
-  match (it.op) {
-    Op.Map { f } => stepped(applied(start, f, it.inputs), it, it.shape, Option(Folding).None),
-    Op.Reduce { f, axis } => stepped(
-      expr_of(start, it.inputs[0]),
-      it,
-      look(it.inputs[0]).shape,
-      Option(Folding).Some { value = Folding { f = fold_of(f), axis = axis } },
-    ),
-    Op.Fill { value } => stepped(Fused(Expr) { fusing = start, it = Expr.Number { value = value } }, it, it.shape, Option(Folding).None),
-    _ => trap(),
-  }
-);
-
-stepped (body: Fused(Expr), it: Node, domain: Span(usize), fold: Option(Folding)) With(View) = (
-  made = fresh(body.fusing.state, it, Source.Made);
-  With(View) {
-    state = with_step(
-      made.state,
-      Step.Kernel {
-        buffer = made.it.buffer,
-        domain = domain,
-        loads = list.to_span(list.reversed(body.fusing.loads)),
-        expr = body.it,
-        fold = fold,
-      },
-    ),
-    it = made.it,
-  }
+# The step that works out `body` at each place of `it`.
+kernel (body: With(Fusing, Expr), it: Node, fold: Option(Folding)) With(Lowering, View) = made_by(
+  body.state.state,
+  it.shape,
+  it.kind,
+  lambda (buffer: usize) Step => Step.Kernel { buffer = buffer, grid = it.shape, loads = body.state.loads, expr = body.it, fold = fold },
 );
 
 # `value` as a number at each place of a kernel. A function of numbers that
-# nothing else uses is worked out there, with what it is of; any other value
-# is loaded from its view.
-expr_of (fusing: Fusing, value: Value) Fused(Expr) = (
+# something else uses too is loaded from its view.
+expr_of (fusing: Fusing, value: Value) With(Fusing, Expr) = match (look(value).op) {
+  Op.Map => if (option.unwrap_or(map.get(fusing.state.uses, value), 0) > 1) loaded(fusing, value) else computed(fusing, value),
+  _ => computed(fusing, value),
+};
+
+# `value` worked out at each place of a kernel: a fill is a number, and a
+# function of numbers is worked out there, with what it is of. Any other
+# value is loaded from its view.
+computed (fusing: Fusing, value: Value) With(Fusing, Expr) = (
   it = look(value);
   match (it.op) {
-    Op.Fill { value = number } => Fused(Expr) { fusing = fusing, it = Expr.Number { value = number } },
-    Op.Map { f } => if (option.unwrap_or(map.get(fusing.state.uses, value), 0) > 1) loaded(fusing, value) else applied(fusing, f, it.inputs),
+    Op.Fill { value = number } => With(Fusing, Expr) { state = fusing, it = Expr.Number { value = number } },
+    Op.Map { f } => (
+      operands = threaded(fusing, it.inputs, expr_of);
+      With(Fusing, Expr) { state = operands.state, it = Expr.Apply { f = f, operands = operands.it } }
+    ),
     _ => loaded(fusing, value),
   }
 );
 
-applied (fusing: Fusing, f: Function, inputs: Span(Value)) Fused(Expr) = (
-  operands = span.fold(
-    inputs,
-    Fused(List(Expr)) { fusing = fusing, it = list.empty(Expr) },
-    lambda (so_far: Fused(List(Expr)), input: Value) => (
-      one = expr_of(so_far.fusing, input);
-      Fused(List(Expr)) { fusing = one.fusing, it = list.cons(one.it, so_far.it) }
-    ),
-  );
-  Fused(Expr) { fusing = operands.fusing, it = Expr.Apply { f = f, operands = list.to_span(list.reversed(operands.it)) } }
-);
-
-loaded (fusing: Fusing, value: Value) Fused(Expr) = (
+loaded (fusing: Fusing, value: Value) With(Fusing, Expr) = (
   viewed = view_of(fusing.state, value);
-  Fused(Expr) {
-    fusing = Fusing { state = viewed.state, loads = list.cons(viewed.it, fusing.loads), count = fusing.count + 1 },
-    it = Expr.Load { input = fusing.count },
+  count = span.len(fusing.loads);
+  input = option.unwrap_or(span.position(fusing.loads, lambda (load: View) => load == viewed.it), count);
+  With(Fusing, Expr) {
+    state = Fusing { state = viewed.state, loads = if (input < count) fusing.loads else span.appended(fusing.loads, span.only(viewed.it)) },
+    it = Expr.Load { input = input },
   }
 );
 
@@ -349,15 +343,15 @@ shown_buffer (index: usize, buffer: Buffer) Text = fmt(
 );
 
 shown_step (step: Step) Text = match (step) {
-  Step.Kernel { buffer, domain, loads, expr, fold } => fmt(
+  Step.Kernel { buffer, grid, loads, expr, fold } => fmt(
     "%{} <- {}{} over {}",
     buffer,
     match (fold) {
-      Option(Folding).Some { value } => fmt("{} along {} of ", value.f.name, value.axis),
+      Option(Folding).Some { value } => fmt("{} of {} along {} of ", value.f.name, value.extent, value.axis),
       Option(Folding).None => "",
     },
     shown_expr(expr, loads),
-    shape.shown(domain),
+    shape.shown(grid),
   ),
   Step.Custom { buffer, op, inputs } => fmt(
     "%{} <- {}({})",
@@ -379,4 +373,4 @@ shown_expr (expr: Expr, loads: Span(View)) Text = match (expr) {
 
 # `%2` for all of a buffer in order, and with where it starts and its pitch
 # for any other view.
-shown_view (view: View) Text = if (view.offset == 0 and is_dense(view)) fmt("%{}", view.buffer) else fmt("%{}+{}{}", view.buffer, view.offset, shape.shown(view.pitch));
+shown_view (view: View) Text = if (is_whole(view)) fmt("%{}", view.buffer) else fmt("%{}+{}{}", view.buffer, view.offset, shape.shown(view.pitch));

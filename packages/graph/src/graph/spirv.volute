@@ -18,21 +18,17 @@ import {
 # one it fills, each an array of 32-bit words in set 0. Every shape and every
 # place a view starts at is a constant of the shader. Its `main` takes 64
 # places of the grid to a workgroup, along x.
-kernel (domain: Span(usize), loads: Span(View), expr: Expr, fold: Option(Folding)) Span(u32) = (
-  dims = match (fold) {
-    Option(Folding).Some { value } => span.set(domain, value.axis, 1),
-    Option(Folding).None => domain,
-  };
+kernel (grid: Span(usize), loads: Span(View), expr: Expr, fold: Option(Folding)) Span(u32) = (
   filled = u32(span.len(loads));
   start = Writer { next = buffers + filled + 1, globals = list.empty(u32), body = list.empty(u32) };
   place = op_after(op(start, 65, in_uint, i2(gid, zero)), 61, uint, i1(last_id));
-  limit = constant(place.writer, uint, u32(numel(dims)));
+  limit = constant(place.writer, uint, u32(numel(grid)));
   inside = op(limit.writer, 176, truth, i2(place.id, limit.id));
   entered = stmt(stmt(stmt(inside.writer, 247, i2(merge, 0)), 250, i3(inside.id, inner, merge)), 248, i1(inner));
-  at = coords_from(Coords { writer = entered, ids = span.alloc(span.len(dims), the(u32, 0)) }, place.id, dims, strides(dims), 0);
+  at = coords_from(Coords { writer = entered, ids = span.alloc(span.len(grid), the(u32, 0)) }, place.id, grid, strides(grid), 0);
   scope = Scope { loads = loads, coords = at.ids, along = 0, axis = 0 };
   written = match (fold) {
-    Option(Folding).Some { value } => stored(folded(at.writer, expr, scope, value, domain[value.axis]), filled, place.id),
+    Option(Folding).Some { value } => stored(folded(at.writer, expr, scope, value), filled, place.id),
     Option(Folding).None => match (expr) {
       Expr.Load { input } => (
         word = word_of(at.writer, loads[input], scope);
@@ -342,11 +338,11 @@ emitted (f: Function) Emit = match (f) {
   Function.Tanh => Emit.Glsl { number = 21 },
 };
 
-# `expr` at each of `extent` places along the folded axis, folded into one
-# number: a loop, with what it has folded so far in a variable.
-folded (writer: Writer, expr: Expr, scope: Scope, fold: Folding, extent: usize) Made = (
+# `expr` at each place along the folded axis, folded into one number: a
+# loop, with what it has folded so far in a variable.
+folded (writer: Writer, expr: Expr, scope: Scope, fold: Folding) Made = (
   start = constant(writer, float, math.f32_bits(fold.f.start));
-  count = constant(start.writer, uint, u32(extent));
+  count = constant(start.writer, uint, u32(fold.extent));
   begun = stmt(
     stmt(
       stmt(
