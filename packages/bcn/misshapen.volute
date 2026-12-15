@@ -1,0 +1,12 @@
+# A picture with fewer channels than its format reads is not encoded: the
+# program ends.
+
+import {
+  bcn { Format, encoded }
+  images { Image }
+}
+
+main () {IO} = (
+  grey = Image(u8) { width = 4, height = 4, channels = 1, samples = span.alloc(16, 0) };
+  print(fmt("{}\n", span.len(encoded(grey, Format.Bc1))))
+);
