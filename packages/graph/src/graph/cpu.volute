@@ -2,7 +2,7 @@ export { run }
 
 import {
   graph { Tensor, Data, scalar }
-  graph.program { Program, Buffer, Source, View, Step, Folding, Expr, checked_params, outputs_from, word_from }
+  graph.program { Program, Buffer, Source, View, Step, Folding, Expr, checked_params, outputs_from, word_at }
   graph.shape { numel, strides }
   std.result
   std.span
@@ -77,7 +77,7 @@ worked (
   number = folded_where(evaluated(expr, sources), loads, fold);
   span.build(
     numel(grid),
-    lambda (index: usize) => number(span.map(loads, lambda (view: View) => word_from(view, grid, steps, index, 0, view.offset))),
+    lambda (index: usize) => number(span.map(loads, lambda (view: View) => word_at(view, grid, steps, index))),
   )
 );
 

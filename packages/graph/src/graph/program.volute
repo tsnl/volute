@@ -1,4 +1,4 @@
-export { Program, Buffer, Source, View, Step, Folding, Expr, of, checked_params, outputs_from, word_from, shown }
+export { Program, Buffer, Source, View, Step, Folding, Expr, of, checked_params, outputs_from, word_at, shown }
 
 import {
   graph { Value, Node, Op, Fold, Function, Custom, Kind, Data, Tensor, look, scalar, fold_of, length, kind_of }
@@ -91,14 +91,7 @@ outputs_from [E: Type] (program: Program, filled: Pi (buffer: usize) {E} Data) {
 
 # Where in its buffer `view` has the number at the place `index` of a grid of
 # the shape `dims`, which passes over `steps` numbers along each axis.
-word_from (
-  view: View,
-  dims: Span(usize),
-  steps: Span(usize),
-  index: usize,
-  axis: usize,
-  word: usize,
-) usize = if (axis >= span.len(dims)) word else word_from(view, dims, steps, index, axis + 1, word + index / steps[axis] % dims[axis] * view.pitch[axis]);
+word_at (view: View, dims: Span(usize), steps: Span(usize), index: usize) usize = word_from(view, dims, steps, index, 0, view.offset);
 
 # A program as text, a line for each buffer and each step.
 shown (program: Program) Text = text.joined(
@@ -115,6 +108,15 @@ shown (program: Program) Text = text.joined(
 # Whether the numbers of a view are one after another in its buffer.
 is_dense (view: View) bool = view.pitch == strides(view.dims);
 
+word_from (
+  view: View,
+  dims: Span(usize),
+  steps: Span(usize),
+  index: usize,
+  axis: usize,
+  word: usize,
+) usize = if (axis >= span.len(dims)) word else word_from(view, dims, steps, index, axis + 1, word + index / steps[axis] % dims[axis] * view.pitch[axis]);
+
 # Whether a view is all of its buffer, in order.
 is_whole (view: View) bool = view.offset == 0 and is_dense(view);
 
@@ -130,7 +132,7 @@ gathered_of [T: Type] (values: Span(T), view: View) Span(T) =
     values
   else (
     steps = strides(view.dims);
-    span.build(numel(view.dims), lambda (index: usize) => values[word_from(view, view.dims, steps, index, 0, view.offset)])
+    span.build(numel(view.dims), lambda (index: usize) => values[word_at(view, view.dims, steps, index)])
   );
 
 # The view of a value that places the numbers of `under` otherwise. A
