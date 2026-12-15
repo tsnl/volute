@@ -23,7 +23,7 @@ import {
 }
 
 #
-# Transforms
+# Public API
 #
 # An affine map: where it puts each axis of a space, and its origin.
 Transform = struct { x: Vec3, y: Vec3, z: Vec3, origin: Vec3 };
@@ -82,24 +82,6 @@ matrix_of (it: Transform) Arr(f32, 16) = [
   1.0,
 ];
 
-point (it: Transform, at: Vec3) Vec3 = direction(it, at) + it.origin;
-
-direction (it: Transform, along: Vec3) Vec3 = it.x * along.x + it.y * along.y + it.z * along.z;
-
-# -1 for a map that mirrors space, and 1 for one that does not.
-handedness (it: Transform) f32 = if (dot(it.x, cross(it.y, it.z)) < 0.0) -1.0 else 1.0;
-
-# A map that turns a normal as `it` turns the surface under it: the inverse
-# of its transpose, up to a scale above 0. Its columns are the cofactors of
-# `it`, which are that inverse times the determinant.
-normal_map (it: Transform) Transform = (
-  side = handedness(it);
-  Transform { x = cross(it.y, it.z) * side, y = cross(it.z, it.x) * side, z = cross(it.x, it.y) * side, origin = zero }
-);
-
-#
-# Vertices in the world
-#
 # The points of `numbers`, three numbers to each, placed by `it`.
 points_placed (it: Transform, numbers: Span(f32)) Span(f32) = mapped(numbers, lambda (at: Vec3) => point(it, at));
 
@@ -124,13 +106,6 @@ wound (it: Transform, indices: Span(u32)) Span(u32) = (
   span.build(span.len(indices) / 3 * 3, lambda (index: usize) => indices[if (is_mirroring) swapped(index) else index])
 );
 
-# Where the corner that the one at `index` swaps with is.
-swapped (index: usize) usize = match (index % 3) {
-  1 => index + 1,
-  2 => index - 1,
-  _ => index,
-};
-
 # The vertex of each of `corners`, each vertex `width` numbers of `numbers`.
 gathered (numbers: Span(f32), width: usize, corners: Span(u32)) Span(f32) = span.build(width * span.len(corners), lambda (index: usize) => numbers[width * usize(corners[index / width]) + index % width]);
 
@@ -141,15 +116,6 @@ flat_normals (positions: Span(f32)) Span(f32) = (
   numbers_of(span.build(3 * span.len(faces), lambda (corner: usize) => array_of(faces[corner / 3])))
 );
 
-# The normal of the triangle whose corners' positions start at `start`.
-face_normal (positions: Span(f32), start: usize) Vec3 = (
-  a = vec3_at(positions, start);
-  normalized(cross(vec3_at(positions, start + 3) - a, vec3_at(positions, start + 6) - a))
-);
-
-#
-# Tangents
-#
 # A tangent of each vertex, as Lengyel works one out: the way that u rises
 # across the vertex's triangles, at right angles to its normal. Its
 # handedness times the normal's cross with it points the way that v falls,
@@ -160,6 +126,43 @@ tangents_of (positions: Span(f32), normals: Span(f32), uvs: Span(f32), indices: 
   numbers_of(span.build(span.len(sums), lambda (index: usize) => tangent_from(vec3_at(normals, 3 * index), sums[index])))
 );
 
+#
+# Transforms
+#
+point (it: Transform, at: Vec3) Vec3 = direction(it, at) + it.origin;
+
+direction (it: Transform, along: Vec3) Vec3 = it.x * along.x + it.y * along.y + it.z * along.z;
+
+# -1 for a map that mirrors space, and 1 for one that does not.
+handedness (it: Transform) f32 = if (dot(it.x, cross(it.y, it.z)) < 0.0) -1.0 else 1.0;
+
+# A map that turns a normal as `it` turns the surface under it: the inverse
+# of its transpose, up to a scale above 0. Its columns are the cofactors of
+# `it`, which are that inverse times the determinant.
+normal_map (it: Transform) Transform = (
+  side = handedness(it);
+  Transform { x = cross(it.y, it.z) * side, y = cross(it.z, it.x) * side, z = cross(it.x, it.y) * side, origin = zero }
+);
+
+#
+# Triangles
+#
+# Where the corner that the one at `index` swaps with is.
+swapped (index: usize) usize = match (index % 3) {
+  1 => index + 1,
+  2 => index - 1,
+  _ => index,
+};
+
+# The normal of the triangle whose corners' positions start at `start`.
+face_normal (positions: Span(f32), start: usize) Vec3 = (
+  a = vec3_at(positions, start);
+  normalized(cross(vec3_at(positions, start + 3) - a, vec3_at(positions, start + 6) - a))
+);
+
+#
+# Tangents
+#
 # How a point moves as u rises and as v rises.
 Gradient = struct { along_u: Vec3, along_v: Vec3 };
 
