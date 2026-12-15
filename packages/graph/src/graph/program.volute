@@ -175,17 +175,23 @@ With (S: Type, T: Type) = struct { state: S, it: T };
 
 # What `f` makes of each of `items`, in order, each from the state that the
 # one before it left.
-threaded [S: Type, T: Type, U: Type] (state: S, items: Span(T), f: Pi (state: S, item: T) With(S, U)) With(S, Span(U)) = (
-  done = span.fold(
-    items,
-    With(S, List(U)) { state = state, it = list.empty(U) },
-    lambda (so_far: With(S, List(U)), item: T) => (
-      one = f(so_far.state, item);
-      With(S, List(U)) { state = one.state, it = list.cons(one.it, so_far.it) }
-    ),
+threaded [S: Type, T: Type, U: Type] (state: S, items: Span(T), f: Pi (state: S, item: T) With(S, U)) With(S, Span(U)) = threaded_from(state, items, f, 0, list.empty(U));
+
+# The state is passed on alone, so that nothing else holds it and a map in it
+# is added to in place.
+threaded_from [S: Type, T: Type, U: Type] (
+  state: S,
+  items: Span(T),
+  f: Pi (state: S, item: T) With(S, U),
+  index: usize,
+  made: List(U),
+) With(S, Span(U)) =
+  if (index >= span.len(items))
+    With(S, Span(U)) { state = state, it = list.to_span(list.reversed(made)) }
+  else (
+    one = f(state, items[index]);
+    threaded_from(one.state, items, f, index + 1, list.cons(one.it, made))
   );
-  With(S, Span(U)) { state = done.state, it = list.to_span(list.reversed(done.it)) }
-);
 
 counted (uses: Map(Value, usize), value: Value) Map(Value, usize) = (
   before = option.unwrap_or(map.get(uses, value), 0);
@@ -293,7 +299,7 @@ kernel (body: With(Fusing, Expr), it: Node, fold: Option(Folding)) With(Lowering
 # `value` as a number at each place of a kernel. A function of numbers that
 # something else uses too is loaded from its view.
 expr_of (fusing: Fusing, value: Value) With(Fusing, Expr) = match (look(value).op) {
-  Op.Map => if (option.unwrap_or(map.get(fusing.state.uses, value), 0) > 1) loaded(fusing, value) else computed(fusing, value),
+  Op.Map => if (option.unwrap_or(map.get(fusing.state.uses, value), 0) > 1) loaded(fusing.state, fusing.loads, value) else computed(fusing, value),
   _ => computed(fusing, value),
 };
 
@@ -308,16 +314,18 @@ computed (fusing: Fusing, value: Value) With(Fusing, Expr) = (
       operands = threaded(fusing, it.inputs, expr_of);
       With(Fusing, Expr) { state = operands.state, it = Expr.Apply { f = f, operands = operands.it } }
     ),
-    _ => loaded(fusing, value),
+    _ => loaded(fusing.state, fusing.loads, value),
   }
 );
 
-loaded (fusing: Fusing, value: Value) With(Fusing, Expr) = (
-  viewed = view_of(fusing.state, value);
-  count = span.len(fusing.loads);
-  input = option.unwrap_or(span.position(fusing.loads, lambda (load: View) => load == viewed.it), count);
+# The state and the loads come apart, so that nothing else holds the state
+# while a view is added to it.
+loaded (state: Lowering, loads: Span(View), value: Value) With(Fusing, Expr) = (
+  viewed = view_of(state, value);
+  count = span.len(loads);
+  input = option.unwrap_or(span.position(loads, lambda (load: View) => load == viewed.it), count);
   With(Fusing, Expr) {
-    state = Fusing { state = viewed.state, loads = if (input < count) fusing.loads else span.appended(fusing.loads, span.only(viewed.it)) },
+    state = Fusing { state = viewed.state, loads = if (input < count) loads else span.appended(loads, span.only(viewed.it)) },
     it = Expr.Load { input = input },
   }
 );
