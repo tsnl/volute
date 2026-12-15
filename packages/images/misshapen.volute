@@ -1,0 +1,11 @@
+# A picture with fewer samples than its pixels have channels is not encoded:
+# the program ends.
+
+import {
+  images { Image, Format, encode }
+}
+
+main () {IO} = (
+  short = Image(u8) { width = 2, height = 2, channels = 3, samples = span.alloc(5, 0) };
+  print(fmt("{}\n", span.len(encode(short, Format.Png))))
+);

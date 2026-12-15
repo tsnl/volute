@@ -19,4 +19,4 @@ bazelisk test //...
 
 See [doc/language.md](doc/language.md) for the language reference,
 [examples/](examples/) for runnable programs, and [packages/](packages/) for
-libraries (including `tensor` and [Vulkan](doc/vulkan.md)).
+libraries (including `tensor`, `images` and [Vulkan](doc/vulkan.md)).

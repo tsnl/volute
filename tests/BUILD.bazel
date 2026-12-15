@@ -13,6 +13,7 @@ py_library(
 DATA = {
     "test_formatter": [
         "//examples:sources",
+        "//packages/images:sources",
         "//packages/list:sources",
         "//packages/tensor:sources",
         "//packages/vulkan:sources",
