@@ -3,8 +3,8 @@
 Building and testing need only `bazelisk` (which fetches the Bazel version in `.bazelversion`) and `uv` (which
 installs `ruff` and `basedpyright` from `uv.lock`). Bazel downloads a hermetic LLVM/clang toolchain (`@llvm`,
 including C headers and runtimes for every target), Python 3.14, pinned pip dependencies from `uv.lock`, Vulkan
-headers + `volk`, and the `tree-sitter` CLI. Run `uv sync` if you want `.venv` populated for an editor. On NixOS,
-`tools/bazel` and `.bazelrc` point Bazel at the system `bash`.
+headers + `volk`, `stb_image`, and the `tree-sitter` CLI. Run `uv sync` if you want `.venv` populated for an editor.
+On NixOS, `tools/bazel` and `.bazelrc` point Bazel at the system `bash`.
 
 Common commands:
 
@@ -14,7 +14,7 @@ Common commands:
 -   **Full test suite** (compiler tests, parser/Vulkan generated-file freshness tests, C-caller test, `tests/programs`,
     and `examples`): `bazelisk test //...`
 -   **Test native programs optimized:** `bazelisk test -c opt //tests/programs/... //examples/...`
--   **Run an example or package binary:** `bazelisk run //examples:hello_world`, `bazelisk run //packages/tensor:demo`
+-   **Run an example or package binary:** `bazelisk run //examples:hello_world`, `bazelisk run //packages/graph:demo`
 -   **Run the compiler CLI directly** (writes `OUT.ast`, `OUT.ll`, `OUT_ffi.c`, `OUT.h`):
     `bazelisk run //src/volute:volutec -- compile FILE.volute -o OUT [--entry NAME] [--target TRIPLE] [--dependency PKG] [--package NAME ROOT [DEP ...]]`
 -   **Format Volute files directly:** `bazelisk run //src/volute:volutec -- format [--check] [PATHS...]`
@@ -29,7 +29,8 @@ Common commands:
         `bazelisk run //editors/zed:pin_grammar`
 -   **Manual Vulkan driver tests** (need a system Vulkan driver or Mesa lavapipe):
     `bazelisk test //packages/vulkan:compute_test //packages/vulkan:picture_copied_test //packages/vulkan:picture_drawn_test`
-    (and `//packages/vulkan:picture_traced_test` where `VK_KHR_ray_tracing_pipeline` is available).
+    (and `//packages/vulkan:picture_traced_test` where `VK_KHR_ray_tracing_pipeline` is available), and
+    `bazelisk test //packages/graph_vulkan:numbers_test //packages/graph_vulkan:picture_test`.
 -   **Generate fuzz tests:** `bazelisk run //tests:fuzz -- tests/programs/fuzz SEED ROUNDS`
 
 CI (`.github/workflows/ci.yml`) runs `//bazel:check`, `bazelisk test //...`, optimized program tests, and
@@ -84,11 +85,14 @@ Python 3.14 compiler arranged flat under `src/volute/` with stage-prefixed modul
 
 ### Standard Library (`src/volute/lib/`)
 
-Bundled as data of `//src/volute` and implicitly available to every program:
+Bundled as data of `//src/volute`:
 
--   `prelude.volute` re-exporting `prelude/core.volute` (core traits, `Option`, `Result`, `Ordering`, `IO`, `print`,
-    `panic`, `trust`), `scalars.volute` (scalar operator `impl`s via `intrinsic`), `arc.volute`, `array.volute`,
-    `span.volute`, `text.volute` (UTF-8 strings and `fmt`), `cont.volute`, and `task.volute`.
+-   `prelude.volute`, implicitly available to every program, re-exporting `prelude/core.volute` (core traits,
+    `Option`, `Result`, `Ordering`, `IO`, `print`, `panic`, `trust`), `scalars.volute` (scalar operator `impl`s via
+    `intrinsic`), `arc.volute`, `array.volute`, `span.volute`, `text.volute` (UTF-8 strings and `fmt`),
+    `cont.volute`, and `task.volute`.
+-   `std/` — `option`, `result`, `math`, `ascii`, `span`, `text`, `list`, `map`, `hash`, `reflect` and `fs`, each
+    imported by name (`import { std.list }`) and listed in `doc/language.md`.
 
 ### Native Runtime (`src/volute/runtime/`, targets `//src/volute/runtime`, `//src/volute/runtime:main`)
 
@@ -107,11 +111,15 @@ Single C11 runtime linked into every Volute executable and `volute_cc_library`:
 Each package is a `volute_library` whose modules live under `src/` and may import only from itself, the prelude,
 and the packages listed in its `deps`:
 
--   `packages/list` (`//packages/list`) — persistent singly-linked list (`List(T)`).
--   `packages/xml` (`//packages/xml`, depends on `//packages/list`) — pure Volute XML parser.
--   `packages/tensor` (`//packages/tensor`, demo `//packages/tensor:demo`) — N-dimensional tensors with broadcasting
-    and views (`tensor/shape.volute`), CPU kernels and batched matmul (`tensor/cpu.volute`), and symbolic
-    differentiation (`tensor/sym.volute`).
+-   `packages/xml` (`//packages/xml`) — pure Volute XML parser.
+-   `packages/graph` (`//packages/graph`, demo `//packages/graph:demo`, docs in `doc/graph.md`) — values that a
+    program works out when it runs, as a graph: lowered to a program by `graph.program`, run on the host by
+    `graph.cpu`, with slopes in `graph.grad` and shapes in `graph.shape`.
+-   `packages/graph_vulkan` (`//packages/graph_vulkan`, manual tests `numbers_test` and `picture_test`) — a program
+    of `graph` run on Vulkan, its kernels written as SPIR-V by `graph_vulkan.spirv`, and triangles drawn by the
+    operator of `graph_vulkan.raster`.
+-   `packages/images` (`//packages/images`) — reads and writes pictures over `stb_image` and `stb_image_write`
+    (`codecs.c`, `@stb`).
 -   `packages/vulkan` (`//packages/vulkan`, docs in `doc/vulkan.md`) — Vulkan C API bindings generated from Khronos
     `vk.xml` by a Volute program (`generate.volute`, driven by `generate.py` via `//packages/vulkan:generate`), C
     bridge (`bridge.c`, `bridge.h`, generated `commands.c` over `@volk` and `@vulkan_headers`), driverless registry
@@ -138,7 +146,7 @@ and the packages listed in its `deps`:
     a `.out` file (or `--fails`).
 -   `MODULE.bazel`, `.bazelrc`, `.bazelversion`, `tools/bazel` (`bazel.bat`) — hermetic Bazel module configuration
     and NixOS/Windows shims.
--   `third_party/` — Bazel `BUILD` overlays for `@vulkan_headers` and `@volk`.
+-   `third_party/` — Bazel `BUILD` overlays for `@vulkan_headers`, `@volk` and `@stb`.
 -   `typings/llvmlite/` — local `.pyi` type stubs for `llvmlite.ir`.
 -   `pyproject.toml`, `uv.lock` — Python project metadata (`uv_build`), `ruff`, and strict `basedpyright` settings.
 
@@ -166,6 +174,7 @@ and the packages listed in its `deps`:
     `editors/zed/languages/volute/highlights.scm`.
 -   `doc/language.md` — full reference for Volute's syntax, type system, memory model, and toolchain.
 -   `doc/vulkan.md` — Vulkan package design and usage guide.
+-   `doc/graph.md` — `graph` and `graph_vulkan` package design and usage guide.
 -   `README.md`, `.editorconfig`, `.vscode/`, `.zed/`, `.agents/`, `.claude/` — overview, editor defaults, and
     repository agent skills (`CLAUDE.md` is a symlink to `AGENTS.md`).
 
