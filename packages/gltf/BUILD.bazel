@@ -1,0 +1,28 @@
+load("//bazel:defs.bzl", "volute_library", "volute_test")
+
+filegroup(
+    name = "sources",
+    srcs = glob(["**/*.volute"]),
+    visibility = ["//tests:__pkg__"],
+)
+
+# glTF and GLB files read into the triangles that their default scenes place
+# in the world, with what they are made of.
+volute_library(
+    name = "gltf",
+    srcs = glob(["src/**/*.volute"]),
+    visibility = ["//visibility:public"],
+    deps = [
+        "//packages/images",
+        "//packages/json",
+    ],
+)
+
+# models/quads.py writes quads.gltf.
+volute_test(
+    name = "read_test",
+    src = "read.volute",
+    out = "read.out",
+    data = ["models/quads.gltf"],
+    deps = [":gltf"],
+)

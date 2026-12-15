@@ -1,0 +1,244 @@
+# Where a node puts its space in its parent's, and what a primitive's vertices
+# are in the world.
+
+export {
+  Transform,
+  identity,
+  product,
+  trs,
+  from_matrix,
+  matrix_of,
+  points_placed,
+  normals_placed,
+  tangents_placed,
+  wound,
+  gathered,
+  flat_normals,
+  tangents_of,
+}
+
+import {
+  std.math
+  std.span
+}
+
+#
+# Transforms
+#
+# An affine map: where it puts each axis of a space, and its origin.
+Transform = struct { x: Vec3, y: Vec3, z: Vec3, origin: Vec3 };
+
+identity = Transform {
+  x = Vec3 { x = 1.0, y = 0.0, z = 0.0 },
+  y = Vec3 { x = 0.0, y = 1.0, z = 0.0 },
+  z = Vec3 { x = 0.0, y = 0.0, z = 1.0 },
+  origin = zero,
+};
+
+# `inner`, and then `outer`.
+product (outer: Transform, inner: Transform) Transform = Transform {
+  x = direction(outer, inner.x),
+  y = direction(outer, inner.y),
+  z = direction(outer, inner.z),
+  origin = point(outer, inner.origin),
+};
+
+# The map that scales by `scale`, turns by the unit quaternion `rotation`, and
+# moves by `translation`.
+trs (translation: Span(f32), rotation: Span(f32), scale: Span(f32)) Transform = (
+  x = rotation[0];
+  y = rotation[1];
+  z = rotation[2];
+  w = rotation[3];
+  Transform {
+    x = Vec3 { x = 1.0 - 2.0 * (y * y + z * z), y = 2.0 * (x * y + z * w), z = 2.0 * (x * z - y * w) } * scale[0],
+    y = Vec3 { x = 2.0 * (x * y - z * w), y = 1.0 - 2.0 * (x * x + z * z), z = 2.0 * (y * z + x * w) } * scale[1],
+    z = Vec3 { x = 2.0 * (x * z + y * w), y = 2.0 * (y * z - x * w), z = 1.0 - 2.0 * (x * x + y * y) } * scale[2],
+    origin = vec3_at(translation, 0),
+  }
+);
+
+# The map whose matrix is `numbers`, column after column. Its last row is
+# 0, 0, 0, 1, as glTF's are.
+from_matrix (numbers: Span(f32)) Transform = Transform { x = vec3_at(numbers, 0), y = vec3_at(numbers, 4), z = vec3_at(numbers, 8), origin = vec3_at(numbers, 12) };
+
+# The matrix of `it`, column after column.
+matrix_of (it: Transform) Arr(f32, 16) = [
+  it.x.x,
+  it.x.y,
+  it.x.z,
+  0.0,
+  it.y.x,
+  it.y.y,
+  it.y.z,
+  0.0,
+  it.z.x,
+  it.z.y,
+  it.z.z,
+  0.0,
+  it.origin.x,
+  it.origin.y,
+  it.origin.z,
+  1.0,
+];
+
+point (it: Transform, at: Vec3) Vec3 = direction(it, at) + it.origin;
+
+direction (it: Transform, along: Vec3) Vec3 = it.x * along.x + it.y * along.y + it.z * along.z;
+
+# -1 for a map that mirrors space, and 1 for one that does not.
+handedness (it: Transform) f32 = if (dot(it.x, cross(it.y, it.z)) < 0.0) -1.0 else 1.0;
+
+# A map that turns a normal as `it` turns the surface under it: the inverse
+# of its transpose, up to a scale above 0. Its columns are the cofactors of
+# `it`, which are that inverse times the determinant.
+normal_map (it: Transform) Transform = (
+  side = handedness(it);
+  Transform { x = cross(it.y, it.z) * side, y = cross(it.z, it.x) * side, z = cross(it.x, it.y) * side, origin = zero }
+);
+
+#
+# Vertices in the world
+#
+# The points of `numbers`, three numbers to each, placed by `it`.
+points_placed (it: Transform, numbers: Span(f32)) Span(f32) = mapped(numbers, lambda (at: Vec3) => point(it, at));
+
+normals_placed (it: Transform, numbers: Span(f32)) Span(f32) = (
+  turned = normal_map(it);
+  mapped(numbers, lambda (normal: Vec3) => normalized(direction(turned, normal)))
+);
+
+# The tangents of `numbers`, four numbers to each, placed by `it`. A tangent
+# turns with the surface, and its handedness, its fourth number, changes
+# where `it` mirrors space.
+tangents_placed (it: Transform, numbers: Span(f32)) Span(f32) = (
+  side = handedness(it);
+  numbers_of(span.build(span.len(numbers) / 4, lambda (index: usize) => tangent(normalized(direction(it, vec3_at(numbers, 4 * index))), side * numbers[4 * index + 3])))
+);
+
+# The corners of each whole triangle of `indices`, the second and third
+# swapped where `it` mirrors space, so that each triangle that `it` places is
+# counter-clockwise seen from its front.
+wound (it: Transform, indices: Span(u32)) Span(u32) = (
+  is_mirroring = handedness(it) < 0.0;
+  span.build(span.len(indices) / 3 * 3, lambda (index: usize) => indices[if (is_mirroring) swapped(index) else index])
+);
+
+# Where the corner that the one at `index` swaps with is.
+swapped (index: usize) usize = match (index % 3) {
+  1 => index + 1,
+  2 => index - 1,
+  _ => index,
+};
+
+# The vertex of each of `corners`, each vertex `width` numbers of `numbers`.
+gathered (numbers: Span(f32), width: usize, corners: Span(u32)) Span(f32) = span.build(width * span.len(corners), lambda (index: usize) => numbers[width * usize(corners[index / width]) + index % width]);
+
+# The normal of each corner of the triangles of `positions`, whose corners
+# are one after another: the normal of its triangle.
+flat_normals (positions: Span(f32)) Span(f32) = (
+  faces = span.build(span.len(positions) / 9, lambda (triangle: usize) => face_normal(positions, 9 * triangle));
+  numbers_of(span.build(3 * span.len(faces), lambda (corner: usize) => array_of(faces[corner / 3])))
+);
+
+# The normal of the triangle whose corners' positions start at `start`.
+face_normal (positions: Span(f32), start: usize) Vec3 = (
+  a = vec3_at(positions, start);
+  normalized(cross(vec3_at(positions, start + 3) - a, vec3_at(positions, start + 6) - a))
+);
+
+#
+# Tangents
+#
+# A tangent of each vertex, as Lengyel works one out: the way that u rises
+# across the vertex's triangles, at right angles to its normal. Its
+# handedness times the normal's cross with it points the way that v falls,
+# up the picture. Where u rises nowhere, as where every uv is 0, the tangent
+# is at right angles to the normal all the same.
+tangents_of (positions: Span(f32), normals: Span(f32), uvs: Span(f32), indices: Span(u32)) Span(f32) = (
+  sums = summed_from(positions, uvs, indices, 0, span.alloc(span.len(positions) / 3, still));
+  numbers_of(span.build(span.len(sums), lambda (index: usize) => tangent_from(vec3_at(normals, 3 * index), sums[index])))
+);
+
+# How a point moves as u rises and as v rises.
+Gradient = struct { along_u: Vec3, along_v: Vec3 };
+
+still = Gradient { along_u = zero, along_v = zero };
+
+impl _ = Add(Gradient, Gradient, Gradient) { add (a, b) = Gradient { along_u = a.along_u + b.along_u, along_v = a.along_v + b.along_v } };
+
+# `sums` with the gradient of each triangle whose corners start at `start` or
+# after it added at each of its corners.
+summed_from (positions: Span(f32), uvs: Span(f32), indices: Span(u32), start: usize, sums: Span(Gradient)) Span(Gradient) =
+  if (start >= span.len(indices))
+    sums
+  else (
+    gradient = gradient_of(positions, uvs, indices, start);
+    summed_from(positions, uvs, indices, start + 3, added(added(added(sums, indices[start], gradient), indices[start + 1], gradient), indices[start + 2], gradient))
+  );
+
+added (sums: Span(Gradient), vertex: u32, gradient: Gradient) Span(Gradient) = (
+  sum = sums[usize(vertex)];
+  span.set(sums, usize(vertex), sum + gradient)
+);
+
+# The gradient across the triangle whose corners start at `start` in
+# `indices`, and `still` where its uvs cover no area.
+gradient_of (positions: Span(f32), uvs: Span(f32), indices: Span(u32), start: usize) Gradient = (
+  a = usize(indices[start]);
+  b = usize(indices[start + 1]);
+  c = usize(indices[start + 2]);
+  to_b = vec3_at(positions, 3 * b) - vec3_at(positions, 3 * a);
+  to_c = vec3_at(positions, 3 * c) - vec3_at(positions, 3 * a);
+  u_to_b = uvs[2 * b] - uvs[2 * a];
+  v_to_b = uvs[2 * b + 1] - uvs[2 * a + 1];
+  u_to_c = uvs[2 * c] - uvs[2 * a];
+  v_to_c = uvs[2 * c + 1] - uvs[2 * a + 1];
+  area = u_to_b * v_to_c - u_to_c * v_to_b;
+  if (area == 0.0) still else Gradient { along_u = (to_b * v_to_c - to_c * v_to_b) * (1.0 / area), along_v = (to_c * u_to_b - to_b * u_to_c) * (1.0 / area) }
+);
+
+tangent_from (normal: Vec3, gradient: Gradient) Arr(f32, 4) = (
+  across = gradient.along_u - normal * dot(normal, gradient.along_u);
+  along = if (dot(across, across) > 0.0) normalized(across) else perpendicular(normal);
+  tangent(along, if (dot(cross(normal, along), gradient.along_v) > 0.0) -1.0 else 1.0)
+);
+
+# A direction at right angles to `normal`.
+perpendicular (normal: Vec3) Vec3 = normalized(if (normal.x * normal.x > normal.z * normal.z) Vec3 { x = -normal.y, y = normal.x, z = 0.0 } else Vec3 { x = 0.0, y = -normal.z, z = normal.y });
+
+tangent (along: Vec3, handedness: f32) Arr(f32, 4) = [along.x, along.y, along.z, handedness];
+
+#
+# Vectors
+#
+Vec3 = struct { x: f32, y: f32, z: f32 };
+
+zero = Vec3 { x = 0.0, y = 0.0, z = 0.0 };
+
+impl _ = Add(Vec3, Vec3, Vec3) { add (a, b) = Vec3 { x = a.x + b.x, y = a.y + b.y, z = a.z + b.z } };
+
+impl _ = Sub(Vec3, Vec3, Vec3) { sub (a, b) = Vec3 { x = a.x - b.x, y = a.y - b.y, z = a.z - b.z } };
+
+impl _ = Mul(Vec3, f32, Vec3) { mul (a, k) = Vec3 { x = a.x * k, y = a.y * k, z = a.z * k } };
+
+dot (a: Vec3, b: Vec3) f32 = a.x * b.x + a.y * b.y + a.z * b.z;
+
+cross (a: Vec3, b: Vec3) Vec3 = Vec3 { x = a.y * b.z - a.z * b.y, y = a.z * b.x - a.x * b.z, z = a.x * b.y - a.y * b.x };
+
+# `it` at a length of 1, and as it is where it has no length.
+normalized (it: Vec3) Vec3 = (
+  length = math.sqrtf(dot(it, it));
+  if (length > 0.0) it * (1.0 / length) else it
+);
+
+# The three numbers from `start` on.
+vec3_at (numbers: Span(f32), start: usize) Vec3 = Vec3 { x = numbers[start], y = numbers[start + 1], z = numbers[start + 2] };
+
+array_of (it: Vec3) Arr(f32, 3) = [it.x, it.y, it.z];
+
+# The vectors of `numbers`, three numbers to each, as `f` makes them.
+mapped (numbers: Span(f32), f: Fn (it: Vec3) Vec3) Span(f32) = numbers_of(span.build(span.len(numbers) / 3, lambda (index: usize) => array_of(f(vec3_at(numbers, 3 * index)))));
+
+# The numbers of `vectors`, one vector after another.
+numbers_of [n: usize] (vectors: Span(Arr(f32, n))) Span(f32) = span.build(n * span.len(vectors), lambda (index: usize) => vectors[index / n][index % n]);

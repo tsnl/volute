@@ -1,0 +1,176 @@
+# glTF files are read into models: how much each holds, its materials,
+# textures, images and cameras, and where each primitive is, rounded to
+# thousandths; and whether each triangle faces the way its normals do, and
+# each tangent runs the way its uvs do. quads.gltf is written by quads.py.
+
+import {
+  gltf
+  gltf { Model, Placed, Material, Alpha, Texture, Wrap, Camera }
+  std.fs { Files }
+  std.math
+  std.span
+  std.text
+}
+
+main () {IO} = (
+  impl _ = Files {
+    read_file (path) = match (span.find(array.span(files), lambda (it: File) => it.path == path)) {
+      Option(File).Some { value } => Result(Span(u8), Text).Ok { value = value.bytes },
+      Option(File).None => Result(Span(u8), Text).Err { error = "no such file" },
+    },
+    write_file (_, _) = Result(unit, Text).Err { error = "nowhere to write" },
+  };
+  print(read("models/quads.gltf"))
+);
+
+# The files that the models are in.
+File = struct { path: Text, bytes: Span(u8) };
+
+files = [
+  File { path = "models/quads.gltf", bytes = include_bytes("models/quads.gltf") },
+];
+
+read (path: Text) {Files} Text = match (gltf.read(path)) {
+  Result(Model, Text).Ok { value } => fmt("{}\n{}", path, described(value)),
+  Result(Model, Text).Err { error } => fmt("{}: {}\n", path, error),
+};
+
+#
+# Models
+#
+described (model: Model) Text = text.join(
+  [
+    lines(span.map(model.placed, placed)),
+    lines(span.map(model.materials, material)),
+    lines(span.map(model.textures, texture)),
+    lines(span.map(model.images, lambda (it) => fmt("image of {} by {}, its first pixel {}", it.width, it.height, text.joined(span.map(span.subspan(it.samples, 0, 4), lambda (sample: u8) => fmt("{}", sample)), " ")))),
+    lines(span.map(model.cameras, camera)),
+  ],
+);
+
+lines (items: Span(Text)) Text = text.join_span(span.map(items, lambda (it: Text) => fmt("  {}\n", it)));
+
+placed (it: Placed) Text = fmt(
+  "{} vertices and {} triangles of material {}, from {} to {}\n    normal {} and tangent {} first, facing its normals: {}, its tangents along u: {}",
+  span.len(it.positions) / 3,
+  span.len(it.indices) / 3,
+  it.material,
+  shown(bound(it.positions, math.min)),
+  shown(bound(it.positions, math.max)),
+  shown(span.subspan(it.normals, 0, 3)),
+  shown(span.subspan(it.tangents, 0, 4)),
+  is_facing(it),
+  has_tangents_along_u(it),
+);
+
+material (it: Material) Text = fmt(
+  "base colour {}, metallic {}, roughness {}, emissive {}, normals scaled by {}, {}{}, textures {}",
+  shown(array.span(it.base_color)),
+  rounded(it.metallic),
+  rounded(it.roughness),
+  shown(array.span(it.emissive)),
+  rounded(it.normal_scale),
+  match (it.alpha) {
+    Alpha.Opaque => "opaque",
+    Alpha.Mask { cutoff } => fmt("masked at {}", rounded(cutoff)),
+    Alpha.Blend => "blended",
+  },
+  if (it.double_sided) ", double-sided" else "",
+  text.joined(span.map(array.span([it.base_color_texture, it.metallic_roughness_texture, it.normal_texture, it.emissive_texture]), index), " "),
+);
+
+texture (it: Texture) Text = fmt("texture of image {}, wrapping {} and {}", it.image, wrap(it.wrap_s), wrap(it.wrap_t));
+
+wrap (it: Wrap) Text = match (it) {
+  Wrap.Repeat => "repeat",
+  Wrap.Clamp => "clamp",
+  Wrap.Mirror => "mirror",
+};
+
+camera (it: Camera) Text = fmt(
+  "camera at {}, looking along {}, yfov {}, aspect {}, znear {}",
+  shown(span.subspan(array.span(it.world), 12, 3)),
+  shown(array.span([-it.world[8], -it.world[9], -it.world[10]])),
+  rounded(it.yfov),
+  match (it.aspect) {
+    Option(f32).Some { value } => fmt("{}", rounded(value)),
+    Option(f32).None => "none",
+  },
+  rounded(it.znear),
+);
+
+index (it: Option(usize)) Text = match (it) {
+  Option(usize).Some { value } => fmt("{}", value),
+  Option(usize).None => "-",
+};
+
+#
+# Numbers
+#
+# `it` to the nearest thousandth.
+rounded (it: f32) f64 = math.floor(f64(it) * 1000.0 + 0.5) / 1000.0;
+
+shown (numbers: Span(f32)) Text = fmt("({})", text.joined(span.map(numbers, lambda (it: f32) => fmt("{}", rounded(it))), ", "));
+
+# The least or the most, as `pick` chooses, of each axis of the points
+# `positions`.
+bound (positions: Span(f32), pick: Fn (a: f32, b: f32) f32) Span(f32) = span.build(
+  3,
+  lambda (axis: usize) => span.fold(span.build(span.len(positions) / 3, lambda (vertex: usize) => positions[3 * vertex + axis]), positions[axis], pick),
+);
+
+#
+# Faces and tangents
+#
+Vec3 = struct { x: f32, y: f32, z: f32 };
+
+impl _ = Add(Vec3, Vec3, Vec3) { add (a, b) = Vec3 { x = a.x + b.x, y = a.y + b.y, z = a.z + b.z } };
+
+impl _ = Sub(Vec3, Vec3, Vec3) { sub (a, b) = Vec3 { x = a.x - b.x, y = a.y - b.y, z = a.z - b.z } };
+
+impl _ = Mul(Vec3, f32, Vec3) { mul (a, k) = Vec3 { x = a.x * k, y = a.y * k, z = a.z * k } };
+
+dot (a: Vec3, b: Vec3) f32 = a.x * b.x + a.y * b.y + a.z * b.z;
+
+cross (a: Vec3, b: Vec3) Vec3 = Vec3 { x = a.y * b.z - a.z * b.y, y = a.z * b.x - a.x * b.z, z = a.x * b.y - a.y * b.x };
+
+# The vector of `numbers`, `width` to each vertex, of `vertex`.
+at (numbers: Span(f32), width: usize, vertex: u32) Vec3 = Vec3 { x = numbers[width * usize(vertex)], y = numbers[width * usize(vertex) + 1], z = numbers[width * usize(vertex) + 2] };
+
+# Whether each triangle, counter-clockwise from its front, faces the way its
+# corners' normals do.
+is_facing (it: Placed) bool = span.all(
+  span.build(span.len(it.indices) / 3, lambda (triangle: usize) => triangle),
+  lambda (triangle: usize) => (
+    corners = span.subspan(it.indices, 3 * triangle, 3);
+    a = at(it.positions, 3, corners[0]);
+    normals = at(it.normals, 3, corners[0]) + at(it.normals, 3, corners[1]) + at(it.normals, 3, corners[2]);
+    dot(cross(at(it.positions, 3, corners[1]) - a, at(it.positions, 3, corners[2]) - a), normals) > 0.0
+  ),
+);
+
+# Whether the tangent at each corner of each triangle whose uvs cover some
+# area runs the way that u rises across it, and its handedness times the
+# normal's cross with it the way that v falls.
+has_tangents_along_u (it: Placed) bool = span.all(
+  span.build(span.len(it.indices), lambda (corner: usize) => corner),
+  lambda (corner: usize) => (
+    first = corner - corner % 3;
+    a = it.indices[first];
+    b = it.indices[first + 1];
+    c = it.indices[first + 2];
+    to_b = at(it.positions, 3, b) - at(it.positions, 3, a);
+    to_c = at(it.positions, 3, c) - at(it.positions, 3, a);
+    u_to_b = it.uvs[2 * usize(b)] - it.uvs[2 * usize(a)];
+    v_to_b = it.uvs[2 * usize(b) + 1] - it.uvs[2 * usize(a) + 1];
+    u_to_c = it.uvs[2 * usize(c)] - it.uvs[2 * usize(a)];
+    v_to_c = it.uvs[2 * usize(c) + 1] - it.uvs[2 * usize(a) + 1];
+    area = u_to_b * v_to_c - u_to_c * v_to_b;
+    along_u = (to_b * v_to_c - to_c * v_to_b) * (1.0 / area);
+    along_v = (to_c * u_to_b - to_b * u_to_c) * (1.0 / area);
+    vertex = it.indices[corner];
+    tangent = at(it.tangents, 4, vertex);
+    handedness = it.tangents[4 * usize(vertex) + 3];
+    area == 0.0 or dot(tangent, along_u) > 0.0 and dot(cross(at(it.normals, 3, vertex), tangent) * handedness, along_v) < 0.0
+  ),
+);
