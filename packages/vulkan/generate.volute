@@ -1619,6 +1619,7 @@ command_code (registry: Registry, command: Command) Text = (
   taken = list.keep(inputs, lambda (param: Field) => is_bound(shape_of(registry, param, inputs)));
   output = output_of(registry, command.params);
   fails = command.returns == "VkResult";
+  handles_holder = holder(command);
   text.join(
     [
       fmt(
@@ -1655,7 +1656,7 @@ command_code (registry: Registry, command: Command) Text = (
       ),
       before(command.c_name),
       output_code(registry, command, output, fails),
-      if (holder(command) == "") "" else fmt("    hold_noted(call, {}, 0);\n", holder(command)),
+      if (handles_holder == "") "" else fmt("    hold_noted(call, {}, 0);\n", handles_holder),
       after(command.c_name),
       "    call_end(call);\n",
       if (returned(command) != "" or (!fails and makes_one_handle(registry, command))) "    return given;\n" else "",
