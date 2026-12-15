@@ -30,16 +30,17 @@ main () {IO} = (
       span.len(encoded(clear_on_left, Format.Bc5)) == block_bytes(Format.Bc5),
     ),
   );
-  # Over 35 dB in BC1, 40 in BC5 and 45 in the alpha of BC3.
+  # Over 35 dB in BC1, 40 in BC5, and 45 in BC4 and the alpha of BC3.
   colour = smooth(3);
   pair = smooth(2);
   with_alpha = smooth(4);
   print(
     fmt(
-      "{} {} {}\n",
+      "{} {} {} {}\n",
       psnr(colour, through(colour, Format.Bc1, 3, bc1_sample)) > 35.0,
-      psnr(pair, through(pair, Format.Bc5, 2, bc5_sample)) > 40.0,
-      psnr(picked(with_alpha, span.only(the(usize, 3))), through(with_alpha, Format.Bc3, 1, bc3_alpha_sample)) > 45.0,
+      psnr(pair, through(pair, Format.Bc5, 2, bc4_channel_sample)) > 40.0,
+      psnr(picked(pair, span.only(the(usize, 0))), through(pair, Format.Bc4, 1, bc4_channel_sample)) > 45.0,
+      psnr(picked(with_alpha, span.only(the(usize, 3))), through(with_alpha, Format.Bc3, 1, bc4_channel_sample)) > 45.0,
     ),
   )
 );
@@ -136,6 +137,10 @@ widened (colour: u64, channel: usize) u64 = (
   value << 8 - bits | value >> 2 * bits - 8
 );
 
+# BC5's two channels, BC4's one and BC3's alpha are each a BC4 block, one
+# after another from the start of their block.
+bc4_channel_sample (block: Span(u8), texel: usize, channel: usize) u8 = bc4_sample(span.subspan(block, 8 * channel, 8), texel);
+
 # Two ends, and 6 levels between them; or, where the first is not above the
 # second, 4 levels, 0 and 255.
 bc4_sample (block: Span(u8), texel: usize) u8 = (
@@ -157,10 +162,6 @@ bc4_sample (block: Span(u8), texel: usize) u8 = (
       255,
   )
 );
-
-bc5_sample (block: Span(u8), texel: usize, channel: usize) u8 = bc4_sample(span.subspan(block, 8 * channel, 8), texel);
-
-bc3_alpha_sample (block: Span(u8), texel: usize, _: usize) u8 = bc4_sample(block, texel);
 
 # The number that the `count` bytes from `at` write, the lowest first.
 number_at (block: Span(u8), at: usize, count: usize) u64 = if (count == 0) 0 else u64(block[at]) | number_at(block, at + 1, count - 1) << 8;
