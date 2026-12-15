@@ -21,6 +21,8 @@ alias(
         "//bazel:linux_x86_64": "@tree_sitter_cli_linux_x86_64//:tree-sitter",
         "//bazel:linux_aarch64": "@tree_sitter_cli_linux_aarch64//:tree-sitter",
         "//bazel:macos_aarch64": "@tree_sitter_cli_macos_aarch64//:tree-sitter",
+        "//bazel:windows_x86_64": "@tree_sitter_cli_windows_x86_64//:tree-sitter.exe",
+        "//bazel:windows_aarch64": "@tree_sitter_cli_windows_aarch64//:tree-sitter.exe",
     }),
 )
 

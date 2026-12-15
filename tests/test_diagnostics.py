@@ -22,7 +22,7 @@ class DiagnosticTests(unittest.TestCase):
             source.File(Path("dir/my file.volute"), ""),
             source.Span(source.Cursor(12, 2, 4), source.Cursor(15, 2, 7)),
         )
-        self.assertEqual(loc.as_link(), "dir/my file.volute:3:5")
+        self.assertEqual(loc.as_link(), f"{Path('dir/my file.volute')}:3:5")
         self.assertEqual(loc.span.beg.line, 2)
 
     def test_cli_formats_user_and_internal_errors(self) -> None:

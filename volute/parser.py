@@ -416,7 +416,7 @@ def resolve_pattern_includes(
 
 def load_included_str(file: source.File, path_str: str, loc: source.Loc) -> str:
     rel = Path(path_str)
-    if not path_str or rel.is_absolute():
+    if not path_str or rel.is_absolute() or rel.anchor:
         raise UserError(
             loc,
             "include-failed",

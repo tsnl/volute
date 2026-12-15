@@ -81,7 +81,7 @@ def load_program(
         root = Path(directory)
         for name, text in files.items():
             (root / name).parent.mkdir(parents=True, exist_ok=True)
-            (root / name).write_text(textwrap.dedent(text))
+            (root / name).write_text(textwrap.dedent(text), encoding="utf-8")
         parsed = parser.Parser().parse_program(root / entry, root / "src", cfg)
         checked = elaborator.elaborate(parsed, "main")
         return perceus.apply(mir.lower(tir.specialize(checked)))

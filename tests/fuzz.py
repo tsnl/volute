@@ -458,8 +458,12 @@ def main() -> None:
 def write(stem: Path, declarations: str, body: str, expected: str) -> None:
     path = stem.with_suffix(".volute")
     text = main_program(body, declarations)
-    path.write_text(formatter.format_source(source.File(path, text)))
-    stem.with_suffix(".out").write_text(expected)
+    path.write_text(
+        formatter.format_source(source.File(path, text)),
+        encoding="utf-8",
+        newline="\n",
+    )
+    stem.with_suffix(".out").write_text(expected, encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":

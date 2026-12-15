@@ -1,5 +1,11 @@
 common --enable_platform_specific_config
+common --repo_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1
 
 # A test starts under bash, found on PATH; NixOS keeps it out of /bin.
 test:linux --test_env=PATH=/bin:/usr/bin:/usr/local/bin:/run/current-system/sw/bin
+
+# Keep relative runfiles lookups working on Windows, matching Linux and macOS.
+startup --windows_enable_symlinks
+build:windows --enable_runfiles
+
 test --test_output=errors

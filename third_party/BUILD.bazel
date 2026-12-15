@@ -9,6 +9,7 @@ alias(
         "//bazel:linux_x86_64": "@wgpu_native_linux_x86_64//:wgpu_native",
         "//bazel:linux_aarch64": "@wgpu_native_linux_aarch64//:wgpu_native",
         "//bazel:macos_aarch64": "@wgpu_native_macos_aarch64//:wgpu_native",
+        "//bazel:windows_x86_64": "@wgpu_native_windows_x86_64//:wgpu_native",
         "//conditions:default": ":no_wgpu_native",
     }),
 )

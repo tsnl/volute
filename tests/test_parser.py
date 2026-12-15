@@ -318,7 +318,9 @@ class ParserTests(unittest.TestCase):
 
     def test_zed_highlights_name_what_the_grammar_has(self) -> None:
         root = Path(__file__).parents[1]
-        text = (root / "editors/zed/languages/volute/highlights.scm").read_text()
+        text = (root / "editors/zed/languages/volute/highlights.scm").read_text(
+            encoding="utf-8"
+        )
         language = tree_sitter.Language(tree_sitter_volute.language())
         query = tree_sitter.Query(language, text)
         tree = tree_sitter.Parser(language).parse(
@@ -415,13 +417,15 @@ class ParserTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, "")
             stage = output.with_name
-            self.assertIn("File(", stage("fib.part.ast").read_text())
+            self.assertIn("File(", stage("fib.part.ast").read_text(encoding="utf-8"))
             self.assertIn(
                 'target triple = "aarch64-apple-darwin"',
-                stage("fib.part.ll").read_text(),
+                stage("fib.part.ll").read_text(encoding="utf-8"),
             )
-            self.assertIn("volute_runtime.h", stage("fib.part_ffi.c").read_text())
-            self.assertIn("volute_run", stage("fib.part.h").read_text())
+            self.assertIn(
+                "volute_runtime.h", stage("fib.part_ffi.c").read_text(encoding="utf-8")
+            )
+            self.assertIn("volute_run", stage("fib.part.h").read_text(encoding="utf-8"))
 
     def test_cli_resolves_cwd_src(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -429,16 +433,19 @@ class ParserTests(unittest.TestCase):
             (root / "src/math").mkdir(parents=True)
             (root / "app").mkdir()
             (root / "src/math/add.volute").write_text(
-                "export { one }\none = λ (x: i32) i32 => x + 1;\n"
+                "export { one }\none = λ (x: i32) i32 => x + 1;\n",
+                encoding="utf-8",
             )
             (root / "src/math.volute").write_text(
-                "export { one, add }\nimport {\n  math.add { one }\n  math.add\n}\n"
+                "export { one, add }\nimport {\n  math.add { one }\n  math.add\n}\n",
+                encoding="utf-8",
             )
             entry = root / "app/math.volute"
             entry.write_text(
                 "import { math { one, add } }\n"
                 "main = λ () i32 => one(41) + add.one(0);\n"
-                "other = λ () i32 => 0;\n"
+                "other = λ () i32 => 0;\n",
+                encoding="utf-8",
             )
             for extra in ((), ("--entry", "other")):
                 result = run_cli(
@@ -455,7 +462,7 @@ class ParserTests(unittest.TestCase):
         self.assertEqual([b.name for b in bindings], ["main", "fibonacci", "print"])
         with tempfile.TemporaryDirectory() as directory:
             bad = Path(directory) / "bad.volute"
-            bad.write_text("f = λ () => [;")
+            bad.write_text("f = λ () => [;", encoding="utf-8")
             result = run_cli(
                 Path.cwd(), "compile", str(bad), "-o", str(Path(directory) / "bad")
             )
