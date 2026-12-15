@@ -61,15 +61,14 @@ impl _ = Display(u64) { display = format_u64 };
 
 impl _ = Display(usize) { display (it) = format_u64(u64(it)) };
 
-impl _ = Display(f32) { display = format_f32 };
+impl _ = Display(f32) { display (it) = format_float(f64(it), 7) };
 
-impl _ = Display(f64) { display = format_f64 };
+impl _ = Display(f64) { display (it) = format_float(it, 15) };
 
 # The runtime's formatting, with C11's `snprintf`.
 format_i64 = extern Fn (value: i64) Text from "volute_format_i64";
 
 format_u64 = extern Fn (value: u64) Text from "volute_format_u64";
 
-format_f32 = extern Fn (value: f32) Text from "volute_format_f32";
-
-format_f64 = extern Fn (value: f64) Text from "volute_format_f64";
+# `value` to `digits` significant digits.
+format_float = extern Fn (value: f64, digits: i32) Text from "volute_format_float";
