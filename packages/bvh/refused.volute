@@ -1,0 +1,13 @@
+# A ray whose t_min is below 0 stops the program: this test passes where the
+# program fails.
+
+import {
+  bvh { Ray, built, closest_here }
+  std.span
+}
+
+main () {IO} = (
+  nothing = built(span.empty(), span.empty(), span.empty());
+  ray = Ray { origin = [0.0, 0.0, 0.0], t_min = -1.0, direction = [0.0, 0.0, 1.0], t_max = 1.0 };
+  print(fmt("{}\n", closest_here(nothing, ray, lambda (_: u32, _: f32, _: f32) => false).t))
+);

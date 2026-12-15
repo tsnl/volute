@@ -22,7 +22,9 @@ Slot = struct { low: Vec3, link: u32, high: Vec3, count: u32 };
 # the scene.
 Triangle = struct { a: Vec3, id: u32, b: Vec3, flags: u32, c: Vec3, unused: u32 };
 
-# A ray meets what is more than `t_min` and less than `t_max` along it.
+# A ray meets what is more than `t_min` and less than `t_max` along it. Its
+# `t_min` must be at least 0: a walk stops the program, with a message, for
+# one that is below 0 or NaN.
 Ray = struct { origin: Vec3, t_min: f32, direction: Vec3, t_max: f32 };
 
 # A hit at a + u (b - a) + v (c - a) of the scene's triangle `triangle`, `t`
@@ -144,7 +146,19 @@ unmet (ray: Ray) Hit = Hit { t = ray.t_max, u = 0.0, v = 0.0, triangle = none };
 # run along that axis.
 Aim = struct { ray: Ray, inverse: Vec3, x: usize, y: usize, z: usize, shear: Vec3 };
 
-aimed (ray: Ray) Aim = (
+# The ray, or the end of the program where its `t_min` is below 0 or NaN.
+checked (ray: Ray) Ray =
+  if (ray.t_min >= 0.0)
+    ray
+  else trust(
+    lambda () {IO} => (
+      print(fmt("bvh: a ray's t_min must be at least 0, not {}\n", ray.t_min));
+      trap()
+    ),
+  );
+
+aimed (given: Ray) Aim = (
+  ray = checked(given);
   d = ray.direction;
   z = longest_axis(d);
   x = if (d[z] < 0.0) (z + 2) % 3 else (z + 1) % 3;
