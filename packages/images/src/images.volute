@@ -54,7 +54,7 @@ encode_hdr = extern Fn (image: Image(f32)) Span(u8) from "volute_images__encode_
 halved = extern Fn (image: Image(u8), srgb: bool) Image(u8) from "volute_images__halved";
 
 # `image` and each level below it, as `halved` makes them, down to 1 by 1.
-mipmapped (image: Image(u8), srgb: bool) Span(Image(u8)) = with_levels_below(span.only(image), srgb);
+mipmapped (image: Image(u8), srgb: bool) Span(Image(u8)) = if (image.width == 1 and image.height == 1) span.only(image) else span.appended(span.only(image), mipmapped(halved(image, srgb), srgb));
 
 # The channels of `image` that `channels` name, in their order: `[1, 2]` makes
 # green and blue the first and the second.
@@ -76,14 +76,6 @@ coverage (image: Image(u8), cutoff: u8) f32 = share_kept(alpha_counts(image), cu
 with_coverage (image: Image(u8), cutoff: u8, wanted: f32) Image(u8) = with_alpha_scaled(
   image,
   scale_between(alpha_counts(image), cutoff, wanted, 0.25, 4.0, 12),
-);
-
-#
-# Mip levels
-#
-with_levels_below (levels: Span(Image(u8)), srgb: bool) Span(Image(u8)) = (
-  last = levels[span.len(levels) - 1];
-  if (last.width == 1 and last.height == 1) levels else with_levels_below(span.appended(levels, span.only(halved(last, srgb))), srgb)
 );
 
 #
