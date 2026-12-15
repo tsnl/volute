@@ -25,6 +25,7 @@ from .core import (
     PrimValue,
     Project,
     Split,
+    StaticTrap,
     Term,
     Thunk,
     Value,
@@ -427,8 +428,9 @@ class InstanceSearcher:
         def value() -> Value:
             try:
                 return evaluate(term, ctx.env)
-            except Incomplete:
-                # An instance that is found inside its own definition.
+            except Incomplete, StaticTrap:
+                # An instance that is found inside its own definition, or
+                # that only the running program can make.
                 return NVar(Name(meta.text))
 
         meta.assign(run_eval(value, loc), term)

@@ -518,7 +518,14 @@ def thunk_value(thunk: Thunk) -> Value:
         if compute is None:
             raise InternalError("a binding's value depends on itself")
         thunk.compute = None
-        thunk.value = compute()
+        try:
+            thunk.value = compute()
+        except BaseException:
+            # A value that failed is worked out again where it is next asked
+            # for, so that it fails as it did, not as one that depends on
+            # itself.
+            thunk.compute = compute
+            raise
     return thunk.value
 
 
