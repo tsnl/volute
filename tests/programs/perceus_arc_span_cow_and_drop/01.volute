@@ -1,16 +1,16 @@
-Pair = lambda (T: Type) => struct { a: T, b: T };
+Pair (T: Type) = struct { a: T, b: T };
 
-dup_use = lambda (a: Arc(i32), b: Arc(i32)) i32 => arc.get(a) + arc.get(b);
+dup_use (a: Arc(i32), b: Arc(i32)) i32 = arc.get(a) + arc.get(b);
 
-ignore = lambda (_: Arc(Text), keep: i32) i32 => keep;
+ignore (_: Arc(Text), keep: i32) i32 = keep;
 
-fill_span = lambda (s: Span(i32), i: usize, n: usize) Span(i32) => if (i >= n) s else fill_span(span.set(s, i, i32(i * 10)), i + 1, n);
+fill_span (s: Span(i32), i: usize, n: usize) Span(i32) = if (i >= n) s else fill_span(span.set(s, i, i32(i * 10)), i + 1, n);
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = lambda [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
-main = lambda () {IO} => (
+main () {IO} = (
   x = arc.new(21);
   dup_sum = dup_use(x, x);
   p = Pair(Arc(Text)) { a = arc.new(fmt("v{}", 1)), b = arc.new(fmt("v{}", 2)) };

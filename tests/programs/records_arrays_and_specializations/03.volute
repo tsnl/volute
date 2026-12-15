@@ -1,8 +1,8 @@
-value = lambda () i32 => (
+value () i32 = (
   a = the(Arr(i32, 0), []);
   i32(array.len(a))
 );
 
-main = lambda () {IO} => print(fmt("{}\n", value()));
+main () {IO} = print(fmt("{}\n", value()));
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

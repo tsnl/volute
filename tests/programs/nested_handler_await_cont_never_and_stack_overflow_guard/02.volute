@@ -4,12 +4,12 @@ make = extern Pi (id: i32) Guard from "test_guard";
 
 guard_id = extern Pi (it: Guard) i32 from "test_guard_id";
 
-stop = lambda (k: Cont(never)) {IO} => (
+stop (k: Cont(never)) {IO} = (
   _ = k;
   print("stopped\n")
 );
 
-never_body = lambda () {IO} => (
+never_body () {IO} = (
   g = make(1);
   label = fmt("n{}", 1);
   x = the(i32, if (false) 1 else await stop());
@@ -18,4 +18,4 @@ never_body = lambda () {IO} => (
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-main = lambda () {IO} => task.run(task.start(never_body, task.default_stack_size));
+main () {IO} = task.run(task.start(never_body, task.default_stack_size));

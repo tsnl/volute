@@ -12,16 +12,16 @@ import {
 # computes symbolic reverse-mode gradients, and evaluates on any TensorContext.
 Tracer = struct {};
 
-new_tracer = lambda () Tracer => Tracer {};
+new_tracer () Tracer = Tracer {};
 
-input = lambda (_: Tracer, slot: usize, name: Text, dims: Span(usize)) Sym => make_sym(Op.Input { slot = slot, name = name }, dims);
+input (_: Tracer, slot: usize, name: Text, dims: Span(usize)) Sym = make_sym(Op.Input { slot = slot, name = name }, dims);
 
-grad = lambda (tr: Tracer, loss: Sym, wrt: Sym) Sym => (
+grad (tr: Tracer, loss: Sym, wrt: Sym) Sym = (
   out = grads(tr, loss, span.alloc(1, wrt));
   out[0]
 );
 
-grads = lambda (_: Tracer, loss: Sym, wrts: Span(Sym)) Span(Sym) =>
+grads (_: Tracer, loss: Sym, wrts: Span(Sym)) Span(Sym) =
   if (shape_numel(sym_shape(loss)) != 1)
     trap()
   else (
@@ -34,12 +34,12 @@ grads = lambda (_: Tracer, loss: Sym, wrts: Span(Sym)) Span(Sym) =>
     collect(wrts, adjoints, span.alloc(span.len(wrts), loss), 0)
   );
 
-eval = lambda [T: Type, C: Type] (
+eval [T: Type, C: Type] (
   _: Tracer,
   ctx: C,
   outputs: Span(Sym),
   inputs: Span(T),
-) {tn: Tensor(T), cx: TensorContext(C, T)} Span(T) => (
+) {tn: Tensor(T), cx: TensorContext(C, T)} Span(T) = (
   n_out = span.len(outputs);
   if (n_out == 0)
     span.empty()
@@ -51,81 +51,81 @@ eval = lambda [T: Type, C: Type] (
   )
 );
 
-eval_one = lambda [T: Type, C: Type] (
+eval_one [T: Type, C: Type] (
   _: Tracer,
   ctx: C,
   output: Sym,
   inputs: Span(T),
-) {tn: Tensor(T), cx: TensorContext(C, T)} T => (
+) {tn: Tensor(T), cx: TensorContext(C, T)} T = (
   nodes = topo_order_one(output);
   vals = eval_topo(ctx, nodes, inputs, span.alloc(span.len(nodes), Option(T).None), 0);
   unwrap_val(vals[span.len(nodes) - 1])
 );
 
 impl _ = TensorContext(Tracer, Sym) {
-  from_span = lambda (_, data, dims) => if (span.len(data) != shape_numel(dims)) trap() else make_sym(Op.Const { data = data }, dims),
-  full = lambda (_, dims, value) => make_sym(Op.Full { value = value }, dims),
+  from_span (_, data, dims) = if (span.len(data) != shape_numel(dims)) trap() else make_sym(Op.Const { data = data }, dims),
+  full (_, dims, value) = make_sym(Op.Full { value = value }, dims),
 };
 
 # Immutable symbolic tensor expression backed by an `Arc(Node)`.
 Sym = struct { node: Arc(Node) };
 
-make_sym = lambda (op: Op, dims: Span(usize)) Sym => Sym { node = arc.new(Node { op = op, shape = dims }) };
+make_sym (op: Op, dims: Span(usize)) Sym = Sym { node = arc.new(Node { op = op, shape = dims }) };
 
-sym_shape = lambda (it: Sym) Span(usize) => arc.get(it.node).shape;
+sym_shape (it: Sym) Span(usize) = arc.get(it.node).shape;
 
-node_count = lambda (it: Sym) usize => span.len(topo_order_one(it));
+node_count (it: Sym) usize = span.len(topo_order_one(it));
 
-impl _ = Display(Sym) { display = lambda (it) => format_sym(it) };
+impl _ = Display(Sym) { display (it) = format_sym(it) };
 
 #
 # Tensor Algebra Implementations
 #
-impl _ = Add(Sym, Sym, Sym) { add = lambda (a, b) => sym_binary(a, b, SymBinOp.Add) };
+impl _ = Add(Sym, Sym, Sym) { add (a, b) = sym_binary(a, b, SymBinOp.Add) };
 
-impl _ = Add(Sym, f32, Sym) { add = lambda (a, b) => a + sym_full_like(a, b) };
+impl _ = Add(Sym, f32, Sym) { add (a, b) = a + sym_full_like(a, b) };
 
-impl _ = Sub(Sym, Sym, Sym) { sub = lambda (a, b) => sym_binary(a, b, SymBinOp.Sub) };
+impl _ = Sub(Sym, Sym, Sym) { sub (a, b) = sym_binary(a, b, SymBinOp.Sub) };
 
-impl _ = Sub(Sym, f32, Sym) { sub = lambda (a, b) => a - sym_full_like(a, b) };
+impl _ = Sub(Sym, f32, Sym) { sub (a, b) = a - sym_full_like(a, b) };
 
-impl _ = Mul(Sym, Sym, Sym) { mul = lambda (a, b) => sym_binary(a, b, SymBinOp.Mul) };
+impl _ = Mul(Sym, Sym, Sym) { mul (a, b) = sym_binary(a, b, SymBinOp.Mul) };
 
-impl _ = Mul(Sym, f32, Sym) { mul = lambda (a, b) => a * sym_full_like(a, b) };
+impl _ = Mul(Sym, f32, Sym) { mul (a, b) = a * sym_full_like(a, b) };
 
-impl _ = Div(Sym, Sym, Sym) { div = lambda (a, b) => sym_binary(a, b, SymBinOp.Div) };
+impl _ = Div(Sym, Sym, Sym) { div (a, b) = sym_binary(a, b, SymBinOp.Div) };
 
-impl _ = Div(Sym, f32, Sym) { div = lambda (a, b) => a / sym_full_like(a, b) };
+impl _ = Div(Sym, f32, Sym) { div (a, b) = a / sym_full_like(a, b) };
 
-impl _ = Neg(Sym, Sym) { neg = lambda (a) => sym_unary(a, Op.Neg { a = a }) };
+impl _ = Neg(Sym, Sym) { neg (a) = sym_unary(a, Op.Neg { a = a }) };
 
 impl _ = Tensor(Sym) {
   shape = sym_shape,
-  exp = lambda (it) => sym_unary(it, Op.Exp { a = it }),
-  log = lambda (it) => sym_unary(it, Op.Log { a = it }),
-  sqrt = lambda (it) => sym_unary(it, Op.Sqrt { a = it }),
-  tanh = lambda (it) => sym_unary(it, Op.Tanh { a = it }),
-  relu = lambda (it) => sym_unary(it, Op.Relu { a = it }),
-  gt_mask = lambda (it, other) => sym_binary(it, other, SymBinOp.GtMask),
-  eq_mask = lambda (it, other) => sym_binary(it, other, SymBinOp.EqMask),
-  reshape = lambda (it, dims) => if (shape_numel(dims) != shape_numel(sym_shape(it))) trap() else make_sym(Op.Reshape { a = it }, dims),
-  transpose = lambda (it, dim0, dim1) => make_sym(Op.Transpose { a = it, dim0 = dim0, dim1 = dim1 }, swap_axes(sym_shape(it), dim0, dim1)),
-  broadcast_to = lambda (it, dims) => (
+  exp (it) = sym_unary(it, Op.Exp { a = it }),
+  log (it) = sym_unary(it, Op.Log { a = it }),
+  sqrt (it) = sym_unary(it, Op.Sqrt { a = it }),
+  tanh (it) = sym_unary(it, Op.Tanh { a = it }),
+  relu (it) = sym_unary(it, Op.Relu { a = it }),
+  gt_mask (it, other) = sym_binary(it, other, SymBinOp.GtMask),
+  eq_mask (it, other) = sym_binary(it, other, SymBinOp.EqMask),
+  reshape (it, dims) = if (shape_numel(dims) != shape_numel(sym_shape(it))) trap() else make_sym(Op.Reshape { a = it }, dims),
+  transpose (it, dim0, dim1) = make_sym(Op.Transpose { a = it, dim0 = dim0, dim1 = dim1 }, swap_axes(sym_shape(it), dim0, dim1)),
+  broadcast_to (it, dims) = (
     src_shape = sym_shape(it);
     _ = broadcast_strides(src_shape, contiguous_strides(src_shape), dims);
     make_sym(Op.BroadcastTo { a = it }, dims)
   ),
-  sum_keepdim = lambda (it, axis) => make_sym(Op.SumKeepdim { a = it, axis = axis }, replace_axis(sym_shape(it), axis, 1)),
-  sum_all = lambda (it) => make_sym(Op.SumAll { a = it }, span.empty()),
-  max_keepdim = lambda (it, axis) => (
+  sum_keepdim (it, axis) = make_sym(Op.SumKeepdim { a = it, axis = axis }, replace_axis(sym_shape(it), axis, 1)),
+  sum_all (it) = make_sym(Op.SumAll { a = it }, span.empty()),
+  max_keepdim (it, axis) = (
     src_shape = sym_shape(it);
     if (axis >= span.len(src_shape) or src_shape[axis] == 0) trap() else make_sym(Op.MaxKeepdim { a = it, axis = axis }, replace_axis(src_shape, axis, 1))
   ),
-  matmul = lambda (it, other) => make_sym(Op.MatMul { a = it, b = other }, matmul_shape(sym_shape(it), sym_shape(other))),
-  full_like = lambda (it, value) => sym_full_like(it, value),
+  matmul (it, other) = make_sym(Op.MatMul { a = it, b = other }, matmul_shape(sym_shape(it), sym_shape(other))),
+  full_like (it, value) = sym_full_like(it, value),
 };
 
-sym_full_like = lambda (it: Sym, value: f32) Sym => make_sym(Op.Full { value = value }, sym_shape(it));
+sym_full_like (it: Sym, value: f32) Sym = make_sym(Op.Full { value = value }, sym_shape(it));
 
 #
 # IR Graph Nodes
@@ -159,9 +159,9 @@ Op = enum {
 
 SymBinOp = enum { Add, Sub, Mul, Div, GtMask, EqMask };
 
-sym_unary = lambda (x: Sym, op: Op) Sym => make_sym(op, sym_shape(x));
+sym_unary (x: Sym, op: Op) Sym = make_sym(op, sym_shape(x));
 
-sym_binary = lambda (a: Sym, b: Sym, kind: SymBinOp) Sym => (
+sym_binary (a: Sym, b: Sym, kind: SymBinOp) Sym = (
   out_shape = broadcast(sym_shape(a), sym_shape(b));
   op = match (kind) {
     SymBinOp.Add => Op.Add { a = a, b = b },
@@ -181,12 +181,12 @@ SymList = enum { Nil, Cons { head: Sym, tail: Arc(SymList) } };
 
 TopoState = struct { list: Arc(SymList), count: usize };
 
-sym_in_list = lambda (list: Arc(SymList), target: Sym) bool => match (arc.get(list)) {
+sym_in_list (list: Arc(SymList), target: Sym) bool = match (arc.get(list)) {
   SymList.Nil => false,
   SymList.Cons { head, tail } => if (arc.ptr_eq(head.node, target.node)) true else sym_in_list(tail, target),
 };
 
-topo_visit = lambda (sym: Sym, state: TopoState) TopoState =>
+topo_visit (sym: Sym, state: TopoState) TopoState =
   if (sym_in_list(state.list, sym))
     state
   else (
@@ -217,26 +217,26 @@ topo_visit = lambda (sym: Sym, state: TopoState) TopoState =>
     TopoState { list = arc.new(SymList.Cons { head = sym, tail = after.list }), count = after.count + 1 }
   );
 
-topo_visit_many = lambda (roots: Span(Sym), i: usize, state: TopoState) TopoState => if (i >= span.len(roots)) state else topo_visit_many(roots, i + 1, topo_visit(roots[i], state));
+topo_visit_many (roots: Span(Sym), i: usize, state: TopoState) TopoState = if (i >= span.len(roots)) state else topo_visit_many(roots, i + 1, topo_visit(roots[i], state));
 
-topo_fill = lambda (list: Arc(SymList), out: Span(Sym), pos: usize) Span(Sym) => match (arc.get(list)) {
+topo_fill (list: Arc(SymList), out: Span(Sym), pos: usize) Span(Sym) = match (arc.get(list)) {
   SymList.Nil => out,
   SymList.Cons { head, tail } => topo_fill(tail, span.set(out, pos - 1, head), pos - 1),
 };
 
-topo_to_span = lambda (state: TopoState, sample: Sym) Span(Sym) => topo_fill(state.list, span.alloc(state.count, sample), state.count);
+topo_to_span (state: TopoState, sample: Sym) Span(Sym) = topo_fill(state.list, span.alloc(state.count, sample), state.count);
 
-topo_order_one = lambda (root: Sym) Span(Sym) => (
+topo_order_one (root: Sym) Span(Sym) = (
   state = topo_visit(root, TopoState { list = arc.new(SymList.Nil), count = 0 });
   topo_to_span(state, root)
 );
 
-topo_order_many = lambda (roots: Span(Sym)) Span(Sym) => (
+topo_order_many (roots: Span(Sym)) Span(Sym) = (
   state = topo_visit_many(roots, 0, TopoState { list = arc.new(SymList.Nil), count = 0 });
   topo_to_span(state, roots[0])
 );
 
-topo_index = lambda (nodes: Span(Sym), target: Sym, i: usize) usize =>
+topo_index (nodes: Span(Sym), target: Sym, i: usize) usize =
   if (i >= span.len(nodes))
     trap()
   else if (arc.ptr_eq(nodes[i].node, target.node))
@@ -247,7 +247,7 @@ topo_index = lambda (nodes: Span(Sym), target: Sym, i: usize) usize =>
 #
 # Reverse-Mode Autodiff (memoized over topological DAG order)
 #
-max_slot_wrts = lambda (wrts: Span(Sym), i: usize, acc: usize) usize =>
+max_slot_wrts (wrts: Span(Sym), i: usize, acc: usize) usize =
   if (i >= span.len(wrts))
     acc
   else (
@@ -256,7 +256,7 @@ max_slot_wrts = lambda (wrts: Span(Sym), i: usize, acc: usize) usize =>
     max_slot_wrts(wrts, i + 1, next)
   );
 
-max_slot_nodes = lambda (nodes: Span(Sym), i: usize, acc: usize) usize =>
+max_slot_nodes (nodes: Span(Sym), i: usize, acc: usize) usize =
   if (i >= span.len(nodes))
     acc
   else (
@@ -267,17 +267,17 @@ max_slot_nodes = lambda (nodes: Span(Sym), i: usize, acc: usize) usize =>
     max_slot_nodes(nodes, i + 1, next)
   );
 
-input_slot = lambda (sym: Sym) usize => match (arc.get(sym.node).op) {
+input_slot (sym: Sym) usize = match (arc.get(sym.node).op) {
   Op.Input { slot } => slot,
   _ => trap(),
 };
 
-accumulate_node = lambda (
+accumulate_node (
   nodes: Span(Sym),
   grads: Span(Option(Sym)),
   target: Sym,
   contrib: Sym,
-) Span(Option(Sym)) => (
+) Span(Option(Sym)) = (
   idx = topo_index(nodes, target, 0);
   updated = match (grads[idx]) {
     Option(Sym).None => Option(Sym).Some { value = contrib },
@@ -286,7 +286,7 @@ accumulate_node = lambda (
   span.set(grads, idx, updated)
 );
 
-backward_topo = lambda (nodes: Span(Sym), grads: Span(Option(Sym)), remaining: usize) Span(Option(Sym)) =>
+backward_topo (nodes: Span(Sym), grads: Span(Option(Sym)), remaining: usize) Span(Option(Sym)) =
   if (remaining == 0)
     grads
   else (
@@ -298,12 +298,12 @@ backward_topo = lambda (nodes: Span(Sym), grads: Span(Option(Sym)), remaining: u
     backward_topo(nodes, next, i)
   );
 
-backward_step = lambda (
+backward_step (
   nodes: Span(Sym),
   sym: Sym,
   g: Sym,
   grads: Span(Option(Sym)),
-) Span(Option(Sym)) => match (arc.get(sym.node).op) {
+) Span(Option(Sym)) = match (arc.get(sym.node).op) {
   Op.Input => grads,
   Op.Const => grads,
   Op.Full => grads,
@@ -352,12 +352,12 @@ backward_step = lambda (
   ),
 };
 
-collect_slot_adjoints = lambda (
+collect_slot_adjoints (
   nodes: Span(Sym),
   node_grads: Span(Option(Sym)),
   adjoints: Span(Option(Sym)),
   i: usize,
-) Span(Option(Sym)) =>
+) Span(Option(Sym)) =
   if (i >= span.len(nodes))
     adjoints
   else (
@@ -379,7 +379,7 @@ collect_slot_adjoints = lambda (
     collect_slot_adjoints(nodes, node_grads, next, i + 1)
   );
 
-collect = lambda (wrts: Span(Sym), adjoints: Span(Option(Sym)), out: Span(Sym), i: usize) Span(Sym) =>
+collect (wrts: Span(Sym), adjoints: Span(Option(Sym)), out: Span(Sym), i: usize) Span(Sym) =
   if (i >= span.len(wrts))
     out
   else (
@@ -392,14 +392,14 @@ collect = lambda (wrts: Span(Sym), adjoints: Span(Option(Sym)), out: Span(Sym), 
     collect(wrts, adjoints, span.set(out, i, g), i + 1)
   );
 
-unbroadcast = lambda (g: Sym, target_shape: Span(usize)) Sym => (
+unbroadcast (g: Sym, target_shape: Span(usize)) Sym = (
   trimmed = trim_leading(g, span.len(target_shape));
   reduce_broadcast_axes(trimmed, target_shape, 0)
 );
 
-trim_leading = lambda (cur: Sym, target_ndim: usize) Sym => if (ndim(cur) > target_ndim) trim_leading(sum(cur, 0), target_ndim) else cur;
+trim_leading (cur: Sym, target_ndim: usize) Sym = if (ndim(cur) > target_ndim) trim_leading(sum(cur, 0), target_ndim) else cur;
 
-reduce_broadcast_axes = lambda (cur: Sym, target_shape: Span(usize), axis: usize) Sym =>
+reduce_broadcast_axes (cur: Sym, target_shape: Span(usize), axis: usize) Sym =
   if (axis >= span.len(target_shape))
     cur
   else (
@@ -410,28 +410,28 @@ reduce_broadcast_axes = lambda (cur: Sym, target_shape: Span(usize), axis: usize
 #
 # Polymorphic Graph Evaluator (memoized over topological DAG order)
 #
-unwrap_val = lambda [T: Type] (opt: Option(T)) T => match (opt) {
+unwrap_val [T: Type] (opt: Option(T)) T = match (opt) {
   Option(T).Some { value } => value,
   Option(T).None => trap(),
 };
 
-val_of = lambda [T: Type] (nodes: Span(Sym), vals: Span(Option(T)), target: Sym) T => unwrap_val(vals[topo_index(nodes, target, 0)]);
+val_of [T: Type] (nodes: Span(Sym), vals: Span(Option(T)), target: Sym) T = unwrap_val(vals[topo_index(nodes, target, 0)]);
 
-collect_eval = lambda [T: Type] (
+collect_eval [T: Type] (
   nodes: Span(Sym),
   vals: Span(Option(T)),
   outputs: Span(Sym),
   out: Span(T),
   k: usize,
-) Span(T) => if (k >= span.len(outputs)) out else collect_eval(nodes, vals, outputs, span.set(out, k, val_of(nodes, vals, outputs[k])), k + 1);
+) Span(T) = if (k >= span.len(outputs)) out else collect_eval(nodes, vals, outputs, span.set(out, k, val_of(nodes, vals, outputs[k])), k + 1);
 
-eval_topo = lambda [T: Type, C: Type] (
+eval_topo [T: Type, C: Type] (
   ctx: C,
   nodes: Span(Sym),
   inputs: Span(T),
   vals: Span(Option(T)),
   i: usize,
-) {tn: Tensor(T), cx: TensorContext(C, T)} Span(Option(T)) =>
+) {tn: Tensor(T), cx: TensorContext(C, T)} Span(Option(T)) =
   if (i >= span.len(nodes))
     vals
   else (
@@ -472,13 +472,13 @@ eval_topo = lambda [T: Type, C: Type] (
 #
 # IR Formatting (DAG order, linear in node count)
 #
-format_sym = lambda (sym: Sym) Text => (
+format_sym (sym: Sym) Text = (
   nodes = topo_order_one(sym);
   n = span.len(nodes);
   text.join_span(format_topo_lines(nodes, span.alloc(n, ""), 0))
 );
 
-format_topo_lines = lambda (nodes: Span(Sym), lines: Span(Text), i: usize) Span(Text) =>
+format_topo_lines (nodes: Span(Sym), lines: Span(Text), i: usize) Span(Text) =
   if (i >= span.len(nodes))
     lines
   else (

@@ -10,51 +10,51 @@ Log = struct { write: Pi (message: Text) unit };
 
 Clock = struct { now: Pi () i32 };
 
-Read = lambda (n: usize) => struct { read: Pi () Arr(u8, n) };
+Read (n: usize) = struct { read: Pi () Arr(u8, n) };
 
 App = Log | Clock | IO;
 
-silent = Log { write = lambda (_) => () };
+silent = Log { write (_) = () };
 
-greet = lambda (name: Text) {Log} unit => write(fmt("Hello, {}\n", name));
+greet (name: Text) {Log} unit = write(fmt("Hello, {}\n", name));
 
-show_item = lambda [T: Type] (value: T) {Display(T), Log} unit => write(fmt("{}\n", display(value)));
+show_item [T: Type] (value: T) {Display(T), Log} unit = write(fmt("{}\n", display(value)));
 
 # Closures preserve `{Log}` and never capture local `impl` handlers.
-later = lambda (name: Text) Pi () {Log} unit => lambda () => greet(name);
+later (name: Text) Pi () {Log} unit = lambda () => greet(name);
 
 # Taking an operation as a first-class value keeps `{Log}`.
-pick_write = lambda () {log: Log} Pi (s: Text) {Log} unit => log.write;
+pick_write () {log: Log} Pi (s: Text) {Log} unit = log.write;
 
 # Reusable handlers: `console` discharges only `Log`, forwarding `E`.
-console = lambda [A: Type, E: Type] (action: Pi () {E | Log} A) {E | IO} A => (
+console [A: Type, E: Type] (action: Pi () {E | Log} A) {E | IO} A = (
   impl _ = Log { write = print };
   action()
 );
 
-with_silent = lambda [A: Type, E: Type] (action: Pi () {E | Log} A) {E} A => (
+with_silent [A: Type, E: Type] (action: Pi () {E | Log} A) {E} A = (
   impl _ = silent;
   action()
 );
 
 # Decorating handler: asks outer scope for `Clock` and `outer: Log`.
-with_timestamp = lambda [A: Type, E: Type] (
+with_timestamp [A: Type, E: Type] (
   action: Pi () {E | Log} A,
-) {E, Clock, outer: Log} A => (
+) {E, Clock, outer: Log} A = (
   impl _ = Log {
-    write = lambda (msg) => outer.write(fmt("[{}] {}", now(), msg)),
+    write (msg) = outer.write(fmt("[{}] {}", now(), msg)),
   };
   action()
 );
 
 # Order-independent join of two callbacks with different effects.
-both = lambda [E: Type] (f: Pi () {E} unit, g: Pi () {E} unit) {E} unit => (
+both [E: Type] (f: Pi () {E} unit, g: Pi () {E} unit) {E} unit = (
   f();
   g()
 );
 
 # Rightward `|` prevents accidental handling when `E` also contains `Log`.
-run_with_cb = lambda [E: Type] (cb: Pi () {E} unit) {E} unit => with_silent(
+run_with_cb [E: Type] (cb: Pi () {E} unit) {E} unit = with_silent(
   lambda () => (
     greet("silenced");
     cb()
@@ -62,14 +62,14 @@ run_with_cb = lambda [E: Type] (cb: Pi () {E} unit) {E} unit => with_silent(
 );
 
 # Parameterized effects coexist and disambiguate with optional names.
-read_both = lambda () {r4: Read(4), r2: Read(2)} i32 => (
+read_both () {r4: Read(4), r2: Read(2)} i32 = (
   a = r4.read();
   b = r2.read();
   i32(a[0]) + i32(a[3]) + i32(b[0]) + i32(b[1])
 );
 
 # `trust` discharges only `IO` while forwarding `Log`.
-trusted_with_log = lambda () {Log} i32 => trust(
+trusted_with_log () {Log} i32 = trust(
   lambda () => (
     write("from-trust-log\n");
     print("from-trust-io\n");
@@ -78,22 +78,22 @@ trusted_with_log = lambda () {Log} i32 => trust(
 );
 
 # Context bundle alias (`App = Log | Clock | IO`) and `Pure`.
-pure_fn = lambda (x: i32) {Pure} i32 => x + 1;
+pure_fn (x: i32) {Pure} i32 = x + 1;
 
-app_step = lambda () {App} unit => write(fmt("t={}\n", now()));
+app_step () {App} unit = write(fmt("t={}\n", now()));
 
 # `await` callee with a run-time `{Log, IO}` curly pack after `Cont(i32)`.
-logged_step = lambda (x: i32, k: Cont(i32)) {Log, IO} => (
+logged_step (x: i32, k: Cont(i32)) {Log, IO} = (
   write(fmt("step={}\n", x));
   cont.resume(k, x + 1)
 );
 
-run_logged_await = lambda (prefix: Text) {IO} unit => (
-  impl _ = Log { write = lambda (msg) => print(fmt("{}{}", prefix, msg)) };
+run_logged_await (prefix: Text) {IO} unit = (
+  impl _ = Log { write (msg) = print(fmt("{}{}", prefix, msg)) };
   task.run(
     task.start(
       lambda () {IO} => (
-        impl _ = Log { write = lambda (msg) => print(fmt("{}{}", prefix, msg)) };
+        impl _ = Log { write (msg) = print(fmt("{}{}", prefix, msg)) };
         v = await logged_step(7);
         write(fmt("got={}\n", v))
       ),
@@ -102,7 +102,7 @@ run_logged_await = lambda (prefix: Text) {IO} unit => (
   )
 );
 
-main = lambda () {IO} unit => (
+main () {IO} unit = (
   # 1. Silent handler in pure block, then console handler.
   say = (
     impl _ = silent;
@@ -126,7 +126,7 @@ main = lambda () {IO} unit => (
   );
   console(lambda () => w("picked\n"));
   # 4. Decorating handler + `console` inferring `E = Clock`.
-  impl _ = Clock { now = lambda () => 42 };
+  impl _ = Clock { now () = 42 };
   console(lambda () => with_timestamp(lambda () => greet("Timed")));
   # 5. `both` joining `{Log}` and `{Clock}` in either order.
   console(
@@ -143,8 +143,8 @@ main = lambda () {IO} unit => (
   four = [the(u8, 1), 2, 3, 4];
   two = [the(u8, 10), 20];
   sum = (
-    impl _ = Read(4) { read = lambda () => four };
-    impl _ = Read(2) { read = lambda () => two };
+    impl _ = Read(4) { read () = four };
+    impl _ = Read(2) { read () = two };
     read_both()
   );
   console(lambda () => show_item(sum));

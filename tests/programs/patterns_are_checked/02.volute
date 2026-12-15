@@ -7,9 +7,9 @@ P = struct { x: bool, y: bool };
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = lambda [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
-main = lambda () {IO} => show(
+main () {IO} = show(
   match ("b") {
     "a" => 1,
     "b" => 2,

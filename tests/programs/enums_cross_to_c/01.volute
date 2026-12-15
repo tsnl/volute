@@ -31,7 +31,7 @@ doubled = extern Pi (reading: Reading) Reading from "abi_doubled";
 
 sum = extern Pi (maybe: Option(i32), result: Result(i32, Text)) i32 from "abi_sum";
 
-main = lambda () {IO} => (
+main () {IO} = (
   print(fmt("{} {} {}\n", number(half(10)), number(half(7)), wide(3) == Option(u64).Some { value = 3298534883328 }));
   print(fmt("{} {}\n", named(1) == Option(Text).Some { value = "one" }, named(2) == Option(Text).None));
   print(fmt("{} {}\n", quotient(divided(7, 2)), quotient(divided(7, 0))));
@@ -64,31 +64,31 @@ main = lambda () {IO} => (
   print(fmt("{}\n", taken(doubled(Reading.Taken { at = 4294967297, level = 3 }))))
 );
 
-taken = lambda (reading: Reading) Text => match (reading) {
+taken (reading: Reading) Text = match (reading) {
   Reading.Taken { at, level } => fmt("{} at {}", level, at),
 };
 
-number = lambda (maybe: Option(i32)) Text => match (maybe) {
+number (maybe: Option(i32)) Text = match (maybe) {
   Option(i32).Some { value } => fmt("some {}", value),
   Option(i32).None => "none",
 };
 
-quotient = lambda (result: Result(i32, Text)) Text => match (result) {
+quotient (result: Result(i32, Text)) Text = match (result) {
   Result(i32, Text).Ok { value } => fmt("ok {}", value),
   Result(i32, Text).Err { error } => fmt("err \"{}\"", error),
 };
 
-squares = lambda (result: Result(Span(i32), i32)) Text => match (result) {
+squares (result: Result(Span(i32), i32)) Text = match (result) {
   Result(Span(i32), i32).Ok { value } => fmt("ok {} ending in {}", span.len(value), value[span.len(value) - 1]),
   Result(Span(i32), i32).Err { error } => fmt("err {}", error),
 };
 
-slot = lambda (result: Result(Handle, i32)) Text => match (result) {
+slot (result: Result(Handle, i32)) Text = match (result) {
   Result(Handle, i32).Ok { value } => fmt("ok {}", read(value)),
   Result(Handle, i32).Err { error } => fmt("err {}", error),
 };
 
-shape = lambda (it: Shape) Text => match (it) {
+shape (it: Shape) Text = match (it) {
   Shape.Circle { radius } => fmt("circle {}", radius),
   Shape.Rect { width, height } => fmt("rect {} by {}", width, height),
   Shape.Empty => "empty",

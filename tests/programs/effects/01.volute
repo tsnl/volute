@@ -1,6 +1,6 @@
 # A function says whether it requires `{IO}`: one with `{IO}` may print, and a pure one may not.
 
-main = lambda () {IO} => (
+main () {IO} = (
   each(array.span([1, 2, 3]), 0, show);
   each(array.span([4, 5]), 0, lambda (x) {IO} => show(x * 10));
   each(array.span([6, 7]), 0, ignore);
@@ -20,7 +20,7 @@ main = lambda () {IO} => (
 );
 
 # A function that is handed one with an effect, and calls it, has an effect.
-each = lambda (values: Span(i32), index: usize, f: Pi (x: i32) {IO} unit) {IO} unit =>
+each (values: Span(i32), index: usize, f: Pi (x: i32) {IO} unit) {IO} unit =
   if (index >= span.len(values))
     ()
   else (
@@ -29,14 +29,14 @@ each = lambda (values: Span(i32), index: usize, f: Pi (x: i32) {IO} unit) {IO} u
   );
 
 # A function with no effect goes where one that may have one is wanted.
-ignore = lambda (_: i32) unit => ();
+ignore (_: i32) unit = ();
 
 # Making a function that has an effect is not one: nothing is printed until
 # what `logger` gives is called.
-logger = lambda (prefix: Text) Pi (line: Text) {IO} unit => lambda (line: Text) {IO} => print(fmt("{}: {}\n", prefix, line));
+logger (prefix: Text) Pi (line: Text) {IO} unit = lambda (line: Text) {IO} => print(fmt("{}: {}\n", prefix, line));
 
 # What a function does on trust is not in its type.
-traced = lambda (x: i32) i32 => trust(
+traced (x: i32) i32 = trust(
   lambda () {IO} => (
     print("tracing\n");
     x + 1
@@ -44,20 +44,20 @@ traced = lambda (x: i32) i32 => trust(
 );
 
 # A typeclass says whether its functions have an effect, for every instance.
-Voice = lambda (T: Type) => struct { speak: Pi (it: T, line: Text) {IO} unit };
+Voice (T: Type) = struct { speak: Pi (it: T, line: Text) {IO} unit };
 
 Loud = struct {};
 
-impl _ = Voice(Loud) { speak = lambda (_, line) {IO} => print(fmt("{}!\n", line)) };
+impl _ = Voice(Loud) { speak (_, line) {IO} = print(fmt("{}!\n", line)) };
 
 Quiet = struct {};
 
-impl _ = Voice(Quiet) { speak = lambda (_, _) => () };
+impl _ = Voice(Quiet) { speak (_, _) = () };
 
-say = lambda [T: Type] (it: T, line: Text) {v: Voice(T), IO} => v.speak(it, line);
+say [T: Type] (it: T, line: Text) {v: Voice(T), IO} = v.speak(it, line);
 
-twice = lambda (ask: Pi () {IO} i32) {IO} i32 => ask() + ask();
+twice (ask: Pi () {IO} i32) {IO} i32 = ask() + ask();
 
-show = lambda (value: i32) {IO} => print(fmt("{}\n", value));
+show (value: i32) {IO} = print(fmt("{}\n", value));
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

@@ -1,28 +1,28 @@
 # Typeclasses, instances, and an instance made from another.
 
-main = lambda () {IO} => (
+main () {IO} = (
   point = Point { x = 2, y = 3 };
   labelled = LabelledPoint { point = point, label = "origin-ish" };
   print(fmt("{} {}\n", greet(labelled), labelled.point))
 );
 
-greet = lambda [T: Type] (value: T) {s: Shout(T)} Text => s.shout(value);
+greet [T: Type] (value: T) {s: Shout(T)} Text = s.shout(value);
 
-Shout = lambda (T: Type) => struct { shout: Pi (it: T) Text };
+Shout (T: Type) = struct { shout: Pi (it: T) Text };
 
 # Every Named type can shout its name.
-impl _ = lambda [T: Type] {n: Named(T)} => Shout(T) { shout = lambda (it) => n.name(it) };
+impl _ [T: Type] {n: Named(T)} = Shout(T) { shout (it) = n.name(it) };
 
-Named = lambda (T: Type) => struct { name: Pi (it: T) Text };
+Named (T: Type) = struct { name: Pi (it: T) Text };
 
 # Composition over inheritance: a labelled point holds a point.
 LabelledPoint = struct { point: Point, label: Text };
 
-impl _ = Named(LabelledPoint) { name = lambda (it) => it.label };
+impl _ = Named(LabelledPoint) { name (it) = it.label };
 
 Point = struct { x: i32, y: i32 };
 
 # A type displays itself through its parts.
-impl _ = Display(Point) { display = lambda (it) => fmt("({}, {})", it.x, it.y) };
+impl _ = Display(Point) { display (it) = fmt("({}, {})", it.x, it.y) };
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

@@ -1,11 +1,11 @@
-Box = lambda (T: Type) => struct { value: T };
+Box (T: Type) = struct { value: T };
 
-get = lambda [T: Type] (it: Box(T)) T => it.value;
+get [T: Type] (it: Box(T)) T = it.value;
 
-copy = lambda [T: Type] (_: Box(T), value: T) Box(T) => Box(T) { value = value };
+copy [T: Type] (_: Box(T), value: T) Box(T) = Box(T) { value = value };
 
-value = lambda () i32 => Box(i32) { value = 1 }:copy(2):get();
+value () i32 = Box(i32) { value = 1 }:copy(2):get();
 
-main = lambda () {IO} => print(fmt("{}\n", value()));
+main () {IO} = print(fmt("{}\n", value()));
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

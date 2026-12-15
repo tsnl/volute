@@ -1,17 +1,17 @@
 # A typeclass over a function from a type to a type.
 
-Functor = lambda (F: Pi (A: Type) Type) => struct {
+Functor (F: Pi (A: Type) Type) = struct {
   map: Pi [A: Type, B: Type] (xs: F(A), f: Pi (a: A) B) F(B),
 };
 
-Box = lambda (T: Type) => struct { value: T };
+Box (T: Type) = struct { value: T };
 
 impl _ = Functor(Box) {
-  map = lambda [A: Type, B: Type] (xs, f) => Box(B) { value = f(xs.value) },
+  map [A: Type, B: Type] (xs, f) = Box(B) { value = f(xs.value) },
 };
 
 impl _ = Functor(Option) {
-  map = lambda [A: Type, B: Type] (xs, f) => match (xs) {
+  map [A: Type, B: Type] (xs, f) = match (xs) {
     Option(A).None => Option(B).None,
     Option(A).Some { value } => Option(B).Some { value = f(value) },
   },
@@ -19,31 +19,31 @@ impl _ = Functor(Option) {
 
 # A function of two types, one at a time, so that `Either(E)` is a function
 # of one.
-Either = lambda (E: Type) => lambda (A: Type) => enum { Left { error: E }, Right { value: A } };
+Either (E: Type) = lambda (A: Type) => enum { Left { error: E }, Right { value: A } };
 
-impl _ = lambda [E: Type] => Functor(Either(E)) {
-  map = lambda [A: Type, B: Type] (xs, f) => match (xs) {
+impl _ [E: Type] = Functor(Either(E)) {
+  map [A: Type, B: Type] (xs, f) = match (xs) {
     Either(E)(A).Left { error } => Either(E)(B).Left { error = error },
     Either(E)(A).Right { value } => Either(E)(B).Right { value = f(value) },
   },
 };
 
 # `F` is found from the argument: `Box(i32)` is `Box` applied to `i32`.
-map = lambda [F: Pi (A: Type) Type, A: Type, B: Type] (xs: F(A), f: Pi (a: A) B) {functor: Functor(F)} F(B) => functor.map(xs, f);
+map [F: Pi (A: Type) Type, A: Type, B: Type] (xs: F(A), f: Pi (a: A) B) {functor: Functor(F)} F(B) = functor.map(xs, f);
 
-twice = lambda [F: Pi (A: Type) Type] (xs: F(i32)) {functor: Functor(F)} F(i32) => xs:map(lambda (x) => x + 1):map(lambda (x) => x * 2);
+twice [F: Pi (A: Type) Type] (xs: F(i32)) {functor: Functor(F)} F(i32) = xs:map(lambda (x) => x + 1):map(lambda (x) => x * 2);
 
-or_zero = lambda (it: Option(i32)) i32 => match (it) {
+or_zero (it: Option(i32)) i32 = match (it) {
   Option(i32).None => 0,
   Option(i32).Some { value } => value,
 };
 
-right_or = lambda (it: Either(Text)(i32), other: i32) i32 => match (it) {
+right_or (it: Either(Text)(i32), other: i32) i32 = match (it) {
   Either(Text)(i32).Left => other,
   Either(Text)(i32).Right { value } => value,
 };
 
-main = lambda () {IO} => (
+main () {IO} = (
   boxed = map(Box(i32) { value = 20 }, lambda (x) => x + 1);
   show(boxed.value);
   texts = map(Box(i32) { value = 7 }, lambda (x) => fmt("<{}>", x));
@@ -55,6 +55,6 @@ main = lambda () {IO} => (
   show(right_or(twice(Either(Text)(i32).Left { error = "no" }), 0 - 1))
 );
 
-show = lambda [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

@@ -1,12 +1,12 @@
 # Fibonacci numbers by plain recursion.
 
-main = lambda () {IO} => (
+main () {IO} = (
   f0 = fibonacci(42);
   f1 = fibonacci(44);
   print(fmt("{}\n", f0 + f1))
 );
 
-fibonacci = lambda (n: i32) i32 =>
+fibonacci (n: i32) i32 =
   if (n <= 1)
     n
   else (

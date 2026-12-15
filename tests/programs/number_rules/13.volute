@@ -1,10 +1,10 @@
-main = lambda () {IO} => (
+main () {IO} = (
   x = the(i32, 6);
   show(x & 1 == 0);
   show(x ^ 3 == 5);
   show(1 | 2 == 3)
 );
 
-show = lambda [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

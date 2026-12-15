@@ -6,14 +6,14 @@ guard_id = extern Pi (it: Guard) i32 from "test_guard_id";
 
 List = enum { Nil, Cons { g: Guard, label: Text, n: i64, tail: Arc(List) } };
 
-step = lambda (n: i64, k: Cont(i64)) {IO} =>
+step (n: i64, k: Cont(i64)) {IO} =
   if (n == 3) (
     _ = k;
     print("abort_at_3\n")
   ) else
     cont.resume(k, n * 10);
 
-build = lambda (n: i64, acc: Arc(List)) Arc(List) =>
+build (n: i64, acc: Arc(List)) Arc(List) =
   if (n <= 0)
     acc
   else build(
@@ -28,7 +28,7 @@ build = lambda (n: i64, acc: Arc(List)) Arc(List) =>
     ),
   );
 
-trmc_map = lambda (xs: Arc(List)) {IO} Arc(List) => match (arc.get(xs)) {
+trmc_map (xs: Arc(List)) {IO} Arc(List) = match (arc.get(xs)) {
   List.Nil => arc.new(List.Nil),
   List.Cons { g, label, n, tail } => (
     v = await step(n);
@@ -44,7 +44,7 @@ trmc_map = lambda (xs: Arc(List)) {IO} Arc(List) => match (arc.get(xs)) {
   ),
 };
 
-driver = lambda () {IO} => (
+driver () {IO} = (
   xs = build(4, arc.new(List.Nil));
   _ = trmc_map(xs);
   print("UNREACHABLE\n")
@@ -52,4 +52,4 @@ driver = lambda () {IO} => (
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-main = lambda () {IO} => task.run(task.start(driver, task.default_stack_size));
+main () {IO} = task.run(task.start(driver, task.default_stack_size));

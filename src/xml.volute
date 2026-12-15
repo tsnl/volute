@@ -20,16 +20,16 @@ Attribute = struct { name: Text, value: Text };
 
 # The root element of `source`. A document that is not well formed ends the
 # program.
-parse = lambda (source: Text) Node => element(source.bytes, prolog_end(source.bytes, 0)).node;
+parse (source: Text) Node = element(source.bytes, prolog_end(source.bytes, 0)).node;
 
 # An element's name, and no text for text.
-tag = lambda (node: Node) Text => match (node) {
+tag (node: Node) Text = match (node) {
   Node.Element { name } => name,
   Node.Chars => "",
 };
 
 # The value of the attribute `name`, where the element has it.
-attribute = lambda (node: Node, name: Text) Option(Text) => match (node) {
+attribute (node: Node, name: Text) Option(Text) = match (node) {
   Node.Element { attributes } => match (list.find(attributes, lambda (it: Attribute) => it.name == name)) {
     Option(Attribute).Some { value } => Option(Text).Some { value = value.value },
     Option(Attribute).None => Option(Text).None,
@@ -37,16 +37,16 @@ attribute = lambda (node: Node, name: Text) Option(Text) => match (node) {
   Node.Chars => Option(Text).None,
 };
 
-children = lambda (node: Node) List(Node) => match (node) {
+children (node: Node) List(Node) = match (node) {
   Node.Element { children } => children,
   Node.Chars => list.empty(Node),
 };
 
 # The first child that is an element named `name`.
-child = lambda (node: Node, name: Text) Option(Node) => list.find(children(node), lambda (it: Node) => tag(it) == name);
+child (node: Node, name: Text) Option(Node) = list.find(children(node), lambda (it: Node) => tag(it) == name);
 
 # The text in `node`, in order, with that of the elements in it.
-content = lambda (node: Node) Text => match (node) {
+content (node: Node) Text = match (node) {
   Node.Element { children } => list.fold(children, "", lambda (read: Text, it: Node) => text.concat(read, content(it))),
   Node.Chars { text } => text,
 };
@@ -58,7 +58,7 @@ content = lambda (node: Node) Text => match (node) {
 Parsed = struct { node: Node, next: usize };
 
 # The element whose `<` is at `at`.
-element = lambda (bytes: Span(u8), at: usize) Parsed => (
+element (bytes: Span(u8), at: usize) Parsed = (
   name_end = name_end_from(bytes, at + 1);
   name = slice(bytes, at + 1, name_end);
   read = attributes_from(bytes, name_end, list.empty(Attribute));
@@ -81,7 +81,7 @@ element = lambda (bytes: Span(u8), at: usize) Parsed => (
 Attributes = struct { found: List(Attribute), next: usize };
 
 # The attributes from `at` on, after those in `before`, the last read first.
-attributes_from = lambda (bytes: Span(u8), at: usize, before: List(Attribute)) Attributes => (
+attributes_from (bytes: Span(u8), at: usize, before: List(Attribute)) Attributes = (
   start = spaces_end(bytes, at);
   if (bytes[start] == slash or bytes[start] == greater)
     Attributes { found = list.reversed(before), next = start }
@@ -100,13 +100,13 @@ attributes_from = lambda (bytes: Span(u8), at: usize, before: List(Attribute)) A
   )
 );
 
-quote_of = lambda (byte: u8) u8 => if (byte == double_quote or byte == single_quote) byte else trap();
+quote_of (byte: u8) u8 = if (byte == double_quote or byte == single_quote) byte else trap();
 
 # `next` is where the `<` of the closing tag is.
 Nodes = struct { found: List(Node), next: usize };
 
 # The nodes from `at` on, after those in `before`, the last read first.
-nodes_from = lambda (bytes: Span(u8), at: usize, before: List(Node)) Nodes =>
+nodes_from (bytes: Span(u8), at: usize, before: List(Node)) Nodes =
   if (bytes[at] != less) (
     end = find(bytes, at, less);
     nodes_from(bytes, end, list.cons(Node.Chars { text = decoded(bytes, at, end) }, before))
@@ -123,14 +123,14 @@ nodes_from = lambda (bytes: Span(u8), at: usize, before: List(Node)) Nodes =>
   );
 
 # Where the root element starts, after what comes before it.
-prolog_end = lambda (bytes: Span(u8), at: usize) usize => (
+prolog_end (bytes: Span(u8), at: usize) usize = (
   start = spaces_end(bytes, at);
   if (bytes[start + 1] == bang or bytes[start + 1] == question) prolog_end(bytes, passed_over_end(bytes, start)) else start
 );
 
 # Where a comment, a processing instruction or a declaration that starts at
 # `at` ends.
-passed_over_end = lambda (bytes: Span(u8), at: usize) usize =>
+passed_over_end (bytes: Span(u8), at: usize) usize =
   if (starts(bytes, at, "<!--"))
     find_text(bytes, at + 4, "-->") + 3
   else if (bytes[at + 1] == question)
@@ -142,19 +142,19 @@ passed_over_end = lambda (bytes: Span(u8), at: usize) usize =>
 # Text and its entities
 #
 # The text from `start` to `end`, each `&…;` in it as what it stands for.
-decoded = lambda (bytes: Span(u8), start: usize, end: usize) Text => if (has_no(bytes, start, end, ampersand)) slice(bytes, start, end) else written(decoded_into(Out { bytes = span.alloc(end - start, 0), len = 0 }, bytes, start, end));
+decoded (bytes: Span(u8), start: usize, end: usize) Text = if (has_no(bytes, start, end, ampersand)) slice(bytes, start, end) else written(decoded_into(Out { bytes = span.alloc(end - start, 0), len = 0 }, bytes, start, end));
 
 # Bytes written into room made for them: what an entity stands for is no
 # longer than the entity, so a text needs no more room decoded than it has.
 Out = struct { bytes: Span(u8), len: usize };
 
-put = lambda (out: Out, byte: u8) Out => match (out) {
+put (out: Out, byte: u8) Out = match (out) {
   Out { bytes, len } => Out { bytes = span.set(bytes, len, byte), len = len + 1 },
 };
 
-written = lambda (out: Out) Text => Text { bytes = span.subspan(out.bytes, 0, out.len) };
+written (out: Out) Text = Text { bytes = span.subspan(out.bytes, 0, out.len) };
 
-decoded_into = lambda (out: Out, bytes: Span(u8), at: usize, end: usize) Out =>
+decoded_into (out: Out, bytes: Span(u8), at: usize, end: usize) Out =
   if (at >= end)
     out
   else if (bytes[at] != ampersand)
@@ -164,7 +164,7 @@ decoded_into = lambda (out: Out, bytes: Span(u8), at: usize, end: usize) Out =>
     decoded_into(entity_into(out, slice(bytes, at + 1, name_end)), bytes, name_end + 1, end)
   );
 
-entity_into = lambda (out: Out, name: Text) Out =>
+entity_into (out: Out, name: Text) Out =
   if (name == "lt")
     put(out, less)
   else if (name == "gt")
@@ -182,9 +182,9 @@ entity_into = lambda (out: Out, name: Text) Out =>
   else
     utf8_into(out, number(name.bytes, 1, 10, 0));
 
-number = lambda (digits: Span(u8), at: usize, base: u32, value: u32) u32 => if (at >= span.len(digits)) value else number(digits, at + 1, base, value * base + digit(digits[at]));
+number (digits: Span(u8), at: usize, base: u32, value: u32) u32 = if (at >= span.len(digits)) value else number(digits, at + 1, base, value * base + digit(digits[at]));
 
-digit = lambda (byte: u8) u32 =>
+digit (byte: u8) u32 =
   if (byte >= 48 and byte <= 57)
     u32(byte) - 48
   else if (byte >= 97 and byte <= 102)
@@ -195,7 +195,7 @@ digit = lambda (byte: u8) u32 =>
     trap();
 
 # The character numbered `code`, as UTF-8.
-utf8_into = lambda (out: Out, code: u32) Out =>
+utf8_into (out: Out, code: u32) Out =
   if (code < 128)
     put(out, u8(code))
   else if (code < 2048)
@@ -207,26 +207,26 @@ utf8_into = lambda (out: Out, code: u32) Out =>
     continuation(code),
   );
 
-continuation = lambda (code: u32) u8 => u8(128 | code & 63);
+continuation (code: u32) u8 = u8(128 | code & 63);
 
 #
 # Bytes
 #
-slice = lambda (bytes: Span(u8), start: usize, end: usize) Text => Text { bytes = span.subspan(bytes, start, end - start) };
+slice (bytes: Span(u8), start: usize, end: usize) Text = Text { bytes = span.subspan(bytes, start, end - start) };
 
-spaces_end = lambda (bytes: Span(u8), at: usize) usize => if (at < span.len(bytes) and is_space(bytes[at])) spaces_end(bytes, at + 1) else at;
+spaces_end (bytes: Span(u8), at: usize) usize = if (at < span.len(bytes) and is_space(bytes[at])) spaces_end(bytes, at + 1) else at;
 
-is_space = lambda (byte: u8) bool => byte == 32 or byte == 9 or byte == 10 or byte == 13;
+is_space (byte: u8) bool = byte == 32 or byte == 9 or byte == 10 or byte == 13;
 
-name_end_from = lambda (bytes: Span(u8), at: usize) usize => if (is_space(bytes[at]) or bytes[at] == slash or bytes[at] == greater or bytes[at] == equals) at else name_end_from(bytes, at + 1);
+name_end_from (bytes: Span(u8), at: usize) usize = if (is_space(bytes[at]) or bytes[at] == slash or bytes[at] == greater or bytes[at] == equals) at else name_end_from(bytes, at + 1);
 
 # Past `byte`, which is at `at`.
-after = lambda (bytes: Span(u8), at: usize, byte: u8) usize => if (bytes[at] == byte) at + 1 else trap();
+after (bytes: Span(u8), at: usize, byte: u8) usize = if (bytes[at] == byte) at + 1 else trap();
 
 # Where `byte` next is, from `at` on.
-find = lambda (bytes: Span(u8), at: usize, byte: u8) usize => if (bytes[at] == byte) at else find(bytes, at + 1, byte);
+find (bytes: Span(u8), at: usize, byte: u8) usize = if (bytes[at] == byte) at else find(bytes, at + 1, byte);
 
-has_no = lambda (bytes: Span(u8), at: usize, end: usize, byte: u8) bool =>
+has_no (bytes: Span(u8), at: usize, end: usize, byte: u8) bool =
   if (at >= end)
     true
   else if (bytes[at] == byte)
@@ -234,11 +234,11 @@ has_no = lambda (bytes: Span(u8), at: usize, end: usize, byte: u8) bool =>
   else
     has_no(bytes, at + 1, end, byte);
 
-find_text = lambda (bytes: Span(u8), at: usize, wanted: Text) usize => if (starts(bytes, at, wanted)) at else find_text(bytes, at + 1, wanted);
+find_text (bytes: Span(u8), at: usize, wanted: Text) usize = if (starts(bytes, at, wanted)) at else find_text(bytes, at + 1, wanted);
 
-starts = lambda (bytes: Span(u8), at: usize, prefix: Text) bool => starts_from(bytes, at, prefix.bytes, 0);
+starts (bytes: Span(u8), at: usize, prefix: Text) bool = starts_from(bytes, at, prefix.bytes, 0);
 
-starts_from = lambda (bytes: Span(u8), at: usize, prefix: Span(u8), index: usize) bool =>
+starts_from (bytes: Span(u8), at: usize, prefix: Span(u8), index: usize) bool =
   if (index >= span.len(prefix))
     true
   else if (at + index >= span.len(bytes) or bytes[at + index] != prefix[index])

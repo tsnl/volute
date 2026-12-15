@@ -1,6 +1,6 @@
-step = lambda (n: i32, k: Cont(i32)) {IO} => cont.resume(k, n - 1);
+step (n: i32, k: Cont(i32)) {IO} = cont.resume(k, n - 1);
 
-loop = lambda (n: i32, acc: i32) {IO} i32 =>
+loop (n: i32, acc: i32) {IO} i32 =
   if (n == 0)
     acc
   else (
@@ -8,11 +8,11 @@ loop = lambda (n: i32, acc: i32) {IO} i32 =>
     loop(nxt, acc + 1)
   );
 
-work = lambda (count: i32) {IO} => (
+work (count: i32) {IO} = (
   final_n = loop(count, 0);
   print(fmt("done={}\n", final_n))
 );
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-main = lambda () {IO} => task.run(task.start(lambda () {IO} => work(100000), task.default_stack_size));
+main () {IO} = task.run(task.start(lambda () {IO} => work(100000), task.default_stack_size));

@@ -4,18 +4,18 @@ Wrapped = struct { marker: Marker, nothing: unit };
 
 Mixed = struct { a: unit, b: i32, c: Marker, d: i32 };
 
-sum = lambda (it: Mixed) i32 => it.b + it.d;
+sum (it: Mixed) i32 = it.b + it.d;
 
-Maybe = lambda (T: Type) => enum { None, Some { value: T } };
+Maybe (T: Type) = enum { None, Some { value: T } };
 
-id = lambda [T: Type] (x: T) T => x;
+id [T: Type] (x: T) T = x;
 
-payload = lambda (m: Maybe(unit)) i32 => match (m) {
+payload (m: Maybe(unit)) i32 = match (m) {
   Maybe(unit).Some { value = () } => 7,
   Maybe(unit).None => 0,
 };
 
-value = lambda () i32 => (
+value () i32 = (
   u = ();
   w = Wrapped { marker = Marker {}, nothing = id(u) };
   m = Mixed { d = 4, c = w.marker, b = 3, a = w.nothing };
@@ -24,6 +24,6 @@ value = lambda () i32 => (
   sum(m) * 1000 + i32(array.len(units)) * 100 + payload(Maybe(unit).Some { value = () }) * 10 + i32(array.len(none))
 );
 
-main = lambda () {IO} => print(fmt("{}\n", value()));
+main () {IO} = print(fmt("{}\n", value()));
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

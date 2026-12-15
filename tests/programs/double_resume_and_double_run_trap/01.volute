@@ -1,11 +1,11 @@
-dup_resume = lambda (k: Cont(i32)) {IO} => (
+dup_resume (k: Cont(i32)) {IO} = (
   cont.resume(k, 1);
   cont.resume(k, 2)
 );
 
-body = lambda () {IO} => (
+body () {IO} = (
   _ = await dup_resume();
   ()
 );
 
-main = lambda () {IO} => task.run(task.start(body, task.default_stack_size));
+main () {IO} = task.run(task.start(body, task.default_stack_size));

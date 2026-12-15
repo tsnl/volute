@@ -10,7 +10,7 @@ import {
 #
 # Entry Point
 #
-main = lambda () {IO} => (
+main () {IO} = (
   cpu = Cpu {};
   s_x = the(Arr(usize, 2), [2, 3]);
   s_y = the(Arr(usize, 2), [2, 2]);
@@ -71,12 +71,12 @@ main = lambda () {IO} => (
 #
 # Polymorphic Model
 #
-forward = lambda [T: Type] (x: T, w1: T, b1: T, w2: T, b2: T) {tn: Tensor(T)} T => (
+forward [T: Type] (x: T, w1: T, b1: T, w2: T, b2: T) {tn: Tensor(T)} T = (
   h = tanh(matmul(x, w1) + b1);
   matmul(h, w2) + b2
 );
 
-mse_loss = lambda [T: Type] (x: T, y: T, w1: T, b1: T, w2: T, b2: T) {tn: Tensor(T)} T => (
+mse_loss [T: Type] (x: T, y: T, w1: T, b1: T, w2: T, b2: T) {tn: Tensor(T)} T = (
   pred = forward(x, w1, b1, w2, b2);
   mean_all(square(pred - y))
 );
@@ -84,9 +84,9 @@ mse_loss = lambda [T: Type] (x: T, y: T, w1: T, b1: T, w2: T, b2: T) {tn: Tensor
 #
 # Verification Helpers
 #
-expect = lambda (cond: bool) => if (cond) () else trap();
+expect (cond: bool) = if (cond) () else trap();
 
-finite_diff_w1 = lambda (
+finite_diff_w1 (
   cpu: Cpu,
   x: CpuTensor,
   y: CpuTensor,
@@ -95,13 +95,13 @@ finite_diff_w1 = lambda (
   w2: CpuTensor,
   b2: CpuTensor,
   eps: f32,
-) CpuTensor => (
+) CpuTensor = (
   base = to_span(w1);
   grad = fd_loop(cpu, x, y, shape(w1), base, b1, w2, b2, eps, span.alloc(span.len(base), the(f32, 0.0)), 0);
   from_span(cpu, grad, shape(w1))
 );
 
-fd_loop = lambda (
+fd_loop (
   cpu: Cpu,
   x: CpuTensor,
   y: CpuTensor,
@@ -113,7 +113,7 @@ fd_loop = lambda (
   eps: f32,
   grad: Span(f32),
   i: usize,
-) Span(f32) =>
+) Span(f32) =
   if (i >= span.len(base))
     grad
   else (

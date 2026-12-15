@@ -1,17 +1,17 @@
-List = lambda (T: Type) => enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
+List (T: Type) = enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
 
-build = lambda (n: i64, acc: Arc(List(i64))) Arc(List(i64)) => if (n == 0) acc else build(n - 1, arc.new(List(i64).Cons { head = n, tail = acc }));
+build (n: i64, acc: Arc(List(i64))) Arc(List(i64)) = if (n == 0) acc else build(n - 1, arc.new(List(i64).Cons { head = n, tail = acc }));
 
-head_or_zero = lambda (xs: Arc(List(i64))) i64 => match (arc.get(xs)) {
+head_or_zero (xs: Arc(List(i64))) i64 = match (arc.get(xs)) {
   List(i64).Nil => 0,
   List(i64).Cons { head, tail = _ } => head,
 };
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = lambda [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
-main = lambda () {IO} => (
+main () {IO} = (
   xs = build(1000000, arc.new(List(i64).Nil));
   show(head_or_zero(xs))
 );

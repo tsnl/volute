@@ -1,12 +1,12 @@
-even = lambda (n: i64, buf: Span(i64)) i64 => if (n == 0) buf[0] else odd(n - 1, buf, 1, 2);
+even (n: i64, buf: Span(i64)) i64 = if (n == 0) buf[0] else odd(n - 1, buf, 1, 2);
 
-odd = lambda (n: i64, buf: Span(i64), a: i64, b: i64) i64 => if (n == 0) a + b else even(n - 1, span.set(buf, 0, buf[0] + a));
+odd (n: i64, buf: Span(i64), a: i64, b: i64) i64 = if (n == 0) a + b else even(n - 1, span.set(buf, 0, buf[0] + a));
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = lambda [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
-main = lambda () {IO} => (
+main () {IO} = (
   b = span.alloc(1, the(i64, 10));
   show(even(1000000, b))
 );

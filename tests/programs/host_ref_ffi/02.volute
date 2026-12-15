@@ -3,7 +3,7 @@ Handle = extern struct;
 
 open_null = extern Pi (id: i32) Handle from "host_maybe_open";
 
-main = lambda () => (
+main () = (
   _ = open_null(0);
   ()
 );

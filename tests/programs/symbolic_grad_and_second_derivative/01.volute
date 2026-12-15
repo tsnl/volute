@@ -4,7 +4,7 @@ import {
   tensor.sym { Tracer, Sym, new_tracer, input, grad, eval, eval_one }
 }
 
-main = lambda () {IO} => (
+main () {IO} = (
   cpu = Cpu {};
   tr = new_tracer();
   s3 = the(Arr(usize, 1), [3]);
@@ -48,24 +48,24 @@ main = lambda () {IO} => (
   print("ok\n")
 );
 
-expect = lambda (cond: bool) => if (cond) () else trap();
+expect (cond: bool) = if (cond) () else trap();
 
-eval_unary = lambda [T: Type] (a: T) {tn: Tensor(T)} T => sum_all(log(exp(a)) + sqrt(a) + relu(a) + sigmoid(a));
+eval_unary [T: Type] (a: T) {tn: Tensor(T)} T = sum_all(log(exp(a)) + sqrt(a) + relu(a) + sigmoid(a));
 
-fd_unary = lambda (cpu: Cpu, a: CpuTensor, eps: f32) CpuTensor => (
+fd_unary (cpu: Cpu, a: CpuTensor, eps: f32) CpuTensor = (
   base = to_span(a);
   grad_span = fd_loop(cpu, shape(a), base, eps, span.alloc(span.len(base), the(f32, 0.0)), 0);
   from_span(cpu, grad_span, shape(a))
 );
 
-fd_loop = lambda (
+fd_loop (
   cpu: Cpu,
   dims: Span(usize),
   base: Span(f32),
   eps: f32,
   grad_span: Span(f32),
   i: usize,
-) Span(f32) =>
+) Span(f32) =
   if (i >= span.len(base))
     grad_span
   else (

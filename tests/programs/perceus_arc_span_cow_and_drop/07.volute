@@ -1,4 +1,4 @@
-pick = lambda (ok: bool, msg: Text) {IO} Text =>
+pick (ok: bool, msg: Text) {IO} Text =
   if (ok)
     msg
   else (
@@ -8,6 +8,6 @@ pick = lambda (ok: bool, msg: Text) {IO} Text =>
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = lambda [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
-main = lambda () {IO} => show(pick(true, fmt("ok{}", 1)));
+main () {IO} = show(pick(true, fmt("ok{}", 1)));

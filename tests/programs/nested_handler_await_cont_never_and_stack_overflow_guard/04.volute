@@ -6,12 +6,12 @@ guard_id = extern Pi (it: Guard) i32 from "test_guard_id";
 
 Held = struct { guard: Guard, label: Text };
 
-outer_abandon = lambda (k: Cont(i32)) {IO} => (
+outer_abandon (k: Cont(i32)) {IO} = (
   _ = k;
   print("abandoned\n")
 );
 
-resume_then_abandon = lambda (use_bind: bool, ki: Cont(Held)) {IO} => (
+resume_then_abandon (use_bind: bool, ki: Cont(Held)) {IO} = (
   payload = Held { guard = make(7), label = fmt("res{}", 7) };
   if (use_bind) (
     task.run(cont.bind(ki, payload));
@@ -24,17 +24,17 @@ resume_then_abandon = lambda (use_bind: bool, ki: Cont(Held)) {IO} => (
   )
 );
 
-inner = lambda (use_bind: bool) {IO} => (
+inner (use_bind: bool) {IO} = (
   gi = make(1);
   r = await resume_then_abandon(use_bind);
   print(fmt("UNREACHABLE {} {}\n", guard_id(gi), r.label))
 );
 
-outer = lambda (use_bind: bool) {IO} => task.run(task.start(lambda () {IO} => inner(use_bind), task.default_stack_size));
+outer (use_bind: bool) {IO} = task.run(task.start(lambda () {IO} => inner(use_bind), task.default_stack_size));
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-main = lambda () {IO} => (
+main () {IO} = (
   task.run(task.start(lambda () {IO} => outer(false), task.default_stack_size));
   task.run(task.start(lambda () {IO} => outer(true), task.default_stack_size))
 );

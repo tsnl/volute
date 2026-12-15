@@ -1,31 +1,31 @@
-Base = lambda (S: Type, T: Type) => struct { base: Pi (it: S) T };
+Base (S: Type, T: Type) = struct { base: Pi (it: S) T };
 
-Child = lambda (S: Type, U: Type) => struct { impl base: Base(S, Option(U)) };
+Child (S: Type, U: Type) = struct { impl base: Base(S, Option(U)) };
 
-Holder = lambda (T: Type) => struct { value: T };
+Holder (T: Type) = struct { value: T };
 
-impl _ = lambda [T: Type] => Base(Holder(T), Option(T)) {
-  base = lambda (it) => Option(T).Some { value = it.value },
+impl _ [T: Type] = Base(Holder(T), Option(T)) {
+  base (it) = Option(T).Some { value = it.value },
 };
 
-impl _ = lambda [T: Type] => Child(Holder(T), T) {};
+impl _ [T: Type] = Child(Holder(T), T) {};
 
-base = lambda [S: Type, T: Type] (it: S) {b: Base(S, T)} T => b.base(it);
+base [S: Type, T: Type] (it: S) {b: Base(S, T)} T = b.base(it);
 
 # The default method of `Child`.
-peek = lambda [S: Type, U: Type] (it: S) {c: Child(S, U)} Option(U) => base(it);
+peek [S: Type, U: Type] (it: S) {c: Child(S, U)} Option(U) = base(it);
 
-via_child = lambda [U: Type, S: Type] (s: S) {c: Child(S, U)} Option(U) => peek(s);
+via_child [U: Type, S: Type] (s: S) {c: Child(S, U)} Option(U) = peek(s);
 
-via_base = lambda [U: Type, S: Type] (s: S) {c: Child(S, U)} Option(U) => base(s);
+via_base [U: Type, S: Type] (s: S) {c: Child(S, U)} Option(U) = base(s);
 
-forward_child = lambda [V: Type, R: Type] (r: R) {c: Child(R, V)} Option(V) => via_child(r);
+forward_child [V: Type, R: Type] (r: R) {c: Child(R, V)} Option(V) = via_child(r);
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = lambda [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
-main = lambda () {IO} => (
+main () {IO} = (
   h = Holder(i32) { value = 99 };
   r1 = match (via_child(h)) {
     Option(i32).Some { value } => value,

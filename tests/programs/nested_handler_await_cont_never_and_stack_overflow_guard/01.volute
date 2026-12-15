@@ -4,14 +4,14 @@ make = extern Pi (id: i32) Guard from "test_guard";
 
 guard_id = extern Pi (it: Guard) i32 from "test_guard_id";
 
-outer_resume = lambda (k: Cont(i32)) {IO} => cont.resume(k, 40);
+outer_resume (k: Cont(i32)) {IO} = cont.resume(k, 40);
 
-outer_abandon = lambda (k: Cont(i32)) {IO} => (
+outer_abandon (k: Cont(i32)) {IO} = (
   _ = k;
   print("outer_abandoned\n")
 );
 
-inner_handler = lambda (abandon: bool, ki: Cont(i32)) {IO} =>
+inner_handler (abandon: bool, ki: Cont(i32)) {IO} =
   if (abandon) (
     v = await outer_abandon();
     cont.resume(ki, v)
@@ -20,14 +20,14 @@ inner_handler = lambda (abandon: bool, ki: Cont(i32)) {IO} =>
     cont.resume(ki, v + 2)
   );
 
-inner = lambda (abandon: bool) {IO} => (
+inner (abandon: bool) {IO} = (
   gi = make(1);
   label = fmt("inner{}", 1);
   res = await inner_handler(abandon);
   print(fmt("inner_res={} {} {}\n", res, guard_id(gi), label))
 );
 
-outer = lambda (abandon: bool) {IO} => (
+outer (abandon: bool) {IO} = (
   go = make(2);
   label = fmt("outer{}", 2);
   task.run(task.start(lambda () {IO} => inner(abandon), task.default_stack_size));
@@ -36,7 +36,7 @@ outer = lambda (abandon: bool) {IO} => (
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-main = lambda () {IO} => (
+main () {IO} = (
   task.run(task.start(lambda () {IO} => outer(false), task.default_stack_size));
   task.run(task.start(lambda () {IO} => outer(true), task.default_stack_size))
 );

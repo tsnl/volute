@@ -1,5 +1,5 @@
-value = lambda () i32 => if (2 == usize(2)) 1 else 0;
+value () i32 = if (2 == usize(2)) 1 else 0;
 
-main = lambda () {IO} => print(fmt("{}\n", value()));
+main () {IO} = print(fmt("{}\n", value()));
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

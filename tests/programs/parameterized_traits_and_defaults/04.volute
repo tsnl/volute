@@ -1,31 +1,31 @@
-Convert = lambda (T: Type, To: Type) => struct { convert: Pi (it: T) To };
+Convert (T: Type, To: Type) = struct { convert: Pi (it: T) To };
 
-impl _ = Convert(i32, f32) { convert = lambda (it) => f32(it) };
+impl _ = Convert(i32, f32) { convert (it) = f32(it) };
 
-impl _ = Convert(i32, Text) { convert = lambda (it) => fmt("int({})", it) };
+impl _ = Convert(i32, Text) { convert (it) = fmt("int({})", it) };
 
-impl _ = Convert(i32, i64) { convert = lambda (it) => i64(it) };
+impl _ = Convert(i32, i64) { convert (it) = i64(it) };
 
-convert = lambda [T: Type, To: Type] (it: T) {c: Convert(T, To)} To => c.convert(it);
+convert [T: Type, To: Type] (it: T) {c: Convert(T, To)} To = c.convert(it);
 
-Feed = lambda (S: Type, T: Type) => struct { feed: Pi (it: S, item: T) i64 };
+Feed (S: Type, T: Type) = struct { feed: Pi (it: S, item: T) i64 };
 
-Holder = lambda (A: Type) => struct { acc: A };
+Holder (A: Type) = struct { acc: A };
 
-impl _ = lambda [A: Type, B: Type] {a: Add(A, A, A), c: Convert(B, A)} => Feed(Holder(A), B) {
-  feed = lambda (it, item) => (
+impl _ [A: Type, B: Type] {a: Add(A, A, A), c: Convert(B, A)} = Feed(Holder(A), B) {
+  feed (it, item) = (
     _ = it.acc + c.convert(item);
     42
   ),
 };
 
-feed = lambda [S: Type, T: Type] (it: S, item: T) {f: Feed(S, T)} i64 => f.feed(it, item);
+feed [S: Type, T: Type] (it: S, item: T) {f: Feed(S, T)} i64 = f.feed(it, item);
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = lambda [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
-main = lambda () {IO} => (
+main () {IO} = (
   h = Holder(i64) { acc = 10 };
   n = the(i32, 5);
   show(feed(h, n))

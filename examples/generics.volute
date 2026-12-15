@@ -1,6 +1,6 @@
 # Types and functions that take types.
 
-main = lambda () {IO} => (
+main () {IO} = (
   box = Box(i32) { value = 42 };
   nested = Box(Box(i32)) { value = box };
   number = identity(nested:get():get());
@@ -9,13 +9,13 @@ main = lambda () {IO} => (
 );
 
 # A value with its type preserved.
-Box = lambda (T: Type) => struct { value: T };
+Box (T: Type) = struct { value: T };
 
-get = lambda [T: Type] (box: Box(T)) T => box.value;
+get [T: Type] (box: Box(T)) T = box.value;
 
 # A function may ignore a parameter with `_`.
-keep = lambda [T: Type, U: Type] (_: Box(T), other: U) U => other;
+keep [T: Type, U: Type] (_: Box(T), other: U) U = other;
 
-identity = lambda [T: Type] (value: T) T => value;
+identity [T: Type] (value: T) T = value;
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

@@ -4,22 +4,22 @@ make = extern Pi (id: i32) Guard from "test_guard";
 
 guard_id = extern Pi (it: Guard) i32 from "test_guard_id";
 
-handoff_to_x = lambda (ky: Cont(i32)) {IO} => task.run(task.start(lambda () {IO} => fiber_x(ky), task.default_stack_size));
+handoff_to_x (ky: Cont(i32)) {IO} = task.run(task.start(lambda () {IO} => fiber_x(ky), task.default_stack_size));
 
-abandon_x = lambda (kx: Cont(i32)) {IO} => (
+abandon_x (kx: Cont(i32)) {IO} = (
   print("drop_x\n");
   _ = kx;
   print("after_x\n")
 );
 
-fiber_y = lambda () {IO} => (
+fiber_y () {IO} = (
   gy = make(1);
   label = fmt("y{}", 1);
   v = await handoff_to_x();
   print(fmt("UNREACHABLE {} {} {}\n", v, guard_id(gy), label))
 );
 
-fiber_x = lambda (ky: Cont(i32)) {IO} => (
+fiber_x (ky: Cont(i32)) {IO} = (
   gx = make(2);
   label = fmt("x{}", 2);
   v = await abandon_x();
@@ -29,4 +29,4 @@ fiber_x = lambda (ky: Cont(i32)) {IO} => (
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-main = lambda () {IO} => task.run(task.start(fiber_y, task.default_stack_size));
+main () {IO} = task.run(task.start(fiber_y, task.default_stack_size));

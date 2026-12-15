@@ -1,4 +1,4 @@
-value = lambda () i32 => (
+value () i32 = (
   x = 1;
   (
     x = 2;
@@ -6,6 +6,6 @@ value = lambda () i32 => (
   ) + x
 );
 
-main = lambda () {IO} => print(fmt("{}\n", value()));
+main () {IO} = print(fmt("{}\n", value()));
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

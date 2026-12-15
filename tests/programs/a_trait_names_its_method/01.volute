@@ -1,27 +1,27 @@
-A = lambda (T: Type) => struct { name: Pi (it: T) Text };
+A (T: Type) = struct { name: Pi (it: T) Text };
 
-B = lambda (T: Type) => struct { name: Pi (it: T) Text };
+B (T: Type) = struct { name: Pi (it: T) Text };
 
-name_a = lambda [T: Type] (it: T) {a: A(T)} Text => a.name(it);
+name_a [T: Type] (it: T) {a: A(T)} Text = a.name(it);
 
-name_b = lambda [T: Type] (it: T) {b: B(T)} Text => b.name(it);
+name_b [T: Type] (it: T) {b: B(T)} Text = b.name(it);
 
 # A's default method, with a type parameter of its own.
-twice = lambda [T: Type, U: Type] (_: T, value: U) {_: A(T)} U => value;
+twice [T: Type, U: Type] (_: T, value: U) {_: A(T)} U = value;
 
 S = struct {};
 
-impl _ = A(S) { name = lambda (_) => "a" };
+impl _ = A(S) { name (_) = "a" };
 
-impl _ = B(S) { name = lambda (_) => "b" };
+impl _ = B(S) { name (_) = "b" };
 
-both = lambda [T: Type] (value: T) {a: A(T), b: B(T)} Text => text.concat(a.name(value), b.name(value));
+both [T: Type] (value: T) {a: A(T), b: B(T)} Text = text.concat(a.name(value), b.name(value));
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = lambda [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
-main = lambda () {IO} => (
+main () {IO} = (
   show(fmt("{}{}{}", name_a(S {}), name_b(S {}), both(S {})));
   show(twice(S {}, 7));
   show(twice(S {}, 8))

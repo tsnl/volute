@@ -1,10 +1,10 @@
-id = lambda [T: Type] (x: T) T => x;
+id [T: Type] (x: T) T = x;
 
-value = lambda () i32 => (
+value () i32 = (
   first = id(4);
   if (id(true)) first else 0
 );
 
-main = lambda () {IO} => print(fmt("{}\n", value()));
+main () {IO} = print(fmt("{}\n", value()));
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

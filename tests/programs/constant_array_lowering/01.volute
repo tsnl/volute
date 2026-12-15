@@ -4,9 +4,9 @@ Tag = enum { One { n: i32 }, Two { x: i32, y: i32 } };
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = lambda [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
-main = lambda () {IO} => (
+main () {IO} = (
   i = the(usize, 1);
   p = [Pair { a = 7, b = -10 }, Pair { a = 42, b = 999999999999 }][i];
   t = [Tag.One { n = 3 }, Tag.Two { x = 4, y = 5 }][i];

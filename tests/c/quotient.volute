@@ -1,6 +1,6 @@
 # What tests/c/caller.c calls: 84 over a number that the C has, as a text, or
 # 84 where that number is 0.
-main = lambda () {IO} Quotient => (
+main () {IO} Quotient = (
   by = divisor();
   if (by == 0) Quotient.Err { error = 84 } else Quotient.Ok { value = fmt("84 by {} is {}", by, 84 / by) }
 );

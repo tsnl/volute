@@ -1,25 +1,25 @@
-fib = lambda (n: usize) usize => if (n <= 1) n else fib(n - 1) + fib(n - 2);
+fib (n: usize) usize = if (n <= 1) n else fib(n - 1) + fib(n - 2);
 
-sum_to = lambda (limit: usize) usize => if (limit == 0) 0 else limit + sum_to(limit - 1);
+sum_to (limit: usize) usize = if (limit == 0) 0 else limit + sum_to(limit - 1);
 
-bits = lambda () usize => (
+bits () usize = (
   mask = the(usize, ((1 << 4) | 3) & (~1));
   (mask >> 1) + usize(i32(4) / i32(2))
 );
 
-deep = lambda (x: i32) i32 => if (x == 0) 1 else deep(x - 1);
+deep (x: i32) i32 = if (x == 0) 1 else deep(x - 1);
 
-deep_non_tail = lambda (x: i32) i32 => if (x == 0) 0 else 1 + deep_non_tail(x - 1);
+deep_non_tail (x: i32) i32 = if (x == 0) 0 else 1 + deep_non_tail(x - 1);
 
 # A number that the compiler works out, held as the length of an array of
 # nothing.
-known = lambda (n: usize) usize => array.len(array.fill(n, ()));
+known (n: usize) usize = array.len(array.fill(n, ()));
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = lambda [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
-main = lambda () {IO} => (
+main () {IO} = (
   fib_arr = the(Arr(i32, fib(6)), [1, 2, 3, 4, 5, 6, 7, 8]);
   sum_arr = the(Arr(i32, sum_to(3)), [1, 2, 3, 4, 5, 6]);
   bit_arr = the(Arr(u8, bits()), [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);

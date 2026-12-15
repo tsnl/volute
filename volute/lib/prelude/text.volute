@@ -13,9 +13,9 @@ Text = struct { bytes: Span(u8) };
 # Write UTF-8 text to standard output.
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-len = lambda (it: Text) usize => span.len(it.bytes);
+len (it: Text) usize = span.len(it.bytes);
 
-byte = lambda (it: Text, index: usize) u8 => it.bytes[index];
+byte (it: Text, index: usize) u8 = it.bytes[index];
 
 # The texts of `parts`, one after another. `fmt` is written with it.
 join = intrinsic Pi [n: usize] (parts: Arr(Text, n)) Text from "text_join";
@@ -23,7 +23,7 @@ join = intrinsic Pi [n: usize] (parts: Arr(Text, n)) Text from "text_join";
 # The texts of `parts`, joined in a single allocation.
 join_span = intrinsic Pi (parts: Span(Text)) Text from "text_join_span";
 
-concat = lambda (a: Text, b: Text) Text => join([a, b]);
+concat (a: Text, b: Text) Text = join([a, b]);
 
 text_eq = extern Pi (a: Text, b: Text) bool from "volute_text_eq";
 
@@ -36,30 +36,30 @@ impl _ = Ord(Text) {
 
 # What `fmt` can hold: `fmt("n = {}\n", n)` puts `n`'s `display` where the
 # `{}` is. A type displays itself through its parts:
-# `display = lambda (it) => fmt("({}, {})", it.x, it.y)`.
-Display = lambda (T: Type) => struct { display: Pi (it: T) Text };
+# `display (it) = fmt("({}, {})", it.x, it.y)`.
+Display (T: Type) = struct { display: Pi (it: T) Text };
 
-impl _ = Display(Text) { display = lambda (it) => it };
+impl _ = Display(Text) { display (it) = it };
 
-impl _ = Display(bool) { display = lambda (it) => if (it) "true" else "false" };
+impl _ = Display(bool) { display (it) = if (it) "true" else "false" };
 
-impl _ = Display(i8) { display = lambda (it) => format_i64(i64(it)) };
+impl _ = Display(i8) { display (it) = format_i64(i64(it)) };
 
-impl _ = Display(i16) { display = lambda (it) => format_i64(i64(it)) };
+impl _ = Display(i16) { display (it) = format_i64(i64(it)) };
 
-impl _ = Display(i32) { display = lambda (it) => format_i64(i64(it)) };
+impl _ = Display(i32) { display (it) = format_i64(i64(it)) };
 
 impl _ = Display(i64) { display = format_i64 };
 
-impl _ = Display(u8) { display = lambda (it) => format_u64(u64(it)) };
+impl _ = Display(u8) { display (it) = format_u64(u64(it)) };
 
-impl _ = Display(u16) { display = lambda (it) => format_u64(u64(it)) };
+impl _ = Display(u16) { display (it) = format_u64(u64(it)) };
 
-impl _ = Display(u32) { display = lambda (it) => format_u64(u64(it)) };
+impl _ = Display(u32) { display (it) = format_u64(u64(it)) };
 
 impl _ = Display(u64) { display = format_u64 };
 
-impl _ = Display(usize) { display = lambda (it) => format_u64(u64(it)) };
+impl _ = Display(usize) { display (it) = format_u64(u64(it)) };
 
 impl _ = Display(f32) { display = format_f32 };
 

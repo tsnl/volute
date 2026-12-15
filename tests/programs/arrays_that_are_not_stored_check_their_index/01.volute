@@ -1,6 +1,6 @@
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-main = lambda () {IO} => (
+main () {IO} = (
   xs = [(), ()];
   u = xs[1];
   print("in\n")

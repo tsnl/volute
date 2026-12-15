@@ -1,5 +1,5 @@
-value = lambda () i32 => i32(i64(1) << i64(40) >> i64(38));
+value () i32 = i32(i64(1) << i64(40) >> i64(38));
 
-main = lambda () {IO} => print(fmt("{}\n", value()));
+main () {IO} = print(fmt("{}\n", value()));
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

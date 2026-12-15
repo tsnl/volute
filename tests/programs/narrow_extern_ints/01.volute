@@ -13,7 +13,7 @@ dirty_i16 = extern Pi () i16 from "host_dirty_i16";
 
 echo_i8 = extern Pi (x: i8) i32 from "host_echo_i8";
 
-main = lambda () {IO} => (
+main () {IO} = (
   b = if (dirty_bool()) 1000 else 0;
   bf = if (dirty_false_bool()) 500 else 0;
   small = dirty_i8();

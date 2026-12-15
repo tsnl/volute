@@ -3,7 +3,7 @@ import {
   tensor.cpu { Cpu, CpuTensor, allclose }
 }
 
-main = lambda () {IO} => (
+main () {IO} = (
   cpu = Cpu {};
   s23 = the(Arr(usize, 2), [2, 3]);
   s3 = the(Arr(usize, 1), [3]);
@@ -44,6 +44,6 @@ main = lambda () {IO} => (
   print("ok\n")
 );
 
-expect = lambda (cond: bool) => if (cond) () else trap();
+expect (cond: bool) = if (cond) () else trap();
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

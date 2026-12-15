@@ -1,24 +1,24 @@
 Counter = struct { n: i32 };
 
-value = lambda (it: Counter) i32 => it.n;
+value (it: Counter) i32 = it.n;
 
-bump = lambda (it: Counter, delta: i32) Counter => Counter { n = it.n + delta };
+bump (it: Counter, delta: i32) Counter = Counter { n = it.n + delta };
 
-scale = lambda (it: Counter, factor: i32) Counter => Counter { n = it.n * factor };
+scale (it: Counter, factor: i32) Counter = Counter { n = it.n * factor };
 
-pick = lambda [T: Type] (_: Counter, x: T) T => x;
+pick [T: Type] (_: Counter, x: T) T = x;
 
-Box = lambda (T: Type) => struct { inner: T };
+Box (T: Type) = struct { inner: T };
 
-unwrap = lambda [T: Type] (it: Box(T)) T => it.inner;
+unwrap [T: Type] (it: Box(T)) T = it.inner;
 
-pair = lambda [T: Type, U: Type] (_: Box(T), other: U) U => other;
+pair [T: Type, U: Type] (_: Box(T), other: U) U = other;
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = lambda [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
-main = lambda () {IO} => (
+main () {IO} = (
   c = Counter { n = 3 };
   c = c:bump(4);
   c = c:scale(2);

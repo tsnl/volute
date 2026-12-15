@@ -53,9 +53,9 @@ def main_program(body: str, declarations: str = "") -> str:
     return "\n".join(
         (
             declarations,
-            "show = lambda [T: Type] (value: T) {d: Display(T), IO} =>"
+            "show [T: Type] (value: T) {d: Display(T), IO} ="
             ' print(fmt("{}\\n", value));',
-            f"main = lambda () {{IO}} => {body};",
+            f"main () {{IO}} = {body};",
         )
     )
 

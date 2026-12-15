@@ -1,10 +1,10 @@
 # `include_bytes` is a file's bytes as they are, where `include_str` wants text.
 
-main = lambda () {IO} => (
+main () {IO} = (
   bytes = include_bytes("bytes.bin");
   print(fmt("{} bytes:{}\n", span.len(bytes), listed(bytes, 0, "")))
 );
 
-listed = lambda (bytes: Span(u8), index: usize, written: Text) Text => if (index >= span.len(bytes)) written else listed(bytes, index + 1, fmt("{} {}", written, bytes[index]));
+listed (bytes: Span(u8), index: usize, written: Text) Text = if (index >= span.len(bytes)) written else listed(bytes, index + 1, fmt("{} {}", written, bytes[index]));
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";

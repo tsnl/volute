@@ -1,17 +1,17 @@
 Guard = struct { id: i32, label: Text };
 
-touch = lambda (a: Arc(Guard), b: Arc(Guard)) i32 => arc.get(a).id + arc.get(b).id;
+touch (a: Arc(Guard), b: Arc(Guard)) i32 = arc.get(a).id + arc.get(b).id;
 
-keep_one = lambda (a: Arc(Guard), b: Arc(Guard)) Text => (
+keep_one (a: Arc(Guard), b: Arc(Guard)) Text = (
   _ = a;
   arc.get(b).label
 );
 
 print = extern Pi (text: Text) {IO} unit from "volute_runtime__print_utf8";
 
-show = lambda [T: Type] (value: T) {d: Display(T), IO} => print(fmt("{}\n", value));
+show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
 
-main = lambda () {IO} => (
+main () {IO} = (
   shared = arc.new(Guard { id = 1, label = fmt("s{}", 1) });
   gs = array.span(
     [

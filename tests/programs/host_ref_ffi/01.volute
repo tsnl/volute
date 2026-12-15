@@ -9,7 +9,7 @@ read = extern Pi (it: Handle) i32 from "host_read";
 
 probe = extern Pi (h: Option(Handle)) i32 from "host_probe";
 
-main = lambda () {IO} => (
+main () {IO} = (
   h = open(10);
   a = maybe_open(20);
   b = maybe_open(0);

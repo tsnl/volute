@@ -9,7 +9,7 @@ import {
 
 # Rendering is into an image view, with no render pass and no framebuffer, and
 # the picture is in the general layout for as long as there is anything in it.
-drawn = lambda () {IO} => (
+drawn () {IO} = (
   gpu = open(false);
   target = picture(gpu, vulkan.image_usage_color_attachment);
   mesh = mesh_of(gpu, vulkan.none());
@@ -69,7 +69,7 @@ drawn = lambda () {IO} => (
   print(shown(read_back(gpu, commands, target.image, painter), 0, ""))
 );
 
-traced = lambda () {IO} => (
+traced () {IO} = (
   gpu = open(true);
   target = picture(gpu, vulkan.image_usage_storage);
   tracer = tracer_of(gpu);
@@ -101,7 +101,7 @@ traced = lambda () {IO} => (
   print(shown(read_back(gpu, commands, target.image, rays), 0, ""))
 );
 
-copied = lambda () {IO} => (
+copied () {IO} = (
   gpu = open(false);
   first = image_of(gpu, vulkan.image_usage_transfer_dst);
   second = image_of(gpu, vulkan.image_usage_transfer_dst);
@@ -175,7 +175,7 @@ format = vulkan.format_r8g8b8a8_unorm;
 bytes = u64(width * height * 4);
 
 # Red where a pixel's column and row are both even or both odd.
-checks = lambda (pixels: Span(u8), index: usize) Span(u8) =>
+checks (pixels: Span(u8), index: usize) Span(u8) =
   if (index >= usize(width * height))
     pixels
   else checks(
@@ -199,7 +199,7 @@ Gpu = struct {
   queue_family: u32,
 };
 
-open = lambda (traces: bool) {IO} Gpu => open_from(
+open (traces: bool) {IO} Gpu = open_from(
   check(
     vulkan.enumerate_physical_devices(
       check(
@@ -228,7 +228,7 @@ open = lambda (traces: bool) {IO} Gpu => open_from(
 
 # The first physical device, from `index` on, that renders without a render
 # pass and has a queue for graphics.
-open_from = lambda (physical_devices: Span(vulkan.PhysicalDevice), index: usize, traces: bool) {IO} Gpu =>
+open_from (physical_devices: Span(vulkan.PhysicalDevice), index: usize, traces: bool) {IO} Gpu =
   if (index >= span.len(physical_devices))
     trap()
   else if (!vulkan.get_physical_device_dynamic_rendering_features(physical_devices[index]).dynamic_rendering)
@@ -238,7 +238,7 @@ open_from = lambda (physical_devices: Span(vulkan.PhysicalDevice), index: usize,
     Option(u32).Some { value } => open_device(physical_devices[index], value, traces),
   };
 
-graphics_family = lambda (families: Span(vulkan.QueueFamilyProperties), index: usize) Option(u32) =>
+graphics_family (families: Span(vulkan.QueueFamilyProperties), index: usize) Option(u32) =
   if (index >= span.len(families))
     Option(u32).None
   else if (vulkan.has(families[index].queue_flags, vulkan.queue_graphics))
@@ -250,7 +250,7 @@ graphics_family = lambda (families: Span(vulkan.QueueFamilyProperties), index: u
 # pass, the barriers of synchronization2, and for rays the three features of
 # ray tracing. Where the driver has one layout for every use of an image, it
 # asks for that too.
-open_device = lambda (physical_device: vulkan.PhysicalDevice, queue_family: u32, traces: bool) {IO} Gpu => (
+open_device (physical_device: vulkan.PhysicalDevice, queue_family: u32, traces: bool) {IO} Gpu = (
   unifies = is_named(check(vulkan.enumerate_device_extension_properties(physical_device, "")), unified_image_layouts, 0);
   device = check(
     vulkan.create_device(
@@ -285,7 +285,7 @@ open_device = lambda (physical_device: vulkan.PhysicalDevice, queue_family: u32,
   }
 );
 
-is_named = lambda (extensions: Span(vulkan.ExtensionProperties), name: Text, index: usize) bool =>
+is_named (extensions: Span(vulkan.ExtensionProperties), name: Text, index: usize) bool =
   if (index >= span.len(extensions))
     false
   else if (extensions[index].extension_name == name)
@@ -344,7 +344,7 @@ ray_features = [
 #
 Picture = struct { image: vulkan.Image, view: vulkan.ImageView };
 
-picture = lambda (gpu: Gpu, usage: vulkan.ImageUsageFlags) {IO} Picture => (
+picture (gpu: Gpu, usage: vulkan.ImageUsageFlags) {IO} Picture = (
   image = image_of(gpu, usage);
   Picture {
     image = image,
@@ -377,7 +377,7 @@ picture = lambda (gpu: Gpu, usage: vulkan.ImageUsageFlags) {IO} Picture => (
 
 # An image of the picture's size, in memory of the device's own, that can be
 # copied from as well as used as `usage` says.
-image_of = lambda (gpu: Gpu, usage: vulkan.ImageUsageFlags) {IO} vulkan.Image => (
+image_of (gpu: Gpu, usage: vulkan.ImageUsageFlags) {IO} vulkan.Image = (
   image = check(
     vulkan.create_image(
       gpu.device,
@@ -444,7 +444,7 @@ builder = Use {
 # The image goes from one use to the next, and the next waits for the one
 # before. It stays in the general layout: only a first use, of an image with
 # nothing in it, says that it was in none.
-handed = lambda (commands: vulkan.CommandBuffer, image: vulkan.Image, old_layout: vulkan.ImageLayout, before: Use, next: Use) {IO} => vulkan.cmd_pipeline_barrier_2(
+handed (commands: vulkan.CommandBuffer, image: vulkan.Image, old_layout: vulkan.ImageLayout, before: Use, next: Use) {IO} = vulkan.cmd_pipeline_barrier_2(
   commands,
   vulkan.DependencyInfo {
     dependency_flags = vulkan.none(),
@@ -474,7 +474,7 @@ handed = lambda (commands: vulkan.CommandBuffer, image: vulkan.Image, old_layout
 );
 
 # The same of memory that is no image: `next` waits for `before`.
-after = lambda (commands: vulkan.CommandBuffer, before: Use, next: Use) {IO} => vulkan.cmd_pipeline_barrier_2(
+after (commands: vulkan.CommandBuffer, before: Use, next: Use) {IO} = vulkan.cmd_pipeline_barrier_2(
   commands,
   vulkan.DependencyInfo {
     dependency_flags = vulkan.none(),
@@ -493,7 +493,7 @@ after = lambda (commands: vulkan.CommandBuffer, before: Use, next: Use) {IO} => 
 
 # The bytes of the picture, four to a pixel: `commands` copies it to memory
 # that the host reads, and is run.
-read_back = lambda (gpu: Gpu, commands: vulkan.CommandBuffer, image: vulkan.Image, writer: Use) {IO} Span(u8) => (
+read_back (gpu: Gpu, commands: vulkan.CommandBuffer, image: vulkan.Image, writer: Use) {IO} Span(u8) = (
   pixels = buffer_of(gpu, bytes, vulkan.buffer_usage_transfer_dst);
   handed(commands, image, vulkan.image_layout_general, writer, copier);
   vulkan.cmd_copy_image_to_buffer(
@@ -522,7 +522,7 @@ whole_picture_in_a_buffer = vulkan.BufferImageCopy {
 };
 
 # A `#` for each pixel that is red, and a `.` for each that is not.
-shown = lambda (pixels: Span(u8), index: usize, so_far: Text) Text =>
+shown (pixels: Span(u8), index: usize, so_far: Text) Text =
   if (index >= usize(width * height))
     so_far
   else shown(
@@ -535,7 +535,7 @@ shown = lambda (pixels: Span(u8), index: usize, so_far: Text) Text =>
 # Commands
 #
 # A command buffer to record in, and what hands it to the queue and waits.
-recording = lambda (gpu: Gpu) {IO} vulkan.CommandBuffer => (
+recording (gpu: Gpu) {IO} vulkan.CommandBuffer = (
   pool = check(
     vulkan.create_command_pool(
       gpu.device,
@@ -561,7 +561,7 @@ recording = lambda (gpu: Gpu) {IO} vulkan.CommandBuffer => (
   commands[0]
 );
 
-run = lambda (gpu: Gpu, commands: vulkan.CommandBuffer) {IO} => (
+run (gpu: Gpu, commands: vulkan.CommandBuffer) {IO} = (
   check(vulkan.end_command_buffer(commands));
   check(
     vulkan.queue_submit(
@@ -586,7 +586,7 @@ run = lambda (gpu: Gpu, commands: vulkan.CommandBuffer) {IO} => (
 Buffer = struct { buffer: vulkan.Buffer, memory: vulkan.DeviceMemory };
 
 # A buffer whose address a command takes is in memory that has addresses.
-buffer_of = lambda (gpu: Gpu, size: u64, usage: vulkan.BufferUsageFlags) {IO} Buffer => (
+buffer_of (gpu: Gpu, size: u64, usage: vulkan.BufferUsageFlags) {IO} Buffer = (
   buffer = check(
     vulkan.create_buffer(
       gpu.device,
@@ -626,7 +626,7 @@ buffer_of = lambda (gpu: Gpu, size: u64, usage: vulkan.BufferUsageFlags) {IO} Bu
 );
 
 # The first memory type among `allowed` that is all of `wanted`.
-memory_type = lambda (gpu: Gpu, allowed: u32, wanted: vulkan.MemoryPropertyFlags, index: u32) u32 => (
+memory_type (gpu: Gpu, allowed: u32, wanted: vulkan.MemoryPropertyFlags, index: u32) u32 = (
   memory = vulkan.get_physical_device_memory_properties(gpu.physical_device);
   if (index >= memory.memory_type_count)
     trap()
@@ -639,7 +639,7 @@ memory_type = lambda (gpu: Gpu, allowed: u32, wanted: vulkan.MemoryPropertyFlags
 # The triangle: its corners, and the order they are joined in.
 Mesh = struct { corners: Buffer, order: Buffer };
 
-mesh_of = lambda (gpu: Gpu, usage: vulkan.BufferUsageFlags) {IO} Mesh => (
+mesh_of (gpu: Gpu, usage: vulkan.BufferUsageFlags) {IO} Mesh = (
   mesh = Mesh {
     corners = buffer_of(gpu, 36, vulkan.buffer_usage_vertex_buffer | usage),
     order = buffer_of(gpu, 12, vulkan.buffer_usage_index_buffer | usage),
@@ -652,7 +652,7 @@ mesh_of = lambda (gpu: Gpu, usage: vulkan.BufferUsageFlags) {IO} Mesh => (
 #
 # The rasterizer: a graphics pipeline that says what it renders into
 #
-rasterizer = lambda (gpu: Gpu) {IO} vulkan.Pipeline => (
+rasterizer (gpu: Gpu) {IO} vulkan.Pipeline = (
   layout = check(
     vulkan.create_pipeline_layout(
       gpu.device,
@@ -786,7 +786,7 @@ rasterizer = lambda (gpu: Gpu) {IO} vulkan.Pipeline => (
   )[0]
 );
 
-shader = lambda (gpu: Gpu, stage: vulkan.ShaderStageFlags, code: Span(u8)) {IO} vulkan.PipelineShaderStageCreateInfo => vulkan.PipelineShaderStageCreateInfo {
+shader (gpu: Gpu, stage: vulkan.ShaderStageFlags, code: Span(u8)) {IO} vulkan.PipelineShaderStageCreateInfo = vulkan.PipelineShaderStageCreateInfo {
   flags = vulkan.none(),
   stage = stage,
   module = Option(vulkan.ShaderModule).Some {
@@ -805,7 +805,7 @@ shader = lambda (gpu: Gpu, stage: vulkan.ShaderStageFlags, code: Span(u8)) {IO} 
 # The scene: the triangle in an acceleration structure, and one of that in
 # the structure that rays are sent into
 #
-scene = lambda (gpu: Gpu, commands: vulkan.CommandBuffer, mesh: Mesh) {IO} vulkan.AccelerationStructureKHR => (
+scene (gpu: Gpu, commands: vulkan.CommandBuffer, mesh: Mesh) {IO} vulkan.AccelerationStructureKHR = (
   shape = built(
     gpu,
     commands,
@@ -857,7 +857,7 @@ build_input = vulkan.buffer_usage_acceleration_structure_build_input_read_only_k
 
 # An acceleration structure of one primitive of `geometry`, which `commands`
 # builds: the driver says how much room it and the building need.
-built = lambda (gpu: Gpu, commands: vulkan.CommandBuffer, level: vulkan.AccelerationStructureTypeKHR, geometry: vulkan.AccelerationStructureGeometryDataKHR) {IO} vulkan.AccelerationStructureKHR => (
+built (gpu: Gpu, commands: vulkan.CommandBuffer, level: vulkan.AccelerationStructureTypeKHR, geometry: vulkan.AccelerationStructureGeometryDataKHR) {IO} vulkan.AccelerationStructureKHR = (
   sizes = vulkan.get_acceleration_structure_build_sizes_khr(
     gpu.device,
     vulkan.acceleration_structure_build_type_device_khr,
@@ -914,7 +914,7 @@ built = lambda (gpu: Gpu, commands: vulkan.CommandBuffer, level: vulkan.Accelera
   structure
 );
 
-build_of = lambda (level: vulkan.AccelerationStructureTypeKHR, geometry: vulkan.AccelerationStructureGeometryDataKHR, target: Option(vulkan.AccelerationStructureKHR), scratch: vulkan.DeviceAddress) vulkan.AccelerationStructureBuildGeometryInfoKHR => vulkan.AccelerationStructureBuildGeometryInfoKHR {
+build_of (level: vulkan.AccelerationStructureTypeKHR, geometry: vulkan.AccelerationStructureGeometryDataKHR, target: Option(vulkan.AccelerationStructureKHR), scratch: vulkan.DeviceAddress) vulkan.AccelerationStructureBuildGeometryInfoKHR = vulkan.AccelerationStructureBuildGeometryInfoKHR {
   type = level,
   flags = vulkan.build_acceleration_structure_prefer_fast_trace_khr,
   mode = vulkan.build_acceleration_structure_mode_build_khr,
@@ -927,7 +927,7 @@ build_of = lambda (level: vulkan.AccelerationStructureTypeKHR, geometry: vulkan.
 
 # A place in a buffer stands for its address, and holds the buffer for
 # whatever reads there.
-start_of = lambda (buffer: Buffer) vulkan.DeviceAddress => vulkan.DeviceAddress {
+start_of (buffer: Buffer) vulkan.DeviceAddress = vulkan.DeviceAddress {
   buffer = Option(vulkan.Buffer).Some { value = buffer.buffer },
   offset = 0,
 };
@@ -935,7 +935,7 @@ start_of = lambda (buffer: Buffer) vulkan.DeviceAddress => vulkan.DeviceAddress 
 nowhere = vulkan.DeviceAddress { buffer = Option(vulkan.Buffer).None, offset = 0 };
 
 # The first place in `buffer` whose address is a multiple of `alignment`.
-aligned = lambda (gpu: Gpu, buffer: Buffer, alignment: u64) {IO} vulkan.DeviceAddress => (
+aligned (gpu: Gpu, buffer: Buffer, alignment: u64) {IO} vulkan.DeviceAddress = (
   address = vulkan.get_buffer_device_address(gpu.device, vulkan.BufferDeviceAddressInfo { buffer = buffer.buffer });
   vulkan.DeviceAddress {
     buffer = Option(vulkan.Buffer).Some { value = buffer.buffer },
@@ -954,7 +954,7 @@ Tracer = struct {
 
 # Three groups of one shader each: what makes the rays, what a ray that hits
 # nothing runs, and what one that hits the triangle runs.
-tracer_of = lambda (gpu: Gpu) {IO} Tracer => (
+tracer_of (gpu: Gpu) {IO} Tracer = (
   set_layout = check(
     vulkan.create_descriptor_set_layout(
       gpu.device,
@@ -1015,7 +1015,7 @@ tracer_of = lambda (gpu: Gpu) {IO} Tracer => (
   Tracer { set_layout = set_layout, layout = layout, pipeline = pipelines[0] }
 );
 
-binding = lambda (place: u32, kind: vulkan.DescriptorType) vulkan.DescriptorSetLayoutBinding => vulkan.DescriptorSetLayoutBinding {
+binding (place: u32, kind: vulkan.DescriptorType) vulkan.DescriptorSetLayoutBinding = vulkan.DescriptorSetLayoutBinding {
   binding = place,
   descriptor_type = kind,
   descriptor_count = 1,
@@ -1023,7 +1023,7 @@ binding = lambda (place: u32, kind: vulkan.DescriptorType) vulkan.DescriptorSetL
   immutable_samplers = vulkan.absent(),
 };
 
-group = lambda (kind: vulkan.RayTracingShaderGroupTypeKHR, general: u32, closest_hit: u32) vulkan.RayTracingShaderGroupCreateInfoKHR => vulkan.RayTracingShaderGroupCreateInfoKHR {
+group (kind: vulkan.RayTracingShaderGroupTypeKHR, general: u32, closest_hit: u32) vulkan.RayTracingShaderGroupCreateInfoKHR = vulkan.RayTracingShaderGroupCreateInfoKHR {
   type = kind,
   general_shader = general,
   closest_hit_shader = closest_hit,
@@ -1032,7 +1032,7 @@ group = lambda (kind: vulkan.RayTracingShaderGroupTypeKHR, general: u32, closest
 };
 
 # The scene and the picture, as the shader that makes the rays is handed them.
-described = lambda (gpu: Gpu, tracer: Tracer, world: vulkan.AccelerationStructureKHR, target: Picture) {IO} vulkan.DescriptorSet => (
+described (gpu: Gpu, tracer: Tracer, world: vulkan.AccelerationStructureKHR, target: Picture) {IO} vulkan.DescriptorSet = (
   pool = check(
     vulkan.create_descriptor_pool(
       gpu.device,
@@ -1102,7 +1102,7 @@ described = lambda (gpu: Gpu, tracer: Tracer, world: vulkan.AccelerationStructur
 # place in the buffer whose address is one.
 Table = struct { buffer: Buffer, start: u64, stride: u64 };
 
-table_of = lambda (gpu: Gpu, pipeline: vulkan.Pipeline) {IO} Table => (
+table_of (gpu: Gpu, pipeline: vulkan.Pipeline) {IO} Table = (
   limits = vulkan.get_physical_device_ray_tracing_pipeline_properties_khr(gpu.physical_device);
   size = usize(limits.shader_group_handle_size);
   alignment = u64(limits.shader_group_base_alignment);
@@ -1124,7 +1124,7 @@ table_of = lambda (gpu: Gpu, pipeline: vulkan.Pipeline) {IO} Table => (
 );
 
 # Each of `names`, which are `size` bytes long, in its place in the table.
-filled = lambda (gpu: Gpu, table: Table, names: Span(u8), size: usize, group: usize) {IO} unit =>
+filled (gpu: Gpu, table: Table, names: Span(u8), size: usize, group: usize) {IO} unit =
   if (group * size >= span.len(names))
     ()
   else (
@@ -1140,7 +1140,7 @@ filled = lambda (gpu: Gpu, table: Table, names: Span(u8), size: usize, group: us
   );
 
 # The part of the table that one group is.
-region = lambda (table: Table, group: u64) vulkan.StridedDeviceAddressRegionKHR => vulkan.StridedDeviceAddressRegionKHR {
+region (table: Table, group: u64) vulkan.StridedDeviceAddressRegionKHR = vulkan.StridedDeviceAddressRegionKHR {
   device_address = vulkan.DeviceAddress {
     buffer = Option(vulkan.Buffer).Some { value = table.buffer.buffer },
     offset = table.start + group * table.stride,
@@ -1153,9 +1153,9 @@ region = lambda (table: Table, group: u64) vulkan.StridedDeviceAddressRegionKHR 
 # Spans, and printing
 #
 # One span after another.
-joined = lambda [T: Type] (first: Span(T), second: Span(T)) Span(T) => if (span.len(first) == 0) second else joined_into(first, second, span.alloc(span.len(first) + span.len(second), first[0]), 0);
+joined [T: Type] (first: Span(T), second: Span(T)) Span(T) = if (span.len(first) == 0) second else joined_into(first, second, span.alloc(span.len(first) + span.len(second), first[0]), 0);
 
-joined_into = lambda [T: Type] (first: Span(T), second: Span(T), into: Span(T), index: usize) Span(T) =>
+joined_into [T: Type] (first: Span(T), second: Span(T), into: Span(T), index: usize) Span(T) =
   if (index >= span.len(into))
     into
   else joined_into(

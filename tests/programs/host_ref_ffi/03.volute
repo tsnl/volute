@@ -13,14 +13,14 @@ read_tagged = extern Pi (tagged: Tagged) i32 from "host_read_tagged";
 
 read = extern Pi (it: Handle) i32 from "host_read";
 
-main = lambda () {IO} => (
+main () {IO} = (
   print(fmt("{} {}\n", described(find(7)), described(find(0))));
   all = open_all(3);
   print(fmt("{} handles: {} {} {}\n", span.len(all), read(all[0]), read(all[1]), read(all[2])));
   print(fmt("{}\n", read_tagged(Tagged { handle = all[2], bonus = 40 })))
 );
 
-described = lambda (found: Found) Text => match (found.handle) {
+described (found: Found) Text = match (found.handle) {
   Option(Handle).Some { value } => fmt("code {} with {}", found.code, read(value)),
   Option(Handle).None => fmt("code {} with none", found.code),
 };

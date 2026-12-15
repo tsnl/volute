@@ -1,4 +1,4 @@
-main = lambda () => (
+main () = (
   s = array.span([1, 2]);
   _ = span.set(s, 2, 9);
   ()

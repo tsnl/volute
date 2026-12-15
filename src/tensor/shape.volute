@@ -3,29 +3,29 @@ export { shape_numel, contiguous_strides, is_contiguous, broadcast, broadcast_st
 #
 # Public API
 #
-shape_numel = lambda (shape: Span(usize)) usize => numel_loop(shape, 0, 1);
+shape_numel (shape: Span(usize)) usize = numel_loop(shape, 0, 1);
 
-contiguous_strides = lambda (shape: Span(usize)) Span(i64) => (
+contiguous_strides (shape: Span(usize)) Span(i64) = (
   n = span.len(shape);
   contiguous_strides_loop(shape, span.alloc(n, the(i64, 0)), n, 1)
 );
 
-is_contiguous = lambda (shape: Span(usize), strides: Span(i64)) bool => if (shape_numel(shape) == 0) true else is_contiguous_loop(shape, strides, span.len(shape), 1);
+is_contiguous (shape: Span(usize), strides: Span(i64)) bool = if (shape_numel(shape) == 0) true else is_contiguous_loop(shape, strides, span.len(shape), 1);
 
-broadcast = lambda (a: Span(usize), b: Span(usize)) Span(usize) => (
+broadcast (a: Span(usize), b: Span(usize)) Span(usize) = (
   na = span.len(a);
   nb = span.len(b);
   out_n = if (na > nb) na else nb;
   broadcast_loop(a, b, span.alloc(out_n, the(usize, 1)), out_n, 0)
 );
 
-broadcast_strides = lambda (shape: Span(usize), strides: Span(i64), target: Span(usize)) Span(i64) => (
+broadcast_strides (shape: Span(usize), strides: Span(i64), target: Span(usize)) Span(i64) = (
   ns = span.len(shape);
   nt = span.len(target);
   if (ns > nt) trap() else broadcast_strides_loop(shape, strides, target, span.alloc(nt, the(i64, 0)), nt - ns, 0)
 );
 
-matmul_shape = lambda (a: Span(usize), b: Span(usize)) Span(usize) => (
+matmul_shape (a: Span(usize), b: Span(usize)) Span(usize) = (
   na = span.len(a);
   nb = span.len(b);
   if (na < 2 or nb < 2)
@@ -46,7 +46,7 @@ matmul_shape = lambda (a: Span(usize), b: Span(usize)) Span(usize) => (
   )
 );
 
-swap_axes = lambda (shape: Span(usize), dim0: usize, dim1: usize) Span(usize) => (
+swap_axes (shape: Span(usize), dim0: usize, dim1: usize) Span(usize) = (
   n = span.len(shape);
   if (dim0 >= n or dim1 >= n)
     trap()
@@ -57,7 +57,7 @@ swap_axes = lambda (shape: Span(usize), dim0: usize, dim1: usize) Span(usize) =>
   )
 );
 
-swap_strides = lambda (strides: Span(i64), dim0: usize, dim1: usize) Span(i64) => (
+swap_strides (strides: Span(i64), dim0: usize, dim1: usize) Span(i64) = (
   n = span.len(strides);
   if (dim0 >= n or dim1 >= n)
     trap()
@@ -68,14 +68,14 @@ swap_strides = lambda (strides: Span(i64), dim0: usize, dim1: usize) Span(i64) =
   )
 );
 
-replace_axis = lambda (shape: Span(usize), axis: usize, size: usize) Span(usize) => if (axis >= span.len(shape)) trap() else span.set(shape, axis, size);
+replace_axis (shape: Span(usize), axis: usize, size: usize) Span(usize) = if (axis >= span.len(shape)) trap() else span.set(shape, axis, size);
 
-remove_axis = lambda (shape: Span(usize), axis: usize) Span(usize) => (
+remove_axis (shape: Span(usize), axis: usize) Span(usize) = (
   n = span.len(shape);
   if (axis >= n) trap() else remove_axis_loop(shape, axis, span.alloc(n - 1, the(usize, 0)), 0, 0)
 );
 
-format_shape = lambda (shape: Span(usize)) Text => (
+format_shape (shape: Span(usize)) Text = (
   n = span.len(shape);
   if (n == 0)
     "[]"
@@ -88,7 +88,7 @@ format_shape = lambda (shape: Span(usize)) Text => (
 #
 # Loops
 #
-numel_loop = lambda (shape: Span(usize), i: usize, total: usize) usize =>
+numel_loop (shape: Span(usize), i: usize, total: usize) usize =
   if (i >= span.len(shape))
     total
   else (
@@ -97,7 +97,7 @@ numel_loop = lambda (shape: Span(usize), i: usize, total: usize) usize =>
     if (d != 0 and total > max_usize / d) trap() else numel_loop(shape, i + 1, total * d)
   );
 
-contiguous_strides_loop = lambda (shape: Span(usize), out: Span(i64), i: usize, stride: i64) Span(i64) =>
+contiguous_strides_loop (shape: Span(usize), out: Span(i64), i: usize, stride: i64) Span(i64) =
   if (i == 0)
     out
   else (
@@ -105,7 +105,7 @@ contiguous_strides_loop = lambda (shape: Span(usize), out: Span(i64), i: usize, 
     contiguous_strides_loop(shape, span.set(out, idx, stride), idx, stride * i64(shape[idx]))
   );
 
-is_contiguous_loop = lambda (shape: Span(usize), strides: Span(i64), i: usize, expected: i64) bool =>
+is_contiguous_loop (shape: Span(usize), strides: Span(i64), i: usize, expected: i64) bool =
   if (i == 0)
     true
   else (
@@ -113,7 +113,7 @@ is_contiguous_loop = lambda (shape: Span(usize), strides: Span(i64), i: usize, e
     if (shape[idx] > 1) if (strides[idx] == expected) is_contiguous_loop(shape, strides, idx, expected * i64(shape[idx])) else false else is_contiguous_loop(shape, strides, idx, expected)
   );
 
-broadcast_loop = lambda (a: Span(usize), b: Span(usize), out: Span(usize), out_n: usize, i: usize) Span(usize) =>
+broadcast_loop (a: Span(usize), b: Span(usize), out: Span(usize), out_n: usize, i: usize) Span(usize) =
   if (i >= out_n)
     out
   else (
@@ -133,14 +133,14 @@ broadcast_loop = lambda (a: Span(usize), b: Span(usize), out: Span(usize), out_n
     broadcast_loop(a, b, span.set(out, out_n - 1 - i, d), out_n, i + 1)
   );
 
-broadcast_strides_loop = lambda (
+broadcast_strides_loop (
   shape: Span(usize),
   strides: Span(i64),
   target: Span(usize),
   out: Span(i64),
   pad: usize,
   i: usize,
-) Span(i64) =>
+) Span(i64) =
   if (i >= span.len(shape))
     out
   else (
@@ -158,9 +158,9 @@ broadcast_strides_loop = lambda (
     broadcast_strides_loop(shape, strides, target, span.set(out, pad + i, v), pad, i + 1)
   );
 
-copy_prefix = lambda (src: Span(usize), out: Span(usize), i: usize) Span(usize) => if (i >= span.len(src)) out else copy_prefix(src, span.set(out, i, src[i]), i + 1);
+copy_prefix (src: Span(usize), out: Span(usize), i: usize) Span(usize) = if (i >= span.len(src)) out else copy_prefix(src, span.set(out, i, src[i]), i + 1);
 
-remove_axis_loop = lambda (shape: Span(usize), axis: usize, out: Span(usize), i: usize, j: usize) Span(usize) =>
+remove_axis_loop (shape: Span(usize), axis: usize, out: Span(usize), i: usize, j: usize) Span(usize) =
   if (i >= span.len(shape))
     out
   else if (i != axis)
@@ -168,7 +168,7 @@ remove_axis_loop = lambda (shape: Span(usize), axis: usize, out: Span(usize), i:
   else
     remove_axis_loop(shape, axis, out, i + 1, j);
 
-format_parts = lambda (shape: Span(usize), parts: Span(Text), i: usize) Span(Text) => (
+format_parts (shape: Span(usize), parts: Span(Text), i: usize) Span(Text) = (
   n = span.len(shape);
   sep = if (i + 1 < n) ", " else "]";
   next = span.set(span.set(parts, i * 2 + 1, fmt("{}", shape[i])), i * 2 + 2, sep);

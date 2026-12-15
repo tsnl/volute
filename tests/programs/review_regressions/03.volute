@@ -1,7 +1,7 @@
 # `await` called outside a `Task` must abort (never exit 0 or report leaks).
-noop = lambda (k: Cont(i32)) {IO} => cont.resume(k, 1);
+noop (k: Cont(i32)) {IO} = cont.resume(k, 1);
 
-main = lambda () {IO} => (
+main () {IO} = (
   _ = await noop();
   ()
 );

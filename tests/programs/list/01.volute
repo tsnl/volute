@@ -4,7 +4,7 @@ import {
   list
 }
 
-main = lambda () {IO} => (
+main () {IO} = (
   numbers = counted(1000000, list.empty(i64));
   print(fmt("{} numbers from {} to {}\n", list.length(numbers), list.at(numbers, 0), list.at(numbers, 999999)));
   squares = list.map(numbers, lambda (n: i64) => n * n);
@@ -25,9 +25,9 @@ main = lambda () {IO} => (
 );
 
 # The numbers from 1 to `count`, and then `rest`.
-counted = lambda (count: i64, rest: list.List(i64)) list.List(i64) => if (count == 0) rest else counted(count - 1, list.cons(count, rest));
+counted (count: i64, rest: list.List(i64)) list.List(i64) = if (count == 0) rest else counted(count - 1, list.cons(count, rest));
 
-shown = lambda (found: Option(i64)) Text => match (found) {
+shown (found: Option(i64)) Text = match (found) {
   Option(i64).Some { value } => fmt("found {}", value),
   Option(i64).None => "found none",
 };

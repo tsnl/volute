@@ -1,6 +1,6 @@
 # Deep non-tail recursion with a >4 KiB live stack frame must hit the fiber
 # guard page via stack probing at both `-O0` and `-O2`.
-blow_stack = lambda (n: i64) i64 => (
+blow_stack (n: i64) i64 = (
   big = array.fill(1024, n);
   if (n <= 1)
     big[0]
@@ -11,7 +11,7 @@ blow_stack = lambda (n: i64) i64 => (
   )
 );
 
-main = lambda () {IO} => task.run(
+main () {IO} = task.run(
   task.start(
     lambda () => (
       _ = blow_stack(5000);

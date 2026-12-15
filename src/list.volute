@@ -5,32 +5,32 @@ export { List, Cell, empty, cons, of, is_empty, length, at, fold, map, keep, fin
 #
 # A list: nothing, or a first value and the list of the rest. A value is added
 # at its front, which makes no copy of the rest, and it is read from there.
-List = lambda (T: Type) => Arc(Cell(T));
+List (T: Type) = Arc(Cell(T));
 
-Cell = lambda (T: Type) => enum { Nil, Cons { head: T, tail: Arc(Cell(T)) } };
+Cell (T: Type) = enum { Nil, Cons { head: T, tail: Arc(Cell(T)) } };
 
-empty = lambda (T: Type) List(T) => arc.new(Cell(T).Nil);
+empty (T: Type) List(T) = arc.new(Cell(T).Nil);
 
-cons = lambda [T: Type] (head: T, tail: List(T)) List(T) => arc.new(Cell(T).Cons { head = head, tail = tail });
+cons [T: Type] (head: T, tail: List(T)) List(T) = arc.new(Cell(T).Cons { head = head, tail = tail });
 
 # The values of a span, in order.
-of = lambda [T: Type] (items: Span(T)) List(T) => of_before(items, span.len(items), empty(T));
+of [T: Type] (items: Span(T)) List(T) = of_before(items, span.len(items), empty(T));
 
-is_empty = lambda [T: Type] (items: List(T)) bool => match (arc.get(items)) {
+is_empty [T: Type] (items: List(T)) bool = match (arc.get(items)) {
   Cell(T).Nil => true,
   Cell(T).Cons => false,
 };
 
-length = lambda [T: Type] (items: List(T)) usize => fold(items, 0, lambda (count: usize, _: T) => count + 1);
+length [T: Type] (items: List(T)) usize = fold(items, 0, lambda (count: usize, _: T) => count + 1);
 
 # The value that `index` others come before. A list that short ends the program.
-at = lambda [T: Type] (items: List(T), index: usize) T => match (arc.get(items)) {
+at [T: Type] (items: List(T), index: usize) T = match (arc.get(items)) {
   Cell(T).Nil => trap(),
   Cell(T).Cons { head, tail } => if (index == 0) head else at(tail, index - 1),
 };
 
 # What `f` makes of `so_far` and each value in turn.
-fold = lambda [T: Type, A: Type, E: Type] (items: List(T), so_far: A, f: Pi (so_far: A, item: T) {E} A) {E} A => match (arc.get(items)) {
+fold [T: Type, A: Type, E: Type] (items: List(T), so_far: A, f: Pi (so_far: A, item: T) {E} A) {E} A = match (arc.get(items)) {
   Cell(T).Nil => so_far,
   Cell(T).Cons { head, tail } => fold(tail, f(so_far, head), f),
 };
@@ -38,34 +38,34 @@ fold = lambda [T: Type, A: Type, E: Type] (items: List(T), so_far: A, f: Pi (so_
 # What `f` gives for each value, in order. It is gathered last first and then
 # turned around, as `keep` and `appended` are, so that a list of any length
 # and of any values takes no more stack than a short one.
-map = lambda [T: Type, U: Type, E: Type] (items: List(T), f: Pi (item: T) {E} U) {E} List(U) => reversed(
+map [T: Type, U: Type, E: Type] (items: List(T), f: Pi (item: T) {E} U) {E} List(U) = reversed(
   fold(items, empty(U), lambda (mapped: List(U), item: T) => cons(f(item), mapped)),
 );
 
 # The values that are `wanted`, in order.
-keep = lambda [T: Type, E: Type] (items: List(T), wanted: Pi (item: T) {E} bool) {E} List(T) => reversed(
+keep [T: Type, E: Type] (items: List(T), wanted: Pi (item: T) {E} bool) {E} List(T) = reversed(
   fold(items, empty(T), lambda (kept: List(T), item: T) => if (wanted(item)) cons(item, kept) else kept),
 );
 
 # The first value that is `wanted`.
-find = lambda [T: Type, E: Type] (items: List(T), wanted: Pi (item: T) {E} bool) {E} Option(T) => match (arc.get(items)) {
+find [T: Type, E: Type] (items: List(T), wanted: Pi (item: T) {E} bool) {E} Option(T) = match (arc.get(items)) {
   Cell(T).Nil => Option(T).None,
   Cell(T).Cons { head, tail } => if (wanted(head)) Option(T).Some { value = head } else find(tail, wanted),
 };
 
-any = lambda [T: Type, E: Type] (items: List(T), wanted: Pi (item: T) {E} bool) {E} bool => match (arc.get(items)) {
+any [T: Type, E: Type] (items: List(T), wanted: Pi (item: T) {E} bool) {E} bool = match (arc.get(items)) {
   Cell(T).Nil => false,
   Cell(T).Cons { head, tail } => if (wanted(head)) true else any(tail, wanted),
 };
 
-reversed = lambda [T: Type] (items: List(T)) List(T) => fold(
+reversed [T: Type] (items: List(T)) List(T) = fold(
   items,
   empty(T),
   lambda (rest: List(T), item: T) => cons(item, rest),
 );
 
 # The values of `first`, and then those of `second`.
-appended = lambda [T: Type] (first: List(T), second: List(T)) List(T) => fold(
+appended [T: Type] (first: List(T), second: List(T)) List(T) = fold(
   reversed(first),
   second,
   lambda (rest: List(T), item: T) => cons(item, rest),
@@ -75,4 +75,4 @@ appended = lambda [T: Type] (first: List(T), second: List(T)) List(T) => fold(
 # From a span
 #
 # The values before `end`, and then `rest`.
-of_before = lambda [T: Type] (items: Span(T), end: usize, rest: List(T)) List(T) => if (end == 0) rest else of_before(items, end - 1, cons(items[end - 1], rest));
+of_before [T: Type] (items: Span(T), end: usize, rest: List(T)) List(T) = if (end == 0) rest else of_before(items, end - 1, cons(items[end - 1], rest));

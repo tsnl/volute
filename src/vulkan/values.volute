@@ -6,7 +6,7 @@ import {
   vulkan
 }
 
-main = lambda () {IO} => (
+main () {IO} = (
   print(fmt("{} {}\n", vulkan.pipeline_stage_2_copy.bits, vulkan.access_2_shader_storage_write.bits));
   print(fmt("{}\n", vulkan.access_2_transfer_read | vulkan.access_2_transfer_write == vulkan.access_2_transfer_read));
   print(
