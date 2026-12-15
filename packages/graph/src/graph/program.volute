@@ -206,8 +206,8 @@ view_of (state: Lowering, value: Value) With(Lowering, View) = match (map.get(st
 made_view (state: Lowering, value: Value) With(Lowering, View) = (
   it = look(value);
   match (it.op) {
-    Op.Param { slot } => added(state, it, Source.Param { slot = slot }),
-    Op.Const { values } => added(state, it, Source.Const { values = values }),
+    Op.Param { slot } => added(state, it.shape, it.kind, Source.Param { slot = slot }),
+    Op.Const { values } => added(state, it.shape, it.kind, Source.Const { values = values }),
     Op.Fill => kernel(computed(fusing(state), value), it, Option(Folding).None),
     Op.Map => kernel(computed(fusing(state), value), it, Option(Folding).None),
     Op.Reduce { f, axis } => kernel(
@@ -252,31 +252,25 @@ copied (state: Lowering, view: View, kind: Kind) With(Lowering, View) = made_by(
   },
 );
 
-# A buffer for the numbers of `it`, which `source` gives.
-added (state: Lowering, it: Node, source: Source) With(Lowering, View) = match (state) {
+# A buffer for numbers of the shape `dims`, which `source` gives.
+added (state: Lowering, dims: Span(usize), kind: Kind, source: Source) With(Lowering, View) = match (state) {
   Lowering { buffers, count, steps, views, uses } => With(Lowering, View) {
     state = Lowering {
-      buffers = list.cons(Buffer { words = numel(it.shape), kind = it.kind, source = source }, buffers),
+      buffers = list.cons(Buffer { words = numel(dims), kind = kind, source = source }, buffers),
       count = count + 1,
       steps = steps,
       views = views,
       uses = uses,
     },
-    it = View { buffer = count, offset = 0, dims = it.shape, pitch = strides(it.shape) },
+    it = View { buffer = count, offset = 0, dims = dims, pitch = strides(dims) },
   },
 };
 
 # A buffer for numbers of the shape `dims`, and the step that fills it.
-made_by (state: Lowering, dims: Span(usize), kind: Kind, step: Pi (buffer: usize) Step) With(Lowering, View) = match (state) {
-  Lowering { buffers, count, steps, views, uses } => With(Lowering, View) {
-    state = Lowering {
-      buffers = list.cons(Buffer { words = numel(dims), kind = kind, source = Source.Made }, buffers),
-      count = count + 1,
-      steps = list.cons(step(count), steps),
-      views = views,
-      uses = uses,
-    },
-    it = View { buffer = count, offset = 0, dims = dims, pitch = strides(dims) },
+made_by (state: Lowering, dims: Span(usize), kind: Kind, step: Pi (buffer: usize) Step) With(Lowering, View) = match (added(state, dims, kind, Source.Made)) {
+  With(Lowering, View) { state = Lowering { buffers, count, steps, views, uses }, it } => With(Lowering, View) {
+    state = Lowering { buffers = buffers, count = count, steps = list.cons(step(it.buffer), steps), views = views, uses = uses },
+    it = it,
   },
 };
 
