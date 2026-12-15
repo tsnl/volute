@@ -701,7 +701,7 @@ class FnLowerer:
         slot laid out as `value` is, so that each part is aligned as its
         type is."""
         layout = self.layout_of(value.type)
-        parts = tuple(self._unpadded_parts(value.type, 0))
+        parts = tuple(self._unpadded_parts(value.type, 0, value.type))
         src = self._lower_ref(value, "$plain")
         if src is None:
             self.emit(ConstBytes(dst, b""))
@@ -719,12 +719,12 @@ class FnLowerer:
         return lid
 
     def _unpadded_parts(
-        self, type_: mono.Type, at: int
+        self, type_: mono.Type, at: int, given: mono.Type
     ) -> Iterator[tuple[int, mono.Type]]:
         """The parts of a value that hold no padding, each by where it is:
         the whole value, where it holds none."""
         size = self.layout_of(type_).size
-        if self._held_bytes(type_) == size:
+        if self._held_bytes(type_, given) == size:
             if size:
                 yield at, type_
             return
@@ -732,36 +732,38 @@ class FnLowerer:
             case mono.ArrayType(element=element, length=length):
                 stride = self.layout_of(element).size
                 for index in range(length):
-                    yield from self._unpadded_parts(element, at + index * stride)
+                    yield from self._unpadded_parts(element, at + index * stride, given)
             case mono.DataType():
                 offsets = self.layout_of(type_).case_offsets[0]
                 for declared, offset in zip(
                     mono.case_fields_of(type_, 0), offsets, strict=True
                 ):
-                    yield from self._unpadded_parts(declared.type, at + offset)
+                    yield from self._unpadded_parts(declared.type, at + offset, given)
             case _:
                 pass
 
-    def _held_bytes(self, type_: mono.Type) -> int:
+    def _held_bytes(self, type_: mono.Type, given: mono.Type) -> int:
         """How many of the bytes of a value of `type_` hold it: all but its
         padding. Only a number or `bool`, or an array or a struct of them,
-        has bytes that a program may read."""
+        has bytes that a program may read. `bytes_of` is asked for the
+        bytes of a `given`, which holds the value."""
         match type_:
             case mono.PrimitiveType():
                 return self.layout_of(type_).size
             case mono.ArrayType(element=element, length=length):
-                return length * self._held_bytes(element)
+                return length * self._held_bytes(element, given)
             case mono.DataType(decl=mono.DataDecl(kind="struct")):
                 return sum(
-                    self._held_bytes(declared.type)
+                    self._held_bytes(declared.type, given)
                     for declared in mono.case_fields_of(type_, 0)
                 )
             case _:
+                held = "" if type_ == given else f", which holds {mono.describe(type_)}"
                 raise UserError(
                     self.loc,
                     "invalid-conversion",
                     "bytes_of reads a number or `bool`, or an array or a"
-                    f" struct of them, not {mono.describe(type_)}",
+                    f" struct of them, not {mono.describe(given)}{held}",
                 )
 
     def _lower_tag(self, subject: mono.Expr, dst: int) -> None:

@@ -2079,6 +2079,27 @@ class BackendTests(unittest.TestCase):
         # The slot that the bytes are assembled in is aligned as the `u64` in it.
         self.assertEqual(main.locals[to_span.src].layout.align, 8)
 
+    def test_bytes_of_names_what_it_is_given_and_what_it_refuses(self) -> None:
+        refused = {
+            "Named = struct { name: Text, id: u32 };\n"
+            'given () Named = Named { name = "first", id = 1 };': (
+                "not Named, which holds Span(u8)"
+            ),
+            "given () Span(u8) = span.empty();": "not Span(u8)",
+        }
+        for declarations, message in refused.items():
+            with self.subTest(message=message):
+                with self.assertRaises(UserError) as raised:
+                    load_program(
+                        {
+                            "app/main.volute": "import { std.reflect }\n"
+                            + declarations
+                            + "\nmain () usize = span.len(reflect.bytes_of(given()));"
+                        }
+                    )
+                self.assertEqual(raised.exception.id, "invalid-conversion")
+                self.assertTrue(raised.exception.message.endswith(message))
+
     def test_llvm_tailcc_and_host_ref_ffi(self) -> None:
         # Internal functions use `tailcc`; exported `volute_main` and an extern use `ccc`.
         prog = compile_text(
