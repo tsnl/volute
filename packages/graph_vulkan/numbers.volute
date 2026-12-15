@@ -56,7 +56,12 @@ main () {IO} = (
   moved = program.of(span.only(graph.reshape(graph.t(u), array.span([the(usize, 6)])).node));
   counted = span.only(graph.tensor(array.span([the(u32, 1), 2, 3, 4, 4000000000, 6]), two_by_three));
   there = on_gpu(gpu, moved, counted)[0];
-  print(fmt("{} {}\n", shown(there), there == result.unwrap(cpu.run(moved, counted))[0]))
+  print(fmt("{} {}\n", shown(there), there == result.unwrap(cpu.run(moved, counted))[0]));
+  # More places than 65535 workgroups of 64 have, the most that every GPU
+  # runs along one axis.
+  long = array.span([the(usize, 4500000)]);
+  places = span.only(graph.tensor(span.build(long[0], lambda (index: usize) => f32(index)), long));
+  print(fmt("{}\n", agree(gpu, program.of(span.only((graph.param(f32, 0, long) * 2.0 + 1.0).node)), places, 0.0)))
 );
 
 on_gpu (gpu: Gpu, lowered: Program, params: Span(Tensor)) {IO} Span(Tensor) = result.unwrap(

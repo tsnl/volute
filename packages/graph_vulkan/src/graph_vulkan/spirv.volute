@@ -1,4 +1,4 @@
-export { kernel, groups }
+export { kernel, columns, rows }
 
 import {
   graph { Function, fold_of }
@@ -17,11 +17,13 @@ import {
 # module. Its storage buffers are, in order, those of `loads` and then the
 # one it fills, each an array of 32-bit words in set 0. Every shape and every
 # place a view starts at is a constant of the shader. Its `main` takes
-# `places_per_group` places of the grid to a workgroup, along x.
+# `places_per_group` places of the grid to a workgroup, and `groups_per_row`
+# workgroups to a row along x, the rows one after another along y.
 kernel (grid: Span(usize), loads: Span(View), expr: Expr, fold: Option(Folding)) Span(u32) = (
   filled = u32(span.len(loads));
   start = Writer { next = buffers + filled + 1, globals = list.empty(u32), body = list.empty(u32) };
-  place = loaded(start, in_uint, i2(gid, zero));
+  row = loaded(start, in_uint, i2(gid, one));
+  place = moved(loaded(row.writer, in_uint, i2(gid, zero)), row.id, usize(groups_per_row * places_per_group));
   inside = op_with_constant(place.writer, 176, truth, place.id, u32(numel(grid)));
   entered = branched(stmt(inside.writer, 247, i2(merge, 0)), inside.id, inner, merge);
   at = coords_from(Coords { writer = entered, ids = span.alloc(span.len(grid), the(u32, 0)) }, place.id, grid, strides(grid), 0);
@@ -40,10 +42,18 @@ kernel (grid: Span(usize), loads: Span(View), expr: Expr, fold: Option(Folding))
   )
 );
 
-# The workgroups that the shader of a kernel over `grid` is run in.
+# The workgroups that the shader of a kernel over `grid` is run in: as many
+# rows as it takes, of `groups_per_row` at most.
+columns (grid: Span(usize)) u32 = math.min(groups(grid), groups_per_row);
+
+rows (grid: Span(usize)) u32 = (groups(grid) + groups_per_row - 1) / groups_per_row;
+
 groups (grid: Span(usize)) u32 = u32((numel(grid) + usize(places_per_group) - 1) / usize(places_per_group));
 
 places_per_group = the(u32, 64);
+
+# As many workgroups as every GPU runs along an axis.
+groups_per_row = the(u32, 65535);
 
 #
 # Writing a module

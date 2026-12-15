@@ -309,7 +309,7 @@ recorded (
         commands,
         spirv.kernel(grid, loads, expr, fold),
         span.appended(span.map(loads, lambda (view: View) => held[view.buffer].buffer), span.only(held[buffer].buffer)),
-        spirv.groups(grid),
+        grid,
       ),
     },
     Step.Custom { buffer, dims, op, inputs } => match (span.find(operators, lambda (it: Operator) => it.name == op.name)) {
@@ -328,13 +328,13 @@ recorded (
 );
 
 # A compute pipeline of the shader `code` over `bound`, each a storage
-# buffer at the binding of its place, run in `groups` workgroups.
+# buffer at the binding of its place, run over the places of `grid`.
 kernel (
   gpu: Gpu,
   commands: vulkan.CommandBuffer,
   code: Span(u32),
   bound: Span(vulkan.Buffer),
-  groups: u32,
+  grid: Span(usize),
 ) {IO} unit = (
   set_layout = check(
     vulkan.create_descriptor_set_layout(
@@ -428,7 +428,7 @@ kernel (
   );
   vulkan.cmd_bind_pipeline(commands, vulkan.pipeline_bind_point_compute, pipelines[0]);
   vulkan.cmd_bind_descriptor_sets(commands, vulkan.pipeline_bind_point_compute, layout, 0, sets, vulkan.absent());
-  vulkan.cmd_dispatch(commands, groups, 1, 1)
+  vulkan.cmd_dispatch(commands, spirv.columns(grid), spirv.rows(grid), 1)
 );
 
 # What a step wrote is there for the next step to read, and for the host
