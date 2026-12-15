@@ -34,7 +34,7 @@ cc_library(
         src = "generate.volute",
         entry = entry,
         deps = [
-            "//src:vec",
+            "//src:list",
             "//src:xml",
         ],
     )

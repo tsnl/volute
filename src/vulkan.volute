@@ -6,7 +6,6 @@ export {
   only,
   words,
   make_api_version,
-  Outcome,
   check,
   write_memory_f32,
   read_memory_f32,
@@ -32,7 +31,7 @@ export {
   BufferView,
   RenderPass,
   Framebuffer,
-  Result,
+  VkResult,
   success,
   not_ready,
   timeout,
@@ -577,7 +576,7 @@ export {
 }
 
 import {
-  vulkan.base { Flags, flags, none, has, absent, only, words, make_api_version, Result, Outcome, check, Raw, made, given, done }
+  vulkan.base { Flags, flags, none, has, absent, only, words, make_api_version, VkResult, check }
 }
 
 #
@@ -636,57 +635,57 @@ Framebuffer = extern struct;
 #
 # Enumerations
 #
-success = Result { raw = 0 };
+success = VkResult { raw = 0 };
 
-not_ready = Result { raw = 1 };
+not_ready = VkResult { raw = 1 };
 
-timeout = Result { raw = 2 };
+timeout = VkResult { raw = 2 };
 
-event_set = Result { raw = 3 };
+event_set = VkResult { raw = 3 };
 
-event_reset = Result { raw = 4 };
+event_reset = VkResult { raw = 4 };
 
-incomplete = Result { raw = 5 };
+incomplete = VkResult { raw = 5 };
 
-error_out_of_host_memory = Result { raw = -1 };
+error_out_of_host_memory = VkResult { raw = -1 };
 
-error_out_of_device_memory = Result { raw = -2 };
+error_out_of_device_memory = VkResult { raw = -2 };
 
-error_initialization_failed = Result { raw = -3 };
+error_initialization_failed = VkResult { raw = -3 };
 
-error_device_lost = Result { raw = -4 };
+error_device_lost = VkResult { raw = -4 };
 
-error_memory_map_failed = Result { raw = -5 };
+error_memory_map_failed = VkResult { raw = -5 };
 
-error_layer_not_present = Result { raw = -6 };
+error_layer_not_present = VkResult { raw = -6 };
 
-error_extension_not_present = Result { raw = -7 };
+error_extension_not_present = VkResult { raw = -7 };
 
-error_feature_not_present = Result { raw = -8 };
+error_feature_not_present = VkResult { raw = -8 };
 
-error_incompatible_driver = Result { raw = -9 };
+error_incompatible_driver = VkResult { raw = -9 };
 
-error_too_many_objects = Result { raw = -10 };
+error_too_many_objects = VkResult { raw = -10 };
 
-error_format_not_supported = Result { raw = -11 };
+error_format_not_supported = VkResult { raw = -11 };
 
-error_fragmented_pool = Result { raw = -12 };
+error_fragmented_pool = VkResult { raw = -12 };
 
-error_unknown = Result { raw = -13 };
+error_unknown = VkResult { raw = -13 };
 
-error_validation_failed = Result { raw = -1000011001 };
+error_validation_failed = VkResult { raw = -1000011001 };
 
-error_out_of_pool_memory = Result { raw = -1000069000 };
+error_out_of_pool_memory = VkResult { raw = -1000069000 };
 
-error_invalid_external_handle = Result { raw = -1000072003 };
+error_invalid_external_handle = VkResult { raw = -1000072003 };
 
-error_invalid_opaque_capture_address = Result { raw = -1000257000 };
+error_invalid_opaque_capture_address = VkResult { raw = -1000257000 };
 
-error_fragmentation = Result { raw = -1000161000 };
+error_fragmentation = VkResult { raw = -1000161000 };
 
-pipeline_compile_required = Result { raw = 1000297000 };
+pipeline_compile_required = VkResult { raw = 1000297000 };
 
-error_not_permitted = Result { raw = -1000174001 };
+error_not_permitted = VkResult { raw = -1000174001 };
 
 derive(Eq)
 PipelineBindPoint = struct { raw: i32 };
@@ -2008,13 +2007,9 @@ MemoryRequirements = struct {
 #
 # Commands
 #
-create_instance = λ! (create_info: InstanceCreateInfo) Outcome(Instance) => made("vkCreateInstance", create_instance_raw(create_info));
+create_instance = extern Π! (create_info: InstanceCreateInfo) Result(Instance, VkResult) from "volute_vk__create_instance";
 
-create_instance_raw = extern Π! (create_info: InstanceCreateInfo) Raw(Option(Instance)) from "volute_vk__create_instance";
-
-enumerate_physical_devices = λ! (instance: Instance) Outcome(Span(PhysicalDevice)) => given("vkEnumeratePhysicalDevices", enumerate_physical_devices_raw(instance));
-
-enumerate_physical_devices_raw = extern Π! (instance: Instance) Raw(Span(PhysicalDevice)) from "volute_vk__enumerate_physical_devices";
+enumerate_physical_devices = extern Π! (instance: Instance) Result(Span(PhysicalDevice), VkResult) from "volute_vk__enumerate_physical_devices";
 
 get_physical_device_properties = extern Π (physical_device: PhysicalDevice) PhysicalDeviceProperties from "volute_vk__get_physical_device_properties";
 
@@ -2022,75 +2017,43 @@ get_physical_device_queue_family_properties = extern Π (physical_device: Physic
 
 get_physical_device_memory_properties = extern Π (physical_device: PhysicalDevice) PhysicalDeviceMemoryProperties from "volute_vk__get_physical_device_memory_properties";
 
-create_device = λ! (physical_device: PhysicalDevice, create_info: DeviceCreateInfo) Outcome(Device) => made("vkCreateDevice", create_device_raw(physical_device, create_info));
-
-create_device_raw = extern Π! (physical_device: PhysicalDevice, create_info: DeviceCreateInfo) Raw(Option(Device)) from "volute_vk__create_device";
+create_device = extern Π! (physical_device: PhysicalDevice, create_info: DeviceCreateInfo) Result(Device, VkResult) from "volute_vk__create_device";
 
 get_device_queue = extern Π (device: Device, queue_family_index: u32, queue_index: u32) Queue from "volute_vk__get_device_queue";
 
-queue_submit = λ! (queue: Queue, submits: Span(SubmitInfo), fence: Option(Fence)) Outcome(unit) => done("vkQueueSubmit", queue_submit_raw(queue, submits, fence));
+queue_submit = extern Π! (queue: Queue, submits: Span(SubmitInfo), fence: Option(Fence)) Result(unit, VkResult) from "volute_vk__queue_submit";
 
-queue_submit_raw = extern Π! (queue: Queue, submits: Span(SubmitInfo), fence: Option(Fence)) Result from "volute_vk__queue_submit";
+queue_wait_idle = extern Π! (queue: Queue) Result(unit, VkResult) from "volute_vk__queue_wait_idle";
 
-queue_wait_idle = λ! (queue: Queue) Outcome(unit) => done("vkQueueWaitIdle", queue_wait_idle_raw(queue));
+create_shader_module = extern Π! (device: Device, create_info: ShaderModuleCreateInfo) Result(ShaderModule, VkResult) from "volute_vk__create_shader_module";
 
-queue_wait_idle_raw = extern Π! (queue: Queue) Result from "volute_vk__queue_wait_idle";
+create_descriptor_set_layout = extern Π! (device: Device, create_info: DescriptorSetLayoutCreateInfo) Result(DescriptorSetLayout, VkResult) from "volute_vk__create_descriptor_set_layout";
 
-create_shader_module = λ! (device: Device, create_info: ShaderModuleCreateInfo) Outcome(ShaderModule) => made("vkCreateShaderModule", create_shader_module_raw(device, create_info));
+create_pipeline_layout = extern Π! (device: Device, create_info: PipelineLayoutCreateInfo) Result(PipelineLayout, VkResult) from "volute_vk__create_pipeline_layout";
 
-create_shader_module_raw = extern Π! (device: Device, create_info: ShaderModuleCreateInfo) Raw(Option(ShaderModule)) from "volute_vk__create_shader_module";
+create_compute_pipelines = extern Π! (device: Device, pipeline_cache: Option(PipelineCache), create_infos: Span(ComputePipelineCreateInfo)) Result(Span(Pipeline), VkResult) from "volute_vk__create_compute_pipelines";
 
-create_descriptor_set_layout = λ! (device: Device, create_info: DescriptorSetLayoutCreateInfo) Outcome(DescriptorSetLayout) => made("vkCreateDescriptorSetLayout", create_descriptor_set_layout_raw(device, create_info));
+create_descriptor_pool = extern Π! (device: Device, create_info: DescriptorPoolCreateInfo) Result(DescriptorPool, VkResult) from "volute_vk__create_descriptor_pool";
 
-create_descriptor_set_layout_raw = extern Π! (device: Device, create_info: DescriptorSetLayoutCreateInfo) Raw(Option(DescriptorSetLayout)) from "volute_vk__create_descriptor_set_layout";
-
-create_pipeline_layout = λ! (device: Device, create_info: PipelineLayoutCreateInfo) Outcome(PipelineLayout) => made("vkCreatePipelineLayout", create_pipeline_layout_raw(device, create_info));
-
-create_pipeline_layout_raw = extern Π! (device: Device, create_info: PipelineLayoutCreateInfo) Raw(Option(PipelineLayout)) from "volute_vk__create_pipeline_layout";
-
-create_compute_pipelines = λ! (device: Device, pipeline_cache: Option(PipelineCache), create_infos: Span(ComputePipelineCreateInfo)) Outcome(Span(Pipeline)) => given("vkCreateComputePipelines", create_compute_pipelines_raw(device, pipeline_cache, create_infos));
-
-create_compute_pipelines_raw = extern Π! (device: Device, pipeline_cache: Option(PipelineCache), create_infos: Span(ComputePipelineCreateInfo)) Raw(Span(Pipeline)) from "volute_vk__create_compute_pipelines";
-
-create_descriptor_pool = λ! (device: Device, create_info: DescriptorPoolCreateInfo) Outcome(DescriptorPool) => made("vkCreateDescriptorPool", create_descriptor_pool_raw(device, create_info));
-
-create_descriptor_pool_raw = extern Π! (device: Device, create_info: DescriptorPoolCreateInfo) Raw(Option(DescriptorPool)) from "volute_vk__create_descriptor_pool";
-
-allocate_descriptor_sets = λ! (device: Device, allocate_info: DescriptorSetAllocateInfo) Outcome(Span(DescriptorSet)) => given("vkAllocateDescriptorSets", allocate_descriptor_sets_raw(device, allocate_info));
-
-allocate_descriptor_sets_raw = extern Π! (device: Device, allocate_info: DescriptorSetAllocateInfo) Raw(Span(DescriptorSet)) from "volute_vk__allocate_descriptor_sets";
+allocate_descriptor_sets = extern Π! (device: Device, allocate_info: DescriptorSetAllocateInfo) Result(Span(DescriptorSet), VkResult) from "volute_vk__allocate_descriptor_sets";
 
 update_descriptor_sets = extern Π! (device: Device, descriptor_writes: Span(WriteDescriptorSet), descriptor_copies: Span(CopyDescriptorSet)) unit from "volute_vk__update_descriptor_sets";
 
-create_buffer = λ! (device: Device, create_info: BufferCreateInfo) Outcome(Buffer) => made("vkCreateBuffer", create_buffer_raw(device, create_info));
-
-create_buffer_raw = extern Π! (device: Device, create_info: BufferCreateInfo) Raw(Option(Buffer)) from "volute_vk__create_buffer";
+create_buffer = extern Π! (device: Device, create_info: BufferCreateInfo) Result(Buffer, VkResult) from "volute_vk__create_buffer";
 
 get_buffer_memory_requirements = extern Π (device: Device, buffer: Buffer) MemoryRequirements from "volute_vk__get_buffer_memory_requirements";
 
-allocate_memory = λ! (device: Device, allocate_info: MemoryAllocateInfo) Outcome(DeviceMemory) => made("vkAllocateMemory", allocate_memory_raw(device, allocate_info));
+allocate_memory = extern Π! (device: Device, allocate_info: MemoryAllocateInfo) Result(DeviceMemory, VkResult) from "volute_vk__allocate_memory";
 
-allocate_memory_raw = extern Π! (device: Device, allocate_info: MemoryAllocateInfo) Raw(Option(DeviceMemory)) from "volute_vk__allocate_memory";
+bind_buffer_memory = extern Π! (device: Device, buffer: Buffer, memory: DeviceMemory, memory_offset: u64) Result(unit, VkResult) from "volute_vk__bind_buffer_memory";
 
-bind_buffer_memory = λ! (device: Device, buffer: Buffer, memory: DeviceMemory, memory_offset: u64) Outcome(unit) => done("vkBindBufferMemory", bind_buffer_memory_raw(device, buffer, memory, memory_offset));
+create_command_pool = extern Π! (device: Device, create_info: CommandPoolCreateInfo) Result(CommandPool, VkResult) from "volute_vk__create_command_pool";
 
-bind_buffer_memory_raw = extern Π! (device: Device, buffer: Buffer, memory: DeviceMemory, memory_offset: u64) Result from "volute_vk__bind_buffer_memory";
+allocate_command_buffers = extern Π! (device: Device, allocate_info: CommandBufferAllocateInfo) Result(Span(CommandBuffer), VkResult) from "volute_vk__allocate_command_buffers";
 
-create_command_pool = λ! (device: Device, create_info: CommandPoolCreateInfo) Outcome(CommandPool) => made("vkCreateCommandPool", create_command_pool_raw(device, create_info));
+begin_command_buffer = extern Π! (command_buffer: CommandBuffer, begin_info: CommandBufferBeginInfo) Result(unit, VkResult) from "volute_vk__begin_command_buffer";
 
-create_command_pool_raw = extern Π! (device: Device, create_info: CommandPoolCreateInfo) Raw(Option(CommandPool)) from "volute_vk__create_command_pool";
-
-allocate_command_buffers = λ! (device: Device, allocate_info: CommandBufferAllocateInfo) Outcome(Span(CommandBuffer)) => given("vkAllocateCommandBuffers", allocate_command_buffers_raw(device, allocate_info));
-
-allocate_command_buffers_raw = extern Π! (device: Device, allocate_info: CommandBufferAllocateInfo) Raw(Span(CommandBuffer)) from "volute_vk__allocate_command_buffers";
-
-begin_command_buffer = λ! (command_buffer: CommandBuffer, begin_info: CommandBufferBeginInfo) Outcome(unit) => done("vkBeginCommandBuffer", begin_command_buffer_raw(command_buffer, begin_info));
-
-begin_command_buffer_raw = extern Π! (command_buffer: CommandBuffer, begin_info: CommandBufferBeginInfo) Result from "volute_vk__begin_command_buffer";
-
-end_command_buffer = λ! (command_buffer: CommandBuffer) Outcome(unit) => done("vkEndCommandBuffer", end_command_buffer_raw(command_buffer));
-
-end_command_buffer_raw = extern Π! (command_buffer: CommandBuffer) Result from "volute_vk__end_command_buffer";
+end_command_buffer = extern Π! (command_buffer: CommandBuffer) Result(unit, VkResult) from "volute_vk__end_command_buffer";
 
 cmd_bind_pipeline = extern Π! (command_buffer: CommandBuffer, pipeline_bind_point: PipelineBindPoint, pipeline: Pipeline) unit from "volute_vk__cmd_bind_pipeline";
 
@@ -2103,10 +2066,6 @@ cmd_dispatch = extern Π! (command_buffer: CommandBuffer, group_count_x: u32, gr
 #
 # In place of `vkMapMemory`: copy `values` to host-visible memory from the
 # byte at `offset` on, and read `count` values back from there.
-write_memory_f32 = λ! (device: Device, memory: DeviceMemory, offset: u64, values: Span(f32)) Outcome(unit) => done("vkMapMemory", write_memory_f32_raw(device, memory, offset, values));
+write_memory_f32 = extern Π! (device: Device, memory: DeviceMemory, offset: u64, values: Span(f32)) Result(unit, VkResult) from "volute_vk__write_memory_f32";
 
-write_memory_f32_raw = extern Π! (device: Device, memory: DeviceMemory, offset: u64, values: Span(f32)) Result from "volute_vk__write_memory_f32";
-
-read_memory_f32 = λ! (device: Device, memory: DeviceMemory, offset: u64, count: usize) Outcome(Span(f32)) => given("vkMapMemory", read_memory_f32_raw(device, memory, offset, count));
-
-read_memory_f32_raw = extern Π! (device: Device, memory: DeviceMemory, offset: u64, count: usize) Raw(Span(f32)) from "volute_vk__read_memory_f32";
+read_memory_f32 = extern Π! (device: Device, memory: DeviceMemory, offset: u64, count: usize) Result(Span(f32), VkResult) from "volute_vk__read_memory_f32";

@@ -33,9 +33,17 @@ cc_library(
     srcs = ["counter.c"],
 )
 
+# The host of the program that exchanges enums with C.
+cc_library(
+    name = "enum_abi",
+    srcs = ["enum_abi.c"],
+    deps = ["//volute/runtime"],
+)
+
 # What each program needs besides the prelude and the runtime.
 DEPS = {
     "c_dependency/01": [":counter"],
+    "enums_cross_to_c/01": [":enum_abi"],
     "host_ref_ffi/01": [":host_ref"],
     "host_ref_ffi/02": [":host_ref"],
     "host_ref_ffi/03": [":host_ref"],
@@ -64,7 +72,7 @@ DEPS = {
         "//src:tensor",
     ],
     "trmc_forced_unwind_drops_partial_chain_zero_leaks/01": [":guard"],
-    "vec/01": ["//src:vec"],
+    "list/01": ["//src:list"],
     "xml/01": ["//src:xml"],
 }
 

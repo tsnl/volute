@@ -4,16 +4,6 @@
 
 #include "bridge.h"
 
-typedef struct {
-    int32_t result;
-    void *value;
-} MadeHandle;
-
-typedef struct {
-    int32_t result;
-    VoluteSpan value;
-} MadeSpan;
-
 const char *result_name(int32_t result) {
     switch (result) {
     case 0: return "VK_SUCCESS";
@@ -1037,7 +1027,7 @@ static void destroy_command_buffer(Object *object) {
     vkFreeCommandBuffers(DEVICE(object), HANDLE(VkCommandPool, object->held[0]), 1, &handle);
 }
 
-void volute_vk__create_instance(MadeHandle *out, const InstanceCreateInfo *create_info) {
+void volute_vk__create_instance(HandleResult *out, const InstanceCreateInfo *create_info) {
     Call frame = {0};
     Call *call = &frame;
     const VkInstanceCreateInfo* vk_pCreateInfo = {0};
@@ -1048,33 +1038,40 @@ void volute_vk__create_instance(MadeHandle *out, const InstanceCreateInfo *creat
     }
     load_vulkan();
     VkInstance made = VK_NULL_HANDLE;
-    out->result = vkCreateInstance(vk_pCreateInfo, NULL, &made);
-    out->value = NULL;
-    if (out->result >= 0) {
+    VkResult result = vkCreateInstance(vk_pCreateInfo, NULL, &made);
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    } else {
         Object *object = object_new(made, NULL, destroy_instance);
         hold_noted(call, object, 0);
         volkLoadInstance(made);
-        out->value = boxed(object);
+        out->ok.tag = VOLUTE_OK;
+        out->ok.value = boxed(object);
     }
     call_end(call);
 }
 
-void volute_vk__enumerate_physical_devices(MadeSpan *out, void *instance) {
+void volute_vk__enumerate_physical_devices(SpanResult *out, void *instance) {
     Call frame = {0};
     Call *call = &frame;
     VkInstance vk_instance = {0};
     vk_instance = HANDLE(VkInstance, note(call, instance));
     uint32_t count = 0;
     VkPhysicalDevice *made = NULL;
-    memset(out, 0, sizeof *out);
+    VkResult result;
     do {
-        out->result = vkEnumeratePhysicalDevices(vk_instance, &count, NULL);
-        if (out->result < 0) break;
+        result = vkEnumeratePhysicalDevices(vk_instance, &count, NULL);
+        if (result < 0) break;
         made = call_allocate(call, count, sizeof *made);
-        out->result = vkEnumeratePhysicalDevices(vk_instance, &count, made);
-    } while (out->result == VK_INCOMPLETE);
-    if (out->result >= 0) {
-        void **given = volute_alloc_span(&out->value, count, sizeof *given, "Span(PhysicalDevice)");
+        result = vkEnumeratePhysicalDevices(vk_instance, &count, made);
+    } while (result == VK_INCOMPLETE);
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    } else {
+        out->ok.tag = VOLUTE_OK;
+        void **given = volute_alloc_span(&out->ok.value, count, sizeof *given, "Span(PhysicalDevice)");
         for (uint32_t i = 0; i < count; ++i) {
             Object *object = object_new(made[i], NULL, destroy_physical_device);
             object_hold(object, instance);
@@ -1126,7 +1123,7 @@ void volute_vk__get_physical_device_memory_properties(PhysicalDeviceMemoryProper
     call_end(call);
 }
 
-void volute_vk__create_device(MadeHandle *out, void *physical_device, const DeviceCreateInfo *create_info) {
+void volute_vk__create_device(HandleResult *out, void *physical_device, const DeviceCreateInfo *create_info) {
     Call frame = {0};
     Call *call = &frame;
     VkPhysicalDevice vk_physicalDevice = {0};
@@ -1138,13 +1135,16 @@ void volute_vk__create_device(MadeHandle *out, void *physical_device, const Devi
         vk_pCreateInfo = one;
     }
     VkDevice made = VK_NULL_HANDLE;
-    out->result = vkCreateDevice(vk_physicalDevice, vk_pCreateInfo, NULL, &made);
-    out->value = NULL;
-    if (out->result >= 0) {
+    VkResult result = vkCreateDevice(vk_physicalDevice, vk_pCreateInfo, NULL, &made);
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    } else {
         Object *object = object_new(made, NULL, destroy_device);
         object_hold(object, physical_device);
         hold_noted(call, object, 0);
-        out->value = boxed(object);
+        out->ok.tag = VOLUTE_OK;
+        out->ok.value = boxed(object);
     }
     call_end(call);
 }
@@ -1168,7 +1168,7 @@ VoluteHostRef volute_vk__get_device_queue(void *device, uint32_t queue_family_in
     return given;
 }
 
-void volute_vk__queue_submit(int32_t *out, void *queue, const VoluteSpan *submits, void *fence) {
+void volute_vk__queue_submit(UnitResult *out, void *queue, const VoluteSpan *submits, void *fence) {
     Call frame = {0};
     Call *call = &frame;
     VkQueue vk_queue = {0};
@@ -1183,22 +1183,32 @@ void volute_vk__queue_submit(int32_t *out, void *queue, const VoluteSpan *submit
     }
     if ((*submits).len > vk_submitCount) vk_submitCount = (*submits).len;
     vk_fence = fence ? HANDLE(VkFence, note(call, fence)) : VK_NULL_HANDLE;
-    *out = vkQueueSubmit(vk_queue, vk_submitCount, vk_pSubmits, vk_fence);
+    VkResult result = vkQueueSubmit(vk_queue, vk_submitCount, vk_pSubmits, vk_fence);
+    out->tag = VOLUTE_OK;
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    }
     hold_noted(call, queue, 0);
     call_end(call);
 }
 
-void volute_vk__queue_wait_idle(int32_t *out, void *queue) {
+void volute_vk__queue_wait_idle(UnitResult *out, void *queue) {
     Call frame = {0};
     Call *call = &frame;
     VkQueue vk_queue = {0};
     vk_queue = HANDLE(VkQueue, note(call, queue));
-    *out = vkQueueWaitIdle(vk_queue);
+    VkResult result = vkQueueWaitIdle(vk_queue);
+    out->tag = VOLUTE_OK;
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    }
     object_release_held(queue, 1);
     call_end(call);
 }
 
-void volute_vk__create_shader_module(MadeHandle *out, void *device, const ShaderModuleCreateInfo *create_info) {
+void volute_vk__create_shader_module(HandleResult *out, void *device, const ShaderModuleCreateInfo *create_info) {
     Call frame = {0};
     Call *call = &frame;
     VkDevice vk_device = {0};
@@ -1210,18 +1220,21 @@ void volute_vk__create_shader_module(MadeHandle *out, void *device, const Shader
         vk_pCreateInfo = one;
     }
     VkShaderModule made = VK_NULL_HANDLE;
-    out->result = vkCreateShaderModule(vk_device, vk_pCreateInfo, NULL, &made);
-    out->value = NULL;
-    if (out->result >= 0) {
+    VkResult result = vkCreateShaderModule(vk_device, vk_pCreateInfo, NULL, &made);
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    } else {
         Object *object = object_new(made, device, destroy_shader_module);
         object_hold(object, device);
         hold_noted(call, object, 0);
-        out->value = boxed(object);
+        out->ok.tag = VOLUTE_OK;
+        out->ok.value = boxed(object);
     }
     call_end(call);
 }
 
-void volute_vk__create_descriptor_set_layout(MadeHandle *out, void *device, const DescriptorSetLayoutCreateInfo *create_info) {
+void volute_vk__create_descriptor_set_layout(HandleResult *out, void *device, const DescriptorSetLayoutCreateInfo *create_info) {
     Call frame = {0};
     Call *call = &frame;
     VkDevice vk_device = {0};
@@ -1233,18 +1246,21 @@ void volute_vk__create_descriptor_set_layout(MadeHandle *out, void *device, cons
         vk_pCreateInfo = one;
     }
     VkDescriptorSetLayout made = VK_NULL_HANDLE;
-    out->result = vkCreateDescriptorSetLayout(vk_device, vk_pCreateInfo, NULL, &made);
-    out->value = NULL;
-    if (out->result >= 0) {
+    VkResult result = vkCreateDescriptorSetLayout(vk_device, vk_pCreateInfo, NULL, &made);
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    } else {
         Object *object = object_new(made, device, destroy_descriptor_set_layout);
         object_hold(object, device);
         hold_noted(call, object, 0);
-        out->value = boxed(object);
+        out->ok.tag = VOLUTE_OK;
+        out->ok.value = boxed(object);
     }
     call_end(call);
 }
 
-void volute_vk__create_pipeline_layout(MadeHandle *out, void *device, const PipelineLayoutCreateInfo *create_info) {
+void volute_vk__create_pipeline_layout(HandleResult *out, void *device, const PipelineLayoutCreateInfo *create_info) {
     Call frame = {0};
     Call *call = &frame;
     VkDevice vk_device = {0};
@@ -1256,18 +1272,21 @@ void volute_vk__create_pipeline_layout(MadeHandle *out, void *device, const Pipe
         vk_pCreateInfo = one;
     }
     VkPipelineLayout made = VK_NULL_HANDLE;
-    out->result = vkCreatePipelineLayout(vk_device, vk_pCreateInfo, NULL, &made);
-    out->value = NULL;
-    if (out->result >= 0) {
+    VkResult result = vkCreatePipelineLayout(vk_device, vk_pCreateInfo, NULL, &made);
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    } else {
         Object *object = object_new(made, device, destroy_pipeline_layout);
         object_hold(object, device);
         hold_noted(call, object, 0);
-        out->value = boxed(object);
+        out->ok.tag = VOLUTE_OK;
+        out->ok.value = boxed(object);
     }
     call_end(call);
 }
 
-void volute_vk__create_compute_pipelines(MadeSpan *out, void *device, void *pipeline_cache, const VoluteSpan *create_infos) {
+void volute_vk__create_compute_pipelines(SpanResult *out, void *device, void *pipeline_cache, const VoluteSpan *create_infos) {
     Call frame = {0};
     Call *call = &frame;
     VkDevice vk_device = {0};
@@ -1282,12 +1301,15 @@ void volute_vk__create_compute_pipelines(MadeSpan *out, void *device, void *pipe
         vk_pCreateInfos = many;
     }
     if ((*create_infos).len > vk_createInfoCount) vk_createInfoCount = (*create_infos).len;
-    memset(out, 0, sizeof *out);
     uint32_t count = vk_createInfoCount;
     VkPipeline *made = call_allocate(call, count, sizeof *made);
-    out->result = vkCreateComputePipelines(vk_device, vk_pipelineCache, vk_createInfoCount, vk_pCreateInfos, NULL, made);
-    if (out->result >= 0) {
-        void **given = volute_alloc_span(&out->value, count, sizeof *given, "Span(Pipeline)");
+    VkResult result = vkCreateComputePipelines(vk_device, vk_pipelineCache, vk_createInfoCount, vk_pCreateInfos, NULL, made);
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    } else {
+        out->ok.tag = VOLUTE_OK;
+        void **given = volute_alloc_span(&out->ok.value, count, sizeof *given, "Span(Pipeline)");
         for (uint32_t i = 0; i < count; ++i) {
             Object *object = object_new(made[i], device, destroy_pipeline);
             object_hold(object, device);
@@ -1298,7 +1320,7 @@ void volute_vk__create_compute_pipelines(MadeSpan *out, void *device, void *pipe
     call_end(call);
 }
 
-void volute_vk__create_descriptor_pool(MadeHandle *out, void *device, const DescriptorPoolCreateInfo *create_info) {
+void volute_vk__create_descriptor_pool(HandleResult *out, void *device, const DescriptorPoolCreateInfo *create_info) {
     Call frame = {0};
     Call *call = &frame;
     VkDevice vk_device = {0};
@@ -1311,18 +1333,21 @@ void volute_vk__create_descriptor_pool(MadeHandle *out, void *device, const Desc
     }
     ((VkDescriptorPoolCreateInfo *)vk_pCreateInfo)->flags |= VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
     VkDescriptorPool made = VK_NULL_HANDLE;
-    out->result = vkCreateDescriptorPool(vk_device, vk_pCreateInfo, NULL, &made);
-    out->value = NULL;
-    if (out->result >= 0) {
+    VkResult result = vkCreateDescriptorPool(vk_device, vk_pCreateInfo, NULL, &made);
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    } else {
         Object *object = object_new(made, device, destroy_descriptor_pool);
         object_hold(object, device);
         hold_noted(call, object, 0);
-        out->value = boxed(object);
+        out->ok.tag = VOLUTE_OK;
+        out->ok.value = boxed(object);
     }
     call_end(call);
 }
 
-void volute_vk__allocate_descriptor_sets(MadeSpan *out, void *device, const DescriptorSetAllocateInfo *allocate_info) {
+void volute_vk__allocate_descriptor_sets(SpanResult *out, void *device, const DescriptorSetAllocateInfo *allocate_info) {
     Call frame = {0};
     Call *call = &frame;
     VkDevice vk_device = {0};
@@ -1333,12 +1358,15 @@ void volute_vk__allocate_descriptor_sets(MadeSpan *out, void *device, const Desc
         to_DescriptorSetAllocateInfo(call, one, &(*allocate_info));
         vk_pAllocateInfo = one;
     }
-    memset(out, 0, sizeof *out);
     uint32_t count = vk_pAllocateInfo->descriptorSetCount;
     VkDescriptorSet *made = call_allocate(call, count, sizeof *made);
-    out->result = vkAllocateDescriptorSets(vk_device, vk_pAllocateInfo, made);
-    if (out->result >= 0) {
-        void **given = volute_alloc_span(&out->value, count, sizeof *given, "Span(DescriptorSet)");
+    VkResult result = vkAllocateDescriptorSets(vk_device, vk_pAllocateInfo, made);
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    } else {
+        out->ok.tag = VOLUTE_OK;
+        void **given = volute_alloc_span(&out->ok.value, count, sizeof *given, "Span(DescriptorSet)");
         for (uint32_t i = 0; i < count; ++i) {
             Object *object = object_new(made[i], ((Object *)allocate_info->descriptor_pool->value)->device, destroy_descriptor_set);
             object_hold(object, allocate_info->descriptor_pool->value);
@@ -1374,7 +1402,7 @@ void volute_vk__update_descriptor_sets(void *device, const VoluteSpan *descripto
     call_end(call);
 }
 
-void volute_vk__create_buffer(MadeHandle *out, void *device, const BufferCreateInfo *create_info) {
+void volute_vk__create_buffer(HandleResult *out, void *device, const BufferCreateInfo *create_info) {
     Call frame = {0};
     Call *call = &frame;
     VkDevice vk_device = {0};
@@ -1386,13 +1414,16 @@ void volute_vk__create_buffer(MadeHandle *out, void *device, const BufferCreateI
         vk_pCreateInfo = one;
     }
     VkBuffer made = VK_NULL_HANDLE;
-    out->result = vkCreateBuffer(vk_device, vk_pCreateInfo, NULL, &made);
-    out->value = NULL;
-    if (out->result >= 0) {
+    VkResult result = vkCreateBuffer(vk_device, vk_pCreateInfo, NULL, &made);
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    } else {
         Object *object = object_new(made, device, destroy_buffer);
         object_hold(object, device);
         hold_noted(call, object, 0);
-        out->value = boxed(object);
+        out->ok.tag = VOLUTE_OK;
+        out->ok.value = boxed(object);
     }
     call_end(call);
 }
@@ -1411,7 +1442,7 @@ void volute_vk__get_buffer_memory_requirements(MemoryRequirements *out, void *de
     call_end(call);
 }
 
-void volute_vk__allocate_memory(MadeHandle *out, void *device, const MemoryAllocateInfo *allocate_info) {
+void volute_vk__allocate_memory(HandleResult *out, void *device, const MemoryAllocateInfo *allocate_info) {
     Call frame = {0};
     Call *call = &frame;
     VkDevice vk_device = {0};
@@ -1423,19 +1454,22 @@ void volute_vk__allocate_memory(MadeHandle *out, void *device, const MemoryAlloc
         vk_pAllocateInfo = one;
     }
     VkDeviceMemory made = VK_NULL_HANDLE;
-    out->result = vkAllocateMemory(vk_device, vk_pAllocateInfo, NULL, &made);
-    out->value = NULL;
-    if (out->result >= 0) {
+    VkResult result = vkAllocateMemory(vk_device, vk_pAllocateInfo, NULL, &made);
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    } else {
         Object *object = object_new(made, device, destroy_device_memory);
         object_hold(object, device);
         hold_noted(call, object, 0);
         memory_allocated(object, device, vk_pAllocateInfo->allocationSize, vk_pAllocateInfo->memoryTypeIndex);
-        out->value = boxed(object);
+        out->ok.tag = VOLUTE_OK;
+        out->ok.value = boxed(object);
     }
     call_end(call);
 }
 
-void volute_vk__bind_buffer_memory(int32_t *out, void *device, void *buffer, void *memory, uint64_t memory_offset) {
+void volute_vk__bind_buffer_memory(UnitResult *out, void *device, void *buffer, void *memory, uint64_t memory_offset) {
     Call frame = {0};
     Call *call = &frame;
     VkDevice vk_device = {0};
@@ -1446,12 +1480,17 @@ void volute_vk__bind_buffer_memory(int32_t *out, void *device, void *buffer, voi
     vk_buffer = HANDLE(VkBuffer, note(call, buffer));
     vk_memory = HANDLE(VkDeviceMemory, note(call, memory));
     vk_memoryOffset = memory_offset;
-    *out = vkBindBufferMemory(vk_device, vk_buffer, vk_memory, vk_memoryOffset);
+    VkResult result = vkBindBufferMemory(vk_device, vk_buffer, vk_memory, vk_memoryOffset);
+    out->tag = VOLUTE_OK;
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    }
     hold_noted(call, buffer, 0);
     call_end(call);
 }
 
-void volute_vk__create_command_pool(MadeHandle *out, void *device, const CommandPoolCreateInfo *create_info) {
+void volute_vk__create_command_pool(HandleResult *out, void *device, const CommandPoolCreateInfo *create_info) {
     Call frame = {0};
     Call *call = &frame;
     VkDevice vk_device = {0};
@@ -1463,18 +1502,21 @@ void volute_vk__create_command_pool(MadeHandle *out, void *device, const Command
         vk_pCreateInfo = one;
     }
     VkCommandPool made = VK_NULL_HANDLE;
-    out->result = vkCreateCommandPool(vk_device, vk_pCreateInfo, NULL, &made);
-    out->value = NULL;
-    if (out->result >= 0) {
+    VkResult result = vkCreateCommandPool(vk_device, vk_pCreateInfo, NULL, &made);
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    } else {
         Object *object = object_new(made, device, destroy_command_pool);
         object_hold(object, device);
         hold_noted(call, object, 0);
-        out->value = boxed(object);
+        out->ok.tag = VOLUTE_OK;
+        out->ok.value = boxed(object);
     }
     call_end(call);
 }
 
-void volute_vk__allocate_command_buffers(MadeSpan *out, void *device, const CommandBufferAllocateInfo *allocate_info) {
+void volute_vk__allocate_command_buffers(SpanResult *out, void *device, const CommandBufferAllocateInfo *allocate_info) {
     Call frame = {0};
     Call *call = &frame;
     VkDevice vk_device = {0};
@@ -1485,12 +1527,15 @@ void volute_vk__allocate_command_buffers(MadeSpan *out, void *device, const Comm
         to_CommandBufferAllocateInfo(call, one, &(*allocate_info));
         vk_pAllocateInfo = one;
     }
-    memset(out, 0, sizeof *out);
     uint32_t count = vk_pAllocateInfo->commandBufferCount;
     VkCommandBuffer *made = call_allocate(call, count, sizeof *made);
-    out->result = vkAllocateCommandBuffers(vk_device, vk_pAllocateInfo, made);
-    if (out->result >= 0) {
-        void **given = volute_alloc_span(&out->value, count, sizeof *given, "Span(CommandBuffer)");
+    VkResult result = vkAllocateCommandBuffers(vk_device, vk_pAllocateInfo, made);
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    } else {
+        out->ok.tag = VOLUTE_OK;
+        void **given = volute_alloc_span(&out->ok.value, count, sizeof *given, "Span(CommandBuffer)");
         for (uint32_t i = 0; i < count; ++i) {
             Object *object = object_new(made[i], ((Object *)allocate_info->command_pool->value)->device, destroy_command_buffer);
             object_hold(object, allocate_info->command_pool->value);
@@ -1501,7 +1546,7 @@ void volute_vk__allocate_command_buffers(MadeSpan *out, void *device, const Comm
     call_end(call);
 }
 
-void volute_vk__begin_command_buffer(int32_t *out, void *command_buffer, const CommandBufferBeginInfo *begin_info) {
+void volute_vk__begin_command_buffer(UnitResult *out, void *command_buffer, const CommandBufferBeginInfo *begin_info) {
     Call frame = {0};
     Call *call = &frame;
     VkCommandBuffer vk_commandBuffer = {0};
@@ -1512,16 +1557,26 @@ void volute_vk__begin_command_buffer(int32_t *out, void *command_buffer, const C
         to_CommandBufferBeginInfo(call, one, &(*begin_info));
         vk_pBeginInfo = one;
     }
-    *out = vkBeginCommandBuffer(vk_commandBuffer, vk_pBeginInfo);
+    VkResult result = vkBeginCommandBuffer(vk_commandBuffer, vk_pBeginInfo);
+    out->tag = VOLUTE_OK;
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    }
     call_end(call);
 }
 
-void volute_vk__end_command_buffer(int32_t *out, void *command_buffer) {
+void volute_vk__end_command_buffer(UnitResult *out, void *command_buffer) {
     Call frame = {0};
     Call *call = &frame;
     VkCommandBuffer vk_commandBuffer = {0};
     vk_commandBuffer = HANDLE(VkCommandBuffer, note(call, command_buffer));
-    *out = vkEndCommandBuffer(vk_commandBuffer);
+    VkResult result = vkEndCommandBuffer(vk_commandBuffer);
+    out->tag = VOLUTE_OK;
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    }
     call_end(call);
 }
 

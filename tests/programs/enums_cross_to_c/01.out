@@ -1,0 +1,10 @@
+some 5 none true
+true true
+ok 3 err "divided by zero"
+ok 4 ending in 9 err 5
+ok 33 err -1
+true true
+12 6 0
+rect 5 by 2 rect 1 by 2 circle 1
+5 115
+6 at 8589934594
