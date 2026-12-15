@@ -86,8 +86,8 @@ read (path: Text) {Files} Result(Model, Text) = result.then(file_bytes(path), la
 # images are `data:` URIs, the GLB's binary chunk, or files whose paths are
 # `directory`, which is empty or ends in a `/`, and then their URIs. A file
 # that requires an extension but `KHR_materials_emissive_strength` is
-# refused, as are primitives of anything but triangles, sparse accessors, and
-# images that are neither PNG nor JPEG.
+# refused, as are primitives of anything but triangles, accessors that are
+# sparse or have no buffer view, and images that are neither PNG nor JPEG.
 parsed (bytes: Span(u8), directory: Text) {Files} Result(Model, Text) = result.then(
   result.then(contained(bytes), lambda (it: Container) => asset_of(it, directory)),
   lambda (asset: Asset) => modeled(asset, directory),
@@ -455,6 +455,8 @@ layout_of (asset: Asset, index: usize, width: usize) Result(Layout, Text) = (
   component_type = index_or(accessor, "componentType", 0);
   if (option.is_some(json.member(accessor, "sparse")))
     failed(fmt("accessor {} is sparse, which is not read", index))
+  else if (view == Json.Null)
+    failed(fmt("accessor {} has no buffer view", index))
   else if (text_or(accessor, "type", "") != type)
     failed(fmt("accessor {} is not of {}s", index, type))
   else if (component_size(component_type) == 0)

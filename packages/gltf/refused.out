@@ -1,4 +1,5 @@
 models/refused/sparse.gltf: accessor 0 is sparse, which is not read
+models/refused/zeros.gltf: accessor 0 has no buffer view
 models/refused/draco.gltf: the file requires KHR_draco_mesh_compression, which is not read
 models/refused/lines.gltf: a primitive of mode 1, where only triangles, mode 4, are read
 models/refused/bitmap.gltf: image 0 is neither a PNG nor a JPEG
