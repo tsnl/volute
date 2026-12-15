@@ -34,7 +34,7 @@ py_library(
 [
     py_test(
         name = name,
-        size = "small",
+        size = "medium" if name == "test_backend" else "small",
         srcs = [name + ".py"],
         data = DATA.get(name, []),
         deps = [":helpers"] + ([":fuzz_lib"] if name == "test_backend" else []),
