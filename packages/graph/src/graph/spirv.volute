@@ -1,4 +1,4 @@
-export { kernel }
+export { kernel, groups }
 
 import {
   graph { Function, fold_of }
@@ -16,16 +16,16 @@ import {
 # The compute shader that works a kernel out, as the words of a SPIR-V
 # module. Its storage buffers are, in order, those of `loads` and then the
 # one it fills, each an array of 32-bit words in set 0. Every shape and every
-# place a view starts at is a constant of the shader. Its `main` takes 64
-# places of the grid to a workgroup, along x.
+# place a view starts at is a constant of the shader. Its `main` takes
+# `places_per_group` places of the grid to a workgroup, along x.
 kernel (grid: Span(usize), loads: Span(View), expr: Expr, fold: Option(Folding)) Span(u32) = (
   filled = u32(span.len(loads));
   start = Writer { next = buffers + filled + 1, globals = list.empty(u32), body = list.empty(u32) };
   place = loaded(start, in_uint, i2(gid, zero));
   inside = op_with_constant(place.writer, 176, truth, place.id, u32(numel(grid)));
-  entered = stmt(stmt(stmt(inside.writer, 247, i2(merge, 0)), 250, i3(inside.id, inner, merge)), 248, i1(inner));
+  entered = branched(stmt(inside.writer, 247, i2(merge, 0)), inside.id, inner, merge);
   at = coords_from(Coords { writer = entered, ids = span.alloc(span.len(grid), the(u32, 0)) }, place.id, grid, strides(grid), 0);
-  scope = Scope { loads = loads, coords = at.ids, along = 0, axis = 0 };
+  scope = Scope { loads = loads, coords = at.ids };
   word = match (fold) {
     Option(Folding).Some { value } => bits_of(folded(at.writer, expr, scope, value)),
     Option(Folding).None => match (expr) {
@@ -39,6 +39,11 @@ kernel (grid: Span(usize), loads: Span(View), expr: Expr, fold: Option(Folding))
     span.appended(function_start(), list.to_span(list.reversed(done.body))),
   )
 );
+
+# The workgroups that the shader of a kernel over `grid` is run in.
+groups (grid: Span(usize)) u32 = u32((numel(grid) + usize(places_per_group) - 1) / usize(places_per_group));
+
+places_per_group = the(u32, 64);
 
 #
 # Writing a module
@@ -145,6 +150,10 @@ stmt (writer: Writer, opcode: u32, operands: Span(u32)) Writer = match (writer) 
 # The end of a block, and the start of the block `label` after it.
 jumped (writer: Writer, label: u32) Writer = stmt(stmt(writer, 249, i1(label)), 248, i1(label));
 
+# The end of a block on `condition`, and the start of the block `inside`
+# that it goes to where `condition` holds.
+branched (writer: Writer, condition: u32, inside: u32, outside: u32) Writer = stmt(stmt(writer, 250, i3(condition, inside, outside)), 248, i1(inside));
+
 # The word that the access chain `chain` of the pointer type `pointer` ends at.
 loaded (writer: Writer, pointer: u32, chain: Span(u32)) Made = (
   target = op(writer, 65, pointer, chain);
@@ -179,7 +188,7 @@ header (bound: u32, filled: u32) Span(u32) = flat(
         ins(11, span.appended(i1(glsl), string("GLSL.std.450"))),
         ins(14, i2(0, 1)),
         ins(15, span.appended(span.appended(i2(5, entry_point), string("main")), i1(gid))),
-        ins(16, span.appended(i2(entry_point, 17), i3(64, 1, 1))),
+        ins(16, span.appended(i2(entry_point, 17), i3(places_per_group, 1, 1))),
         ins(71, i3(gid, 11, 28)),
         ins(71, i3(words, 6, 4)),
         ins(72, i4(block, 0, 35, 0)),
@@ -262,15 +271,12 @@ coords_from (so_far: Coords, place: u32, dims: Span(usize), steps: Span(usize), 
     coords_from(Coords { writer = along.writer, ids = span.set(so_far.ids, axis, along.id) }, place, dims, steps, axis + 1)
   );
 
-# What a number is loaded by: the views, where the place is, and, in a fold,
-# how far along the folded axis it is.
-Scope = struct { loads: Span(View), coords: Span(u32), along: u32, axis: usize };
+# What a number is loaded by: the views, and where the place is. In a fold,
+# where it is along the folded axis is how far along the fold it is.
+Scope = struct { loads: Span(View), coords: Span(u32) };
 
 # Which word of its buffer `view` has at the place.
-word_of (writer: Writer, view: View, scope: Scope) Made = (
-  based = word_from(constant(writer, uint, u32(view.offset)), view, scope, 0);
-  if (scope.along == 0 or view.pitch[scope.axis] == 0) based else moved(based, scope.along, view.pitch[scope.axis])
-);
+word_of (writer: Writer, view: View, scope: Scope) Made = word_from(constant(writer, uint, u32(view.offset)), view, scope, 0);
 
 word_from (so_far: Made, view: View, scope: Scope, axis: usize) Made =
   if (axis >= span.len(view.dims))
@@ -348,8 +354,8 @@ folded (writer: Writer, expr: Expr, scope: Scope, fold: Folding) Made = (
   begun = jumped(stmt(stmt(start.writer, 62, i2(folding, start.id)), 62, i2(along_axis, zero)), loop_head);
   along = op(begun, 61, uint, i1(along_axis));
   more = op_with_constant(along.writer, 176, truth, along.id, u32(fold.extent));
-  inside = stmt(stmt(stmt(more.writer, 246, i3(loop_done, loop_body, 0)), 250, i3(more.id, loop_body, loop_done)), 248, i1(loop_body));
-  next = value_of(inside, expr, Scope { loads = scope.loads, coords = scope.coords, along = along.id, axis = fold.axis });
+  inside = branched(stmt(more.writer, 246, i3(loop_done, loop_body, 0)), more.id, loop_body, loop_done);
+  next = value_of(inside, expr, Scope { loads = scope.loads, coords = span.set(scope.coords, fold.axis, along.id) });
   so_far = op(next.writer, 61, float, i1(folding));
   stepped = applied(so_far.writer, by.step, i2(so_far.id, next.id));
   further = op(stmt(stepped.writer, 62, i2(folding, stepped.id)), 128, uint, i2(along.id, one));
