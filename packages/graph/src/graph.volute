@@ -134,7 +134,7 @@ gt_mask [T: Type] (it: Flow(T), other: Flow(T)) Flow(T) = flow(mapped_with(Funct
 
 square [T: Type] (it: Flow(T)) Flow(T) = it * it;
 
-sigmoid [T: Type] (it: Flow(T)) Flow(T) = ones_like(it) / (ones_like(it) + exp(-it));
+sigmoid [T: Type] (it: Flow(T)) Flow(T) = flow(like(it.node, 1.0)) / (exp(-it) + 1.0);
 
 softmax [T: Type] (it: Flow(T), axis: usize) Flow(T) = (
   raised = exp(it - max_keepdim(it, axis));
@@ -170,8 +170,6 @@ matmul (it: Flow(f32), other: Flow(f32)) Flow(f32) = (
     sum(products, span.len(shape(products)) - 2)
   )
 );
-
-ones_like [T: Type] (it: Flow(T)) Flow(T) = flow(like(it.node, 1.0));
 
 impl _ [T: Type] = Add(Flow(T), Flow(T), Flow(T)) { add (a, b) = flow(a.node + b.node) };
 
