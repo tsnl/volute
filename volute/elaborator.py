@@ -176,9 +176,7 @@ class ParamBinder:
 
 @dataclass(frozen=True)
 class ContextBinder:
-    """A runtime context parameter that cannot be demanded static (e.g. `IO`)."""
-
-    forbid_static: bool = True
+    """A context parameter containing `IO`, whose `IO` leaf cannot be demanded static."""
 
 
 @dataclass(frozen=True)
@@ -202,6 +200,7 @@ class Goal:
 
     meta: core.Meta
     type: core.Value
+    is_static: bool = False
 
 
 @dataclass(frozen=True)
@@ -253,6 +252,13 @@ class Candidate:
 #
 
 
+type Mark = tuple[int, int]
+type Snapshot = tuple[
+    list[tuple[core.Meta, core.Value | None, core.Term | None]],
+    list[tuple[ContextAccum, PendingLookup]],
+]
+
+
 @dataclass
 class Elaborator:
     program: ast.Program
@@ -264,6 +270,9 @@ class Elaborator:
     unindexed: list[Item] = field(default_factory=list)
     binders: dict[core.Name, Binder] = field(default_factory=dict)
     trail: list[core.Meta] = field(default_factory=list)
+    open_trail: list[tuple[ContextAccum, bool, PendingLookup]] = field(
+        default_factory=list
+    )
     accums: dict[core.Meta, ContextAccum] = field(default_factory=dict)
 
     #
@@ -396,10 +405,14 @@ class Elaborator:
                 f"`{name}` must be a function of no arguments (and at most `{{IO}}`)",
             )
         regular, ctx_param = core.split_params(type_.node.params)
-        valid_ctx = ctx_param is None or core.is_io(
-            self.run(lambda: core.evaluate(ctx_param.type, type_.env), definition.loc)
-        )
-        if regular or not valid_ctx:
+        if regular or (
+            ctx_param is not None
+            and not core.is_io(
+                self.run(
+                    lambda: core.evaluate(ctx_param.type, type_.env), definition.loc
+                )
+            )
+        ):
             raise UserError(
                 definition.loc,
                 "invalid-entry",
@@ -438,10 +451,12 @@ class Elaborator:
         that asked for it: a search undoes what it inferred for an instance
         it then does not take, and only that."""
         trail, self.trail = self.trail, []
+        open_trail, self.open_trail = self.open_trail, []
         try:
             return check()
         finally:
             self.trail = trail
+            self.open_trail = open_trail
 
     def check_item(self, item: Item) -> None:
         syntax = item.syntax
@@ -1238,13 +1253,17 @@ class Elaborator:
             else:
                 body, result = self.infer(expr.body, inner)
             signature = self.signature(expr, params, core.quote(result), result, inner)
-        if not has_round_pack or self.run(
-            lambda: core.is_static_only(result), expr.body.loc
-        ):
-            # Square-only functions and functions returning static-only types
-            # run while compiling, so their bodies must be static.
-            self.require_static(body, expr.body.loc)
         regular_core, ctx_core = core.split_params(params)
+        if self.run(lambda: core.is_static_only(result), expr.body.loc):
+            self.require_static(body, expr.body.loc)
+        elif not has_round_pack:
+            # Square-only functions with a curly pack may receive a run-time
+            # instance, so only outer names and static-only results are forced
+            # static here; types inside `body` still demand what they mention.
+            allow: frozenset[core.Name] = (
+                frozenset({ctx_core.name}) if ctx_core is not None else frozenset()
+            )
+            self.require_static(body, expr.body.loc, allow_runtime=allow)
         check_used_params(
             (*expr.square, *(expr.round or ())),
             regular_core,
@@ -1296,8 +1315,6 @@ class Elaborator:
                     "a function that gives a type, or has only a square pack,"
                     " runs while compiling and cannot require `IO`",
                 )
-            if not runs_while_compiling and has_io(ctx_type):
-                self.binders[ctx_param.name] = ContextBinder(forbid_static=True)
         return core.Pi(params, result, expr.round is not None)
 
     def header(
@@ -1388,11 +1405,10 @@ class Elaborator:
                 for _, ev in entries[1:]:
                     combined = core.and_type(combined, ev)
                     prefixes.append(combined)
-                ctx_name = core.Name(
-                    "$ctx",
-                    is_static=(round_ is None) or core.is_static_only(combined),
+                ctx_name = core.Name("$ctx")
+                self.binders[ctx_name] = (
+                    ContextBinder() if has_io(combined) else ParamBinder(owner)
                 )
-                self.binders[ctx_name] = ParamBinder(owner)
                 ctx_var = core.NVar(ctx_name, pending=True)
                 ctx = replace(ctx, env=core.bind(ctx.env, ctx_name, ctx_var))
                 if expected_impl is not None:
@@ -1430,11 +1446,10 @@ class Elaborator:
                 loc,
             )
             if not core.is_unit(inherited_type):
-                ctx_name = core.Name(
-                    "$ctx",
-                    is_static=(round_ is None) or core.is_static_only(inherited_type),
+                ctx_name = core.Name("$ctx")
+                self.binders[ctx_name] = (
+                    ContextBinder() if has_io(inherited_type) else ParamBinder(owner)
                 )
-                self.binders[ctx_name] = ParamBinder(owner)
                 ctx_var = core.NVar(ctx_name, pending=True)
                 ctx_type_term = core.quote(inherited_type)
                 ctx = ctx.bind(
@@ -1610,7 +1625,9 @@ class Elaborator:
             if param.is_impl:
                 meta = core.Meta(param.name.text, param_type)
                 terms.append(core.MetaTerm(meta))
-                pending.goals.append(Goal(meta, param_type))
+                pending.goals.append(
+                    Goal(meta, param_type, is_static=param.name.is_static)
+                )
                 env = core.bind(env, param.name, core.MetaValue(meta))
                 continue
             if awaiting and position == cont_index:
@@ -1680,7 +1697,7 @@ class Elaborator:
         for late in sorted(pending.deferred, key=lambda d: d.rank):
             late.terms[late.slot] = self.check(late.argument, late.type, ctx)
         if expected is not None and not expected.is_required:
-            mark = len(self.trail)
+            mark = self.mark()
             if self.unify(result, expected.type, loc) is Verdict.DIFFERENT:
                 self.undo(mark)
         self.finalize_accums(pending)
@@ -1713,7 +1730,9 @@ class Elaborator:
                     ),
                     lookup.loc,
                 )
-                lctx = Context(pending.ctx.module, pending.ctx.name).bind(
+                lctx = Context(
+                    pending.ctx.module, pending.ctx.name, env=lookup.ctx_env
+                ).bind(
                     Local("_", lookup.ctx_param, ctx_val, is_instance=True),
                     core.NVar(lookup.ctx_param, pending=True),
                 )
@@ -1796,20 +1815,43 @@ class Elaborator:
             for goal in goals:
                 if goal.meta.term is not None:
                     continue
-                fits = self.instances_for(
-                    goal.type, ctx, loc, 0, lambda: all(map(number_may_fit, numbers))
-                )
+
+                def accept() -> bool:
+                    return all(map(number_may_fit, numbers))
+
+                fits = self.instances_for(goal.type, ctx, loc, 0, accept)
                 if len(fits) == 1:
-                    self.fill(goal.meta, fits[0](), ctx, loc)
+                    found = fits[0]()
+                    if goal.is_static:
+                        self.require_static(found, loc)
+                    self.fill(goal.meta, found, ctx, loc)
                     progress = True
                 elif final:
-                    raise self.no_instance(goal.type, len(fits), loc)
+                    raise self.diagnose_no_instance(goal.type, ctx, loc, accept)
 
     def find_instance(self, goal: core.Value, ctx: Context, loc: Loc) -> core.Term:
         fits = self.instances_for(goal, ctx, loc, 0, lambda: True)
         if len(fits) != 1:
-            raise self.no_instance(goal, len(fits), loc)
+            raise self.diagnose_no_instance(goal, ctx, loc, lambda: True)
         return fits[0]()
+
+    def diagnose_no_instance(
+        self,
+        goal: core.Value,
+        ctx: Context,
+        loc: Loc,
+        accept: Callable[[], bool],
+    ) -> UserError:
+        """Report the failing leaf of a compound `A | B` goal with its own count."""
+        forced = core.force(goal)
+        if core.is_and(forced):
+            assert isinstance(forced, core.PrimValue)
+            for side in forced.arguments:
+                fits = self.instances_for(side, ctx, loc, 0, accept)
+                if len(fits) != 1:
+                    return self.diagnose_no_instance(side, ctx, loc, accept)
+        fits = self.instances_for(forced, ctx, loc, 0, accept)
+        return self.no_instance(forced, len(fits), loc)
 
     def record_open_lookup(
         self, open_ctx: OpenContext, needed: core.Value, loc: Loc
@@ -1817,22 +1859,23 @@ class Elaborator:
         """Accumulate `needed` into an open `?E` and return a placeholder term
         that `finalize_accums` resolves once `?E` is finalized."""
         needed = core.force(needed)
-        if not any(
+        added = not any(
             core.unify(needed, existing) is Verdict.EQUAL
             for existing in open_ctx.accum.items
-        ):
+        )
+        if added:
             open_ctx.accum.items.append(needed)
         meta = core.Meta(f"$open_{len(open_ctx.accum.lookups)}", needed)
-        open_ctx.accum.lookups.append(
-            PendingLookup(
-                meta,
-                needed,
-                open_ctx.ctx_param,
-                open_ctx.ctx_type,
-                open_ctx.ctx_env,
-                loc,
-            )
+        lookup = PendingLookup(
+            meta,
+            needed,
+            open_ctx.ctx_param,
+            open_ctx.ctx_type,
+            open_ctx.ctx_env,
+            loc,
         )
+        open_ctx.accum.lookups.append(lookup)
+        self.open_trail.append((open_ctx.accum, added, lookup))
         return core.MetaTerm(meta)
 
     def unpack_context(
@@ -1926,12 +1969,12 @@ class Elaborator:
             for local in ctx.instances():
                 owner_term = local.term or core.Var(local.name)
                 for cand_term, cand_type in self.unpack_context(owner_term, local.type):
-                    mark = len(self.trail)
+                    mark = self.mark()
                     if (
                         self.unify(cand_type, forced_goal, loc) is Verdict.EQUAL
                         and accept()
                     ):
-                        snapshot = [(m, m.solution, m.term) for m in self.trail[mark:]]
+                        snapshot = self.snapshot(mark)
                         self.undo(mark)
                         return [
                             lambda term=cand_term, snapshot=snapshot: (
@@ -1949,21 +1992,14 @@ class Elaborator:
         if is_open_goal(forced_goal):
             return []
         for tier, first_wins in self.candidate_tiers(forced_goal, ctx, loc):
-            fits: list[
-                tuple[
-                    Candidate,
-                    core.Term,
-                    list[tuple[core.Meta, core.Value | None, core.Term | None]],
-                ]
-            ] = []
+            fits: list[tuple[Candidate, core.Term, Snapshot]] = []
             for candidate in tier:
-                mark = len(self.trail)
+                mark = self.mark()
                 found = self.try_candidate(
                     candidate, forced_goal, ctx, loc, depth, accept
                 )
                 if found is not None:
-                    snapshot = [(m, m.solution, m.term) for m in self.trail[mark:]]
-                    fits.append((candidate, found, snapshot))
+                    fits.append((candidate, found, self.snapshot(mark)))
                 self.undo(mark)
             if fits:
                 nearest = min(len(candidate.path) for candidate, _, _ in fits)
@@ -1987,15 +2023,30 @@ class Elaborator:
             ]
         return []
 
-    def replay_snapshot(
-        self,
-        term: core.Term,
-        snapshot: list[tuple[core.Meta, core.Value | None, core.Term | None]],
-    ) -> core.Term:
-        for meta, solution, meta_term in snapshot:
+    def mark(self) -> Mark:
+        return len(self.trail), len(self.open_trail)
+
+    def snapshot(self, mark: Mark) -> Snapshot:
+        trail_mark, open_mark = mark
+        metas = [(m, m.solution, m.term) for m in self.trail[trail_mark:]]
+        opens = [(accum, lookup) for accum, _, lookup in self.open_trail[open_mark:]]
+        return metas, opens
+
+    def replay_snapshot(self, term: core.Term, snapshot: Snapshot) -> core.Term:
+        metas, opens = snapshot
+        for meta, solution, meta_term in metas:
             assert solution is not None and meta_term is not None
             meta.assign(solution, meta_term)
             self.trail.append(meta)
+        for accum, lookup in opens:
+            added = not any(
+                core.unify(lookup.needed, existing) is Verdict.EQUAL
+                for existing in accum.items
+            )
+            if added:
+                accum.items.append(lookup.needed)
+            accum.lookups.append(lookup)
+            self.open_trail.append((accum, added, lookup))
         return term
 
     def candidate_tiers(
@@ -2140,7 +2191,7 @@ class Elaborator:
                 meta = core.Meta(param.name.text, param_type)
                 arguments.append(core.MetaTerm(meta))
                 if param.is_impl:
-                    goals.append(Goal(meta, param_type))
+                    goals.append(Goal(meta, param_type, is_static=param.name.is_static))
                 else:
                     holes.append(meta)
                 env = core.bind(env, param.name, core.MetaValue(meta))
@@ -2162,7 +2213,10 @@ class Elaborator:
                     subgoal.type, ctx, loc, depth + 1, lambda: True
                 )
                 if len(fits) == 1:
-                    self.fill(subgoal.meta, fits[0](), ctx, loc)
+                    found = fits[0]()
+                    if subgoal.is_static:
+                        self.require_static(found, loc)
+                    self.fill(subgoal.meta, found, ctx, loc)
                     progress = True
         if any(subgoal.meta.term is None for subgoal in goals):
             return None
@@ -2172,9 +2226,15 @@ class Elaborator:
             self.type_of(candidate.term.definition, loc)
         return term
 
-    def undo(self, mark: int) -> None:
-        while len(self.trail) > mark:
+    def undo(self, mark: Mark) -> None:
+        trail_mark, open_mark = mark
+        while len(self.trail) > trail_mark:
             self.trail.pop().clear()
+        while len(self.open_trail) > open_mark:
+            accum, added, _ = self.open_trail.pop()
+            accum.lookups.pop()
+            if added:
+                accum.items.pop()
 
     def class_method(
         self,
@@ -2232,7 +2292,7 @@ class Elaborator:
         )
         if len(fits) > 1 and hint is not None:
             expected_res = self.run(lambda: core.evaluate(method.node.result, env), loc)
-            mark = len(self.trail)
+            mark = self.mark()
             if self.unify(expected_res, hint.type, loc) is Verdict.EQUAL:
                 narrowed = self.instances_for(
                     goal, ctx, loc, 0, lambda: all(map(number_may_fit, numbers))
@@ -2370,6 +2430,26 @@ class Elaborator:
                     term = self.check_provider_field(
                         init.value, core.force(field_type), named
                     )
+                elif (
+                    is_impl_provider
+                    and decl.is_impl
+                    and isinstance(init.value, ast.ConstructionExpr)
+                ):
+                    sub_term, sub_data, sub_case = self.constructed(
+                        init.value.type, named
+                    )
+                    made_term, made_type = self.make(
+                        sub_term,
+                        sub_data,
+                        sub_case,
+                        init.value.fields,
+                        named,
+                        init.value.loc,
+                        is_impl_provider=True,
+                    )
+                    term = self.expect(
+                        made_term, made_type, field_type, named, init.value.loc
+                    )
                 else:
                     term = self.check(init.value, field_type, named)
             elif decl.is_impl:
@@ -2437,7 +2517,8 @@ class Elaborator:
     ) -> core.Term:
         """Close over outer implicits from `ctx` to satisfy `actual`'s context
         requirements when filling an `impl` handler field of type `expected`."""
-        self.unify_function_non_context(actual, expected, loc)
+        wrap = self.unify_function_non_context(actual, expected, loc)
+        term = wrap(term)
         act_regular, act_impl = core.split_params(actual.node.params)
         exp_regular, exp_impl = core.split_params(expected.node.params)
         if act_impl is None:
@@ -2457,9 +2538,10 @@ class Elaborator:
             env_exp = core.bind(env_exp, ep.name, var)
         act_ctx_type = self.run(lambda: core.evaluate(act_impl.type, env_act), loc)
         wrap_ctx = ctx
+        exp_ctx_type: core.Value | None = None
         if exp_impl is not None:
             exp_ctx_type = self.run(lambda: core.evaluate(exp_impl.type, env_exp), loc)
-            c_name = core.Name("$ctx", is_static=core.is_static_only(exp_ctx_type))
+            c_name = core.Name("$ctx")
             lam_params.append(core.Param(c_name, core.quote(exp_ctx_type), False, True))
             c_var = core.NVar(c_name, pending=True)
             wrap_ctx = wrap_ctx.bind(
@@ -2467,15 +2549,10 @@ class Elaborator:
                 c_var,
             )
             env_exp = core.bind(env_exp, exp_impl.name, c_var)
-        # If `act_ctx_type` is already identical to `exp_ctx_type` (or Pure), return directly.
+        # If `act_ctx_type` is already identical to `exp_ctx_type`, return directly.
         if (
-            exp_impl is not None
-            and self.unify(
-                act_ctx_type,
-                self.run(lambda: core.evaluate(exp_impl.type, expected.env), loc),
-                loc,
-            )
-            is Verdict.EQUAL
+            exp_ctx_type is not None
+            and self.unify(act_ctx_type, exp_ctx_type, loc) is Verdict.EQUAL
         ):
             return term
         act_ctx_term = self.find_instance(act_ctx_type, wrap_ctx, loc)
@@ -2539,29 +2616,12 @@ class Elaborator:
             return self.apply_square(
                 core.Def(found), self.type_of(found, expr.loc), ctx, expr.loc, expected
             )
-        if (
-            isinstance(expr.receiver, ast.NameExpr)
-            and (local := ctx.find(expr.receiver.name)) is not None
-            and local.is_context
-        ):
-            owner_term = local.term or core.Var(local.name)
-            matches = self.context_field_matches(
-                owner_term, local.type, expr.member, expr.loc
+        ctx_recv = self.context_receiver(expr.receiver, ctx)
+        if ctx_recv is not None:
+            parent_type, parent_term = ctx_recv
+            owner_type, recv, idx, ftype = self.select_context_field(
+                parent_term, parent_type, expr.member, expr.loc
             )
-            if not matches:
-                raise UserError(
-                    expr.loc,
-                    "missing-field",
-                    f"{core.describe(local.type)} has no field {expr.member}",
-                )
-            if len(matches) > 1:
-                types = ", ".join(core.describe(m[0]) for m in matches)
-                raise UserError(
-                    expr.loc,
-                    "ambiguous-field",
-                    f"`{expr.member}` is ambiguous across `{expr.receiver.name}` ({types})",
-                )
-            owner_type, recv, idx, ftype = matches[0]
             return self.lift_context_field(
                 owner_type, recv, idx, ftype, ctx, expr.loc, as_callee=as_callee
             )
@@ -2602,6 +2662,50 @@ class Elaborator:
             "missing-field",
             f"{core.describe(type_)} has no field {expr.member}",
         )
+
+    def context_receiver(
+        self, expr: ast.ExprNode, ctx: Context
+    ) -> tuple[core.Value, core.Term] | None:
+        """A second-class context binding or chained field projection from one,
+        kept second-class until a leaf field becomes a call or value."""
+        if (
+            isinstance(expr, ast.NameExpr)
+            and (local := ctx.find(expr.name)) is not None
+            and local.is_context
+        ):
+            return local.type, local.term or core.Var(local.name)
+        if isinstance(expr, ast.FieldExpr):
+            parent = self.context_receiver(expr.receiver, ctx)
+            if parent is not None:
+                parent_type, parent_term = parent
+                _, recv, idx, ftype = self.select_context_field(
+                    parent_term, parent_type, expr.member, expr.loc
+                )
+                return ftype, core.Project(recv, idx)
+        return None
+
+    def select_context_field(
+        self,
+        term: core.Term,
+        type_: core.Value,
+        member: str,
+        loc: Loc,
+    ) -> tuple[core.Value, core.Term, int, core.Value]:
+        matches = self.context_field_matches(term, type_, member, loc)
+        if not matches:
+            raise UserError(
+                loc,
+                "missing-field",
+                f"{core.describe(type_)} has no field {member}",
+            )
+        if len(matches) > 1:
+            types = ", ".join(core.describe(m[0]) for m in matches)
+            raise UserError(
+                loc,
+                "ambiguous-field",
+                f"`{member}` is ambiguous across `{core.describe(type_)}` ({types})",
+            )
+        return matches[0]
 
     def module_named(self, expr: ast.ExprNode, ctx: Context) -> Module | None:
         """The module that `expr` names, if it is the name of one."""
@@ -3133,14 +3237,14 @@ class Elaborator:
                 and forced_leaf.meta in self.accums
             ):
                 continue
-            mark = len(self.trail)
+            mark = self.mark()
             if self.unify(forced_leaf, needed, loc) is Verdict.EQUAL:
                 self.undo(mark)
                 return True
             self.undo(mark)
             if isinstance(forced_leaf, core.DataValue):
                 for _, _, made in self.offered(forced_leaf, None, loc):
-                    mark = len(self.trail)
+                    mark = self.mark()
                     if self.unify(made, needed, loc) is Verdict.EQUAL:
                         self.undo(mark)
                         return True
@@ -3228,13 +3332,13 @@ class Elaborator:
             if exp_impl is not None
             else core.UNIT
         )
-        mark = len(self.trail)
+        mark = self.mark()
         if self.unify(act_ctx, exp_ctx, loc) is Verdict.EQUAL:
             return term
         self.undo(mark)
-        wrap_ctx = Context(ctx.module, ctx.name)
+        wrap_ctx = Context(ctx.module, ctx.name, env=ctx.env)
         if not core.is_unit(exp_ctx):
-            c_name = core.Name("$ctx", is_static=core.is_static_only(exp_ctx))
+            c_name = core.Name("$ctx")
             lam_params.append(core.Param(c_name, core.quote(exp_ctx), False, True))
             c_var = core.NVar(c_name, pending=True)
             wrap_ctx = wrap_ctx.bind(
@@ -3284,7 +3388,13 @@ class Elaborator:
                     f" {core.describe(actual)}",
                 )
 
-    def require_static(self, term: core.Term, loc: Loc) -> None:
+    def require_static(
+        self,
+        term: core.Term,
+        loc: Loc,
+        *,
+        allow_runtime: frozenset[core.Name] = frozenset(),
+    ) -> None:
         step = first_step(term, runs_only_in_the_program)
         if step is not None:
             raise UserError(
@@ -3293,23 +3403,109 @@ class Elaborator:
                 f"a type depends on this, so it is worked out while compiling,"
                 f" where {step_text(step)} cannot run",
             )
-        for name in core.free_names(term):
-            self.demand(name, loc)
+        self.demand_term(term, allow_runtime, loc)
 
-    def demand(self, name: core.Name, loc: Loc) -> None:
-        """Make `name` static: a type mentions it."""
-        if name.is_static:
-            return
-        match self.binders.get(name):
-            case ContextBinder(forbid_static=forbid_static):
-                if forbid_static:
+    def demand_term(
+        self, term: core.Term, bound: frozenset[core.Name], loc: Loc
+    ) -> None:
+        """Demand every free name in `term` static, rejecting only the `IO`
+        leaf of a mixed `{..., IO}` context rather than its pure peers."""
+        match term:
+            case core.Var(name=name):
+                if name not in bound:
+                    self.demand(name, loc)
+            case core.Def() | core.Lit() | core.Prim():
+                pass
+            case core.Split(left_type=lt, right_type=rt, receiver=receiver, side=side):
+                self.demand_term(lt, bound, loc)
+                self.demand_term(rt, bound, loc)
+                root = split_root_var(receiver)
+                if root is not None and root in bound:
+                    return
+                side_type = lt if side == 0 else rt
+                if term_has_io(side_type):
                     raise UserError(
                         loc,
                         "not-comptime",
                         "a type depends on this, so it is worked out while compiling,"
                         " where an effectful call cannot run",
                     )
-                name.is_static = True
+                if root is None or not isinstance(
+                    self.binders.get(root), ContextBinder
+                ):
+                    self.demand_term(receiver, bound, loc)
+            case core.Join(left_type=lt, right_type=rt, left=left, right=right):
+                for part in (lt, rt, left, right):
+                    self.demand_term(part, bound, loc)
+            case core.Lam(signature=signature, body=body):
+                inner = self.demand_params(signature.params, bound, loc)
+                self.demand_term(signature.result, inner, loc)
+                self.demand_term(body, inner, loc)
+            case core.Pi(params=params, result=result):
+                inner = self.demand_params(params, bound, loc)
+                self.demand_term(result, inner, loc)
+            case (
+                core.App(function=function, arguments=arguments)
+                | core.Await(function=function, arguments=arguments)
+            ):
+                self.demand_term(function, bound, loc)
+                for arg in arguments:
+                    self.demand_term(arg, bound, loc)
+            case core.Data(cases=cases):
+                for case in cases:
+                    inner = bound
+                    for decl in case.fields:
+                        self.demand_term(decl.type, inner, loc)
+                        inner = inner | {decl.name}
+            case core.Make(type=type_, fields=fields):
+                self.demand_term(type_, bound, loc)
+                for item in fields:
+                    self.demand_term(item, bound, loc)
+            case core.Project(receiver=receiver):
+                self.demand_term(receiver, bound, loc)
+            case core.Match(scrutinee=scrutinee, arms=arms):
+                self.demand_term(scrutinee, bound, loc)
+                for arm in arms:
+                    self.demand_term(arm.body, bound | frozenset(arm.names), loc)
+            case core.If(
+                condition=condition, consequence=consequence, alternative=alternative
+            ):
+                for part in (condition, consequence, alternative):
+                    self.demand_term(part, bound, loc)
+            case core.Let(name=name, value=value, body=body):
+                self.demand_term(value, bound, loc)
+                self.demand_term(body, bound | {name}, loc)
+            case core.Same(left=left, right=right, body=body):
+                for part in (left, right, body):
+                    self.demand_term(part, bound, loc)
+            case core.With(bindings=bindings, body=body):
+                for _, value in bindings:
+                    self.demand_term(value, bound, loc)
+                self.demand_term(body, bound | frozenset(n for n, _ in bindings), loc)
+            case core.MetaTerm(meta=meta):
+                if meta.term is not None:
+                    self.demand_term(meta.term, bound, loc)
+
+    def demand_params(
+        self, params: tuple[core.Param, ...], bound: frozenset[core.Name], loc: Loc
+    ) -> frozenset[core.Name]:
+        for param in params:
+            self.demand_term(param.type, bound, loc)
+            bound = bound | {param.name}
+        return bound
+
+    def demand(self, name: core.Name, loc: Loc) -> None:
+        """Make `name` static: a type mentions it."""
+        if name.is_static:
+            return
+        match self.binders.get(name):
+            case ContextBinder():
+                raise UserError(
+                    loc,
+                    "not-comptime",
+                    "a type depends on this, so it is worked out while compiling,"
+                    " where an effectful call cannot run",
+                )
             case ParamBinder(owner=owner):
                 if owner is not None and owner.observed:
                     raise UserError(
@@ -3988,6 +4184,26 @@ def find_open_context_meta(
 
 def has_io(value: core.Value) -> bool:
     return any(core.is_io(leaf) for leaf in context_leaves(value))
+
+
+def term_has_io(term: core.Term) -> bool:
+    match term:
+        case core.Prim(primitive=prim):
+            return prim is core.IO.primitive
+        case core.App(function=core.Prim(primitive=prim), arguments=(left, right)) if (
+            prim is core.TYPE_PRIMITIVES["And"]
+        ):
+            return term_has_io(left) or term_has_io(right)
+        case core.MetaTerm(meta=meta) if meta.term is not None:
+            return term_has_io(meta.term)
+        case _:
+            return False
+
+
+def split_root_var(term: core.Term) -> core.Name | None:
+    while isinstance(term, core.Split):
+        term = term.receiver
+    return term.name if isinstance(term, core.Var) else None
 
 
 def contains_function(

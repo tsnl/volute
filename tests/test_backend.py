@@ -2707,6 +2707,242 @@ class BackendTests(unittest.TestCase):
         ir_text = llvm.emit(program).ir
         self.assertIn('define internal tailcc i32 @"volute_io_helper"(i32 %', ir_text)
 
+    def test_implicits_review_regressions(self) -> None:
+        # 1. Derived instances built from run-time instances (closure `$ctx` and
+        #    local `impl` capturing run-time values) compile cleanly.
+        compile_text(
+            textwrap.dedent("""\
+                Named = λ (T: Type) => struct { who: Π (it: T) Text };
+                Dog = struct { tag: i32 };
+                Pair = λ (A: Type, B: Type) => struct { first: A, second: B };
+                impl _ = λ [A: Type, B: Type] {a: Named(A), b: Named(B)} => Named(Pair(A, B)) {
+                  who = λ (p) => fmt("{}+{}", a.who(p.first), b.who(p.second)),
+                };
+                name_of = λ [T: Type] (x: T) {n: Named(T)} Text => n.who(x);
+
+                apply_map = λ [A: Type, B: Type, E: Type] (x: A, f: Π (a: A) {E} B) {E} B => f(x);
+                show_arc = λ [T: Type] (x: Arc(T)) {Display(T)} Text => apply_map(x, λ (v) => fmt("{}", v));
+
+                run_local = λ (prefix: Text) Text => (
+                  impl q = Named(Dog) { who = λ (d) => fmt("{}:{}", prefix, d.tag) };
+                  name_of(Pair(Dog, Dog) { first = Dog { tag = 1 }, second = Dog { tag = 2 } })
+                );
+
+                main = λ () => (
+                  _ = show_arc(arc.new(42));
+                  _ = run_local("bark");
+                  ()
+                );
+                """)
+        )
+
+        # 2. `await` on both a direct function and a closure carrying a run-time
+        #    `{Log, IO}` curly pack after `Cont(i32)`.
+        compile_text(
+            textwrap.dedent("""\
+                Log = struct { write: Π (message: Text) unit };
+                step = λ (x: i32, k: Cont(i32)) {Log, IO} => (
+                  write("s");
+                  cont.resume(k, x + 1)
+                );
+                via_closure = λ (cb: Π (x: i32, k: Cont(i32)) {Log, IO} unit) {Log, IO} i32 =>
+                  await cb(1);
+                main = λ () {IO} => (
+                  task.run(
+                    task.start(
+                      λ () {IO} => (
+                        impl _ = Log { write = print };
+                        _ = await step(1);
+                        _ = via_closure(step);
+                        ()
+                      ),
+                      task.default_stack_size,
+                    ),
+                  )
+                );
+                """)
+        )
+
+        # 3. No written result type still rejects using an `{IO}` call in a type.
+        with self.assertRaises(UserError) as raised:
+            elaborate_text(
+                textwrap.dedent("""\
+                    get = λ () {IO} usize => 4;
+                    f = λ () {IO} => (
+                      n = get();
+                      xs = array.fill(n, 0);
+                      _ = xs;
+                      ()
+                    );
+                    main = λ () {IO} => f();
+                    """)
+            )
+        self.assertEqual(raised.exception.id, "not-comptime")
+
+        # 4. Mixed static-only capability (`Functor(F)`) beside a run-time handler (`Log`).
+        compile_text(
+            textwrap.dedent("""\
+                Log = struct { write: Π (message: Text) unit };
+                Box = λ (T: Type) => struct { value: T };
+                Functor = λ (F: Π (A: Type) Type) => struct {
+                  fmap: Π [A: Type, B: Type] (xs: F(A), f: Π (a: A) B) F(B),
+                };
+                impl _ = Functor(Box) {
+                  fmap = λ [A: Type, B: Type] (xs, f) => Box(B) { value = f(xs.value) },
+                };
+                traverse = λ [F: Π (A: Type) Type, A: Type] (xs: F(A)) {Functor(F), Log} F(A) => (
+                  write("traversing");
+                  fmap(xs, λ (x) => x)
+                );
+                run_log = λ (prefix: Text) {IO} Box(i32) => (
+                  impl _ = Log { write = λ (m) => print(fmt("{}:{}", prefix, m)) };
+                  traverse(Box(i32) { value = 7 })
+                );
+                main = λ () {IO} => (_ = run_log("p"); ());
+                """)
+        )
+
+        # 5. Pure typeclass leaf beside `IO` can size a type; `IO` leaf beside it cannot.
+        sized_header = textwrap.dedent("""\
+            Sized = λ (T: Type) => struct { size: Π (it: T) usize };
+            Tag = struct {};
+            impl _ = Sized(Tag) { size = λ (_) => 4 };
+            get_io = λ () {IO} usize => 4;
+            """)
+        compile_text(
+            sized_header
+            + textwrap.dedent("""\
+                f = λ [T: Type] (x: T) {s: Sized(T), IO} unit => (
+                  n = s.size(x);
+                  xs = array.fill(n, 0);
+                  _ = xs;
+                  print("ok")
+                );
+                main = λ () {IO} => f(Tag {});
+                """)
+        )
+        with self.assertRaises(UserError) as raised:
+            elaborate_text(
+                sized_header
+                + textwrap.dedent("""\
+                    bad = λ [T: Type] (_: T) {Sized(T), IO} unit => (
+                      n = get_io();
+                      xs = array.fill(n, 0);
+                      _ = xs;
+                      ()
+                    );
+                    main = λ () {IO} => bad(Tag {});
+                    """)
+            )
+        self.assertEqual(raised.exception.id, "not-comptime")
+
+        # 6. `satisfy_provider_field` preserves stuck `Same` checks on static values.
+        with self.assertRaises(UserError) as raised:
+            compile_text(
+                textwrap.dedent("""\
+                    Reader = λ (n: usize) => struct { read: Π () {IO} Arr(u8, n) };
+                    fetch = λ () {IO} Arr(u8, 4) => [the(u8, 1), 2, 3, 4];
+                    use_reader = λ (n: usize) {IO} Arr(u8, n) => (
+                      impl r = Reader(n) { read = fetch };
+                      r.read()
+                    );
+                    main = λ () {IO} => (_ = use_reader(8); ());
+                    """)
+            )
+        self.assertEqual(raised.exception.id, "type-mismatch")
+
+        # 7. `main` with parameters and a dependent curly pack reports `invalid-entry`.
+        with self.assertRaises(UserError) as raised:
+            elaborate_text("main = λ [T: Type] () {Display(T)} => ();")
+        self.assertEqual(raised.exception.id, "invalid-entry")
+
+        # 8. Coercing a function requiring a twice-derived instance over `T` keeps `env`.
+        compile_text(
+            textwrap.dedent("""\
+                show2 = λ [T: Type] (x: Arc(Arc(T))) {Display(Arc(Arc(T)))} Text => display(x);
+                apply = λ [A: Type, E: Type] (x: A, f: Π (a: A) {E} Text) {E} Text => f(x);
+                f = λ [T: Type] (x: Arc(Arc(T))) {Display(T)} Text => apply(x, show2);
+                main = λ () => (_ = f(arc.new(arc.new(5))); ());
+                """)
+        )
+
+        # 9. `key_of_at` assigns the same key to `Π () {E} Π (n: usize) Arr(u8, n)`
+        #    at `E = Pure` and `Π () Π (n: usize) Arr(u8, n)`.
+        key_prog = compile_text(
+            textwrap.dedent("""\
+                id_ty = λ (T: Type, x: i32) i32 => (
+                  _ = the(Phantom(T), phantom);
+                  x
+                );
+                with_e = λ (E: Type) => Π () {E} Π (n: usize) Arr(u8, n);
+                plain = Π () Π (n: usize) Arr(u8, n);
+                main = λ () => (
+                  _ = id_ty(with_e(Pure), 1);
+                  _ = id_ty(plain, 2);
+                  ()
+                );
+                """)
+        )
+        id_copies = [fn for fn in key_prog.functions if fn.name.startswith("id_ty")]
+        self.assertEqual(len(id_copies), 1)
+
+        # 10. Speculative `record_open_lookup` rolls back when a farther candidate loses.
+        compile_text(
+            textwrap.dedent("""\
+                Box = λ (T: Type) => struct { value: T };
+                OnlyEq = struct { v: i32 };
+                impl _ = Eq(OnlyEq) { eq = λ (a, b) => a.v == b.v };
+                impl _ = λ [T: Type] {e: Eq(T)} => Eq(Box(T)) {
+                  eq = λ (a, b) => e.eq(a.value, b.value),
+                };
+                impl _ = λ [T: Type] {o: Ord(T)} => Ord(Box(T)) {
+                  eq = Eq(Box(T)) { eq = λ (a, b) => o.eq.eq(a.value, b.value) },
+                  lt = λ (a, b) => o.lt(a.value, b.value),
+                };
+                apply_eq = λ [A: Type, E: Type] (x: A, f: Π (a: A) {E} bool) {E} bool => f(x);
+                check_box = λ (a: Box(OnlyEq), b: Box(OnlyEq)) bool => apply_eq(a, λ (x) => x == b);
+                main = λ () => (_ = check_box(Box(OnlyEq) { value = OnlyEq { v = 1 } }, Box(OnlyEq) { value = OnlyEq { v = 1 } }); ());
+                """)
+        )
+
+        # 11. Chained field access `o.eq.eq(a, b)` on a named context works, while
+        #     returning `o.eq` as a value is still rejected as `context-escape`.
+        compile_text(
+            textwrap.dedent("""\
+                same = λ [T: Type] (a: T, b: T) {o: Ord(T)} bool => o.eq.eq(a, b);
+                main = λ () => (_ = same(1, 1); ());
+                """)
+        )
+        with self.assertRaises(UserError) as raised:
+            elaborate_text(
+                "leak = λ [T: Type] () {o: Ord(T)} Eq(T) => o.eq;\nmain = λ () => ();"
+            )
+        self.assertEqual(raised.exception.id, "context-escape")
+
+        # 12. Failing `And` goals report the failing leaf with its own error kind.
+        with self.assertRaises(UserError) as raised:
+            elaborate_text(
+                textwrap.dedent("""\
+                    show = λ [T: Type] (x: T) {Display(T), IO} unit => print(display(x));
+                    main = λ () => show(1);
+                    """)
+            )
+        self.assertEqual(raised.exception.id, "missing-implementation")
+        self.assertIn("no instance of IO", str(raised.exception))
+
+        with self.assertRaises(UserError) as raised:
+            elaborate_text(
+                textwrap.dedent("""\
+                    Tag = struct {};
+                    impl a = Display(Tag) { display = λ (_) => "a" };
+                    impl b = Display(Tag) { display = λ (_) => "b" };
+                    show = λ [T: Type] (x: T) {Display(T), IO} unit => print(display(x));
+                    main = λ () {IO} => show(Tag {});
+                    """)
+            )
+        self.assertEqual(raised.exception.id, "overlapping-impls")
+        self.assertIn("Display(Tag)", str(raised.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

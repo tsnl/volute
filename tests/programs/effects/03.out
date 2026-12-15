@@ -11,3 +11,5 @@ from-trust-log
 from-trust-io
 100
 t=42
+coro:step=7
+coro:got=8

@@ -438,10 +438,7 @@ def key_of_at(value: Value, depth: int, bound: Mapping[Name, int]) -> object:
             for param in node.params:
                 ptype = force(evaluate(param.type, inner))
                 if param.is_impl and is_unit(ptype):
-                    var = Name(param.name.text)
-                    next_bound[var] = cur
-                    inner = bind(inner, param.name, NVar(var))
-                    cur += 1
+                    inner = bind(inner, param.name, Lit(None, "unit"))
                     continue
                 param_keys.append(
                     (
