@@ -3,8 +3,9 @@
 Building and testing need only `bazelisk` (which fetches the Bazel version in `.bazelversion`) and `uv` (which
 installs `ruff` and `basedpyright` from `uv.lock`). Bazel downloads a hermetic LLVM/clang toolchain (`@llvm`,
 including C headers and runtimes for every target), Python 3.14, pinned pip dependencies from `uv.lock`, Vulkan
-headers + `volk`, `stb_image`, and the `tree-sitter` CLI. Run `uv sync` if you want `.venv` populated for an editor.
-On NixOS, `tools/bazel` and `.bazelrc` point Bazel at the system `bash`.
+headers + `volk`, `stb_image`, the `tree-sitter` CLI, and SPIRV-Tools for the GPU tests. Run `uv sync` if you want
+`.venv` populated for an editor. On NixOS, `tools/bazel` and `.bazelrc` point Bazel at the system `bash` and
+`python3`.
 
 Common commands:
 
@@ -27,7 +28,8 @@ Common commands:
     -   Zed snippets (`editors/zed/snippets/volute.json`): `bazelisk run //editors/zed:write_snippets`
     -   Zed grammar pin (only after a parser PR lands on `main`; see [Changing the Parser](#changing-the-parser)):
         `bazelisk run //editors/zed:pin_grammar`
--   **GPU tests** (tagged `manual` and `gpu`; they need a system Vulkan driver or Mesa lavapipe):
+-   **GPU tests** (tagged `manual` and `gpu`; they need a system Vulkan driver or Mesa lavapipe, or build
+    SPIRV-Tools):
     `bazelisk test $(bazelisk query 'attr(tags, "\bgpu\b", tests(//...))')`. Under the validation layer, as CI runs
     them, add `--test_env=VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation --test_env=VK_LAYER_VALIDATE_SYNC=1`, and
     for a layer newer than CI's 1.3.275 to count what shaders read and write,
@@ -141,6 +143,8 @@ library (the prelude and `std`), and the packages listed in its `deps`:
     bridge (`bridge.c`, `bridge.h`, generated `commands.c` over `@volk` and `@vulkan_headers`), driverless registry
     test (`values_test`), driver test of what a fence holds (`fences_test`), and GPU apps (`compute`,
     `picture_copied`, `picture_drawn`, `picture_traced` with SPIR-V shaders under `app/shaders/`).
+-   `packages/spirv_check` (`//packages/spirv_check`, for tests, GPU test `spirv_check_test`) — checks a SPIR-V
+    module with SPIRV-Tools' validator, for Vulkan 1.3 with scalar block layout (`validator.c`, `@spirv_tools`).
 
 ### Tree-sitter Grammar (`tree-sitter-volute/`)
 
