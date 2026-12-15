@@ -1,0 +1,69 @@
+# A pass of a program's own, between kernels, and two programs that share
+# their pipelines.
+
+import {
+  graph
+  graph { Flow, Custom, Tensor }
+  graph.program
+  graph.shape
+  graph.shape { numel }
+  graph_vulkan
+  graph_vulkan { Gpu, Bound, Pass, Operator }
+  graph_vulkan.spirv
+  shader { Shader }
+  std.result
+  std.span
+  std.text
+}
+
+main () {IO} = (
+  gpu = graph_vulkan.open();
+  two_by_three = array.span([the(usize, 2), 3]);
+  given = span.only(graph.tensor(array.span([the(f32, 1.0), 2.0, 3.0, 4.0, 5.0, 6.0]), two_by_three));
+  # Each row reversed, then doubled and raised by one: a pass, then a kernel.
+  first = result.unwrap(
+    graph_vulkan.compile(
+      gpu,
+      result.unwrap(graph_vulkan.pipelines(gpu)),
+      program.of(span.only((reversed(graph.param(f32, 0, two_by_three)) * 2.0 + 1.0).node)),
+      span.only(reversal),
+    ),
+  );
+  print(fmt("{}\n", ran(first, given)));
+  # A kernel before them moves their buffers to other slots, and they keep
+  # their pipelines: one more is made.
+  second = result.unwrap(
+    graph_vulkan.compile(
+      gpu,
+      first.pipelines,
+      program.of(span.only((reversed(graph.param(f32, 0, two_by_three) + 10.0) * 2.0 + 1.0).node)),
+      span.only(reversal),
+    ),
+  );
+  print(fmt("{}\n", ran(second, given)))
+);
+
+# Each row of `it` reversed: a value that only a pass makes.
+reversed (it: Flow(f32)) Flow(f32) = graph.custom(f32, Custom { name = "reversed" }, span.only(it.node), graph.look(it.node).shape);
+
+# How a GPU reverses rows: one pass over the places of its value, whose own
+# number is how long a row is.
+reversal = graph_vulkan.pass(
+  "reversed",
+  lambda (inputs: Span(Bound), filled: Span(Bound)) => Pass {
+    shader = Shader { words = spirv.reversal(), invocations = spirv.places_per_group },
+    own = span.only(u32(inputs[0].dims[1])),
+    places = numel(filled[0].dims),
+  },
+);
+
+# What a program gives, and how many pipelines have been made by then.
+ran (compiled: graph_vulkan.Compiled, given: Span(Tensor)) {IO} Text = (
+  made = result.unwrap(graph_vulkan.run(compiled, given))[0];
+  fmt(
+    "{}:{}, {} pipelines",
+    shape.shown(made.dims),
+    text.join_span(span.map(graph.numbers(made.data), lambda (number: f32) => fmt(" {}", number))),
+    span.len(graph_vulkan.modules(compiled.pipelines)),
+  )
+);
