@@ -7,7 +7,7 @@
 
 The same values serve `graph`: a step of a `graph` program is a per-place value of `shader`, and the renderer's passes are steps of a graph program. `doc/renderer.md` is the renderer built on both. Its §9 is the one stack of pull requests for both documents; the ids here (L1, S1a, G1b and the rest) are its rows.
 
-Of this, only L1 is built: the language gaps 1 to 5 ([Language gaps](#language-gaps)) and `volute_error_test`. *Checked* means the code compiled and ran in a sketch ([Sketches](#sketches)), with the `graph` branch's compiler plus a first patch for L1 (`index_of`, the `std.reflect` exports, the `core_search.fill` fix). Where a later decision changed a sketch's code, this document says so, and that code is not checked.
+Of this, L1 and S1a are built: the language gaps 1 to 5 ([Language gaps](#language-gaps)) and `volute_error_test`; and in `packages/shader`, nodes, `Ty` and the [table of functions](#the-table-of-functions), with `ordered`, `evaluated` and `shown`. *Checked* means the code compiled and ran in a sketch ([Sketches](#sketches)), with the `graph` branch's compiler plus a first patch for L1 (`index_of`, the `std.reflect` exports, the `core_search.fill` fix). Where a later decision changed a sketch's code, this document says so, and that code is not checked.
 
 Staged code is written with combinators over today's `lambda (...) => ...`: a region is a lambda that `branch` or `loop` calls. A staged `if`, a loop form and shorter lambdas come later, in a language design of their own ([gap 7](#language-gaps)).
 
@@ -41,7 +41,7 @@ Ty = enum {
 ty_of (T: Type) Ty = ty_in(reflect.of(T));
 ```
 
-An array of two to four numbers is a vector. A zero-size field is `Empty` and left out. Offsets are C's, as `std.reflect` lays them out, and every block is declared with scalar block layout, so an `Arr(f32, 3)` takes 12 bytes on both sides. A field that crosses to the host is a `u32`, never a `bool`.
+S1a built it but for `State`, `Shared` and `Tile`, which come with S1c, S4 and H3. An array of two to four numbers is a vector. A part of no size is `Empty`, which keeps its place among the parts and which the writer leaves out. A number no shader has (`u8`, `i64`, `f64`) is `Unstaged` as an enum is; a struct is laid out part by part, so a `Text` is a struct of an unstaged `bytes`, and a `T` with no layout at all is `Unstaged { name = "it" }`. Offsets are C's, as `std.reflect` lays them out, and every block is declared with scalar block layout, so an `Arr(f32, 3)` takes 12 bytes on both sides. A field that crosses to the host is a `u32`, never a `bool`.
 
 **What `T` can be.** Numbers (`f32`, `u32`, `i32`, `u64`, `bool`, and `f16` and `bf16`, which Volute has from H1), fixed arrays and structs of them, and parts of no size. An enum, `Span`, `Text`, `Arc`, `Ptr` or function has no layout in a shader, so nothing staged is a sum: a staged choice is a `select` or a `branch`. Such a `Rep(T)` compiles; `ty_of` gives the part `Unstaged { name }` and the writer reports it when the host builds. A compile error would be better: `Rep` could carry `Phantom(Staged(T))`, a trap worked out while compiling (checked: `Rep(Surface)` holding an `Option(u32)` gives `error[not-comptime]: trap cannot run while compiling`), but it also refuses parts of no size, which kernels need, since `size_of` is worked out only when the program runs (checked, for a `Workgroup` handle and a `unit`; [gap 16](#language-gaps)).
 
@@ -360,7 +360,7 @@ The writer is a visitor in dependency-injection style.
 
 ### The table of functions
 
-`shader` owns the functions of numbers: each has its SPIR-V and its host evaluation, which the smart constructors, `shader.evaluated` and `graph.cpu` use. graph keeps the slopes.
+`shader` owns the functions of numbers: each has its SPIR-V and its host evaluation, which the smart constructors, `shader.evaluated` and `graph.cpu` use. graph keeps the slopes. The table is the module `shader.functions` (S1a), beside the nodes' `shader.nodes`: `Function`, `name_of`, and `worked_out(f, inputs)`, the host evaluation, over `Known`, a value worked out on the host: a number of its kind as the bits that kind is (an `f32`'s or an `i32`'s 32, a `bool`'s 0 or 1), or the parts of a vector, an array or a struct. A function but `Select`, `Dot`, `Cross`, `Normalize` and `Length` works on each number of a vector, a number beside a vector standing for itself in each place, so a vector times a number is `Mul`. `Select` holds `yes`, `no` and the condition, the order graph's slopes take (doc/renderer.md §3.1). `u64` is an address's kind, which no function takes.
 
 | Group | Functions | Kinds | SPIR-V (opcode, or GLSL.std.450 number) |
 | --- | --- | --- | --- |
@@ -370,12 +370,12 @@ The writer is a visitor in dependency-injection style.
 | Of floats | `Floor Sqrt Exp Log Sin Cos Tanh Pow` | floats | `Floor` 8, `Sqrt` 31, `Exp` 27, `Log` 28, `Sin` 13, `Cos` 14, `Tanh` 21, `Pow` 26 |
 | Comparison | `Lt Le Gt Ge Eq Ne`, giving a `bool` | all | `OpFOrd*` 180–190 (`Ne` is `OpFUnordNotEqual` 183), `OpIEqual` 170 to `OpSLessThanEqual` 179 |
 | Choice | `Select` | any one type; a `bool` condition | `OpSelect` 169 |
-| Bits | `And Or Xor Not Shl Shr LeadingZeros` | i32, u32 | 199, 197, 198, 200, 196, 194 (u32) and 195 (i32); `FindUMsb` 75 |
-| Conversion | `Convert { to }` | any to any | `OpConvertFToU` 109, `OpConvertFToS` 110 after a clamp, 111, 112, `OpFConvert` 115; i32 and u32 by `OpBitcast` |
+| Bits | `And Or Xor Not Shl Shr LeadingZeros` | i32, u32; `And Or Xor Not` also bool | 199, 197, 198, 200, 196, 194 (u32) and 195 (i32); `FindUMsb` 75; `OpLogicalAnd` 167, `OpLogicalOr` 166, `OpLogicalNotEqual` 165, `OpLogicalNot` 168 |
+| Conversion | `Convert { to }` | any to any; to `bool`, whether a number is not 0 (a NaN is not) | `OpConvertFToU` 109, `OpConvertFToS` 110 after a clamp, 111, 112, `OpFConvert` 115; i32 and u32 by `OpBitcast` |
 | Reinterpretation | `Bitcast { to }` | kinds of one size | `OpBitcast` 124 |
 | Vectors | `Dot Cross Normalize Length`, vector times number | f32 vectors | `OpDot` 148, `Cross` 68, `Normalize` 69, `Length` 66; `OpVectorTimesScalar` 142 |
 
-Where GPUs leave a result undefined it is defined once, and the host and the writer both give it: an integer divided by 0, and its remainder, are 0, and the i32 `MIN / −1` is `MIN`, the writer guarding the divisor with selects and the host evaluation guarding it before Volute's `/` and `%`, which trap there (doc/language.md); shift counts are taken `& 31`; a float converts to an integer truncating and saturating, NaN to 0; `LeadingZeros(0)` is 32; float `Min` and `Max` keep a NaN, written as a comparison and a select. Tests check each function against Volute's operators where Volute defines it, and these cases against the values stated here. Division, square roots and transcendentals keep Vulkan's precision (doc/renderer.md §8.1).
+Where GPUs leave a result undefined it is defined once, and the host and the writer both give it: an integer divided by 0, and its remainder, are 0, and the i32 `MIN / −1` is `MIN`, the writer guarding the divisor with selects and the host evaluation guarding it before Volute's `/` and `%`, which trap there (doc/language.md); shift counts are taken `& 31`; a float converts to an integer truncating and saturating, NaN to 0; `LeadingZeros(0)` is 32; float `Min` and `Max` keep a NaN, written as a comparison and a select, and of two equal numbers give the first, so `min(−0, 0)` is −0; an `f32`'s `Abs` clears its sign, so `abs(−0)` is 0, and an `i32`'s keeps `MIN`, as a `u32`'s `Neg` wraps. `functions_test` checks each function against Volute's operators where Volute defines it, and these cases against the values stated here. Division, square roots and transcendentals keep Vulkan's precision (doc/renderer.md §8.1).
 
 ### Functions
 
@@ -405,12 +405,12 @@ Every access is checked, always, by the function that makes it: a load reads at 
 
 ## Debugging and checking
 
-- **Text.** `shown` gives a line per node; a schedule prints as regions.
+- **Text.** `shown` gives a line per node, each after what it is made of: `%2 = add(%0, %1)`, an input with its type (`%0 = input 0: f32`), a constant by its kind (`%1 = f32 2`). `shown_ty` gives a layout and `shown_known` a host value. A schedule prints as regions.
 - **`spirv_check(words: Span(u32)) Result(unit, Text)`**, the one extern of the test-only `packages/spirv_check` over `spirv_tools` 2026.3 from the BCR, runs `spvValidateWithOptions` with scalar block layout for Vulkan 1.3 and gives what it finds wrong. shader's tests check what the writer gives. A test that compiles a graph program checks every module of its `Pipelines` through `graph_vulkan.modules`, since graph_vulkan builds them inside `compile` and does not link SPIRV-Tools. Its tests are tagged as GPU tests are, so only CI's x86_64 Linux runner builds SPIRV-Tools (C1).
 - **Validation layers.** C1 runs every GPU test under Ubuntu's 1.3.275 layer, with its checks of synchronization; any message fails, since `volute_test` wants exact stdout and empty stderr. A message about what is not wrong is muted by its VUID (doc/renderer.md §10.24). Errors only NVIDIA's 32-wide subgroups show are found by hand on the 5090.
 - **GPU tests** are tagged `["manual", "gpu"]` and found by `bazelisk query` (C1). One that needs ray tracing, as S5's and S6's do, is also tagged `rays`, which CI runs only where `vulkaninfo` lists the extensions (doc/renderer.md §10.34).
 - **Error tests.** A mistake found while compiling is tested by `volute_error_test` (L1), which compiles a program when the test runs and passes where the compiler stops with the error it names, such as `missing-field` or `missing-implementation`. `volute_test` cannot: a program that does not compile fails the build.
-- **graph's elements.** `graph.cpu` takes a step's element once through `shader.ordered`, each node after what it is made of, and at each place works the nodes out in that order with `shader.evaluated`, one number per node, so a node used twice is worked out once at a place, as on a GPU.
+- **graph's elements.** `graph.cpu` takes a step's element once through `shader.ordered`, each node after what it is made of, and at each place works the nodes out in that order with `shader.evaluated`, one number per node, so a node used twice is worked out once at a place, as on a GPU. `ordered(roots)` gives an `Order`: the nodes, where each one's inputs are among them, and where the roots are. `evaluated(order, given)` gives a `Known` for each root, working out a constant and a function by the table and any other node, such as an input, by `given`.
 - **Host-tested math.** `Real(N, B)`, a class over a number type with instances for `f32` and `Rep(f32)`, would run math on the host and stage it alike (the workloads sketch's BRDF did). It is kept for shader-only math; the renderer's BRDF and SVGF are graph values, which run on the host through `graph.cpu`.
 - No interpreter of whole shaders; GPU tests compare with host results. Errors name no source location yet ([gap 9](#language-gaps)).
 
