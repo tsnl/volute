@@ -1,0 +1,174 @@
+# A tree that `bvh.built` makes holds each triangle of the scene in one
+# leaf, of at most 4, under boxes that hold it, with its corners and flags
+# as the scene gives them; and its records are as large as a shader takes
+# them to be.
+
+import {
+  bvh
+  bvh { Slot, Triangle, Ray, Hit, Built, none, built, closest_here, occluded_here }
+  std.math
+  std.reflect
+  std.span
+}
+
+main () {IO} = (
+  print(fmt("bytes of a slot, a triangle, a ray and a hit: {} {} {} {}\n", reflect.size_of(Slot), reflect.size_of(Triangle), reflect.size_of(Ray), reflect.size_of(Hit)));
+  print(fmt("seeded: {}\n", checked(seeded(1000))));
+  print(fmt("a box: {}\n", checked(boxed())));
+  # Triangles that are all one, which no bin parts.
+  print(fmt("one place: {}\n", checked(repeated(9, 0.0))));
+  # Triangles so near one another that halving them costs more than one
+  # leaf of them all.
+  print(fmt("nearly one place: {}\n", checked(repeated(9, 0.001))));
+  print(fmt("one triangle: {}\n", checked(repeated(1, 0.0))));
+  nothing = Scene { positions = span.empty(), corners = span.empty(), flags = span.empty() };
+  print(fmt("none: {}\n", checked(nothing)));
+  empty = built(nothing.positions, nothing.corners, nothing.flags);
+  keep = lambda (_: u32, _: f32, _: f32) => false;
+  rays = span.build(100, seeded_ray);
+  print(fmt("rays through a tree of none miss: {}\n", span.all(rays, lambda (ray: Ray) => closest_here(empty, ray, keep).triangle == none and !occluded_here(empty, ray, keep))))
+);
+
+#
+# Trees, checked
+#
+Scene = struct { positions: Span(f32), corners: Span(u32), flags: Span(u32) };
+
+checked (scene: Scene) Text = (
+  tree = built(scene.positions, scene.corners, scene.flags);
+  tally = under_slot(scene, tree, slot_at(tree, 1), under_slot(scene, tree, slot_at(tree, 0), Tally { held = span.alloc(span.len(scene.flags), the(u32, 0)), leaves = 0, nodes = 1, boxed = true, small = true, given = true }));
+  fmt(
+    "{} triangles, {} leaves, {} nodes; in one leaf each: {}; boxes hold what is under them: {}; at most 4 a leaf: {}; corners and flags as given: {}",
+    span.len(scene.flags),
+    tally.leaves,
+    tally.nodes,
+    span.all(tally.held, lambda (times: u32) => times == 1) and tally.nodes == span.len(tree.slots) / 16,
+    tally.boxed,
+    tally.small,
+    tally.given,
+  )
+);
+
+# What is under the slots seen so far: how many leaves hold each triangle
+# of the scene, how many leaves and nodes there are, and whether each box
+# holds what is under it, each leaf has at most 4 triangles, and each
+# triangle has its corners and flags as the scene gives them.
+Tally = struct { held: Span(u32), leaves: usize, nodes: usize, boxed: bool, small: bool, given: bool };
+
+under_slot (scene: Scene, tree: Built, slot: Slot, tally: Tally) Tally =
+  if (slot.count == 0 and slot.low[0] > slot.high[0])
+    tally
+  else if (slot.count == 0) (
+    first = slot_at(tree, 2 * usize(slot.link));
+    second = slot_at(tree, 2 * usize(slot.link) + 1);
+    boxed = holds(slot, first.low, first.high) and holds(slot, second.low, second.high);
+    with_node = Tally { held = tally.held, leaves = tally.leaves, nodes = tally.nodes + 1, boxed = tally.boxed and boxed, small = tally.small, given = tally.given };
+    under_slot(scene, tree, second, under_slot(scene, tree, first, with_node))
+  ) else (
+    with_leaf = Tally { held = tally.held, leaves = tally.leaves + 1, nodes = tally.nodes, boxed = tally.boxed, small = tally.small and slot.count <= 4, given = tally.given };
+    in_leaf(scene, tree, slot, usize(slot.link), with_leaf)
+  );
+
+in_leaf (scene: Scene, tree: Built, slot: Slot, at: usize, tally: Tally) Tally =
+  if (at >= usize(slot.link + slot.count))
+    tally
+  else (
+    triangle = triangle_at(tree, at);
+    id = usize(triangle.id);
+    boxed = holds(slot, triangle.a, triangle.a) and holds(slot, triangle.b, triangle.b) and holds(slot, triangle.c, triangle.c);
+    given = triangle.a == corner(scene, 3 * id) and triangle.b == corner(scene, 3 * id + 1) and triangle.c == corner(scene, 3 * id + 2) and triangle.flags == scene.flags[id];
+    in_leaf(
+      scene,
+      tree,
+      slot,
+      at + 1,
+      Tally {
+        held = span.set(tally.held, id, tally.held[id] + 1),
+        leaves = tally.leaves,
+        nodes = tally.nodes,
+        boxed = tally.boxed and boxed,
+        small = tally.small,
+        given = tally.given and given,
+      },
+    )
+  );
+
+# Whether the box of `slot` holds the box from `low` to `high`.
+holds (slot: Slot, low: Arr(f32, 3), high: Arr(f32, 3)) bool = slot.low[0] <= low[0] and slot.low[1] <= low[1] and slot.low[2] <= low[2] and high[0] <= slot.high[0] and high[1] <= slot.high[1] and high[2] <= slot.high[2];
+
+corner (scene: Scene, index: usize) Arr(f32, 3) = (
+  at = 3 * usize(scene.corners[index]);
+  [scene.positions[at], scene.positions[at + 1], scene.positions[at + 2]]
+);
+
+# The words of a tree read as a shader reads them: each record's fields in
+# order, a word each, and an `f32` as its bits.
+slot_at (tree: Built, index: usize) Slot = (
+  at = 8 * index;
+  Slot { low = floats_at(tree.slots, at), link = tree.slots[at + 3], high = floats_at(tree.slots, at + 4), count = tree.slots[at + 7] }
+);
+
+triangle_at (tree: Built, index: usize) Triangle = (
+  at = 12 * index;
+  Triangle {
+    a = floats_at(tree.triangles, at),
+    id = tree.triangles[at + 3],
+    b = floats_at(tree.triangles, at + 4),
+    flags = tree.triangles[at + 7],
+    c = floats_at(tree.triangles, at + 8),
+    unused = tree.triangles[at + 11],
+  }
+);
+
+floats_at (words: Span(u32), at: usize) Arr(f32, 3) = [math.f32_of_bits(words[at]), math.f32_of_bits(words[at + 1]), math.f32_of_bits(words[at + 2])];
+
+#
+# Scenes
+#
+# `count` triangles, each a tenth wide at most, at seeded places in the
+# unit cube, flagged by their index: none, tested, single-sided, or both.
+seeded (count: usize) Scene = Scene {
+  positions = span.build(
+    9 * count,
+    lambda (index: usize) => random(u32(index / 9 * 3 + index % 3)) * 0.9 + random(u32(16 * count + index)) * 0.1,
+  ),
+  corners = span.build(3 * count, lambda (index: usize) => u32(index)),
+  flags = span.build(count, lambda (index: usize) => u32(index % 4)),
+};
+
+# The cube of the glTF sample Box, whose corner `i` is at 0.5 along the
+# axes of the bits of `i` and at -0.5 along the others, with each face's
+# corners counter-clockwise seen from outside.
+boxed () Scene = Scene {
+  positions = span.build(24, lambda (index: usize) => f32(index / 3 >> index % 3 & 1) - 0.5),
+  corners = array.span([the(u32, 0), 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5]),
+  flags = span.alloc(12, the(u32, 0)),
+};
+
+# `count` copies of one triangle, each `step` along x from the one before.
+repeated (count: usize, step: f32) Scene = (
+  one = array.span([the(f32, 0.0), 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+  Scene {
+    positions = span.build(9 * count, lambda (index: usize) => one[index % 9] + (if (index % 3 == 0) f32(index / 9) * step else 0.0)),
+    corners = span.build(3 * count, lambda (index: usize) => u32(index)),
+    flags = span.alloc(count, the(u32, 0)),
+  }
+);
+
+# A ray from a seeded place about the unit cube, in a seeded direction.
+seeded_ray (index: usize) Ray = (
+  seed = u32(6 * index);
+  Ray {
+    origin = [random(seed) * 2.0 - 0.5, random(seed + 1) * 2.0 - 0.5, random(seed + 2) * 2.0 - 0.5],
+    t_min = 0.0,
+    direction = [random(seed + 3) - 0.5, random(seed + 4) - 0.5, random(seed + 5) - 0.5],
+    t_max = 100.0,
+  }
+);
+
+# A number in [0, 1) from `seed`, by the PCG hash.
+random (seed: u32) f32 = (
+  state = seed * 747796405 + 2891336453;
+  word = (state >> (state >> 28) + 4 ^ state) * 277803737;
+  f32((word >> 22 ^ word) >> 8) / 16777216.0
+);

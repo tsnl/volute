@@ -1,4 +1,4 @@
-load("//bazel:defs.bzl", "volute_library")
+load("//bazel:defs.bzl", "volute_library", "volute_test")
 
 filegroup(
     name = "sources",
@@ -13,4 +13,12 @@ volute_library(
     name = "bvh",
     srcs = glob(["src/**/*.volute"]),
     visibility = ["//visibility:public"],
+)
+
+# A built tree holds each triangle once, under boxes that hold it.
+volute_test(
+    name = "built_test",
+    src = "built.volute",
+    out = "built.out",
+    deps = [":bvh"],
 )
