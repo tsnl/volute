@@ -3,7 +3,7 @@
 # parameterized effects, and `trust` forwarding `E`.
 
 import {
-  list
+  std.list
 }
 
 Log = struct { write: Fn (message: Text) unit };

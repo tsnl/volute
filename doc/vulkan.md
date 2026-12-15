@@ -345,8 +345,8 @@ The `traced` entry of the example goes through all of it:
 ## How it is written
 
 `packages/vulkan/generate.volute` is a Volute program that reads `vk.xml` with
-`xml`, a parser in `packages/xml` that gives a tree of `list`s
-(`packages/list`), and prints the two files that `vulkan` is:
+`xml`, a parser in `packages/xml` that gives a tree of the standard library's
+`std.list`s, and prints the two files that `vulkan` is:
 
 - `packages/vulkan/src/vulkan.volute`: the constants, handles, enumerations,
   flags, records and commands.

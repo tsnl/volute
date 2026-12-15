@@ -1,7 +1,7 @@
 # A list is built at its front and read from there, however long it is.
 
 import {
-  list
+  std.list
 }
 
 main () {IO} = (
@@ -13,6 +13,9 @@ main () {IO} = (
   print(fmt("sum {}\n", list.fold(numbers, 0, lambda (sum: i64, n: i64) => sum + n)));
   words = list.appended(list.of(array.span(["a", "list"])), list.cons("of", list.cons("texts", list.empty(Text))));
   print(fmt("{}\n", list.fold(words, "", lambda (said: Text, word: Text) => fmt("{}[{}]", said, word))));
+  spanned = list.to_span(numbers);
+  print(fmt("{} {} {} {}\n", span.len(spanned), spanned[0], spanned[999999], span.len(list.to_span(list.empty(Text)))));
+  print(fmt("{}\n", text.join_span(list.to_span(words))));
   print(fmt("{} {}\n", shown(list.find(numbers, lambda (n: i64) => n > 41)), shown(list.find(numbers, lambda (n: i64) => n < 0))));
   print(
     fmt(

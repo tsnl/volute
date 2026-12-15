@@ -1,5 +1,9 @@
 export { Flags, Flags64, flags, flags64, none, has, absent, only, words, make_api_version, VkResult, check }
 
+import {
+  std.span
+}
+
 #
 # Public API
 #
@@ -36,13 +40,16 @@ impl _ [Bit: Type] = Eq(Flags64(Bit)) { eq (a, b) = a.bits == b.bits };
 
 # Where Vulkan takes a pointer that may be null, or an array, `vulkan` takes a
 # span: `absent()` is none, and `only(it)` is one.
-absent [T: Type] () Span(T) = array.span(the(Arr(T, 0), []));
+absent [T: Type] () Span(T) = span.empty();
 
 only [T: Type] (it: T) Span(T) = array.span([it]);
 
 # The 32-bit words that `bytes` are, the low byte of each first, as Vulkan
 # takes a SPIR-V module.
-words (bytes: Span(u8)) Span(u32) = words_from(bytes, span.alloc(span.len(bytes) / 4, 0), 0);
+words (bytes: Span(u8)) Span(u32) = span.build(
+  span.len(bytes) / 4,
+  lambda (index: usize) => u32(bytes[4 * index]) | u32(bytes[4 * index + 1]) << 8 | u32(bytes[4 * index + 2]) << 16 | u32(bytes[4 * index + 3]) << 24,
+);
 
 # `VK_MAKE_API_VERSION`, of variant 0.
 make_api_version (major: u32, minor: u32, patch: u32) u32 = major << 22 | minor << 12 | patch;
@@ -60,19 +67,6 @@ check [T: Type] (result: Result(T, VkResult)) T = match (result) {
 };
 
 #
-# Words, and failing
+# Failing
 #
-words_from (bytes: Span(u8), found: Span(u32), index: usize) Span(u32) =
-  if (index >= span.len(found))
-    found
-  else words_from(
-    bytes,
-    span.set(
-      found,
-      index,
-      u32(bytes[4 * index]) | u32(bytes[4 * index + 1]) << 8 | u32(bytes[4 * index + 2]) << 16 | u32(bytes[4 * index + 3]) << 24,
-    ),
-    index + 1,
-  );
-
 fail = extern Fn (result: VkResult) never from "volute_vk__fail";

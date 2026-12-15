@@ -1,6 +1,8 @@
 # Squares, worked out on the GPU through Vulkan.
 
 import {
+  std.span
+  std.text
   vulkan
   vulkan { check }
 }
@@ -11,7 +13,7 @@ main () {IO} = (
   gpu = open();
   kernel = square_kernel(gpu);
   values = array.span([the(f32, 1.0), 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]);
-  print(fmt("{}\n", spaced(squares(gpu, kernel, values), 0, "")));
+  print(fmt("{}\n", text.joined(span.map(squares(gpu, kernel, values), lambda (it: f32) => fmt("{}", it)), " ")));
   print(fmt("a layer that is not there: {}\n", refused(instance(vulkan.only("VK_LAYER_that_is_not_there")))))
 );
 
@@ -69,18 +71,15 @@ refused (made: Result(vulkan.Instance, vulkan.VkResult)) Text = match (made) {
 open_from (physical_devices: Span(vulkan.PhysicalDevice), index: usize) {IO} Gpu =
   if (index >= span.len(physical_devices))
     trap()
-  else match (compute_family(vulkan.get_physical_device_queue_family_properties(physical_devices[index]), 0)) {
-    Option(u32).None => open_from(physical_devices, index + 1),
-    Option(u32).Some { value } => open_device(physical_devices[index], value),
+  else match (compute_family(vulkan.get_physical_device_queue_family_properties(physical_devices[index]))) {
+    Option(usize).None => open_from(physical_devices, index + 1),
+    Option(usize).Some { value } => open_device(physical_devices[index], u32(value)),
   };
 
-compute_family (families: Span(vulkan.QueueFamilyProperties), index: usize) Option(u32) =
-  if (index >= span.len(families))
-    Option(u32).None
-  else if (vulkan.has(families[index].queue_flags, vulkan.queue_compute))
-    Option(u32).Some { value = u32(index) }
-  else
-    compute_family(families, index + 1);
+compute_family (families: Span(vulkan.QueueFamilyProperties)) Option(usize) = span.position(
+  families,
+  lambda (it: vulkan.QueueFamilyProperties) => vulkan.has(it.queue_flags, vulkan.queue_compute),
+);
 
 open_device (physical_device: vulkan.PhysicalDevice, queue_family: u32) {IO} Gpu = (
   device = check(
@@ -321,10 +320,3 @@ host_memory_type (memory: vulkan.PhysicalDeviceMemoryProperties, allowed: u32, i
     host_memory_type(memory, allowed, index + 1);
 
 host_memory = vulkan.memory_property_host_visible | vulkan.memory_property_host_coherent;
-
-#
-# Printing
-#
-spaced (values: Span(f32), index: usize, written: Text) Text = if (index >= span.len(values)) written else spaced(values, index + 1, fmt("{}{}{}", written, if (index == 0) "" else " ", values[index]));
-
-print = extern Fn (text: Text) {IO} unit from "volute_runtime__print_utf8";

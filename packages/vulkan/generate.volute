@@ -3,8 +3,13 @@
 # its standard input.
 
 import {
-  list
-  list { List }
+  std.ascii
+  std.list
+  std.list { List }
+  std.option
+  std.span
+  std.text
+  std.text { part, drop, starts_with, ends_with, contains, trimmed, lower, upper }
   xml
 }
 
@@ -184,9 +189,9 @@ on_made (command: Text) Text =
 # command buffer what is bound in it, a queue what it is to run, and a buffer
 # its memory.
 holder (command: Text) Option(usize) =
-  if (starts(command, "vkCmd") or starts(command, "vkQueueSubmit"))
+  if (starts_with(command, "vkCmd") or starts_with(command, "vkQueueSubmit"))
     Option(usize).Some { value = 0 }
-  else if (starts(command, "vkBind") and ends(command, "Memory"))
+  else if (starts_with(command, "vkBind") and ends_with(command, "Memory"))
     Option(usize).Some { value = 1 }
   else
     Option(usize).None;
@@ -238,7 +243,7 @@ registry_of (root: xml.Node) Registry = Registry {
 
 is_version (node: xml.Node) bool = xml.tag(node) == "feature" and attr(node, "api") != "vulkansc";
 
-is_extension (node: xml.Node) bool = xml.tag(node) == "extension" and head(attr(node, "supported"), ",") == "vulkan";
+is_extension (node: xml.Node) bool = xml.tag(node) == "extension" and text.before(attr(node, "supported"), ",") == "vulkan";
 
 # `found` and what `source` adds, a version or an extension, the last found
 # first.
@@ -252,10 +257,10 @@ with_added (found: List(Added), source: xml.Node) List(Added) = list.fold(
   ),
 );
 
-section (root: xml.Node, name: Text) List(xml.Node) = match (xml.child(root, name)) {
-  Option(xml.Node).Some { value } => xml.children(value),
-  Option(xml.Node).None => list.empty(xml.Node),
-};
+section (root: xml.Node, name: Text) List(xml.Node) = option.unwrap_or(
+  option.map(xml.child(root, name), xml.children),
+  list.empty(xml.Node),
+);
 
 # A node's name, and none for one that Vulkan SC alone has.
 type_name (node: xml.Node) Text =
@@ -271,16 +276,10 @@ command_name (node: xml.Node) Text = match (xml.child(node, "proto")) {
   Option(xml.Node).None => "",
 };
 
-attr (node: xml.Node, name: Text) Text = match (xml.attribute(node, name)) {
-  Option(Text).Some { value } => value,
-  Option(Text).None => "",
-};
+attr (node: xml.Node, name: Text) Text = option.unwrap_or(xml.attribute(node, name), "");
 
 # The text of the child named `name`.
-inner (node: xml.Node, name: Text) Text = match (xml.child(node, name)) {
-  Option(xml.Node).Some { value } => xml.content(value),
-  Option(xml.Node).None => "",
-};
+inner (node: xml.Node, name: Text) Text = option.unwrap_or(option.map(xml.child(node, name), xml.content), "");
 
 # The type named `name`, or the one it is another name for.
 type_of (registry: Registry, name: Text) Option(xml.Node) = match (list.find(registry.types, lambda (it: Named) => it.name == name)) {
@@ -303,7 +302,7 @@ kind_of (registry: Registry, name: Text) Kind =
     Kind.Void
   else if (name == "VkBool32")
     Kind.Bool
-  else if (name == "VkDeviceAddress" or starts(name, "VkDeviceOrHostAddress"))
+  else if (name == "VkDeviceAddress" or starts_with(name, "VkDeviceOrHostAddress"))
     Kind.Address
   else if (scalar(name) != "")
     Kind.Scalar { volute = scalar(name) }
@@ -358,10 +357,13 @@ constant_value (registry: Registry, name: Text) Text = match (list.find(own(regi
 constants = "API Constants";
 
 # What is in the block that `group` has of its own.
-own (registry: Registry, group: Text) List(xml.Node) = match (list.find(xml.children(registry.root), lambda (node: xml.Node) => xml.tag(node) == "enums" and attr(node, "name") == group)) {
-  Option(xml.Node).Some { value } => xml.children(value),
-  Option(xml.Node).None => list.empty(xml.Node),
-};
+own (registry: Registry, group: Text) List(xml.Node) = option.unwrap_or(
+  option.map(
+    list.find(xml.children(registry.root), lambda (node: xml.Node) => xml.tag(node) == "enums" and attr(node, "name") == group),
+    xml.children,
+  ),
+  list.empty(xml.Node),
+);
 
 #
 # Fields: the members of a record and the parameters of a command
@@ -395,18 +397,18 @@ Field = struct {
 field_of (owner: Text, node: xml.Node) Field = (
   declared = trimmed(written(xml.children(node), false));
   len = if (attr(node, "altlen") != "") attr(node, "altlen") else attr(node, "len");
-  counted = if (starts(len, "null-terminated") or ends(len, ",1")) "" else head(len, ",");
+  counted = if (starts_with(len, "null-terminated") or ends_with(len, ",1")) "" else text.before(len, ",");
   Field {
     owner = owner,
     c_name = inner(node, "name"),
     type = inner(node, "type"),
     declared = declared,
-    pointers = count_of(declared.bytes, 42, 0, 0),
+    pointers = span.fold(declared.bytes, 0, lambda (count: usize, byte: u8) => if (byte == 42) count + 1 else count),
     length = length_of(written(xml.children(node), true)),
-    count = trimmed(head(counted, "/")),
-    divisor = trimmed(tail(counted, "/")),
+    count = trimmed(text.before(counted, "/")),
+    divisor = trimmed(text.after(counted, "/")),
     is_terminated = contains(len, "null-terminated"),
-    is_optional = starts(attr(node, "optional"), "true") or may_be_left_out(owner, inner(node, "name")),
+    is_optional = starts_with(attr(node, "optional"), "true") or may_be_left_out(owner, inner(node, "name")),
     values = attr(node, "values"),
     selector = attr(node, "selector"),
     selection = attr(node, "selection"),
@@ -417,7 +419,7 @@ field_of (owner: Text, node: xml.Node) Field = (
 # 12, one row after another. The bits of a bit field are not a length.
 length_of (trailing: Text) Text = (
   rows = between(trailing, "[", "]");
-  columns = between(tail(trailing, "]"), "[", "]");
+  columns = between(text.after(trailing, "]"), "[", "]");
   if (columns == "") rows else fmt("{}", number(rows) * number(columns))
 );
 
@@ -454,9 +456,9 @@ field_name (field: Field) Text = (
       field.c_name,
       if (field.pointers == 0)
         0
-      else if (span.len(bytes) > 2 and bytes[0] == 112 and bytes[1] == 112 and is_upper(bytes[2]))
+      else if (span.len(bytes) > 2 and bytes[0] == 112 and bytes[1] == 112 and ascii.is_upper(bytes[2]))
         2
-      else if (span.len(bytes) > 1 and bytes[0] == 112 and is_upper(bytes[1]))
+      else if (span.len(bytes) > 1 and bytes[0] == 112 and ascii.is_upper(bytes[1]))
         1
       else
         0,
@@ -517,7 +519,7 @@ shape_of (registry: Registry, field: Field, siblings: List(Field)) Shape =
 # A `pNext` that is const is one the caller writes: the structs that are
 # bound of those that extend the record. One that is not is filled, and what
 # fills it is asked for by a function of its own.
-is_chain (registry: Registry, field: Field) bool = starts(field.declared, "const") and !list.is_empty(links(registry, field.owner));
+is_chain (registry: Registry, field: Field) bool = starts_with(field.declared, "const") and !list.is_empty(links(registry, field.owner));
 
 # The structs that go in the `pNext` of `record`, of those that are bound.
 links (registry: Registry, record: Text) List(Text) = list.map(
@@ -711,7 +713,7 @@ commands (registry: Registry) List(Command) = list.reversed(
 
 # The structs that a command fills through the `pNext` of the one it gives.
 filled (registry: Registry, command: Command) List(Text) = match (output_of(registry, command.params)) {
-  Output.One { made } => if (list.any(members(registry, made.type), lambda (member: Field) => member.c_name == "pNext" and !starts(member.declared, "const"))) links(registry, canonical(registry, made.type)) else list.empty(Text),
+  Output.One { made } => if (list.any(members(registry, made.type), lambda (member: Field) => member.c_name == "pNext" and !starts_with(member.declared, "const"))) links(registry, canonical(registry, made.type)) else list.empty(Text),
   _ => list.empty(Text),
 };
 
@@ -732,7 +734,7 @@ output_of (registry: Registry, params: List(Field)) Output = match (list.find(pa
 };
 
 is_made (registry: Registry, param: Field) bool =
-  param.pointers == 1 and !starts(param.declared, "const") and match (kind_of(registry, param.type)) {
+  param.pointers == 1 and !starts_with(param.declared, "const") and match (kind_of(registry, param.type)) {
     Kind.Handle => true,
     Kind.Record => true,
     Kind.Void => is_name(param.count),
@@ -808,7 +810,7 @@ command_problems (registry: Registry, command: Command) Text = (
       each(
         list.keep(
           inputs,
-          lambda (param: Field) => (param.pointers > 0 and !starts(param.declared, "const")) or (!param.is_optional and is_left_out(shape_of(registry, param, inputs))),
+          lambda (param: Field) => (param.pointers > 0 and !starts_with(param.declared, "const")) or (!param.is_optional and is_left_out(shape_of(registry, param, inputs))),
         ),
         lambda (param: Field) => fmt("{}: {} has no Volute\n", command.c_name, param.c_name),
       ),
@@ -1062,9 +1064,9 @@ number_name (node: xml.Node) Text = lower(drop(attr(node, "name"), 3));
 number_text (value: Text) Text =
   if (value == "(~0ULL)")
     "18446744073709551615"
-  else if (starts(value, "(~"))
+  else if (starts_with(value, "(~"))
     fmt("{}", 4294967295 - number(between(value, "~", "U")))
-  else if (ends(value, "F") or ends(value, "f"))
+  else if (ends_with(value, "F") or ends_with(value, "f"))
     part(value, 0, text.len(value) - 1)
   else
     value;
@@ -1404,10 +1406,10 @@ enum_code (name: Text, cases: List(EnumCase)) Text = fmt(
 # The case that an enum in C is, of those in `cases`.
 tag_of [T: Type] (cases: List(T), value: Text) Text = if (list.length(cases) > 1) fmt("{}->tag", value) else "0";
 
-field_named (all: List(Field), c_name: Text) Field = match (list.find(all, lambda (field: Field) => field.c_name == c_name)) {
-  Option(Field).Some { value } => value,
-  Option(Field).None => no_field,
-};
+field_named (all: List(Field), c_name: Text) Field = option.unwrap_or(
+  list.find(all, lambda (field: Field) => field.c_name == c_name),
+  no_field,
+);
 
 mirror_field (shape: Shape, name: Text) Text = match (shape) {
   Shape.Fixed { element, length } => fmt("    {} {}[{}];\n", mirror_type(arc.get(element)), name, length),
@@ -1807,7 +1809,7 @@ objects_code (registry: Registry, command: Command, made: Field, target: Text) T
 object_code (registry: Registry, command: Command, made: Field, handle: Text) Text = (
   made_type = canonical(registry, made.type);
   parent_type = match (type_of(registry, made_type)) {
-    Option(xml.Node).Some { value } => head(attr(value, "parent"), ","),
+    Option(xml.Node).Some { value } => text.before(attr(value, "parent"), ","),
     Option(xml.Node).None => "",
   };
   parent = parent_text(registry, command, parent_type);
@@ -1850,10 +1852,7 @@ indented (lines: Text) Text = each(split_lines(lines), lambda (line: Text) => fm
 
 dedented (lines: Text) Text = each(split_lines(lines), lambda (line: Text) => fmt("{}\n", drop(line, 4)));
 
-split_lines (lines: Text) List(Text) = list.reversed(lines_from(list.empty(Text), lines));
-
-# `found` and the lines of `rest`, the last found first.
-lines_from (found: List(Text), rest: Text) List(Text) = if (text.len(rest) == 0) found else lines_from(list.cons(head(rest, "\n"), found), tail(rest, "\n"));
+split_lines (lines: Text) List(Text) = list.of(text.lines(lines));
 
 is_in (names: List(Text), name: Text) bool = list.any(names, lambda (it: Text) => it == name);
 
@@ -1875,110 +1874,34 @@ Placed = struct { written: Text, next: usize };
 # The same, with a comma between one and the next.
 separated [T: Type] (items: List(T), f: Fn (item: T) Text) Text = joined(list.map(items, f), ", ");
 
-# The texts one after another, with `separator` between one and the next. How
-# long they are together is known before any is written, so the room for them
-# is made once.
-joined (texts: List(Text), separator: Text) Text = text_of(
-  list.fold(
-    texts,
-    room(list.fold(texts, 0, lambda (sum: usize, it: Text) => sum + text.len(it) + text.len(separator))),
-    lambda (out: Out, it: Text) => put_all(if (out.len == 0) out else put_all(out, separator.bytes, 0), it.bytes, 0),
-  ),
-);
+# The texts one after another, with `separator` between one and the next.
+joined (texts: List(Text), separator: Text) Text = text.joined(list.to_span(texts), separator);
 
-# Bytes written into room that was made for them.
-Out = struct { bytes: Span(u8), len: usize };
+between (it: Text, open: Text, close: Text) Text = trimmed(text.before(text.after(it, open), close));
 
-room (count: usize) Out = Out { bytes = span.alloc(count, 0), len = 0 };
-
-put (out: Out, byte: u8) Out = match (out) {
-  Out { bytes, len } => Out { bytes = span.set(bytes, len, byte), len = len + 1 },
+# `it` with `new` where `old` first is.
+replaced (it: Text, old: Text, new: Text) Text = match (text.find(it, old)) {
+  Option(usize).Some { value } => text.join([part(it, 0, value), new, drop(it, value + text.len(old))]),
+  Option(usize).None => it,
 };
 
-put_all (out: Out, bytes: Span(u8), index: usize) Out = if (index >= span.len(bytes)) out else put_all(put(out, bytes[index]), bytes, index + 1);
-
-text_of (out: Out) Text = Text { bytes = span.subspan(out.bytes, 0, out.len) };
-
-drop (it: Text, count: usize) Text = Text { bytes = span.subspan(it.bytes, count, span.len(it.bytes) - count) };
-
-part (it: Text, start: usize, end: usize) Text = Text { bytes = span.subspan(it.bytes, start, end - start) };
-
-starts (it: Text, prefix: Text) bool = text.len(it) >= text.len(prefix) and part(it, 0, text.len(prefix)) == prefix;
-
-ends (it: Text, suffix: Text) bool = text.len(it) >= text.len(suffix) and drop(it, text.len(it) - text.len(suffix)) == suffix;
-
-# Where `wanted` first is in `it`, from `at` on, or the length of `it`.
-found_at (it: Text, wanted: Text, at: usize) usize =
-  if (at + text.len(wanted) > text.len(it))
-    text.len(it)
-  else if (part(it, at, at + text.len(wanted)) == wanted)
-    at
-  else
-    found_at(it, wanted, at + 1);
-
-contains (it: Text, wanted: Text) bool = found_at(it, wanted, 0) < text.len(it);
-
-# What is before the first `separator`, and what is after it.
-head (it: Text, separator: Text) Text = part(it, 0, found_at(it, separator, 0));
-
-tail (it: Text, separator: Text) Text = (
-  at = found_at(it, separator, 0);
-  if (at >= text.len(it)) "" else drop(it, at + text.len(separator))
-);
-
-between (it: Text, open: Text, close: Text) Text = trimmed(head(tail(it, open), close));
-
-replaced (it: Text, old: Text, new: Text) Text = (
-  at = found_at(it, old, 0);
-  if (at >= text.len(it)) it else text.join([part(it, 0, at), new, drop(it, at + text.len(old))])
-);
-
-trimmed (it: Text) Text = (
-  start = spaces_end(it.bytes, 0);
-  part(it, start, spaces_start(it.bytes, text.len(it), start))
-);
-
-spaces_end (bytes: Span(u8), at: usize) usize = if (at < span.len(bytes) and bytes[at] <= 32) spaces_end(bytes, at + 1) else at;
-
-spaces_start (bytes: Span(u8), end: usize, start: usize) usize = if (end > start and bytes[end - 1] <= 32) spaces_start(bytes, end - 1, start) else end;
-
-count_of (bytes: Span(u8), byte: u8, index: usize, count: usize) usize = if (index >= span.len(bytes)) count else count_of(bytes, byte, index + 1, if (bytes[index] == byte) count + 1 else count);
-
-is_upper (byte: u8) bool = byte >= 65 and byte <= 90;
-
-is_lower (byte: u8) bool = byte >= 97 and byte <= 122;
-
-is_digit (byte: u8) bool = byte >= 48 and byte <= 57;
-
-is_number (it: Text) bool = text.len(it) > 0 and all_bytes(it.bytes, is_digit, 0);
+is_number (it: Text) bool = text.len(it) > 0 and span.all(it.bytes, ascii.is_digit);
 
 # Whether `it` is one name, as against a path or a sum.
-is_name (it: Text) bool = text.len(it) > 0 and all_bytes(it.bytes, lambda (byte: u8) => is_upper(byte) or is_lower(byte) or is_digit(byte) or byte == 95, 0);
-
-all_bytes (bytes: Span(u8), wanted: Fn (byte: u8) bool, index: usize) bool =
-  if (index >= span.len(bytes))
-    true
-  else if (wanted(bytes[index]))
-    all_bytes(bytes, wanted, index + 1)
-  else
-    false;
-
-lower (it: Text) Text = text_of(lower_from(room(text.len(it)), it.bytes, 0));
+is_name (it: Text) bool = text.len(it) > 0 and span.all(it.bytes, lambda (byte: u8) => ascii.is_letter(byte) or ascii.is_digit(byte) or byte == 95);
 
 # `depthStencil` as `DepthStencil`.
-capitalized (it: Text) Text = text_of(put_all(put(room(text.len(it)), if (is_lower(it.bytes[0])) it.bytes[0] - 32 else it.bytes[0]), drop(it, 1).bytes, 0));
-
-lower_from (out: Out, bytes: Span(u8), index: usize) Out = if (index >= span.len(bytes)) out else lower_from(put(out, if (is_upper(bytes[index])) bytes[index] + 32 else bytes[index]), bytes, index + 1);
+capitalized (it: Text) Text = text.concat(upper(part(it, 0, 1)), drop(it, 1));
 
 # `maxImageDimension2D` as `max_image_dimension_2d`: no more than an
 # underscore to a letter.
-snake (name: Text) Text = text_of(snake_from(room(2 * text.len(name)), name.bytes, 0));
+snake (name: Text) Text = text.built(snake_from(text.builder(2 * text.len(name)), name.bytes, 0));
 
-snake_from (out: Out, bytes: Span(u8), index: usize) Out =
+snake_from (out: text.Builder, bytes: Span(u8), index: usize) text.Builder =
   if (index >= span.len(bytes))
     out
   else snake_from(
-    put(if (starts_word(bytes, index)) put(out, 95) else out, if (is_upper(bytes[index])) bytes[index] + 32 else bytes[index]),
+    text.put(if (starts_word(bytes, index)) text.put(out, 95) else out, ascii.lower(bytes[index])),
     bytes,
     index + 1,
   );
@@ -1988,29 +1911,19 @@ snake_from (out: Out, bytes: Span(u8), index: usize) Out =
 starts_word (bytes: Span(u8), index: usize) bool =
   if (index == 0)
     false
-  else if (is_lower(bytes[index - 1]))
-    is_upper(bytes[index]) or is_digit(bytes[index])
+  else if (ascii.is_lower(bytes[index - 1]))
+    ascii.is_upper(bytes[index]) or ascii.is_digit(bytes[index])
   else
-    is_upper(bytes[index]) and index + 1 < span.len(bytes) and is_lower(bytes[index + 1]);
+    ascii.is_upper(bytes[index]) and index + 1 < span.len(bytes) and ascii.is_lower(bytes[index + 1]);
 
 # A number as the registry writes one: `12`, `-7`, `0x1F`.
 number (it: Text) i64 =
-  if (starts(it, "-"))
+  if (starts_with(it, "-"))
     0 - number(drop(it, 1))
-  else if (starts(it, "0x"))
-    digits(it.bytes, 2, 16, 0)
+  else if (starts_with(it, "0x"))
+    i64(option.unwrap(text.parse_base(drop(it, 2), 16)))
   else
-    digits(it.bytes, 0, 10, 0);
-
-digits (bytes: Span(u8), index: usize, base: i64, value: i64) i64 = if (index >= span.len(bytes)) value else digits(bytes, index + 1, base, value * base + digit(bytes[index]));
-
-digit (byte: u8) i64 =
-  if (is_digit(byte))
-    i64(byte) - 48
-  else if (is_lower(byte))
-    i64(byte) - 87
-  else
-    i64(byte) - 55;
+    i64(option.unwrap(text.parse_base(it, 10)));
 
 read_input = extern Fn () {IO} Text from "volute_runtime__read_input";
 

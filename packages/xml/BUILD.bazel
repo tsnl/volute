@@ -10,5 +10,4 @@ volute_library(
     name = "xml",
     srcs = glob(["src/**/*.volute"]),
     visibility = ["//visibility:public"],
-    deps = ["//packages/list"],
 )

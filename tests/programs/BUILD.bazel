@@ -60,12 +60,7 @@ DEPS = {
         "//packages/tensor",
     ],
     "trmc_forced_unwind_drops_partial_chain_zero_leaks/01": [":guard"],
-    "effects/03": ["//packages/list"],
-    "list/01": ["//packages/list"],
-    "xml/01": [
-        "//packages/list",
-        "//packages/xml",
-    ],
+    "xml/01": ["//packages/xml"],
 }
 
 # The files a program includes.

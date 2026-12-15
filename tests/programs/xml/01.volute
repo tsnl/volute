@@ -1,7 +1,7 @@
 # XML read into a tree: elements, attributes, text and what stands for it.
 
 import {
-  list
+  std.list
   xml
 }
 

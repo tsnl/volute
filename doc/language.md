@@ -941,17 +941,13 @@ program's are the `deps` of its `volute_binary`:
 volute_library(
     name = "xml",
     srcs = glob(["src/**/*.volute"]),
-    deps = ["//packages/list"],
 )
 
-volute_test(
-    name = "xml_test",
-    src = "tests/xml.volute",
-    out = "tests/xml.out",
-    deps = [
-        ":xml",
-        "//packages/list",
-    ],
+volute_binary(
+    name = "write_module",
+    src = "generate.volute",
+    entry = "module",
+    deps = ["//packages/xml"],
 )
 ```
 
