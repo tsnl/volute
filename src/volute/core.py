@@ -617,3 +617,279 @@ INTRINSIC_UNARY: Mapping[str, vocab.UnaryOperator] = {
     "not": "!",
     "bit_not": "~",
 }
+
+UNARY_OPERATIONS = {
+    (operator, operand): UnaryOperation(operator, operand)
+    for operand in SCALARS.values()
+    for operator in vocab.UNARY_OPERATORS
+    if vocab.unary_result(operator, operand) is not None
+}
+
+CONVERSIONS = {
+    (source, target): Conversion(source, target)
+    for source in vocab.NUMBERS
+    for target in vocab.NUMBERS
+}
+
+
+def apply_primitive(primitive: Primitive, arguments: tuple[Value, ...]) -> Value:
+    """A builtin applied. With only its first arguments, as a generic
+    intrinsic has once its square pack is inferred, it waits for the rest."""
+    forced = tuple(force(a) for a in arguments)
+    if len(forced) < primitive_arity(primitive):
+        return PrimValue(primitive, forced)
+    match primitive, forced:
+        case TypeFormer(name="And"), (left, right):
+            if is_unit(left):
+                return right
+            if is_unit(right):
+                return left
+            return PrimValue(primitive, (left, right))
+        case TypeFormer(), _:
+            return PrimValue(primitive, forced)
+        case BinaryOperation(), (Lit() as left, Lit() as right):
+            return fold_binary(primitive, left, right)
+        case UnaryOperation(), (Lit() as operand,):
+            return fold_unary(primitive, operand)
+        case Conversion(source=source, target=target), (Lit(value=value),):
+            assert isinstance(value, int | float)
+            return Lit(convert_number(value, source, target), target)
+        case Supplied(), _:
+            folded = fold_intrinsic(primitive, forced)
+            if folded is not None:
+                return folded
+            if not any(is_neutral(a) for a in forced):
+                raise StaticTrap(f"{primitive.name} cannot run while compiling")
+        case _:
+            pass
+    return NApp(PrimValue(primitive, ()), forced)
+
+
+def is_neutral(value: Value) -> bool:
+    value = force(value)
+    match value:
+        case NVar() | NApp() | NField() | NIf() | NMatch() | NSame() | MetaValue():
+            return True
+        case MakeValue(fields=fields):
+            return any(is_neutral(f) for f in fields)
+        case PrimValue(arguments=arguments):
+            return any(is_neutral(a) for a in arguments)
+        case _:
+            return False
+
+
+def fold_intrinsic(primitive: Supplied, arguments: tuple[Value, ...]) -> Value | None:
+    """What an intrinsic gives when its arguments are known, for the few
+    that can run while compiling."""
+    match primitive.name, arguments:
+        case "phantom", (a_type, value):
+            return MakeValue(
+                PrimValue(TYPE_PRIMITIVES["Phantom"], (a_type, value)), 0, ()
+            )
+        case "arc_new", (_, _):
+            return PrimValue(primitive, arguments)
+        case "arc_get", (
+            _,
+            PrimValue(primitive=Supplied(name="arc_new"), arguments=(_, held)),
+        ):
+            return held
+        case "array_len", (_, length, _):
+            return length
+        case "array_fill", (element, Lit(value=int() as count) as length, value):
+            if count > vocab.MAX_ARRAY_LENGTH:
+                raise StaticTrap(
+                    f"array length {count} exceeds maximum {vocab.MAX_ARRAY_LENGTH}"
+                )
+            return MakeValue(array_type(element, length), 0, (value,) * count)
+        case "array_index", (_, _, MakeValue(fields=items), Lit(value=int() as at)):
+            if at >= len(items):
+                raise StaticTrap(f"index {at} is past the end of {len(items)} items")
+            return items[at]
+        case "type_kind" | "type_name" | "type_count", (type_,):
+            made = made_of(type_)
+            if made is None:
+                return None
+            match primitive.name:
+                case "type_kind":
+                    return Lit(made.kind, "usize")
+                case "type_name":
+                    return Lit(made.name.encode(), BYTES)
+                case _:
+                    return Lit(made.count, "usize")
+        case "type_part" | "type_part_name", (type_, Lit(value=int() as at)):
+            made = made_of(type_)
+            if made is None:
+                return None
+            if at >= len(made.parts):
+                raise StaticTrap(f"{describe(type_)} has no part {at}")
+            name, part = made.parts[at]
+            return part if primitive.name == "type_part" else Lit(name.encode(), BYTES)
+        case _:
+            return None
+
+
+@dataclass(frozen=True, slots=True)
+class MadeOf:
+    """What a type is made of, as `std.reflect` tells a program: the kind of
+    type it is, its name, how many elements or fields it has, and each
+    field's name and type. An array has one part, which every element is."""
+
+    kind: int
+    name: str
+    count: int
+    parts: tuple[tuple[str, Value], ...]
+
+
+# The kinds of type that `std.reflect` tells apart.
+A_NUMBER, AN_ARRAY, A_STRUCT, ANOTHER = range(4)
+
+
+def made_of(type_: Value) -> MadeOf | None:
+    """What a type is made of, or nothing while it is not yet known."""
+    match type_:
+        case PrimValue(primitive=TypeFormer(name=name), arguments=()) if (
+            name in SCALARS
+        ):
+            return MadeOf(A_NUMBER, name, 0, ())
+        case PrimValue(primitive=TypeFormer(name="Arr"), arguments=(element, length)):
+            match force(length):
+                case Lit(value=int() as count):
+                    return MadeOf(AN_ARRAY, "Arr", count, (("", element),))
+                case _:
+                    return None
+        case DataValue(node=Data(kind="struct", name=name)):
+            parts = tuple((decl.text, part) for decl, part, _ in field_types(type_, 0))
+            return MadeOf(A_STRUCT, name, len(parts), parts)
+        case _ if is_neutral(type_):
+            return None
+        case _:
+            return MadeOf(ANOTHER, describe(type_), 0, ())
+
+
+def fold_binary(primitive: BinaryOperation, left: Lit, right: Lit) -> Lit:
+    operator, operand = primitive.operator, primitive.operand
+    a, b = left.value, right.value
+    assert isinstance(a, int | float) and isinstance(b, int | float)
+    match operator:
+        case "==":
+            return Lit(a == b, "bool")
+        case "!=":
+            return Lit(a != b, "bool")
+        case "<":
+            return Lit(a < b, "bool")
+        case "<=":
+            return Lit(a <= b, "bool")
+        case ">":
+            return Lit(a > b, "bool")
+        case ">=":
+            return Lit(a >= b, "bool")
+        case _:
+            pass
+    if operand in vocab.FLOATS:
+        return Lit(round_float(float_arithmetic(operator, a, b), operand), operand)
+    assert isinstance(a, int) and isinstance(b, int)
+    return Lit(
+        wrap_integer(integer_arithmetic(operator, a, b, operand), operand), operand
+    )
+
+
+def float_arithmetic(operator: vocab.BinaryOperator, a: float, b: float) -> float:
+    match operator:
+        case "+":
+            return a + b
+        case "-":
+            return a - b
+        case "*":
+            return a * b
+        case "/":
+            if b == 0:
+                if a == 0 or math.isnan(a):
+                    return math.nan
+                return math.copysign(math.inf, a) * math.copysign(1.0, b)
+            return a / b
+        case _:
+            raise InternalError(f"no float operator {operator}")
+
+
+def integer_arithmetic(
+    operator: vocab.BinaryOperator, a: int, b: int, operand: vocab.PrimitiveType
+) -> int:
+    bits = vocab.INT_BITS[operand]
+    match operator:
+        case "+":
+            return a + b
+        case "-":
+            return a - b
+        case "*":
+            return a * b
+        case "/" | "%":
+            low, _ = vocab.limits(operand)
+            if b == 0:
+                raise StaticTrap("division by zero")
+            if a == low and b == -1:
+                raise StaticTrap(f"{a} / -1 does not fit {operand}")
+            quotient = abs(a) // abs(b) * (1 if (a < 0) == (b < 0) else -1)
+            return quotient if operator == "/" else a - quotient * b
+        case "&":
+            return a & b
+        case "|":
+            return a | b
+        case "^":
+            return a ^ b
+        case "<<":
+            return a << (b % bits)
+        case ">>":
+            return a >> (b % bits)
+        case _:
+            raise InternalError(f"no integer operator {operator}")
+
+
+def fold_unary(primitive: UnaryOperation, operand: Lit) -> Lit:
+    value, type_ = operand.value, primitive.operand
+    match primitive.operator, value:
+        case "!", bool():
+            return Lit(not value, "bool")
+        case "~", int():
+            return Lit(wrap_integer(-value - 1, type_), type_)
+        case "-", float():
+            return Lit(-value, type_)
+        case "-", int():
+            return Lit(wrap_integer(-value, type_), type_)
+        case _:
+            raise InternalError(f"no {primitive.operator} of {describe(operand)}")
+
+
+def wrap_integer(value: int, type_: vocab.PrimitiveType) -> int:
+    bits = vocab.INT_BITS[type_]
+    value &= (1 << bits) - 1
+    if type_ in vocab.SIGNED and value >= 1 << (bits - 1):
+        value -= 1 << bits
+    return value
+
+
+def round_float(value: float, type_: vocab.PrimitiveType) -> float:
+    if type_ == "f64":
+        return value
+    try:
+        return struct.unpack("<f", struct.pack("<f", value))[0]
+    except OverflowError:
+        return math.copysign(math.inf, value)
+
+
+def convert_number(
+    value: int | float, source: vocab.PrimitiveType, target: vocab.PrimitiveType
+) -> int | float:
+    """As the machine converts: an integer keeps its low bits, and a float
+    becomes the nearest integer toward zero that fits."""
+    if target in vocab.FLOATS:
+        return round_float(float(value), target)
+    if source in vocab.FLOATS:
+        low, high = vocab.limits(target)
+        if math.isnan(value):
+            return 0
+        if value <= low:
+            return low
+        if value >= high:
+            return high
+        return int(value)
+    return wrap_integer(int(value), target)

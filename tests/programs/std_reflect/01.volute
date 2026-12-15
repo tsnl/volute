@@ -1,0 +1,42 @@
+# `std.reflect` says what a type is made of: a number by its name, an array
+# by its elements, and a struct by its fields and where each is in it.
+
+import {
+  std.list
+  std.reflect
+  std.reflect { Info, Field }
+}
+
+Vec3 = struct { x: f32, y: f32, z: f32 };
+
+Vertex = struct { position: Vec3, color: Arr(u8, 4), id: u16, weight: f64 };
+
+Marker = struct {};
+
+Shape = enum { Dot, Line { length: f32 } };
+
+main () {IO} = (
+  print(fmt("{} {}\n", shown(reflect.of(f32)), shown(reflect.of(bool))));
+  print(fmt("{} {}\n", shown(reflect.of(Arr(i64, 3))), shown(reflect.of(Arr(Vec3, 0)))));
+  print(fmt("{}\n", shown(reflect.of(Vec3))));
+  print(fmt("{}\n", shown(reflect.of(Vertex))));
+  print(fmt("{}\n", shown(reflect.of(Marker))));
+  print(fmt("{} {} {}\n", shown(reflect.of(Shape)), shown(reflect.of(Text)), shown(reflect.of(Arc(Vec3)))));
+  print(fmt("{} {}\n", reflect.size_of(Vertex), reflect.size_of(Arr(Vertex, 10))));
+  # A function asks of a type that it is given.
+  print(fmt("{}\n", shown(of_a(Vec3 { x = 1.0, y = 2.0, z = 3.0 }))))
+);
+
+of_a [T: Type] (_: T) Info = reflect.of(T);
+
+shown (info: Info) Text = match (info) {
+  Info.Number { name, size } => fmt("{}:{}", name, size),
+  Info.Array { element, count, size } => fmt("[{} of {}]:{}", count, shown(arc.get(element)), size),
+  Info.Struct { name, fields, size } => fmt(
+    "{} {{{} }}:{}",
+    name,
+    list.fold(fields, "", lambda (so_far: Text, field: Field) => fmt("{} {}@{} {}", so_far, field.name, field.offset, shown(field.info))),
+    size,
+  ),
+  Info.Other { size } => fmt("other:{}", size),
+};

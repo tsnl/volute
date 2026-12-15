@@ -1,0 +1,69 @@
+# What a type is made of, as a value that a program can look at: `of(T)`.
+
+export { Info, Field, of, size_of }
+
+import {
+  prelude.arc
+  prelude.core { phantom }
+  prelude.text { Text }
+  std.list
+  std.list { List }
+}
+
+#
+# Public API
+#
+# A number or `bool` by its name, an array by its elements, a struct by its
+# fields, and any other type by its size alone. A size is in bytes, as the
+# type is laid out in memory and as C lays it out.
+Info = enum {
+  Number { name: Text, size: usize },
+  Array { element: Arc(Info), count: usize, size: usize },
+  Struct { name: Text, fields: List(Field), size: usize },
+  Other { size: usize },
+};
+
+# A field of a struct, and how many bytes into the struct it is.
+Field = struct { name: Text, offset: usize, info: Info };
+
+# What `T` is made of.
+of (T: Type) Info =
+  if (kind_of(T) == 0)
+    Info.Number { name = Text { bytes = name_of(T) }, size = size_of(T) }
+  else if (kind_of(T) == 1)
+    Info.Array { element = arc.new(of(part_of(T, 0))), count = count_of(T), size = size_of(T) }
+  else if (kind_of(T) == 2)
+    Info.Struct { name = Text { bytes = name_of(T) }, fields = fields_from(T, 0, phantom), size = size_of(T) }
+  else
+    Info.Other { size = size_of(T) };
+
+# How many bytes a `T` takes.
+size_of = intrinsic Pi (T: Type) usize from "size_of";
+
+#
+# What the compiler says of a type
+#
+# The fields of `T` from the one at `index` on. `index` is in a type, which
+# makes it known while compiling, as the field it asks for must be.
+fields_from (T: Type, index: usize, _: Phantom(index)) List(Field) =
+  if (index >= count_of(T))
+    list.empty(Field)
+  else list.cons(
+    Field { name = Text { bytes = part_name(T, index) }, offset = offset_of(T, index), info = of(part_of(T, index)) },
+    fields_from(T, index + 1, phantom),
+  );
+
+# 0 for a number or `bool`, 1 for an array, 2 for a struct, 3 for any other.
+kind_of = intrinsic Pi (T: Type) usize from "type_kind";
+
+name_of = intrinsic Pi (T: Type) Span(u8) from "type_name";
+
+# How many elements an array has, or fields a struct.
+count_of = intrinsic Pi (T: Type) usize from "type_count";
+
+# The type of an array's elements, or of a struct's field at `index`.
+part_of = intrinsic Pi (T: Type, index: usize) Type from "type_part";
+
+part_name = intrinsic Pi (T: Type, index: usize) Span(u8) from "type_part_name";
+
+offset_of = intrinsic Pi (T: Type, index: usize) usize from "offset_of";

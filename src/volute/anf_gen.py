@@ -866,6 +866,23 @@ class FnLowerer:
             case "span_empty":
                 assert dst is not None
                 self.emit(ConstBytes(dst, b""))
+            case "size_of":
+                assert dst is not None and node.of is not None
+                self.emit(ConstScalar(dst, self.layout_of(node.of).size))
+            case "offset_of":
+                assert dst is not None and node.of is not None
+                match self.layout_of(node.of).case_offsets, all_args:
+                    case (offsets,), (tir.Const(value=int() as at),) if at < len(
+                        offsets
+                    ):
+                        self.emit(ConstScalar(dst, offsets[at]))
+                    case _:
+                        raise UserError(
+                            self.loc,
+                            "missing-field",
+                            f"{tir.describe(node.of)} is no struct with a field"
+                            " at the index asked",
+                        )
             case "span_alloc":
                 assert dst is not None and isinstance(node.type, mono.BuiltinType)
                 count = self._lower_sized(all_args[0])

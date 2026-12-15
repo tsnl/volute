@@ -79,6 +79,286 @@ def specialize(program: core.Program) -> Program:
     )
 
 
+@dataclass(frozen=True)
+class Program:
+    functions: tuple[Function, ...]
+    externs: tuple[Extern, ...]
+    config: vocab.BuildConfig
+
+
+def cases_of(type_: DataType) -> tuple[CaseDecl, ...]:
+    return tuple(type_.decl.cases)
+
+
+def case_fields_of(type_: DataType, tag: int) -> tuple[FieldDecl, ...]:
+    return type_.decl.cases[tag].fields
+
+
+def describe(type_: Type) -> str:
+    match type_:
+        case PrimitiveType(name=name):
+            return name
+        case DataType(decl=decl):
+            return decl.name
+        case ArrayType(element=element, length=length):
+            return f"Arr({describe(element)}, {length})"
+        case BuiltinType(name=name, target=target):
+            return f"{name}({describe(target)})"
+
+
+#
+# Types
+#
+
+
+@dataclass(frozen=True)
+class PrimitiveType:
+    name: vocab.PrimitiveType
+
+
+@dataclass(frozen=True)
+class FieldDecl:
+    name: str
+    type: Type
+
+
+@dataclass(frozen=True)
+class CaseDecl:
+    name: str
+    tag: int
+    fields: tuple[FieldDecl, ...]
+
+
+@dataclass(eq=False)
+class DataDecl:
+    """A struct (one case), an enum, a handle the host owns (no case), or
+    the functions of one type that are passed as values (a case for each).
+    The cases are written after the type is first named, since a type may
+    hold itself through an `Arc`."""
+
+    name: str
+    kind: Literal["struct", "enum", "extern", "closure"]
+    loc: Loc
+    cases: list[CaseDecl] = field(default_factory=list)
+    # For a closure: the function that calls a value of this type.
+    apply: Function | None = None
+
+
+@dataclass(frozen=True)
+class DataType:
+    decl: DataDecl
+
+
+@dataclass(frozen=True)
+class ArrayType:
+    element: Type
+    length: int
+
+
+type BuiltinName = Literal["Arc", "Span", "Ptr", "Cont"]
+
+
+@dataclass(frozen=True)
+class BuiltinType:
+    """`Arc(T)`, `Span(T)`, `Ptr(T)` or `Cont(T)`: a type the compiler lays out."""
+
+    name: BuiltinName
+    target: Type
+
+
+type Type = PrimitiveType | DataType | ArrayType | BuiltinType
+
+BOOL = PrimitiveType("bool")
+INT32 = PrimitiveType("i32")
+USIZE = PrimitiveType("usize")
+UNIT = PrimitiveType("unit")
+NEVER = PrimitiveType("never")
+BYTES = BuiltinType("Span", PrimitiveType("u8"))
+
+
+#
+# Expressions
+#
+
+
+@dataclass(frozen=True)
+class Const:
+    value: bool | int | float | bytes | None
+    type: PrimitiveType | BuiltinType
+
+
+@dataclass(frozen=True)
+class Local:
+    id: int
+    name: str
+    type: Type
+
+
+@dataclass(frozen=True)
+class Var:
+    local: Local
+    init: Expr
+    rest: Expr
+    type: Type
+
+
+@dataclass(frozen=True)
+class Seq:
+    first: Expr
+    rest: Expr
+    type: Type
+
+
+@dataclass(frozen=True)
+class If:
+    condition: Expr
+    then: Expr
+    otherwise: Expr
+    type: Type
+
+
+@dataclass(frozen=True)
+class Field:
+    """Read field `index` of case `tag` (`tag=0` for structs) on `receiver`."""
+
+    receiver: Expr
+    tag: int
+    index: int
+    type: Type
+
+
+@dataclass(frozen=True)
+class Tag:
+    """Read the discriminant tag of a multi-case data value."""
+
+    subject: Expr
+    type: Type = field(default=INT32, init=False)
+
+
+@dataclass(frozen=True)
+class Array:
+    elements: tuple[Expr, ...]
+    type: ArrayType
+
+
+@dataclass(frozen=True)
+class Build:
+    """Construct a data value (`tag=0` for structs), its fields in order."""
+
+    tag: int
+    fields: tuple[tuple[int, Expr], ...]
+    type: DataType
+
+
+@dataclass(frozen=True)
+class Convert:
+    value: Expr
+    type: PrimitiveType
+
+
+@dataclass(frozen=True)
+class Unary:
+    operator: vocab.UnaryOperator
+    operand: Expr
+    type: Type
+
+
+@dataclass(frozen=True)
+class Binary:
+    operator: vocab.BinaryOperator
+    left: Expr
+    right: Expr
+    type: Type
+
+
+@dataclass(frozen=True)
+class Intrinsic:
+    """An operation the compiler supplies, by the name the prelude binds.
+    One that asks how a type is laid out says which type in `of`."""
+
+    name: str
+    arguments: tuple[Expr, ...]
+    type: Type
+    of: Type | None = None
+
+
+@dataclass(frozen=True)
+class Call:
+    """A call of a copy or of an extern, by its name."""
+
+    callee: str
+    arguments: tuple[Expr, ...]
+    type: Type
+
+
+@dataclass(frozen=True)
+class Await:
+    """Suspend the running task and call `callee` with `arguments` and then
+    the task's continuation, which is resumed with a value of `type`."""
+
+    callee: str
+    arguments: tuple[Expr, ...]
+    type: Type
+
+
+type Expr = (
+    Const
+    | Local
+    | Var
+    | Seq
+    | If
+    | Field
+    | Tag
+    | Array
+    | Build
+    | Convert
+    | Unary
+    | Binary
+    | Intrinsic
+    | Call
+    | Await
+)
+
+EXPRS = (
+    Const,
+    Local,
+    Var,
+    Seq,
+    If,
+    Field,
+    Tag,
+    Array,
+    Build,
+    Convert,
+    Unary,
+    Binary,
+    Intrinsic,
+    Call,
+    Await,
+)
+
+
+@dataclass(eq=False)
+class Function:
+    """A copy. Its parameters are locals 0 to n - 1."""
+
+    name: str
+    params: tuple[Local, ...]
+    result: Type
+    loc: Loc
+    body: Expr | None = None
+    export: str | None = None
+
+
+@dataclass(frozen=True)
+class Extern:
+    name: str
+    link_name: str
+    loc: Loc
+    params: tuple[Type, ...]
+    result: Type
+
+
 #
 # Copies
 #
@@ -1096,6 +1376,8 @@ class Body:
         match primitive:
             case core.Conversion(target=target):
                 return Convert(passed[0], PrimitiveType(target))
+            case core.Supplied(name="size_of" | "offset_of" as name, is_intrinsic=True):
+                return self.laid_out(name, raw, type_)
             case core.Supplied(name=name, is_intrinsic=True):
                 return self.intrinsic(name, passed, type_)
             case core.Supplied():
@@ -1132,6 +1414,24 @@ class Body:
                 return Var(held, value, Array((held,) * length, type_), type_)
             case _:
                 return Intrinsic(name, operands, type_)
+
+    def laid_out(
+        self, name: str, known: tuple[core.Value, ...] | None, type_: Type
+    ) -> Expr:
+        """How big a type is, or where its field at an index is: what the
+        next pass, which lays types out, is left to say."""
+        match tuple(core.force(value) for value in known or ()):
+            case (asked,):
+                return Intrinsic(name, (), type_, self.specializer.type_of(asked))
+            case (asked, core.Lit(value=int() as index)):
+                of = self.specializer.type_of(asked)
+                return Intrinsic(name, (Const(index, USIZE),), type_, of)
+            case _:
+                raise UserError(
+                    self.loc,
+                    "not-comptime",
+                    f"what {name} is asked must be known while compiling",
+                )
 
     def await_(
         self, function: Residual, arguments: tuple[core.Term, ...], env: core.Env
