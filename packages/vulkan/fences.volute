@@ -13,14 +13,14 @@ import {
 main () {IO} = (
   gpu = open();
   commands = recorded(gpu);
-  fence = check(vulkan.create_fence(gpu.device, vulkan.FenceCreateInfo { flags = vulkan.none() }));
+  fence = unsignalled(gpu);
   frames = span.build(100, lambda (_: usize) {IO} => frame(gpu, commands, fence));
   first = frames[0];
   last = frames[span.len(frames) - 1];
   print(fmt("the fence held what each frame ran until it was reset: {}\n", span.all(frames, lambda (it: Held) => it.after_wait == it.while_run and it.while_run > it.fence)));
   print(fmt("the queue holds as many after the last frame as after the first: {}\n", last.queue == first.queue));
   print(fmt("the fence holds as many after the last frame as after the first: {}\n", last.fence == first.fence));
-  submitted(gpu, commands, check(vulkan.create_fence(gpu.device, vulkan.FenceCreateInfo { flags = vulkan.none() })))
+  submitted(gpu, commands, unsignalled(gpu))
 );
 
 # How many objects the fence holds while its frame runs and once it is waited
@@ -51,6 +51,8 @@ submitted (gpu: Gpu, commands: vulkan.CommandBuffer, fence: vulkan.Fence) {IO} =
     Option(vulkan.Fence).Some { value = fence },
   ),
 );
+
+unsignalled (gpu: Gpu) {IO} vulkan.Fence = check(vulkan.create_fence(gpu.device, vulkan.FenceCreateInfo { flags = vulkan.none() }));
 
 # How many objects the bridge has a handle hold: what it was made from, and
 # what it was handed.
