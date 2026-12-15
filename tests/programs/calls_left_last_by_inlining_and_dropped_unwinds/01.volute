@@ -1,0 +1,27 @@
+Cell = struct { v: i64 };
+
+add_one (x: i64, k: Cont(i64)) {IO} = cont.resume(k, x + 1);
+
+wide (a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64) {IO} i64 = (
+  v = await add_one(a);
+  print(fmt("{} {} {} {}\n", v, b + c, d + e, f + g));
+  v
+);
+
+forward (a: i64) {IO} i64 = wide(a, a * 3, 2, 3, 4, 5, 6);
+
+narrow (a: i64) {IO} i64 =
+  if (a > 100)
+    narrow(a - 1) - a
+  else (
+    cell = arc.new(Cell { v = 3 });
+    r = forward(a);
+    r + arc.get(cell).v - 3
+  );
+
+main () {IO} = task.start(
+  lambda () {IO} => print(fmt("{} {}\n", narrow(wide(1, 2, 3, 4, 5, 6, 7)), narrow(8))),
+  task.default_stack_size,
+):run();
+
+run = task.run;

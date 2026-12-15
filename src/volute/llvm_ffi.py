@@ -224,7 +224,7 @@ class FfiEmitter:
         return wrapper_name
 
     def emit_runner(self, main_fn: anf.Function) -> None:
-        runner = ir.Function(self.rt.module, ir.FunctionType(VOID, []), "volute_run")
+        runner = self.rt.define(ir.FunctionType(VOID, []), "volute_run")
         b = ir.IRBuilder(runner.append_basic_block("entry"))
         target = self.rt.funcs[main_fn.name]
         if main_fn.ret_slot is not None:
@@ -243,10 +243,8 @@ class FfiEmitter:
         b.ret_void()
 
     def _emit_result_drop(self, main_fn: anf.Function) -> ir.Function:
-        drop = ir.Function(
-            self.rt.module,
-            ir.FunctionType(VOID, [PTR]),
-            f"{self.rt.names[main_fn.name]}_result_drop",
+        drop = self.rt.define(
+            ir.FunctionType(VOID, [PTR]), f"{self.rt.names[main_fn.name]}_result_drop"
         )
         b = ir.IRBuilder(drop.append_basic_block("entry"))
         if main_fn.ret_slot is None:

@@ -57,10 +57,8 @@ class RcEmitter:
         and can be unwound through."""
         made = self.helpers.setdefault(kind, {})
         if key not in made:
-            fn = ir.Function(
-                self.rt.module,
-                ir.FunctionType(VOID, params),
-                f"volute_{kind}_{len(made)}",
+            fn = self.rt.define(
+                ir.FunctionType(VOID, params), f"volute_{kind}_{len(made)}"
             )
             fn.linkage = "internal"
             fn.attributes.add("uwtable")
