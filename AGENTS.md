@@ -175,3 +175,11 @@ All advice applies to both Python and Volute unless explicitly specified or inap
         )
         print(file)
     ```
+
+## Changing the Parser
+
+-   Zed builds the grammar from the parser at `rev` in `editors/zed/extension.toml`, which names a commit on
+    `main`. A pull request that changes `tree-sitter-volute/src` cannot move it, since its own commit is not on
+    `main` yet. Once it lands, run `bazelisk run //editors/zed:pin_grammar` and open a pull request with the new
+    `rev`. Until then Zed parses with the old grammar, and a highlight query that names a token the old grammar
+    lacks does not load.
