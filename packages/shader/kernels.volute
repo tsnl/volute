@@ -38,7 +38,9 @@ written () {IO} = span.each(
 Named = struct { name: Text, shader: Shader };
 
 # max(a x + b, 0) on a grid of 4 rows of 3, `a` one number a row, `b` one in
-# all and `x` one a place; the sums of 5 rows of 3; particles moved.
+# all and `x` one a place; the sums of 5 rows of 3; particles moved; places
+# picked; the table's functions; sums in a loop that holds a branch; and
+# squares.
 kernels (device: Subgroups) Span(Named) = (
   each = View { offset = 0, pitch = array.span([the(u32, 3), 1]) };
   array.span(
@@ -57,6 +59,7 @@ kernels (device: Subgroups) Span(Named) = (
       Named { name = "picked", shader = shader.compute(Picking, [64, 1], device, picked) },
       Named { name = "functions", shader = shader.compute(Checking, [1, 1], device, functions) },
       Named { name = "summed", shader = shader.compute(Summing, [64, 1], device, summed) },
+      Named { name = "square", shader = shader.compute(Squaring, [64, 1], device, square) },
     ],
   )
 );
@@ -378,12 +381,12 @@ squares (gpu: Gpu, values: Span(f32)) Span(f32) = trust(
     ran = run(
       gpu,
       result.unwrap(graph_vulkan.pipelines(gpu)),
-      shader.compute(Squaring, [the(u32, 64), 1], device, square),
+      kernels(device)[6].shader,
       flat(array.span([address_words(gpu, source, u32(count)), address_words(gpu, target, u32(count))])),
       u32((count + 63) / 64),
       array.span([source, target]),
     );
-    span.map(check(vulkan.read_memory_u32(gpu.device, ran.held[1].memory, 0, count)), math.f32_of_bits)
+    span.map(read_back(gpu, ran, 1, count).words, math.f32_of_bits)
   ),
 );
 

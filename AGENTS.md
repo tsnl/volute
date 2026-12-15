@@ -127,12 +127,14 @@ library (the prelude and `std`), and the packages listed in its `deps`:
     `graph.cpu`, with slopes in `graph.grad` and shapes in `graph.shape`.
 -   `packages/graph_vulkan` (`//packages/graph_vulkan`, GPU tests `features_test`, `numbers_test` and `picture_test`) — a program
     of `graph` run on Vulkan, its kernels written as SPIR-V by `graph_vulkan.spirv`, the features and extensions a
-    device is opened with by `graph_vulkan.features`, and triangles drawn by the operator of `graph_vulkan.raster`.
+    device is opened with by `graph_vulkan.features`, triangles drawn by the operator of `graph_vulkan.raster`, and
+    the shaders of `shader` dispatched through `Pipelines`, which makes each one's pipeline once.
 -   `packages/shader` (`//packages/shader`, docs in `doc/shader.md`) — shaders as values: the graph of what a GPU
     program works out, built by the host as it runs: its nodes in `shader.nodes`, the table of functions of numbers
     in `shader.functions`, a region for each value in `shader.schedule`, and a scheduled compute stage written as
     SPIR-V by `shader.spirv` (manual GPU tests `written_test`, which checks doc/shader.md's kernels with
-    `spirv_check`, and `kernels_test`, which runs them).
+    `spirv_check`, `compute_test`, which runs them through `graph_vulkan`, and `square_test`, which squares
+    numbers as `vulkan`'s GLSL kernel did).
 -   `packages/images` (`//packages/images`) — reads and writes pictures over `stb_image` and `stb_image_write`, and
     makes their mip levels over `stb_image_resize2` (`codecs.c`, `@stb`).
 -   `packages/bcn` (`//packages/bcn`) — encodes pictures as BC1, BC3, BC4 and BC5 blocks over `stb_dxt`
@@ -150,8 +152,8 @@ library (the prelude and `std`), and the packages listed in its `deps`:
 -   `packages/vulkan` (`//packages/vulkan`, docs in `doc/vulkan.md`) — Vulkan C API bindings generated from Khronos
     `vk.xml` by a Volute program (`generate.volute`, driven by `generate.py` via `//packages/vulkan:generate`), C
     bridge (`bridge.c`, `bridge.h`, generated `commands.c` over `@volk` and `@vulkan_headers`), driverless registry
-    test (`values_test`), driver test of what a fence holds (`fences_test`), and GPU apps (`compute`,
-    `picture_copied`, `picture_drawn`, `picture_traced` with SPIR-V shaders under `app/shaders/`).
+    test (`values_test`), driver test of what a fence holds (`fences_test`), and GPU apps (`picture_copied`,
+    `picture_drawn`, `picture_traced` with SPIR-V shaders under `app/shaders/`).
 -   `packages/spirv_check` (`//packages/spirv_check`, for tests, GPU test `spirv_check_test`) — checks a SPIR-V
     module with SPIRV-Tools' validator, for Vulkan 1.3 with scalar block layout (`validator.c`, `@spirv_tools`).
 

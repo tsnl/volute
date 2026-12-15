@@ -4,9 +4,10 @@
 is Vulkan as its C API has it: the same objects, commands and structs, under
 the same names, in Volute's values. It is written from `vk.xml`, the registry
 that Vulkan is specified in, by a Volute program.
-`packages/vulkan/app/compute.volute` uses it to square numbers on the GPU, and
-`packages/vulkan/app/picture.volute` to draw a triangle, to trace rays at the
-same one, and to copy a picture.
+`packages/vulkan/app/picture.volute` uses it to draw a triangle, to trace rays
+at the same one, and to copy a picture, and `graph_vulkan` to run the compute
+shaders that `shader` builds, as `packages/shader/kernels.volute` does to
+square numbers on the GPU.
 
 - [From C to Volute](#from-c-to-volute)
 - [What extends a record](#what-extends-a-record)
@@ -221,17 +222,16 @@ done, and describing has no effect.
 Most of what a GPU is for has no effect either. The squares of some numbers
 are the same on every run, and a program that asks for them should not have to
 carry `{IO}` all the way up. `trust` is where that is said, once, around the
-commands that work them out:
+commands that work them out, as `packages/shader/kernels.volute` says it:
 
 ```volute
-squares (gpu: Gpu, kernel: Kernel, values: Span(f32)) Span(f32) = trust(
-  lambda () => (
+squares (gpu: Gpu, values: Span(f32)) Span(f32) = trust(
+  lambda () {IO} => (
     count = span.len(values);
-    source = host_buffer(gpu, count);
-    target = host_buffer(gpu, count);
-    check(vulkan.write_memory_f32(gpu.device, source.memory, 0, values));
-    run(gpu, kernel, source, target, count);
-    check(vulkan.read_memory_f32(gpu.device, target.memory, 0, count))
+    source = filled_buffer(gpu, words_of(values));
+    target = filled_buffer(gpu, span.alloc(count, the(u32, 0)));
+    ran = run(gpu, …, array.span([source, target]));
+    span.map(read_back(gpu, ran, 1, count).words, math.f32_of_bits)
   ),
 );
 ```
@@ -462,7 +462,6 @@ Bazel downloads the Vulkan headers and volk. A program needs a Vulkan loader
 and a driver where it runs, and no more:
 
 ```sh
-bazelisk run //packages/vulkan:compute
 bazelisk run //packages/vulkan:picture_drawn
 bazelisk test $(bazelisk query 'attr(tags, "\bgpu\b", tests(//packages/vulkan/...)) except attr(tags, "\brays\b", tests(//...))')
 bazelisk test $(bazelisk query 'attr(tags, "\brays\b", tests(//packages/vulkan/...))')
@@ -495,7 +494,10 @@ it looks at what the module has of the registry.
 
 The shaders of the picture are in `packages/vulkan/app/shaders`, with the
 SPIR-V that `glslc --target-env=vulkan1.3 triangle.vert -o triangle.vert.spv`
-and its like make of them.
+and its like make of them. A compute shader is Volute, not GLSL: `shader`
+builds it and `graph_vulkan` runs it, as
+`bazelisk test //packages/shader:compute_test //packages/shader:square_test`
+does (doc/shader.md).
 
 The Khronos validation layer checks every command, and so checks the bridge:
 name it in `enabled_layer_names`, or set
