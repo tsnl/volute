@@ -3,7 +3,7 @@
 export { is_ok, unwrap, unwrap_or, map, map_error, then, all }
 
 import {
-  prelude.core { Option, Result, trap }
+  prelude.core { Result, trap }
   std.span
 }
 
@@ -50,10 +50,15 @@ then [T: Type, U: Type, Why: Type, E: Type] (
 };
 
 # The value of each of `items`, or the first error among them.
-all [T: Type, Why: Type] (items: Span(Result(T, Why))) Result(Span(T), Why) = match (span.find(items, lambda (it: Result(T, Why)) => !is_ok(it))) {
-  Option(Result(T, Why)).Some { value } => match (value) {
+all [T: Type, Why: Type] (items: Span(Result(T, Why))) Result(Span(T), Why) = all_from(items, 0);
+
+#
+# By index
+#
+all_from [T: Type, Why: Type] (items: Span(Result(T, Why)), index: usize) Result(Span(T), Why) =
+  if (index >= span.len(items))
+    Result(Span(T), Why).Ok { value = span.map(items, unwrap) }
+  else match (items[index]) {
+    Result(T, Why).Ok => all_from(items, index + 1),
     Result(T, Why).Err { error } => Result(Span(T), Why).Err { error = error },
-    Result(T, Why).Ok => trap(),
-  },
-  Option(Result(T, Why)).None => Result(Span(T), Why).Ok { value = span.map(items, unwrap) },
-};
+  };
