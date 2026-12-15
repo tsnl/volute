@@ -198,7 +198,11 @@ def model(buffer: bytes, starts: list[int], lengths: list[int]) -> Json:
 
 
 def accessor(
-    view: int, start: int, component_type: int, count: int, kind: str
+    view: int,
+    start: int,
+    component_type: int,
+    count: int,
+    kind: str,
 ) -> dict[str, Json]:
     return {
         "bufferView": view,
