@@ -6,7 +6,7 @@ insertion, TRMC `$into` specialization, and static ownership verification.
 """
 
 import struct
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Never
 
@@ -695,6 +695,73 @@ class FnLowerer:
             return
         self.emit(IndexLoad(dst, src, idx, elem_lay.size, recv_ty.length))
 
+    def _lower_bytes_of(self, value: mono.Expr, byte: mono.Type, dst: int) -> None:
+        """A fresh span of the bytes that `value` is in memory: each part
+        of it that holds no padding, copied to its place among zeros."""
+        size = self.layout_of(value.type).size
+        parts = tuple(self._unpadded_parts(value.type, 0))
+        src = self._lower_ref(value, "$plain")
+        if src is None:
+            self.emit(ConstBytes(dst, b""))
+            return
+        image = self.new_value_local("$bytes", mono.ArrayType(byte, size))
+        self.emit(InitBytes(image, bytes(size)))
+        placed = tuple((at, self._projected(src, at, part)) for at, part in parts)
+        self.emit(Assemble(image, None, placed))
+        self.emit(ArrayToSpan(dst, image, size, self.lowerer.span_id_of(byte)))
+
+    def _projected(self, src: int, at: int, part: mono.Type) -> int:
+        """A local holding the part of type `part` that is `at` bytes into `src`."""
+        lid = self.new_value_local("$part", part)
+        self.emit(Project(lid, src, at))
+        return lid
+
+    def _unpadded_parts(
+        self, type_: mono.Type, at: int
+    ) -> Iterator[tuple[int, mono.Type]]:
+        """The parts of a value that hold no padding, each by where it is:
+        the whole value, where it holds none."""
+        size = self.layout_of(type_).size
+        if self._held_bytes(type_) == size:
+            if size:
+                yield at, type_
+            return
+        match type_:
+            case mono.ArrayType(element=element, length=length):
+                stride = self.layout_of(element).size
+                for index in range(length):
+                    yield from self._unpadded_parts(element, at + index * stride)
+            case mono.DataType():
+                offsets = self.layout_of(type_).case_offsets[0]
+                for declared, offset in zip(
+                    mono.case_fields_of(type_, 0), offsets, strict=True
+                ):
+                    yield from self._unpadded_parts(declared.type, at + offset)
+            case _:
+                pass
+
+    def _held_bytes(self, type_: mono.Type) -> int:
+        """How many of the bytes of a value of `type_` hold it: all but its
+        padding. Only a number or `bool`, or an array or a struct of them,
+        has bytes that a program may read."""
+        match type_:
+            case mono.PrimitiveType():
+                return self.layout_of(type_).size
+            case mono.ArrayType(element=element, length=length):
+                return length * self._held_bytes(element)
+            case mono.DataType(decl=mono.DataDecl(kind="struct")):
+                return sum(
+                    self._held_bytes(declared.type)
+                    for declared in mono.case_fields_of(type_, 0)
+                )
+            case _:
+                raise UserError(
+                    self.loc,
+                    "invalid-conversion",
+                    "bytes_of reads a number or `bool`, or an array or a"
+                    f" struct of them, not {mono.describe(type_)}",
+                )
+
     def _lower_tag(self, subject: mono.Expr, dst: int) -> None:
         lay = self.layout_of(subject.type)
         if not lay.has_tag:
@@ -883,6 +950,9 @@ class FnLowerer:
                             f"{mono.describe(node.of)} is no struct with a field"
                             " at the index asked",
                         )
+            case "bytes_of":
+                assert dst is not None and isinstance(node.type, mono.BuiltinType)
+                self._lower_bytes_of(all_args[0], node.type.target, dst)
             case "span_alloc":
                 assert dst is not None and isinstance(node.type, mono.BuiltinType)
                 count = self._lower_sized(all_args[0])

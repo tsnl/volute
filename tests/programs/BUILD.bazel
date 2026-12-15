@@ -80,6 +80,7 @@ ARGS = {
 # A program that must not compile, by the error that the compiler stops it with.
 ERRORS = {
     "std_reflect/04": "missing-field",
+    "std_reflect/05": "invalid-conversion",
 }
 
 # A program prints exactly its .out file and leaks nothing, or, without one,

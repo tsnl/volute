@@ -11,6 +11,7 @@ export {
   part_name,
   offset_of,
   index_of,
+  bytes_of,
 }
 
 import {
@@ -69,6 +70,10 @@ offset_of = intrinsic Fn (T: Type, index: usize) usize from "offset_of";
 # The index of a struct's field named `name`, worked out while compiling: a
 # type that has no such field is a `missing-field` error.
 index_of = intrinsic Fn (T: Type, name: Text) usize from "type_index_of";
+
+# The `size_of(T)` bytes that `it` is in memory, as C lays it out, where `T`
+# is a number or `bool`, or an array or a struct of them. Padding is zero.
+bytes_of = intrinsic Fn [T: Type] (it: T) Span(u8) from "bytes_of";
 
 #
 # What the compiler says of a type

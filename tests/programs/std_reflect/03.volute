@@ -1,0 +1,30 @@
+# `reflect.bytes_of` gives the bytes that a value is in memory: each field is
+# where `reflect.offset_of` says, and the padding between is zero.
+
+import {
+  std.math { f32_bits }
+  std.reflect
+  std.span
+  std.text
+}
+
+Given = struct { address: u64, position: Arr(f32, 3) };
+
+Flagged = struct { on: bool, count: u32 };
+
+main () {IO} = (
+  given = Given { address = 81985529216486895, position = [1.0, -2.0, 0.5] };
+  bytes = reflect.bytes_of(given);
+  print(fmt("{} {}\n", span.len(bytes), reflect.size_of(Given)));
+  address = reflect.offset_of(Given, 0);
+  print(fmt("{}\n", number(bytes, address, 8) == given.address));
+  position = reflect.offset_of(Given, 1);
+  print(fmt("{} {} {}\n", number(bytes, position, 4) == u64(f32_bits(given.position[0])), number(bytes, position + 4, 4) == u64(f32_bits(given.position[1])), number(bytes, position + 8, 4) == u64(f32_bits(given.position[2]))));
+  print(fmt("{}\n", number(bytes, position + 12, span.len(bytes) - position - 12)));
+  flagged = reflect.bytes_of(Flagged { on = true, count = 258 });
+  print(fmt("{}: {}\n", reflect.offset_of(Flagged, 1), text.joined(span.map(flagged, lambda (byte: u8) => fmt("{}", byte)), " ")));
+  print(fmt("{} {}\n", span.len(reflect.bytes_of(the(f32, 1.0))), number(reflect.bytes_of(the(f32, 1.0)), 0, 4) == u64(f32_bits(1.0))))
+);
+
+# The number that `count` bytes from `at` are, least significant first.
+number (bytes: Span(u8), at: usize, count: usize) u64 = if (count == 0) 0 else u64(bytes[at]) | number(bytes, at + 1, count - 1) << 8;
