@@ -213,6 +213,7 @@ LP_TY = ir.LiteralStructType([PTR, I32])
 # LLVM refuses a `musttail` call it cannot make in constant stack, where a
 # `tail` call quietly becomes an ordinary one.
 MUST_TAIL = "musttail"
+NO_TAIL = "notail"
 
 
 class VoluteFunction(ir.Function):
@@ -267,6 +268,8 @@ class Emitter:
     extern_names: set[str] = field(default_factory=set)
     never_callees: set[str] = field(default_factory=set)
     calm_callees: set[str] = field(default_factory=set)
+    win64_slots: dict[str, int] = field(default_factory=dict)
+    win64_pad: dict[str, int] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.module = ir.Module(name="volute")
@@ -275,6 +278,8 @@ class Emitter:
             (self.program.config.os, self.program.config.arch)
         ]
         self.names = symbol_names(self.program)
+        if self.program.config.os == "windows" and self.program.config.arch == "x86_64":
+            self.win64_slots, self.win64_pad = win64_tail_plan(self.program)
         for fn in self.program.functions:
             if fn.ret_slot is not None:
                 self.aggregate_results.add(fn.name)
@@ -316,6 +321,7 @@ class Emitter:
                     if decl.storage == "scalar"
                     else agg_param_type(decl.layout)
                 )
+            params.extend([I64] * self.win64_pad.get(fn.name, 0))
             ret = llvm_return(fn.result_scalar)
             ir_fn = VoluteFunction(
                 self.module, ir.FunctionType(ret, params), self.names[fn.name]
@@ -783,7 +789,8 @@ class Emitter:
         args: list[ir.Value] = []
         if not body_layout.zero_size:
             args.append(load_packed_value(b, fn.args[0], body_layout))
-        b.call(target, args, cconv=cconv)
+        self.pad_win64_args(entry_fn, args)
+        b.call(target, args, cconv=cconv, tail=self.non_tail_marker(entry_fn))
         b.ret_void()
         return fn
 
@@ -805,10 +812,29 @@ class Emitter:
             for lay, off in zip(arg_layouts, offsets, strict=True)
         ]
         call_args.append(cont_ptr)
+        self.pad_win64_args(callee, call_args)
         target = self.funcs[callee]
-        b.call(target, call_args, cconv=target.calling_convention or None)
+        b.call(
+            target,
+            call_args,
+            cconv=target.calling_convention or None,
+            tail=self.non_tail_marker(callee),
+        )
         b.ret_void()
         return fn
+
+    def pad_win64_args(self, callee: str, values: list[ir.Value]) -> None:
+        pad = self.win64_pad.get(callee, 0)
+        if pad:
+            values.extend([I64(0)] * pad)
+
+    def can_musttail(self, caller: str, callee: str) -> bool:
+        if not self.win64_slots:
+            return True
+        return max(4, self.win64_slots[callee]) <= max(4, self.win64_slots[caller])
+
+    def non_tail_marker(self, callee: str) -> bool | str:
+        return NO_TAIL if self.win64_slots.get(callee, 0) > 4 else False
 
     def rc_helper(self, plan: mir.RcPlan, retain: bool) -> ir.Function:
         key = (plan, retain)
@@ -1796,10 +1822,14 @@ class FunctionEmitter:
         if callee in self.emitter.aggregate_results:
             assert dst is not None
             values.insert(0, self._slot(dst))
+        self.emitter.pad_win64_args(callee, values)
         target = self.emitter.funcs[callee]
         cconv = target.calling_convention or None
         if tail:
-            res = b.call(target, values, cconv=cconv, tail=MUST_TAIL)
+            if self.emitter.can_musttail(self.fn.name, callee):
+                res = b.call(target, values, cconv=cconv, tail=MUST_TAIL)
+            else:
+                res = b.call(target, values, cconv=cconv, tail=NO_TAIL)
             if self.fn.result_scalar is not None:
                 b.ret(res)
             else:
@@ -1808,7 +1838,12 @@ class FunctionEmitter:
         if not is_extern and callee not in self.emitter.calm_callees and live_rc:
             res = self._emit_unwindable_call(target, values, cconv, live_rc)
         else:
-            res = b.call(target, values, cconv=cconv)
+            res = b.call(
+                target,
+                values,
+                cconv=cconv,
+                tail=self.emitter.non_tail_marker(callee),
+            )
         if callee in self.emitter.never_callees:
             b.unreachable()
         elif dst is not None and callee not in self.emitter.aggregate_results:
@@ -1823,10 +1858,16 @@ class FunctionEmitter:
     ) -> None:
         self.b.store(NULL_PTR, self.allocas[dst], align=mir.PTR_SIZE)
         values = [self.allocas[dst], *self._marshal_call_args(args, is_extern=False)]
+        self.emitter.pad_win64_args(callee, values)
         target = self.emitter.funcs[callee]
         cconv = target.calling_convention or None
         if callee in self.emitter.calm_callees:
-            self.b.call(target, values, cconv=cconv)
+            self.b.call(
+                target,
+                values,
+                cconv=cconv,
+                tail=self.emitter.non_tail_marker(callee),
+            )
         else:
             self._emit_unwindable_call(target, values, cconv, (*live_rc, dst))
 
@@ -2111,11 +2152,108 @@ def llvm_return(vt: mir.ValType | None) -> ir.Type:
     return VOID if vt is None else SCALAR_LAYOUT[vt][0]
 
 
+def agg_param_slots(layout: mir.Layout) -> int:
+    word_bytes = min(layout.align, mir.PTR_SIZE)
+    assert layout.size > 0 and layout.size % word_bytes == 0
+    return layout.size // word_bytes
+
+
 def agg_param_type(layout: mir.Layout) -> ir.Type:
     """Word-chunked LLVM array type for passing aggregates by value across `tailcc`."""
     word_bytes = min(layout.align, mir.PTR_SIZE)
-    assert layout.size > 0 and layout.size % word_bytes == 0
-    return ir.ArrayType(ir.IntType(word_bytes * 8), layout.size // word_bytes)
+    return ir.ArrayType(ir.IntType(word_bytes * 8), agg_param_slots(layout))
+
+
+def win64_tail_plan(program: mir.Program) -> tuple[dict[str, int], dict[str, int]]:
+    """Plan Win64 `tailcc` slot counts and cyclic SCC padding.
+
+    LLVM's Win64 prologue cannot shift the return address for a `tailcc` callee
+    that takes more stack slots than its caller (`> 4` register slots). Padding
+    each multi-function tail-call cycle to its widest member keeps every cycle
+    a `musttail` jump in O(1) stack.
+    """
+    slots: dict[str, int] = {}
+    edges: dict[str, set[str]] = {}
+    for fn in program.functions:
+        if fn.export is not None:
+            continue
+        slots[fn.name] = win64_arg_slots(fn)
+        edges[fn.name] = tail_callees(fn.body)
+    pad: dict[str, int] = {}
+    for scc in strongly_connected_components(edges):
+        if len(scc) < 2:
+            continue
+        widest = max(slots[name] for name in scc)
+        if widest <= 4:
+            continue
+        for name in scc:
+            if slots[name] < widest:
+                pad[name] = widest - slots[name]
+                slots[name] = widest
+    return slots, pad
+
+
+def win64_arg_slots(fn: mir.Function) -> int:
+    total = 1 if fn.ret_slot is not None else 0
+    for pid in fn.param_locals:
+        decl = fn.locals[pid]
+        total += 1 if decl.storage == "scalar" else agg_param_slots(decl.layout)
+    return total
+
+
+def tail_callees(stmts: tuple[mir.Stmt, ...]) -> set[str]:
+    callees: set[str] = set()
+    for stmt in stmts:
+        match stmt:
+            case mir.TailCall(callee=callee):
+                callees.add(callee)
+            case mir.If(then=then, otherwise=otherwise):
+                callees.update(tail_callees(then))
+                callees.update(tail_callees(otherwise))
+            case _:
+                pass
+    return callees
+
+
+def strongly_connected_components(
+    edges: dict[str, set[str]],
+) -> list[list[str]]:
+    index_by_node: dict[str, int] = {}
+    lowlink: dict[str, int] = {}
+    on_stack: set[str] = set()
+    stack: list[str] = []
+    sccs: list[list[str]] = []
+    next_index = 0
+
+    def visit(node: str) -> None:
+        nonlocal next_index
+        index_by_node[node] = next_index
+        lowlink[node] = next_index
+        next_index += 1
+        stack.append(node)
+        on_stack.add(node)
+        for nxt in edges.get(node, ()):
+            if nxt not in edges:
+                continue
+            if nxt not in index_by_node:
+                visit(nxt)
+                lowlink[node] = min(lowlink[node], lowlink[nxt])
+            elif nxt in on_stack:
+                lowlink[node] = min(lowlink[node], index_by_node[nxt])
+        if lowlink[node] == index_by_node[node]:
+            component: list[str] = []
+            while True:
+                member = stack.pop()
+                on_stack.remove(member)
+                component.append(member)
+                if member == node:
+                    break
+            sccs.append(component)
+
+    for node in edges:
+        if node not in index_by_node:
+            visit(node)
+    return sccs
 
 
 def local_scalar(decl: mir.LocalDecl) -> tuple[ir.Type, int]:

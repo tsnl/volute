@@ -621,7 +621,9 @@ class BackendTests(unittest.TestCase):
             root = Path(directory)
             (root / "bad.bin").write_bytes(b"\xff\xfe")
             main_path = root / "main.volute"
-            main_path.write_text('main = λ () Text => include_str("bad.bin");')
+            main_path.write_text(
+                'main = λ () Text => include_str("bad.bin");', encoding="utf-8"
+            )
             with self.assertRaises(UserError) as raised:
                 parsed = parser.Parser().parse_program(
                     main_path, root / "src", vocab.build_config()
@@ -1740,6 +1742,35 @@ class BackendTests(unittest.TestCase):
         self.assertIn("musttail call tailcc i32", tail_ir)
         self.assertIn("musttail call tailcc void", tail_ir)
         self.assertNotIn(" tail call ", tail_ir)
+
+        # On Win64, a mutual tail-call cycle pads narrower members so both stay
+        # `musttail`, while an acyclic call to a wider (> 4 slots) callee drops
+        # `musttail` because Win64 SEH prologues cannot shift the return slot.
+        win64 = vocab.build_config("x86_64-w64-windows-gnu")
+        win64_tail_ir = llvm.emit(
+            compile_text(
+                textwrap.dedent("""\
+                    even = λ (n: i64, buf: Span(i64)) i64 =>
+                      if (n == 0) buf[0] else odd(n - 1, buf, 1, 2);
+
+                    odd = λ (n: i64, buf: Span(i64), a: i64, b: i64) i64 =>
+                      if (n == 0) a + b else even(n - 1, buf);
+
+                    entry = λ (n: i64) i64 => odd(n, span.alloc(1, the(i64, 0)), 1, 2);
+
+                    main = λ () i64 => entry(4);
+                    """),
+                win64,
+            )
+        ).ir
+        even_ir = win64_tail_ir.split('define internal tailcc i64 @"volute_even"')[
+            1
+        ].split("\n}\n")[0]
+        entry_ir = win64_tail_ir.split('define internal tailcc i64 @"volute_entry"')[
+            1
+        ].split("\n}\n")[0]
+        self.assertIn('musttail call tailcc i64 @"volute_odd"', even_ir)
+        self.assertIn('notail call tailcc i64 @"volute_odd"', entry_ir)
 
         # `extern struct` (`VoluteHostRef`) and `Option(ExternStruct)` round-trip via `_ffi.c`.
         ffi_prog = compile_text(

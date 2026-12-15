@@ -23,7 +23,9 @@ __all__: tuple[str, ...] = ()
 
 def main(program: str, *expectation: str) -> str | None:
     """What went wrong, or nothing."""
-    result = subprocess.run((program,), capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        (program,), capture_output=True, text=True, encoding="utf-8", check=False
+    )
     if expectation == ("--fails",):
         if result.returncode == 0:
             return f"{program} exited 0; it should fail"

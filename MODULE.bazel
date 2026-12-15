@@ -57,6 +57,13 @@ http_archive(
     url = WGPU_NATIVE_URL.format("macos-aarch64"),
 )
 
+http_archive(
+    name = "wgpu_native_windows_x86_64",
+    build_file = "//third_party:wgpu_native.BUILD",
+    sha256 = "d471e3614733c1d4ddd61bfd19868356477d0d37bf531bf8c6cb64a7f579bd2a",
+    url = WGPU_NATIVE_URL.format("windows-x86_64-gnu"),
+)
+
 # The tree-sitter command-line tool, which generates the parser in
 # tree-sitter-volute/src from its grammar.
 TREE_SITTER_CLI_URL = "https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.1/tree-sitter-cli-{}.zip"
@@ -80,4 +87,18 @@ http_archive(
     build_file_content = 'exports_files(["tree-sitter"])',
     sha256 = "6362cda144b6e45d92c739d4eafb7e3c322f0545b0b959b4f7ca7d53fb3300fa",
     url = TREE_SITTER_CLI_URL.format("macos-arm64"),
+)
+
+http_archive(
+    name = "tree_sitter_cli_windows_x86_64",
+    build_file_content = 'exports_files(["tree-sitter.exe"])',
+    sha256 = "de043e4c289efcef7981df99988300f23763befdeb36abf7c1898f080c478424",
+    url = TREE_SITTER_CLI_URL.format("windows-x64"),
+)
+
+http_archive(
+    name = "tree_sitter_cli_windows_aarch64",
+    build_file_content = 'exports_files(["tree-sitter.exe"])',
+    sha256 = "eadbb00c87c5a38f874eb92af593df7264635afefb455af3218bdb1c50123bad",
+    url = TREE_SITTER_CLI_URL.format("windows-arm64"),
 )

@@ -36,10 +36,13 @@ def main() -> None:
     ).stdout.strip()
     manifest = root / "editors" / "zed" / "extension.toml"
     text, count = re.subn(
-        r'^rev = "\w*"$', f'rev = "{rev}"', manifest.read_text(), flags=re.MULTILINE
+        r'^rev = "\w*"$',
+        f'rev = "{rev}"',
+        manifest.read_text(encoding="utf-8"),
+        flags=re.MULTILINE,
     )
     assert count == 1, manifest
-    manifest.write_text(text)
+    manifest.write_text(text, encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":

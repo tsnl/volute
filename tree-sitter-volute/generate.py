@@ -5,7 +5,6 @@
 from what the grammar generates.
 """
 
-import filecmp
 import os
 import subprocess
 import sys
@@ -59,7 +58,8 @@ def differences(generated: Path, committed: Path) -> list[str]:
         for name in names
         if not (generated / name).is_file()
         or not (committed / name).is_file()
-        or not filecmp.cmp(generated / name, committed / name, shallow=False)
+        or (generated / name).read_bytes().replace(b"\r\n", b"\n")
+        != (committed / name).read_bytes().replace(b"\r\n", b"\n")
     )
 
 

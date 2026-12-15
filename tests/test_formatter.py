@@ -432,7 +432,7 @@ class FormatterTests(unittest.TestCase):
 
             check_fail = run_cli(root, "format", "--check")
             self.assertEqual(check_fail.returncode, 1)
-            self.assertEqual(check_fail.stdout.strip(), "src/app.volute")
+            self.assertEqual(check_fail.stdout.strip(), str(Path("src/app.volute")))
             self.assertEqual(
                 source_file.read_text(encoding="utf-8"), "A=struct{x:i32};\n"
             )

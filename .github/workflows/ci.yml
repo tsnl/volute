@@ -17,19 +17,20 @@ jobs:
   tests:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       # How one target fares says little about the next.
       fail-fast: false
       matrix:
         include:
-          # The status the ruleset "Require CI on main" asks for, by this name.
-          - name: Complete correctness checks
+          - name: Tests on x86_64 Linux
             os: ubuntu-24.04
           - name: Tests on aarch64 Linux
             os: ubuntu-24.04-arm
           - name: Tests on aarch64 macOS
             os: macos-15
+          - name: Tests on x86_64 Windows
+            os: windows-2025
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -51,10 +52,11 @@ jobs:
         run: bazelisk test -c opt //tests/programs/... //examples/...
       - name: Run hello_world
         run: bazelisk run //examples:hello_world
-      # The runtime, context switches included, compiles for the other targets.
-      - name: Cross-compile the runtime
+      # Cross-compile the runtime and hello_world for the other targets,
+      # including aarch64 Windows which has no runner above.
+      - name: Cross-compile for other targets
         if: matrix.os == 'ubuntu-24.04'
         run: |
           for platform in linux_aarch64 macos_aarch64 windows_x86_64 windows_aarch64; do
-            bazelisk build --platforms=@llvm//platforms:$platform //volute/runtime
+            bazelisk build --platforms=@llvm//platforms:$platform //volute/runtime //examples:hello_world
           done
