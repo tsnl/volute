@@ -5,7 +5,7 @@
 # an infinity.
 
 import {
-  bvh { Ray, Hit, tested, single_sided, none, built, closest_here, occluded_here, brute_closest }
+  bvh { Ray, Hit, Cut, tested, single_sided, none, built, closest_here, occluded_here, brute_closest }
   std.span
 }
 
@@ -44,8 +44,6 @@ main () {IO} = (
 # Hits, compared
 #
 Scene = struct { positions: Span(f32), corners: Span(u32), flags: Span(u32) };
-
-Cut = Fn (triangle: u32, u: f32, v: f32) bool;
 
 # How many of `rays` hit; whether the walks find what testing each triangle
 # finds; whether each hit is where its `t`, `u` and `v` say; and whether

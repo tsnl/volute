@@ -1,4 +1,4 @@
-export { Slot, Triangle, Ray, Hit, tested, single_sided, none, Built, built, closest_here, occluded_here, brute_closest }
+export { Slot, Triangle, Ray, Hit, tested, single_sided, none, Built, built, closest_here, occluded_here, brute_closest, Cut }
 
 import {
   std.math
