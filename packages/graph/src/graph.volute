@@ -372,15 +372,10 @@ reshaped (it: Value, dims: Span(usize)) Value = (
   else if (dims == whole.shape)
     it
   else
-    node(Op.Reshape, span.only(it), dims, whole.kind)
+    viewed(Op.Reshape, it, dims)
 );
 
-transposed (it: Value, first: usize, second: usize) Value = node(
-  Op.Transpose { first = first, second = second },
-  span.only(it),
-  swapped(look(it).shape, first, second),
-  look(it).kind,
-);
+transposed (it: Value, first: usize, second: usize) Value = viewed(Op.Transpose { first = first, second = second }, it, swapped(look(it).shape, first, second));
 
 stretched (it: Value, dims: Span(usize)) Value = (
   whole = look(it);
@@ -389,12 +384,22 @@ stretched (it: Value, dims: Span(usize)) Value = (
   else if (broadcast(whole.shape, dims) != dims)
     trap()
   else
-    node(Op.Broadcast, span.only(it), dims, whole.kind)
+    viewed(Op.Broadcast, it, dims)
 );
 
 sliced (it: Value, axis: usize, start: usize, count: usize) Value = (
   whole = look(it);
-  if (axis >= span.len(whole.shape) or start + count > whole.shape[axis]) trap() else node(Op.Slice { axis = axis, start = start }, span.only(it), span.set(whole.shape, axis, count), whole.kind)
+  if (axis >= span.len(whole.shape) or start + count > whole.shape[axis]) trap() else viewed(Op.Slice { axis = axis, start = start }, it, span.set(whole.shape, axis, count))
+);
+
+# The numbers of `it`, placed otherwise by `op` in the shape `dims`. A fill
+# placed otherwise is a fill of the new shape.
+viewed (op: Op, it: Value, dims: Span(usize)) Value = (
+  whole = look(it);
+  match (whole.op) {
+    Op.Fill => node(whole.op, span.empty(), dims, whole.kind),
+    _ => node(op, span.only(it), dims, whole.kind),
+  }
 );
 
 # `value` at every place of the shape of `it`.
