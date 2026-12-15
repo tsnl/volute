@@ -936,7 +936,8 @@ Field = struct { name: Text, offset: usize, info: Info };
 
 A size and an offset are in bytes, as the type is laid out in memory, which is
 as C lays it out. A library that is given a type can so lay out a buffer of
-them, or name a struct's fields to a shader, as `graph` does:
+them, as `graph` does, or name a struct's fields to a shader, as
+`graph_vulkan.raster` does:
 
 ```volute
 Corner = struct { position: Arr(f32, 2), color: Arr(f32, 3) };
