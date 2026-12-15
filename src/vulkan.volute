@@ -1,0 +1,2112 @@
+export {
+  Flags,
+  none,
+  has,
+  absent,
+  only,
+  words,
+  make_api_version,
+  Outcome,
+  check,
+  write_memory_f32,
+  read_memory_f32,
+  Instance,
+  PhysicalDevice,
+  Device,
+  Queue,
+  Fence,
+  ShaderModule,
+  DescriptorSetLayout,
+  PipelineLayout,
+  PipelineCache,
+  Pipeline,
+  DescriptorPool,
+  DescriptorSet,
+  Buffer,
+  DeviceMemory,
+  CommandPool,
+  CommandBuffer,
+  Semaphore,
+  Sampler,
+  ImageView,
+  BufferView,
+  RenderPass,
+  Framebuffer,
+  Result,
+  success,
+  not_ready,
+  timeout,
+  event_set,
+  event_reset,
+  incomplete,
+  error_out_of_host_memory,
+  error_out_of_device_memory,
+  error_initialization_failed,
+  error_device_lost,
+  error_memory_map_failed,
+  error_layer_not_present,
+  error_extension_not_present,
+  error_feature_not_present,
+  error_incompatible_driver,
+  error_too_many_objects,
+  error_format_not_supported,
+  error_fragmented_pool,
+  error_unknown,
+  error_validation_failed,
+  error_out_of_pool_memory,
+  error_invalid_external_handle,
+  error_invalid_opaque_capture_address,
+  error_fragmentation,
+  pipeline_compile_required,
+  error_not_permitted,
+  PipelineBindPoint,
+  pipeline_bind_point_graphics,
+  pipeline_bind_point_compute,
+  StructureType,
+  structure_type_application_info,
+  structure_type_instance_create_info,
+  structure_type_device_queue_create_info,
+  structure_type_device_create_info,
+  structure_type_submit_info,
+  structure_type_memory_allocate_info,
+  structure_type_mapped_memory_range,
+  structure_type_bind_sparse_info,
+  structure_type_fence_create_info,
+  structure_type_semaphore_create_info,
+  structure_type_event_create_info,
+  structure_type_query_pool_create_info,
+  structure_type_buffer_create_info,
+  structure_type_buffer_view_create_info,
+  structure_type_image_create_info,
+  structure_type_image_view_create_info,
+  structure_type_shader_module_create_info,
+  structure_type_pipeline_cache_create_info,
+  structure_type_pipeline_shader_stage_create_info,
+  structure_type_pipeline_vertex_input_state_create_info,
+  structure_type_pipeline_input_assembly_state_create_info,
+  structure_type_pipeline_tessellation_state_create_info,
+  structure_type_pipeline_viewport_state_create_info,
+  structure_type_pipeline_rasterization_state_create_info,
+  structure_type_pipeline_multisample_state_create_info,
+  structure_type_pipeline_depth_stencil_state_create_info,
+  structure_type_pipeline_color_blend_state_create_info,
+  structure_type_pipeline_dynamic_state_create_info,
+  structure_type_graphics_pipeline_create_info,
+  structure_type_compute_pipeline_create_info,
+  structure_type_pipeline_layout_create_info,
+  structure_type_sampler_create_info,
+  structure_type_descriptor_set_layout_create_info,
+  structure_type_descriptor_pool_create_info,
+  structure_type_descriptor_set_allocate_info,
+  structure_type_write_descriptor_set,
+  structure_type_copy_descriptor_set,
+  structure_type_framebuffer_create_info,
+  structure_type_render_pass_create_info,
+  structure_type_command_pool_create_info,
+  structure_type_command_buffer_allocate_info,
+  structure_type_command_buffer_inheritance_info,
+  structure_type_command_buffer_begin_info,
+  structure_type_render_pass_begin_info,
+  structure_type_buffer_memory_barrier,
+  structure_type_image_memory_barrier,
+  structure_type_memory_barrier,
+  structure_type_loader_instance_create_info,
+  structure_type_loader_device_create_info,
+  structure_type_bind_buffer_memory_info,
+  structure_type_bind_image_memory_info,
+  structure_type_memory_dedicated_requirements,
+  structure_type_memory_dedicated_allocate_info,
+  structure_type_memory_allocate_flags_info,
+  structure_type_device_group_command_buffer_begin_info,
+  structure_type_device_group_submit_info,
+  structure_type_device_group_bind_sparse_info,
+  structure_type_bind_buffer_memory_device_group_info,
+  structure_type_bind_image_memory_device_group_info,
+  structure_type_physical_device_group_properties,
+  structure_type_device_group_device_create_info,
+  structure_type_buffer_memory_requirements_info_2,
+  structure_type_image_memory_requirements_info_2,
+  structure_type_image_sparse_memory_requirements_info_2,
+  structure_type_memory_requirements_2,
+  structure_type_sparse_image_memory_requirements_2,
+  structure_type_physical_device_features_2,
+  structure_type_physical_device_properties_2,
+  structure_type_format_properties_2,
+  structure_type_image_format_properties_2,
+  structure_type_physical_device_image_format_info_2,
+  structure_type_queue_family_properties_2,
+  structure_type_physical_device_memory_properties_2,
+  structure_type_sparse_image_format_properties_2,
+  structure_type_physical_device_sparse_image_format_info_2,
+  structure_type_image_view_usage_create_info,
+  structure_type_protected_submit_info,
+  structure_type_physical_device_protected_memory_features,
+  structure_type_physical_device_protected_memory_properties,
+  structure_type_device_queue_info_2,
+  structure_type_physical_device_external_image_format_info,
+  structure_type_external_image_format_properties,
+  structure_type_physical_device_external_buffer_info,
+  structure_type_external_buffer_properties,
+  structure_type_physical_device_id_properties,
+  structure_type_external_memory_buffer_create_info,
+  structure_type_external_memory_image_create_info,
+  structure_type_export_memory_allocate_info,
+  structure_type_physical_device_external_fence_info,
+  structure_type_external_fence_properties,
+  structure_type_export_fence_create_info,
+  structure_type_export_semaphore_create_info,
+  structure_type_physical_device_external_semaphore_info,
+  structure_type_external_semaphore_properties,
+  structure_type_physical_device_subgroup_properties,
+  structure_type_physical_device_16bit_storage_features,
+  structure_type_physical_device_variable_pointers_features,
+  structure_type_descriptor_update_template_create_info,
+  structure_type_physical_device_maintenance_3_properties,
+  structure_type_descriptor_set_layout_support,
+  structure_type_sampler_ycbcr_conversion_create_info,
+  structure_type_sampler_ycbcr_conversion_info,
+  structure_type_bind_image_plane_memory_info,
+  structure_type_image_plane_memory_requirements_info,
+  structure_type_physical_device_sampler_ycbcr_conversion_features,
+  structure_type_sampler_ycbcr_conversion_image_format_properties,
+  structure_type_device_group_render_pass_begin_info,
+  structure_type_physical_device_point_clipping_properties,
+  structure_type_render_pass_input_attachment_aspect_create_info,
+  structure_type_pipeline_tessellation_domain_origin_state_create_info,
+  structure_type_render_pass_multiview_create_info,
+  structure_type_physical_device_multiview_features,
+  structure_type_physical_device_multiview_properties,
+  structure_type_physical_device_shader_draw_parameters_features,
+  structure_type_physical_device_driver_properties,
+  structure_type_physical_device_vulkan_1_1_features,
+  structure_type_physical_device_vulkan_1_1_properties,
+  structure_type_physical_device_vulkan_1_2_features,
+  structure_type_physical_device_vulkan_1_2_properties,
+  structure_type_image_format_list_create_info,
+  structure_type_physical_device_vulkan_memory_model_features,
+  structure_type_physical_device_host_query_reset_features,
+  structure_type_physical_device_timeline_semaphore_features,
+  structure_type_physical_device_timeline_semaphore_properties,
+  structure_type_semaphore_type_create_info,
+  structure_type_timeline_semaphore_submit_info,
+  structure_type_semaphore_wait_info,
+  structure_type_semaphore_signal_info,
+  structure_type_physical_device_buffer_device_address_features,
+  structure_type_buffer_device_address_info,
+  structure_type_buffer_opaque_capture_address_create_info,
+  structure_type_memory_opaque_capture_address_allocate_info,
+  structure_type_device_memory_opaque_capture_address_info,
+  structure_type_physical_device_8bit_storage_features,
+  structure_type_physical_device_shader_atomic_int64_features,
+  structure_type_physical_device_shader_float16_int8_features,
+  structure_type_physical_device_float_controls_properties,
+  structure_type_descriptor_set_layout_binding_flags_create_info,
+  structure_type_physical_device_descriptor_indexing_features,
+  structure_type_physical_device_descriptor_indexing_properties,
+  structure_type_descriptor_set_variable_descriptor_count_allocate_info,
+  structure_type_descriptor_set_variable_descriptor_count_layout_support,
+  structure_type_physical_device_scalar_block_layout_features,
+  structure_type_physical_device_sampler_filter_minmax_properties,
+  structure_type_sampler_reduction_mode_create_info,
+  structure_type_physical_device_uniform_buffer_standard_layout_features,
+  structure_type_physical_device_shader_subgroup_extended_types_features,
+  structure_type_attachment_description_2,
+  structure_type_attachment_reference_2,
+  structure_type_subpass_description_2,
+  structure_type_subpass_dependency_2,
+  structure_type_render_pass_create_info_2,
+  structure_type_subpass_begin_info,
+  structure_type_subpass_end_info,
+  structure_type_physical_device_depth_stencil_resolve_properties,
+  structure_type_subpass_description_depth_stencil_resolve,
+  structure_type_image_stencil_usage_create_info,
+  structure_type_physical_device_imageless_framebuffer_features,
+  structure_type_framebuffer_attachments_create_info,
+  structure_type_framebuffer_attachment_image_info,
+  structure_type_render_pass_attachment_begin_info,
+  structure_type_physical_device_separate_depth_stencil_layouts_features,
+  structure_type_attachment_reference_stencil_layout,
+  structure_type_attachment_description_stencil_layout,
+  structure_type_physical_device_vulkan_1_3_features,
+  structure_type_physical_device_vulkan_1_3_properties,
+  structure_type_physical_device_tool_properties,
+  structure_type_physical_device_private_data_features,
+  structure_type_device_private_data_create_info,
+  structure_type_private_data_slot_create_info,
+  structure_type_memory_barrier_2,
+  structure_type_buffer_memory_barrier_2,
+  structure_type_image_memory_barrier_2,
+  structure_type_dependency_info,
+  structure_type_submit_info_2,
+  structure_type_semaphore_submit_info,
+  structure_type_command_buffer_submit_info,
+  structure_type_physical_device_synchronization_2_features,
+  structure_type_copy_buffer_info_2,
+  structure_type_copy_image_info_2,
+  structure_type_copy_buffer_to_image_info_2,
+  structure_type_copy_image_to_buffer_info_2,
+  structure_type_buffer_copy_2,
+  structure_type_image_copy_2,
+  structure_type_buffer_image_copy_2,
+  structure_type_physical_device_texture_compression_astc_hdr_features,
+  structure_type_format_properties_3,
+  structure_type_physical_device_maintenance_4_features,
+  structure_type_physical_device_maintenance_4_properties,
+  structure_type_device_buffer_memory_requirements,
+  structure_type_device_image_memory_requirements,
+  structure_type_pipeline_creation_feedback_create_info,
+  structure_type_physical_device_shader_terminate_invocation_features,
+  structure_type_physical_device_shader_demote_to_helper_invocation_features,
+  structure_type_physical_device_pipeline_creation_cache_control_features,
+  structure_type_physical_device_zero_initialize_workgroup_memory_features,
+  structure_type_physical_device_image_robustness_features,
+  structure_type_physical_device_subgroup_size_control_properties,
+  structure_type_pipeline_shader_stage_required_subgroup_size_create_info,
+  structure_type_physical_device_subgroup_size_control_features,
+  structure_type_physical_device_inline_uniform_block_features,
+  structure_type_physical_device_inline_uniform_block_properties,
+  structure_type_write_descriptor_set_inline_uniform_block,
+  structure_type_descriptor_pool_inline_uniform_block_create_info,
+  structure_type_physical_device_shader_integer_dot_product_features,
+  structure_type_physical_device_shader_integer_dot_product_properties,
+  structure_type_physical_device_texel_buffer_alignment_properties,
+  structure_type_blit_image_info_2,
+  structure_type_resolve_image_info_2,
+  structure_type_image_blit_2,
+  structure_type_image_resolve_2,
+  structure_type_rendering_info,
+  structure_type_rendering_attachment_info,
+  structure_type_pipeline_rendering_create_info,
+  structure_type_physical_device_dynamic_rendering_features,
+  structure_type_command_buffer_inheritance_rendering_info,
+  structure_type_physical_device_vulkan_1_4_features,
+  structure_type_physical_device_vulkan_1_4_properties,
+  structure_type_device_queue_global_priority_create_info,
+  structure_type_physical_device_global_priority_query_features,
+  structure_type_queue_family_global_priority_properties,
+  structure_type_physical_device_index_type_uint8_features,
+  structure_type_memory_map_info,
+  structure_type_memory_unmap_info,
+  structure_type_physical_device_maintenance_5_features,
+  structure_type_physical_device_maintenance_5_properties,
+  structure_type_device_image_subresource_info,
+  structure_type_subresource_layout_2,
+  structure_type_image_subresource_2,
+  structure_type_buffer_usage_flags_2_create_info,
+  structure_type_physical_device_maintenance_6_features,
+  structure_type_physical_device_maintenance_6_properties,
+  structure_type_bind_memory_status,
+  structure_type_physical_device_host_image_copy_features,
+  structure_type_physical_device_host_image_copy_properties,
+  structure_type_memory_to_image_copy,
+  structure_type_image_to_memory_copy,
+  structure_type_copy_image_to_memory_info,
+  structure_type_copy_memory_to_image_info,
+  structure_type_host_image_layout_transition_info,
+  structure_type_copy_image_to_image_info,
+  structure_type_subresource_host_memcpy_size,
+  structure_type_host_image_copy_device_performance_query,
+  structure_type_physical_device_shader_subgroup_rotate_features,
+  structure_type_physical_device_shader_float_controls_2_features,
+  structure_type_physical_device_shader_expect_assume_features,
+  structure_type_pipeline_create_flags_2_create_info,
+  structure_type_physical_device_push_descriptor_properties,
+  structure_type_bind_descriptor_sets_info,
+  structure_type_push_constants_info,
+  structure_type_push_descriptor_set_info,
+  structure_type_push_descriptor_set_with_template_info,
+  structure_type_physical_device_pipeline_protected_access_features,
+  structure_type_pipeline_robustness_create_info,
+  structure_type_physical_device_pipeline_robustness_features,
+  structure_type_physical_device_pipeline_robustness_properties,
+  structure_type_physical_device_line_rasterization_features,
+  structure_type_pipeline_rasterization_line_state_create_info,
+  structure_type_physical_device_line_rasterization_properties,
+  structure_type_physical_device_vertex_attribute_divisor_properties,
+  structure_type_pipeline_vertex_input_divisor_state_create_info,
+  structure_type_physical_device_vertex_attribute_divisor_features,
+  structure_type_rendering_area_info,
+  structure_type_physical_device_dynamic_rendering_local_read_features,
+  structure_type_rendering_attachment_location_info,
+  structure_type_rendering_input_attachment_index_info,
+  DescriptorType,
+  descriptor_type_sampler,
+  descriptor_type_combined_image_sampler,
+  descriptor_type_sampled_image,
+  descriptor_type_storage_image,
+  descriptor_type_uniform_texel_buffer,
+  descriptor_type_storage_texel_buffer,
+  descriptor_type_uniform_buffer,
+  descriptor_type_storage_buffer,
+  descriptor_type_uniform_buffer_dynamic,
+  descriptor_type_storage_buffer_dynamic,
+  descriptor_type_input_attachment,
+  descriptor_type_inline_uniform_block,
+  ImageLayout,
+  image_layout_undefined,
+  image_layout_general,
+  image_layout_color_attachment_optimal,
+  image_layout_depth_stencil_attachment_optimal,
+  image_layout_depth_stencil_read_only_optimal,
+  image_layout_shader_read_only_optimal,
+  image_layout_transfer_src_optimal,
+  image_layout_transfer_dst_optimal,
+  image_layout_preinitialized,
+  image_layout_depth_read_only_stencil_attachment_optimal,
+  image_layout_depth_attachment_stencil_read_only_optimal,
+  image_layout_depth_attachment_optimal,
+  image_layout_depth_read_only_optimal,
+  image_layout_stencil_attachment_optimal,
+  image_layout_stencil_read_only_optimal,
+  image_layout_read_only_optimal,
+  image_layout_attachment_optimal,
+  image_layout_rendering_local_read,
+  SharingMode,
+  sharing_mode_exclusive,
+  sharing_mode_concurrent,
+  CommandBufferLevel,
+  command_buffer_level_primary,
+  command_buffer_level_secondary,
+  PhysicalDeviceType,
+  physical_device_type_other,
+  physical_device_type_integrated_gpu,
+  physical_device_type_discrete_gpu,
+  physical_device_type_virtual_gpu,
+  physical_device_type_cpu,
+  InstanceCreateFlagBits,
+  InstanceCreateFlags,
+  DeviceQueueCreateFlagBits,
+  DeviceQueueCreateFlags,
+  device_queue_create_protected,
+  DeviceCreateFlagBits,
+  DeviceCreateFlags,
+  PipelineStageFlagBits,
+  PipelineStageFlags,
+  pipeline_stage_top_of_pipe,
+  pipeline_stage_draw_indirect,
+  pipeline_stage_vertex_input,
+  pipeline_stage_vertex_shader,
+  pipeline_stage_tessellation_control_shader,
+  pipeline_stage_tessellation_evaluation_shader,
+  pipeline_stage_geometry_shader,
+  pipeline_stage_fragment_shader,
+  pipeline_stage_early_fragment_tests,
+  pipeline_stage_late_fragment_tests,
+  pipeline_stage_color_attachment_output,
+  pipeline_stage_compute_shader,
+  pipeline_stage_transfer,
+  pipeline_stage_bottom_of_pipe,
+  pipeline_stage_host,
+  pipeline_stage_all_graphics,
+  pipeline_stage_all_commands,
+  pipeline_stage_none,
+  ShaderModuleCreateFlagBits,
+  ShaderModuleCreateFlags,
+  ShaderStageFlagBits,
+  ShaderStageFlags,
+  shader_stage_vertex,
+  shader_stage_tessellation_control,
+  shader_stage_tessellation_evaluation,
+  shader_stage_geometry,
+  shader_stage_fragment,
+  shader_stage_compute,
+  shader_stage_all_graphics,
+  shader_stage_all,
+  DescriptorSetLayoutCreateFlagBits,
+  DescriptorSetLayoutCreateFlags,
+  descriptor_set_layout_create_update_after_bind_pool,
+  descriptor_set_layout_create_push_descriptor,
+  PipelineLayoutCreateFlagBits,
+  PipelineLayoutCreateFlags,
+  PipelineShaderStageCreateFlagBits,
+  PipelineShaderStageCreateFlags,
+  pipeline_shader_stage_create_allow_varying_subgroup_size,
+  pipeline_shader_stage_create_require_full_subgroups,
+  PipelineCreateFlagBits,
+  PipelineCreateFlags,
+  pipeline_create_disable_optimization,
+  pipeline_create_allow_derivatives,
+  pipeline_create_derivative,
+  pipeline_create_dispatch_base,
+  pipeline_create_view_index_from_device_index,
+  pipeline_create_fail_on_pipeline_compile_required,
+  pipeline_create_early_return_on_failure,
+  pipeline_create_no_protected_access,
+  pipeline_create_protected_access_only,
+  DescriptorPoolCreateFlagBits,
+  DescriptorPoolCreateFlags,
+  descriptor_pool_create_free_descriptor_set,
+  descriptor_pool_create_update_after_bind,
+  BufferCreateFlagBits,
+  BufferCreateFlags,
+  buffer_create_sparse_binding,
+  buffer_create_sparse_residency,
+  buffer_create_sparse_aliased,
+  buffer_create_protected,
+  buffer_create_device_address_capture_replay,
+  BufferUsageFlagBits,
+  BufferUsageFlags,
+  buffer_usage_transfer_src,
+  buffer_usage_transfer_dst,
+  buffer_usage_uniform_texel_buffer,
+  buffer_usage_storage_texel_buffer,
+  buffer_usage_uniform_buffer,
+  buffer_usage_storage_buffer,
+  buffer_usage_index_buffer,
+  buffer_usage_vertex_buffer,
+  buffer_usage_indirect_buffer,
+  buffer_usage_shader_device_address,
+  CommandPoolCreateFlagBits,
+  CommandPoolCreateFlags,
+  command_pool_create_transient,
+  command_pool_create_reset_command_buffer,
+  command_pool_create_protected,
+  QueryControlFlagBits,
+  QueryControlFlags,
+  query_control_precise,
+  QueryPipelineStatisticFlagBits,
+  QueryPipelineStatisticFlags,
+  query_pipeline_statistic_input_assembly_vertices,
+  query_pipeline_statistic_input_assembly_primitives,
+  query_pipeline_statistic_vertex_shader_invocations,
+  query_pipeline_statistic_geometry_shader_invocations,
+  query_pipeline_statistic_geometry_shader_primitives,
+  query_pipeline_statistic_clipping_invocations,
+  query_pipeline_statistic_clipping_primitives,
+  query_pipeline_statistic_fragment_shader_invocations,
+  query_pipeline_statistic_tessellation_control_shader_patches,
+  query_pipeline_statistic_tessellation_evaluation_shader_invocations,
+  query_pipeline_statistic_compute_shader_invocations,
+  CommandBufferUsageFlagBits,
+  CommandBufferUsageFlags,
+  command_buffer_usage_one_time_submit,
+  command_buffer_usage_render_pass_continue,
+  command_buffer_usage_simultaneous_use,
+  SampleCountFlagBits,
+  SampleCountFlags,
+  sample_count_1,
+  sample_count_2,
+  sample_count_4,
+  sample_count_8,
+  sample_count_16,
+  sample_count_32,
+  sample_count_64,
+  QueueFlagBits,
+  QueueFlags,
+  queue_graphics,
+  queue_compute,
+  queue_transfer,
+  queue_sparse_binding,
+  queue_protected,
+  MemoryPropertyFlagBits,
+  MemoryPropertyFlags,
+  memory_property_device_local,
+  memory_property_host_visible,
+  memory_property_host_coherent,
+  memory_property_host_cached,
+  memory_property_lazily_allocated,
+  memory_property_protected,
+  MemoryHeapFlagBits,
+  MemoryHeapFlags,
+  memory_heap_device_local,
+  memory_heap_multi_instance,
+  ApplicationInfo,
+  InstanceCreateInfo,
+  DeviceQueueCreateInfo,
+  PhysicalDeviceFeatures,
+  DeviceCreateInfo,
+  SubmitInfo,
+  ShaderModuleCreateInfo,
+  DescriptorSetLayoutBinding,
+  DescriptorSetLayoutCreateInfo,
+  PushConstantRange,
+  PipelineLayoutCreateInfo,
+  SpecializationMapEntry,
+  SpecializationInfo,
+  PipelineShaderStageCreateInfo,
+  ComputePipelineCreateInfo,
+  DescriptorPoolSize,
+  DescriptorPoolCreateInfo,
+  DescriptorSetAllocateInfo,
+  DescriptorImageInfo,
+  DescriptorBufferInfo,
+  WriteDescriptorSet,
+  CopyDescriptorSet,
+  BufferCreateInfo,
+  MemoryAllocateInfo,
+  CommandPoolCreateInfo,
+  CommandBufferAllocateInfo,
+  CommandBufferInheritanceInfo,
+  CommandBufferBeginInfo,
+  PhysicalDeviceLimits,
+  PhysicalDeviceSparseProperties,
+  PhysicalDeviceProperties,
+  Extent3D,
+  QueueFamilyProperties,
+  MemoryType,
+  MemoryHeap,
+  PhysicalDeviceMemoryProperties,
+  MemoryRequirements,
+  create_instance,
+  enumerate_physical_devices,
+  get_physical_device_properties,
+  get_physical_device_queue_family_properties,
+  get_physical_device_memory_properties,
+  create_device,
+  get_device_queue,
+  queue_submit,
+  queue_wait_idle,
+  create_shader_module,
+  create_descriptor_set_layout,
+  create_pipeline_layout,
+  create_compute_pipelines,
+  create_descriptor_pool,
+  allocate_descriptor_sets,
+  update_descriptor_sets,
+  create_buffer,
+  get_buffer_memory_requirements,
+  allocate_memory,
+  bind_buffer_memory,
+  create_command_pool,
+  allocate_command_buffers,
+  begin_command_buffer,
+  end_command_buffer,
+  cmd_bind_pipeline,
+  cmd_bind_descriptor_sets,
+  cmd_dispatch,
+}
+
+import {
+  vulkan.base { Flags, flags, none, has, absent, only, words, make_api_version, Result, Outcome, check, Raw, made, given, done }
+}
+
+#
+# Public API
+#
+# Vulkan, as vk.xml has it. src/vulkan/generate.volute writes this file, and
+# doc/vulkan.md says how a name and a type here follow from one there.
+#
+#
+# Handles
+#
+Instance = extern struct;
+
+PhysicalDevice = extern struct;
+
+Device = extern struct;
+
+Queue = extern struct;
+
+Fence = extern struct;
+
+ShaderModule = extern struct;
+
+DescriptorSetLayout = extern struct;
+
+PipelineLayout = extern struct;
+
+PipelineCache = extern struct;
+
+Pipeline = extern struct;
+
+DescriptorPool = extern struct;
+
+DescriptorSet = extern struct;
+
+Buffer = extern struct;
+
+DeviceMemory = extern struct;
+
+CommandPool = extern struct;
+
+CommandBuffer = extern struct;
+
+Semaphore = extern struct;
+
+Sampler = extern struct;
+
+ImageView = extern struct;
+
+BufferView = extern struct;
+
+RenderPass = extern struct;
+
+Framebuffer = extern struct;
+
+#
+# Enumerations
+#
+success = Result { raw = 0 };
+
+not_ready = Result { raw = 1 };
+
+timeout = Result { raw = 2 };
+
+event_set = Result { raw = 3 };
+
+event_reset = Result { raw = 4 };
+
+incomplete = Result { raw = 5 };
+
+error_out_of_host_memory = Result { raw = -1 };
+
+error_out_of_device_memory = Result { raw = -2 };
+
+error_initialization_failed = Result { raw = -3 };
+
+error_device_lost = Result { raw = -4 };
+
+error_memory_map_failed = Result { raw = -5 };
+
+error_layer_not_present = Result { raw = -6 };
+
+error_extension_not_present = Result { raw = -7 };
+
+error_feature_not_present = Result { raw = -8 };
+
+error_incompatible_driver = Result { raw = -9 };
+
+error_too_many_objects = Result { raw = -10 };
+
+error_format_not_supported = Result { raw = -11 };
+
+error_fragmented_pool = Result { raw = -12 };
+
+error_unknown = Result { raw = -13 };
+
+error_validation_failed = Result { raw = -1000011001 };
+
+error_out_of_pool_memory = Result { raw = -1000069000 };
+
+error_invalid_external_handle = Result { raw = -1000072003 };
+
+error_invalid_opaque_capture_address = Result { raw = -1000257000 };
+
+error_fragmentation = Result { raw = -1000161000 };
+
+pipeline_compile_required = Result { raw = 1000297000 };
+
+error_not_permitted = Result { raw = -1000174001 };
+
+derive(Eq)
+PipelineBindPoint = struct { raw: i32 };
+
+pipeline_bind_point_graphics = PipelineBindPoint { raw = 0 };
+
+pipeline_bind_point_compute = PipelineBindPoint { raw = 1 };
+
+derive(Eq)
+StructureType = struct { raw: i32 };
+
+structure_type_application_info = StructureType { raw = 0 };
+
+structure_type_instance_create_info = StructureType { raw = 1 };
+
+structure_type_device_queue_create_info = StructureType { raw = 2 };
+
+structure_type_device_create_info = StructureType { raw = 3 };
+
+structure_type_submit_info = StructureType { raw = 4 };
+
+structure_type_memory_allocate_info = StructureType { raw = 5 };
+
+structure_type_mapped_memory_range = StructureType { raw = 6 };
+
+structure_type_bind_sparse_info = StructureType { raw = 7 };
+
+structure_type_fence_create_info = StructureType { raw = 8 };
+
+structure_type_semaphore_create_info = StructureType { raw = 9 };
+
+structure_type_event_create_info = StructureType { raw = 10 };
+
+structure_type_query_pool_create_info = StructureType { raw = 11 };
+
+structure_type_buffer_create_info = StructureType { raw = 12 };
+
+structure_type_buffer_view_create_info = StructureType { raw = 13 };
+
+structure_type_image_create_info = StructureType { raw = 14 };
+
+structure_type_image_view_create_info = StructureType { raw = 15 };
+
+structure_type_shader_module_create_info = StructureType { raw = 16 };
+
+structure_type_pipeline_cache_create_info = StructureType { raw = 17 };
+
+structure_type_pipeline_shader_stage_create_info = StructureType { raw = 18 };
+
+structure_type_pipeline_vertex_input_state_create_info = StructureType { raw = 19 };
+
+structure_type_pipeline_input_assembly_state_create_info = StructureType { raw = 20 };
+
+structure_type_pipeline_tessellation_state_create_info = StructureType { raw = 21 };
+
+structure_type_pipeline_viewport_state_create_info = StructureType { raw = 22 };
+
+structure_type_pipeline_rasterization_state_create_info = StructureType { raw = 23 };
+
+structure_type_pipeline_multisample_state_create_info = StructureType { raw = 24 };
+
+structure_type_pipeline_depth_stencil_state_create_info = StructureType { raw = 25 };
+
+structure_type_pipeline_color_blend_state_create_info = StructureType { raw = 26 };
+
+structure_type_pipeline_dynamic_state_create_info = StructureType { raw = 27 };
+
+structure_type_graphics_pipeline_create_info = StructureType { raw = 28 };
+
+structure_type_compute_pipeline_create_info = StructureType { raw = 29 };
+
+structure_type_pipeline_layout_create_info = StructureType { raw = 30 };
+
+structure_type_sampler_create_info = StructureType { raw = 31 };
+
+structure_type_descriptor_set_layout_create_info = StructureType { raw = 32 };
+
+structure_type_descriptor_pool_create_info = StructureType { raw = 33 };
+
+structure_type_descriptor_set_allocate_info = StructureType { raw = 34 };
+
+structure_type_write_descriptor_set = StructureType { raw = 35 };
+
+structure_type_copy_descriptor_set = StructureType { raw = 36 };
+
+structure_type_framebuffer_create_info = StructureType { raw = 37 };
+
+structure_type_render_pass_create_info = StructureType { raw = 38 };
+
+structure_type_command_pool_create_info = StructureType { raw = 39 };
+
+structure_type_command_buffer_allocate_info = StructureType { raw = 40 };
+
+structure_type_command_buffer_inheritance_info = StructureType { raw = 41 };
+
+structure_type_command_buffer_begin_info = StructureType { raw = 42 };
+
+structure_type_render_pass_begin_info = StructureType { raw = 43 };
+
+structure_type_buffer_memory_barrier = StructureType { raw = 44 };
+
+structure_type_image_memory_barrier = StructureType { raw = 45 };
+
+structure_type_memory_barrier = StructureType { raw = 46 };
+
+structure_type_loader_instance_create_info = StructureType { raw = 47 };
+
+structure_type_loader_device_create_info = StructureType { raw = 48 };
+
+structure_type_bind_buffer_memory_info = StructureType { raw = 1000157000 };
+
+structure_type_bind_image_memory_info = StructureType { raw = 1000157001 };
+
+structure_type_memory_dedicated_requirements = StructureType { raw = 1000127000 };
+
+structure_type_memory_dedicated_allocate_info = StructureType { raw = 1000127001 };
+
+structure_type_memory_allocate_flags_info = StructureType { raw = 1000060000 };
+
+structure_type_device_group_command_buffer_begin_info = StructureType { raw = 1000060004 };
+
+structure_type_device_group_submit_info = StructureType { raw = 1000060005 };
+
+structure_type_device_group_bind_sparse_info = StructureType { raw = 1000060006 };
+
+structure_type_bind_buffer_memory_device_group_info = StructureType { raw = 1000060013 };
+
+structure_type_bind_image_memory_device_group_info = StructureType { raw = 1000060014 };
+
+structure_type_physical_device_group_properties = StructureType { raw = 1000070000 };
+
+structure_type_device_group_device_create_info = StructureType { raw = 1000070001 };
+
+structure_type_buffer_memory_requirements_info_2 = StructureType { raw = 1000146000 };
+
+structure_type_image_memory_requirements_info_2 = StructureType { raw = 1000146001 };
+
+structure_type_image_sparse_memory_requirements_info_2 = StructureType { raw = 1000146002 };
+
+structure_type_memory_requirements_2 = StructureType { raw = 1000146003 };
+
+structure_type_sparse_image_memory_requirements_2 = StructureType { raw = 1000146004 };
+
+structure_type_physical_device_features_2 = StructureType { raw = 1000059000 };
+
+structure_type_physical_device_properties_2 = StructureType { raw = 1000059001 };
+
+structure_type_format_properties_2 = StructureType { raw = 1000059002 };
+
+structure_type_image_format_properties_2 = StructureType { raw = 1000059003 };
+
+structure_type_physical_device_image_format_info_2 = StructureType { raw = 1000059004 };
+
+structure_type_queue_family_properties_2 = StructureType { raw = 1000059005 };
+
+structure_type_physical_device_memory_properties_2 = StructureType { raw = 1000059006 };
+
+structure_type_sparse_image_format_properties_2 = StructureType { raw = 1000059007 };
+
+structure_type_physical_device_sparse_image_format_info_2 = StructureType { raw = 1000059008 };
+
+structure_type_image_view_usage_create_info = StructureType { raw = 1000117002 };
+
+structure_type_protected_submit_info = StructureType { raw = 1000145000 };
+
+structure_type_physical_device_protected_memory_features = StructureType { raw = 1000145001 };
+
+structure_type_physical_device_protected_memory_properties = StructureType { raw = 1000145002 };
+
+structure_type_device_queue_info_2 = StructureType { raw = 1000145003 };
+
+structure_type_physical_device_external_image_format_info = StructureType { raw = 1000071000 };
+
+structure_type_external_image_format_properties = StructureType { raw = 1000071001 };
+
+structure_type_physical_device_external_buffer_info = StructureType { raw = 1000071002 };
+
+structure_type_external_buffer_properties = StructureType { raw = 1000071003 };
+
+structure_type_physical_device_id_properties = StructureType { raw = 1000071004 };
+
+structure_type_external_memory_buffer_create_info = StructureType { raw = 1000072000 };
+
+structure_type_external_memory_image_create_info = StructureType { raw = 1000072001 };
+
+structure_type_export_memory_allocate_info = StructureType { raw = 1000072002 };
+
+structure_type_physical_device_external_fence_info = StructureType { raw = 1000112000 };
+
+structure_type_external_fence_properties = StructureType { raw = 1000112001 };
+
+structure_type_export_fence_create_info = StructureType { raw = 1000113000 };
+
+structure_type_export_semaphore_create_info = StructureType { raw = 1000077000 };
+
+structure_type_physical_device_external_semaphore_info = StructureType { raw = 1000076000 };
+
+structure_type_external_semaphore_properties = StructureType { raw = 1000076001 };
+
+structure_type_physical_device_subgroup_properties = StructureType { raw = 1000094000 };
+
+structure_type_physical_device_16bit_storage_features = StructureType { raw = 1000083000 };
+
+structure_type_physical_device_variable_pointers_features = StructureType { raw = 1000120000 };
+
+structure_type_descriptor_update_template_create_info = StructureType { raw = 1000085000 };
+
+structure_type_physical_device_maintenance_3_properties = StructureType { raw = 1000168000 };
+
+structure_type_descriptor_set_layout_support = StructureType { raw = 1000168001 };
+
+structure_type_sampler_ycbcr_conversion_create_info = StructureType { raw = 1000156000 };
+
+structure_type_sampler_ycbcr_conversion_info = StructureType { raw = 1000156001 };
+
+structure_type_bind_image_plane_memory_info = StructureType { raw = 1000156002 };
+
+structure_type_image_plane_memory_requirements_info = StructureType { raw = 1000156003 };
+
+structure_type_physical_device_sampler_ycbcr_conversion_features = StructureType { raw = 1000156004 };
+
+structure_type_sampler_ycbcr_conversion_image_format_properties = StructureType { raw = 1000156005 };
+
+structure_type_device_group_render_pass_begin_info = StructureType { raw = 1000060003 };
+
+structure_type_physical_device_point_clipping_properties = StructureType { raw = 1000117000 };
+
+structure_type_render_pass_input_attachment_aspect_create_info = StructureType { raw = 1000117001 };
+
+structure_type_pipeline_tessellation_domain_origin_state_create_info = StructureType { raw = 1000117003 };
+
+structure_type_render_pass_multiview_create_info = StructureType { raw = 1000053000 };
+
+structure_type_physical_device_multiview_features = StructureType { raw = 1000053001 };
+
+structure_type_physical_device_multiview_properties = StructureType { raw = 1000053002 };
+
+structure_type_physical_device_shader_draw_parameters_features = StructureType { raw = 1000063000 };
+
+structure_type_physical_device_driver_properties = StructureType { raw = 1000196000 };
+
+structure_type_physical_device_vulkan_1_1_features = StructureType { raw = 49 };
+
+structure_type_physical_device_vulkan_1_1_properties = StructureType { raw = 50 };
+
+structure_type_physical_device_vulkan_1_2_features = StructureType { raw = 51 };
+
+structure_type_physical_device_vulkan_1_2_properties = StructureType { raw = 52 };
+
+structure_type_image_format_list_create_info = StructureType { raw = 1000147000 };
+
+structure_type_physical_device_vulkan_memory_model_features = StructureType { raw = 1000211000 };
+
+structure_type_physical_device_host_query_reset_features = StructureType { raw = 1000261000 };
+
+structure_type_physical_device_timeline_semaphore_features = StructureType { raw = 1000207000 };
+
+structure_type_physical_device_timeline_semaphore_properties = StructureType { raw = 1000207001 };
+
+structure_type_semaphore_type_create_info = StructureType { raw = 1000207002 };
+
+structure_type_timeline_semaphore_submit_info = StructureType { raw = 1000207003 };
+
+structure_type_semaphore_wait_info = StructureType { raw = 1000207004 };
+
+structure_type_semaphore_signal_info = StructureType { raw = 1000207005 };
+
+structure_type_physical_device_buffer_device_address_features = StructureType { raw = 1000257000 };
+
+structure_type_buffer_device_address_info = StructureType { raw = 1000244001 };
+
+structure_type_buffer_opaque_capture_address_create_info = StructureType { raw = 1000257002 };
+
+structure_type_memory_opaque_capture_address_allocate_info = StructureType { raw = 1000257003 };
+
+structure_type_device_memory_opaque_capture_address_info = StructureType { raw = 1000257004 };
+
+structure_type_physical_device_8bit_storage_features = StructureType { raw = 1000177000 };
+
+structure_type_physical_device_shader_atomic_int64_features = StructureType { raw = 1000180000 };
+
+structure_type_physical_device_shader_float16_int8_features = StructureType { raw = 1000082000 };
+
+structure_type_physical_device_float_controls_properties = StructureType { raw = 1000197000 };
+
+structure_type_descriptor_set_layout_binding_flags_create_info = StructureType { raw = 1000161000 };
+
+structure_type_physical_device_descriptor_indexing_features = StructureType { raw = 1000161001 };
+
+structure_type_physical_device_descriptor_indexing_properties = StructureType { raw = 1000161002 };
+
+structure_type_descriptor_set_variable_descriptor_count_allocate_info = StructureType { raw = 1000161003 };
+
+structure_type_descriptor_set_variable_descriptor_count_layout_support = StructureType { raw = 1000161004 };
+
+structure_type_physical_device_scalar_block_layout_features = StructureType { raw = 1000221000 };
+
+structure_type_physical_device_sampler_filter_minmax_properties = StructureType { raw = 1000130000 };
+
+structure_type_sampler_reduction_mode_create_info = StructureType { raw = 1000130001 };
+
+structure_type_physical_device_uniform_buffer_standard_layout_features = StructureType { raw = 1000253000 };
+
+structure_type_physical_device_shader_subgroup_extended_types_features = StructureType { raw = 1000175000 };
+
+structure_type_attachment_description_2 = StructureType { raw = 1000109000 };
+
+structure_type_attachment_reference_2 = StructureType { raw = 1000109001 };
+
+structure_type_subpass_description_2 = StructureType { raw = 1000109002 };
+
+structure_type_subpass_dependency_2 = StructureType { raw = 1000109003 };
+
+structure_type_render_pass_create_info_2 = StructureType { raw = 1000109004 };
+
+structure_type_subpass_begin_info = StructureType { raw = 1000109005 };
+
+structure_type_subpass_end_info = StructureType { raw = 1000109006 };
+
+structure_type_physical_device_depth_stencil_resolve_properties = StructureType { raw = 1000199000 };
+
+structure_type_subpass_description_depth_stencil_resolve = StructureType { raw = 1000199001 };
+
+structure_type_image_stencil_usage_create_info = StructureType { raw = 1000246000 };
+
+structure_type_physical_device_imageless_framebuffer_features = StructureType { raw = 1000108000 };
+
+structure_type_framebuffer_attachments_create_info = StructureType { raw = 1000108001 };
+
+structure_type_framebuffer_attachment_image_info = StructureType { raw = 1000108002 };
+
+structure_type_render_pass_attachment_begin_info = StructureType { raw = 1000108003 };
+
+structure_type_physical_device_separate_depth_stencil_layouts_features = StructureType { raw = 1000241000 };
+
+structure_type_attachment_reference_stencil_layout = StructureType { raw = 1000241001 };
+
+structure_type_attachment_description_stencil_layout = StructureType { raw = 1000241002 };
+
+structure_type_physical_device_vulkan_1_3_features = StructureType { raw = 53 };
+
+structure_type_physical_device_vulkan_1_3_properties = StructureType { raw = 54 };
+
+structure_type_physical_device_tool_properties = StructureType { raw = 1000245000 };
+
+structure_type_physical_device_private_data_features = StructureType { raw = 1000295000 };
+
+structure_type_device_private_data_create_info = StructureType { raw = 1000295001 };
+
+structure_type_private_data_slot_create_info = StructureType { raw = 1000295002 };
+
+structure_type_memory_barrier_2 = StructureType { raw = 1000314000 };
+
+structure_type_buffer_memory_barrier_2 = StructureType { raw = 1000314001 };
+
+structure_type_image_memory_barrier_2 = StructureType { raw = 1000314002 };
+
+structure_type_dependency_info = StructureType { raw = 1000314003 };
+
+structure_type_submit_info_2 = StructureType { raw = 1000314004 };
+
+structure_type_semaphore_submit_info = StructureType { raw = 1000314005 };
+
+structure_type_command_buffer_submit_info = StructureType { raw = 1000314006 };
+
+structure_type_physical_device_synchronization_2_features = StructureType { raw = 1000314007 };
+
+structure_type_copy_buffer_info_2 = StructureType { raw = 1000337000 };
+
+structure_type_copy_image_info_2 = StructureType { raw = 1000337001 };
+
+structure_type_copy_buffer_to_image_info_2 = StructureType { raw = 1000337002 };
+
+structure_type_copy_image_to_buffer_info_2 = StructureType { raw = 1000337003 };
+
+structure_type_buffer_copy_2 = StructureType { raw = 1000337006 };
+
+structure_type_image_copy_2 = StructureType { raw = 1000337007 };
+
+structure_type_buffer_image_copy_2 = StructureType { raw = 1000337009 };
+
+structure_type_physical_device_texture_compression_astc_hdr_features = StructureType { raw = 1000066000 };
+
+structure_type_format_properties_3 = StructureType { raw = 1000360000 };
+
+structure_type_physical_device_maintenance_4_features = StructureType { raw = 1000413000 };
+
+structure_type_physical_device_maintenance_4_properties = StructureType { raw = 1000413001 };
+
+structure_type_device_buffer_memory_requirements = StructureType { raw = 1000413002 };
+
+structure_type_device_image_memory_requirements = StructureType { raw = 1000413003 };
+
+structure_type_pipeline_creation_feedback_create_info = StructureType { raw = 1000192000 };
+
+structure_type_physical_device_shader_terminate_invocation_features = StructureType { raw = 1000215000 };
+
+structure_type_physical_device_shader_demote_to_helper_invocation_features = StructureType { raw = 1000276000 };
+
+structure_type_physical_device_pipeline_creation_cache_control_features = StructureType { raw = 1000297000 };
+
+structure_type_physical_device_zero_initialize_workgroup_memory_features = StructureType { raw = 1000325000 };
+
+structure_type_physical_device_image_robustness_features = StructureType { raw = 1000335000 };
+
+structure_type_physical_device_subgroup_size_control_properties = StructureType { raw = 1000225000 };
+
+structure_type_pipeline_shader_stage_required_subgroup_size_create_info = StructureType { raw = 1000225001 };
+
+structure_type_physical_device_subgroup_size_control_features = StructureType { raw = 1000225002 };
+
+structure_type_physical_device_inline_uniform_block_features = StructureType { raw = 1000138000 };
+
+structure_type_physical_device_inline_uniform_block_properties = StructureType { raw = 1000138001 };
+
+structure_type_write_descriptor_set_inline_uniform_block = StructureType { raw = 1000138002 };
+
+structure_type_descriptor_pool_inline_uniform_block_create_info = StructureType { raw = 1000138003 };
+
+structure_type_physical_device_shader_integer_dot_product_features = StructureType { raw = 1000280000 };
+
+structure_type_physical_device_shader_integer_dot_product_properties = StructureType { raw = 1000280001 };
+
+structure_type_physical_device_texel_buffer_alignment_properties = StructureType { raw = 1000281001 };
+
+structure_type_blit_image_info_2 = StructureType { raw = 1000337004 };
+
+structure_type_resolve_image_info_2 = StructureType { raw = 1000337005 };
+
+structure_type_image_blit_2 = StructureType { raw = 1000337008 };
+
+structure_type_image_resolve_2 = StructureType { raw = 1000337010 };
+
+structure_type_rendering_info = StructureType { raw = 1000044000 };
+
+structure_type_rendering_attachment_info = StructureType { raw = 1000044001 };
+
+structure_type_pipeline_rendering_create_info = StructureType { raw = 1000044002 };
+
+structure_type_physical_device_dynamic_rendering_features = StructureType { raw = 1000044003 };
+
+structure_type_command_buffer_inheritance_rendering_info = StructureType { raw = 1000044004 };
+
+structure_type_physical_device_vulkan_1_4_features = StructureType { raw = 55 };
+
+structure_type_physical_device_vulkan_1_4_properties = StructureType { raw = 56 };
+
+structure_type_device_queue_global_priority_create_info = StructureType { raw = 1000174000 };
+
+structure_type_physical_device_global_priority_query_features = StructureType { raw = 1000388000 };
+
+structure_type_queue_family_global_priority_properties = StructureType { raw = 1000388001 };
+
+structure_type_physical_device_index_type_uint8_features = StructureType { raw = 1000265000 };
+
+structure_type_memory_map_info = StructureType { raw = 1000271000 };
+
+structure_type_memory_unmap_info = StructureType { raw = 1000271001 };
+
+structure_type_physical_device_maintenance_5_features = StructureType { raw = 1000470000 };
+
+structure_type_physical_device_maintenance_5_properties = StructureType { raw = 1000470001 };
+
+structure_type_device_image_subresource_info = StructureType { raw = 1000470004 };
+
+structure_type_subresource_layout_2 = StructureType { raw = 1000338002 };
+
+structure_type_image_subresource_2 = StructureType { raw = 1000338003 };
+
+structure_type_buffer_usage_flags_2_create_info = StructureType { raw = 1000470006 };
+
+structure_type_physical_device_maintenance_6_features = StructureType { raw = 1000545000 };
+
+structure_type_physical_device_maintenance_6_properties = StructureType { raw = 1000545001 };
+
+structure_type_bind_memory_status = StructureType { raw = 1000545002 };
+
+structure_type_physical_device_host_image_copy_features = StructureType { raw = 1000270000 };
+
+structure_type_physical_device_host_image_copy_properties = StructureType { raw = 1000270001 };
+
+structure_type_memory_to_image_copy = StructureType { raw = 1000270002 };
+
+structure_type_image_to_memory_copy = StructureType { raw = 1000270003 };
+
+structure_type_copy_image_to_memory_info = StructureType { raw = 1000270004 };
+
+structure_type_copy_memory_to_image_info = StructureType { raw = 1000270005 };
+
+structure_type_host_image_layout_transition_info = StructureType { raw = 1000270006 };
+
+structure_type_copy_image_to_image_info = StructureType { raw = 1000270007 };
+
+structure_type_subresource_host_memcpy_size = StructureType { raw = 1000270008 };
+
+structure_type_host_image_copy_device_performance_query = StructureType { raw = 1000270009 };
+
+structure_type_physical_device_shader_subgroup_rotate_features = StructureType { raw = 1000416000 };
+
+structure_type_physical_device_shader_float_controls_2_features = StructureType { raw = 1000528000 };
+
+structure_type_physical_device_shader_expect_assume_features = StructureType { raw = 1000544000 };
+
+structure_type_pipeline_create_flags_2_create_info = StructureType { raw = 1000470005 };
+
+structure_type_physical_device_push_descriptor_properties = StructureType { raw = 1000080000 };
+
+structure_type_bind_descriptor_sets_info = StructureType { raw = 1000545003 };
+
+structure_type_push_constants_info = StructureType { raw = 1000545004 };
+
+structure_type_push_descriptor_set_info = StructureType { raw = 1000545005 };
+
+structure_type_push_descriptor_set_with_template_info = StructureType { raw = 1000545006 };
+
+structure_type_physical_device_pipeline_protected_access_features = StructureType { raw = 1000466000 };
+
+structure_type_pipeline_robustness_create_info = StructureType { raw = 1000068000 };
+
+structure_type_physical_device_pipeline_robustness_features = StructureType { raw = 1000068001 };
+
+structure_type_physical_device_pipeline_robustness_properties = StructureType { raw = 1000068002 };
+
+structure_type_physical_device_line_rasterization_features = StructureType { raw = 1000259000 };
+
+structure_type_pipeline_rasterization_line_state_create_info = StructureType { raw = 1000259001 };
+
+structure_type_physical_device_line_rasterization_properties = StructureType { raw = 1000259002 };
+
+structure_type_physical_device_vertex_attribute_divisor_properties = StructureType { raw = 1000525000 };
+
+structure_type_pipeline_vertex_input_divisor_state_create_info = StructureType { raw = 1000190001 };
+
+structure_type_physical_device_vertex_attribute_divisor_features = StructureType { raw = 1000190002 };
+
+structure_type_rendering_area_info = StructureType { raw = 1000470003 };
+
+structure_type_physical_device_dynamic_rendering_local_read_features = StructureType { raw = 1000232000 };
+
+structure_type_rendering_attachment_location_info = StructureType { raw = 1000232001 };
+
+structure_type_rendering_input_attachment_index_info = StructureType { raw = 1000232002 };
+
+derive(Eq)
+DescriptorType = struct { raw: i32 };
+
+descriptor_type_sampler = DescriptorType { raw = 0 };
+
+descriptor_type_combined_image_sampler = DescriptorType { raw = 1 };
+
+descriptor_type_sampled_image = DescriptorType { raw = 2 };
+
+descriptor_type_storage_image = DescriptorType { raw = 3 };
+
+descriptor_type_uniform_texel_buffer = DescriptorType { raw = 4 };
+
+descriptor_type_storage_texel_buffer = DescriptorType { raw = 5 };
+
+descriptor_type_uniform_buffer = DescriptorType { raw = 6 };
+
+descriptor_type_storage_buffer = DescriptorType { raw = 7 };
+
+descriptor_type_uniform_buffer_dynamic = DescriptorType { raw = 8 };
+
+descriptor_type_storage_buffer_dynamic = DescriptorType { raw = 9 };
+
+descriptor_type_input_attachment = DescriptorType { raw = 10 };
+
+descriptor_type_inline_uniform_block = DescriptorType { raw = 1000138000 };
+
+derive(Eq)
+ImageLayout = struct { raw: i32 };
+
+image_layout_undefined = ImageLayout { raw = 0 };
+
+image_layout_general = ImageLayout { raw = 1 };
+
+image_layout_color_attachment_optimal = ImageLayout { raw = 2 };
+
+image_layout_depth_stencil_attachment_optimal = ImageLayout { raw = 3 };
+
+image_layout_depth_stencil_read_only_optimal = ImageLayout { raw = 4 };
+
+image_layout_shader_read_only_optimal = ImageLayout { raw = 5 };
+
+image_layout_transfer_src_optimal = ImageLayout { raw = 6 };
+
+image_layout_transfer_dst_optimal = ImageLayout { raw = 7 };
+
+image_layout_preinitialized = ImageLayout { raw = 8 };
+
+image_layout_depth_read_only_stencil_attachment_optimal = ImageLayout { raw = 1000117000 };
+
+image_layout_depth_attachment_stencil_read_only_optimal = ImageLayout { raw = 1000117001 };
+
+image_layout_depth_attachment_optimal = ImageLayout { raw = 1000241000 };
+
+image_layout_depth_read_only_optimal = ImageLayout { raw = 1000241001 };
+
+image_layout_stencil_attachment_optimal = ImageLayout { raw = 1000241002 };
+
+image_layout_stencil_read_only_optimal = ImageLayout { raw = 1000241003 };
+
+image_layout_read_only_optimal = ImageLayout { raw = 1000314000 };
+
+image_layout_attachment_optimal = ImageLayout { raw = 1000314001 };
+
+image_layout_rendering_local_read = ImageLayout { raw = 1000232000 };
+
+derive(Eq)
+SharingMode = struct { raw: i32 };
+
+sharing_mode_exclusive = SharingMode { raw = 0 };
+
+sharing_mode_concurrent = SharingMode { raw = 1 };
+
+derive(Eq)
+CommandBufferLevel = struct { raw: i32 };
+
+command_buffer_level_primary = CommandBufferLevel { raw = 0 };
+
+command_buffer_level_secondary = CommandBufferLevel { raw = 1 };
+
+derive(Eq)
+PhysicalDeviceType = struct { raw: i32 };
+
+physical_device_type_other = PhysicalDeviceType { raw = 0 };
+
+physical_device_type_integrated_gpu = PhysicalDeviceType { raw = 1 };
+
+physical_device_type_discrete_gpu = PhysicalDeviceType { raw = 2 };
+
+physical_device_type_virtual_gpu = PhysicalDeviceType { raw = 3 };
+
+physical_device_type_cpu = PhysicalDeviceType { raw = 4 };
+
+#
+# Flags
+#
+InstanceCreateFlagBits = struct {};
+
+InstanceCreateFlags = Flags(InstanceCreateFlagBits);
+
+DeviceQueueCreateFlagBits = struct {};
+
+DeviceQueueCreateFlags = Flags(DeviceQueueCreateFlagBits);
+
+device_queue_create_protected = flags(DeviceQueueCreateFlagBits, 1);
+
+DeviceCreateFlagBits = struct {};
+
+DeviceCreateFlags = Flags(DeviceCreateFlagBits);
+
+PipelineStageFlagBits = struct {};
+
+PipelineStageFlags = Flags(PipelineStageFlagBits);
+
+pipeline_stage_top_of_pipe = flags(PipelineStageFlagBits, 1);
+
+pipeline_stage_draw_indirect = flags(PipelineStageFlagBits, 2);
+
+pipeline_stage_vertex_input = flags(PipelineStageFlagBits, 4);
+
+pipeline_stage_vertex_shader = flags(PipelineStageFlagBits, 8);
+
+pipeline_stage_tessellation_control_shader = flags(PipelineStageFlagBits, 16);
+
+pipeline_stage_tessellation_evaluation_shader = flags(PipelineStageFlagBits, 32);
+
+pipeline_stage_geometry_shader = flags(PipelineStageFlagBits, 64);
+
+pipeline_stage_fragment_shader = flags(PipelineStageFlagBits, 128);
+
+pipeline_stage_early_fragment_tests = flags(PipelineStageFlagBits, 256);
+
+pipeline_stage_late_fragment_tests = flags(PipelineStageFlagBits, 512);
+
+pipeline_stage_color_attachment_output = flags(PipelineStageFlagBits, 1024);
+
+pipeline_stage_compute_shader = flags(PipelineStageFlagBits, 2048);
+
+pipeline_stage_transfer = flags(PipelineStageFlagBits, 4096);
+
+pipeline_stage_bottom_of_pipe = flags(PipelineStageFlagBits, 8192);
+
+pipeline_stage_host = flags(PipelineStageFlagBits, 16384);
+
+pipeline_stage_all_graphics = flags(PipelineStageFlagBits, 32768);
+
+pipeline_stage_all_commands = flags(PipelineStageFlagBits, 65536);
+
+pipeline_stage_none = flags(PipelineStageFlagBits, 0);
+
+ShaderModuleCreateFlagBits = struct {};
+
+ShaderModuleCreateFlags = Flags(ShaderModuleCreateFlagBits);
+
+ShaderStageFlagBits = struct {};
+
+ShaderStageFlags = Flags(ShaderStageFlagBits);
+
+shader_stage_vertex = flags(ShaderStageFlagBits, 1);
+
+shader_stage_tessellation_control = flags(ShaderStageFlagBits, 2);
+
+shader_stage_tessellation_evaluation = flags(ShaderStageFlagBits, 4);
+
+shader_stage_geometry = flags(ShaderStageFlagBits, 8);
+
+shader_stage_fragment = flags(ShaderStageFlagBits, 16);
+
+shader_stage_compute = flags(ShaderStageFlagBits, 32);
+
+shader_stage_all_graphics = flags(ShaderStageFlagBits, 31);
+
+shader_stage_all = flags(ShaderStageFlagBits, 2147483647);
+
+DescriptorSetLayoutCreateFlagBits = struct {};
+
+DescriptorSetLayoutCreateFlags = Flags(DescriptorSetLayoutCreateFlagBits);
+
+descriptor_set_layout_create_update_after_bind_pool = flags(DescriptorSetLayoutCreateFlagBits, 2);
+
+descriptor_set_layout_create_push_descriptor = flags(DescriptorSetLayoutCreateFlagBits, 1);
+
+PipelineLayoutCreateFlagBits = struct {};
+
+PipelineLayoutCreateFlags = Flags(PipelineLayoutCreateFlagBits);
+
+PipelineShaderStageCreateFlagBits = struct {};
+
+PipelineShaderStageCreateFlags = Flags(PipelineShaderStageCreateFlagBits);
+
+pipeline_shader_stage_create_allow_varying_subgroup_size = flags(PipelineShaderStageCreateFlagBits, 1);
+
+pipeline_shader_stage_create_require_full_subgroups = flags(PipelineShaderStageCreateFlagBits, 2);
+
+PipelineCreateFlagBits = struct {};
+
+PipelineCreateFlags = Flags(PipelineCreateFlagBits);
+
+pipeline_create_disable_optimization = flags(PipelineCreateFlagBits, 1);
+
+pipeline_create_allow_derivatives = flags(PipelineCreateFlagBits, 2);
+
+pipeline_create_derivative = flags(PipelineCreateFlagBits, 4);
+
+pipeline_create_dispatch_base = flags(PipelineCreateFlagBits, 16);
+
+pipeline_create_view_index_from_device_index = flags(PipelineCreateFlagBits, 8);
+
+pipeline_create_fail_on_pipeline_compile_required = flags(PipelineCreateFlagBits, 256);
+
+pipeline_create_early_return_on_failure = flags(PipelineCreateFlagBits, 512);
+
+pipeline_create_no_protected_access = flags(PipelineCreateFlagBits, 134217728);
+
+pipeline_create_protected_access_only = flags(PipelineCreateFlagBits, 1073741824);
+
+DescriptorPoolCreateFlagBits = struct {};
+
+DescriptorPoolCreateFlags = Flags(DescriptorPoolCreateFlagBits);
+
+descriptor_pool_create_free_descriptor_set = flags(DescriptorPoolCreateFlagBits, 1);
+
+descriptor_pool_create_update_after_bind = flags(DescriptorPoolCreateFlagBits, 2);
+
+BufferCreateFlagBits = struct {};
+
+BufferCreateFlags = Flags(BufferCreateFlagBits);
+
+buffer_create_sparse_binding = flags(BufferCreateFlagBits, 1);
+
+buffer_create_sparse_residency = flags(BufferCreateFlagBits, 2);
+
+buffer_create_sparse_aliased = flags(BufferCreateFlagBits, 4);
+
+buffer_create_protected = flags(BufferCreateFlagBits, 8);
+
+buffer_create_device_address_capture_replay = flags(BufferCreateFlagBits, 16);
+
+BufferUsageFlagBits = struct {};
+
+BufferUsageFlags = Flags(BufferUsageFlagBits);
+
+buffer_usage_transfer_src = flags(BufferUsageFlagBits, 1);
+
+buffer_usage_transfer_dst = flags(BufferUsageFlagBits, 2);
+
+buffer_usage_uniform_texel_buffer = flags(BufferUsageFlagBits, 4);
+
+buffer_usage_storage_texel_buffer = flags(BufferUsageFlagBits, 8);
+
+buffer_usage_uniform_buffer = flags(BufferUsageFlagBits, 16);
+
+buffer_usage_storage_buffer = flags(BufferUsageFlagBits, 32);
+
+buffer_usage_index_buffer = flags(BufferUsageFlagBits, 64);
+
+buffer_usage_vertex_buffer = flags(BufferUsageFlagBits, 128);
+
+buffer_usage_indirect_buffer = flags(BufferUsageFlagBits, 256);
+
+buffer_usage_shader_device_address = flags(BufferUsageFlagBits, 131072);
+
+CommandPoolCreateFlagBits = struct {};
+
+CommandPoolCreateFlags = Flags(CommandPoolCreateFlagBits);
+
+command_pool_create_transient = flags(CommandPoolCreateFlagBits, 1);
+
+command_pool_create_reset_command_buffer = flags(CommandPoolCreateFlagBits, 2);
+
+command_pool_create_protected = flags(CommandPoolCreateFlagBits, 4);
+
+QueryControlFlagBits = struct {};
+
+QueryControlFlags = Flags(QueryControlFlagBits);
+
+query_control_precise = flags(QueryControlFlagBits, 1);
+
+QueryPipelineStatisticFlagBits = struct {};
+
+QueryPipelineStatisticFlags = Flags(QueryPipelineStatisticFlagBits);
+
+query_pipeline_statistic_input_assembly_vertices = flags(QueryPipelineStatisticFlagBits, 1);
+
+query_pipeline_statistic_input_assembly_primitives = flags(QueryPipelineStatisticFlagBits, 2);
+
+query_pipeline_statistic_vertex_shader_invocations = flags(QueryPipelineStatisticFlagBits, 4);
+
+query_pipeline_statistic_geometry_shader_invocations = flags(QueryPipelineStatisticFlagBits, 8);
+
+query_pipeline_statistic_geometry_shader_primitives = flags(QueryPipelineStatisticFlagBits, 16);
+
+query_pipeline_statistic_clipping_invocations = flags(QueryPipelineStatisticFlagBits, 32);
+
+query_pipeline_statistic_clipping_primitives = flags(QueryPipelineStatisticFlagBits, 64);
+
+query_pipeline_statistic_fragment_shader_invocations = flags(QueryPipelineStatisticFlagBits, 128);
+
+query_pipeline_statistic_tessellation_control_shader_patches = flags(QueryPipelineStatisticFlagBits, 256);
+
+query_pipeline_statistic_tessellation_evaluation_shader_invocations = flags(QueryPipelineStatisticFlagBits, 512);
+
+query_pipeline_statistic_compute_shader_invocations = flags(QueryPipelineStatisticFlagBits, 1024);
+
+CommandBufferUsageFlagBits = struct {};
+
+CommandBufferUsageFlags = Flags(CommandBufferUsageFlagBits);
+
+command_buffer_usage_one_time_submit = flags(CommandBufferUsageFlagBits, 1);
+
+command_buffer_usage_render_pass_continue = flags(CommandBufferUsageFlagBits, 2);
+
+command_buffer_usage_simultaneous_use = flags(CommandBufferUsageFlagBits, 4);
+
+SampleCountFlagBits = struct {};
+
+SampleCountFlags = Flags(SampleCountFlagBits);
+
+sample_count_1 = flags(SampleCountFlagBits, 1);
+
+sample_count_2 = flags(SampleCountFlagBits, 2);
+
+sample_count_4 = flags(SampleCountFlagBits, 4);
+
+sample_count_8 = flags(SampleCountFlagBits, 8);
+
+sample_count_16 = flags(SampleCountFlagBits, 16);
+
+sample_count_32 = flags(SampleCountFlagBits, 32);
+
+sample_count_64 = flags(SampleCountFlagBits, 64);
+
+QueueFlagBits = struct {};
+
+QueueFlags = Flags(QueueFlagBits);
+
+queue_graphics = flags(QueueFlagBits, 1);
+
+queue_compute = flags(QueueFlagBits, 2);
+
+queue_transfer = flags(QueueFlagBits, 4);
+
+queue_sparse_binding = flags(QueueFlagBits, 8);
+
+queue_protected = flags(QueueFlagBits, 16);
+
+MemoryPropertyFlagBits = struct {};
+
+MemoryPropertyFlags = Flags(MemoryPropertyFlagBits);
+
+memory_property_device_local = flags(MemoryPropertyFlagBits, 1);
+
+memory_property_host_visible = flags(MemoryPropertyFlagBits, 2);
+
+memory_property_host_coherent = flags(MemoryPropertyFlagBits, 4);
+
+memory_property_host_cached = flags(MemoryPropertyFlagBits, 8);
+
+memory_property_lazily_allocated = flags(MemoryPropertyFlagBits, 16);
+
+memory_property_protected = flags(MemoryPropertyFlagBits, 32);
+
+MemoryHeapFlagBits = struct {};
+
+MemoryHeapFlags = Flags(MemoryHeapFlagBits);
+
+memory_heap_device_local = flags(MemoryHeapFlagBits, 1);
+
+memory_heap_multi_instance = flags(MemoryHeapFlagBits, 2);
+
+#
+# Records
+#
+ApplicationInfo = struct {
+  application_name: Text,
+  application_version: u32,
+  engine_name: Text,
+  engine_version: u32,
+  api_version: u32,
+};
+
+InstanceCreateInfo = struct {
+  flags: InstanceCreateFlags,
+  application_info: Span(ApplicationInfo),
+  enabled_layer_names: Span(Text),
+  enabled_extension_names: Span(Text),
+};
+
+DeviceQueueCreateInfo = struct {
+  flags: DeviceQueueCreateFlags,
+  queue_family_index: u32,
+  queue_priorities: Span(f32),
+};
+
+PhysicalDeviceFeatures = struct {
+  robust_buffer_access: bool,
+  full_draw_index_uint_32: bool,
+  image_cube_array: bool,
+  independent_blend: bool,
+  geometry_shader: bool,
+  tessellation_shader: bool,
+  sample_rate_shading: bool,
+  dual_src_blend: bool,
+  logic_op: bool,
+  multi_draw_indirect: bool,
+  draw_indirect_first_instance: bool,
+  depth_clamp: bool,
+  depth_bias_clamp: bool,
+  fill_mode_non_solid: bool,
+  depth_bounds: bool,
+  wide_lines: bool,
+  large_points: bool,
+  alpha_to_one: bool,
+  multi_viewport: bool,
+  sampler_anisotropy: bool,
+  texture_compression_etc2: bool,
+  texture_compression_astc_ldr: bool,
+  texture_compression_bc: bool,
+  occlusion_query_precise: bool,
+  pipeline_statistics_query: bool,
+  vertex_pipeline_stores_and_atomics: bool,
+  fragment_stores_and_atomics: bool,
+  shader_tessellation_and_geometry_point_size: bool,
+  shader_image_gather_extended: bool,
+  shader_storage_image_extended_formats: bool,
+  shader_storage_image_multisample: bool,
+  shader_storage_image_read_without_format: bool,
+  shader_storage_image_write_without_format: bool,
+  shader_uniform_buffer_array_dynamic_indexing: bool,
+  shader_sampled_image_array_dynamic_indexing: bool,
+  shader_storage_buffer_array_dynamic_indexing: bool,
+  shader_storage_image_array_dynamic_indexing: bool,
+  shader_clip_distance: bool,
+  shader_cull_distance: bool,
+  shader_float_64: bool,
+  shader_int_64: bool,
+  shader_int_16: bool,
+  shader_resource_residency: bool,
+  shader_resource_min_lod: bool,
+  sparse_binding: bool,
+  sparse_residency_buffer: bool,
+  sparse_residency_image_2d: bool,
+  sparse_residency_image_3d: bool,
+  sparse_residency_2samples: bool,
+  sparse_residency_4samples: bool,
+  sparse_residency_8samples: bool,
+  sparse_residency_16samples: bool,
+  sparse_residency_aliased: bool,
+  variable_multisample_rate: bool,
+  inherited_queries: bool,
+};
+
+DeviceCreateInfo = struct {
+  flags: DeviceCreateFlags,
+  queue_create_infos: Span(DeviceQueueCreateInfo),
+  enabled_layer_names: Span(Text),
+  enabled_extension_names: Span(Text),
+  enabled_features: Span(PhysicalDeviceFeatures),
+};
+
+SubmitInfo = struct {
+  wait_semaphores: Span(Semaphore),
+  wait_dst_stage_mask: Span(PipelineStageFlags),
+  command_buffers: Span(CommandBuffer),
+  signal_semaphores: Span(Semaphore),
+};
+
+ShaderModuleCreateInfo = struct {
+  flags: ShaderModuleCreateFlags,
+  code: Span(u32),
+};
+
+DescriptorSetLayoutBinding = struct {
+  binding: u32,
+  descriptor_type: DescriptorType,
+  descriptor_count: u32,
+  stage_flags: ShaderStageFlags,
+  immutable_samplers: Span(Sampler),
+};
+
+DescriptorSetLayoutCreateInfo = struct {
+  flags: DescriptorSetLayoutCreateFlags,
+  bindings: Span(DescriptorSetLayoutBinding),
+};
+
+PushConstantRange = struct {
+  stage_flags: ShaderStageFlags,
+  offset: u32,
+  size: u32,
+};
+
+PipelineLayoutCreateInfo = struct {
+  flags: PipelineLayoutCreateFlags,
+  set_layouts: Span(DescriptorSetLayout),
+  push_constant_ranges: Span(PushConstantRange),
+};
+
+SpecializationMapEntry = struct {
+  constant_id: u32,
+  offset: u32,
+  size: usize,
+};
+
+SpecializationInfo = struct {
+  map_entries: Span(SpecializationMapEntry),
+  data: Span(u8),
+};
+
+PipelineShaderStageCreateInfo = struct {
+  flags: PipelineShaderStageCreateFlags,
+  stage: ShaderStageFlags,
+  module: Option(ShaderModule),
+  name: Text,
+  specialization_info: Span(SpecializationInfo),
+};
+
+ComputePipelineCreateInfo = struct {
+  flags: PipelineCreateFlags,
+  stage: PipelineShaderStageCreateInfo,
+  layout: Option(PipelineLayout),
+  base_pipeline_handle: Option(Pipeline),
+  base_pipeline_index: i32,
+};
+
+DescriptorPoolSize = struct {
+  type: DescriptorType,
+  descriptor_count: u32,
+};
+
+DescriptorPoolCreateInfo = struct {
+  flags: DescriptorPoolCreateFlags,
+  max_sets: u32,
+  pool_sizes: Span(DescriptorPoolSize),
+};
+
+DescriptorSetAllocateInfo = struct {
+  descriptor_pool: DescriptorPool,
+  set_layouts: Span(DescriptorSetLayout),
+};
+
+DescriptorImageInfo = struct {
+  sampler: Sampler,
+  image_view: ImageView,
+  image_layout: ImageLayout,
+};
+
+DescriptorBufferInfo = struct {
+  buffer: Option(Buffer),
+  offset: u64,
+  range: u64,
+};
+
+WriteDescriptorSet = struct {
+  dst_set: DescriptorSet,
+  dst_binding: u32,
+  dst_array_element: u32,
+  descriptor_type: DescriptorType,
+  image_info: Span(DescriptorImageInfo),
+  buffer_info: Span(DescriptorBufferInfo),
+  texel_buffer_view: Span(BufferView),
+};
+
+CopyDescriptorSet = struct {
+  src_set: DescriptorSet,
+  src_binding: u32,
+  src_array_element: u32,
+  dst_set: DescriptorSet,
+  dst_binding: u32,
+  dst_array_element: u32,
+  descriptor_count: u32,
+};
+
+BufferCreateInfo = struct {
+  flags: BufferCreateFlags,
+  size: u64,
+  usage: BufferUsageFlags,
+  sharing_mode: SharingMode,
+  queue_family_indices: Span(u32),
+};
+
+MemoryAllocateInfo = struct {
+  allocation_size: u64,
+  memory_type_index: u32,
+};
+
+CommandPoolCreateInfo = struct {
+  flags: CommandPoolCreateFlags,
+  queue_family_index: u32,
+};
+
+CommandBufferAllocateInfo = struct {
+  command_pool: CommandPool,
+  level: CommandBufferLevel,
+  command_buffer_count: u32,
+};
+
+CommandBufferInheritanceInfo = struct {
+  render_pass: Option(RenderPass),
+  subpass: u32,
+  framebuffer: Option(Framebuffer),
+  occlusion_query_enable: bool,
+  query_flags: QueryControlFlags,
+  pipeline_statistics: QueryPipelineStatisticFlags,
+};
+
+CommandBufferBeginInfo = struct {
+  flags: CommandBufferUsageFlags,
+  inheritance_info: Span(CommandBufferInheritanceInfo),
+};
+
+PhysicalDeviceLimits = struct {
+  max_image_dimension_1d: u32,
+  max_image_dimension_2d: u32,
+  max_image_dimension_3d: u32,
+  max_image_dimension_cube: u32,
+  max_image_array_layers: u32,
+  max_texel_buffer_elements: u32,
+  max_uniform_buffer_range: u32,
+  max_storage_buffer_range: u32,
+  max_push_constants_size: u32,
+  max_memory_allocation_count: u32,
+  max_sampler_allocation_count: u32,
+  buffer_image_granularity: u64,
+  sparse_address_space_size: u64,
+  max_bound_descriptor_sets: u32,
+  max_per_stage_descriptor_samplers: u32,
+  max_per_stage_descriptor_uniform_buffers: u32,
+  max_per_stage_descriptor_storage_buffers: u32,
+  max_per_stage_descriptor_sampled_images: u32,
+  max_per_stage_descriptor_storage_images: u32,
+  max_per_stage_descriptor_input_attachments: u32,
+  max_per_stage_resources: u32,
+  max_descriptor_set_samplers: u32,
+  max_descriptor_set_uniform_buffers: u32,
+  max_descriptor_set_uniform_buffers_dynamic: u32,
+  max_descriptor_set_storage_buffers: u32,
+  max_descriptor_set_storage_buffers_dynamic: u32,
+  max_descriptor_set_sampled_images: u32,
+  max_descriptor_set_storage_images: u32,
+  max_descriptor_set_input_attachments: u32,
+  max_vertex_input_attributes: u32,
+  max_vertex_input_bindings: u32,
+  max_vertex_input_attribute_offset: u32,
+  max_vertex_input_binding_stride: u32,
+  max_vertex_output_components: u32,
+  max_tessellation_generation_level: u32,
+  max_tessellation_patch_size: u32,
+  max_tessellation_control_per_vertex_input_components: u32,
+  max_tessellation_control_per_vertex_output_components: u32,
+  max_tessellation_control_per_patch_output_components: u32,
+  max_tessellation_control_total_output_components: u32,
+  max_tessellation_evaluation_input_components: u32,
+  max_tessellation_evaluation_output_components: u32,
+  max_geometry_shader_invocations: u32,
+  max_geometry_input_components: u32,
+  max_geometry_output_components: u32,
+  max_geometry_output_vertices: u32,
+  max_geometry_total_output_components: u32,
+  max_fragment_input_components: u32,
+  max_fragment_output_attachments: u32,
+  max_fragment_dual_src_attachments: u32,
+  max_fragment_combined_output_resources: u32,
+  max_compute_shared_memory_size: u32,
+  max_compute_work_group_count: Arr(u32, 3),
+  max_compute_work_group_invocations: u32,
+  max_compute_work_group_size: Arr(u32, 3),
+  sub_pixel_precision_bits: u32,
+  sub_texel_precision_bits: u32,
+  mipmap_precision_bits: u32,
+  max_draw_indexed_index_value: u32,
+  max_draw_indirect_count: u32,
+  max_sampler_lod_bias: f32,
+  max_sampler_anisotropy: f32,
+  max_viewports: u32,
+  max_viewport_dimensions: Arr(u32, 2),
+  viewport_bounds_range: Arr(f32, 2),
+  viewport_sub_pixel_bits: u32,
+  min_memory_map_alignment: usize,
+  min_texel_buffer_offset_alignment: u64,
+  min_uniform_buffer_offset_alignment: u64,
+  min_storage_buffer_offset_alignment: u64,
+  min_texel_offset: i32,
+  max_texel_offset: u32,
+  min_texel_gather_offset: i32,
+  max_texel_gather_offset: u32,
+  min_interpolation_offset: f32,
+  max_interpolation_offset: f32,
+  sub_pixel_interpolation_offset_bits: u32,
+  max_framebuffer_width: u32,
+  max_framebuffer_height: u32,
+  max_framebuffer_layers: u32,
+  framebuffer_color_sample_counts: SampleCountFlags,
+  framebuffer_depth_sample_counts: SampleCountFlags,
+  framebuffer_stencil_sample_counts: SampleCountFlags,
+  framebuffer_no_attachments_sample_counts: SampleCountFlags,
+  max_color_attachments: u32,
+  sampled_image_color_sample_counts: SampleCountFlags,
+  sampled_image_integer_sample_counts: SampleCountFlags,
+  sampled_image_depth_sample_counts: SampleCountFlags,
+  sampled_image_stencil_sample_counts: SampleCountFlags,
+  storage_image_sample_counts: SampleCountFlags,
+  max_sample_mask_words: u32,
+  timestamp_compute_and_graphics: bool,
+  timestamp_period: f32,
+  max_clip_distances: u32,
+  max_cull_distances: u32,
+  max_combined_clip_and_cull_distances: u32,
+  discrete_queue_priorities: u32,
+  point_size_range: Arr(f32, 2),
+  line_width_range: Arr(f32, 2),
+  point_size_granularity: f32,
+  line_width_granularity: f32,
+  strict_lines: bool,
+  standard_sample_locations: bool,
+  optimal_buffer_copy_offset_alignment: u64,
+  optimal_buffer_copy_row_pitch_alignment: u64,
+  non_coherent_atom_size: u64,
+};
+
+PhysicalDeviceSparseProperties = struct {
+  residency_standard_2d_block_shape: bool,
+  residency_standard_2d_multisample_block_shape: bool,
+  residency_standard_3d_block_shape: bool,
+  residency_aligned_mip_size: bool,
+  residency_non_resident_strict: bool,
+};
+
+PhysicalDeviceProperties = struct {
+  api_version: u32,
+  driver_version: u32,
+  vendor_id: u32,
+  device_id: u32,
+  device_type: PhysicalDeviceType,
+  device_name: Text,
+  pipeline_cache_uuid: Arr(u8, 16),
+  limits: PhysicalDeviceLimits,
+  sparse_properties: PhysicalDeviceSparseProperties,
+};
+
+Extent3D = struct {
+  width: u32,
+  height: u32,
+  depth: u32,
+};
+
+QueueFamilyProperties = struct {
+  queue_flags: QueueFlags,
+  queue_count: u32,
+  timestamp_valid_bits: u32,
+  min_image_transfer_granularity: Extent3D,
+};
+
+MemoryType = struct {
+  property_flags: MemoryPropertyFlags,
+  heap_index: u32,
+};
+
+MemoryHeap = struct {
+  size: u64,
+  flags: MemoryHeapFlags,
+};
+
+PhysicalDeviceMemoryProperties = struct {
+  memory_type_count: u32,
+  memory_types: Arr(MemoryType, 32),
+  memory_heap_count: u32,
+  memory_heaps: Arr(MemoryHeap, 16),
+};
+
+MemoryRequirements = struct {
+  size: u64,
+  alignment: u64,
+  memory_type_bits: u32,
+};
+
+#
+# Commands
+#
+create_instance = λ! (create_info: InstanceCreateInfo) Outcome(Instance) => made("vkCreateInstance", create_instance_raw(create_info));
+
+create_instance_raw = extern Π! (create_info: InstanceCreateInfo) Raw(Option(Instance)) from "volute_vk__create_instance";
+
+enumerate_physical_devices = λ! (instance: Instance) Outcome(Span(PhysicalDevice)) => given("vkEnumeratePhysicalDevices", enumerate_physical_devices_raw(instance));
+
+enumerate_physical_devices_raw = extern Π! (instance: Instance) Raw(Span(PhysicalDevice)) from "volute_vk__enumerate_physical_devices";
+
+get_physical_device_properties = extern Π (physical_device: PhysicalDevice) PhysicalDeviceProperties from "volute_vk__get_physical_device_properties";
+
+get_physical_device_queue_family_properties = extern Π (physical_device: PhysicalDevice) Span(QueueFamilyProperties) from "volute_vk__get_physical_device_queue_family_properties";
+
+get_physical_device_memory_properties = extern Π (physical_device: PhysicalDevice) PhysicalDeviceMemoryProperties from "volute_vk__get_physical_device_memory_properties";
+
+create_device = λ! (physical_device: PhysicalDevice, create_info: DeviceCreateInfo) Outcome(Device) => made("vkCreateDevice", create_device_raw(physical_device, create_info));
+
+create_device_raw = extern Π! (physical_device: PhysicalDevice, create_info: DeviceCreateInfo) Raw(Option(Device)) from "volute_vk__create_device";
+
+get_device_queue = extern Π (device: Device, queue_family_index: u32, queue_index: u32) Queue from "volute_vk__get_device_queue";
+
+queue_submit = λ! (queue: Queue, submits: Span(SubmitInfo), fence: Option(Fence)) Outcome(unit) => done("vkQueueSubmit", queue_submit_raw(queue, submits, fence));
+
+queue_submit_raw = extern Π! (queue: Queue, submits: Span(SubmitInfo), fence: Option(Fence)) Result from "volute_vk__queue_submit";
+
+queue_wait_idle = λ! (queue: Queue) Outcome(unit) => done("vkQueueWaitIdle", queue_wait_idle_raw(queue));
+
+queue_wait_idle_raw = extern Π! (queue: Queue) Result from "volute_vk__queue_wait_idle";
+
+create_shader_module = λ! (device: Device, create_info: ShaderModuleCreateInfo) Outcome(ShaderModule) => made("vkCreateShaderModule", create_shader_module_raw(device, create_info));
+
+create_shader_module_raw = extern Π! (device: Device, create_info: ShaderModuleCreateInfo) Raw(Option(ShaderModule)) from "volute_vk__create_shader_module";
+
+create_descriptor_set_layout = λ! (device: Device, create_info: DescriptorSetLayoutCreateInfo) Outcome(DescriptorSetLayout) => made("vkCreateDescriptorSetLayout", create_descriptor_set_layout_raw(device, create_info));
+
+create_descriptor_set_layout_raw = extern Π! (device: Device, create_info: DescriptorSetLayoutCreateInfo) Raw(Option(DescriptorSetLayout)) from "volute_vk__create_descriptor_set_layout";
+
+create_pipeline_layout = λ! (device: Device, create_info: PipelineLayoutCreateInfo) Outcome(PipelineLayout) => made("vkCreatePipelineLayout", create_pipeline_layout_raw(device, create_info));
+
+create_pipeline_layout_raw = extern Π! (device: Device, create_info: PipelineLayoutCreateInfo) Raw(Option(PipelineLayout)) from "volute_vk__create_pipeline_layout";
+
+create_compute_pipelines = λ! (device: Device, pipeline_cache: Option(PipelineCache), create_infos: Span(ComputePipelineCreateInfo)) Outcome(Span(Pipeline)) => given("vkCreateComputePipelines", create_compute_pipelines_raw(device, pipeline_cache, create_infos));
+
+create_compute_pipelines_raw = extern Π! (device: Device, pipeline_cache: Option(PipelineCache), create_infos: Span(ComputePipelineCreateInfo)) Raw(Span(Pipeline)) from "volute_vk__create_compute_pipelines";
+
+create_descriptor_pool = λ! (device: Device, create_info: DescriptorPoolCreateInfo) Outcome(DescriptorPool) => made("vkCreateDescriptorPool", create_descriptor_pool_raw(device, create_info));
+
+create_descriptor_pool_raw = extern Π! (device: Device, create_info: DescriptorPoolCreateInfo) Raw(Option(DescriptorPool)) from "volute_vk__create_descriptor_pool";
+
+allocate_descriptor_sets = λ! (device: Device, allocate_info: DescriptorSetAllocateInfo) Outcome(Span(DescriptorSet)) => given("vkAllocateDescriptorSets", allocate_descriptor_sets_raw(device, allocate_info));
+
+allocate_descriptor_sets_raw = extern Π! (device: Device, allocate_info: DescriptorSetAllocateInfo) Raw(Span(DescriptorSet)) from "volute_vk__allocate_descriptor_sets";
+
+update_descriptor_sets = extern Π! (device: Device, descriptor_writes: Span(WriteDescriptorSet), descriptor_copies: Span(CopyDescriptorSet)) unit from "volute_vk__update_descriptor_sets";
+
+create_buffer = λ! (device: Device, create_info: BufferCreateInfo) Outcome(Buffer) => made("vkCreateBuffer", create_buffer_raw(device, create_info));
+
+create_buffer_raw = extern Π! (device: Device, create_info: BufferCreateInfo) Raw(Option(Buffer)) from "volute_vk__create_buffer";
+
+get_buffer_memory_requirements = extern Π (device: Device, buffer: Buffer) MemoryRequirements from "volute_vk__get_buffer_memory_requirements";
+
+allocate_memory = λ! (device: Device, allocate_info: MemoryAllocateInfo) Outcome(DeviceMemory) => made("vkAllocateMemory", allocate_memory_raw(device, allocate_info));
+
+allocate_memory_raw = extern Π! (device: Device, allocate_info: MemoryAllocateInfo) Raw(Option(DeviceMemory)) from "volute_vk__allocate_memory";
+
+bind_buffer_memory = λ! (device: Device, buffer: Buffer, memory: DeviceMemory, memory_offset: u64) Outcome(unit) => done("vkBindBufferMemory", bind_buffer_memory_raw(device, buffer, memory, memory_offset));
+
+bind_buffer_memory_raw = extern Π! (device: Device, buffer: Buffer, memory: DeviceMemory, memory_offset: u64) Result from "volute_vk__bind_buffer_memory";
+
+create_command_pool = λ! (device: Device, create_info: CommandPoolCreateInfo) Outcome(CommandPool) => made("vkCreateCommandPool", create_command_pool_raw(device, create_info));
+
+create_command_pool_raw = extern Π! (device: Device, create_info: CommandPoolCreateInfo) Raw(Option(CommandPool)) from "volute_vk__create_command_pool";
+
+allocate_command_buffers = λ! (device: Device, allocate_info: CommandBufferAllocateInfo) Outcome(Span(CommandBuffer)) => given("vkAllocateCommandBuffers", allocate_command_buffers_raw(device, allocate_info));
+
+allocate_command_buffers_raw = extern Π! (device: Device, allocate_info: CommandBufferAllocateInfo) Raw(Span(CommandBuffer)) from "volute_vk__allocate_command_buffers";
+
+begin_command_buffer = λ! (command_buffer: CommandBuffer, begin_info: CommandBufferBeginInfo) Outcome(unit) => done("vkBeginCommandBuffer", begin_command_buffer_raw(command_buffer, begin_info));
+
+begin_command_buffer_raw = extern Π! (command_buffer: CommandBuffer, begin_info: CommandBufferBeginInfo) Result from "volute_vk__begin_command_buffer";
+
+end_command_buffer = λ! (command_buffer: CommandBuffer) Outcome(unit) => done("vkEndCommandBuffer", end_command_buffer_raw(command_buffer));
+
+end_command_buffer_raw = extern Π! (command_buffer: CommandBuffer) Result from "volute_vk__end_command_buffer";
+
+cmd_bind_pipeline = extern Π! (command_buffer: CommandBuffer, pipeline_bind_point: PipelineBindPoint, pipeline: Pipeline) unit from "volute_vk__cmd_bind_pipeline";
+
+cmd_bind_descriptor_sets = extern Π! (command_buffer: CommandBuffer, pipeline_bind_point: PipelineBindPoint, layout: PipelineLayout, first_set: u32, descriptor_sets: Span(DescriptorSet), dynamic_offsets: Span(u32)) unit from "volute_vk__cmd_bind_descriptor_sets";
+
+cmd_dispatch = extern Π! (command_buffer: CommandBuffer, group_count_x: u32, group_count_y: u32, group_count_z: u32) unit from "volute_vk__cmd_dispatch";
+
+#
+# Memory
+#
+# In place of `vkMapMemory`: copy `values` to host-visible memory from the
+# byte at `offset` on, and read `count` values back from there.
+write_memory_f32 = λ! (device: Device, memory: DeviceMemory, offset: u64, values: Span(f32)) Outcome(unit) => done("vkMapMemory", write_memory_f32_raw(device, memory, offset, values));
+
+write_memory_f32_raw = extern Π! (device: Device, memory: DeviceMemory, offset: u64, values: Span(f32)) Result from "volute_vk__write_memory_f32";
+
+read_memory_f32 = λ! (device: Device, memory: DeviceMemory, offset: u64, count: usize) Outcome(Span(f32)) => given("vkMapMemory", read_memory_f32_raw(device, memory, offset, count));
+
+read_memory_f32_raw = extern Π! (device: Device, memory: DeviceMemory, offset: u64, count: usize) Raw(Span(f32)) from "volute_vk__read_memory_f32";

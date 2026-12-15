@@ -224,6 +224,120 @@ class BackendTests(unittest.TestCase):
         ]
         self.assertEqual(names, ["main", "twice(1)", "twice(3)"])
 
+    def test_a_function_says_whether_it_has_an_effect(self) -> None:
+        declarations = textwrap.dedent("""\
+            print = extern Π! (text: Text) unit from "print";
+            read = extern Π! () usize from "read";
+            Sink = λ (T: Type) => struct { put: Π (it: T) unit };
+            S = struct {};
+            """)
+        cases = {
+            # A function written without `!` calls nothing that has an
+            # effect: not an extern, not a function it is handed, and not
+            # where a typeclass says that its function has none.
+            'f = λ (x: i32) i32 => (print("x"); x);': "effect-in-pure",
+            "f = λ (g: Π! () unit) unit => g();": "effect-in-pure",
+            'f = λ (x: i32) i32 => if (x == 0) 0 else (print("x"); f(x - 1));': (
+                "effect-in-pure"
+            ),
+            'impl _ = Sink(S) { put = λ (_) => print("x") };': "effect-in-pure",
+            # A function with an effect is not one with none, wherever a
+            # value goes: an argument, a field, a result.
+            "apply = λ (f: Π (x: i32) i32) i32 => f(1);\n"
+            'noisy = λ! (x: i32) i32 => (print("x"); x);\n'
+            "y = λ! () i32 => apply(noisy);": "type-mismatch",
+            'impl _ = Sink(S) { put = λ! (_) => print("x") };': "type-mismatch",
+            'f = λ () Π () unit => λ! () => print("x");': "type-mismatch",
+            # A parameter is not a value that goes somewhere: what a function
+            # says it takes is what it is handed.
+            "each = λ! (f: Π! (g: Π! () unit) unit) unit => f(λ! () => ());\n"
+            "y = λ! () => each(λ (g: Π () unit) => g());": "type-mismatch",
+            # Nor does a type that holds a function type stand for another.
+            "f = λ (fs: Span(Π () unit)) Span(Π! () unit) => fs;": "type-mismatch",
+            # Nothing has an effect while compiling: not a top-level binding,
+            # not what a type mentions, and not a function that runs then.
+            'x = print("x");': "not-comptime",
+            "f = λ! () => (n = read(); xs = array.fill(n, 0); ());": "not-comptime",
+            "f = λ! [T: Type] => 1;": "signature-mismatch",
+            "F = λ! (T: Type) Type => T;": "signature-mismatch",
+            "F = Π! [T: Type] T;": "signature-mismatch",
+            # Nor does what is taken on trust run then.
+            "n = trust(λ! () => read());\n"
+            "f = λ () => (xs = array.fill(n, 0); ());": "not-comptime",
+        }
+        for text, id_ in cases.items():
+            with self.subTest(text=text):
+                with self.assertRaises(UserError) as raised:
+                    compile_text(f"{declarations}{text}\nmain = λ () => ();")
+                self.assertEqual(raised.exception.id, id_)
+        # The error is at the call, and names what was called.
+        with self.assertRaises(UserError) as raised:
+            elaborate_text(declarations + 'main = λ () => (\n  print("x")\n);')
+        self.assertEqual(
+            raised.exception.message,
+            "print has an effect, and this function has none: write it `λ!`",
+        )
+        self.assertEqual(raised.exception.loc.span.beg.line, 5)
+        with self.assertRaises(UserError) as raised:
+            elaborate_text(
+                "f = λ! (x: i32) i32 => x;\n"
+                "g = λ (h: Π (x: i32) i32) i32 => h(1);\n"
+                "main = λ () => (y = g(f); ());"
+            )
+        self.assertEqual(
+            raised.exception.message,
+            "expected Π (x: i32) i32, found Π! (x: i32) i32",
+        )
+        # A function with an effect is a value like any other: a function
+        # with none may make one, pass one on, and hold one. A function need
+        # not have the effect it is allowed.
+        program = compile_text(
+            declarations
+            + textwrap.dedent("""\
+            logger = λ (prefix: Text) Π! (line: Text) unit =>
+              λ! (line: Text) => print(text.concat(prefix, line));
+            each = λ! (f: Π! (x: i32) unit, n: i32) unit =>
+              if (n == 0) () else (f(n); each(f, n - 1));
+            Pair = struct { first: Π! (line: Text) unit, second: Π! () usize };
+            idle = λ! () => ();
+            traced = λ (x: i32) i32 => trust(λ! () => (print("traced"); x + 1));
+            # A function with no effect goes where one that may have one is
+            # wanted: named, written there, a field, a result, an intrinsic.
+            quiet = λ (_: i32) unit => ();
+            Voice = λ (T: Type) => struct { speak: Π! (it: T) unit };
+            impl _ = Voice(S) { speak = λ (_) => () };
+            still = λ () Π! (x: i32) unit => quiet;
+            sized = λ! (measure: Π! (it: Span(i32)) usize) usize =>
+              measure(span.alloc(2, 0));
+            main = λ! () => (
+              pair = Pair { first = logger("a"), second = read };
+              pair.first("b");
+              each(λ! (_) => print("x"), i32(pair.second()));
+              each(quiet, 1);
+              each(λ (_) => (), 1);
+              each(still(), 1);
+              quieter = Pair { first = λ (_) => (), second = λ () => 2 };
+              n = sized(span.len);
+              idle();
+              y = traced(1);
+            );
+            """)
+        )
+        names = [function.name for function in program.functions]
+        # What `trust` is given there is its body: no function value is made.
+        self.assertEqual([n for n in names if "traced" in n], ["traced"])
+        # An effect leaves nothing in the program: with and without it, a
+        # function is the same code.
+        marked, plain = (
+            llvm.emit(
+                compile_text(
+                    f"f = {binder} (x: i32) i32 => x + 1;\nmain = λ! () => f(1);"
+                )
+            ).ir
+            for binder in ("λ!", "λ")
+        )
+        self.assertEqual(marked, plain)
+
     def test_only_reachable_copies_are_lowered(self) -> None:
         program = compile_text(
             textwrap.dedent("""\
@@ -240,8 +354,8 @@ class BackendTests(unittest.TestCase):
 
     def test_static_calls_and_extern_signatures(self) -> None:
         file = parse(
-            'print = extern Π (text: Text) unit from "print";\n'
-            'main = λ () => print("hello");'
+            'print = extern Π! (text: Text) unit from "print";\n'
+            'main = λ! () => print("hello");'
         )
         print_binding, main_binding = file.bindings
         assert isinstance(print_binding.value, ast.ExternExpr)
@@ -251,8 +365,8 @@ class BackendTests(unittest.TestCase):
         self.assertIsInstance(main_binding.value.body, ast.CallExpr)
         src = llvm.emit(
             compile_text(
-                'print = extern Π (text: Text) unit from "print";\n'
-                'main = λ () => print("hello");'
+                'print = extern Π! (text: Text) unit from "print";\n'
+                'main = λ! () => print("hello");'
             )
         ).ir
         self.assertIn('declare void @"print"(ptr', src)
@@ -290,22 +404,49 @@ class BackendTests(unittest.TestCase):
             compile_text(main_program("()", 'f = extern Π (x) unit from "f";'))
         self.assertEqual(raised.exception.id, "missing-annotation")
 
+    def test_a_struct_that_holds_a_handle_is_a_struct_to_the_host(self) -> None:
+        # A struct with one handle in it is counted as that handle is, and
+        # still goes to C by address, as any struct does, and comes back
+        # through the pointer that C takes first.
+        src = llvm.emit(
+            compile_text(
+                textwrap.dedent("""\
+                Handle = extern struct;
+                Tagged = struct { handle: Handle, bonus: i32 };
+                Found = struct { code: i32, handle: Option(Handle) };
+                open = extern Π (id: i32) Handle from "host_open";
+                find = extern Π (id: i32) Found from "host_find";
+                read = extern Π (tagged: Tagged) i32 from "host_read_tagged";
+                main = λ () i32 => (
+                  found = find(1);
+                  read(Tagged { handle = open(2), bonus = found.code })
+                );
+                """)
+            )
+        )
+        self.assertIn('declare void @"host_find"(ptr %".1", i32 %".2")', src.ir)
+        self.assertIn('declare i32 @"host_read_tagged"(ptr %".1")', src.ir)
+        # Only the handle that is returned alone goes through a wrapper.
+        self.assertIn("extern VoluteHostRef host_open(", src.ffi)
+        self.assertNotIn("host_find", src.ffi)
+        self.assertNotIn("host_read_tagged", src.ffi)
+
     def test_an_extern_is_an_instances_function(self) -> None:
         # It may take `it`, satisfy a typeclass, and be called through a
         # function that asks for the instance.
         declarations = textwrap.dedent("""\
-            Sink = λ (T: Type) => struct { write: Π (it: T, text: Text) unit };
-            line = λ [T: Type, impl s: Sink(T)] (it: T, text: Text) =>
+            Sink = λ (T: Type) => struct { write: Π! (it: T, text: Text) unit };
+            line = λ! [T: Type, impl s: Sink(T)] (it: T, text: Text) =>
               s.write(it, fmt("{}\\n", text));
             Console = struct { tag: i32 };
             impl _ = Sink(Console) {
-              write = extern Π (it: Console, text: Text) unit from "volute_runtime__write_to",
+              write = extern Π! (it: Console, text: Text) unit from "volute_runtime__write_to",
             };
             Null = struct {};
             impl _ = Sink(Null) {
-              write = extern Π (it: Null, text: Text) unit from "volute_runtime__print_utf8",
+              write = extern Π! (it: Null, text: Text) unit from "volute_runtime__print_utf8",
             };
-            twice = λ [S: Type, impl s: Sink(S)] (sink: S, text: Text) => (
+            twice = λ! [S: Type, impl s: Sink(S)] (sink: S, text: Text) => (
               line(sink, text);
               line(sink, text)
             );
@@ -604,6 +745,25 @@ class BackendTests(unittest.TestCase):
         }
         # Each file is found next to the source that includes it.
         ir = llvm.emit(load_program(files)).ir
+        # `include_bytes` takes a file as it is, text or not.
+        blob = bytes(range(256))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "blob.bin").write_bytes(blob)
+            main_path = root / "main.volute"
+            main_path.write_text(
+                'main = λ () usize => span.len(include_bytes("blob.bin",));',
+                encoding="utf-8",
+            )
+            parsed = parser.Parser().parse_program(
+                main_path, root / "src", vocab.build_config()
+            )
+            checked = elaborator.elaborate(parsed, "main")
+            lowered = perceus.apply(mir.lower(tir.specialize(checked)))
+            self.assertIn(
+                "".join(f"\\{byte:02x}" for byte in blob[128:136]),
+                llvm.emit(lowered).ir.lower(),
+            )
         for included in ("fn vs() -> @builtin", "// shared ", "fn fs() -> @location"):
             self.assertIn(included, ir)
         for bad_path in ("missing.wgsl", "", "/shader.wgsl", "."):
@@ -1873,11 +2033,11 @@ class BackendTests(unittest.TestCase):
               _ = p;
               s[0] + s[1] + s[2]
             );
-            use_ptr = λ (p: Ptr(Text)) => (
+            use_ptr = λ! (p: Ptr(Text)) => (
               _ = p;
               print("used\\n")
             );
-            branch_raw = λ (cond: bool) => (
+            branch_raw = λ! (cond: bool) => (
               s1 = array.span([fmt("a{}", 1)]);
               s2 = array.span([fmt("b{}", 2)]);
               p = if (cond) span.raw(s1) else span.raw(s2);
@@ -2245,14 +2405,6 @@ class BackendTests(unittest.TestCase):
             ),
             (
                 'f = extern Π (x: Arc(i32)) unit from "f";\nmain = λ () => f(arc.new(1));',
-                "extern-signature",
-            ),
-            (
-                "H = extern struct;\n"
-                "W = struct { h: H, x: i32 };\n"
-                'mk_h = extern Π () H from "mk_h";\n'
-                'f = extern Π (w: W) unit from "f";\n'
-                "main = λ () => f(W { h = mk_h(), x = 1 });",
                 "extern-signature",
             ),
             (

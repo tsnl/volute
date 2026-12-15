@@ -43,7 +43,7 @@ right_or = λ (it: Either(Text)(i32), other: i32) i32 => match (it) {
   Either(Text)(i32).Right { value } => value,
 };
 
-main = λ () => (
+main = λ! () => (
   boxed = map(Box(i32) { value = 20 }, λ (x) => x + 1);
   show(boxed.value);
   texts = map(Box(i32) { value = 7 }, λ (x) => fmt("<{}>", x));
@@ -55,6 +55,6 @@ main = λ () => (
   show(right_or(twice(Either(Text)(i32).Left { error = "no" }), 0 - 1))
 );
 
-show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";

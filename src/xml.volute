@@ -1,0 +1,276 @@
+export { Node, Attribute, parse, tag, attribute, children, child, content }
+
+import {
+  vec { Vec, empty, push, items }
+}
+
+#
+# Public API
+#
+# XML as a tree: elements, their attributes, and the text between them.
+# `parse` takes a document that is well formed and names no entity of its own.
+# Comments, processing instructions and a document type are passed over.
+Node = enum {
+  Element { name: Text, attributes: Span(Attribute), children: Span(Node) },
+  Chars { text: Text },
+};
+
+Attribute = struct { name: Text, value: Text };
+
+# The root element of `source`. A document that is not well formed ends the
+# program.
+parse = λ (source: Text) Node => element(source.bytes, prolog_end(source.bytes, 0)).node;
+
+# An element's name, and no text for text.
+tag = λ (node: Node) Text => match (node) {
+  Node.Element { name } => name,
+  Node.Chars => "",
+};
+
+# The value of the attribute `name`, where the element has it.
+attribute = λ (node: Node, name: Text) Option(Text) => match (node) {
+  Node.Element { attributes } => attribute_from(attributes, name, 0),
+  Node.Chars => Option(Text).None,
+};
+
+children = λ (node: Node) Span(Node) => match (node) {
+  Node.Element { children } => children,
+  Node.Chars => items(empty(Node)),
+};
+
+# The first child that is an element named `name`.
+child = λ (node: Node, name: Text) Option(Node) => child_from(children(node), name, 0);
+
+# The text in `node`, in order, with that of the elements in it.
+content = λ (node: Node) Text => match (node) {
+  Node.Element { children } => content_from(children, 0, ""),
+  Node.Chars { text } => text,
+};
+
+#
+# Queries
+#
+attribute_from = λ (attributes: Span(Attribute), name: Text, index: usize) Option(Text) =>
+  if (index >= span.len(attributes))
+    Option(Text).None
+  else if (attributes[index].name == name)
+    Option(Text).Some { value = attributes[index].value }
+  else
+    attribute_from(attributes, name, index + 1);
+
+child_from = λ (nodes: Span(Node), name: Text, index: usize) Option(Node) =>
+  if (index >= span.len(nodes))
+    Option(Node).None
+  else if (tag(nodes[index]) == name)
+    Option(Node).Some { value = nodes[index] }
+  else
+    child_from(nodes, name, index + 1);
+
+content_from = λ (nodes: Span(Node), index: usize, read: Text) Text => if (index >= span.len(nodes)) read else content_from(nodes, index + 1, text.concat(read, content(nodes[index])));
+
+#
+# Elements
+#
+# What was read, and where the next thing starts.
+Parsed = struct { node: Node, next: usize };
+
+# The element whose `<` is at `at`.
+element = λ (bytes: Span(u8), at: usize) Parsed => (
+  name_end = name_end_from(bytes, at + 1);
+  name = slice(bytes, at + 1, name_end);
+  read = attributes_from(bytes, name_end, empty(Attribute));
+  if (bytes[read.next] == slash) Parsed {
+    node = Node.Element { name = name, attributes = read.found, children = items(empty(Node)) },
+    next = after(bytes, read.next + 1, greater),
+  } else (
+    inside = nodes_from(bytes, after(bytes, read.next, greater), empty(Node));
+    closed = name_end_from(bytes, inside.next + 2);
+    if (slice(bytes, inside.next + 2, closed) != name)
+      trap()
+    else Parsed {
+      node = Node.Element { name = name, attributes = read.found, children = inside.found },
+      next = after(bytes, spaces_end(bytes, closed), greater),
+    }
+  )
+);
+
+# `next` is where the `/` or the `>` that ends the tag is.
+Attributes = struct { found: Span(Attribute), next: usize };
+
+attributes_from = λ (bytes: Span(u8), at: usize, found: Vec(Attribute)) Attributes => (
+  start = spaces_end(bytes, at);
+  if (bytes[start] == slash or bytes[start] == greater)
+    Attributes { found = items(found), next = start }
+  else (
+    name_end = name_end_from(bytes, start);
+    quote_at = spaces_end(bytes, after(bytes, spaces_end(bytes, name_end), equals));
+    value_end = find(bytes, quote_at + 1, quote_of(bytes[quote_at]));
+    attributes_from(
+      bytes,
+      value_end + 1,
+      push(
+        found,
+        Attribute { name = slice(bytes, start, name_end), value = decoded(bytes, quote_at + 1, value_end) },
+      ),
+    )
+  )
+);
+
+quote_of = λ (byte: u8) u8 => if (byte == double_quote or byte == single_quote) byte else trap();
+
+# `next` is where the `<` of the closing tag is.
+Nodes = struct { found: Span(Node), next: usize };
+
+nodes_from = λ (bytes: Span(u8), at: usize, found: Vec(Node)) Nodes =>
+  if (bytes[at] != less) (
+    end = find(bytes, at, less);
+    nodes_from(bytes, end, push(found, Node.Chars { text = decoded(bytes, at, end) }))
+  ) else if (bytes[at + 1] == slash)
+    Nodes { found = items(found), next = at }
+  else if (starts(bytes, at, "<![CDATA[")) (
+    end = find_text(bytes, at + 9, "]]>");
+    nodes_from(bytes, end + 3, push(found, Node.Chars { text = slice(bytes, at + 9, end) }))
+  ) else if (bytes[at + 1] == bang or bytes[at + 1] == question)
+    nodes_from(bytes, passed_over_end(bytes, at), found)
+  else (
+    parsed = element(bytes, at);
+    nodes_from(bytes, parsed.next, push(found, parsed.node))
+  );
+
+# Where the root element starts, after what comes before it.
+prolog_end = λ (bytes: Span(u8), at: usize) usize => (
+  start = spaces_end(bytes, at);
+  if (bytes[start + 1] == bang or bytes[start + 1] == question) prolog_end(bytes, passed_over_end(bytes, start)) else start
+);
+
+# Where a comment, a processing instruction or a declaration that starts at
+# `at` ends.
+passed_over_end = λ (bytes: Span(u8), at: usize) usize =>
+  if (starts(bytes, at, "<!--"))
+    find_text(bytes, at + 4, "-->") + 3
+  else if (bytes[at + 1] == question)
+    find_text(bytes, at + 2, "?>") + 2
+  else
+    find(bytes, at, greater) + 1;
+
+#
+# Text and its entities
+#
+# The text from `start` to `end`, each `&…;` in it as what it stands for.
+decoded = λ (bytes: Span(u8), start: usize, end: usize) Text => if (has_no(bytes, start, end, ampersand)) slice(bytes, start, end) else Text { bytes = items(decoded_into(empty(u8), bytes, start, end)) };
+
+decoded_into = λ (out: Vec(u8), bytes: Span(u8), at: usize, end: usize) Vec(u8) =>
+  if (at >= end)
+    out
+  else if (bytes[at] != ampersand)
+    decoded_into(push(out, bytes[at]), bytes, at + 1, end)
+  else (
+    name_end = find(bytes, at, semicolon);
+    decoded_into(entity_into(out, slice(bytes, at + 1, name_end)), bytes, name_end + 1, end)
+  );
+
+entity_into = λ (out: Vec(u8), name: Text) Vec(u8) =>
+  if (name == "lt")
+    push(out, less)
+  else if (name == "gt")
+    push(out, greater)
+  else if (name == "amp")
+    push(out, ampersand)
+  else if (name == "quot")
+    push(out, double_quote)
+  else if (name == "apos")
+    push(out, single_quote)
+  else if (name.bytes[0] != hash)
+    trap()
+  else if (name.bytes[1] == letter_x)
+    utf8_into(out, number(name.bytes, 2, 16, 0))
+  else
+    utf8_into(out, number(name.bytes, 1, 10, 0));
+
+number = λ (digits: Span(u8), at: usize, base: u32, value: u32) u32 => if (at >= span.len(digits)) value else number(digits, at + 1, base, value * base + digit(digits[at]));
+
+digit = λ (byte: u8) u32 =>
+  if (byte >= 48 and byte <= 57)
+    u32(byte) - 48
+  else if (byte >= 97 and byte <= 102)
+    u32(byte) - 87
+  else if (byte >= 65 and byte <= 70)
+    u32(byte) - 55
+  else
+    trap();
+
+# The character numbered `code`, as UTF-8.
+utf8_into = λ (out: Vec(u8), code: u32) Vec(u8) =>
+  if (code < 128)
+    push(out, u8(code))
+  else if (code < 2048)
+    push(push(out, u8(192 | code >> 6)), continuation(code))
+  else if (code < 65536)
+    push(push(push(out, u8(224 | code >> 12)), continuation(code >> 6)), continuation(code))
+  else push(
+    push(push(push(out, u8(240 | code >> 18)), continuation(code >> 12)), continuation(code >> 6)),
+    continuation(code),
+  );
+
+continuation = λ (code: u32) u8 => u8(128 | code & 63);
+
+#
+# Bytes
+#
+slice = λ (bytes: Span(u8), start: usize, end: usize) Text => Text { bytes = span.subspan(bytes, start, end - start) };
+
+spaces_end = λ (bytes: Span(u8), at: usize) usize => if (at < span.len(bytes) and is_space(bytes[at])) spaces_end(bytes, at + 1) else at;
+
+is_space = λ (byte: u8) bool => byte == 32 or byte == 9 or byte == 10 or byte == 13;
+
+name_end_from = λ (bytes: Span(u8), at: usize) usize => if (is_space(bytes[at]) or bytes[at] == slash or bytes[at] == greater or bytes[at] == equals) at else name_end_from(bytes, at + 1);
+
+# Past `byte`, which is at `at`.
+after = λ (bytes: Span(u8), at: usize, byte: u8) usize => if (bytes[at] == byte) at + 1 else trap();
+
+# Where `byte` next is, from `at` on.
+find = λ (bytes: Span(u8), at: usize, byte: u8) usize => if (bytes[at] == byte) at else find(bytes, at + 1, byte);
+
+has_no = λ (bytes: Span(u8), at: usize, end: usize, byte: u8) bool =>
+  if (at >= end)
+    true
+  else if (bytes[at] == byte)
+    false
+  else
+    has_no(bytes, at + 1, end, byte);
+
+find_text = λ (bytes: Span(u8), at: usize, wanted: Text) usize => if (starts(bytes, at, wanted)) at else find_text(bytes, at + 1, wanted);
+
+starts = λ (bytes: Span(u8), at: usize, prefix: Text) bool => starts_from(bytes, at, prefix.bytes, 0);
+
+starts_from = λ (bytes: Span(u8), at: usize, prefix: Span(u8), index: usize) bool =>
+  if (index >= span.len(prefix))
+    true
+  else if (at + index >= span.len(bytes) or bytes[at + index] != prefix[index])
+    false
+  else
+    starts_from(bytes, at, prefix, index + 1);
+
+less = the(u8, 60);
+
+greater = the(u8, 62);
+
+slash = the(u8, 47);
+
+equals = the(u8, 61);
+
+bang = the(u8, 33);
+
+question = the(u8, 63);
+
+ampersand = the(u8, 38);
+
+semicolon = the(u8, 59);
+
+hash = the(u8, 35);
+
+double_quote = the(u8, 34);
+
+single_quote = the(u8, 39);
+
+letter_x = the(u8, 120);

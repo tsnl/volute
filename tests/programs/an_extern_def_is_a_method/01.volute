@@ -1,22 +1,22 @@
-Sink = λ (T: Type) => struct { write: Π (it: T, text: Text) unit };
+Sink = λ (T: Type) => struct { write: Π! (it: T, text: Text) unit };
 
-line = λ [T: Type, impl s: Sink(T)] (it: T, text: Text) => s.write(it, fmt("{}\n", text));
+line = λ! [T: Type, impl s: Sink(T)] (it: T, text: Text) => s.write(it, fmt("{}\n", text));
 
 Console = struct { tag: i32 };
 
 impl _ = Sink(Console) {
-  write = extern Π (it: Console, text: Text) unit from "volute_runtime__write_to",
+  write = extern Π! (it: Console, text: Text) unit from "volute_runtime__write_to",
 };
 
 Null = struct {};
 
 impl _ = Sink(Null) {
-  write = extern Π (it: Null, text: Text) unit from "volute_runtime__print_utf8",
+  write = extern Π! (it: Null, text: Text) unit from "volute_runtime__print_utf8",
 };
 
-twice = λ [S: Type, impl s: Sink(S)] (sink: S, text: Text) => (
+twice = λ! [S: Type, impl s: Sink(S)] (sink: S, text: Text) => (
   line(sink, text);
   line(sink, text)
 );
 
-main = λ () => twice(Null {}, "to a trait");
+main = λ! () => twice(Null {}, "to a trait");

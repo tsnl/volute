@@ -9,11 +9,11 @@ read = extern Π (it: Handle) i32 from "host_read";
 
 probe = extern Π (h: Option(Handle)) i32 from "host_probe";
 
-main = λ () => (
+main = λ! () => (
   h = open(10);
   a = maybe_open(20);
   b = maybe_open(0);
   print(fmt("{}\n", read(h) + probe(a) + probe(b)))
 );
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";

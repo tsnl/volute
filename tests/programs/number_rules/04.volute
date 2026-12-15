@@ -1,10 +1,10 @@
-main = λ () => (
+main = λ! () => (
   a = the(i64, -9223372036854775808);
   b = the(i64, 0);
   c = the(u64, 18446744073709551615);
   show(fmt("{} {} {}", a, b, c))
 );
 
-show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";

@@ -35,7 +35,7 @@ nest = λ (n: usize, seed: i32) Nest(n) => if (n == 0) seed else Box(Nest(n - 1)
 
 peel = λ (nested: Nest(2)) i32 => nested.value.value;
 
-main = λ () => (
+main = λ! () => (
   a = Buf(i32, 3) { data = [1, 2, 3] };
   b = Buf(i32, 1 + 2) { data = [4, 5, 6] };
   show(size(a));
@@ -47,6 +47,6 @@ main = λ () => (
   show(peel(nest(2, 9)))
 );
 
-show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";

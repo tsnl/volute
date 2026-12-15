@@ -363,6 +363,22 @@ class FormatterTests(unittest.TestCase):
             """,
         )
 
+    def test_effects_are_written_on_the_letter(self) -> None:
+        self.assert_formats(
+            """
+            each = λ ! [T: Type] (f: Π !(x: T) unit, x: T) => f(x);
+            main = λ!() => each(λ  ! (x) => print(x), "a");
+            not = λ (x: bool) => ! x;
+            """,
+            """
+            each = λ! [T: Type] (f: Π! (x: T) unit, x: T) => f(x);
+
+            main = λ! () => each(λ! (x) => print(x), "a");
+
+            not = λ (x: bool) => !x;
+            """,
+        )
+
     def test_empty_and_comment_only_files(self) -> None:
         self.assertEqual(format_text(""), "")
         self.assertEqual(format_text("   \n\n"), "")
@@ -376,6 +392,7 @@ class FormatterTests(unittest.TestCase):
             f = λ () => fmt("{{a}} {} {} {} {}\n\"q\" \u{e9}\t\\", 2.5e2, 1e-7, 007, "\0");
             g = λ (p: Box) i32 => match (p) { Box { a = -1 } => -1, Box { a = 007 } => 7, _ => 0 };
             shader = include_str("a.wgsl",);
+            kernel = include_bytes ( "a.spv" );
             """,
             r"""
             f = λ () => fmt("{{a}} {} {} {} {}\n\"q\" é\t\\", 250.0, 1e-07, 7, "\0");
@@ -389,6 +406,8 @@ class FormatterTests(unittest.TestCase):
             shader = include_str(
               "a.wgsl",
             );
+
+            kernel = include_bytes("a.spv");
             """,
         )
 

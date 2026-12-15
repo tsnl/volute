@@ -18,8 +18,8 @@ export default grammar({
     reserved: {
         global: _ => [
             "struct", "enum", "impl", "export", "import", "derive", "cfg", "fmt",
-            "include_str", "match", "and", "or", "await", "if", "else", "true",
-            "false", "extern", "intrinsic", "from",
+            "include_str", "include_bytes", "match", "and", "or", "await", "if",
+            "else", "true", "false", "extern", "intrinsic", "from",
         ],
     },
 
@@ -125,17 +125,25 @@ export default grammar({
 
         // `λ [T: Type] (x: T) T => x`: a square pack's arguments are never
         // written at a call. The result type may be left out. After a square
-        // pack, a parenthesis opens the round pack.
+        // pack, a parenthesis opens the round pack. `λ!` is a function whose
+        // calls may have an effect.
         lambda_expr: $ => seq(
             "λ",
+            optional(field("effect", "!")),
             $._packs,
             optional(field("result", $._type)),
             "=>",
             field("body", $._expr),
         ),
 
-        // `Π (a: T, b: T) bool`: the type of a function.
-        pi_expr: $ => seq("Π", $._packs, field("result", $._type)),
+        // `Π (a: T, b: T) bool`: the type of a function, and `Π!` of one
+        // whose calls may have an effect.
+        pi_expr: $ => seq(
+            "Π",
+            optional(field("effect", "!")),
+            $._packs,
+            field("result", $._type),
+        ),
 
         _packs: $ => choice(
             prec.right(seq(field("square", $.square_pack), optional(field("round", $.round_pack)))),
@@ -221,6 +229,7 @@ export default grammar({
             $.match_expr,
             $.fmt_expr,
             $.include_str_expr,
+            $.include_bytes_expr,
             $.call_expr,
             $.colon_call_expr,
             $.field_expr,
@@ -417,6 +426,16 @@ export default grammar({
         // the including source file, loaded when the program is compiled.
         include_str_expr: $ => seq(
             "include_str",
+            "(",
+            field("path", $.string_literal),
+            optional(field("trailing_comma", ",")),
+            ")",
+        ),
+
+        // `include_bytes("kernel.spv")`: the bytes of a file, found and
+        // loaded as `include_str` finds and loads its text.
+        include_bytes_expr: $ => seq(
+            "include_bytes",
             "(",
             field("path", $.string_literal),
             optional(field("trailing_comma", ",")),

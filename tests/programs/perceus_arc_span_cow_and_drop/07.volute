@@ -1,4 +1,4 @@
-pick = λ (ok: bool, msg: Text) Text =>
+pick = λ! (ok: bool, msg: Text) Text =>
   if (ok)
     msg
   else (
@@ -6,8 +6,8 @@ pick = λ (ok: bool, msg: Text) Text =>
     trap()
   );
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
 
-show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-main = λ () => show(pick(true, fmt("ok{}", 1)));
+main = λ! () => show(pick(true, fmt("ok{}", 1)));

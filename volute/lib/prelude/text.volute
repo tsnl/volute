@@ -11,7 +11,7 @@ import {
 Text = struct { bytes: Span(u8) };
 
 # Write UTF-8 text to standard output.
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
 
 len = λ (it: Text) usize => span.len(it.bytes);
 

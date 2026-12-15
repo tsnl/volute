@@ -14,11 +14,11 @@ unwrap = λ [T: Type] (it: Box(T)) T => it.inner;
 
 pair = λ [T: Type, U: Type] (_: Box(T), other: U) U => other;
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
 
-show = λ [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
+show = λ! [T: Type, impl d: Display(T)] (value: T) => print(fmt("{}\n", value));
 
-main = λ () => (
+main = λ! () => (
   c = Counter { n = 3 };
   c = c:bump(4);
   c = c:scale(2);

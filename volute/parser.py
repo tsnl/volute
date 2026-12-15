@@ -269,11 +269,14 @@ def resolve_includes(expr: ast.ExprNode, file: source.File) -> ast.ExprNode:
     match expr:
         case ast.IncludeStrExpr(path=path, text=None):
             return replace(expr, text=load_included_str(file, path, expr.loc))
+        case ast.IncludeBytesExpr(path=path, data=None):
+            return replace(expr, data=load_included(file, path, expr.loc))
         case (
             ast.LiteralExpr()
             | ast.NameExpr()
             | ast.ExternStructExpr()
             | ast.IncludeStrExpr()
+            | ast.IncludeBytesExpr()
         ):
             return expr
         case ast.LambdaExpr(square=square, round=round_, result=result, body=body):
@@ -415,23 +418,29 @@ def resolve_pattern_includes(
 
 
 def load_included_str(file: source.File, path_str: str, loc: source.Loc) -> str:
+    try:
+        return load_included(file, path_str, loc).decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise UserError(
+            loc, "include-failed", f"{path_str} is not valid UTF-8: {error.reason}"
+        ) from None
+
+
+def load_included(file: source.File, path_str: str, loc: source.Loc) -> bytes:
+    """The bytes of the file that `include_str` or `include_bytes` names."""
     rel = Path(path_str)
     if not path_str or rel.is_absolute() or rel.anchor:
         raise UserError(
             loc,
             "include-failed",
-            f"include_str path must be relative to the source file: {path_str!r}",
+            f"an included path must be relative to the source file: {path_str!r}",
         )
     target = file.path.parent / rel
     try:
-        return target.read_bytes().decode("utf-8")
+        return target.read_bytes()
     except OSError as error:
         raise UserError(
             loc, "include-failed", f"cannot read {target}: {error.strerror or error}"
-        ) from None
-    except UnicodeDecodeError as error:
-        raise UserError(
-            loc, "include-failed", f"{target} is not valid UTF-8: {error.reason}"
         ) from None
 
 
@@ -611,6 +620,7 @@ class Builder:
                     loc=loc,
                     square=self._square_pack(node),
                     round=self._round_pack(node),
+                    is_effectful=node.child_by_field_name("effect") is not None,
                     result=self.build_expr(result) if result is not None else None,
                     body=self.build_expr(self._required(node, "body")),
                 )
@@ -619,6 +629,7 @@ class Builder:
                     loc=loc,
                     square=self._square_pack(node),
                     round=self._round_pack(node),
+                    is_effectful=node.child_by_field_name("effect") is not None,
                     result=self.build_expr(self._required(node, "result")),
                 )
             case "if_expr":
@@ -702,6 +713,9 @@ class Builder:
             case "include_str_expr":
                 path_str = decode_string(self._field_text(node, "path"), loc)
                 return ast.IncludeStrExpr(loc=loc, path=path_str)
+            case "include_bytes_expr":
+                path_str = decode_string(self._field_text(node, "path"), loc)
+                return ast.IncludeBytesExpr(loc=loc, path=path_str)
             case "index_expr":
                 return ast.IndexExpr(
                     loc=loc,

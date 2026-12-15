@@ -32,7 +32,7 @@ total = λ [T: Type, impl a: Area(T)] (items: Arc(List(T)), acc: f32) f32 => mat
   List(T).Cons { head, tail } => total(tail, acc + a.area(head)),
 };
 
-main = λ () => (
+main = λ! () => (
   size = Vec2 { x = 3.0, y = 4.0 }:scale(2.0);
   rest = arc.new(List(Shape).Cons { head = Shape.Rect { size = size }, tail = arc.new(List(Shape).Nil) });
   shapes = arc.new(List(Shape).Cons { head = Shape.Circle { radius = 2.0 }, tail = rest });
@@ -59,6 +59,10 @@ main = λ () => (
   pointer. Recursive types drop in O(1) stack, dying boxes are reused in place,
   and recursion that ends in a constructor, such as `map` over a list, runs in
   O(1) stack. A function is a value too, holding what it mentions.
+- **Effects in the type**: a function that prints, reads the clock or drives
+  a device is a `λ!`, of type `Π!`, and a `λ` calls none: what it gives
+  depends on its arguments alone, so it may run while compiling. `trust`
+  takes a function on its word where its effects cannot be seen from outside.
 - **Static guarantees**: generic code is held to what its `impl` parameters
   give it; `match` is exhaustive; `perceus.verify` statically checks ownership
   balance on every path; the grammar is conflict-free LR(1).
@@ -104,15 +108,22 @@ volute_binary(
     deps = [
         "//src:tensor",
         "//src/tensor:cpu",
-        "//src/tensor:gpu",
         "//src/tensor:sym",
     ],
 )
 ```
 
-`src/tensor/BUILD.bazel` gives the GPU tensors a `cc_library` of their C over
-wgpu-native, which Bazel downloads, so `bazelisk run //app:tensor_demo` trains a
-small network on the GPU (on Linux, given a Vulkan driver).
+`bazelisk run //app:tensor_demo` differentiates a small network and takes a
+step down its gradient.
+
+`//src:vulkan` is Vulkan itself, a function for each command
+([doc/vulkan.md](doc/vulkan.md)), written from the registry that Vulkan is
+specified in by a Volute program: `src/vulkan/generate.volute`, over the XML
+parser in `src/xml.volute`. `src/vulkan/BUILD.bazel` gives it a `cc_library`
+of its C, over headers that Bazel downloads, and it finds the system's Vulkan
+when a program first makes an instance: `bazelisk run //app:vulkan_compute`
+squares numbers on the GPU wherever there is a driver, and `bazelisk test
+//app:vulkan_compute_test` checks what it prints.
 
 Bazel's platform sets the `cfg(os = ..., arch = ...)` a program is compiled
 for, and `select()` picks a C library for a platform. The toolchain
@@ -139,6 +150,8 @@ Targets Python 3.14 and C11, with `bazelisk` and `uv`:
 - `bazelisk run //bazel:format` — format Python and Volute files.
 - `bazelisk run //tree-sitter-volute:generate` — generate the parser from
   `grammar.js`, after changing it.
+- `bazelisk run //src/vulkan:generate` — write `vulkan` from `vk.xml`, after
+  changing its generator or the Vulkan headers that `MODULE.bazel` pins.
 - `bazelisk run //tests:fuzz -- tests/programs/fuzz SEED ROUNDS` — write random
   programs with what they must print, for `bazelisk test` to run.
 

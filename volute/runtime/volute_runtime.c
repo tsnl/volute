@@ -100,30 +100,39 @@ size_t volute_report_leaks(void) {
     return count;
 }
 
-static uint8_t *volute_alloc_byte_span(size_t len, VoluteSpan *out) {
-    if (len == 0) {
+void *volute_alloc_span(VoluteSpan *out, size_t count, size_t size, const char *type_name) {
+    if (count == 0 || size == 0) {
         out->data = NULL;
-        out->len = 0;
+        out->len = count;
         out->box = NULL;
         return NULL;
     }
-    if (len > SIZE_MAX - VOLUTE_SPAN_HEADER_BYTES) abort();
+    if (count > (SIZE_MAX - VOLUTE_SPAN_HEADER_BYTES) / size) abort();
     uint8_t *base = volute_alloc(
-        VOLUTE_SPAN_HEADER_BYTES + len, VOLUTE_SPAN_HEADER_BYTES, "Span(u8)"
+        VOLUTE_SPAN_HEADER_BYTES + count * size, VOLUTE_SPAN_HEADER_BYTES, type_name
     );
     uint64_t *len_slot = (uint64_t *)base;
-    *len_slot = (uint64_t)len;
+    *len_slot = (uint64_t)count;
     _Atomic int64_t *rc_slot = (_Atomic int64_t *)(base + VOLUTE_RC_HEADER_BYTES);
     atomic_init(rc_slot, 1);
     uint8_t *box = base + VOLUTE_SPAN_HEADER_BYTES;
     out->data = box;
-    out->len = len;
+    out->len = count;
     out->box = box;
     return box;
 }
 
+void *volute_host_ref(void *value, void (*release)(void *)) {
+    uint64_t *count = volute_alloc(sizeof *count + sizeof(VoluteHostRef), sizeof *count, "host_ref");
+    VoluteHostRef *ref = (VoluteHostRef *)(count + 1);
+    *count = 1;
+    ref->value = value;
+    ref->release = release;
+    return ref;
+}
+
 static void volute_write_text_span(VoluteSpan *out, const char *src, size_t len) {
-    uint8_t *buf = volute_alloc_byte_span(len, out);
+    uint8_t *buf = volute_alloc_span(out, len, 1, "Span(u8)");
     if (buf) memcpy(buf, src, len);
 }
 
@@ -148,7 +157,7 @@ void volute_text_join(VoluteSpan *out, const VoluteSpan *parts, size_t count) {
         if (parts[i].len > SIZE_MAX - total) abort();
         total += parts[i].len;
     }
-    uint8_t *buf = volute_alloc_byte_span(total, out);
+    uint8_t *buf = volute_alloc_span(out, total, 1, "Span(u8)");
     if (!buf) return;
     for (size_t i = 0; i < count; ++i) {
         if (parts[i].len) memcpy(buf, parts[i].data, parts[i].len);
@@ -208,6 +217,22 @@ void volute_runtime__print_utf8(const VoluteSpan *span) {
     if (!span->len) return;
     fwrite(span->data, 1, span->len, stdout);
     fflush(stdout);
+}
+
+/* All of standard input. */
+void volute_runtime__read_input(VoluteSpan *out) {
+    size_t capacity = 1 << 16;
+    size_t length = 0;
+    char *read = malloc(capacity);
+    while (read) {
+        length += fread(read + length, 1, capacity - length, stdin);
+        if (length < capacity) break;
+        capacity *= 2;
+        read = realloc(read, capacity);
+    }
+    if (!read) abort();
+    volute_write_text_span(out, read, length);
+    free(read);
 }
 
 #ifndef VOLUTE_NO_MAIN

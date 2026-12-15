@@ -46,7 +46,7 @@ def cases(seed: int, count: int) -> list[Made[str]]:
 
 
 def program_of(made: list[Made[str]]) -> tuple[str, str, str]:
-    defs = "\n".join(f"c{i} = λ () => {source};" for i, (source, _) in enumerate(made))
+    defs = "\n".join(f"c{i} = λ! () => {source};" for i, (source, _) in enumerate(made))
     calls = ";\n".join(f"c{i}()" for i in range(len(made)))
     expected = "".join(f"{text}\n" for _, text in made)
     return f"{DECLARATIONS}\n{defs}\n", f"(\n{calls}\n)", expected

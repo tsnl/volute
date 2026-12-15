@@ -8,33 +8,33 @@ Held = struct { guard: Guard, label: Text };
 
 held_id = λ (it: Held) i32 => guard_id(it.guard);
 
-abandon = λ (k: Cont(i32)) => (
+abandon = λ! (k: Cont(i32)) => (
   print("abandoning\n");
   _ = k;
   print("abandoned\n")
 );
 
-bind_and_drop = λ (k: Cont(Held)) => (
+bind_and_drop = λ! (k: Cont(Held)) => (
   print("binding\n");
   t = cont.bind(k, Held { guard = make(99), label = fmt("bound{}", 99) });
   _ = t;
   print("unbound_dropped\n")
 );
 
-unwind_body = λ (mode: i32) => (
+unwind_body = λ! (mode: i32) => (
   g1 = Held { guard = make(1), label = fmt("outer{}", 1) };
   s1 = array.span([Held { guard = make(2), label = fmt("span{}", 2) }]);
   _ = mid(mode);
   print(fmt("UNREACHABLE {} {}\n", held_id(g1), span.len(s1)))
 );
 
-mid = λ (mode: i32) i32 => (
+mid = λ! (mode: i32) i32 => (
   g3 = arc.new(Held { guard = make(3), label = fmt("arc{}", 3) });
   r = inner(mode);
   r + held_id(arc.get(g3))
 );
 
-inner = λ (mode: i32) i32 => (
+inner = λ! (mode: i32) i32 => (
   g4 = Held { guard = make(4), label = fmt("inner{}", 4) };
   if (mode == 0) (
     v = await abandon();
@@ -45,15 +45,15 @@ inner = λ (mode: i32) i32 => (
   )
 );
 
-unrun_body = λ (g: Held) => print(fmt("UNREACHABLE {}\n", held_id(g)));
+unrun_body = λ! (g: Held) => print(fmt("UNREACHABLE {}\n", held_id(g)));
 
-print = extern Π (text: Text) unit from "volute_runtime__print_utf8";
+print = extern Π! (text: Text) unit from "volute_runtime__print_utf8";
 
-main = λ () => (
-  task.run(task.start(λ () => unwind_body(0), task.default_stack_size));
-  task.run(task.start(λ () => unwind_body(1), task.default_stack_size));
+main = λ! () => (
+  task.run(task.start(λ! () => unwind_body(0), task.default_stack_size));
+  task.run(task.start(λ! () => unwind_body(1), task.default_stack_size));
   g = Held { guard = make(77), label = fmt("never{}", 77) };
-  unrun = task.start(λ () => unrun_body(g), task.default_stack_size);
+  unrun = task.start(λ! () => unrun_body(g), task.default_stack_size);
   _ = unrun;
   print("all_clean\n")
 );

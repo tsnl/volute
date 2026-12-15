@@ -44,8 +44,8 @@ import {
 #
 # Public API
 #
-# Polymorphic f32 tensor algebra implemented by eager CPU, eager GPU, and
-# symbolic traced backends.
+# Polymorphic f32 tensor algebra implemented by eager CPU and symbolic traced
+# backends.
 Tensor = λ (T: Type) => struct {
   impl add: Add(T, T, T),
   impl add_scalar: Add(T, f32, T),

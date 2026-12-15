@@ -1,0 +1,7 @@
+<registry> has 8 children
+  <type> category=struct len=none text=[uint32_t width]
+  <type> category=none len=info->count text=[]
+  <text> category=none len=none text=[<a> AB é <raw & kept>]
+first type: <type> named Extent
+no such child: none
+no such attribute: none
