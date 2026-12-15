@@ -307,7 +307,7 @@ kernel (body: With(Fusing, Expr), it: Node, fold: Option(Folding)) With(Lowering
 # `value` as a number at each place of a kernel. A function of numbers that
 # something else uses too is loaded from its view.
 expr_of (fusing: Fusing, value: Value) With(Fusing, Expr) = match (look(value).op) {
-  Op.Map => if (option.unwrap_or(map.get(fusing.state.uses, value), 0) > 1) loaded(fusing.state, fusing.loads, value) else computed(fusing, value),
+  Op.Map => if (option.unwrap(map.get(fusing.state.uses, value)) > 1) loaded(fusing.state, fusing.loads, value) else computed(fusing, value),
   _ => computed(fusing, value),
 };
 
