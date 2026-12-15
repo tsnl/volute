@@ -590,14 +590,14 @@ layouts_allowed (physical_device: vulkan.PhysicalDevice) Result(unit, Text) = (
         past("textures", texture_count, "maxPerStageResources", limits.max_per_stage_resources),
         past("textures", texture_count, "maxDescriptorSetSamplers", limits.max_descriptor_set_samplers),
         past("textures", texture_count, "maxDescriptorSetSampledImages", limits.max_descriptor_set_sampled_images),
-        if (vulkan.get_physical_device_float_controls_properties(physical_device).shader_signed_zero_inf_nan_preserve_float_32)
-          Option(Text).None
-        else
-          Option(Text).Some { value = "the device does not keep the signed zeros, infinities and NaN of f32 (shaderSignedZeroInfNanPreserveFloat32)" },
+        floats_kept(physical_device),
       ],
     ),
   )
 );
+
+# What the writer's `SignedZeroInfNanPreserve` asks of the device.
+floats_kept (physical_device: vulkan.PhysicalDevice) Option(Text) = if (vulkan.get_physical_device_float_controls_properties(physical_device).shader_signed_zero_inf_nan_preserve_float_32) Option(Text).None else Option(Text).Some { value = "the device does not keep the signed zeros, infinities and NaN of f32 (shaderSignedZeroInfNanPreserveFloat32)" };
 
 # What a stage's pipeline needs of the device: a workgroup no larger than it
 # allows.
