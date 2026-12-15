@@ -53,7 +53,8 @@ Python 3.14 compiler arranged flat under `src/volute/` with stage-prefixed modul
 -   **CLI, shared vocabulary, and tooling:**
     -   `cli.py` — `volutec` entry point (`compile` and `format` subcommands), flat pipeline driver, and large-stack
         thread wrapper for deep compile-time recursion.
-    -   `vocab.py` — primitive scalar types, operators, numeric limits, and target OS/arch/ABI `BuildConfig`.
+    -   `vocab.py` — primitive scalar types, operators, numeric limits, float formats and rounding, and target
+        OS/arch/ABI `BuildConfig`.
     -   `source.py` — source span representation (`Loc`) and file reader.
     -   `excepts.py` — structured `UserError` diagnostics (codes, spans, messages) and `InternalError`.
     -   `formatter.py` — canonical Volute source formatter (depends only on `cst`).

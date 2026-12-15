@@ -1,5 +1,6 @@
 """Elaborate an AST and resolved module graph into checked Core (`(ast.Program, ModuleGraph) -> core.Program`)."""
 
+import math
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -64,7 +65,6 @@ from .core_nbe import (
     open_params,
     primitive_type,
     quote,
-    round_float,
     scalar_name,
     split_params,
     unify,
@@ -413,14 +413,14 @@ class Elaborator:
                 bytes_ = Lit(value.encode("utf-8"), BYTES)
                 return Make(Def(text), 0, (bytes_,)), self.value_of(text, loc)
             case float():
-                float_type = scalar if scalar == "f32" else "f64"
-                if not vocab.float_fits(value, float_type):
+                float_type = scalar if scalar in vocab.FLOATS else "f64"
+                rounded = vocab.round_float(value, float_type)
+                if not math.isfinite(rounded):
                     raise UserError(
                         loc,
                         "literal-out-of-range",
                         f"this literal is too large for a {float_type}",
                     )
-                rounded = round_float(value, float_type)
                 return Lit(rounded, float_type), builtin_type(float_type)
             case int():
                 int_type = (
