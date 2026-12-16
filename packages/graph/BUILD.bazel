@@ -32,6 +32,16 @@ volute_test(
     deps = [":graph"],
 )
 
+# A value has a buffer only where something reads it as one, so a step works
+# out what it is made of, each value once, and may store several numbers at
+# a place; a stage of vectors, or of shading as a bounce does, is one step.
+volute_test(
+    name = "kernels_test",
+    src = "kernels.volute",
+    out = "kernels.out",
+    deps = [":graph"],
+)
+
 # Each function of numbers of each kind gives on the host what Volute's
 # operators do, and what shader's table defines where a GPU does not.
 volute_test(

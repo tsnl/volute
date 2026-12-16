@@ -9,3 +9,5 @@ places: true
 fields: true
 exactly: true true true
 nearly: true true true
+packed: true in 2 steps
+of no places: true
