@@ -390,17 +390,20 @@ def padded(target: ir.Function, values: list[ir.Value]) -> list[ir.Value]:
 def function_attributes(config: vocab.BuildConfig) -> str:
     """What each function that the module defines says to LLVM on the target.
 
-    On x86-64 Windows, only a `musttail` call is a tail call. LLVM makes one of
-    each `tail` call between `tailcc` functions, and stops where the callee
-    takes more stack than its caller, which Win64 cannot do. Its own passes
+    On x86-64 Windows and on AArch64, only a `musttail` call is a tail call.
+    On x86-64 Windows, LLVM makes one of each `tail` call between `tailcc`
+    functions, and stops where the callee takes more stack than its caller,
+    which Win64 cannot do. On AArch64, a `tailcc` function pops its stack
+    arguments as it returns, but LLVM makes a `tail` call from one to a C
+    function such as `volute_free` a jump, after which nothing pops them, and
+    its caller finds its locals where its arguments were. LLVM's own passes
     mark a call `tail` that inlining, or an invoke found never to unwind, leaves
     last in a function, so no mark on the calls written here rules that out.
     """
-    if config.os != "windows":
-        return ' "probe-stack"="inline-asm"'
-    if config.arch == "x86_64":
-        return ' "disable-tail-calls"="true"'
-    return ""
+    probe = "" if config.os == "windows" else ' "probe-stack"="inline-asm"'
+    if config.os == "windows" or config.arch == "aarch64":
+        return probe + ' "disable-tail-calls"="true"'
+    return probe
 
 
 def emit_call(

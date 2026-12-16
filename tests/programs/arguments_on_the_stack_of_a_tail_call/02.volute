@@ -1,0 +1,44 @@
+# On AArch64 `chosen` takes `words` on the stack and pops them as it returns.
+# Where `n` is 0, the last thing it does is to free `pairs`, which it owns. A
+# jump to `volute_free` there would leave the words on the stack, and each
+# caller would look for its own beside them.
+
+import {
+  std.process
+  std.span
+}
+
+Nine = struct {
+  a: u64,
+  b: u64,
+  c: u64,
+  d: u64,
+  e: u64,
+  f: u64,
+  g: u64,
+  h: u64,
+  i: u64,
+};
+
+Pair = struct { first: u64, second: u64 };
+
+chosen (words: Nine, pairs: Span(Pair), n: u64) Pair =
+  if (n == 0)
+    pairs[0]
+  else if (words.a > 100)
+    span.set(pairs, 0, Pair { first = words.c, second = words.d })[1]
+  else (
+    inner = chosen(words, pairs, n - 1);
+    Pair { first = inner.first + words.b, second = inner.second + words.i }
+  );
+
+# 1, which only the running program knows, so that LLVM does not fold it.
+one () {IO} u64 = u64(span.len(process.arguments()));
+
+main () {IO} = (
+  k = one();
+  words = Nine { a = k, b = k + 1, c = k + 2, d = k + 3, e = k + 4, f = k + 5, g = k + 6, h = k + 7, i = k + 8 };
+  pairs = span.build(usize(k + 2), lambda (index: usize) => Pair { first = u64(index) + 5, second = u64(index) * 10 });
+  pair = chosen(words, pairs, k + 2);
+  print(fmt("{} {}\n", pair.first, pair.second))
+);
