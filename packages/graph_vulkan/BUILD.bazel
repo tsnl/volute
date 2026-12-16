@@ -63,6 +63,24 @@ volute_test(
     ],
 )
 
+# A scene's textures, sampled at a level by a pass and by derivatives by a
+# drawing, and the textures that are not made.
+volute_test(
+    name = "textures_test",
+    src = "textures.volute",
+    out = "textures.out",
+    tags = ["manual", "gpu"],
+    deps = [
+        ":graph_vulkan",
+        "//packages/bcn",
+        "//packages/graph",
+        "//packages/images",
+        "//packages/shader",
+        "//packages/spirv_check",
+        "//packages/vulkan",
+    ],
+)
+
 # A pass of a program's own, built with `shader`, between kernels, and two
 # programs that share its pipeline.
 volute_test(

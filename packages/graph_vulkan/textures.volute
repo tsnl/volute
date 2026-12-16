@@ -1,0 +1,296 @@
+# A scene's textures, sampled: four levels of BC1, a picture of bytes with
+# two pairs of wraps, and white past them, sampled at a level by a pass; and
+# the BC1 sampled by a drawing at the level that how far its uv runs from a
+# pixel to the next gives. Then the textures that are not made, and a
+# compute stage that samples by derivatives, refused by the writer. Every
+# module is valid to SPIRV-Tools.
+
+import {
+  bcn
+  graph
+  graph { Custom }
+  graph.program
+  graph.shape { numel }
+  graph_vulkan
+  graph_vulkan { Texture, Given, Bound, Pass }
+  graph_vulkan.raster
+  graph_vulkan.raster { Drawing }
+  images { Image }
+  shader
+  shader { Rep, State, Invocation, Subgroups, Shader, Pixel, Placed, Shaded, Fragment, Scope, Derivatives, Writable }
+  shader { field, constant, array_of, joined, bitcast, store, writable, unpacked, sampled_at, sampled }
+  shader.schedule
+  shader.spirv
+  spirv_check { spirv_check }
+  std.math
+  std.result
+  std.span
+  std.text
+  vulkan
+}
+
+main () {IO} = (
+  gpu = graph_vulkan.open();
+  pipelines = result.unwrap(graph_vulkan.pipelines(gpu));
+  made = result.unwrap(
+    graph_vulkan.textures(
+      gpu,
+      pipelines,
+      array.span(
+        [
+          levels(),
+          bytes(repeat, repeat),
+          bytes(vulkan.sampler_address_mode_clamp_to_edge, vulkan.sampler_address_mode_mirrored_repeat),
+        ],
+      ),
+    ),
+  );
+  asked = queries();
+  count = span.len(asked);
+  words = graph.constant(span.build(4 * count, lambda (index: usize) => words_of(asked[index / 4])[index % 4]), array.span([count, 4]));
+  colors = graph.custom(Arr(f32, 4), Custom { name = "sampled at levels" }, span.only(words.node), span.only(count));
+  corners = 6 * span.len(squares());
+  picture = raster.drawn(
+    drawing,
+    graph.cast(Corner, graph.constant(corner_numbers(), array.span([corners, 4]))),
+    graph.constant(span.build(corners, lambda (index: usize) => u32(index)), span.only(corners)),
+    16,
+    4,
+  );
+  compiled = result.unwrap(
+    graph_vulkan.compile(
+      gpu,
+      pipelines,
+      program.of(array.span([colors.node, picture.node])),
+      array.span([graph_vulkan.sampling(made, sampler), graph_vulkan.sampling(made, raster.operator(drawing))]),
+    ),
+  );
+  span.each(graph_vulkan.modules(compiled.pipelines), lambda (it: Span(u32)) {IO} => print(fmt("{}\n", checked(it))));
+  ran = result.unwrap(graph_vulkan.run(compiled, span.empty()));
+  texels_of = graph.numbers(ran[0].data);
+  print(
+    text.join_span(
+      span.build(
+        count,
+        lambda (index: usize) => fmt("{}: {}\n", asked[index].what, text.joined(span.build(4, lambda (part: usize) => fmt("{}", byte_of(texels_of[4 * index + part]))), " ")),
+      ),
+    ),
+  );
+  pixels = graph.numbers(ran[1].data);
+  print(
+    text.join_span(
+      span.build(
+        span.len(squares()),
+        lambda (index: usize) => fmt("{} to a pixel: {}\n", squares()[index].what, level_of(span.subspan(pixels, 4 * (16 + 4 * index + 1), 3))),
+      ),
+    ),
+  );
+  # More textures than the set holds, a level of too few bytes, more levels
+  # than a picture has, and a format of no texture.
+  print(fmt("{}\n", why_not(graph_vulkan.textures(gpu, pipelines, span.build(4097, lambda (_: usize) => repeated(rgba, 1, span.only(white())))))));
+  print(fmt("{}\n", why_not(graph_vulkan.textures(gpu, pipelines, span.only(repeated(rgba, 2, span.only(span.subspan(texels(), 0, 15))))))));
+  print(fmt("{}\n", why_not(graph_vulkan.textures(gpu, pipelines, span.only(repeated(rgba, 2, array.span([texels(), white(), white()])))))));
+  print(fmt("{}\n", why_not(graph_vulkan.textures(gpu, pipelines, span.only(repeated(vulkan.format_r32_sfloat, 1, span.only(white())))))));
+  print(fmt("{}\n", why_not(result.then(schedule.scheduled(forged()), spirv.written))))
+);
+
+#
+# Textures
+#
+repeat = vulkan.sampler_address_mode_repeat;
+
+rgba = vulkan.format_r8g8b8a8_unorm;
+
+# 8 by 8 texels of BC1: red, then each level after it green, blue and yellow.
+levels () Texture = repeated(
+  vulkan.format_bc1_rgb_srgb_block,
+  8,
+  array.span(
+    [
+      solid(8, [the(u8, 255), 0, 0]),
+      solid(4, [the(u8, 0), 255, 0]),
+      solid(2, [the(u8, 0), 0, 255]),
+      solid(1, [the(u8, 255), 255, 0]),
+    ],
+  ),
+);
+
+# A level of `side` by `side` texels of `color`, in BC1 blocks.
+solid (side: usize, color: Arr(u8, 3)) Span(u8) = bcn.encoded(
+  Image(u8) {
+    width = side,
+    height = side,
+    channels = 3,
+    samples = span.build(3 * side * side, lambda (index: usize) => color[index % 3]),
+  },
+  bcn.Format.Bc1,
+);
+
+# 2 by 2 texels, each of four bytes, which come back as they are from the
+# middle of a texel.
+bytes (wrap_s: vulkan.SamplerAddressMode, wrap_t: vulkan.SamplerAddressMode) Texture = Texture {
+  format = rgba,
+  width = 2,
+  height = 2,
+  levels = span.only(texels()),
+  wrap_s = wrap_s,
+  wrap_t = wrap_t,
+};
+
+texels () Span(u8) = array.span([the(u8, 10), 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160]);
+
+white () Span(u8) = array.span([the(u8, 255), 255, 255, 255]);
+
+# A texture of `side` by `side` texels and `levels`, repeated past its edges.
+repeated (format: vulkan.Format, side: u32, levels: Span(Span(u8))) Texture = Texture {
+  format = format,
+  width = side,
+  height = side,
+  levels = levels,
+  wrap_s = repeat,
+  wrap_t = repeat,
+};
+
+#
+# Sampled at a level
+#
+# Where a texture is sampled, and at what level.
+Query = struct { what: Text, texture: u32, u: f32, v: f32, level: f32 };
+
+queries () Span(Query) = array.span(
+  [
+    Query { what = "level 0 of BC1", texture = 0, u = 0.5, v = 0.5, level = 0.0 },
+    Query { what = "level 1 of BC1", texture = 0, u = 0.5, v = 0.5, level = 1.0 },
+    Query { what = "level 2 of BC1", texture = 0, u = 0.5, v = 0.5, level = 2.0 },
+    Query { what = "level 3 of BC1", texture = 0, u = 0.5, v = 0.5, level = 3.0 },
+    Query { what = "BC1 past its last level", texture = 0, u = 0.3, v = 0.7, level = 9.0 },
+    Query { what = "the first texel", texture = 1, u = 0.25, v = 0.25, level = 0.0 },
+    Query { what = "the second texel", texture = 1, u = 0.75, v = 0.25, level = 0.0 },
+    Query { what = "the third texel", texture = 1, u = 0.25, v = 0.75, level = 0.0 },
+    Query { what = "the fourth texel", texture = 1, u = 0.75, v = 0.75, level = 0.0 },
+    Query { what = "repeated past the corner", texture = 1, u = 1.25, v = 1.25, level = 0.0 },
+    Query { what = "clamped across and mirrored down", texture = 2, u = 1.25, v = 1.25, level = 0.0 },
+    Query { what = "past the scene's textures", texture = 3, u = 0.5, v = 0.5, level = 0.0 },
+    Query { what = "the last of the set", texture = 4095, u = 0.5, v = 0.5, level = 0.0 },
+    Query { what = "past the set", texture = 5000, u = 0.5, v = 0.5, level = 0.0 },
+    Query { what = "the greatest index", texture = 4294967295, u = 0.5, v = 0.5, level = 0.0 },
+  ],
+);
+
+words_of (query: Query) Arr(u32, 4) = [query.texture, math.f32_bits(query.u), math.f32_bits(query.v), math.f32_bits(query.level)];
+
+# A query as the shader reads it from its four words.
+Asked = struct { texture: u32, uv: Arr(f32, 2), level: f32 };
+
+# How a GPU samples for the queries: a pass over the four numbers of each
+# texel.
+sampler = graph_vulkan.pass(
+  "sampled at levels",
+  lambda (_: Span(Bound), filled: Span(Bound)) => Pass { shader = sampling(), own = span.empty(), places = numel(filled[0].dims) },
+);
+
+# At each place, a number of the texel that the query of its four places
+# asks for, from the buffer of push word 2, stored in the buffer of push
+# word 0.
+sampling () Shader = shader.compute(
+  Given,
+  [the(u32, 64), 1],
+  Subgroups { size = 1 },
+  lambda (state: State, it: Rep(Invocation), given: Rep(Given)) => (
+    place = field(it, "index");
+    table = field(given, "table");
+    words = field(given, "words");
+    query = the(Rep(Asked), unpacked(table[words[2]], place / 4 * 4));
+    found = sampled_at(field(query, "texture"), field(query, "uv"), field(query, "level"));
+    store(state, writable(table[words[0]]), place, bitcast(u32, found[place % 4]))
+  ),
+);
+
+# A number from 0 to 1 as the byte it was.
+byte_of (number: f32) u32 = u32(number * 255.0 + 0.5);
+
+#
+# Sampled by derivatives
+#
+# A corner where it is, and where it samples the texture.
+Corner = struct { position: Arr(f32, 2), uv: Arr(f32, 2) };
+
+# A square of 4 by 4 pixels, whose uv runs from 0 to `reach` across it and
+# down: `what` of level 0 to a pixel.
+Square = struct { what: Text, reach: f32 };
+
+squares () Span(Square) = array.span(
+  [
+    Square { what = "1 texel", reach = 0.5 },
+    Square { what = "2 texels", reach = 1.0 },
+    Square { what = "4 texels", reach = 2.0 },
+    Square { what = "8 texels", reach = 4.0 },
+  ],
+);
+
+# Each square two triangles, in a picture of 16 by 4 pixels, one beside the
+# other from the left.
+corner_numbers () Span(f32) = span.fold(
+  span.build(
+    span.len(squares()),
+    lambda (index: usize) => (
+      left = f32(index) * 0.5 - 1.0;
+      right = left + 0.5;
+      far = squares()[index].reach;
+      array.span([left, -1.0, 0.0, 0.0, right, -1.0, far, 0.0, left, 1.0, 0.0, far, right, -1.0, far, 0.0, left, 1.0, 0.0, far, right, 1.0, far, far])
+    ),
+  ),
+  the(Span(f32), span.empty()),
+  span.appended,
+);
+
+drawing = Drawing(Corner, Arr(f32, 2)) { name = "sampled by derivatives", placed = placed, shaded = shaded };
+
+placed (corner: Rep(Corner)) Placed(Arr(f32, 2)) = Placed(Arr(f32, 2)) {
+  position = joined(field(corner, "position"), array_of(2, array.span([constant(the(f32, 0.0)), constant(the(f32, 1.0))]))),
+  varyings = field(corner, "uv"),
+};
+
+# The BC1 texture at the pixel's uv, at the level that how far its uv runs
+# from a pixel to the next gives.
+shaded (state: State, uv: Rep(Arr(f32, 2)), _: Rep(Pixel)) {Fragment, Scope} Shaded = Shaded {
+  state = state,
+  kept = constant(true),
+  outputs = span.only(sampled(constant(the(u32, 0)), uv).node),
+  depth = Option(Rep(f32)).None,
+};
+
+# The level of the BC1 texture whose colour `color` is nearest: each level
+# is of one colour, and a pixel may blend in a little of the level beside it.
+level_of (color: Span(f32)) Text = match (span.position(
+  array.span([[the(f32, 1.0), 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 1.0, 0.0]]),
+  lambda (it: Arr(f32, 3)) => span.all(span.build(3, lambda (part: usize) => part), lambda (part: usize) => (color[part] > 0.5) == (it[part] > 0.5)),
+)) {
+  Option(usize).Some { value } => fmt("level {}", value),
+  Option(usize).None => "no level",
+};
+
+#
+# What is refused
+#
+# A compute stage that samples by derivatives through `Derivatives` of its
+# own.
+forged () Shader = shader.compute(
+  Writable(f32),
+  [1, 1],
+  Subgroups { size = 8 },
+  lambda (state: State, _: Rep(Invocation), out: Rep(Writable(f32))) => (
+    impl _ = Derivatives {};
+    store(state, out, constant(the(u32, 0)), sampled(constant(the(u32, 0)), array_of(2, array.span([constant(the(f32, 0.5)), constant(the(f32, 0.5))])))[0])
+  ),
+);
+
+why_not [T: Type] (made: Result(T, Text)) Text = match (made) {
+  Result(T, Text).Ok => "made all the same",
+  Result(T, Text).Err { error } => error,
+};
+
+checked (module: Span(u32)) Text = match (spirv_check(module)) {
+  Result(unit, Text).Ok => "valid",
+  Result(unit, Text).Err { error } => text.trimmed(error),
+};
