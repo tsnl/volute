@@ -1,0 +1,278 @@
+# A tree of triangles grown on a GPU as Karras (2012) grows one, laid out
+# as `bvh.built` lays a tree out, so that `bvh.walk` walks it. Each triangle
+# is a leaf of its own, in the order of the Morton code of its box's middle,
+# and each node parts the leaves under it where their codes first differ.
+# The codes and their order are graph values; the nodes and their boxes are
+# a step of two passes: the nodes, each worked out alone from the codes, and
+# the boxes, from the leaves up (Apetrei 2014).
+
+export { tree, operators }
+
+import {
+  bvh { Slot, Triangle, words_in, built }
+  bvh.walk { Tree, constant }
+  graph
+  graph { Flow, Value, Custom, Shaped, Kind }
+  graph.shape { numel }
+  graph.vec
+  graph_vulkan { Operator, Recording, Bound, Pass, dispatched, written_through }
+  graph_vulkan.kernels { Given, buffer_of, input_of }
+  graph_vulkan.sort
+  shader
+  shader { Rep, State, After, Next, Invocation, Subgroups, Shader, Address }
+  shader { field, with, zero, after, nothing, branch, loop, store, read, writable, as_records, added_to, array_of }
+  shader { lt, gt, ge, eq, ne, bitcast, leading_zeros }
+  std.result
+  std.span
+}
+
+#
+# Public API
+#
+# The tree of the triangles of `corners`, indices into `positions`, each
+# with its flags. A tree of no triangles is `built`'s.
+tree (positions: Flow(Arr(f32, 3)), corners: Flow(Arr(u32, 3)), flags: Flow(u32)) Tree = (
+  count = graph.look(corners.node).shape[0];
+  if (count == 0)
+    constant(built(span.empty(), span.empty(), span.empty()))
+  else (
+    sorted = sort.by_key(codes(positions, corners), graph.place(span.only(count), 0));
+    triangles = in_leaf_order(positions, corners, flags, sorted.values);
+    made = graph.customs(
+      Custom { name = name },
+      array.span([sorted.keys.node, triangles.node]),
+      array.span([words(array.span([2 * nodes_of(count), words_in(Slot)])), words(span.only(2 * count - 1)), words(span.only(nodes_of(count)))]),
+    );
+    Tree { slots = graph.flow(made[0]), triangles = triangles }
+  )
+);
+
+# How Vulkan grows a tree: the step of its nodes and boxes, and the sort.
+operators () Span(Operator) = span.appended(span.only(Operator { name = name, record = recorded }), sort.operators());
+
+#
+# Graph values
+#
+# The Morton code of the middle of each triangle's box: where it is in the
+# box of all the middles, in cells of 1024 along each axis, its cells' bits
+# taken in turn from the highest, x's first. Where the middles are one
+# across an axis, the place across it is 0 over 0, no number, which is in
+# the first cell.
+codes (positions: Flow(Arr(f32, 3)), corners: Flow(Arr(u32, 3))) Flow(u32) = (
+  a = corner_of(positions, corners, 0);
+  b = corner_of(positions, corners, 1);
+  c = corner_of(positions, corners, 2);
+  middles = (graph.minimum(graph.minimum(a, b), c) + graph.maximum(graph.maximum(a, b), c)) * 0.5;
+  rows = in_rows(middles);
+  low = graph.min(graph.min(rows, 1), 0);
+  high = graph.max(graph.max(rows, 1), 0);
+  cells = spread(graph.minimum(graph.convert(u32, (middles - low) / (high - low) * 1024.0), by(1023)));
+  (number_at(cells, 0) << by(2)) | (number_at(cells, 1) << by(1)) | number_at(cells, 2)
+);
+
+# The corner `index` of each triangle.
+corner_of (positions: Flow(Arr(f32, 3)), corners: Flow(Arr(u32, 3)), index: usize) Flow(Arr(f32, 3)) = graph.gather(positions, span.only(number_at(corners, index)));
+
+# `middles` in rows of `across`, the last row filled out with the last of
+# them, so that a fold along each row and then down them takes few steps.
+in_rows (middles: Flow(Arr(f32, 3))) Flow(Arr(f32, 3)) = (
+  grid = array.span([(graph.look(middles.node).shape[0] + across - 1) / across, across]);
+  graph.gather(middles, span.only(graph.place(grid, 0) * by(u32(across)) + graph.place(grid, 1)))
+);
+
+across = the(usize, 256);
+
+# The bits of each number below 1024, with two 0s put between each two.
+spread (x: Flow(u32)) Flow(u32) = (
+  apart_16 = (x | x << by(16)) & by(50331903);
+  apart_8 = (apart_16 | apart_16 << by(8)) & by(50393103);
+  apart_4 = (apart_8 | apart_8 << by(4)) & by(51130563);
+  (apart_4 | apart_4 << by(2)) & by(153391689)
+);
+
+by (x: u32) Flow(u32) = graph.number(x);
+
+# The number at `index` of each place of `it`, of `u32`s.
+number_at [T: Type] (it: Flow(T), index: usize) Flow(u32) = graph.flow(graph.word(it.node, index));
+
+# The triangles in the order of the leaves, `ids`, as records of `bvh`.
+in_leaf_order (positions: Flow(Arr(f32, 3)), corners: Flow(Arr(u32, 3)), flags: Flow(u32), ids: Flow(u32)) Flow(Triangle) = (
+  held = graph.gather(corners, span.only(ids));
+  corner = lambda (index: usize) => vec.parts(vec.of(corner_of(positions, held, index)));
+  graph.pack(
+    Triangle,
+    span.fold(
+      array.span([corner(0), span.only(ids.node), corner(1), span.only(graph.gather(flags, span.only(ids)).node), corner(2), span.only(by(0).node)]),
+      the(Span(Value), span.empty()),
+      span.appended,
+    ),
+  )
+);
+
+# A tree of `count` leaves has a node fewer, and one of one leaf has one
+# node, the leaf beside an empty slot.
+nodes_of (count: usize) usize = if (count == 1) 1 else count - 1;
+
+words (shape: Span(usize)) Shaped = Shaped { kind = Kind.U32, shape = shape };
+
+#
+# The step
+#
+name = "bvh.grown";
+
+# The passes of the step that fills the slots, the slot above each leaf and
+# node, and a counter for each node, from the sorted codes and the triangles
+# in leaf order: the nodes, and then the boxes.
+recorded (it: Recording, inputs: Span(Bound), filled: Span(Bound)) {IO} Result(Recording, Text) = result.then(
+  dispatched(it, Pass { shader = at_each_place(topology), own = span.empty(), places = numel(filled[2].dims) }, span.only(inputs[0]), array.span([filled[1], filled[0], filled[2]])),
+  lambda (done: Recording) {IO} => (
+    written_through(done.commands);
+    dispatched(done, Pass { shader = at_each_place(refit), own = span.empty(), places = numel(inputs[0].dims) }, array.span([inputs[1], filled[1]]), array.span([filled[0], filled[2]]))
+  ),
+);
+
+# Each node over the sorted codes of push word 2: where the slots of its two
+# parts are, stored above each in the words of word 0, and its counter, of
+# word 4, zeroed for the boxes. A tree of one leaf has it beside an empty
+# slot, in the slots of word 3.
+#
+# The node `i` is over the leaves from `i` to some `j` on one side of it,
+# the way whose neighbour shares more bits with its code, as far as they
+# share more than the neighbour the other way does: found by doubling a
+# bound on how far, and then by halving steps within it. It parts them after
+# the last that shares more with `i` than all of them do, found by halving
+# steps too. Each part is a leaf where it is one, and else the node at its
+# end next to the other part.
+topology (state: State, given: Rep(Given), node: Rep(u32)) State = (
+  keys = input_of(given, 0);
+  leaves = bitcast(i32, field(keys, "count"));
+  i = bitcast(i32, node);
+  common = lambda (j: Rep(i32)) Rep(i32) => shared_bits(keys, i, j);
+  way = shader.select(gt(common(i + 1), common(i - 1)), shader.constant(the(i32, 1)), shader.constant(the(i32, -1)));
+  common_along = lambda (far: Rep(i32)) Rep(i32) => common(i + far * way);
+  least = common(i - way);
+  bound = bound_of(state, common_along, least);
+  reach = furthest(bound.state, common_along, least, bound.value);
+  j = i + reach.value * way;
+  split = furthest(reach.state, common_along, common(j), reach.value);
+  # The last leaf of the first part, and of the only one where there is one leaf.
+  first_end = shader.select(eq(leaves, 1), shader.constant(the(i32, 0)), i + split.value * way + shader.min(way, shader.constant(the(i32, 0))));
+  above = writable(buffer_of(given, 0));
+  parted = store(store(split.state, above, above_part(first_end, shader.min(i, j), leaves), node * 2), above, above_part(first_end + 1, shader.max(i, j), leaves), node * 2 + 1);
+  zeroed = store(parted, writable(buffer_of(given, 4)), node, shader.constant(the(u32, 0)));
+  only_where(zeroed, eq(leaves, 1), lambda (alone: State) => store(alone, writable(as_records(Slot, buffer_of(given, 3))), shader.constant(the(u32, 1)), empty_slot()))
+);
+
+# A bound on how far along its way the codes share more than `least` bits
+# with the node's, `common_along` being how many they share that far: the
+# first power of 2 from 2 on where the code that far does not.
+bound_of (state: State, common_along: Fn (far: Rep(i32)) Rep(i32), least: Rep(i32)) After(i32) = loop(
+  state,
+  shader.constant(the(i32, 1)),
+  lambda (inside: State, so_far: Rep(i32)) => Next(i32) { state = inside, next = so_far * 2, again = gt(common_along(so_far * 2), least) },
+);
+
+# How many of their highest bits the codes at `i` and `j` share, and where
+# they are equal, 32 and as many as `i` and `j` share; -1 where there is no
+# code at `j`.
+shared_bits (keys: Rep(Address(u32)), i: Rep(i32), j: Rep(i32)) Rep(i32) = (
+  a = keys[bitcast(u32, i)];
+  b = keys[bitcast(u32, j)];
+  bits = shader.select(eq(a, b), leading_zeros(i ^ j) + 32, bitcast(i32, leading_zeros(a ^ b)));
+  shader.select(ge(j, 0) & lt(j, bitcast(i32, field(keys, "count"))), bits, shader.constant(the(i32, -1)))
+);
+
+# How far a search has gone, and its step.
+Halving = struct { step: i32, reach: i32 };
+
+# How far along its way the codes share more than `least` bits with the
+# node's, `common_along` being how many they share that far: by steps each
+# half the one before, rounded up, from half of `extent` down to 1.
+furthest (state: State, common_along: Fn (far: Rep(i32)) Rep(i32), least: Rep(i32), extent: Rep(i32)) After(i32) = (
+  halved = loop(
+    state,
+    with(zero(Halving), "step", extent),
+    lambda (inside: State, so_far: Rep(Halving)) => (
+      half = (field(so_far, "step") + 1) / 2;
+      further = field(so_far, "reach") + half;
+      Next(Halving) {
+        state = inside,
+        next = with(with(so_far, "step", half), "reach", shader.select(gt(common_along(further), least), further, field(so_far, "reach"))),
+        again = gt(half, 1),
+      }
+    ),
+  );
+  after(halved.state, field(halved.value, "reach"))
+);
+
+# Where the slot above a part from `at` to `end` is stored: at the leaf
+# `at` where the part is one leaf, and else at the node `at`, after the
+# leaves.
+above_part (at: Rep(i32), end: Rep(i32), leaves: Rep(i32)) Rep(u32) = bitcast(u32, shader.select(eq(at, end), at, at + leaves));
+
+# Each leaf's box, of the triangle at its place of push word 2, stored with
+# it in the slot above it, which the words of word 3 hold, among the slots
+# of word 0. It counts its arrival at the node of the slot among the
+# counters of word 4, and the second of a node's parts to arrive stores the
+# box of both above the node, and climbs on. No invocation waits for
+# another.
+refit (state: State, given: Rep(Given), leaf: Rep(u32)) State = (
+  triangle = as_records(Triangle, input_of(given, 0))[leaf];
+  a = field(triangle, "a");
+  b = field(triangle, "b");
+  c = field(triangle, "c");
+  box = slot_of(shader.min(shader.min(a, b), c), leaf, shader.max(shader.max(a, b), c), 1);
+  loop(state, climb_of(input_of(given, 1)[leaf], box), lambda (step: State, climb: Rep(Climb)) => climbed(step, given, climb)).state
+);
+
+# A slot, and where it is stored.
+Climb = struct { at: u32, slot: Slot };
+
+climb_of (at: Rep(u32), slot: Rep(Slot)) Rep(Climb) = with(with(zero(Climb), "at", at), "slot", slot);
+
+# `climb` stored and counted at its node; and where it is the second to
+# arrive there, but at the root, the slot of the node, its box that of
+# both, to store above it next.
+climbed (state: State, given: Rep(Given), climb: Rep(Climb)) Next(Climb) = (
+  at = field(climb, "at");
+  slot = field(climb, "slot");
+  slots = writable(as_records(Slot, buffer_of(given, 0)));
+  node = at >> 1;
+  arrived = added_to(store(state, slots, at, slot), writable(buffer_of(given, 4)), node, shader.constant(the(u32, 1)));
+  climbs = ne(arrived.value, 0) & ne(node, 0);
+  other = branch(arrived.state, climbs, lambda (second: State) => read(second, slots, at ^ 1), lambda (first: State) => after(first, slot));
+  both = slot_of(shader.min(field(slot, "low"), field(other.value, "low")), node, shader.max(field(slot, "high"), field(other.value, "high")), 0);
+  Next(Climb) { state = other.state, next = climb_of(input_of(given, 1)[field(given, "words")[1] + node], both), again = climbs }
+);
+
+slot_of (low: Rep(Arr(f32, 3)), link: Rep(u32), high: Rep(Arr(f32, 3)), count: u32) Rep(Slot) = with(
+  with(with(with(zero(Slot), "low", low), "link", link), "high", high),
+  "count",
+  shader.constant(count),
+);
+
+# A slot whose box no ray enters: its low is above its high.
+empty_slot () Rep(Slot) = slot_of(everywhere(infinity), shader.constant(the(u32, 0)), everywhere(-infinity), 0);
+
+everywhere (x: f32) Rep(Arr(f32, 3)) = array_of(3, span.alloc(3, shader.constant(x)));
+
+infinity = the(f32, 1.0 / 0.0);
+
+# A shader of `effect` at each of the places that push word 1 counts.
+at_each_place (effect: Fn (state: State, given: Rep(Given), place: Rep(u32)) State) Shader = shader.compute(
+  Given,
+  [the(u32, 64), 1],
+  Subgroups { size = 1 },
+  lambda (state: State, it: Rep(Invocation), given: Rep(Given)) => (
+    place = field(it, "index");
+    only_where(state, lt(place, field(given, "words")[1]), lambda (inside: State) => effect(inside, given, place))
+  ),
+);
+
+# What `effect` does where `condition` holds, and nothing where it does not.
+only_where (state: State, condition: Rep(bool), effect: Fn (State) State) State = branch(
+  state,
+  condition,
+  lambda (yes: State) => after(effect(yes), nothing()),
+  lambda (no: State) => after(no, nothing()),
+).state;
