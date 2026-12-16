@@ -81,6 +81,7 @@ export {
   Writable,
   read,
   store,
+  writable,
   unpacked,
   Invocation,
   Workgroups,
@@ -348,6 +349,10 @@ store [T: Type] (state: State, to: Rep(Writable(T)), at: Rep(u32), value: Rep(T)
   lambda (inside: State) => after(State { node = node(Op.Store, array.span([inside.node, field(to, "raw").node, at.node, value.node]), Ty.State) }, nothing()),
   lambda (outside: State) => after(outside, nothing()),
 ).state;
+
+# The buffer of `it`, as one that the stage writes: the buffers a step fills
+# are given, as all of its buffers are, in a table of addresses.
+writable [T: Type] (it: Rep(Address(T))) Rep(Writable(T)) = rep(it.node);
 
 # A `T` from a buffer of words, from the word `at` on: each number from the
 # word that its offset puts it at, as `std.reflect` lays `T` out. Its

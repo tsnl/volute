@@ -1,0 +1,571 @@
+# doc/shader.md's compute kernels: a fused map, a fold as a loop, and a
+# store through a device address. `written` checks each module with
+# SPIRV-Tools, and `ran` runs them on the device.
+
+import {
+  shader
+  shader { State, Rep, Invocation, Address, Writable, Subgroups, Compute, Scope, Shader, Next }
+  shader { field, with, zero, constant, nothing, after, branch, loop, store, read, writable, lt, bitcast }
+  shader.schedule
+  shader.spirv
+  spirv_check { spirv_check }
+  std.math
+  std.result
+  std.span
+  std.text
+  vulkan
+  vulkan { check }
+}
+
+written () {IO} = span.each(
+  kernels(device),
+  lambda (it: Named) => print(
+    fmt(
+      "{}: {}\n",
+      it.name,
+      match (result.then(module_of(it.shader), spirv_check)) {
+        Result(unit, Text).Ok => "valid",
+        Result(unit, Text).Err { error } => text.trimmed(error),
+      },
+    ),
+  ),
+);
+
+Named = struct { name: Text, shader: Shader };
+
+# max(a x + b, 0) on a grid of 4 rows of 3, `a` one number a row, `b` one in
+# all and `x` one a place; the sums of 5 rows of 3; particles moved.
+kernels (device: Subgroups) Span(Named) = (
+  each = View { offset = 0, pitch = array.span([the(u32, 3), 1]) };
+  array.span(
+    [
+      Named {
+        name = "mapped",
+        shader = mapped(
+          affine,
+          array.span([View { offset = 0, pitch = array.span([the(u32, 1), 0]) }, View { offset = 0, pitch = array.span([the(u32, 0), 0]) }, each]),
+          array.span([the(u32, 4), 3]),
+          device,
+        ),
+      },
+      Named { name = "folded", shader = folded(array.span([each]), array.span([the(u32, 5), 1]), 1, 3, device) },
+      Named { name = "moved", shader = shader.compute(Moving, [64, 1], device, moved) },
+      Named { name = "picked", shader = shader.compute(Picking, [64, 1], device, picked) },
+      Named { name = "functions", shader = shader.compute(Checking, [1, 1], device, functions) },
+    ],
+  )
+);
+
+module_of (kernel: Shader) Result(Span(u32), Text) = result.then(schedule.scheduled(kernel), spirv.written);
+
+device = Subgroups { size = 8 };
+
+#
+# The kernels
+#
+# Word 0 is the slot of the buffer filled, word 1 the number of places, and
+# the words from 2 on the slots of the inputs.
+Given = struct { table: Address(Address(u32)), words: Arr(u32, 60) };
+
+# Where a view's first number is, and how far apart its numbers are along each
+# axis of the grid. A pitch of 0 repeats a number along it.
+View = struct { offset: u32, pitch: Span(u32) };
+
+# The element of each place, of what its views load there.
+mapped (element: Fn (Span(Rep(f32))) Rep(f32), loads: Span(View), grid: Span(u32), device: Subgroups) Shader = shader.compute(
+  Given,
+  [the(u32, 64), 1],
+  device,
+  lambda (state: State, it: Rep(Invocation), given: Rep(Given)) => (
+    place = field(it, "index");
+    indices = indices_of(place, grid);
+    loaded = span.build(span.len(loads), lambda (i: usize) => as_f32(input(given, i)[word_of(loads[i], indices)]));
+    stored = branch(
+      state,
+      lt(place, places_of(grid)),
+      lambda (inside: State) => after(store(inside, filled(given), place, as_word(element(loaded))), nothing()),
+      lambda (outside: State) => after(outside, nothing()),
+    );
+    stored.state
+  ),
+);
+
+Folding = struct { along: u32, so_far: f32 };
+
+# The sum along `axis`, of `extent` numbers, at each place of `grid`.
+folded (loads: Span(View), grid: Span(u32), axis: usize, extent: u32, device: Subgroups) Shader = shader.compute(
+  Given,
+  [the(u32, 64), 1],
+  device,
+  lambda (state: State, it: Rep(Invocation), given: Rep(Given)) => (
+    place = field(it, "index");
+    indices = indices_of(place, grid);
+    summed = loop(
+      state,
+      with(with(zero(Folding), "along", constant(the(u32, 0))), "so_far", constant(the(f32, 0.0))),
+      lambda (inside: State, s: Rep(Folding)) => (
+        along = field(s, "along");
+        loaded = as_f32(input(given, 0)[word_of(loads[0], span.set(indices, axis, along))]);
+        Next(Folding) {
+          state = inside,
+          next = with(with(s, "along", along + 1), "so_far", field(s, "so_far") + loaded),
+          again = lt(along + 1, extent),
+        }
+      ),
+    );
+    stored = branch(
+      summed.state,
+      lt(place, places_of(grid)),
+      lambda (inside: State) => after(store(inside, filled(given), place, as_word(field(summed.value, "so_far"))), nothing()),
+      lambda (outside: State) => after(outside, nothing()),
+    );
+    stored.state
+  ),
+);
+
+Particle = struct { position: Arr(f32, 3), weight: f32, id: u32 };
+
+Moving = struct { particles: Writable(Particle), count: u32, by: Arr(f32, 3) };
+
+# Each particle moved by `by`, through its buffer's device address.
+moved (state: State, it: Rep(Invocation), given: Rep(Moving)) {Compute, Scope} State = (
+  place = field(it, "index");
+  particles = field(given, "particles");
+  particle = read(state, particles, place);
+  store(particle.state, particles, place, with(particle.value, "position", field(particle.value, "position") + field(given, "by")))
+);
+
+Picking = struct { out: Writable(u32), which: Address(u32), numbers: Arr(u32, 6), scale: Arr(u32, 3) };
+
+# Each place's number of `numbers` and of `scale`, at the place `which` gives:
+# arrays indexed where only the shader knows.
+picked (state: State, it: Rep(Invocation), given: Rep(Picking)) {Compute, Scope} State = (
+  place = field(it, "index");
+  at = field(given, "which")[place];
+  store(state, field(given, "out"), place, field(given, "numbers")[at] + field(given, "scale")[at % 3])
+);
+
+Checking = struct { out: Writable(u32), floats: Address(f32), integers: Address(i32), words: Address(u32), vectors: Address(Arr(f32, 3)) };
+
+# The table's functions of numbers loaded from buffers, each stored as a word:
+# floats, then integers, then words.
+functions (state: State, _: Rep(Invocation), given: Rep(Checking)) {Compute, Scope} State = (
+  f = lambda (index: u32) Rep(f32) => field(given, "floats")[constant(index)];
+  i = lambda (index: u32) Rep(i32) => field(given, "integers")[constant(index)];
+  u = lambda (index: u32) Rep(u32) => field(given, "words")[constant(index)];
+  v = lambda (index: u32) Rep(Arr(f32, 3)) => field(given, "vectors")[constant(index)];
+  a = f(0);
+  b = f(1);
+  nan = f(2);
+  big = f(3);
+  floats = array.span(
+    [
+      a + b,
+      a - b,
+      a * b,
+      a / b,
+      -a,
+      shader.min(a, b),
+      shader.max(a, b),
+      shader.abs(f(4)),
+      shader.floor(f(4)),
+      shader.sqrt(f(5)),
+      shader.exp(f(6)),
+      shader.log(f(7)),
+      shader.sin(f(6)),
+      shader.cos(f(6)),
+      shader.tanh(f(6)),
+      shader.pow(f(8), f(9)),
+      shader.max(b, nan),
+      shader.convert(f32, u(0)),
+      shader.convert(f32, i(1)),
+      shader.dot(v(0), v(1)),
+      shader.length(v(2)),
+      shader.normalized(v(3))[2],
+      shader.cross(v(4), v(5))[2],
+      (v(0) * f(8))[1],
+      (v(0) + v(1))[0],
+    ],
+  );
+  integers = array.span(
+    [
+      i(0) / i(1),
+      i(0) % i(1),
+      i(2) / i(3),
+      i(0) / i(4),
+      i(0) % i(4),
+      i(2) % i(3),
+      -i(0),
+      shader.abs(i(1)),
+      shader.min(i(0), i(1)),
+      shader.max(i(0), i(1)),
+      i(5) >> i(7),
+      i(0) << i(6),
+      shader.convert(i32, f(4)),
+      shader.convert(i32, big),
+      shader.convert(i32, -big),
+      shader.convert(i32, nan),
+    ],
+  );
+  words = array.span(
+    [
+      u(0) / u(1),
+      u(0) % u(1),
+      u(0) / u(4),
+      u(0) % u(4),
+      u(2) << u(3),
+      u(5) >> u(3),
+      shader.leading_zeros(u(1)),
+      shader.leading_zeros(u(2)),
+      shader.leading_zeros(u(5)),
+      u(0) & u(3),
+      u(0) | u(3),
+      u(0) ^ u(3),
+      ~u(1),
+      shader.convert(u32, f(4)),
+      shader.convert(u32, big),
+      shader.convert(u32, nan),
+      shader.convert(u32, a),
+      shader.convert(u32, lt(b, a)),
+      shader.convert(u32, shader.le(a, a)),
+      shader.convert(u32, shader.gt(b, a)),
+      shader.convert(u32, shader.ge(a, b)),
+      shader.convert(u32, shader.eq(nan, nan)),
+      shader.convert(u32, shader.ne(nan, nan)),
+      shader.convert(u32, lt(i(1), i(0))),
+      as_word(f(7)),
+      shader.min(u(0), u(3)),
+      shader.max(u(0), u(3)),
+      shader.select(lt(b, a), u(0), u(3)),
+    ],
+  );
+  stored = span.fold(
+    span.appended(span.appended(span.map(floats, as_word), span.map(integers, bits_of)), words),
+    Stored { state = state, count = 0 },
+    lambda (so_far: Stored, word: Rep(u32)) => Stored { state = store(so_far.state, field(given, "out"), constant(so_far.count), word), count = so_far.count + 1 },
+  );
+  stored.state
+);
+
+Stored = struct { state: State, count: u32 };
+
+bits_of (x: Rep(i32)) Rep(u32) = bitcast(u32, x);
+
+input (given: Rep(Given), i: usize) Rep(Address(u32)) = field(given, "table")[field(given, "words")[2 + i]];
+
+filled (given: Rep(Given)) Rep(Writable(u32)) = writable(field(given, "table")[field(given, "words")[0]]);
+
+as_word (x: Rep(f32)) Rep(u32) = bitcast(u32, x);
+
+# Where the place is along each axis of `grid`.
+indices_of (place: Rep(u32), grid: Span(u32)) Span(Rep(u32)) = span.build(span.len(grid), lambda (axis: usize) Rep(u32) => place / stride_of(grid, axis) % grid[axis]);
+
+stride_of (grid: Span(u32), axis: usize) u32 = span.fold(span.subspan(grid, axis + 1, span.len(grid) - axis - 1), 1, lambda (so_far: u32, it: u32) => so_far * it);
+
+places_of (grid: Span(u32)) u32 = stride_of(grid, 0) * grid[0];
+
+word_of (view: View, indices: Span(Rep(u32))) Rep(u32) = span.fold(
+  span.build(span.len(indices), lambda (axis: usize) Rep(u32) => indices[axis] * view.pitch[axis]),
+  constant(view.offset),
+  lambda (so_far: Rep(u32), it: Rep(u32)) Rep(u32) => so_far + it,
+);
+
+as_f32 (word: Rep(u32)) Rep(f32) = bitcast(f32, word);
+
+affine (loaded: Span(Rep(f32))) Rep(f32) = shader.max(loaded[0] * loaded[2] + loaded[1], constant(the(f32, 0.0)));
+
+#
+# Running them
+#
+ran () {IO} = (
+  gpu = open();
+  a = array.span([the(f32, 2.0), 0.5, -1.0, 1.0]);
+  x = array.span([the(f32, 0.0), 1.0, 2.0, 3.0, -1.0, 0.5, 4.0, 1.5, -2.0, 8.0, -0.5, 0.25]);
+  print(fmt("mapped: {}\n", numbers(run_given(gpu, kernels(device)[0].shader, array.span([words_of(a), array.span([math.f32_bits(-3.0)]), words_of(x)]), 12))));
+  sums = array.span([the(f32, 1.0), 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, -15.5]);
+  print(fmt("folded: {}\n", numbers(run_given(gpu, kernels(device)[1].shader, array.span([words_of(sums)]), 5))));
+  print(fmt("picked: {}\n", text.joined(span.map(run_picking(gpu), lambda (it: u32) => fmt("{}", it)), " ")));
+  checked = run_checking(gpu);
+  print(fmt("floats: {}\n", numbers(span.subspan(checked, 0, 25))));
+  print(fmt("integers: {}\n", text.joined(span.map(span.subspan(checked, 25, 16), lambda (it: u32) => fmt("{}", i32(it))), " ")));
+  print(fmt("words: {}\n", text.joined(span.map(span.subspan(checked, 41, 28), lambda (it: u32) => fmt("{}", it)), " ")));
+  moved = run_moving(gpu);
+  print(fmt("moved: {}\n", text.joined(span.build(3, lambda (index: usize) => particle_text(span.subspan(moved, 5 * index, 5))), ", ")))
+);
+
+numbers (words: Span(u32)) Text = text.joined(span.map(words, lambda (it: u32) => fmt("{}", math.f32_of_bits(it))), " ");
+
+words_of (values: Span(f32)) Span(u32) = span.map(values, math.f32_bits);
+
+# What a kernel given `Given` fills, of `count` words, from buffers of
+# `inputs`: each a slot of the table, the filled one after them.
+run_given (gpu: Gpu, kernel: Shader, inputs: Span(Span(u32)), count: usize) {IO} Span(u32) = (
+  buffers = span.appended(span.map(inputs, lambda (words: Span(u32)) => filled_buffer(gpu, words)), span.only(filled_buffer(gpu, span.alloc(count, the(u32, 0)))));
+  table = filled_buffer(gpu, flat(span.map(buffers, lambda (it: Buffer) => address_words(gpu, it, it.words))));
+  slots = span.build(
+    60,
+    lambda (index: usize) =>
+      if (index == 0)
+        u32(span.len(inputs))
+      else if (index == 1)
+        u32(count)
+      else if (index - 2 < span.len(inputs))
+        u32(index - 2)
+      else
+        0,
+  );
+  held = run(gpu, kernel, flat(array.span([address_words(gpu, table, u32(span.len(buffers))), slots])), u32((count + 63) / 64), span.appended(buffers, span.only(table)));
+  check(vulkan.read_memory_u32(gpu.device, held[span.len(inputs)].memory, 0, count))
+);
+
+# Three particles moved by (1, -2, 0.5): positions, weights and ids as words.
+run_moving (gpu: Gpu) {IO} Span(u32) = (
+  particles = filled_buffer(gpu, flat(span.build(3, lambda (index: usize) => particle_words(index))));
+  by = array.span([math.f32_bits(1.0), math.f32_bits(-2.0), math.f32_bits(0.5)]);
+  held = run(gpu, kernels(device)[2].shader, flat(array.span([address_words(gpu, particles, 3), array.span([the(u32, 3)]), by])), 1, span.only(particles));
+  check(vulkan.read_memory_u32(gpu.device, held[0].memory, 0, 15))
+);
+
+# Five places of 10 to 60 and 1 to 3, picked at 5, 0, 7, 2 and 1: 7 is past
+# the end, and picks zero.
+run_picking (gpu: Gpu) {IO} Span(u32) = (
+  out = filled_buffer(gpu, span.alloc(5, the(u32, 0)));
+  which = filled_buffer(gpu, array.span([the(u32, 5), 0, 7, 2, 1]));
+  held = run(
+    gpu,
+    kernels(device)[3].shader,
+    flat(array.span([address_words(gpu, out, 5), address_words(gpu, which, 5), array.span([the(u32, 10), 20, 30, 40, 50, 60, 1, 2, 3])])),
+    1,
+    array.span([out, which]),
+  );
+  check(vulkan.read_memory_u32(gpu.device, held[0].memory, 0, 5))
+);
+
+run_checking (gpu: Gpu) {IO} Span(u32) = (
+  out = filled_buffer(gpu, span.alloc(69, the(u32, 0)));
+  floats = filled_buffer(gpu, words_of(array.span([the(f32, 6.5), -2.0, 0.0 / 0.0, 10000000000.0, -3.75, 4.0, 0.0, 1.0, 2.0, 3.0])));
+  integers = filled_buffer(gpu, span.map(array.span([the(i32, 7), -2, -2147483648, -1, 0, -8, 33, 1]), lambda (it: i32) => u32(it)));
+  words = filled_buffer(gpu, array.span([the(u32, 7), 0, 1, 33, 2, 2147483648]));
+  vectors = filled_buffer(gpu, words_of(array.span([the(f32, 1.0), 2.0, 3.0, 4.0, 5.0, 6.0, 3.0, 4.0, 0.0, 0.0, 0.0, 2.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0])));
+  held = run(
+    gpu,
+    kernels(device)[4].shader,
+    flat(array.span([address_words(gpu, out, 69), address_words(gpu, floats, 10), address_words(gpu, integers, 8), address_words(gpu, words, 6), address_words(gpu, vectors, 6)])),
+    1,
+    array.span([out, floats, integers, words, vectors]),
+  );
+  check(vulkan.read_memory_u32(gpu.device, held[0].memory, 0, 69))
+);
+
+particle_text (words: Span(u32)) Text = fmt("{} {}", numbers(span.subspan(words, 0, 4)), words[4]);
+
+particle_words (index: usize) Span(u32) = array.span([math.f32_bits(f32(index)), math.f32_bits(1.0), math.f32_bits(-1.0), math.f32_bits(0.25), u32(index)]);
+
+# An `Address` of `count` records, as the host lays it out: the address, low
+# word first, the count, and padding.
+address_words (gpu: Gpu, buffer: Buffer, count: u32) {IO} Span(u32) = (
+  raw = vulkan.get_buffer_device_address(gpu.device, vulkan.BufferDeviceAddressInfo { buffer = buffer.buffer });
+  array.span([u32(raw & 4294967295), u32(raw >> 32), count, 0])
+);
+
+flat (parts: Span(Span(u32))) Span(u32) = span.fold(parts, the(Span(u32), span.empty()), span.appended);
+
+#
+# A device that reaches buffers by address
+#
+Gpu = struct { physical_device: vulkan.PhysicalDevice, device: vulkan.Device, queue: vulkan.Queue, queue_family: u32 };
+
+open () {IO} Gpu = (
+  physical_device = check(vulkan.enumerate_physical_devices(check(instance())))[0];
+  family = u32(option_of(compute_family(vulkan.get_physical_device_queue_family_properties(physical_device))));
+  device = check(
+    vulkan.create_device(
+      physical_device,
+      vulkan.DeviceCreateInfo {
+        next = array.span(
+          [
+            vulkan.DeviceCreateInfoNext.PhysicalDeviceBufferDeviceAddressFeatures {
+              it = vulkan.PhysicalDeviceBufferDeviceAddressFeatures {
+                buffer_device_address = true,
+                buffer_device_address_capture_replay = false,
+                buffer_device_address_multi_device = false,
+              },
+            },
+            vulkan.DeviceCreateInfoNext.PhysicalDeviceVulkanMemoryModelFeatures {
+              it = vulkan.PhysicalDeviceVulkanMemoryModelFeatures {
+                vulkan_memory_model = true,
+                vulkan_memory_model_device_scope = false,
+                vulkan_memory_model_availability_visibility_chains = false,
+              },
+            },
+            vulkan.DeviceCreateInfoNext.PhysicalDeviceScalarBlockLayoutFeatures {
+              it = vulkan.PhysicalDeviceScalarBlockLayoutFeatures { scalar_block_layout = true },
+            },
+          ],
+        ),
+        flags = vulkan.none(),
+        queue_create_infos = vulkan.only(
+          vulkan.DeviceQueueCreateInfo { flags = vulkan.none(), queue_family_index = family, queue_priorities = vulkan.only(the(f32, 1.0)) },
+        ),
+        enabled_layer_names = vulkan.absent(),
+        enabled_extension_names = vulkan.absent(),
+        # Every core feature the device has, `shaderInt64` among them.
+        enabled_features = vulkan.only(vulkan.get_physical_device_features_2(physical_device).features),
+      },
+    ),
+  );
+  Gpu { physical_device = physical_device, device = device, queue = vulkan.get_device_queue(device, family, 0), queue_family = family }
+);
+
+instance () {IO} Result(vulkan.Instance, vulkan.VkResult) = vulkan.create_instance(
+  vulkan.InstanceCreateInfo {
+    flags = vulkan.none(),
+    application_info = vulkan.only(
+      vulkan.ApplicationInfo {
+        application_name = "shader_kernels",
+        application_version = 1,
+        engine_name = "volute",
+        engine_version = 1,
+        api_version = vulkan.make_api_version(1, 3, 0),
+      },
+    ),
+    enabled_layer_names = vulkan.absent(),
+    enabled_extension_names = vulkan.absent(),
+  },
+);
+
+compute_family (families: Span(vulkan.QueueFamilyProperties)) Option(usize) = span.position(
+  families,
+  lambda (it: vulkan.QueueFamilyProperties) => vulkan.has(it.queue_flags, vulkan.queue_compute),
+);
+
+option_of (it: Option(usize)) usize = match (it) {
+  Option(usize).Some { value } => value,
+  Option(usize).None => trap(),
+};
+
+# The kernel run in `groups` workgroups along x, given `pushed` as its push
+# constants, and waited for. It reaches buffers by their addresses, which the
+# bindings cannot see, so it is given the buffers to hold until it is done.
+run (gpu: Gpu, kernel: Shader, pushed: Span(u32), groups: u32, held: Span(Buffer)) {IO} Span(Buffer) = (
+  layout = check(
+    vulkan.create_pipeline_layout(
+      gpu.device,
+      vulkan.PipelineLayoutCreateInfo {
+        flags = vulkan.none(),
+        set_layouts = vulkan.absent(),
+        push_constant_ranges = vulkan.only(vulkan.PushConstantRange { stage_flags = vulkan.shader_stage_compute, offset = 0, size = 256 }),
+      },
+    ),
+  );
+  module = check(
+    vulkan.create_shader_module(
+      gpu.device,
+      vulkan.ShaderModuleCreateInfo { flags = vulkan.none(), code = result.unwrap(module_of(kernel)) },
+    ),
+  );
+  pipeline = check(
+    vulkan.create_compute_pipelines(
+      gpu.device,
+      Option(vulkan.PipelineCache).None,
+      vulkan.only(
+        vulkan.ComputePipelineCreateInfo {
+          flags = vulkan.none(),
+          stage = vulkan.PipelineShaderStageCreateInfo {
+            next = vulkan.absent(),
+            flags = vulkan.none(),
+            stage = vulkan.shader_stage_compute,
+            module = Option(vulkan.ShaderModule).Some { value = module },
+            name = "main",
+            specialization_info = vulkan.absent(),
+          },
+          layout = Option(vulkan.PipelineLayout).Some { value = layout },
+          base_pipeline_handle = Option(vulkan.Pipeline).None,
+          base_pipeline_index = -1,
+        },
+      ),
+    ),
+  )[0];
+  pool = check(
+    vulkan.create_command_pool(gpu.device, vulkan.CommandPoolCreateInfo { flags = vulkan.none(), queue_family_index = gpu.queue_family }),
+  );
+  commands = check(
+    vulkan.allocate_command_buffers(
+      gpu.device,
+      vulkan.CommandBufferAllocateInfo { command_pool = pool, level = vulkan.command_buffer_level_primary, command_buffer_count = 1 },
+    ),
+  );
+  check(vulkan.begin_command_buffer(commands[0], vulkan.CommandBufferBeginInfo { flags = vulkan.none(), inheritance_info = vulkan.absent() }));
+  vulkan.cmd_bind_pipeline(commands[0], vulkan.pipeline_bind_point_compute, pipeline);
+  vulkan.cmd_push_constants(commands[0], layout, vulkan.shader_stage_compute, 0, bytes_of(pushed));
+  vulkan.cmd_dispatch(commands[0], groups, 1, 1);
+  check(vulkan.end_command_buffer(commands[0]));
+  check(
+    vulkan.queue_submit(
+      gpu.queue,
+      vulkan.only(
+        vulkan.SubmitInfo {
+          wait_semaphores = vulkan.absent(),
+          wait_dst_stage_mask = vulkan.absent(),
+          command_buffers = commands,
+          signal_semaphores = vulkan.absent(),
+        },
+      ),
+      Option(vulkan.Fence).None,
+    ),
+  );
+  check(vulkan.queue_wait_idle(gpu.queue));
+  held
+);
+
+bytes_of (words: Span(u32)) Span(u8) = span.build(4 * span.len(words), lambda (index: usize) => u8(words[index / 4] >> u32(8 * (index % 4)) & 255));
+
+#
+# Buffers the host writes and reads, by device address
+#
+Buffer = struct { buffer: vulkan.Buffer, memory: vulkan.DeviceMemory, words: u32 };
+
+filled_buffer (gpu: Gpu, words: Span(u32)) {IO} Buffer = (
+  size = u64(span.len(words)) * 4;
+  buffer = check(
+    vulkan.create_buffer(
+      gpu.device,
+      vulkan.BufferCreateInfo {
+        flags = vulkan.none(),
+        size = size,
+        usage = vulkan.buffer_usage_storage_buffer | vulkan.buffer_usage_shader_device_address,
+        sharing_mode = vulkan.sharing_mode_exclusive,
+        queue_family_indices = vulkan.absent(),
+      },
+    ),
+  );
+  needed = vulkan.get_buffer_memory_requirements(gpu.device, buffer);
+  memory = check(
+    vulkan.allocate_memory(
+      gpu.device,
+      vulkan.MemoryAllocateInfo {
+        next = vulkan.only(
+          vulkan.MemoryAllocateInfoNext.MemoryAllocateFlagsInfo {
+            it = vulkan.MemoryAllocateFlagsInfo { flags = vulkan.memory_allocate_device_address, device_mask = 0 },
+          },
+        ),
+        allocation_size = needed.size,
+        memory_type_index = host_memory_type(vulkan.get_physical_device_memory_properties(gpu.physical_device), needed.memory_type_bits, 0),
+      },
+    ),
+  );
+  check(vulkan.bind_buffer_memory(gpu.device, buffer, memory, 0));
+  check(vulkan.write_memory_u32(gpu.device, memory, 0, words));
+  Buffer { buffer = buffer, memory = memory, words = u32(span.len(words)) }
+);
+
+# The first memory type among `allowed` that the host can map and need not flush.
+host_memory_type (memory: vulkan.PhysicalDeviceMemoryProperties, allowed: u32, index: u32) u32 =
+  if (index >= memory.memory_type_count)
+    trap()
+  else if (allowed >> index & 1 == 1 and vulkan.has(memory.memory_types[usize(index)].property_flags, host_memory))
+    index
+  else
+    host_memory_type(memory, allowed, index + 1);
+
+host_memory = vulkan.memory_property_host_visible | vulkan.memory_property_host_coherent;
