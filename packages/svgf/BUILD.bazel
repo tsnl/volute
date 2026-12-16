@@ -16,7 +16,7 @@ volute_library(
 )
 
 # Frames of noise over an edge, filtered on the host: what one frame leaves
-# of the noise, and how long the history grows.
+# of the noise, what the history keeps, and how long it grows.
 volute_test(
     name = "filtered_test",
     src = "filtered.volute",

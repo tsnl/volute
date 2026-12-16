@@ -1,8 +1,9 @@
 # Noise over the edge between two surfaces, filtered on the host: a frame of
 # 32 by 32 pixels takes the deviation down threefold or more and keeps the
 # means, and nothing bleeds over the edge. Frame after frame of 4 by 4, the
-# length grows to 32 and no further, a guide that moves throws its history
-# away, and so does a fresh frame.
+# history keeps the mean of the frames, the length grows to 32 and no
+# further, a guide that moves throws its history away, and so does a fresh
+# frame.
 
 import {
   graph
@@ -38,6 +39,7 @@ main () {IO} = (
   five = frames(small, ran(small, empty_history(small), 1, small.materials, 0).history, small.materials, 1, 5);
   sixth = ran(small, five, 0, moved, 5);
   print(fmt("lengths after five and six frames: {} {}\n", length_at(small, five, 1), length_at(small, sixth.history, 1)));
+  print(fmt("the colour after six frames, their mean within a millionth: {}\n", is_mean(small, sixth.history, 6)));
   print(fmt("a moved guide starts again: {}\n", length_at(small, sixth.history, 2)));
   long = frames(small, sixth.history, moved, 6, 33);
   print(fmt("after thirty-three frames: {}\n", length_at(small, long, 1)));
@@ -118,8 +120,21 @@ empty_history (it: Scene) Tensor = graph.tensor(span.alloc(13 * it.side * it.sid
 
 # How many frames the history of the pixel in the middle row and the column
 # `column` has seen.
-length_at (it: Scene, history: Tensor, column: usize) f32 = match (history.data) {
-  Data.U32 { values } => math.f32_of_bits(values[(it.side / 2 * it.side + column) * 13 + 5]),
+length_at (it: Scene, history: Tensor, column: usize) f32 = number_at(it, history, column, 5);
+
+# Whether the red that the history of the pixel in the middle row and column
+# 1 keeps is the mean of its red in the first `count` frames.
+is_mean (it: Scene, history: Tensor, count: usize) bool = (
+  pixel = it.side / 2 * it.side + 1;
+  mean = span.fold(span.build(count, lambda (frame: usize) => noisy(it, u32(frame))[3 * pixel]), the(f32, 0.0), lambda (so_far: f32, red: f32) => so_far + red) / f32(count);
+  kept = number_at(it, history, 1, 0);
+  math.max(kept - mean, mean - kept) <= 1e-06 * mean
+);
+
+# The number `word` of the history of the pixel in the middle row and the
+# column `column`.
+number_at (it: Scene, history: Tensor, column: usize, word: usize) f32 = match (history.data) {
+  Data.U32 { values } => math.f32_of_bits(values[(it.side / 2 * it.side + column) * 13 + word]),
   _ => trap(),
 };
 
