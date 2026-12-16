@@ -35,6 +35,20 @@ volute_test(
     ],
 )
 
+# Frames in flight, three at a time, each carrying its states to the next,
+# give what the host does.
+volute_test(
+    name = "frames_test",
+    src = "frames.volute",
+    out = "frames.out",
+    tags = ["manual", "gpu"],
+    deps = [
+        ":graph_vulkan",
+        "//packages/graph",
+        "//packages/spirv_check",
+    ],
+)
+
 # A device opens with the features that a program of `graph` needs, whether
 # or not it traces rays.
 volute_test(
