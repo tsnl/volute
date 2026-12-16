@@ -13,6 +13,9 @@ export {
   Pass,
   pass,
   given_for,
+  dispatched,
+  written_through,
+  subgroups_of,
   Texture,
   Textures,
   textures,
@@ -224,6 +227,44 @@ given_for (it: Recording, places: usize, inputs: Span(Bound), filled: Span(Bound
   words = words_of(places, inputs, filled, own);
   if (span.len(words) > pushed_words) Result(Span(u8), Text).Err { error = fmt("a pass is given {} push words, past word {}", span.len(words), pushed_words - 1) } else Result(Span(u8), Text).Ok { value = given(it.table, words) }
 );
+
+# `pass` recorded with its push constants, a `Given`, its pipeline made once
+# among the recording's. Nothing is recorded where it has no places. An error
+# where it has more words than `Given` holds, or where the device cannot run
+# it.
+dispatched (it: Recording, pass: Pass, inputs: Span(Bound), filled: Span(Bound)) {IO} Result(Recording, Text) = result.then(
+  given_for(it, pass.places, inputs, filled, pass.own),
+  lambda (pushed: Span(u8)) {IO} =>
+    if (pass.places == 0)
+      Result(Recording, Text).Ok { value = it }
+    else result.map(
+      dispatch(it.gpu, it.pipelines, it.commands, pass.shader, pushed, groups_of(pass.places, per_group(pass.shader.stage))),
+      lambda (pipelines: Pipelines) => Recording { gpu = it.gpu, commands = it.commands, pipelines = pipelines, table = it.table },
+    ),
+);
+
+# What was written before is there for what comes after to read, and for
+# the host once all is done: the barrier after each step, and between the
+# passes of an operator.
+written_through (commands: vulkan.CommandBuffer) {IO} unit = vulkan.cmd_pipeline_barrier_2(
+  commands,
+  vulkan.DependencyInfo {
+    dependency_flags = vulkan.none(),
+    memory_barriers = vulkan.only(
+      vulkan.MemoryBarrier2 {
+        src_stage_mask = vulkan.pipeline_stage_2_all_commands,
+        src_access_mask = vulkan.access_2_memory_write,
+        dst_stage_mask = vulkan.pipeline_stage_2_all_commands | vulkan.pipeline_stage_2_host,
+        dst_access_mask = vulkan.access_2_memory_read | vulkan.access_2_memory_write | vulkan.access_2_host_read,
+      },
+    ),
+    buffer_memory_barriers = vulkan.absent(),
+    image_memory_barriers = vulkan.absent(),
+  },
+);
+
+# The subgroups that `gpu` runs a stage in, which a kernel is built for.
+subgroups_of (gpu: Gpu) Subgroups = Subgroups { size = vulkan.get_physical_device_subgroup_properties(gpu.physical_device).subgroup_size };
 
 # A picture that shaders sample: the bytes of each of its mip levels, the
 # first `width` by `height` texels and each after it half as wide and high,
@@ -783,46 +824,9 @@ recorded (it: Recording, held: Span(Held), operators: Span(Operator), step: Step
 
 bound (held: Span(Held), slot: usize, dims: Span(usize)) Bound = Bound { buffer = held[slot].buffer, slot = u32(slot), dims = dims };
 
-# The subgroups that `gpu` runs a stage in, which a kernel is built for.
-subgroups_of (gpu: Gpu) Subgroups = Subgroups { size = vulkan.get_physical_device_subgroup_properties(gpu.physical_device).subgroup_size };
-
-# What was written before is there for what comes after to read, and for
-# the host once all is done.
-written_through (commands: vulkan.CommandBuffer) {IO} unit = vulkan.cmd_pipeline_barrier_2(
-  commands,
-  vulkan.DependencyInfo {
-    dependency_flags = vulkan.none(),
-    memory_barriers = vulkan.only(
-      vulkan.MemoryBarrier2 {
-        src_stage_mask = vulkan.pipeline_stage_2_all_commands,
-        src_access_mask = vulkan.access_2_memory_write,
-        dst_stage_mask = vulkan.pipeline_stage_2_all_commands | vulkan.pipeline_stage_2_host,
-        dst_access_mask = vulkan.access_2_memory_read | vulkan.access_2_memory_write | vulkan.access_2_host_read,
-      },
-    ),
-    buffer_memory_barriers = vulkan.absent(),
-    image_memory_barriers = vulkan.absent(),
-  },
-);
-
 #
 # Push constants
 #
-# `pass` recorded with its push constants, a `Given`, its pipeline made once
-# among the recording's. Nothing is recorded where it has no places. An error
-# where it has more words than `Given` holds, or where the device cannot run
-# it.
-dispatched (it: Recording, pass: Pass, inputs: Span(Bound), filled: Span(Bound)) {IO} Result(Recording, Text) = result.then(
-  given_for(it, pass.places, inputs, filled, pass.own),
-  lambda (pushed: Span(u8)) {IO} =>
-    if (pass.places == 0)
-      Result(Recording, Text).Ok { value = it }
-    else result.map(
-      dispatch(it.gpu, it.pipelines, it.commands, pass.shader, pushed, groups_of(pass.places, per_group(pass.shader.stage))),
-      lambda (pipelines: Pipelines) => Recording { gpu = it.gpu, commands = it.commands, pipelines = pipelines, table = it.table },
-    ),
-);
-
 # The push words of a step over `places` that reads `inputs`, fills
 # `filled` and has its own numbers `own`.
 words_of (places: usize, inputs: Span(Bound), filled: Span(Bound), own: Span(u32)) Span(u32) = flat(
