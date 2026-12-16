@@ -1,0 +1,43 @@
+export { Vec3, of, packed, parts, dot, cross, length, normalized, scaled }
+
+import {
+  graph
+  graph { Flow, Value }
+}
+
+#
+# Public API
+#
+# Vectors as a flow of numbers for each component: a function of vectors is
+# functions of their components, each worked out once, in each step that
+# uses it, so that a stage of many is one step.
+Vec3 = struct { x: Flow(f32), y: Flow(f32), z: Flow(f32) };
+
+# The components of each vector of `it`.
+of (it: Flow(Arr(f32, 3))) Vec3 = Vec3 { x = graph.flow(graph.word(it.node, 0)), y = graph.flow(graph.word(it.node, 1)), z = graph.flow(graph.word(it.node, 2)) };
+
+# The vectors of `it` as the numbers of each place, worked out in one step.
+packed (it: Vec3) Flow(Arr(f32, 3)) = graph.pack(Arr(f32, 3), parts(it));
+
+# The components of `it`, in order, for a pack of a struct that holds it.
+parts (it: Vec3) Span(Value) = array.span([it.x.node, it.y.node, it.z.node]);
+
+dot (a: Vec3, b: Vec3) Flow(f32) = a.x * b.x + a.y * b.y + a.z * b.z;
+
+cross (a: Vec3, b: Vec3) Vec3 = Vec3 { x = a.y * b.z - a.z * b.y, y = a.z * b.x - a.x * b.z, z = a.x * b.y - a.y * b.x };
+
+length (it: Vec3) Flow(f32) = graph.sqrt(dot(it, it));
+
+# `it` of length 1.
+normalized (it: Vec3) Vec3 = scaled(it, graph.number(the(f32, 1.0)) / length(it));
+
+scaled (it: Vec3, by: Flow(f32)) Vec3 = Vec3 { x = it.x * by, y = it.y * by, z = it.z * by };
+
+impl _ = Add(Vec3, Vec3, Vec3) { add (a, b) = Vec3 { x = a.x + b.x, y = a.y + b.y, z = a.z + b.z } };
+
+impl _ = Sub(Vec3, Vec3, Vec3) { sub (a, b) = Vec3 { x = a.x - b.x, y = a.y - b.y, z = a.z - b.z } };
+
+# Each component of one times the same of the other.
+impl _ = Mul(Vec3, Vec3, Vec3) { mul (a, b) = Vec3 { x = a.x * b.x, y = a.y * b.y, z = a.z * b.z } };
+
+impl _ = Neg(Vec3, Vec3) { neg (a) = Vec3 { x = -a.x, y = -a.y, z = -a.z } };

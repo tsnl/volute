@@ -1,0 +1,111 @@
+# A step works each value out once at a place, and may store several numbers
+# there: a value has a buffer only where something reads it as one, a view of
+# what is worked out is worked out of what it views, but for a product's
+# operands, a value of no places has a buffer of one number, and a stage of
+# vectors, or of shading as a bounce of a path tracer is, is one step.
+
+import {
+  graph
+  graph { Flow, Data, Tensor }
+  graph.cpu
+  graph.grad { grad }
+  graph.program
+  graph.vec
+  graph.vec { Vec3 }
+  std.result
+  std.span
+  std.text
+}
+
+main () {IO} = (
+  three = array.span([the(usize, 3)]);
+  a = graph.param(f32, 0, three);
+  b = graph.param(f32, 1, three);
+  given = array.span([graph.tensor(array.span([the(f32, 1.0), 2.0, 3.0]), three), graph.tensor(array.span([the(f32, 0.5), -1.0, 4.0]), three)]);
+  # Two numbers stored at each place, of a product worked out once there.
+  product = a * b;
+  pair = graph.pack(Pair, array.span([(product + a).node, (product * b).node]));
+  print(fmt("{}\n{}\n", program.shown(program.of(span.only(pair.node))), shown(worked(span.only(pair.node), given)[0])));
+  # A field of a pack is a view of its buffer, and a field of what is worked
+  # out is worked out of a view of what it is made of, with no buffer.
+  first = graph.field(f32, pair, "first");
+  fields = program.of(array.span([first.node, (graph.field(f32, pair, "second") + a).node]));
+  print(fmt("{}\n", program.shown(fields)));
+  doubled = graph.param(Pair, 2, three) * 2.0;
+  print(fmt("{}\n", program.shown(program.of(span.only(graph.field(f32, doubled, "second").node)))));
+  # A product of matrices reads what it is of from buffers: a function of
+  # numbers is worked out once, in a step before, not again for each column.
+  tanh_rows = graph.tanh(graph.reshape(a, array.span([the(usize, 1), 3])));
+  print(fmt("{}\n", program.shown(program.of(span.only(graph.matmul(tanh_rows, graph.reshape(b, array.span([the(usize, 3), 1]))).node)))));
+  # A field of a pack passes its slope to what made its numbers.
+  through = grad(graph.sum_all(first * graph.field(f32, pair, "second")), a);
+  around = grad(graph.sum_all((product + a) * (product * b)), a);
+  print(fmt("slopes through a pack: {} / {}\n", shown(worked(span.only(through.node), given)[0]), shown(worked(span.only(around.node), given)[0])));
+  # Values of no places have a buffer of one number, and a fold over an axis
+  # of extent 0 is its start.
+  none = graph.param(f32, 2, array.span([the(usize, 0), 3]));
+  empty = program.of(array.span([graph.sum(none, 0).node, (none * 2.0).node]));
+  nothing = array.span([given[0], given[1], graph.tensor(the(Span(f32), span.empty()), array.span([the(usize, 0), 3]))]);
+  print(fmt("{}\n", program.shown(empty)));
+  print(fmt("{}\n", text.joined(span.map(result.unwrap(cpu.run(empty, nothing)), shown), " ")));
+  # Vectors of flows: a cross product made of length 1 is one step.
+  v = vec.of(graph.param(Arr(f32, 3), 3, array.span([the(usize, 2)])));
+  w = vec.of(graph.param(Arr(f32, 3), 4, array.span([the(usize, 2)])));
+  vectors = array.span(
+    [
+      given[0],
+      given[1],
+      given[0],
+      graph.tensor(array.span([the(f32, 1.0), 0.0, 0.0, 0.0, 3.0, 0.0]), array.span([the(usize, 2), 3])),
+      graph.tensor(array.span([the(f32, 0.0), 2.0, 0.0, 0.0, 0.0, 4.0]), array.span([the(usize, 2), 3])),
+    ],
+  );
+  normal = program.of(array.span([vec.packed(vec.normalized(vec.cross(v, w))).node, vec.dot(v + w, v - w).node, vec.length(-(v * w)).node]));
+  print(fmt("vectors in {} steps: {}\n", span.len(normal.steps), text.joined(span.map(result.unwrap(cpu.run(normal, vectors)), shown), " / ")));
+  # A stage much as a bounce of a path tracer is: shading and a ray, from
+  # some forty values, in one step that stores the ray.
+  n = vec.of(graph.param(Arr(f32, 3), 3, array.span([the(usize, 2)])));
+  to_eye = vec.of(graph.param(Arr(f32, 3), 4, array.span([the(usize, 2)])));
+  bounce = shaded(n, to_eye, graph.param(f32, 5, array.span([the(usize, 2)])));
+  stage = program.of(span.only(bounce.node));
+  print(fmt("a bounce in {} step:\n{}\n", span.len(stage.steps), program.shown(stage)))
+);
+
+Pair = struct { first: f32, second: f32 };
+
+Ray = struct { origin: Arr(f32, 3), t_min: f32, direction: Arr(f32, 3), t_max: f32 };
+
+# A ray off a surface of normal `n` seen along `to_eye`, toward the eye's
+# reflection, carrying the light that a rough surface of GGX and Schlick
+# reflects along it, at `t_max`.
+shaded (n: Vec3, to_eye: Vec3, roughness: Flow(f32)) Flow(Ray) = (
+  v = vec.normalized(to_eye);
+  n_v = vec.dot(n, v);
+  l = vec.scaled(n, n_v * 2.0) - v;
+  h = vec.normalized(v + l);
+  n_l = graph.maximum(vec.dot(n, l), graph.number(the(f32, 0.0)));
+  n_h = vec.dot(n, h);
+  alpha = graph.maximum(roughness * roughness, graph.number(the(f32, 0.0001)));
+  squared = alpha * alpha;
+  under = n_h * n_h * (squared - 1.0) + 1.0;
+  d = squared / (under * under * 3.14159265);
+  k = alpha * 0.5;
+  g = n_l / (n_l * (graph.number(the(f32, 1.0)) - k) + k) * (n_v / (n_v * (graph.number(the(f32, 1.0)) - k) + k));
+  fresnel = graph.pow(graph.number(the(f32, 1.0)) - vec.dot(v, h), graph.number(the(f32, 5.0))) * 0.96 + 0.04;
+  light = d * g * fresnel / (n_l * n_v * 4.0 + 0.0001);
+  origin = vec.scaled(n, graph.number(the(f32, 0.0001)));
+  graph.pack(Ray, span.appended(span.appended(vec.parts(origin), span.only(graph.number(the(f32, 0.0)).node)), span.appended(vec.parts(l), span.only(light.node))))
+);
+
+# What the host works out of `values`, where the params are `at`.
+worked (values: Span(graph.Value), at: Span(Tensor)) Span(Tensor) = result.unwrap(cpu.run(program.of(values), at));
+
+shown (it: Tensor) Text = fmt(
+  "{}{}",
+  fmt("[{}]:", text.joined(span.map(it.dims, lambda (extent: usize) => fmt("{}", extent)), ", ")),
+  match (it.data) {
+    Data.F32 { values } => text.join_span(span.map(values, lambda (number: f32) => fmt(" {}", number))),
+    Data.I32 { values } => text.join_span(span.map(values, lambda (number: i32) => fmt(" {}", number))),
+    Data.U32 { values } => text.join_span(span.map(values, lambda (number: u32) => fmt(" {}", number))),
+  },
+);

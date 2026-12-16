@@ -156,7 +156,19 @@ main () {IO} = (
       alike(gpu, roots, numbers, lambda (there: f32, here: f32) => within_units(there, here, 5)),
       alike(gpu, transcendental, numbers, within_a_thousandth),
     ),
-  )
+  );
+  # Numbers of several kinds stored at each place as the words of a struct,
+  # of a product worked out once there, and fields of them read as their own
+  # kinds.
+  hits = graph.pack(Hit, array.span([(fc * fd).node, (fc * fd + fc).node, fd.node, ua.node]));
+  stored = program.of(array.span([hits.node, (graph.field(f32, hits, "u") - graph.field(f32, hits, "t")).node, graph.field(u32, hits, "triangle").node]));
+  print(fmt("packed: {} in {} steps\n", alike(gpu, stored, numbers, exactly), span.len(stored.steps)));
+  # Values of no places: a step of none does nothing, and a fold over an axis
+  # of extent 0 is its start.
+  none = array.span([the(usize, 0), 3]);
+  nothing = graph.param(f32, 0, none);
+  empty = program.of(array.span([graph.sum(nothing, 0).node, (nothing * 2.0).node]));
+  print(fmt("of no places: {}\n", alike(gpu, empty, span.only(graph.tensor(the(Span(f32), span.empty()), none)), exactly)))
 );
 
 Hit = struct { t: f32, u: f32, v: f32, triangle: u32 };

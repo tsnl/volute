@@ -1,7 +1,7 @@
 export { grad, grads }
 
 import {
-  graph { Flow, Value, Node, Op, Folder, Kind, flow, look, reshaped, transposed, like, folded, slopes, fold_of }
+  graph { Flow, Value, Node, Op, Folder, Kind, flow, look, reshaped, transposed, like, folded, packed, word, slopes, fold_of }
   graph.shape { numel, stretched_at }
   std.list
   std.list { List }
@@ -82,17 +82,40 @@ added (slopes: Map(Value, Value), to: Value, slope: Value) Map(Value, Value) = m
 );
 
 # The slope of each value that `it` is made of, from the slope of `it`. A
-# function giving integers passes none back; a slice, a view as another kind
-# and an operator of a program's own end the program; and a value made of no
-# other is never walked back from.
+# function giving integers passes none back; a pack gives each part the
+# slope of its number, and a slice of a pack's numbers passes its slope to
+# the parts that made them; any other slice, a view as another kind and an
+# operator of a program's own end the program; and a value made of no other
+# is never walked back from.
 passed_back (it: Node, value: Value, slope: Value) Span(Value) = match (it.op) {
   Op.Map { f } => if (it.kind == Kind.F32) slopes(f, it.inputs, value, slope) else span.empty(),
   Op.Reduce { f, axis } => span.only(fold_of(f).slope(it.inputs[0], value, slope, axis)),
+  Op.Pack => span.build(span.len(it.inputs), lambda (index: usize) => word_slope(slope, index)),
+  Op.Slice { axis, start } => (
+    whole = look(it.inputs[0]);
+    if (whole.op != Op.Pack or axis + 1 != span.len(whole.shape))
+      trap()
+    else span.only(
+      packed(
+        span.build(
+          span.len(whole.inputs),
+          lambda (index: usize) => if (index >= start and index < start + it.shape[axis]) word_slope(slope, index - start) else like(whole.inputs[index], 0.0),
+        ),
+      ),
+    )
+  ),
   Op.Reshape => span.only(reshaped(slope, look(it.inputs[0]).shape)),
   Op.Transpose { first, second } => span.only(transposed(slope, first, second)),
   Op.Broadcast => span.only(unstretched(slope, look(it.inputs[0]).shape)),
   _ => trap(),
 };
+
+# The slope of the number at `index` of each place of a slope of a pack: the
+# part it was packed of, where it was.
+word_slope (slope: Value, index: usize) Value = (
+  whole = look(slope);
+  if (whole.op == Op.Pack) whole.inputs[index] else word(slope, index)
+);
 
 # A slope of a stretched value, for the value before it was stretched to the
 # shape of `slope` from `dims`: what a number was repeated to is summed.

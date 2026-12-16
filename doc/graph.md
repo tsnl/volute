@@ -38,6 +38,7 @@ y = graph.tanh(graph.matmul(x, w) + 0.5);
 | One number, and where each place is | `number`, `place` |
 | A fold along an axis | `sum_keepdim`, `max_keepdim`, `sum`, `max`, `sum_all`, `mean_all`, `softmax` |
 | The same numbers, placed otherwise | `reshape`, `t`, `slice`, `cast`, `field` |
+| Values, one for each number of a type | `pack` |
 | The product of matrices | `matmul` |
 
 `graph.number(x)` is the number `x` at the one place of a grid of no axes,
@@ -57,9 +58,10 @@ NaN to 0. `max`, of which `relu` and `max_keepdim` are made, and `min` are
 first. So `relu` of NaN is NaN, and the greatest number along an axis
 passes over a NaN, as the greatest so far is the first.
 
-A value used twice is one value, worked out once. Each holds a hash of how it
-is made and of the values it is made of, which a program is lowered by: `x =
-a + b; x * x` and `(a + b) * (a + b)` are the same graph.
+A value used twice is one value: a step that uses it twice works it out
+once. Each holds a hash of how it is made and of the values it is made of,
+which a program is lowered by: `x = a + b; x * x` and `(a + b) * (a + b)`
+are the same graph.
 
 ## What a value holds
 
@@ -79,6 +81,25 @@ corners = graph.cast(Corner, corner_numbers);
 colors = graph.field(Arr(f32, 3), corners, "color");
 ```
 
+`pack(T, parts)` goes the other way: `T`s made of one value for each of
+their numbers, in order, each of its number's kind. A step works the parts
+out at each place and stores them there together, and a `field` of the pack
+is a view of that buffer, which works none of them out again:
+
+```volute
+Pair = struct { first: f32, second: f32 };
+
+pair = graph.pack(Pair, array.span([(a * b + a).node, (a * b * b).node]));
+first = graph.field(f32, pair, "first");
+```
+
+`graph.vec` is vectors as three flows of `f32`s: a `Vec3` holds one flow
+for each axis. `of` takes the three numbers at each place of a
+`Flow(Arr(f32, 3))` as one, `packed` gives them back so, and `parts` gives
+the values to `pack` them with others. `dot`, `cross`, `length`,
+`normalized`, `scaled`, and `+`, `-`, `*` and unary `-`, each of the
+components, are functions of numbers, so a stage of vectors is one step.
+
 A function of numbers works on the kinds that shader's table gives it:
 arithmetic, comparisons and choices on all three, bits and `%` on integers,
 and the functions of floats on `f32`s. A fold, and a host `f32` beside a
@@ -90,22 +111,42 @@ flow, as in `x + 0.5`, are of `f32`s; `number` gives a number of any kind.
 each flow, and all they are made of, to a `Program`: buffers, and the steps
 that fill them in order.
 
+- A value has a buffer where it is given, as a param or a constant, and where
+  something reads it as one: it is wanted, a fold or a pack, an operand of a
+  product of matrices or of an operator of a program's own, or a view that
+  no pitch can say. A buffer of a value of no places has one number, which
+  nothing reads.
+- Any other value, a function of numbers, a number or a place, is worked out
+  in each step that uses it, once in each. A step's *element*, what it works
+  out at a place, is so a value of `shader`, made through shader's
+  constructors as the program is lowered: its inputs are the numbers that
+  the step loads from views, each of its view's kind, and its places where
+  the place is along an axis; a function of numbers that are the same
+  everywhere is worked out, `x * 1` is `x`, and a number made twice is made
+  once. A comparison is the `u32` of its `bool`, as `u32(lt(a, b))`. A
+  pack's element is a composite of its parts, which the step stores one
+  after another at each place.
 - A value that only places numbers otherwise is a view of the buffer they are
   in: an offset, and a pitch for each axis, of 0 along an axis that is
-  stretched. It copies nothing, but where a view is given another shape and
-  its numbers are not one after another, or is handed to an operator of a
-  program's own and they are not one after another from the start of its
-  buffer: it is then first copied to a buffer of its own.
-- A function of numbers that one value alone uses is worked out in the step of
-  that value. A step's *element*, what it works out at a place, is so a value
-  of `shader`, made through shader's constructors as the program is lowered:
-  its inputs are the numbers that the step loads from views, each of its
-  view's kind, and its places where the place is along an axis; a function
-  of numbers that are the same everywhere is worked out, `x * 1` is `x`, and
-  a number made twice is made once. A comparison is the `u32` of its `bool`,
-  as `u32(lt(a, b))`.
+  stretched. It copies nothing, but where a view gives another shape to
+  numbers that are not one after another, other than by adding or dropping
+  axes of extent 1, or is handed to an operator of a program's own and they
+  are not one after another from the start of its buffer: it is then first
+  copied to a buffer of its own. A view of a function of numbers is made as
+  the function of views of what it is of, and a view of one as another kind
+  as the bits of each number, so it has no buffer either: where `pairs` is a
+  param of `Pair`s, the field `second` of `pairs * 2.0` is that field of
+  `pairs`, times 2.
 - A fold takes what it folds into its own step. The product of matrices is a
-  product of stretched views, summed along one axis: one step.
+  product of stretched views of its operands' buffers, summed along one
+  axis: one step, which works neither operand out again for each row or
+  column of the other.
+- A step of no places does nothing, and a fold along an axis of extent 0
+  gives its start: 0 for a sum, and minus infinity for a `max`.
+
+A value that two steps use is so worked out in each, and graph code that
+makes several values of one stage packs them into one value, whose fields
+later steps read as views.
 
 `graph.program.shown(program)` writes a program as text, a line for each
 buffer and each step, the views a step loads in the order of its inputs, and
@@ -120,6 +161,22 @@ where `a` is param 0, of shape [2, 3], and `b` is param 1, of shape [3, 2]:
   %0 = input 0: f32
   %1 = input 1: f32
   %2 = mul(%0, %1)
+```
+
+For `pair` above, where `a` and `b` are params 0 and 1, of shape [3], the
+step works the product out once and stores both numbers of each `Pair`:
+
+```
+%0 = param 0 of 3
+%1 = param 1 of 3
+%2 = made of 6
+%2 <- over [3] from %0, %1
+  %0 = input 0: f32
+  %1 = input 1: f32
+  %2 = mul(%0, %1)
+  %3 = add(%2, %0)
+  %4 = mul(%2, %1)
+  %5 = composite(%3, %4)
 ```
 
 `graph.cpu.run(program, params)` runs a program on the host, where `params`
@@ -148,12 +205,15 @@ any other, with the values it is worked out with, and has a slope of its own.
 `graph.slopes` says the slope of each function of numbers that graph makes,
 and `graph.fold_of` that of each fold: `min`, `max` and `select` pass all of
 it to the number they take, and a floor, a comparison, a function of
-integers or giving them, and a conversion from integers pass none.
-A value made by `slice` or `field`, by `cast` to another kind, or by an
-operator of a program's own, passes no slope back: `grad` ends the program
-where a slope reaches one on its way back to `x`. The walk back goes only
-through values made of `x`, so a loss that slices its data, or takes a field
-of it, still has a slope for each weight.
+integers or giving them, a conversion from integers and the bits of a
+number pass none. A `pack` passes each part the slope of its number, and a
+`slice` or `field` of a pack's numbers passes its slope to the parts that
+made them, and none to the others. Any other `slice` or `field`, a view of
+a buffer as another kind, and a value made by an operator of a program's
+own pass no slope back: `grad` ends the program where a slope reaches one
+on its way back to `x`. The walk back goes only through values made of `x`,
+so a loss that slices its data, or takes a field of it, still has a slope
+for each weight.
 
 ## On a GPU
 
@@ -187,18 +247,19 @@ table's address and count, then 60 words. Word 0 is the slot of the buffer
 that the step fills, word 1 its number of places, then come the slots of the
 buffers it reads, in order, of the other buffers it fills, and the step's own
 numbers. A step of no places records nothing, and one given more than 60 words
-is an error.
+is an error. A buffer has a word at least, as Vulkan has none of no size.
 
 The shader of a kernel is a compute stage that `graph_vulkan.kernels` builds
 with `shader` (doc/shader.md): the step's element is made again with each
 input the number of its kind whose bits its view has at the place, and each
-place where the invocation's place is, a fold is a loop in it, and a view
-is arithmetic on where the place is. Every shape, and every place a view starts at, is a constant of the
-shader, which finds its buffers in the table by the slots of its push words,
-so steps that differ only in their buffers have one shader, and one pipeline.
-Each kernel is recorded as a pass of its own shader, and `shader.spirv`
-writes the module of its pipeline. No GLSL is written, and no compiler is
-run.
+place where the invocation's place is, each node once, a fold is a loop in
+it, a view is arithmetic on where the place is, and a pack's numbers are
+stored one after another at the place. Every shape, and every place a view
+starts at, is a constant of the shader, which finds its buffers in the table
+by the slots of its push words, so steps that differ only in their buffers
+have one shader, and one pipeline. Each kernel is recorded as a pass of its
+own shader, and `shader.spirv` writes the module of its pipeline. No GLSL is
+written, and no compiler is run.
 
 `graph_vulkan` is a package of its own, so that a program that runs on the
 host alone links no Vulkan. Its tests need a driver, which

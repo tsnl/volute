@@ -45,6 +45,7 @@ export {
   select,
   convert,
   bitcast,
+  pack,
   square,
   sigmoid,
   softmax,
@@ -60,6 +61,8 @@ export {
   transposed,
   like,
   folded,
+  packed,
+  word,
   tensor,
   numbers,
   length,
@@ -77,6 +80,9 @@ import {
   std.hash
   std.hash { Hash }
   std.list
+  std.list { List }
+  std.map
+  std.map { Map }
   std.math
   std.option
   std.reflect
@@ -205,6 +211,15 @@ convert [T: Type] (U: Type, it: Flow(T)) Flow(U) = flow(retyped(Function.Convert
 # The bits of each number, as a number of `U`'s kind.
 bitcast [T: Type] (U: Type, it: Flow(T)) Flow(U) = flow(retyped(Function.Bitcast { to = shader_kind(kind(U)) }, fitted(U, it.node)));
 
+# A `T` at each place, whose numbers are `parts` in order, each stretched to
+# the grid of all: they are worked out in one step, which stores them
+# together. The program ends where they are not as many as a `T` has, or one
+# is not of the kind of its number.
+pack (T: Type, parts: Span(Value)) Flow(T) = (
+  dims = shape_of_all(parts);
+  if (span.map(parts, lambda (part: Value) => look(part).kind) != word_kinds(reflect.of(T))) trap() else flow(node(Op.Pack, span.map(parts, lambda (part: Value) => stretched(part, dims)), grid(T, dims), kind(T)))
+);
+
 square [T: Type] (it: Flow(T)) Flow(T) = it * it;
 
 sigmoid [T: Type] (it: Flow(T)) Flow(T) = flow(like(it.node, 1.0)) / (exp(-it) + 1.0);
@@ -230,7 +245,9 @@ sum_all [T: Type] (it: Flow(T)) Flow(f32) = flow(reshaped(folded(Folder.Sum, res
 mean_all [T: Type] (it: Flow(T)) Flow(f32) = sum_all(it) / f32(numel(look(it.node).shape));
 
 # The product of matrices: of the last two axes, over the axes before them
-# stretched to each other. It is a sum of products, and is worked out as one.
+# stretched to each other. It is a sum of products, and is worked out as one,
+# of operands read from buffers: a number of one is used for each row or
+# column of the other, so it is worked out once, before.
 matmul (it: Flow(f32), other: Flow(f32)) Flow(f32) = (
   a = shape(it);
   b = shape(other);
@@ -239,7 +256,7 @@ matmul (it: Flow(f32), other: Flow(f32)) Flow(f32) = (
   else (
     rows = span.appended(a, span.only(1));
     columns = span.appended(span.appended(span.subspan(b, 0, span.len(b) - 2), span.only(1)), span.subspan(b, span.len(b) - 2, 2));
-    products = reshape(it, rows) * reshape(other, columns);
+    products = the(Flow(f32), flow(held(it.node, rows) * held(other.node, columns)));
     sum(products, span.len(shape(products)) - 2)
   )
 );
@@ -375,6 +392,17 @@ kind_in (info: Info) Kind = match (info) {
   Info.Other => trap(),
 };
 
+# The kind of each number of what `info` lays out, in order.
+word_kinds (info: Info) Span(Kind) = match (info) {
+  Info.Number => span.only(kind_in(info)),
+  Info.Array { element, count } => (
+    one = word_kinds(arc.get(element));
+    span.build(count * span.len(one), lambda (index: usize) => one[index % span.len(one)])
+  ),
+  Info.Struct { fields } => list.fold(fields, the(Span(Kind), span.empty()), lambda (so_far: Span(Kind), it: reflect.Field) => span.appended(so_far, word_kinds(it.info))),
+  Info.Other => trap(),
+};
+
 # The axis that the numbers of one `T` are: none for a number.
 inner (T: Type) Span(usize) = inner_in(reflect.of(T));
 
@@ -444,6 +472,8 @@ Op = enum {
   Map { f: Function },
   # Every number along `axis` folded into one.
   Reduce { f: Folder, axis: usize },
+  # The numbers of the inputs, one of each at each place, as the last axis.
+  Pack,
   # The same numbers, placed otherwise, as views of what they place.
   Reshape,
   Transpose { first: usize, second: usize },
@@ -498,6 +528,10 @@ reshaped (it: Value, dims: Span(usize)) Value = (
     viewed(Op.Reshape, it, dims)
 );
 
+# The numbers of `it` in the shape `dims`, read from a buffer of them: unlike
+# `reshaped`, not pushed into a function of numbers.
+held (it: Value, dims: Span(usize)) Value = node(Op.Reshape, span.only(it), dims, look(it).kind);
+
 transposed (it: Value, first: usize, second: usize) Value = viewed(Op.Transpose { first = first, second = second }, it, swapped(look(it).shape, first, second));
 
 stretched (it: Value, dims: Span(usize)) Value = (
@@ -510,28 +544,75 @@ stretched (it: Value, dims: Span(usize)) Value = (
     viewed(Op.Broadcast, it, dims)
 );
 
+# The shape that `values` are stretched to, each to that of all.
+shape_of_all (values: Span(Value)) Span(usize) = span.fold(values, the(Span(usize), span.empty()), lambda (so_far: Span(usize), value: Value) => broadcast(so_far, look(value).shape));
+
 sliced (it: Value, axis: usize, start: usize, count: usize) Value = (
   whole = look(it);
   if (start + count > whole.shape[axis]) trap() else viewed(Op.Slice { axis = axis, start = start }, it, span.set(whole.shape, axis, count))
 );
 
 # The numbers of `it`, placed otherwise by `op` in the shape `dims`. A fill
-# placed otherwise is a fill of the new shape.
-viewed (op: Op, it: Value, dims: Span(usize)) Value = (
+# placed otherwise is a fill of the new shape, and a function of numbers the
+# function of what it is of, each placed so: what is worked out is viewed
+# by working out what the view has of it, so viewing it copies nothing.
+viewed (op: Op, it: Value, dims: Span(usize)) Value = pushed(op, dims, the(Map(Value, Value), map.empty()), it).it;
+
+# A value placed otherwise, and each function of numbers placed so before it,
+# by what it was, so that one used twice is placed once.
+Pushed = struct { done: Map(Value, Value), it: Value };
+
+Pushing = struct { done: Map(Value, Value), inputs: List(Value) };
+
+pushed (op: Op, dims: Span(usize), done: Map(Value, Value), it: Value) Pushed = (
   whole = look(it);
   match (whole.op) {
-    Op.Fill => node(whole.op, span.empty(), dims, whole.kind),
-    _ => node(op, span.only(it), dims, whole.kind),
+    Op.Fill => Pushed { done = done, it = node(whole.op, span.empty(), dims, whole.kind) },
+    Op.Map => match (map.get(done, it)) {
+      Option(Value).Some { value } => Pushed { done = done, it = value },
+      Option(Value).None => match (span.fold(
+        whole.inputs,
+        Pushing { done = done, inputs = list.empty(Value) },
+        lambda (so_far: Pushing, input: Value) => match (so_far) {
+          Pushing { done = before, inputs } => (
+            one = pushed(op, dims, before, input);
+            Pushing { done = one.done, inputs = list.cons(one.it, inputs) }
+          ),
+        },
+      )) {
+        Pushing { done = after, inputs } => (
+          made = node(whole.op, list.to_span(list.reversed(inputs)), dims, whole.kind);
+          Pushed { done = map.put(after, it, made), it = made }
+        ),
+      },
+    },
+    _ => Pushed { done = done, it = node(op, span.only(it), dims, whole.kind) },
   }
 );
 
-# The numbers of `it` taken bit for bit as numbers of `kind`.
+# The values `parts`, of one grid and kind, as the last axis of one.
+packed (parts: Span(Value)) Value = (
+  first = look(parts[0]);
+  node(Op.Pack, parts, span.appended(first.shape, span.only(span.len(parts))), first.kind)
+);
+
+# The number at `index` of the last axis of each place of `it`.
+word (it: Value, index: usize) Value = (
+  dims = look(it).shape;
+  last = span.len(dims) - 1;
+  reshaped(sliced(it, last, index, 1), span.subspan(dims, 0, last))
+);
+
+# The numbers of `it` taken bit for bit as numbers of `kind`: for numbers
+# worked out, each one's bits.
 as_kind (it: Value, kind: Kind) Value = (
   whole = look(it);
   if (whole.kind == kind)
     it
   else match (whole.op) {
     Op.Fill => node(whole.op, span.empty(), whole.shape, kind),
+    Op.Map => mapped(Function.Bitcast { to = shader_kind(kind) }, it),
+    Op.Place => mapped(Function.Bitcast { to = shader_kind(kind) }, it),
     _ => node(Op.Cast, span.only(it), whole.shape, kind),
   }
 );
@@ -557,7 +638,7 @@ retyped (f: Function, it: Value) Value = if (kind_after(f, look(it).kind) == loo
 # program ends where they are not.
 applied (f: Function, inputs: Span(Value)) Value = (
   kind = look(inputs[0]).kind;
-  dims = span.fold(inputs, the(Span(usize), span.empty()), lambda (so_far: Span(usize), input: Value) => broadcast(so_far, look(input).shape));
+  dims = shape_of_all(inputs);
   if (span.len(inputs) > 1 and look(inputs[1]).kind != kind or span.len(inputs) > 2 and look(inputs[2]).kind != Kind.U32) trap() else node(Op.Map { f = f }, span.map(inputs, lambda (input: Value) => stretched(input, dims)), dims, kind_after(f, kind))
 );
 
@@ -575,6 +656,7 @@ key (op: Op) u64 = match (op) {
   Op.Broadcast => 8,
   Op.Slice { axis, start } => hash.mix(hash.mix(9, u64(axis)), u64(start)),
   Op.Cast => 12,
+  Op.Pack => 13,
   Op.Custom { op } => hash.mix(10, hash.of_bytes(op.name.bytes)),
 };
 
