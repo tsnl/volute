@@ -1,4 +1,4 @@
-export { Drawing, drawn, operator, Target, drew, Draw, rendered }
+export { Drawing, drawn, operator, Target, drew, Draw, rendered, extent_of }
 
 import {
   graph
@@ -51,9 +51,13 @@ operator [C: Type, V: Type] (how: Drawing(C, V)) Operator = Operator {
     span.only(Target { format = shader.rgba32f, offset = 0 }),
     inputs,
     filled[0],
-    vulkan.Extent2D { width = u32(filled[0].dims[1]), height = u32(filled[0].dims[0]) },
+    extent_of(filled[0]),
   ),
 };
+
+# The extent of a picture that fills `filled`: its rows and then its
+# columns are the first two of `filled`'s dims.
+extent_of (filled: Bound) vulkan.Extent2D = vulkan.Extent2D { width = u32(filled.dims[1]), height = u32(filled.dims[0]) };
 
 # An image that is drawn into, of `format`, and where it is copied to in the
 # buffer that is filled: `offset` bytes into it.

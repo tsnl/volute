@@ -532,7 +532,7 @@ hits_operator (sides: Sides) Operator = Operator {
         ),
         pushed,
         filled[0],
-        vulkan.Extent2D { width = u32(filled[0].dims[1]), height = u32(filled[0].dims[0]) },
+        raster.extent_of(filled[0]),
       ),
     ),
   ),
