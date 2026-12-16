@@ -19,6 +19,10 @@ export {
   sampling,
   Compiled,
   compile,
+  Frames,
+  frames,
+  submit,
+  outputs,
   run,
   image_of,
   view_of,
@@ -32,7 +36,7 @@ export {
 import {
   graph
   graph { Tensor }
-  graph.program { Program, Buffer, Source, View, Step, starts, outputs_from }
+  graph.program { Program, Buffer, Source, Carried, View, Step, start_of, outputs_from }
   graph.shape { numel }
   graph_vulkan.features
   graph_vulkan.kernels { Given, pushed_words, kernel }
@@ -56,10 +60,11 @@ import {
 #
 # Public API
 #
-# A program of `graph`, run on a GPU through Vulkan. `compile` makes it
-# buffers and records each of its steps into a command buffer, and `run`
-# gives it its params, runs it and reads back what it works out. A failure of
-# Vulkan itself ends the program, naming its `VkResult`.
+# A program of `graph`, run on a GPU through Vulkan, a frame after another.
+# `compile` makes it buffers and records each of its steps once, `submit`
+# gives a frame its params and runs it, and `outputs` reads back what it
+# works out. A failure of Vulkan itself ends the program, naming its
+# `VkResult`.
 #
 # A device and its queue.
 Gpu = struct {
@@ -269,28 +274,33 @@ sampling (textures: Textures, operator: Operator) Operator = Operator {
   ),
 };
 
-# A program with its buffers on a GPU and its steps recorded, and the
-# pipelines, its own among them, that the next program is compiled with. No
-# command names the table, which steps reach by its address alone, so it is
-# held here.
+# A program with what is made once to run it on a GPU: its buffers, in
+# memory of the device's own, and the body, which runs its steps. No command
+# names the table, which steps reach by its address alone, so it is held
+# here; and the pipelines, its own among them, that the next program is
+# compiled with.
 Compiled = struct {
   gpu: Gpu,
   program: Program,
   held: Span(Held),
   table: Held,
-  commands: vulkan.CommandBuffer,
+  body: vulkan.CommandBuffer,
   pipelines: Pipelines,
 };
 
-# `program`, made ready to run on `gpu`: every step in one command buffer, in
-# order, each pipeline made once among `pipelines`. An error where it has an
-# operator of its own that none of `operators` is for.
+# `program`, made ready to run on `gpu`: its constants and table copied into
+# their buffers and its states zeroed, and every step recorded once into the
+# body, in order, each pipeline made once among `pipelines`, after which each
+# state takes its next. An error where it has an operator of its own that
+# none of `operators` is for.
 compile (gpu: Gpu, pipelines: Pipelines, program: Program, operators: Span(Operator)) {IO} Result(Compiled, Text) = (
-  held = span.build(span.len(program.buffers), lambda (index: usize) {IO} => held_for(gpu, program, index));
-  table = table_of(gpu, program, held);
+  held = span.map(program.buffers, lambda (buffer: Buffer) {IO} => held_of(gpu, buffer.count, array.span(on_device)));
+  entries = entries_of(gpu, program, held);
+  table = held_of(gpu, span.len(entries) / 4, array.span(on_device));
+  set_up(gpu, program, held, table, entries);
   start = Recording {
     gpu = gpu,
-    commands = begun(gpu),
+    commands = begun(gpu, vulkan.command_buffer_usage_simultaneous_use),
     pipelines = pipelines,
     table = Address(Address(u32)) { raw = address_of(gpu, table), count = u32(span.len(held)), of = phantom },
   };
@@ -301,35 +311,64 @@ compile (gpu: Gpu, pipelines: Pipelines, program: Program, operators: Span(Opera
       lambda (so_far: Result(Recording, Text), step: Step) {IO} => result.then(so_far, lambda (it: Recording) {IO} => recorded(it, held, operators, step)),
     ),
     lambda (done: Recording) {IO} => (
+      span.each(
+        program.carried,
+        lambda (it: Carried) {IO} => copied(done.commands, held[it.next], held[it.state], program.buffers[it.state].count),
+      );
       check(vulkan.end_command_buffer(done.commands));
-      Compiled { gpu = gpu, program = program, held = held, table = table, commands = done.commands, pipelines = done.pipelines }
+      Compiled { gpu = gpu, program = program, held = held, table = table, body = done.commands, pipelines = done.pipelines }
     ),
   )
 );
 
-# What the program gives for `params`, each the tensor of the param of its
-# place.
-run (compiled: Compiled, params: Span(Tensor)) {IO} Result(Span(Tensor), Text) = result.map(
-  starts(compiled.program, params, span.empty()),
-  lambda (start: Span(Span(u32))) {IO} => (
-    span.build(
-      span.len(compiled.held),
-      lambda (index: usize) {IO} => match (compiled.program.buffers[index].source) {
-        Source.Param => written_words(compiled.gpu, compiled.held[index], start[index]),
-        _ => (),
-      },
-    );
-    submitted(compiled.gpu, compiled.commands);
-    outputs_from(
-      compiled.program,
-      lambda (buffer: usize) {IO} => read(compiled.gpu, compiled.held[buffer], compiled.program.buffers[buffer]),
-    )
-  ),
+# A compiled program run a frame after another, several in flight: what the
+# host touches of each frame in flight, apart from what is made once.
+Frames = struct { compiled: Compiled, flights: Span(Flight) };
+
+# The frames of `compiled`, `in_flight` of them at a time: frame `f` is in
+# the flight `f % in_flight`.
+frames (compiled: Compiled, in_flight: usize) {IO} Frames = Frames { compiled = compiled, flights = span.build(in_flight, lambda (_: usize) {IO} => flight_of(compiled)) };
+
+# Frame `frame` run with `params`, each the tensor of the param of its place,
+# once the frame `in_flight` before it is done. An error where they are not
+# of the kinds and sizes of the program's: the frame is then not run.
+submit (frames: Frames, frame: usize, params: Span(Tensor)) {IO} Result(unit, Text) = (
+  it = frames.compiled;
+  flight = flight_at(frames, frame);
+  result.map(
+    result.all(span.map(flight.params, lambda (param: Mirror) => start_of(it.program.buffers[param.index], params, span.empty()))),
+    lambda (words: Span(Span(u32))) {IO} => (
+      check(vulkan.wait_for_fences(it.gpu.device, vulkan.only(flight.fence), true));
+      check(vulkan.reset_fences(it.gpu.device, vulkan.only(flight.fence)));
+      span.each(span.build(span.len(words), lambda (index: usize) => index), lambda (index: usize) {IO} => written_words(it.gpu, flight.params[index].held, words[index]));
+      queued(it.gpu, array.span([flight.upload, it.body, flight.download]), Option(vulkan.Fence).Some { value = flight.fence })
+    ),
+  )
 );
 
-# Memory that is what `needed` asks for, of the first type that is all of
-# `wanted`. A buffer bound to it has an address.
-memory_for (gpu: Gpu, needed: vulkan.MemoryRequirements, wanted: vulkan.MemoryPropertyFlags) {IO} vulkan.DeviceMemory = check(
+# What frame `frame` gives, once it is done: read before the frame
+# `in_flight` after it is submitted, which reads back into the same place.
+outputs (frames: Frames, frame: usize) {IO} Span(Tensor) = (
+  it = frames.compiled;
+  flight = flight_at(frames, frame);
+  check(vulkan.wait_for_fences(it.gpu.device, vulkan.only(flight.fence), true));
+  outputs_from(
+    it.program,
+    lambda (buffer: usize) {IO} => read(it.gpu, option.unwrap(span.find(flight.outputs, lambda (output: Mirror) => output.index == buffer)).held, it.program.buffers[buffer]),
+  )
+);
+
+# What the program gives for `params`, each the tensor of the param of its
+# place: a frame of a flight of its own, submitted and read back, whose
+# states the next frame is given.
+run (compiled: Compiled, params: Span(Tensor)) {IO} Result(Span(Tensor), Text) = (
+  one = frames(compiled, 1);
+  result.map(submit(one, 0, params), lambda (_: unit) {IO} => outputs(one, 0))
+);
+
+# Memory that is what `needed` asks for, of the first type that is all of the
+# first of `wanted` that a type is. A buffer bound to it has an address.
+memory_for (gpu: Gpu, needed: vulkan.MemoryRequirements, wanted: Span(vulkan.MemoryPropertyFlags)) {IO} vulkan.DeviceMemory = check(
   vulkan.allocate_memory(
     gpu.device,
     vulkan.MemoryAllocateInfo {
@@ -339,7 +378,7 @@ memory_for (gpu: Gpu, needed: vulkan.MemoryRequirements, wanted: vulkan.MemoryPr
         },
       ),
       allocation_size = needed.size,
-      memory_type_index = memory_type_from(vulkan.get_physical_device_memory_properties(gpu.physical_device), needed.memory_type_bits, wanted, 0),
+      memory_type_index = memory_type_from(vulkan.get_physical_device_memory_properties(gpu.physical_device), needed.memory_type_bits, wanted, 0, 0),
     },
   ),
 );
@@ -366,7 +405,7 @@ image_of (gpu: Gpu, format: vulkan.Format, extent: vulkan.Extent3D, levels: u32,
       },
     ),
   );
-  memory = memory_for(gpu, vulkan.get_image_memory_requirements(gpu.device, image), vulkan.memory_property_device_local);
+  memory = memory_for(gpu, vulkan.get_image_memory_requirements(gpu.device, image), array.span(on_device));
   check(vulkan.bind_image_memory(gpu.device, image, memory, 0));
   image
 );
@@ -508,27 +547,102 @@ open_device (physical_device: vulkan.PhysicalDevice, queue_family: u32) {IO} Gpu
 );
 
 #
-# Buffers
+# Frames in flight
 #
-# A buffer of the program on the GPU. A step reads and fills it at its
-# address, and an operator may draw from it or copy to it.
-Held = struct { buffer: vulkan.Buffer, memory: vulkan.DeviceMemory };
+# What the host touches of a frame in flight: a staging buffer for each
+# param's buffer, which `upload` copies from, a readback buffer for each
+# buffer that an output views, which `download` copies to, and a fence that
+# is signalled once the frame is done. Every command buffer begins with a
+# barrier after all that the queue ran before it, so frames run one after
+# another on the GPU, while the host makes the next ready and reads back the
+# last.
+Flight = struct { params: Span(Mirror), outputs: Span(Mirror), upload: vulkan.CommandBuffer, download: vulkan.CommandBuffer, fence: vulkan.Fence };
 
-held_for (gpu: Gpu, program: Program, index: usize) {IO} Held = (
-  # The host need not flush what it writes to a buffer it maps. Any other
-  # is in memory of the device's own, which a step reads and fills fastest.
-  held = held_of(gpu, program.buffers[index].count, if (is_mapped(program, index)) mapped else vulkan.memory_property_device_local);
-  match (program.buffers[index].source) {
-    Source.Const { values } => written_words(gpu, held, graph.words_of(values)),
-    _ => (),
-  };
-  held
+# A buffer of the program, at `index`, and the host's buffer of its words.
+Mirror = struct { index: usize, held: Held };
+
+flight_at (frames: Frames, frame: usize) Flight = frames.flights[frame % span.len(frames.flights)];
+
+# A flight, as of a frame that is done.
+flight_of (compiled: Compiled) {IO} Flight = (
+  program = compiled.program;
+  params = mirrors(compiled, lambda (index: usize) => is_param(program.buffers[index]), array.span(written_by_host));
+  outputs = mirrors(compiled, lambda (index: usize) => span.any(program.outputs, lambda (view: View) => view.buffer == index), array.span(read_by_host));
+  upload = begun(compiled.gpu, vulkan.none());
+  span.each(params, lambda (it: Mirror) {IO} => copied(upload, it.held, compiled.held[it.index], program.buffers[it.index].count));
+  check(vulkan.end_command_buffer(upload));
+  download = begun(compiled.gpu, vulkan.none());
+  span.each(outputs, lambda (it: Mirror) {IO} => copied(download, compiled.held[it.index], it.held, program.buffers[it.index].count));
+  written_through(download);
+  check(vulkan.end_command_buffer(download));
+  Flight {
+    params = params,
+    outputs = outputs,
+    upload = upload,
+    download = download,
+    fence = check(vulkan.create_fence(compiled.gpu.device, vulkan.FenceCreateInfo { flags = vulkan.fence_create_signaled })),
+  }
 );
 
-mapped = vulkan.memory_property_host_visible | vulkan.memory_property_host_coherent;
+# A buffer of the host, in memory of the first of `wanted` that there is,
+# for each of the program's buffers at whose index `kept` holds.
+mirrors (compiled: Compiled, kept: Fn (index: usize) bool, wanted: Span(vulkan.MemoryPropertyFlags)) {IO} Span(Mirror) = span.fold(
+  span.build(span.len(compiled.held), lambda (index: usize) => index),
+  the(Span(Mirror), span.empty()),
+  lambda (so_far: Span(Mirror), index: usize) {IO} => if (kept(index)) span.appended(so_far, span.only(Mirror { index = index, held = held_of(compiled.gpu, compiled.program.buffers[index].count, wanted) })) else so_far,
+);
 
-# A buffer of `words` words in memory that is all of `wanted`.
-held_of (gpu: Gpu, words: usize, wanted: vulkan.MemoryPropertyFlags) {IO} Held = (
+is_param (buffer: Buffer) bool = match (buffer.source) {
+  Source.Param => true,
+  _ => false,
+};
+
+# Before the first frame: each constant's words and the table's entries
+# copied into their buffers, each from a staging buffer of its own, and each
+# state's zeroed, which the host waits for.
+set_up (gpu: Gpu, program: Program, held: Span(Held), table: Held, entries: Span(u8)) {IO} unit = (
+  commands = begun(gpu, vulkan.none());
+  span.each(
+    span.build(span.len(held), lambda (index: usize) => index),
+    lambda (index: usize) {IO} => match (program.buffers[index].source) {
+      Source.Const { values } => (
+        staging = held_of(gpu, program.buffers[index].count, array.span(written_by_host));
+        written_words(gpu, staging, graph.words_of(values));
+        copied(commands, staging, held[index], program.buffers[index].count)
+      ),
+      Source.State => vulkan.cmd_fill_buffer(commands, held[index].buffer, 0, vulkan.whole_size, 0),
+      _ => (),
+    },
+  );
+  staging = held_of(gpu, span.len(entries) / 4, array.span(written_by_host));
+  check(vulkan.write_memory_u8(gpu.device, staging.memory, 0, entries));
+  copied(commands, staging, table, span.len(entries) / 4);
+  check(vulkan.end_command_buffer(commands));
+  submitted(gpu, commands)
+);
+
+#
+# Buffers
+#
+# A buffer on the GPU. A step of the program reads and fills it at its
+# address, an operator may draw from it or copy to it, and the host writes to
+# it or reads from it where it is the host's.
+Held = struct { buffer: vulkan.Buffer, memory: vulkan.DeviceMemory };
+
+# Memory of the device's own, which a step reads and fills fastest.
+on_device = [vulkan.memory_property_device_local];
+
+# Memory that the host writes to and need not flush.
+written_by_host = [vulkan.memory_property_host_visible | vulkan.memory_property_host_coherent];
+
+# Memory that the host reads from: cached, where there is such.
+read_by_host = [
+  vulkan.memory_property_host_visible | vulkan.memory_property_host_coherent | vulkan.memory_property_host_cached,
+  vulkan.memory_property_host_visible | vulkan.memory_property_host_coherent,
+];
+
+# A buffer of `words` words in memory of the first of `wanted` that there is.
+held_of (gpu: Gpu, words: usize, wanted: Span(vulkan.MemoryPropertyFlags)) {IO} Held = (
   buffer = check(
     vulkan.create_buffer(
       gpu.device,
@@ -546,42 +660,41 @@ held_of (gpu: Gpu, words: usize, wanted: vulkan.MemoryPropertyFlags) {IO} Held =
   Held { buffer = buffer, memory = memory }
 );
 
-# The table of the program's buffers, written once: at each slot, the
-# address of the buffer of that place among `program.buffers`, and its count
-# of words.
-table_of (gpu: Gpu, program: Program, held: Span(Held)) {IO} Held = (
-  entries = flat(
-    span.build(
-      span.len(held),
-      lambda (slot: usize) {IO} => reflect.bytes_of(Address(u32) { raw = address_of(gpu, held[slot]), count = u32(program.buffers[slot].count), of = phantom }),
-    ),
-  );
-  table = held_of(gpu, span.len(entries) / 4, mapped);
-  check(vulkan.write_memory_u8(gpu.device, table.memory, 0, entries));
-  table
+# The bytes of the table of the program's buffers: at each slot, the address
+# of the buffer of that place among `program.buffers`, and its count of
+# words.
+entries_of (gpu: Gpu, program: Program, held: Span(Held)) {IO} Span(u8) = flat(
+  span.build(
+    span.len(held),
+    lambda (slot: usize) {IO} => reflect.bytes_of(Address(u32) { raw = address_of(gpu, held[slot]), count = u32(program.buffers[slot].count), of = phantom }),
+  ),
 );
 
 address_of (gpu: Gpu, held: Held) {IO} u64 = vulkan.get_buffer_device_address(gpu.device, vulkan.BufferDeviceAddressInfo { buffer = held.buffer });
 
-# Whether the host maps the buffer at `index`: it writes a param's and a
-# constant's, and reads back an output's.
-is_mapped (program: Program, index: usize) bool = match (program.buffers[index].source) {
-  Source.Made => span.any(program.outputs, lambda (view: View) => view.buffer == index),
-  _ => true,
-};
-
 memory_type_from (
   memory: vulkan.PhysicalDeviceMemoryProperties,
   allowed: u32,
-  wanted: vulkan.MemoryPropertyFlags,
+  wanted: Span(vulkan.MemoryPropertyFlags),
+  choice: usize,
   index: u32,
 ) u32 =
-  if (index >= memory.memory_type_count)
+  if (choice >= span.len(wanted))
     trap()
-  else if (allowed >> index & 1 == 1 and vulkan.has(memory.memory_types[usize(index)].property_flags, wanted))
+  else if (index >= memory.memory_type_count)
+    memory_type_from(memory, allowed, wanted, choice + 1, 0)
+  else if (allowed >> index & 1 == 1 and vulkan.has(memory.memory_types[usize(index)].property_flags, wanted[choice]))
     index
   else
-    memory_type_from(memory, allowed, wanted, index + 1);
+    memory_type_from(memory, allowed, wanted, choice, index + 1);
+
+# The first `words` words of `source` copied to `target`.
+copied (commands: vulkan.CommandBuffer, source: Held, target: Held, words: usize) {IO} unit = vulkan.cmd_copy_buffer(
+  commands,
+  source.buffer,
+  target.buffer,
+  vulkan.only(vulkan.BufferCopy { src_offset = 0, dst_offset = 0, size = 4 * u64(words) }),
+);
 
 written_words (gpu: Gpu, held: Held, words: Span(u32)) {IO} unit = check(vulkan.write_memory_u32(gpu.device, held.memory, 0, words));
 
@@ -590,8 +703,9 @@ read (gpu: Gpu, held: Held, of: Buffer) {IO} Span(u32) = check(vulkan.read_memor
 #
 # Steps
 #
-# A primary command buffer, begun, that the steps are recorded into.
-begun (gpu: Gpu) {IO} vulkan.CommandBuffer = (
+# A primary command buffer of `usage`, begun with a barrier after all that
+# the queue ran before it.
+begun (gpu: Gpu, usage: vulkan.CommandBufferUsageFlags) {IO} vulkan.CommandBuffer = (
   commands = check(
     vulkan.allocate_command_buffers(
       gpu.device,
@@ -607,32 +721,32 @@ begun (gpu: Gpu) {IO} vulkan.CommandBuffer = (
       },
     ),
   )[0];
-  check(
-    vulkan.begin_command_buffer(
-      commands,
-      vulkan.CommandBufferBeginInfo { flags = vulkan.none(), inheritance_info = vulkan.absent() },
-    ),
-  );
+  check(vulkan.begin_command_buffer(commands, vulkan.CommandBufferBeginInfo { flags = usage, inheritance_info = vulkan.absent() }));
+  written_through(commands);
   commands
 );
 
 # `commands`, ended, run on the queue, which the host waits for to be idle.
 submitted (gpu: Gpu, commands: vulkan.CommandBuffer) {IO} unit = (
-  check(
-    vulkan.queue_submit(
-      gpu.queue,
-      vulkan.only(
-        vulkan.SubmitInfo {
-          wait_semaphores = vulkan.absent(),
-          wait_dst_stage_mask = vulkan.absent(),
-          command_buffers = vulkan.only(commands),
-          signal_semaphores = vulkan.absent(),
-        },
-      ),
-      Option(vulkan.Fence).None,
-    ),
-  );
+  queued(gpu, span.only(commands), Option(vulkan.Fence).None);
   check(vulkan.queue_wait_idle(gpu.queue))
+);
+
+# `commands`, ended, run on the queue one after another, and `fence`
+# signalled once they are done, where there is one.
+queued (gpu: Gpu, commands: Span(vulkan.CommandBuffer), fence: Option(vulkan.Fence)) {IO} unit = check(
+  vulkan.queue_submit(
+    gpu.queue,
+    vulkan.only(
+      vulkan.SubmitInfo {
+        wait_semaphores = vulkan.absent(),
+        wait_dst_stage_mask = vulkan.absent(),
+        command_buffers = commands,
+        signal_semaphores = vulkan.absent(),
+      },
+    ),
+    fence,
+  ),
 );
 
 # A step's commands, and after them a barrier. A kernel is a pass of its own
@@ -665,8 +779,8 @@ bound (held: Span(Held), slot: usize, dims: Span(usize)) Bound = Bound { buffer 
 # The subgroups that `gpu` runs a stage in, which a kernel is built for.
 subgroups_of (gpu: Gpu) Subgroups = Subgroups { size = vulkan.get_physical_device_subgroup_properties(gpu.physical_device).subgroup_size };
 
-# What a step wrote is there for the next step to read, and for the host
-# once all are done.
+# What was written before is there for what comes after to read, and for
+# the host once all is done.
 written_through (commands: vulkan.CommandBuffer) {IO} unit = vulkan.cmd_pipeline_barrier_2(
   commands,
   vulkan.DependencyInfo {
@@ -1141,7 +1255,7 @@ extent_at (texture: Texture, level: usize) vulkan.Extent3D = vulkan.Extent3D {
 # A buffer that the host has written each level of `all` into, where `laid`
 # puts it.
 staging_of (gpu: Gpu, all: Span(Texture), laid: Laid) {IO} Held = (
-  staging = held_of(gpu, usize(laid.end / 4), mapped);
+  staging = held_of(gpu, usize(laid.end / 4), array.span(written_by_host));
   span.each(
     span.build(span.len(all), lambda (index: usize) => index),
     lambda (index: usize) {IO} => span.each(
@@ -1155,7 +1269,7 @@ staging_of (gpu: Gpu, all: Span(Texture), laid: Laid) {IO} Held = (
 # The levels copied from `staging` into `images`, which are then in the
 # general layout, where any stage samples them.
 uploaded (gpu: Gpu, staging: Held, all: Span(Texture), laid: Laid, images: Span(vulkan.Image)) {IO} unit = (
-  commands = begun(gpu);
+  commands = begun(gpu, vulkan.none());
   handed(commands, images, vulkan.image_aspect_color, vulkan.image_layout_undefined, nobody, uploader);
   span.each(
     span.build(span.len(all), lambda (index: usize) => index),
