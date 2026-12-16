@@ -1,6 +1,7 @@
 # The renderer's app: frames of a glTF scene, path traced on a GPU from
-# the file's first camera, or from one that frames the scene, each written
-# as a PNG, `frame_000.png` and on, two in flight.
+# the file's first camera, or from one that frames the scene, and filtered
+# with the frames before, each written as a PNG, `frame_000.png` and on,
+# two in flight.
 #
 #   frames SCENE COUNT [WIDTH HEIGHT]
 #
@@ -38,7 +39,8 @@ drawn (path: Text, count: usize, settings: Settings) {IO, Files} = (
   gpu = graph_vulkan.open();
   pipelines = or_stopped(graph_vulkan.pipelines(gpu));
   operators = renderer.operators(it.sides, or_stopped(renderer.textures(gpu, pipelines, it)));
-  frames = graph_vulkan.frames(or_stopped(graph_vulkan.compile(gpu, pipelines, program.of(span.only(renderer.frame(it, settings).picture.node)), operators)), 2);
+  frame = renderer.frame(it, settings);
+  frames = graph_vulkan.frames(or_stopped(graph_vulkan.compile(gpu, pipelines, program.carrying(span.only(frame.picture.node), frame.carried), operators)), 2);
   camera = camera_of(model, it, settings);
   span.each(
     span.build(count + 1, lambda (step: usize) => step),

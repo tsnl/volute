@@ -189,9 +189,10 @@ volute_test(
 # Paths traced on a GPU, two frames in flight: a quad that gives off light
 # under a black sky, exactly; a white quad under a white sky, as bright as
 # the host's paths; and the Cornell box, finite, as bright in one half of
-# its frames as in the other, its walls coloured, and the same frames one at
-# a time. models/cornell.py writes models/cornell.gltf. SPIRV-Tools finds
-# every module valid.
+# its frames as in the other, its walls coloured, filtered as bright and
+# varying less than a quarter as much, and the same frames one at a time.
+# models/cornell.py writes models/cornell.gltf. SPIRV-Tools finds every
+# module valid.
 [
     volute_test(
         name = entry + "_test",

@@ -1,5 +1,7 @@
 8 frames of 64 by 64, 2 bounces: every number finite: true
 the first four as bright as the last four within 10%: true
 the left wall red, and the right green: true
+filtered: as bright within 10%, and the halves too: true
+each pixel varying over the last four less than a quarter as much: true
 the same frames, one at a time: the same numbers: true; each frame its own: true
 every module valid: true
