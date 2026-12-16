@@ -13,6 +13,8 @@ export {
   kind_of,
   leaves_of,
   leaves_before,
+  size_of,
+  kind_size,
   applied,
   part_value,
   with_value,
@@ -105,12 +107,12 @@ Op = enum {
   # whether to step again that its body gives: the value it ends with.
   Loop,
   # A value of a buffer that nothing in the dispatch writes, of its address
-  # and a place in it; and one of a buffer that the dispatch writes, of a
-  # state, the address and the place.
+  # and a place in it; and one of a buffer that the dispatch writes, or of a
+  # workgroup array, of a state, the address or the array, and the place.
   Load,
   Read,
-  # The state after a value is stored in a buffer, of a state, the buffer's
-  # address, a place in it and the value.
+  # The state after a value is stored in a buffer or a workgroup array, of a
+  # state, the buffer's address or the array, a place in it and the value.
   Store,
   # How much the first input changes from a pixel to the next along `axis`,
   # of the state its region starts from, which the pixels around run too.
@@ -121,6 +123,26 @@ Op = enum {
   # place's derivatives give, of the state its region starts from.
   SampleAtLevel,
   SampleByDerivatives,
+  # An array that the invocations of a workgroup share, made after a state,
+  # so that two made are two.
+  Shared,
+  # The state after a barrier, of the state before it: each invocation of the
+  # workgroup waits there for the others, and sees what they put before it.
+  Barrier,
+  # A workgroup array in the phase after a barrier, of the barrier's state
+  # and the array.
+  Phased,
+  # A number added to a workgroup array or a buffer in one step that no other
+  # invocation comes between, of a state, the array or the buffer's address, a
+  # place in it and the number: the number before.
+  Added,
+  # Of a value and the state its region starts from, across the invocations
+  # of the subgroup: the sum of all where `scan` is 0, and of those up to and
+  # including each where it is 1; the value of the invocation `lane`; and of
+  # a `bool`, where it holds, lane `i` the bit `i % 32` of the word `i / 32`.
+  SubgroupSum { scan: u32 },
+  Broadcast { lane: u32 },
+  Ballot,
 };
 
 # How a value is laid out, which the writer declares. An array of two to
@@ -135,6 +157,8 @@ Ty = enum {
   Empty,
   # What orders effects: a state of the chain from the stage's entry.
   State,
+  # An array of workgroup memory, of `count` `element`s.
+  Shared { element: Span(Ty), count: usize },
   # A part with no layout in a shader, by its field's name: an error where
   # the writer meets it.
   Unstaged { name: Text },
@@ -167,14 +191,29 @@ kind_of (ty: Ty) Kind = match (ty) {
 
 # The numbers and vectors that a value of `ty` is made of, in order: what
 # the writer keeps it as, and what a varying has a location for. A part with
-# no layout is one, which the writer reports.
+# no layout is one, which the writer reports. A workgroup array is an array
+# of each leaf of its element.
 leaves_of (ty: Ty) Span(Ty) = match (ty) {
   Ty.Struct { parts } => leaves_of_each(parts),
   Ty.Array { element, count } => leaves_of_each(span.alloc(count, element[0])),
   Ty.Empty => span.empty(),
   Ty.State => span.empty(),
+  Ty.Shared { element, count } => span.map(leaves_of(element[0]), lambda (leaf: Ty) => Ty.Shared { element = span.only(leaf), count = count }),
   _ => span.only(ty),
 };
+
+# How many bytes a value of `ty` takes, as `std.reflect` lays it out, and a
+# workgroup array all its elements.
+size_of (ty: Ty) usize = match (ty) {
+  Ty.Scalar { kind } => kind_size(kind),
+  Ty.Vector { kind, count } => count * kind_size(kind),
+  Ty.Array { element, count } => count * size_of(element[0]),
+  Ty.Struct { size } => size,
+  Ty.Shared { element, count } => count * size_of(element[0]),
+  _ => 0,
+};
+
+kind_size (kind: Kind) usize = if (kind == Kind.U64) 8 else 4;
 
 # How many leaves come before the part `index` of `whole`.
 leaves_before (whole: Ty, index: usize) usize = match (whole) {
@@ -318,6 +357,7 @@ shown_ty (ty: Ty) Text = match (ty) {
   ),
   Ty.Empty => "empty",
   Ty.State => "state",
+  Ty.Shared { element, count } => fmt("shared Arr({}, {})", shown_ty(element[0]), count),
   Ty.Unstaged { name } => fmt("unstaged {}", name),
 };
 
@@ -364,6 +404,13 @@ key (op: Op) u64 = match (op) {
   Op.Derivative { axis } => tagged(22, u64(axis)),
   Op.SampleAtLevel => 23,
   Op.SampleByDerivatives => 24,
+  Op.Shared => 25,
+  Op.Barrier => 26,
+  Op.Phased => 27,
+  Op.Added => 28,
+  Op.SubgroupSum { scan } => tagged(29, u64(scan)),
+  Op.Broadcast { lane } => tagged(30, u64(lane)),
+  Op.Ballot => 31,
 };
 
 # An op's tag, stirred before what it holds is mixed in: `hash.mix(1, 4)`
@@ -562,6 +609,13 @@ op_text (it: Node) Text = match (it.op) {
   Op.Derivative { axis } => fmt("derivative {}", axis),
   Op.SampleAtLevel => "sample at level",
   Op.SampleByDerivatives => "sample by derivatives",
+  Op.Shared => shown_ty(it.ty),
+  Op.Barrier => "barrier",
+  Op.Phased => "phased",
+  Op.Added => "added",
+  Op.SubgroupSum { scan } => if (scan == 0) "subgroup sum" else "subgroup scan",
+  Op.Broadcast { lane } => fmt("broadcast {}", lane),
+  Op.Ballot => "ballot",
 };
 
 # `-0` for the `f32` below zero that the runtime writes as `0`.

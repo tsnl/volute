@@ -84,10 +84,26 @@ export {
   writable,
   as_records,
   unpacked,
+  Workgroup,
+  Writing,
+  Reading,
+  Updating,
+  shared,
+  put,
+  get,
+  added_to,
+  synced,
+  phased,
+  subgroup_sum,
+  subgroup_scan,
+  broadcast,
+  ballot,
   Invocation,
   Workgroups,
   Subgroups,
   Compute,
+  invocations,
+  subgroup_size,
   Stage,
   Shader,
   compute,
@@ -126,6 +142,7 @@ import {
     look,
     ty_of,
     kind_of,
+    size_of,
     applied,
     part_value,
     with_value,
@@ -358,20 +375,11 @@ Writable (T: Type) = struct { raw: u64, count: u32, of: Phantom(T) };
 
 # The `T` at `at` of a buffer the stage writes, after `state`, read as every
 # access is.
-read [T: Type] (state: State, source: Rep(Writable(T)), at: Rep(u32)) After(T) = (
-  place = place_in(at.node, field(source, "count").node);
-  made = node(Op.Read, array.span([state.node, field(source, "raw").node, place.at]), ty_of(T));
-  After(T) { state = state_of(made), value = rep(zero_outside(place, made)) }
-);
+read [T: Type] (state: State, source: Rep(Writable(T)), at: Rep(u32)) After(T) = read_from(T, state, in_buffer(source), at);
 
 # `value` stored at `at` of a buffer, after `state`, where `at` is in it: a
 # branch on `at < count`.
-store [T: Type] (state: State, to: Rep(Writable(T)), at: Rep(u32), value: Rep(T)) State = branch(
-  state,
-  lt(at, field(to, "count")),
-  lambda (inside: State) => after(State { node = node(Op.Store, array.span([inside.node, field(to, "raw").node, at.node, value.node]), Ty.State) }, nothing()),
-  lambda (outside: State) => after(outside, nothing()),
-).state;
+store [T: Type] (state: State, to: Rep(Writable(T)), at: Rep(u32), value: Rep(T)) State = stored_in(state, in_buffer(to), at, value.node);
 
 # The buffer of `it`, as one that the stage writes: the buffers a step fills
 # are given, as all of its buffers are, in a table of addresses.
@@ -385,6 +393,74 @@ as_records (T: Type, words: Rep(Address(u32))) Rep(Address(T)) = with(the(Rep(Ad
 # word that its offset puts it at, as `std.reflect` lays `T` out. Its
 # numbers are `f32`s, `i32`s and `u32`s, a word each.
 unpacked [T: Type] (words: Rep(Address(u32)), at: Rep(u32)) Rep(T) = rep(unpacked_value(words, at, ty_of(T)));
+
+# An array of `T`s that the invocations of a workgroup share, in the phase
+# `P`: `Writing`, `Reading` or `Updating`. Only a barrier changes it.
+Workgroup (T: Type, P: Type) = struct { items: Phantom(T), phase: Phantom(P) };
+
+Writing = struct {};
+
+Reading = struct {};
+
+Updating = struct {};
+
+# An array of `count` `T`s, made after `state`, being written.
+shared (state: State, T: Type, count: u32) {Workgroups} After(Workgroup(T, Writing)) =
+  if (count == 0)
+    trap()
+  else (
+    made = node(Op.Shared, span.only(state.node), Ty.Shared { element = span.only(ty_of(T)), count = usize(count) });
+    after(state_of(made), rep(made))
+  );
+
+# `value` put at `at` of the array, where `at` is in it, as a store is.
+put [T: Type] (state: State, into: Rep(Workgroup(T, Writing)), at: Rep(u32), value: Rep(T)) After(Workgroup(T, Writing)) = after(stored_in(state, in_workgroup(into), at, value.node), into);
+
+# The `T` at `at` of the array, read as every access is.
+get [T: Type] (state: State, source: Rep(Workgroup(T, Reading)), at: Rep(u32)) After(T) = read_from(T, state, in_workgroup(source), at);
+
+# `value` added to the number at `at` of `into`, in one step that no other
+# invocation comes between: the number before. Past the end, zero is added
+# at the first place, and the number before is zero.
+added_to [M: Type] (state: State, into: Rep(M), at: Rep(u32), value: Rep(u32)) {a: Atomic(M)} After(u32) = (
+  reached = a.reached(into);
+  place = place_in(at.node, reached.count.node);
+  made = node(Op.Added, array.span([state.node, reached.memory, place.at, select_value(place.inside, value.node, zero_value(ty_of(u32)))]), ty_of(u32));
+  After(u32) { state = state_of(made), value = rep(zero_outside(place, made)) }
+);
+
+# What an atomic adds to: an array being updated, or a buffer that the
+# stage writes, which the whole dispatch sees.
+Atomic (M: Type) = struct { reached: Fn (it: Rep(M)) Reached };
+
+impl _ = Atomic(Workgroup(u32, Updating)) { reached (it) = in_workgroup(it) };
+
+impl _ = Atomic(Writable(u32)) { reached (it) = in_buffer(it) };
+
+# A barrier: each invocation of the workgroup waits there for the others,
+# and sees what they put and added before it. The array is in the phase `Q`
+# after it.
+synced [T: Type, P: Type] (state: State, it: Rep(Workgroup(T, P)), Q: Type) {Workgroups} After(Workgroup(T, Q)) = (
+  barrier = State { node = node(Op.Barrier, span.only(state.node), Ty.State) };
+  after(barrier, phased(barrier, it, Q))
+);
+
+# The array in the phase `Q` after the barrier whose state is `at`, as a
+# second array is given its phase at the barrier of the first.
+phased [T: Type, P: Type] (at: State, it: Rep(Workgroup(T, P)), Q: Type) Rep(Workgroup(T, Q)) = rep(node(Op.Phased, array.span([at.node, it.node]), look(it.node).ty));
+
+# The sum of `x` over the invocations of the subgroup, and the sum over
+# those up to and including each.
+subgroup_sum [T: Type] (x: Rep(T)) {Arith(T), Subgroups, s: Scope} Rep(T) = among(Op.SubgroupSum { scan = 0 }, x, s.here);
+
+subgroup_scan [T: Type] (x: Rep(T)) {Arith(T), Subgroups, s: Scope} Rep(T) = among(Op.SubgroupSum { scan = 1 }, x, s.here);
+
+# `x` of the invocation `lane` of the subgroup.
+broadcast [T: Type] (x: Rep(T), lane: u32) {Number(T), g: Subgroups, s: Scope} Rep(T) = if (lane >= g.size) trap() else among(Op.Broadcast { lane = lane }, x, s.here);
+
+# Where `condition` holds across the subgroup: lane `i` is the bit `i % 32`
+# of the word `i / 32`.
+ballot (condition: Rep(bool)) {Subgroups, s: Scope} Rep(Arr(u32, 4)) = rep(node(Op.Ballot, array.span([condition.node, s.here.node]), ty_of(Arr(u32, 4))));
 
 # Where an invocation of a compute stage is: its number, counting along x
 # and then y; its place on the 2-D grid of a batch; its workgroup's number
@@ -400,24 +476,31 @@ Invocation = struct {
   lane: u32,
 };
 
-# A compute stage's workgroup: its size, and the bytes of workgroup memory it
-# may have.
-Workgroups = struct { size: Arr(u32, 2), shared_bytes: u32 };
+# A compute stage's workgroup, by its size.
+Workgroups = struct { size: Arr(u32, 2) };
 
 # How many invocations a subgroup of the device has.
+derive(Eq)
 Subgroups = struct { size: u32 };
 
 # What the code of a compute stage may ask of where it runs.
 Compute = struct { impl workgroups: Workgroups, impl subgroups: Subgroups };
 
+# How many invocations a workgroup has, and a subgroup.
+invocations () {w: Workgroups} u32 = w.size[0] * w.size[1];
+
+subgroup_size () {g: Subgroups} u32 = g.size;
+
 # What runs a shader, with what its pipeline must know of it: a compute
-# stage's workgroup size, and a fragment stage's targets and whether its
-# pixels are tested against a depth. A vertex and a fragment stage that link
-# has seen also know the leaves of the varyings that the fragment stage
-# reads, each at the location of its place among them.
+# stage's workgroup size, the subgroups it was built for where it asks for
+# full subgroups of their size, and the bytes of its workgroup arrays; and a
+# fragment stage's targets and whether its pixels are tested against a
+# depth. A vertex and a fragment stage that link has seen also know the
+# leaves of the varyings that the fragment stage reads, each at the location
+# of its place among them.
 derive(Eq)
 Stage = enum {
-  Compute { size: Arr(u32, 2) },
+  Compute { size: Arr(u32, 2), subgroups: Option(Subgroups), shared_bytes: u32 },
   Vertex { varyings: Span(usize) },
   Fragment { formats: Span(Format), tested: bool, varyings: Span(usize) },
 };
@@ -447,14 +530,23 @@ stage_hash (stage: Stage) u64 = match (stage) {
 };
 
 # The compute stage of `body` in workgroups of `size`, from the stage's
-# entry, given the invocation and the push constants, an `R`.
+# entry, given the invocation and the push constants, an `R`. Where it works
+# a value out across a subgroup, or reads where an invocation is in its
+# subgroup, it asks for full subgroups of the size of `device`'s.
 compute (R: Type, size: Arr(u32, 2), device: Subgroups, body: Fn (State, Rep(Invocation), Rep(R)) {Compute, Scope} State) Shader = (
-  stage = Stage.Compute { size = size };
-  entry = entry_of(stage);
-  impl _ = Compute { workgroups = Workgroups { size = size, shared_bytes = least_shared_bytes }, subgroups = device };
+  entry = entry_numbered(0);
+  impl _ = Compute { workgroups = Workgroups { size = size }, subgroups = device };
   impl _ = Scope { here = entry };
   done = body(entry, input_of(Invocation, entry, 0), pushed(R));
-  Shader { stage = stage, results = span.only(done.node) }
+  nodes = ordered(span.only(done.node)).nodes;
+  Shader {
+    stage = Stage.Compute {
+      size = size,
+      subgroups = if (span.any(nodes, in_subgroups)) Option(Subgroups).Some { value = device } else Option(Subgroups).None,
+      shared_bytes = u32(span.fold(nodes, 0, lambda (so_far: usize, it: Node) => if (it.op == Op.Shared) so_far + size_of(it.ty) else so_far)),
+    },
+    results = span.only(done.node),
+  }
 );
 
 # Where a vertex stage is: Vulkan's `VertexIndex`, which for a draw without
@@ -529,9 +621,9 @@ fragment (
 );
 
 # How much `x` changes from this pixel to the next along x, and along y.
-ddx (x: Rep(f32)) {Derivatives, s: Scope} Rep(f32) = derivative(x, 0, s.here);
+ddx (x: Rep(f32)) {Derivatives, s: Scope} Rep(f32) = among(Op.Derivative { axis = 0 }, x, s.here);
 
-ddy (x: Rep(f32)) {Derivatives, s: Scope} Rep(f32) = derivative(x, 1, s.here);
+ddy (x: Rep(f32)) {Derivatives, s: Scope} Rep(f32) = among(Op.Derivative { axis = 1 }, x, s.here);
 
 # How many textures the scene's set holds: a texture is its index in it.
 texture_count = the(u32, 4096);
@@ -546,19 +638,13 @@ sampled_at (texture: Rep(u32), uv: Rep(Arr(f32, 2)), level: Rep(f32)) Rep(Arr(f3
 sampled (texture: Rep(u32), uv: Rep(Arr(f32, 2))) {Derivatives, s: Scope} Rep(Arr(f32, 4)) = texel(Op.SampleByDerivatives, texture, uv, s.here.node);
 
 # The state that a stage starts from.
-entry_of (stage: Stage) State = State {
-  node = node(
-    Op.Entry {
-      stage = match (stage) {
-        Stage.Compute => 0,
-        Stage.Vertex => 1,
-        Stage.Fragment => 2,
-      },
-    },
-    span.empty(),
-    Ty.State,
-  ),
-};
+entry_of (stage: Stage) State = entry_numbered(
+  match (stage) {
+    Stage.Compute => 0,
+    Stage.Vertex => 1,
+    Stage.Fragment => 2,
+  },
+);
 
 # The state that the arm `side` of the branch `made` starts from.
 arm_of (made: Value, side: u32) Value = arm_value(look(made).inputs[1], look(made).inputs[0], side);
@@ -683,10 +769,50 @@ in_arm [T: Type, E: Type] (start: State, body: Fn (State) {E | Scope} After(T)) 
 state_of (made: Value) State = State { node = node(Op.StateOf, span.only(made), Ty.State) };
 
 #
+# Memory
+#
+# What an access reaches: a buffer's address or a workgroup array, and how
+# many values it has.
+Reached = struct { memory: Value, count: Rep(u32) };
+
+in_buffer [T: Type] (it: Rep(Writable(T))) Reached = Reached { memory = field(it, "raw").node, count = field(it, "count") };
+
+in_workgroup [T: Type, P: Type] (it: Rep(Workgroup(T, P))) Reached = match (look(it.node).ty) {
+  Ty.Shared { count } => Reached { memory = it.node, count = constant(u32(count)) },
+  _ => trap(),
+};
+
+# The `T` at `at` of what `source` reaches, after `state`: at `at` where it
+# is in it, and else at 0, giving zero.
+read_from (T: Type, state: State, source: Reached, at: Rep(u32)) After(T) = (
+  place = place_in(at.node, source.count.node);
+  made = node(Op.Read, array.span([state.node, source.memory, place.at]), ty_of(T));
+  After(T) { state = state_of(made), value = rep(zero_outside(place, made)) }
+);
+
+# `value` stored at `at` of what `to` reaches, after `state`, where `at` is
+# in it: a branch on `at < count`.
+stored_in (state: State, to: Reached, at: Rep(u32), value: Value) State = branch(
+  state,
+  lt(at, to.count),
+  lambda (inside: State) => after(State { node = node(Op.Store, array.span([inside.node, to.memory, at.node, value]), Ty.State) }, nothing()),
+  lambda (outside: State) => after(outside, nothing()),
+).state;
+
+#
 # Stages
 #
-# The workgroup memory that every Vulkan device has.
-least_shared_bytes = the(u32, 16384);
+entry_numbered (stage: u32) State = State { node = node(Op.Entry { stage = stage }, span.empty(), Ty.State) };
+
+# Whether a value is worked out across a subgroup, or reads where an
+# invocation of a compute stage is in its subgroup.
+in_subgroups (it: Node) bool = match (it.op) {
+  Op.SubgroupSum => true,
+  Op.Broadcast => true,
+  Op.Ballot => true,
+  Op.Part { index } => index >= reflect.index_of(Invocation, "subgroup") and look(it.inputs[0]).op == Op.Input { slot = 0 },
+  _ => false,
+};
 
 # The input `slot` of the stage that starts from `entry`, a `T`, which takes
 # the entry as every input of a stage does.
@@ -715,7 +841,9 @@ holds (format: Format, ty: Ty) bool = match (ty) {
   _ => false,
 };
 
-derivative (x: Rep(f32), axis: u32, here: State) Rep(f32) = rep(node(Op.Derivative { axis = axis }, array.span([x.node, here.node]), ty_of(f32)));
+# What `op` works out of `x` among the invocations that run the region that
+# starts from `here`.
+among [T: Type] (op: Op, x: Rep(T), here: State) Rep(T) = rep(node(op, array.span([x.node, here.node]), look(x.node).ty));
 
 # What `op` samples of the texture at `texture`, clamped into the set, at
 # `uv`, and of `last`: the level, or the state its region starts from.

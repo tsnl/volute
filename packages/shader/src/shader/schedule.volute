@@ -5,7 +5,7 @@
 export { Step, Scheduled, scheduled, shown }
 
 import {
-  shader { Value, Op, Ty, Stage, Shader, look, entry_of, arm_of, top_of, carried_of }
+  shader { Value, Node, Op, Ty, Stage, Shader, look, entry_of, arm_of, top_of, carried_of }
   shader.nodes { shown_line }
   std.list
   std.list { List }
@@ -38,10 +38,11 @@ Scheduled = struct { stage: Stage, steps: Span(Step), results: Span(Value) };
 # derivative or a sample by derivatives does, is worked out in that region,
 # before any branch or loop that uses it. Effects follow the chain of states
 # from the stage's entry: a state that two effects take, and an effect in a
-# region that takes a state from outside it, are errors.
+# region that takes a state from outside it, are errors, as is workgroup
+# memory used out of its phases.
 scheduled (shader: Shader) Result(Scheduled, Text) = (
   done = region(shader.results, span.only(entry_of(shader.stage).node), map.empty());
-  match (done.failure) {
+  match (walked(Phases { uses = span.empty(), failure = done.failure }, done.steps).failure) {
     Option(Text).Some { value } => Result(Scheduled, Text).Err { error = value },
     Option(Text).None => Result(Scheduled, Text).Ok { value = Scheduled { stage = shader.stage, steps = done.steps, results = shader.results } },
   }
@@ -170,14 +171,18 @@ taking (around: Around, walk: Walk, value: Value) Walk = match (state_taken(valu
       Walk { seen = walk.seen, steps = walk.steps, taken = marked(walk.taken, state), failure = walk.failure },
 };
 
-# The state that an effect takes: a read's, a store's, a loop's, and a
-# branch's whose arms do something to the state. A pure value takes none.
+# The state that an effect takes: a read's, a store's, a loop's, workgroup
+# memory's making, barriers and atomics, and a branch's whose arms do
+# something to the state. A pure value takes none.
 state_taken (value: Value) Option(Value) = (
   inputs = look(value).inputs;
   match (look(value).op) {
     Op.Read => Option(Value).Some { value = inputs[0] },
     Op.Store => Option(Value).Some { value = inputs[0] },
     Op.Loop => Option(Value).Some { value = inputs[0] },
+    Op.Shared => Option(Value).Some { value = inputs[0] },
+    Op.Barrier => Option(Value).Some { value = inputs[0] },
+    Op.Added => Option(Value).Some { value = inputs[0] },
     Op.Branch => if (inputs[2] == arm_of(value, 0) and inputs[4] == arm_of(value, 1)) Option(Value).None else Option(Value).Some { value = inputs[1] },
     _ => Option(Value).None,
   }
@@ -245,6 +250,9 @@ is_movable (op: Op) bool =
     Op.SampleAtLevel => false,
     Op.Read => false,
     Op.Store => false,
+    Op.Shared => false,
+    Op.Barrier => false,
+    Op.Added => false,
     Op.StateOf => false,
     Op.Branch => false,
     Op.Loop => false,
@@ -259,6 +267,81 @@ is_start (op: Op) bool = match (op) {
   Op.Top => true,
   Op.Carried => true,
   _ => false,
+};
+
+#
+# Workgroup memory
+#
+# How a workgroup array was used since its last barrier.
+derive(Eq)
+Use = enum { Put, Got, Added };
+
+Used = struct { array: Value, use: Use };
+
+# How the arrays were used since their last barriers, after the steps so
+# far, and the first failure: a get of an array put to since, a put to one
+# read since, an atomic beside puts or gets, and a phase at a state that is
+# not a barrier's. Both arms of a branch are walked from the uses before it,
+# and a loop's body twice, so that what one round does meets what the next
+# does.
+Phases = struct { uses: Span(Used), failure: Option(Text) };
+
+walked (so_far: Phases, steps: Span(Step)) Phases = span.fold(steps, so_far, step_walked);
+
+step_walked (so_far: Phases, step: Step) Phases = match (step) {
+  Step.Plain { value } => value_walked(so_far, look(value)),
+  Step.If { then, otherwise } => (
+    other = walked(so_far, otherwise);
+    span.fold(other.uses, walked(Phases { uses = so_far.uses, failure = other.failure }, then), used)
+  ),
+  Step.Repeat { body } => walked(walked(so_far, body), body),
+};
+
+value_walked (so_far: Phases, it: Node) Phases = match (it.op) {
+  Op.Barrier => Phases { uses = span.empty(), failure = so_far.failure },
+  Op.Store => accessed(so_far, it, Use.Put),
+  Op.Read => accessed(so_far, it, Use.Got),
+  Op.Added => accessed(so_far, it, Use.Added),
+  Op.Phased => if (look(it.inputs[0]).op == Op.Barrier) so_far else phase_failed(so_far, "a phase at a state that is not a barrier's"),
+  _ => so_far,
+};
+
+# `so_far` with the array that the access `it` reaches used as `use`, where
+# it reaches one.
+accessed (so_far: Phases, it: Node, use: Use) Phases = match (look(it.inputs[1]).ty) {
+  Ty.Shared => used(so_far, Used { array = array_of(it.inputs[1]), use = use }),
+  _ => so_far,
+};
+
+used (so_far: Phases, it: Used) Phases = match (span.find(so_far.uses, lambda (before: Used) => before.array == it.array)) {
+  Option(Used).None => Phases { uses = span.appended(so_far.uses, span.only(it)), failure = so_far.failure },
+  Option(Used).Some { value } => if (value.use == it.use) so_far else phase_failed(so_far, fmt("{} workgroup memory that was {} since its last barrier", doing(it.use), had_been(value.use))),
+};
+
+phase_failed (so_far: Phases, why: Text) Phases = Phases { uses = so_far.uses, failure = Option(Text).Some { value = option.unwrap_or(so_far.failure, why) } };
+
+doing (use: Use) Text = match (use) {
+  Use.Put => "a put to",
+  Use.Got => "a read of",
+  Use.Added => "an atomic on",
+};
+
+had_been (use: Use) Text = match (use) {
+  Use.Put => "written",
+  Use.Got => "read",
+  Use.Added => "updated",
+};
+
+# The array that a handle names: a phase the array before the barrier, a
+# branch or a choice the one that its first arm gives, and a loop, and its
+# value in its body, the one it starts with.
+array_of (handle: Value) Value = match (look(handle).op) {
+  Op.Phased => array_of(look(handle).inputs[1]),
+  Op.Branch => array_of(look(handle).inputs[3]),
+  Op.Apply => array_of(look(handle).inputs[0]),
+  Op.Loop => array_of(look(handle).inputs[1]),
+  Op.Carried => array_of(look(look(handle).inputs[0]).inputs[1]),
+  _ => handle,
 };
 
 #
