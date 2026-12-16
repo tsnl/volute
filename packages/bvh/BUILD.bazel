@@ -43,3 +43,25 @@ volute_test(
     src = "refused.volute",
     deps = [":bvh"],
 )
+
+# The walk on a GPU finds what the host walks find, and cuts holes in
+# tested triangles by the words and the textures it is given. Every module
+# it makes is valid to SPIRV-Tools.
+[
+    volute_test(
+        name = entry + "_test",
+        src = "traced.volute",
+        out = entry + ".out",
+        entry = entry,
+        tags = ["manual", "gpu"],
+        deps = [
+            ":bvh",
+            "//packages/graph",
+            "//packages/graph_vulkan",
+            "//packages/shader",
+            "//packages/spirv_check",
+            "//packages/vulkan",
+        ],
+    )
+    for entry in ["traced", "cutout"]
+]

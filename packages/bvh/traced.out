@@ -1,0 +1,18 @@
+the walks' modules: valid, valid, valid, valid
+seeded triangles: 22330 of 65536 rays hit; the GPU finds their triangles for 99.9% or more: true; where it does, their t, u and v: true, and whether they are occluded: true
+seeded triangles, cut where u is below 0.5: 15522 of 65536 rays hit; the GPU finds their triangles for 99.9% or more: true; where it does, their t, u and v: true, and whether they are occluded: true
+a box from outside: 8215 of 10000 rays hit; the GPU finds their triangles for 99.9% or more: true; where it does, their t, u and v: true, and whether they are occluded: true
+a box from inside: 10000 of 10000 rays hit; the GPU finds their triangles for 99.9% or more: true; where it does, their t, u and v: true, and whether they are occluded: true
+a single-sided box from outside: 8215 of 10000 rays hit; the GPU finds their triangles for 99.9% or more: true; where it does, their t, u and v: true, and whether they are occluded: true
+a single-sided box from inside: 0 of 10000 rays hit; the GPU finds their triangles for 99.9% or more: true; where it does, their t, u and v: true, and whether they are occluded: true
+a box from its middle through its corners, edges and faces: 26 of 26 rays hit; the GPU finds their triangles for 99.9% or more: true; where it does, their t, u and v: true, and whether they are occluded: true
+a single-sided box from its middle through its corners, edges and faces: 0 of 26 rays hit; the GPU finds their triangles for 99.9% or more: true; where it does, their t, u and v: true, and whether they are occluded: true
+a box from outside through its corners, edges and faces: 26 of 26 rays hit; the GPU finds their triangles for 99.9% or more: true; where it does, their t, u and v: true, and whether they are occluded: true
+a single-sided box from outside through its corners, edges and faces: 26 of 26 rays hit; the GPU finds their triangles for 99.9% or more: true; where it does, their t, u and v: true, and whether they are occluded: true
+a box along its axes, from in it, on it and outside it: 162 of 750 rays hit; the GPU finds their triangles for 99.9% or more: true; where it does, their t, u and v: true, and whether they are occluded: true
+a single-sided box along its axes, from in it, on it and outside it: 54 of 750 rays hit; the GPU finds their triangles for 99.9% or more: true; where it does, their t, u and v: true, and whether they are occluded: true
+seeded triangles along the axes through their corners: 2602 of 3000 rays hit; the GPU finds their triangles for 99.9% or more: true; where it does, their t, u and v: true, and whether they are occluded: true
+a face of the box by rays of a NaN or an infinity: 0 of 18 rays hit; the GPU finds their triangles for 99.9% or more: true; where it does, their t, u and v: true, and whether they are occluded: true
+no triangles: 0 of 1000 rays hit; the GPU finds their triangles for 99.9% or more: true; where it does, their t, u and v: true, and whether they are occluded: true
+one triangle: 216 of 1000 rays hit; the GPU finds their triangles for 99.9% or more: true; where it does, their t, u and v: true, and whether they are occluded: true
+a box from inside, by rays whose t_min is below 0 or NaN: 0 of 1000 rays hit; the GPU finds their triangles for 99.9% or more: true; where it does, their t, u and v: true, and whether they are occluded: true

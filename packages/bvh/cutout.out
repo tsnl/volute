@@ -1,0 +1,5 @@
+the walks' modules: valid, valid
+a quad with a hole in each half, and a wall behind: 4096 of 4096 rays hit; the GPU finds their triangles for 99.9% or more: true; where it does, their t, u and v: true, and whether they are occluded: true; through the holes: 642
+the same quad, not tested: 4096 of 4096 rays hit; the GPU finds their triangles for 99.9% or more: true; where it does, their t, u and v: true, and whether they are occluded: true; through it: 0
+the quad alone, whose holes nothing is behind: 3454 of 4096 rays hit; the GPU finds their triangles for 99.9% or more: true; where it does, their t, u and v: true, and whether they are occluded: true
+the quad, whose second half's texture is clear: 4096 of 4096 rays hit; the GPU finds their triangles for 99.9% or more: true; where it does, their t, u and v: true, and whether they are occluded: true; through it: 2532
