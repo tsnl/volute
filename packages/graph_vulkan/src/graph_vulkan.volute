@@ -27,6 +27,7 @@ export {
   submit,
   outputs,
   run,
+  lenders,
   image_of,
   view_of,
   Use,
@@ -316,10 +317,10 @@ sampling (textures: Textures, operator: Operator) Operator = Operator {
 };
 
 # A program with what is made once to run it on a GPU: its buffers, in
-# memory of the device's own, and the body, which runs its steps. No command
-# names the table, which steps reach by its address alone, so it is held
-# here; and the pipelines, its own among them, that the next program is
-# compiled with.
+# memory of the device's own, which `lenders` says, and the body, which runs
+# its steps. No command names the table, which steps reach by its address
+# alone, so it is held here; and the pipelines, its own among them, that the
+# next program is compiled with.
 Compiled = struct {
   gpu: Gpu,
   program: Program,
@@ -335,7 +336,7 @@ Compiled = struct {
 # state takes its next. An error where it has an operator of its own that
 # none of `operators` is for.
 compile (gpu: Gpu, pipelines: Pipelines, program: Program, operators: Span(Operator)) {IO} Result(Compiled, Text) = (
-  held = span.map(program.buffers, lambda (buffer: Buffer) {IO} => held_of(gpu, buffer.count, array.span(on_device)));
+  held = pooled(gpu, program);
   entries = entries_of(gpu, program, held);
   table = held_of(gpu, span.len(entries) / 4, array.span(on_device));
   set_up(gpu, program, held, table, entries);
@@ -405,6 +406,21 @@ outputs (frames: Frames, frame: usize) {IO} Span(Tensor) = (
 run (compiled: Compiled, params: Span(Tensor)) {IO} Result(Span(Tensor), Text) = (
   one = frames(compiled, 1);
   result.map(submit(one, 0, params), lambda (_: unit) {IO} => outputs(one, 0))
+);
+
+# Whose memory each of the program's buffers is in: the place among
+# `program.buffers` of the buffer that lends it its memory, or its own. Steps
+# run in order with a barrier after each, so a buffer that a step fills
+# borrows the first memory lent so far that holds as many words and whose
+# last reader has run, or lends its own. A buffer that no step fills lends
+# none, nor does an output or a next, which are read after every step.
+lenders (program: Program) Span(usize) = (
+  until = read_until(program);
+  span.fold(
+    span.build(span.len(program.steps), lambda (step: usize) => step),
+    Lending { lenders = span.build(span.len(program.buffers), lambda (index: usize) => index), memories = span.empty() },
+    lambda (so_far: Lending, step: usize) => span.fold(filled_by(program.steps[step]), so_far, lambda (it: Lending, buffer: usize) => placed(it, program, until, step, buffer)),
+  ).lenders
 );
 
 # Memory that is what `needed` asks for, of the first type that is all of the
@@ -689,21 +705,43 @@ read_by_host = [
   vulkan.memory_property_host_visible | vulkan.memory_property_host_coherent,
 ];
 
+# The program's buffers, each of its own size, in memory of the device's
+# own: memory made for each buffer that lends it, which each buffer that
+# borrows it is bound to the start of, as its lender is.
+pooled (gpu: Gpu, program: Program) {IO} Span(Held) = (
+  lent = lenders(program);
+  buffers = span.map(program.buffers, lambda (it: Buffer) {IO} => buffer_of(gpu, it.count));
+  memories = span.build(
+    span.len(buffers),
+    lambda (index: usize) {IO} => if (lent[index] == index) Option(vulkan.DeviceMemory).Some { value = memory_of(gpu, buffers[index], array.span(on_device)) } else Option(vulkan.DeviceMemory).None,
+  );
+  span.build(span.len(buffers), lambda (index: usize) {IO} => held_in(gpu, buffers[index], option.unwrap(memories[lent[index]])))
+);
+
 # A buffer of `words` words in memory of the first of `wanted` that there is.
 held_of (gpu: Gpu, words: usize, wanted: Span(vulkan.MemoryPropertyFlags)) {IO} Held = (
-  buffer = check(
-    vulkan.create_buffer(
-      gpu.device,
-      vulkan.BufferCreateInfo {
-        flags = vulkan.none(),
-        size = 4 * u64(words),
-        usage = vulkan.buffer_usage_shader_device_address | vulkan.buffer_usage_transfer_src | vulkan.buffer_usage_transfer_dst,
-        sharing_mode = vulkan.sharing_mode_exclusive,
-        queue_family_indices = vulkan.absent(),
-      },
-    ),
-  );
-  memory = memory_for(gpu, vulkan.get_buffer_memory_requirements(gpu.device, buffer), wanted);
+  buffer = buffer_of(gpu, words);
+  held_in(gpu, buffer, memory_of(gpu, buffer, wanted))
+);
+
+buffer_of (gpu: Gpu, words: usize) {IO} vulkan.Buffer = check(
+  vulkan.create_buffer(
+    gpu.device,
+    vulkan.BufferCreateInfo {
+      flags = vulkan.none(),
+      size = 4 * u64(words),
+      usage = vulkan.buffer_usage_shader_device_address | vulkan.buffer_usage_transfer_src | vulkan.buffer_usage_transfer_dst,
+      sharing_mode = vulkan.sharing_mode_exclusive,
+      queue_family_indices = vulkan.absent(),
+    },
+  ),
+);
+
+# Memory of the first of `wanted` that there is, as much as `buffer` needs.
+memory_of (gpu: Gpu, buffer: vulkan.Buffer, wanted: Span(vulkan.MemoryPropertyFlags)) {IO} vulkan.DeviceMemory = memory_for(gpu, vulkan.get_buffer_memory_requirements(gpu.device, buffer), wanted);
+
+# `buffer` bound to the start of `memory`.
+held_in (gpu: Gpu, buffer: vulkan.Buffer, memory: vulkan.DeviceMemory) {IO} Held = (
   check(vulkan.bind_buffer_memory(gpu.device, buffer, memory, 0));
   Held { buffer = buffer, memory = memory }
 );
@@ -747,6 +785,59 @@ copied (commands: vulkan.CommandBuffer, source: Held, target: Held, words: usize
 written_words (gpu: Gpu, held: Held, words: Span(u32)) {IO} unit = check(vulkan.write_memory_u32(gpu.device, held.memory, 0, words));
 
 read (gpu: Gpu, held: Held, of: Buffer) {IO} Span(u32) = check(vulkan.read_memory_u32(gpu.device, held.memory, 0, of.count));
+
+#
+# Pooling
+#
+# Who lends each buffer its memory, and each memory lent so far.
+Lending = struct { lenders: Span(usize), memories: Span(Lent) };
+
+# The memory of the buffer `lender`, and the last step that reads what is in
+# it.
+Lent = struct { lender: usize, until: usize };
+
+# `buffer`, which `step` fills, in the first memory that holds as many words
+# and whose last reader has run, or in its own, which it lends.
+placed (it: Lending, program: Program, until: Span(usize), step: usize, buffer: usize) Lending = match (span.position(it.memories, lambda (memory: Lent) => memory.until < step and program.buffers[memory.lender].count >= program.buffers[buffer].count)) {
+  Option(usize).Some { value } => Lending {
+    lenders = span.set(it.lenders, buffer, it.memories[value].lender),
+    memories = span.set(it.memories, value, Lent { lender = it.memories[value].lender, until = until[buffer] }),
+  },
+  Option(usize).None => Lending { lenders = it.lenders, memories = span.appended(it.memories, span.only(Lent { lender = buffer, until = until[buffer] })) },
+};
+
+# The last step that reads each buffer, or fills it where none reads it; and
+# past every step for an output and a next.
+read_until (program: Program) Span(usize) = (
+  steps = span.len(program.steps);
+  span.fold(
+    span.appended(buffers_of(program.outputs), span.map(program.carried, lambda (it: Carried) => it.next)),
+    span.fold(
+      span.build(steps, lambda (step: usize) => step),
+      span.alloc(span.len(program.buffers), the(usize, 0)),
+      lambda (so_far: Span(usize), step: usize) => span.fold(touched_by(program.steps[step]), so_far, lambda (last: Span(usize), buffer: usize) => span.set(last, buffer, step)),
+    ),
+    lambda (last: Span(usize), buffer: usize) => span.set(last, buffer, steps),
+  )
+);
+
+# The buffers that a step fills, then those that it reads.
+touched_by (step: Step) Span(usize) = span.appended(
+  filled_by(step),
+  buffers_of(
+    match (step) {
+      Step.Kernel { loads } => loads,
+      Step.Custom { inputs } => inputs,
+    },
+  ),
+);
+
+filled_by (step: Step) Span(usize) = match (step) {
+  Step.Kernel { filled } => span.only(filled),
+  Step.Custom { filled } => buffers_of(filled),
+};
+
+buffers_of (views: Span(View)) Span(usize) = span.map(views, lambda (view: View) => view.buffer);
 
 #
 # Steps
