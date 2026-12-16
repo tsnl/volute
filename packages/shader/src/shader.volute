@@ -438,14 +438,13 @@ stage_hash (stage: Stage) u64 = match (stage) {
 };
 
 # The compute stage of `body` in workgroups of `size`, from the stage's
-# entry, given the invocation, which takes the entry as every input of a
-# stage does, and the push constants, an `R`, which every stage is given.
+# entry, given the invocation and the push constants, an `R`.
 compute (R: Type, size: Arr(u32, 2), device: Subgroups, body: Fn (State, Rep(Invocation), Rep(R)) {Compute, Scope} State) Shader = (
   stage = Stage.Compute { size = size };
   entry = entry_of(stage);
   impl _ = Compute { workgroups = Workgroups { size = size, shared_bytes = least_shared_bytes }, subgroups = device };
   impl _ = Scope { here = entry };
-  done = body(entry, rep(node(Op.Input { slot = 0 }, span.only(entry.node), ty_of(Invocation))), rep(node(Op.Pushed, span.empty(), ty_of(R))));
+  done = body(entry, input_of(Invocation, entry, 0), pushed(R));
   Shader { stage = stage, results = span.only(done.node) }
 );
 
@@ -457,14 +456,13 @@ Vertex = struct { index: u32, instance: u32 };
 # its triangles, interpolated: the varyings, a `V`.
 Placed (V: Type) = struct { position: Rep(Arr(f32, 4)), varyings: Rep(V) };
 
-# The vertex stage of `body`, given its vertex, which takes the stage's
-# entry, and the push constants, a `P`. It reads its corner itself, so its
-# pipeline has no vertex input.
+# The vertex stage of `body`, given its vertex and the push constants, a
+# `P`. It reads its corner itself, so its pipeline has no vertex input.
 vertex (P: Type, V: Type, body: Fn (Rep(Vertex), Rep(P)) {Scope} Placed(V)) Shader = (
   stage = Stage.Vertex { varyings = span.empty() };
   entry = entry_of(stage);
   impl _ = Scope { here = entry };
-  placed = body(rep(node(Op.Input { slot = 0 }, span.only(entry.node), ty_of(Vertex))), rep(node(Op.Pushed, span.empty(), ty_of(P))));
+  placed = body(input_of(Vertex, entry, 0), pushed(P));
   Shader { stage = stage, results = array.span([placed.position.node, placed.varyings.node]) }
 );
 
@@ -494,10 +492,10 @@ Derivatives = struct {};
 
 Fragment = struct { impl derivatives: Derivatives };
 
-# The fragment stage of `body`, given its varyings, a `V`, and its pixel,
-# which take the stage's entry, and the push constants, a `P`, and writing a
-# target of each of `formats`. An output that is not what its target stores,
-# which Vulkan leaves undefined, is an error.
+# The fragment stage of `body`, given its varyings, a `V`, its pixel and the
+# push constants, a `P`, and writing a target of each of `formats`. An output
+# that is not what its target stores, which Vulkan leaves undefined, is an
+# error.
 fragment (
   P: Type,
   V: Type,
@@ -508,12 +506,7 @@ fragment (
   entry = entry_of(stage);
   impl _ = Fragment { derivatives = Derivatives {} };
   impl _ = Scope { here = entry };
-  shaded = body(
-    entry,
-    rep(node(Op.Input { slot = 0 }, span.only(entry.node), ty_of(V))),
-    rep(node(Op.Input { slot = 1 }, span.only(entry.node), ty_of(Pixel))),
-    rep(node(Op.Pushed, span.empty(), ty_of(P))),
-  );
+  shaded = body(entry, input_of(V, entry, 0), input_of(Pixel, entry, 1), pushed(P));
   depth = option.unwrap_or(option.map(shaded.depth, lambda (it: Rep(f32)) => it.node), nothing().node);
   result.map(
     fitting(shaded.outputs, formats),
@@ -668,6 +661,13 @@ state_of (made: Value) State = State { node = node(Op.StateOf, span.only(made), 
 #
 # The workgroup memory that every Vulkan device has.
 least_shared_bytes = the(u32, 16384);
+
+# The input `slot` of the stage that starts from `entry`, a `T`, which takes
+# the entry as every input of a stage does.
+input_of (T: Type, entry: State, slot: u32) Rep(T) = rep(node(Op.Input { slot = slot }, span.only(entry.node), ty_of(T)));
+
+# The push constants, a `P`, which every stage of a pipeline is given.
+pushed (P: Type) Rep(P) = rep(node(Op.Pushed, span.empty(), ty_of(P)));
 
 # Nothing where each of `outputs` is what its target, of the format at its
 # place among `formats`, stores: a number of the format's kind for each of
