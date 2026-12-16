@@ -5,6 +5,9 @@
 # and a double-sided card turned away, whose holes show nothing. Then the
 # same without the cards, and the cards alone. Each hit is the one that the
 # host's walk of the tree finds, and SPIRV-Tools finds every module valid.
+# `agreement`: at 64 by 64, from a little off the axis, so that no edge
+# runs through the middles of pixels, the walk of the tree on the GPU, the
+# cards' holes cut, meets the triangle drawn at 99% of the pixels or more.
 
 import {
   bvh
@@ -33,6 +36,24 @@ main () {IO} = (
   without = drawn(gpu, whole, "without the cards", span.subspan(pieces(), 0, 3));
   alone = drawn(gpu, without, "the cards alone", span.subspan(pieces(), 3, 2));
   span.each(graph_vulkan.modules(alone), lambda (it: Span(u32)) {IO} => print(fmt("{}\n", checked(it))))
+);
+
+agreement () {IO} = (
+  gpu = graph_vulkan.open();
+  pipelines = result.unwrap(graph_vulkan.pipelines(gpu));
+  wide = Settings { width = 64, height = 64, bounces = 2, exposure = 1.0 };
+  it = renderer.scene(model_of(pieces()), [0.0, 0.0, 0.0]);
+  scene = renderer.constants(it);
+  eye = graph.param(Camera, 0, span.empty());
+  drawn_there = renderer.hits(scene, eye, graph.place(span.only(span.len(it.spheres)), 0), wide);
+  walked_there = renderer.closest(scene, renderer.camera_rays(eye, wide));
+  compiled = result.unwrap(
+    graph_vulkan.compile(gpu, pipelines, program.of(array.span([drawn_there.node, walked_there.node])), renderer.operators(it.sides, result.unwrap(renderer.textures(gpu, pipelines, it)))),
+  );
+  off_axis = renderer.camera([0.0123, -0.0071, 4.0], [0.0123, -0.0071, 0.0], [0.0, 1.0, 0.0], 1.5707964, wide);
+  ran = span.map(result.unwrap(graph_vulkan.run(compiled, span.only(renderer.camera_numbers(off_axis)))), lambda (it: graph.Tensor) => graph.words_of(it.data));
+  met = span.fold(span.build(64 * 64, lambda (pixel: usize) => 4 * pixel + 3), the(usize, 0), lambda (so_far: usize, at: usize) => if (ran[0][at] == ran[1][at]) so_far + 1 else so_far);
+  print(fmt("the walk meets the triangle drawn at 99% of the pixels or more: {}\n", met * 100 >= 99 * 64 * 64))
 );
 
 # The hits that a GPU draws of the scene of `pieces` at each chosen pixel,

@@ -1,9 +1,8 @@
-# The renderer's app: a frame of a glTF scene, drawn on a GPU from the
-# file's first camera, or from one that frames the scene, written as a PNG.
-# So far a frame is what each pixel's ray meets: its albedo, and what it
-# gives off, which is the sky's where it meets nothing.
+# The renderer's app: frames of a glTF scene, path traced on a GPU from
+# the file's first camera, or from one that frames the scene, each written
+# as a PNG, `frame_000.png` and on, two in flight.
 #
-#   frames SCENE PICTURE [WIDTH HEIGHT]
+#   frames SCENE COUNT [WIDTH HEIGHT]
 #
 # A picture is 256 by 256 where no size is given.
 
@@ -11,6 +10,7 @@ import {
   gltf
   gltf { Model }
   graph
+  graph { Tensor }
   graph.program
   graph_vulkan
   images
@@ -27,25 +27,50 @@ import {
 
 main () {IO} = (
   given = process.arguments();
-  if (span.len(given) != 3 and span.len(given) != 5) stopped("usage: frames SCENE PICTURE [WIDTH HEIGHT]") else on_disk(lambda () => drawn(given[1], given[2], settings_of(span.subspan(given, 3, span.len(given) - 3))))
+  if (span.len(given) != 3 and span.len(given) != 5) stopped("usage: frames SCENE COUNT [WIDTH HEIGHT]") else on_disk(lambda () => drawn(given[1], number_of(given[2]), settings_of(span.subspan(given, 3, span.len(given) - 3))))
 );
 
-# The frame of the scene in the file at `path`, written to `picture`.
-drawn (path: Text, picture: Text, settings: Settings) {IO, Files} = (
+# `count` frames of the scene in the file at `path`, each written once the
+# one after it is submitted.
+drawn (path: Text, count: usize, settings: Settings) {IO, Files} = (
   model = or_stopped(gltf.read(path));
   it = renderer.scene(model, sky);
   gpu = graph_vulkan.open();
   pipelines = or_stopped(graph_vulkan.pipelines(gpu));
   operators = renderer.operators(it.sides, or_stopped(renderer.textures(gpu, pipelines, it)));
-  compiled = or_stopped(graph_vulkan.compile(gpu, pipelines, program.of(span.only(renderer.albedo_frame(it, settings).node)), operators));
-  words = graph.words_of(or_stopped(graph_vulkan.run(compiled, span.only(renderer.camera_numbers(camera_of(model, it, settings)))))[0].data);
+  frames = graph_vulkan.frames(or_stopped(graph_vulkan.compile(gpu, pipelines, program.of(span.only(renderer.frame(it, settings).picture.node)), operators)), 2);
+  camera = camera_of(model, it, settings);
+  span.each(
+    span.build(count + 1, lambda (step: usize) => step),
+    lambda (step: usize) {IO, Files} => (
+      if (step < count) or_stopped(graph_vulkan.submit(frames, step, renderer.params_of(camera, step))) else ();
+      if (step > 0) written(step - 1, graph_vulkan.outputs(frames, step - 1)[0], settings) else ()
+    ),
+  )
+);
+
+# The picture of frame `frame`, whose words are `picture`, written as a PNG.
+written (frame: usize, picture: Tensor, settings: Settings) {IO, Files} = (
+  words = graph.words_of(picture.data);
   or_stopped(
     images.write(
-      picture,
+      picture_name(frame),
       Image(u8) { width = settings.width, height = settings.height, channels = 4, samples = span.build(4 * span.len(words), lambda (at: usize) => u8(words[at / 4] >> u32(8 * (at % 4)) & 255)) },
       images.Format.Png,
     ),
   )
+);
+
+# `frame_000.png` and on.
+picture_name (frame: usize) Text = fmt(
+  "frame_{}{}.png",
+  if (frame < 10)
+    "00"
+  else if (frame < 100)
+    "0"
+  else
+    "",
+  frame,
 );
 
 # What is seen where nothing is met.
@@ -55,7 +80,7 @@ sky = [the(f32, 0.35), 0.45, 0.6];
 settings_of (size: Span(Text)) Settings = Settings {
   width = if (span.len(size) == 0) 256 else number_of(size[0]),
   height = if (span.len(size) == 0) 256 else number_of(size[1]),
-  bounces = 0,
+  bounces = 4,
   exposure = 1.0,
 };
 
@@ -105,12 +130,13 @@ infinity = the(f32, 1.0 / 0.0);
 #
 # The app's test
 #
-# The app, run with the test's arguments, which draw BoxTextured at 64 by 64,
-# and then what its picture shows at chosen pixels, each the nearest of the
-# sky and the colours of the logo on the box's faces.
+# The app, run with the test's arguments, which draw two frames of
+# BoxTextured at 64 by 64, and then what the second shows at chosen pixels,
+# each the nearest of the sky and the colours of the logo on the box's
+# faces in its light.
 checked () {IO} = (
   main();
-  picture = or_stopped(on_disk(lambda () => images.read(process.arguments()[2])));
+  picture = or_stopped(on_disk(lambda () => images.read(picture_name(number_of(process.arguments()[2]) - 1))));
   print(fmt("{} by {}\n", picture.width, picture.height));
   span.each(array.span(chosen), lambda (it: Chosen) {IO} => print(fmt("{}: {}\n", it.what, nearest(picture, it).name)))
 );
@@ -128,10 +154,10 @@ chosen = [
 Named = struct { name: Text, colour: Arr(i32, 3) };
 
 named = [
-  Named { name = "the sky", colour = [160, 179, 203] },
-  Named { name = "the logo's grey", colour = [220, 220, 220] },
-  Named { name = "the logo's blue", colour = [108, 173, 223] },
-  Named { name = "the logo's green", colour = [90, 134, 41] },
+  Named { name = "the sky", colour = [151, 172, 197] },
+  Named { name = "the logo's grey", colour = [128, 145, 170] },
+  Named { name = "the logo's blue", colour = [40, 111, 173] },
+  Named { name = "the logo's green", colour = [44, 89, 11] },
 ];
 
 nearest (picture: Image(u8), pixel: Chosen) Named = (
