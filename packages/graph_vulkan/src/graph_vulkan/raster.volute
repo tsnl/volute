@@ -4,9 +4,10 @@ import {
   graph
   graph { Flow, Custom }
   graph.shape { numel }
-  graph_vulkan { Gpu, Pipelines, Operator, Recording, Bound, Given, bind, given_for, memory_for }
+  graph_vulkan { Gpu, Pipelines, Operator, Recording, Bound, bind, given_for, memory_for }
+  graph_vulkan.kernels { Given, input_of }
   shader
-  shader { Rep, State, Scope, Shader, Vertex, Placed, Pixel, Shaded, Fragment, Format, Address, field, unpacked }
+  shader { Rep, State, Scope, Shader, Vertex, Placed, Pixel, Shaded, Fragment, Format, field, unpacked }
   std.reflect
   std.result
   std.span
@@ -103,10 +104,6 @@ vertex_of [C: Type, V: Type] (how: Drawing(C, V)) Shader = shader.vertex(
   V,
   lambda (it: Rep(Vertex), given: Rep(Given)) => how.placed(unpacked(input_of(given, 0), input_of(given, 1)[field(it, "index")] * u32(reflect.size_of(C) / 4))),
 );
-
-# The words of the step's input `index`, whose slot is its push word
-# `2 + index`.
-input_of (given: Rep(Given), index: usize) Rep(Address(u32)) = field(given, "table")[field(given, "words")[2 + index]];
 
 #
 # The two passes
