@@ -1,5 +1,7 @@
 # Shaders as values: the graph of what a GPU program works out, which the
-# host builds as it runs (doc/shader.md).
+# host builds as it runs (doc/shader.md). A `Rep(T)` stands for a `T` that
+# the shader works out; arithmetic, comparisons and parts of one make the
+# nodes of the graph, folding what is known as they are made.
 
 export {
   Kind,
@@ -13,15 +15,334 @@ export {
   node,
   look,
   ty_of,
+  applied,
+  part_value,
   Order,
   ordered,
   evaluated,
   shown,
   shown_ty,
   shown_known,
+  Rep,
+  rep,
+  Number,
+  constant,
+  Arith,
+  Bits,
+  Integer,
+  Compare,
+  lt,
+  le,
+  gt,
+  ge,
+  eq,
+  ne,
+  FieldOf,
+  field,
+  with,
+  part,
+  array_of,
+  replaced,
+  joined,
+  single,
+  zero,
+  select,
+  mixed,
+  min,
+  max,
+  abs,
+  floor,
+  sqrt,
+  exp,
+  log,
+  sin,
+  cos,
+  tanh,
+  pow,
+  leading_zeros,
+  convert,
+  bitcast,
+  dot,
+  cross,
+  normalized,
+  length,
 }
 
 import {
   shader.functions { Kind, Function, Known, name_of }
-  shader.nodes { Value, Node, Op, Ty, node, look, ty_of, Order, ordered, evaluated, shown, shown_ty, shown_known }
+  shader.nodes {
+    Value,
+    Node,
+    Op,
+    Ty,
+    node,
+    look,
+    ty_of,
+    kind_of,
+    applied,
+    part_value,
+    with_value,
+    zero_value,
+    select_value,
+    arrayed,
+    element_value,
+    replaced_value,
+    Order,
+    ordered,
+    evaluated,
+    shown,
+    shown_ty,
+    shown_known,
+  }
+  std.math
+  std.reflect
+  std.span
 }
+
+#
+# Public API
+#
+# A `T` that the shader works out when it runs, as a node of its graph. On
+# the host it is a pointer; in the shader it has `T`'s layout.
+Rep (T: Type) = struct { node: Value, of: Phantom(T) };
+
+rep [T: Type] (value: Value) Rep(T) = Rep(T) { node = value, of = phantom };
+
+# A number type of a shader, and the bits of a host number of it.
+Number (T: Type) = struct { bits: Fn (T) u64 };
+
+impl _ = Number(bool) { bits (x) = if (x) 1 else 0 };
+
+impl _ = Number(f32) { bits (x) = u64(math.f32_bits(x)) };
+
+impl _ = Number(i32) { bits (x) = u64(u32(x)) };
+
+impl _ = Number(u32) { bits (x) = u64(x) };
+
+# A host number, as a constant of the shader.
+constant [T: Type] (x: T) {n: Number(T)} Rep(T) = rep(node(Op.Constant { bits = n.bits(x) }, span.empty(), ty_of(T)));
+
+# What arithmetic is on: a number, or an array of them, which SPIR-V takes
+# as a vector. A host value of it beside a staged one is a constant.
+Arith (T: Type) = struct { constant_of: Fn (x: T) Value };
+
+impl _ = Arith(f32) { constant_of (x) = constant(x).node };
+
+impl _ = Arith(i32) { constant_of (x) = constant(x).node };
+
+impl _ = Arith(u32) { constant_of (x) = constant(x).node };
+
+impl _ [N: Type, n: usize] {s: Arith(N)} = Arith(Arr(N, n)) { constant_of (x) = arrayed(span.map(array.span(x), s.constant_of)) };
+
+# What `&`, `|` and `^` are on: integers bit by bit, and `bool`s.
+Bits (T: Type) = struct { constant_of: Fn (x: T) Value };
+
+impl _ = Bits(bool) { constant_of (x) = constant(x).node };
+
+impl _ = Bits(i32) { constant_of (x) = constant(x).node };
+
+impl _ = Bits(u32) { constant_of (x) = constant(x).node };
+
+# What `%`, `<<`, `>>` and `~` are on.
+Integer (T: Type) = struct { constant_of: Fn (x: T) Value };
+
+impl _ = Integer(i32) { constant_of (x) = constant(x).node };
+
+impl _ = Integer(u32) { constant_of (x) = constant(x).node };
+
+# A comparison of two staged numbers, or of a staged one and a host one, on
+# either side. The prelude's `<` and `==` give a host `bool`, so comparisons
+# are functions that give a `Rep(bool)`.
+Compare (A: Type, B: Type) = struct { compared: Fn (f: Function, a: A, b: B) Rep(bool) };
+
+lt [A: Type, B: Type] (a: A, b: B) {c: Compare(A, B)} Rep(bool) = c.compared(Function.Lt, a, b);
+
+le [A: Type, B: Type] (a: A, b: B) {c: Compare(A, B)} Rep(bool) = c.compared(Function.Le, a, b);
+
+gt [A: Type, B: Type] (a: A, b: B) {c: Compare(A, B)} Rep(bool) = c.compared(Function.Gt, a, b);
+
+ge [A: Type, B: Type] (a: A, b: B) {c: Compare(A, B)} Rep(bool) = c.compared(Function.Ge, a, b);
+
+eq [A: Type, B: Type] (a: A, b: B) {c: Compare(A, B)} Rep(bool) = c.compared(Function.Eq, a, b);
+
+ne [A: Type, B: Type] (a: A, b: B) {c: Compare(A, B)} Rep(bool) = c.compared(Function.Ne, a, b);
+
+# The type of the field `name` of `T`, which `std.reflect` finds while
+# compiling: a name `T` lacks is a `missing-field` error.
+FieldOf (T: Type, name: Text) Type = reflect.part_of(T, reflect.index_of(T, name));
+
+field [T: Type] (it: Rep(T), name: Text) Rep(FieldOf(T, name)) = rep(part_value(it.node, reflect.index_of(T, name)));
+
+# `it` with `value` as its field `name`.
+with [T: Type] (it: Rep(T), name: Text, value: Rep(FieldOf(T, name))) Rep(T) = rep(with_value(it.node, reflect.index_of(T, name), value.node));
+
+# The element or field at `index`, which the host knows.
+part [T: Type] (it: Rep(T), index: usize) Rep(reflect.part_of(T, index)) = rep(part_value(it.node, index));
+
+# An array of `n` staged values.
+array_of [T: Type] (n: usize, parts: Span(Rep(T))) Rep(Arr(T, n)) = if (span.len(parts) != n or n == 0) trap() else rep(arrayed(span.map(parts, lambda (it: Rep(T)) => it.node)));
+
+# `it` with `value` at `at`, where `at` is in it.
+replaced [T: Type, n: usize] (it: Rep(Arr(T, n)), at: Rep(u32), value: Rep(T)) Rep(Arr(T, n)) = rep(replaced_value(it.node, at.node, value.node, n));
+
+# Two arrays as one, as GLSL's `vec4(position, 1.0)` is.
+joined [T: Type, n: usize, m: usize] (a: Rep(Arr(T, n)), b: Rep(Arr(T, m))) Rep(Arr(T, n + m)) = array_of(
+  n + m,
+  span.build(n + m, lambda (at: usize) => if (at < n) a[at] else b[at - n]),
+);
+
+single [T: Type] (it: Rep(T)) Rep(Arr(T, 1)) = array_of(1, span.only(it));
+
+# The `T` that is all zeros.
+zero (T: Type) Rep(T) = rep(zero_value(ty_of(T)));
+
+# `yes` where `condition` holds and `no` where it does not: both are worked
+# out.
+select [T: Type] (condition: Rep(bool), yes: Rep(T), no: Rep(T)) Rep(T) = rep(select_value(condition.node, yes.node, no.node));
+
+# `a` and `b` mixed by `t`, a part at a time: each `f32`, or vector of them,
+# is `a + (b - a) * t`, and any other part is `a`'s.
+mixed [T: Type] (a: Rep(T), b: Rep(T), t: Rep(f32)) Rep(T) = rep(mixed_value(a.node, b.node, t.node));
+
+# The lesser and the greater of two: of floats, a NaN of either; of two
+# equal, the first.
+min [T: Type] (a: Rep(T), b: Rep(T)) {Arith(T)} Rep(T) = binary(Function.Min, a, b.node);
+
+max [T: Type] (a: Rep(T), b: Rep(T)) {Arith(T)} Rep(T) = binary(Function.Max, a, b.node);
+
+abs [T: Type] (it: Rep(T)) {Arith(T)} Rep(T) = unary(Function.Abs, it);
+
+floor (it: Rep(f32)) Rep(f32) = unary(Function.Floor, it);
+
+sqrt (it: Rep(f32)) Rep(f32) = unary(Function.Sqrt, it);
+
+exp (it: Rep(f32)) Rep(f32) = unary(Function.Exp, it);
+
+log (it: Rep(f32)) Rep(f32) = unary(Function.Log, it);
+
+sin (it: Rep(f32)) Rep(f32) = unary(Function.Sin, it);
+
+cos (it: Rep(f32)) Rep(f32) = unary(Function.Cos, it);
+
+tanh (it: Rep(f32)) Rep(f32) = unary(Function.Tanh, it);
+
+pow (it: Rep(f32), by: Rep(f32)) Rep(f32) = binary(Function.Pow, it, by.node);
+
+# How many zeros the bits of `it` start with: 32 for 0.
+leading_zeros [T: Type] (it: Rep(T)) {Integer(T)} Rep(T) = unary(Function.LeadingZeros, it);
+
+# `it` as numbers of `U`'s kind: a float to an integer truncates toward zero
+# and saturates, NaN to 0.
+convert [T: Type] (U: Type, it: Rep(T)) Rep(U) = rep(applied(Function.Convert { to = kind_of(ty_of(U)) }, span.only(it.node), ty_of(U)));
+
+# The same bits, as a `U` of the same size.
+bitcast [T: Type] (U: Type, it: Rep(T)) Rep(U) = if (reflect.size_of(U) != reflect.size_of(T)) trap() else rep(applied(Function.Bitcast { to = kind_of(ty_of(U)) }, span.only(it.node), ty_of(U)));
+
+dot [n: usize] (a: Rep(Arr(f32, n)), b: Rep(Arr(f32, n))) Rep(f32) = rep(applied(Function.Dot, array.span([a.node, b.node]), ty_of(f32)));
+
+cross (a: Rep(Arr(f32, 3)), b: Rep(Arr(f32, 3))) Rep(Arr(f32, 3)) = binary(Function.Cross, a, b.node);
+
+normalized [n: usize] (it: Rep(Arr(f32, n))) Rep(Arr(f32, n)) = unary(Function.Normalize, it);
+
+length [n: usize] (it: Rep(Arr(f32, n))) Rep(f32) = rep(applied(Function.Length, span.only(it.node), ty_of(f32)));
+
+#
+# Operators
+#
+# Each class has three instances: of two staged values, and of a staged
+# value with a host one on either side.
+impl _ [T: Type] {Arith(T)} = Add(Rep(T), Rep(T), Rep(T)) { add (a, b) = binary(Function.Add, a, b.node) };
+
+impl _ [T: Type] {s: Arith(T)} = Add(Rep(T), T, Rep(T)) { add (a, b) = binary(Function.Add, a, s.constant_of(b)) };
+
+impl _ [T: Type] {s: Arith(T)} = Add(T, Rep(T), Rep(T)) { add (a, b) = binary(Function.Add, rep(s.constant_of(a)), b.node) };
+
+impl _ [T: Type] {Arith(T)} = Sub(Rep(T), Rep(T), Rep(T)) { sub (a, b) = binary(Function.Sub, a, b.node) };
+
+impl _ [T: Type] {s: Arith(T)} = Sub(Rep(T), T, Rep(T)) { sub (a, b) = binary(Function.Sub, a, s.constant_of(b)) };
+
+impl _ [T: Type] {s: Arith(T)} = Sub(T, Rep(T), Rep(T)) { sub (a, b) = binary(Function.Sub, rep(s.constant_of(a)), b.node) };
+
+impl _ [T: Type] {Arith(T)} = Mul(Rep(T), Rep(T), Rep(T)) { mul (a, b) = binary(Function.Mul, a, b.node) };
+
+impl _ [T: Type] {s: Arith(T)} = Mul(Rep(T), T, Rep(T)) { mul (a, b) = binary(Function.Mul, a, s.constant_of(b)) };
+
+impl _ [T: Type] {s: Arith(T)} = Mul(T, Rep(T), Rep(T)) { mul (a, b) = binary(Function.Mul, rep(s.constant_of(a)), b.node) };
+
+impl _ [T: Type] {Arith(T)} = Div(Rep(T), Rep(T), Rep(T)) { div (a, b) = binary(Function.Div, a, b.node) };
+
+impl _ [T: Type] {s: Arith(T)} = Div(Rep(T), T, Rep(T)) { div (a, b) = binary(Function.Div, a, s.constant_of(b)) };
+
+impl _ [T: Type] {s: Arith(T)} = Div(T, Rep(T), Rep(T)) { div (a, b) = binary(Function.Div, rep(s.constant_of(a)), b.node) };
+
+impl _ [T: Type] {Arith(T)} = Neg(Rep(T), Rep(T)) { neg (a) = unary(Function.Neg, a) };
+
+# A vector times a number, staged or the host's.
+impl _ [N: Type, n: usize] {Arith(N)} = Mul(Rep(Arr(N, n)), Rep(N), Rep(Arr(N, n))) { mul (v, x) = binary(Function.Mul, v, x.node) };
+
+impl _ [N: Type, n: usize] {s: Arith(N)} = Mul(Rep(Arr(N, n)), N, Rep(Arr(N, n))) { mul (v, x) = binary(Function.Mul, v, s.constant_of(x)) };
+
+impl _ [T: Type] {Bits(T)} = BitAnd(Rep(T), Rep(T), Rep(T)) { bit_and (a, b) = binary(Function.And, a, b.node) };
+
+impl _ [T: Type] {s: Bits(T)} = BitAnd(Rep(T), T, Rep(T)) { bit_and (a, b) = binary(Function.And, a, s.constant_of(b)) };
+
+impl _ [T: Type] {Bits(T)} = BitOr(Rep(T), Rep(T), Rep(T)) { bit_or (a, b) = binary(Function.Or, a, b.node) };
+
+impl _ [T: Type] {s: Bits(T)} = BitOr(Rep(T), T, Rep(T)) { bit_or (a, b) = binary(Function.Or, a, s.constant_of(b)) };
+
+impl _ [T: Type] {Bits(T)} = BitXor(Rep(T), Rep(T), Rep(T)) { bit_xor (a, b) = binary(Function.Xor, a, b.node) };
+
+impl _ [T: Type] {s: Bits(T)} = BitXor(Rep(T), T, Rep(T)) { bit_xor (a, b) = binary(Function.Xor, a, s.constant_of(b)) };
+
+impl _ = Not(Rep(bool), Rep(bool)) { not (a) = unary(Function.Not, a) };
+
+impl _ [T: Type] {Integer(T)} = Rem(Rep(T), Rep(T), Rep(T)) { rem (a, b) = binary(Function.Rem, a, b.node) };
+
+impl _ [T: Type] {s: Integer(T)} = Rem(Rep(T), T, Rep(T)) { rem (a, b) = binary(Function.Rem, a, s.constant_of(b)) };
+
+impl _ [T: Type] {Integer(T)} = Shl(Rep(T), Rep(T), Rep(T)) { shl (a, b) = binary(Function.Shl, a, b.node) };
+
+impl _ [T: Type] {s: Integer(T)} = Shl(Rep(T), T, Rep(T)) { shl (a, b) = binary(Function.Shl, a, s.constant_of(b)) };
+
+impl _ [T: Type] {Integer(T)} = Shr(Rep(T), Rep(T), Rep(T)) { shr (a, b) = binary(Function.Shr, a, b.node) };
+
+impl _ [T: Type] {s: Integer(T)} = Shr(Rep(T), T, Rep(T)) { shr (a, b) = binary(Function.Shr, a, s.constant_of(b)) };
+
+impl _ [T: Type] {Integer(T)} = BitNot(Rep(T), Rep(T)) { bit_not (a) = unary(Function.Not, a) };
+
+impl _ [T: Type] {Number(T)} = Compare(Rep(T), Rep(T)) { compared (f, a, b) = rep(applied(f, array.span([a.node, b.node]), ty_of(bool))) };
+
+impl _ [T: Type] {Number(T)} = Compare(Rep(T), T) { compared (f, a, b) = rep(applied(f, array.span([a.node, constant(b).node]), ty_of(bool))) };
+
+impl _ [T: Type] {Number(T)} = Compare(T, Rep(T)) { compared (f, a, b) = rep(applied(f, array.span([constant(a).node, b.node]), ty_of(bool))) };
+
+# An element at a place the host knows, which is in the array.
+impl _ [T: Type, n: usize] = Index(Rep(Arr(T, n)), usize, Rep(T)) { index (it, at) = if (at >= n) trap() else rep(part_value(it.node, at)) };
+
+# An element at a place that only the shader knows, read as a buffer's is:
+# at `min(at, n - 1)`, and zero past the end.
+impl _ [T: Type, n: usize] = Index(Rep(Arr(T, n)), Rep(u32), Rep(T)) { index (it, at) = rep(element_value(it.node, at.node, n)) };
+
+# `f` of `a` and `b`, a value of `a`'s type.
+binary [T: Type] (f: Function, a: Rep(T), b: Value) Rep(T) = rep(applied(f, array.span([a.node, b]), look(a.node).ty));
+
+unary [T: Type] (f: Function, it: Rep(T)) Rep(T) = rep(applied(f, span.only(it.node), look(it.node).ty));
+
+#
+# Walks of a layout
+#
+mixed_value (a: Value, b: Value, t: Value) Value = match (look(a).ty) {
+  Ty.Scalar { kind = Kind.F32 } => lerped(a, b, t),
+  Ty.Vector { kind = Kind.F32 } => lerped(a, b, t),
+  Ty.Array { count } => rebuilt(a, count, lambda (at: usize) => mixed_value(part_value(a, at), part_value(b, at), t)),
+  Ty.Struct { parts } => rebuilt(a, span.len(parts), lambda (at: usize) => mixed_value(part_value(a, at), part_value(b, at), t)),
+  _ => a,
+};
+
+lerped (a: Value, b: Value, t: Value) Value = (
+  ty = look(a).ty;
+  applied(Function.Add, array.span([a, applied(Function.Mul, array.span([applied(Function.Sub, array.span([b, a]), ty), t]), ty)]), ty)
+);
+
+# A value of the type of `whole`, made of `count` parts.
+rebuilt (whole: Value, count: usize, part: Fn (index: usize) Value) Value = node(Op.Composite, span.build(count, part), look(whole).ty);

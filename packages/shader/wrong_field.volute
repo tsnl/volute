@@ -1,0 +1,14 @@
+# A field that the type lacks is a `missing-field` error while compiling.
+
+import {
+  shader
+  shader { Op, Rep, field }
+  std.span
+}
+
+Sums = struct { total: f32, count: u32 };
+
+main () {IO} = (
+  given = the(Rep(Sums), shader.rep(shader.node(Op.Input { slot = 0 }, span.empty(), shader.ty_of(Sums))));
+  print(shader.shown(span.only(field(given, "inputs").node)))
+);

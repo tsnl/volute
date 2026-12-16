@@ -7,7 +7,7 @@
 
 The same values serve `graph`: a step of a `graph` program is a per-place value of `shader`, and the renderer's passes are steps of a graph program. `doc/renderer.md` is the renderer built on both. Its §9 is the one stack of pull requests for both documents; the ids here (L1, S1a, G1b and the rest) are its rows.
 
-Of this, L1 and S1a are built: the language gaps 1 to 5 ([Language gaps](#language-gaps)) and `volute_error_test`; and in `packages/shader`, nodes, `Ty` and the [table of functions](#the-table-of-functions), with `ordered`, `evaluated` and `shown`. *Checked* means the code compiled and ran in a sketch ([Sketches](#sketches)), with the `graph` branch's compiler plus a first patch for L1 (`index_of`, the `std.reflect` exports, the `core_search.fill` fix). Where a later decision changed a sketch's code, this document says so, and that code is not checked.
+Of this, L1, S1a and S1b are built: the language gaps 1 to 5 ([Language gaps](#language-gaps)) and `volute_error_test`; and in `packages/shader`, nodes, `Ty` and the [table of functions](#the-table-of-functions), with `ordered`, `evaluated` and `shown`, and staged values, `Rep(T)` and what makes them. *Checked* means the code compiled and ran in a sketch ([Sketches](#sketches)), with the `graph` branch's compiler plus a first patch for L1 (`index_of`, the `std.reflect` exports, the `core_search.fill` fix). Where a later decision changed a sketch's code, this document says so, and that code is not checked.
 
 Staged code is written with combinators over today's `lambda (...) => ...`: a region is a lambda that `branch` or `loop` calls. A staged `if`, a loop form and shorter lambdas come later, in a language design of their own ([gap 7](#language-gaps)).
 
@@ -47,21 +47,21 @@ S1a built it but for `State`, `Shared` and `Tile`, which come with S1c, S4 and H
 
 **A node's type.** The writer reads `ty`, never `T`. `ty` is `ty_of(T)` except where an operation put in a tile or a workgroup handle: `with` gives the struct the type of what it puts in, and a loop carries the type of its start. Where a value meets memory (a load, a store, push constants, a target) its `ty` must be `ty_of(T)`; a tile or handle there is an error when the host builds.
 
-**Smart constructors** fold only what is exact: a function of constants, by the [table of functions](#the-table-of-functions) that `graph.cpu` also uses; `x * 1`, `1 * x`, `x / 1`; for integers `x + 0`, `0 + x`, `x * 0`; `select` on a constant; a part just put in by `with` or `array_of`. `x + 0.0` is not `x` at `-0.0`, and `x * 0.0` is not `0` at infinity. Checked: `constant(2.0) * 3.0 + x * 1.0` is one addition of 6.0.
+**Smart constructors** fold only what is exact: a function of constants, vectors of them and zeros included, by the [table of functions](#the-table-of-functions) that `graph.cpu` also uses; `x * 1`, `1 * x`, `x / 1`; for integers `x + 0`, `0 + x`, `x * 0`; `select` on a constant; a part just put in by `with` or `array_of`, or of zeros. `x + 0.0` is not `x` at `-0.0`, and `x * 0.0` is not `0` at infinity. `constant(2.0) * 3.0 + x * 1.0` is one addition of 6.0 (`values_test`). They are untyped, on `Value`s (`applied`, `part_value`), and the typed ones over `Rep(T)` call them. `zero(T)` of a number is the constant 0; of anything else it is one `Zero` node, whose parts are zeros.
 
 **Numbers from the host** become constants through `Number(T) = struct { bits: Fn (T) u64 }`, with instances for `f32`, `u32`, `i32`, `bool`, and `f16` and `bf16` in H2. Arithmetic asks for `Arith(T)`, which numbers and arrays of numbers have. Each arithmetic class has three generic instances (two staged values, or a staged value with a host one on either side), and a vector is scaled by a number:
 
 ```volute
 Arith (T: Type) = struct { constant_of: Fn (x: T) Value };
 
-impl _ [T: Type] {Arith(T)} = Add(Rep(T), Rep(T), Rep(T)) { add (a, b) = binary(Function.Add, a, b) };
+impl _ [T: Type] {Arith(T)} = Add(Rep(T), Rep(T), Rep(T)) { add (a, b) = binary(Function.Add, a, b.node) };
 
-impl _ [T: Type] {s: Arith(T)} = Add(Rep(T), T, Rep(T)) { add (a, b) = binary(Function.Add, a, rep(s.constant_of(b))) };
+impl _ [T: Type] {s: Arith(T)} = Add(Rep(T), T, Rep(T)) { add (a, b) = binary(Function.Add, a, s.constant_of(b)) };
 
-impl _ [N: Type, n: usize] {Number(N)} = Mul(Rep(Arr(N, n)), Rep(N), Rep(Arr(N, n))) { mul (v, x) = rep(applied(Function.Mul, array.span([v.node, x.node]), look(v.node).ty)) };
+impl _ [N: Type, n: usize] {Arith(N)} = Mul(Rep(Arr(N, n)), Rep(N), Rep(Arr(N, n))) { mul (v, x) = binary(Function.Mul, v, x.node) };
 ```
 
-In `x * 2.0 + 1.0` the literals take `f32` from `x`; `v + w`, `v * x` and `v * 2.0` each find one instance (checked). Only `dot`, `cross` and `normalized` need names. `&` and `!` work on `Rep(bool)`. The prelude's `<` and `==` give a host `bool`, so comparisons are functions until comparison classes have an output type ([gap 6](#language-gaps)):
+In `x * 2.0 + 1.0` the literals take `f32` from `x`; `v + w`, `v * x` and `v * 2.0` each find one instance, and each is one node (`values_test`). `&`, `|` and `^` ask for `Bits(T)` (`bool`, `i32`, `u32`), and `%`, `<<`, `>>` and `~` for `Integer(T)` (`i32`, `u32`), each in the two forms with a staged or a host number on the right; `!` works on `Rep(bool)`. The table's other functions have names: `min`, `max`, `abs`, `floor`, `sqrt`, `exp`, `log`, `sin`, `cos`, `tanh`, `pow`, `leading_zeros`, `convert(U, x)`, `bitcast(U, x)`, `dot`, `cross`, `normalized` and `length`. The prelude's `<` and `==` give a host `bool`, so comparisons are functions, `lt`, `le`, `gt`, `ge`, `eq` and `ne`, until comparison classes have an output type ([gap 6](#language-gaps)):
 
 ```volute
 Compare (A: Type, B: Type) = struct { compared: Fn (f: Function, a: A, b: B) Rep(bool) };
@@ -81,11 +81,11 @@ field [T: Type] (it: Rep(T), name: Text) Rep(FieldOf(T, name)) = rep(part_value(
 with [T: Type] (it: Rep(T), name: Text, value: Rep(FieldOf(T, name))) Rep(T) = ...;
 ```
 
-Mistakes are caught while compiling (checked): a wrong name gives `missing-field`, `Sums has no field inputs` (L1's test `std_reflect/04`); a field of the wrong type, `no instance of Compare(Rep(f32), Rep(u32))`. Beside them: `part(it, index)`; `x[i]` by a host `usize` or a `Rep(u32)`, checked as a buffer's is; `array_of`, `replaced`, `joined` (as GLSL's `vec4(position, 1.0)`), `single`, `zero(T)`, and `select(condition, yes, no)`, which works out both.
+Mistakes are caught while compiling: a wrong name gives `missing-field`, `Sums has no field inputs` (`wrong_field_test`, and L1's `std_reflect/04`); a field of the wrong type, `missing-implementation`, `no instance of Compare(Rep(f32), Rep(u32))` (`mixed_comparison_test`). Beside them: `part(it, index)`; `x[i]` by a host `usize` or a `Rep(u32)`, checked as a buffer's is; `array_of`, `replaced`, `joined` (as GLSL's `vec4(position, 1.0)`), `single`, `zero(T)`, and `select(condition, yes, no)`, which works out both.
 
 Code also asks `T`: the number's name in `reflect.of(T)` (`Info.Number { name }`) picks a product's tiles, since `reflect.kind_of` tells a number from an array or a struct but not `f16` from `bf16`; `reflect.size_of(P)` checks that push constants fit 256 bytes; and a tile's shape is in its type, so a misfit product is a type error (checked: `expected Rep(Tile(f32, 8, 8, Accumulated)), found Rep(Tile(f32, 8, 16, Accumulated))`).
 
-Generic code walks `T`'s layout on the host over `ty_of(T)` and gives back a `Rep(T)`. `mixed(a, b, t)` mixes each `f32` part and keeps the rest of `a`; `unpacked(words, at)` loads a `T` from a buffer of words at the offsets `std.reflect` gives. Checked, for `Particle = struct { position: Arr(f32, 3), weight: f32, id: u32 }`: `mixed` mixes the position as one vector and the weight, and keeps `id`; `unpacked` loads five words. Such a walk cannot ask a class for each part: `named(part(it, index))` fails with `no instance of Named(type_part(T, index))` (checked), so v1's walks go by the layout's kind ([gap 15](#language-gaps)).
+Generic code walks `T`'s layout on the host over `ty_of(T)` and gives back a `Rep(T)`. `mixed(a, b, t)` mixes each `f32` part and keeps the rest of `a` (S1b); `unpacked(words, at)` loads a `T` from a buffer of words at the offsets `std.reflect` gives (S1c, which has buffers). For `Particle = struct { position: Arr(f32, 3), weight: f32, id: u32 }`, `mixed` mixes the position as one vector and the weight, and keeps `id` (`values_test`); `unpacked` loads five words (checked). Such a walk cannot ask a class for each part: `named(part(it, index))` fails with `no instance of Named(type_part(T, index))` (checked), so v1's walks go by the layout's kind ([gap 15](#language-gaps)).
 
 ## Control flow
 

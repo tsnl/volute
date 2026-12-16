@@ -1,4 +1,4 @@
-load("//bazel:defs.bzl", "volute_library", "volute_test")
+load("//bazel:defs.bzl", "volute_error_test", "volute_library", "volute_test")
 
 filegroup(
     name = "sources",
@@ -29,5 +29,30 @@ volute_test(
     name = "nodes_test",
     src = "nodes.volute",
     out = "nodes.out",
+    deps = [":shader"],
+)
+
+# Staged values as text: what folds as it is made, what is shared, and
+# `mixed`.
+volute_test(
+    name = "values_test",
+    src = "values.volute",
+    out = "values.out",
+    deps = [":shader"],
+)
+
+# A field that a type lacks, and numbers of two types compared, stop the
+# compiler.
+volute_error_test(
+    name = "wrong_field_test",
+    src = "wrong_field.volute",
+    error = "missing-field",
+    deps = [":shader"],
+)
+
+volute_error_test(
+    name = "mixed_comparison_test",
+    src = "mixed_comparison.volute",
+    error = "missing-implementation",
     deps = [":shader"],
 )
