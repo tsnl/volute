@@ -295,6 +295,141 @@ static void from_PhysicalDeviceFeatures(PhysicalDeviceFeatures *out, const VkPhy
 }
 
 typedef struct {
+    uint8_t storage_buffer_16_bit_access;
+    uint8_t uniform_and_storage_buffer_16_bit_access;
+    uint8_t storage_push_constant_16;
+    uint8_t storage_input_output_16;
+} PhysicalDevice16BitStorageFeatures;
+
+static void to_PhysicalDevice16BitStorageFeatures(Call *call, VkPhysicalDevice16BitStorageFeatures *out, const PhysicalDevice16BitStorageFeatures *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES;
+    out->storageBuffer16BitAccess = given->storage_buffer_16_bit_access ? VK_TRUE : VK_FALSE;
+    out->uniformAndStorageBuffer16BitAccess = given->uniform_and_storage_buffer_16_bit_access ? VK_TRUE : VK_FALSE;
+    out->storagePushConstant16 = given->storage_push_constant_16 ? VK_TRUE : VK_FALSE;
+    out->storageInputOutput16 = given->storage_input_output_16 ? VK_TRUE : VK_FALSE;
+}
+
+static void from_PhysicalDevice16BitStorageFeatures(PhysicalDevice16BitStorageFeatures *out, const VkPhysicalDevice16BitStorageFeatures *given) {
+    memset(out, 0, sizeof *out);
+    out->storage_buffer_16_bit_access = given->storageBuffer16BitAccess != 0;
+    out->uniform_and_storage_buffer_16_bit_access = given->uniformAndStorageBuffer16BitAccess != 0;
+    out->storage_push_constant_16 = given->storagePushConstant16 != 0;
+    out->storage_input_output_16 = given->storageInputOutput16 != 0;
+}
+
+typedef struct {
+    uint8_t shader_float_16;
+    uint8_t shader_int_8;
+} PhysicalDeviceShaderFloat16Int8Features;
+
+static void to_PhysicalDeviceShaderFloat16Int8Features(Call *call, VkPhysicalDeviceShaderFloat16Int8Features *out, const PhysicalDeviceShaderFloat16Int8Features *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES;
+    out->shaderFloat16 = given->shader_float_16 ? VK_TRUE : VK_FALSE;
+    out->shaderInt8 = given->shader_int_8 ? VK_TRUE : VK_FALSE;
+}
+
+static void from_PhysicalDeviceShaderFloat16Int8Features(PhysicalDeviceShaderFloat16Int8Features *out, const VkPhysicalDeviceShaderFloat16Int8Features *given) {
+    memset(out, 0, sizeof *out);
+    out->shader_float_16 = given->shaderFloat16 != 0;
+    out->shader_int_8 = given->shaderInt8 != 0;
+}
+
+typedef struct {
+    uint8_t shader_input_attachment_array_dynamic_indexing;
+    uint8_t shader_uniform_texel_buffer_array_dynamic_indexing;
+    uint8_t shader_storage_texel_buffer_array_dynamic_indexing;
+    uint8_t shader_uniform_buffer_array_non_uniform_indexing;
+    uint8_t shader_sampled_image_array_non_uniform_indexing;
+    uint8_t shader_storage_buffer_array_non_uniform_indexing;
+    uint8_t shader_storage_image_array_non_uniform_indexing;
+    uint8_t shader_input_attachment_array_non_uniform_indexing;
+    uint8_t shader_uniform_texel_buffer_array_non_uniform_indexing;
+    uint8_t shader_storage_texel_buffer_array_non_uniform_indexing;
+    uint8_t descriptor_binding_uniform_buffer_update_after_bind;
+    uint8_t descriptor_binding_sampled_image_update_after_bind;
+    uint8_t descriptor_binding_storage_image_update_after_bind;
+    uint8_t descriptor_binding_storage_buffer_update_after_bind;
+    uint8_t descriptor_binding_uniform_texel_buffer_update_after_bind;
+    uint8_t descriptor_binding_storage_texel_buffer_update_after_bind;
+    uint8_t descriptor_binding_update_unused_while_pending;
+    uint8_t descriptor_binding_partially_bound;
+    uint8_t descriptor_binding_variable_descriptor_count;
+    uint8_t runtime_descriptor_array;
+} PhysicalDeviceDescriptorIndexingFeatures;
+
+static void to_PhysicalDeviceDescriptorIndexingFeatures(Call *call, VkPhysicalDeviceDescriptorIndexingFeatures *out, const PhysicalDeviceDescriptorIndexingFeatures *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
+    out->shaderInputAttachmentArrayDynamicIndexing = given->shader_input_attachment_array_dynamic_indexing ? VK_TRUE : VK_FALSE;
+    out->shaderUniformTexelBufferArrayDynamicIndexing = given->shader_uniform_texel_buffer_array_dynamic_indexing ? VK_TRUE : VK_FALSE;
+    out->shaderStorageTexelBufferArrayDynamicIndexing = given->shader_storage_texel_buffer_array_dynamic_indexing ? VK_TRUE : VK_FALSE;
+    out->shaderUniformBufferArrayNonUniformIndexing = given->shader_uniform_buffer_array_non_uniform_indexing ? VK_TRUE : VK_FALSE;
+    out->shaderSampledImageArrayNonUniformIndexing = given->shader_sampled_image_array_non_uniform_indexing ? VK_TRUE : VK_FALSE;
+    out->shaderStorageBufferArrayNonUniformIndexing = given->shader_storage_buffer_array_non_uniform_indexing ? VK_TRUE : VK_FALSE;
+    out->shaderStorageImageArrayNonUniformIndexing = given->shader_storage_image_array_non_uniform_indexing ? VK_TRUE : VK_FALSE;
+    out->shaderInputAttachmentArrayNonUniformIndexing = given->shader_input_attachment_array_non_uniform_indexing ? VK_TRUE : VK_FALSE;
+    out->shaderUniformTexelBufferArrayNonUniformIndexing = given->shader_uniform_texel_buffer_array_non_uniform_indexing ? VK_TRUE : VK_FALSE;
+    out->shaderStorageTexelBufferArrayNonUniformIndexing = given->shader_storage_texel_buffer_array_non_uniform_indexing ? VK_TRUE : VK_FALSE;
+    out->descriptorBindingUniformBufferUpdateAfterBind = given->descriptor_binding_uniform_buffer_update_after_bind ? VK_TRUE : VK_FALSE;
+    out->descriptorBindingSampledImageUpdateAfterBind = given->descriptor_binding_sampled_image_update_after_bind ? VK_TRUE : VK_FALSE;
+    out->descriptorBindingStorageImageUpdateAfterBind = given->descriptor_binding_storage_image_update_after_bind ? VK_TRUE : VK_FALSE;
+    out->descriptorBindingStorageBufferUpdateAfterBind = given->descriptor_binding_storage_buffer_update_after_bind ? VK_TRUE : VK_FALSE;
+    out->descriptorBindingUniformTexelBufferUpdateAfterBind = given->descriptor_binding_uniform_texel_buffer_update_after_bind ? VK_TRUE : VK_FALSE;
+    out->descriptorBindingStorageTexelBufferUpdateAfterBind = given->descriptor_binding_storage_texel_buffer_update_after_bind ? VK_TRUE : VK_FALSE;
+    out->descriptorBindingUpdateUnusedWhilePending = given->descriptor_binding_update_unused_while_pending ? VK_TRUE : VK_FALSE;
+    out->descriptorBindingPartiallyBound = given->descriptor_binding_partially_bound ? VK_TRUE : VK_FALSE;
+    out->descriptorBindingVariableDescriptorCount = given->descriptor_binding_variable_descriptor_count ? VK_TRUE : VK_FALSE;
+    out->runtimeDescriptorArray = given->runtime_descriptor_array ? VK_TRUE : VK_FALSE;
+}
+
+static void from_PhysicalDeviceDescriptorIndexingFeatures(PhysicalDeviceDescriptorIndexingFeatures *out, const VkPhysicalDeviceDescriptorIndexingFeatures *given) {
+    memset(out, 0, sizeof *out);
+    out->shader_input_attachment_array_dynamic_indexing = given->shaderInputAttachmentArrayDynamicIndexing != 0;
+    out->shader_uniform_texel_buffer_array_dynamic_indexing = given->shaderUniformTexelBufferArrayDynamicIndexing != 0;
+    out->shader_storage_texel_buffer_array_dynamic_indexing = given->shaderStorageTexelBufferArrayDynamicIndexing != 0;
+    out->shader_uniform_buffer_array_non_uniform_indexing = given->shaderUniformBufferArrayNonUniformIndexing != 0;
+    out->shader_sampled_image_array_non_uniform_indexing = given->shaderSampledImageArrayNonUniformIndexing != 0;
+    out->shader_storage_buffer_array_non_uniform_indexing = given->shaderStorageBufferArrayNonUniformIndexing != 0;
+    out->shader_storage_image_array_non_uniform_indexing = given->shaderStorageImageArrayNonUniformIndexing != 0;
+    out->shader_input_attachment_array_non_uniform_indexing = given->shaderInputAttachmentArrayNonUniformIndexing != 0;
+    out->shader_uniform_texel_buffer_array_non_uniform_indexing = given->shaderUniformTexelBufferArrayNonUniformIndexing != 0;
+    out->shader_storage_texel_buffer_array_non_uniform_indexing = given->shaderStorageTexelBufferArrayNonUniformIndexing != 0;
+    out->descriptor_binding_uniform_buffer_update_after_bind = given->descriptorBindingUniformBufferUpdateAfterBind != 0;
+    out->descriptor_binding_sampled_image_update_after_bind = given->descriptorBindingSampledImageUpdateAfterBind != 0;
+    out->descriptor_binding_storage_image_update_after_bind = given->descriptorBindingStorageImageUpdateAfterBind != 0;
+    out->descriptor_binding_storage_buffer_update_after_bind = given->descriptorBindingStorageBufferUpdateAfterBind != 0;
+    out->descriptor_binding_uniform_texel_buffer_update_after_bind = given->descriptorBindingUniformTexelBufferUpdateAfterBind != 0;
+    out->descriptor_binding_storage_texel_buffer_update_after_bind = given->descriptorBindingStorageTexelBufferUpdateAfterBind != 0;
+    out->descriptor_binding_update_unused_while_pending = given->descriptorBindingUpdateUnusedWhilePending != 0;
+    out->descriptor_binding_partially_bound = given->descriptorBindingPartiallyBound != 0;
+    out->descriptor_binding_variable_descriptor_count = given->descriptorBindingVariableDescriptorCount != 0;
+    out->runtime_descriptor_array = given->runtimeDescriptorArray != 0;
+}
+
+typedef struct {
+    uint8_t vulkan_memory_model;
+    uint8_t vulkan_memory_model_device_scope;
+    uint8_t vulkan_memory_model_availability_visibility_chains;
+} PhysicalDeviceVulkanMemoryModelFeatures;
+
+static void to_PhysicalDeviceVulkanMemoryModelFeatures(Call *call, VkPhysicalDeviceVulkanMemoryModelFeatures *out, const PhysicalDeviceVulkanMemoryModelFeatures *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES;
+    out->vulkanMemoryModel = given->vulkan_memory_model ? VK_TRUE : VK_FALSE;
+    out->vulkanMemoryModelDeviceScope = given->vulkan_memory_model_device_scope ? VK_TRUE : VK_FALSE;
+    out->vulkanMemoryModelAvailabilityVisibilityChains = given->vulkan_memory_model_availability_visibility_chains ? VK_TRUE : VK_FALSE;
+}
+
+static void from_PhysicalDeviceVulkanMemoryModelFeatures(PhysicalDeviceVulkanMemoryModelFeatures *out, const VkPhysicalDeviceVulkanMemoryModelFeatures *given) {
+    memset(out, 0, sizeof *out);
+    out->vulkan_memory_model = given->vulkanMemoryModel != 0;
+    out->vulkan_memory_model_device_scope = given->vulkanMemoryModelDeviceScope != 0;
+    out->vulkan_memory_model_availability_visibility_chains = given->vulkanMemoryModelAvailabilityVisibilityChains != 0;
+}
+
+typedef struct {
     uint8_t acceleration_structure;
     uint8_t acceleration_structure_capture_replay;
     uint8_t acceleration_structure_indirect_build;
@@ -346,6 +481,21 @@ static void from_PhysicalDeviceRayTracingPipelineFeaturesKHR(PhysicalDeviceRayTr
     out->ray_tracing_pipeline_shader_group_handle_capture_replay_mixed = given->rayTracingPipelineShaderGroupHandleCaptureReplayMixed != 0;
     out->ray_tracing_pipeline_trace_rays_indirect = given->rayTracingPipelineTraceRaysIndirect != 0;
     out->ray_traversal_primitive_culling = given->rayTraversalPrimitiveCulling != 0;
+}
+
+typedef struct {
+    uint8_t scalar_block_layout;
+} PhysicalDeviceScalarBlockLayoutFeatures;
+
+static void to_PhysicalDeviceScalarBlockLayoutFeatures(Call *call, VkPhysicalDeviceScalarBlockLayoutFeatures *out, const PhysicalDeviceScalarBlockLayoutFeatures *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SCALAR_BLOCK_LAYOUT_FEATURES;
+    out->scalarBlockLayout = given->scalar_block_layout ? VK_TRUE : VK_FALSE;
+}
+
+static void from_PhysicalDeviceScalarBlockLayoutFeatures(PhysicalDeviceScalarBlockLayoutFeatures *out, const VkPhysicalDeviceScalarBlockLayoutFeatures *given) {
+    memset(out, 0, sizeof *out);
+    out->scalar_block_layout = given->scalarBlockLayout != 0;
 }
 
 typedef struct {
@@ -417,8 +567,63 @@ static void from_PhysicalDeviceDynamicRenderingFeatures(PhysicalDeviceDynamicRen
     out->dynamic_rendering = given->dynamicRendering != 0;
 }
 
+typedef struct {
+    uint8_t cooperative_matrix;
+    uint8_t cooperative_matrix_robust_buffer_access;
+} PhysicalDeviceCooperativeMatrixFeaturesKHR;
+
+static void to_PhysicalDeviceCooperativeMatrixFeaturesKHR(Call *call, VkPhysicalDeviceCooperativeMatrixFeaturesKHR *out, const PhysicalDeviceCooperativeMatrixFeaturesKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR;
+    out->cooperativeMatrix = given->cooperative_matrix ? VK_TRUE : VK_FALSE;
+    out->cooperativeMatrixRobustBufferAccess = given->cooperative_matrix_robust_buffer_access ? VK_TRUE : VK_FALSE;
+}
+
+static void from_PhysicalDeviceCooperativeMatrixFeaturesKHR(PhysicalDeviceCooperativeMatrixFeaturesKHR *out, const VkPhysicalDeviceCooperativeMatrixFeaturesKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->cooperative_matrix = given->cooperativeMatrix != 0;
+    out->cooperative_matrix_robust_buffer_access = given->cooperativeMatrixRobustBufferAccess != 0;
+}
+
+typedef struct {
+    uint8_t shader_b_float_16_type;
+    uint8_t shader_b_float_16_dot_product;
+    uint8_t shader_b_float_16_cooperative_matrix;
+} PhysicalDeviceShaderBfloat16FeaturesKHR;
+
+static void to_PhysicalDeviceShaderBfloat16FeaturesKHR(Call *call, VkPhysicalDeviceShaderBfloat16FeaturesKHR *out, const PhysicalDeviceShaderBfloat16FeaturesKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_BFLOAT16_FEATURES_KHR;
+    out->shaderBFloat16Type = given->shader_b_float_16_type ? VK_TRUE : VK_FALSE;
+    out->shaderBFloat16DotProduct = given->shader_b_float_16_dot_product ? VK_TRUE : VK_FALSE;
+    out->shaderBFloat16CooperativeMatrix = given->shader_b_float_16_cooperative_matrix ? VK_TRUE : VK_FALSE;
+}
+
+static void from_PhysicalDeviceShaderBfloat16FeaturesKHR(PhysicalDeviceShaderBfloat16FeaturesKHR *out, const VkPhysicalDeviceShaderBfloat16FeaturesKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->shader_b_float_16_type = given->shaderBFloat16Type != 0;
+    out->shader_b_float_16_dot_product = given->shaderBFloat16DotProduct != 0;
+    out->shader_b_float_16_cooperative_matrix = given->shaderBFloat16CooperativeMatrix != 0;
+}
+
 typedef union {
     uint32_t tag;
+    struct {
+        uint32_t tag;
+        PhysicalDevice16BitStorageFeatures it;
+    } physical_device_16_bit_storage_features;
+    struct {
+        uint32_t tag;
+        PhysicalDeviceShaderFloat16Int8Features it;
+    } physical_device_shader_float_16_int_8_features;
+    struct {
+        uint32_t tag;
+        PhysicalDeviceDescriptorIndexingFeatures it;
+    } physical_device_descriptor_indexing_features;
+    struct {
+        uint32_t tag;
+        PhysicalDeviceVulkanMemoryModelFeatures it;
+    } physical_device_vulkan_memory_model_features;
     struct {
         uint32_t tag;
         PhysicalDeviceAccelerationStructureFeaturesKHR it;
@@ -427,6 +632,10 @@ typedef union {
         uint32_t tag;
         PhysicalDeviceRayTracingPipelineFeaturesKHR it;
     } physical_device_ray_tracing_pipeline_features_khr;
+    struct {
+        uint32_t tag;
+        PhysicalDeviceScalarBlockLayoutFeatures it;
+    } physical_device_scalar_block_layout_features;
     struct {
         uint32_t tag;
         PhysicalDeviceBufferDeviceAddressFeatures it;
@@ -443,6 +652,14 @@ typedef union {
         uint32_t tag;
         PhysicalDeviceDynamicRenderingFeatures it;
     } physical_device_dynamic_rendering_features;
+    struct {
+        uint32_t tag;
+        PhysicalDeviceCooperativeMatrixFeaturesKHR it;
+    } physical_device_cooperative_matrix_features_khr;
+    struct {
+        uint32_t tag;
+        PhysicalDeviceShaderBfloat16FeaturesKHR it;
+    } physical_device_shader_bfloat_16_features_khr;
 } DeviceCreateInfoNext;
 
 static void chain_DeviceCreateInfo(Call *call, const void **next, const VoluteSpan *links) {
@@ -450,38 +667,80 @@ static void chain_DeviceCreateInfo(Call *call, const void **next, const VoluteSp
         const DeviceCreateInfoNext *link = (const DeviceCreateInfoNext *)links->data + i;
         switch (link->tag) {
         case 0: {
+            VkPhysicalDevice16BitStorageFeatures *one = call_allocate(call, 1, sizeof *one);
+            to_PhysicalDevice16BitStorageFeatures(call, one, &link->physical_device_16_bit_storage_features.it);
+            next = chained_at(next, one);
+            break;
+        }
+        case 1: {
+            VkPhysicalDeviceShaderFloat16Int8Features *one = call_allocate(call, 1, sizeof *one);
+            to_PhysicalDeviceShaderFloat16Int8Features(call, one, &link->physical_device_shader_float_16_int_8_features.it);
+            next = chained_at(next, one);
+            break;
+        }
+        case 2: {
+            VkPhysicalDeviceDescriptorIndexingFeatures *one = call_allocate(call, 1, sizeof *one);
+            to_PhysicalDeviceDescriptorIndexingFeatures(call, one, &link->physical_device_descriptor_indexing_features.it);
+            next = chained_at(next, one);
+            break;
+        }
+        case 3: {
+            VkPhysicalDeviceVulkanMemoryModelFeatures *one = call_allocate(call, 1, sizeof *one);
+            to_PhysicalDeviceVulkanMemoryModelFeatures(call, one, &link->physical_device_vulkan_memory_model_features.it);
+            next = chained_at(next, one);
+            break;
+        }
+        case 4: {
             VkPhysicalDeviceAccelerationStructureFeaturesKHR *one = call_allocate(call, 1, sizeof *one);
             to_PhysicalDeviceAccelerationStructureFeaturesKHR(call, one, &link->physical_device_acceleration_structure_features_khr.it);
             next = chained_at(next, one);
             break;
         }
-        case 1: {
+        case 5: {
             VkPhysicalDeviceRayTracingPipelineFeaturesKHR *one = call_allocate(call, 1, sizeof *one);
             to_PhysicalDeviceRayTracingPipelineFeaturesKHR(call, one, &link->physical_device_ray_tracing_pipeline_features_khr.it);
             next = chained_at(next, one);
             break;
         }
-        case 2: {
+        case 6: {
+            VkPhysicalDeviceScalarBlockLayoutFeatures *one = call_allocate(call, 1, sizeof *one);
+            to_PhysicalDeviceScalarBlockLayoutFeatures(call, one, &link->physical_device_scalar_block_layout_features.it);
+            next = chained_at(next, one);
+            break;
+        }
+        case 7: {
             VkPhysicalDeviceBufferDeviceAddressFeatures *one = call_allocate(call, 1, sizeof *one);
             to_PhysicalDeviceBufferDeviceAddressFeatures(call, one, &link->physical_device_buffer_device_address_features.it);
             next = chained_at(next, one);
             break;
         }
-        case 3: {
+        case 8: {
             VkPhysicalDeviceSynchronization2Features *one = call_allocate(call, 1, sizeof *one);
             to_PhysicalDeviceSynchronization2Features(call, one, &link->physical_device_synchronization_2_features.it);
             next = chained_at(next, one);
             break;
         }
-        case 4: {
+        case 9: {
             VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR *one = call_allocate(call, 1, sizeof *one);
             to_PhysicalDeviceUnifiedImageLayoutsFeaturesKHR(call, one, &link->physical_device_unified_image_layouts_features_khr.it);
             next = chained_at(next, one);
             break;
         }
-        case 5: {
+        case 10: {
             VkPhysicalDeviceDynamicRenderingFeatures *one = call_allocate(call, 1, sizeof *one);
             to_PhysicalDeviceDynamicRenderingFeatures(call, one, &link->physical_device_dynamic_rendering_features.it);
+            next = chained_at(next, one);
+            break;
+        }
+        case 11: {
+            VkPhysicalDeviceCooperativeMatrixFeaturesKHR *one = call_allocate(call, 1, sizeof *one);
+            to_PhysicalDeviceCooperativeMatrixFeaturesKHR(call, one, &link->physical_device_cooperative_matrix_features_khr.it);
+            next = chained_at(next, one);
+            break;
+        }
+        case 12: {
+            VkPhysicalDeviceShaderBfloat16FeaturesKHR *one = call_allocate(call, 1, sizeof *one);
+            to_PhysicalDeviceShaderBfloat16FeaturesKHR(call, one, &link->physical_device_shader_bfloat_16_features_khr.it);
             next = chained_at(next, one);
             break;
         }
@@ -2168,6 +2427,16 @@ static void to_StridedDeviceAddressRegionKHR(Call *call, VkStridedDeviceAddressR
 }
 
 typedef struct {
+    uint32_t flags;
+} FenceCreateInfo;
+
+static void to_FenceCreateInfo(Call *call, VkFenceCreateInfo *out, const FenceCreateInfo *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    out->flags = (VkFenceCreateFlags)given->flags;
+}
+
+typedef struct {
     float matrix[12];
 } TransformMatrixKHR;
 
@@ -2542,6 +2811,21 @@ static void from_PhysicalDeviceFeatures2(PhysicalDeviceFeatures2 *out, const VkP
 }
 
 typedef struct {
+    uint32_t subgroup_size;
+    uint32_t supported_stages;
+    uint32_t supported_operations;
+    uint8_t quad_operations_in_all_stages;
+} PhysicalDeviceSubgroupProperties;
+
+static void from_PhysicalDeviceSubgroupProperties(PhysicalDeviceSubgroupProperties *out, const VkPhysicalDeviceSubgroupProperties *given) {
+    memset(out, 0, sizeof *out);
+    out->subgroup_size = given->subgroupSize;
+    out->supported_stages = (uint32_t)given->supportedStages;
+    out->supported_operations = (uint32_t)given->supportedOperations;
+    out->quad_operations_in_all_stages = given->quadOperationsInAllStages != 0;
+}
+
+typedef struct {
     uint64_t max_geometry_count;
     uint64_t max_instance_count;
     uint64_t max_primitive_count;
@@ -2607,6 +2891,31 @@ static void from_AccelerationStructureBuildSizesInfoKHR(AccelerationStructureBui
     out->acceleration_structure_size = given->accelerationStructureSize;
     out->update_scratch_size = given->updateScratchSize;
     out->build_scratch_size = given->buildScratchSize;
+}
+
+typedef struct {
+    uint32_t m_size;
+    uint32_t n_size;
+    uint32_t k_size;
+    int32_t a_type;
+    int32_t b_type;
+    int32_t c_type;
+    int32_t result_type;
+    uint8_t saturating_accumulation;
+    int32_t scope;
+} CooperativeMatrixPropertiesKHR;
+
+static void from_CooperativeMatrixPropertiesKHR(CooperativeMatrixPropertiesKHR *out, const VkCooperativeMatrixPropertiesKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->m_size = given->MSize;
+    out->n_size = given->NSize;
+    out->k_size = given->KSize;
+    out->a_type = (int32_t)given->AType;
+    out->b_type = (int32_t)given->BType;
+    out->c_type = (int32_t)given->CType;
+    out->result_type = (int32_t)given->ResultType;
+    out->saturating_accumulation = given->saturatingAccumulation != 0;
+    out->scope = (int32_t)given->scope;
 }
 
 static void destroy_instance(Object *object) {
@@ -2682,6 +2991,11 @@ static void destroy_sampler(Object *object) {
 
 static void destroy_acceleration_structure_khr(Object *object) {
     vkDestroyAccelerationStructureKHR(DEVICE(object), HANDLE(VkAccelerationStructureKHR, object), NULL);
+}
+
+static void destroy_fence(Object *object) {
+    if (vkGetFenceStatus(DEVICE(object), HANDLE(VkFence, object)) == VK_NOT_READY) vkDeviceWaitIdle(DEVICE(object));
+    vkDestroyFence(DEVICE(object), HANDLE(VkFence, object), NULL);
 }
 
 void volute_vk__create_instance(HandleResult *out, const InstanceCreateInfo *create_info) {
@@ -2847,7 +3161,7 @@ void volute_vk__queue_submit(UnitResult *out, void *queue, const VoluteSpan *sub
         out->err.tag = VOLUTE_ERR;
         out->err.error = result;
     }
-    hold_noted(call, queue, 0);
+    hold_noted(call, fence ? fence : queue, 0);
     call_end(call);
 }
 
@@ -3337,6 +3651,74 @@ void volute_vk__get_physical_device_features_2(PhysicalDeviceFeatures2 *out, voi
     call_end(call);
 }
 
+void volute_vk__get_physical_device_16_bit_storage_features(PhysicalDevice16BitStorageFeatures *out, void *physical_device) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkPhysicalDevice vk_physicalDevice = {0};
+    vk_physicalDevice = HANDLE(VkPhysicalDevice, note(call, physical_device));
+    VkPhysicalDeviceFeatures2 made;
+    memset(&made, 0, sizeof made);
+    made.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    VkPhysicalDevice16BitStorageFeatures link;
+    memset(&link, 0, sizeof link);
+    link.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES;
+    made.pNext = &link;
+    vkGetPhysicalDeviceFeatures2(vk_physicalDevice, &made);
+    from_PhysicalDevice16BitStorageFeatures(out, &link);
+    call_end(call);
+}
+
+void volute_vk__get_physical_device_shader_float_16_int_8_features(PhysicalDeviceShaderFloat16Int8Features *out, void *physical_device) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkPhysicalDevice vk_physicalDevice = {0};
+    vk_physicalDevice = HANDLE(VkPhysicalDevice, note(call, physical_device));
+    VkPhysicalDeviceFeatures2 made;
+    memset(&made, 0, sizeof made);
+    made.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    VkPhysicalDeviceShaderFloat16Int8Features link;
+    memset(&link, 0, sizeof link);
+    link.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES;
+    made.pNext = &link;
+    vkGetPhysicalDeviceFeatures2(vk_physicalDevice, &made);
+    from_PhysicalDeviceShaderFloat16Int8Features(out, &link);
+    call_end(call);
+}
+
+void volute_vk__get_physical_device_descriptor_indexing_features(PhysicalDeviceDescriptorIndexingFeatures *out, void *physical_device) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkPhysicalDevice vk_physicalDevice = {0};
+    vk_physicalDevice = HANDLE(VkPhysicalDevice, note(call, physical_device));
+    VkPhysicalDeviceFeatures2 made;
+    memset(&made, 0, sizeof made);
+    made.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    VkPhysicalDeviceDescriptorIndexingFeatures link;
+    memset(&link, 0, sizeof link);
+    link.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
+    made.pNext = &link;
+    vkGetPhysicalDeviceFeatures2(vk_physicalDevice, &made);
+    from_PhysicalDeviceDescriptorIndexingFeatures(out, &link);
+    call_end(call);
+}
+
+void volute_vk__get_physical_device_vulkan_memory_model_features(PhysicalDeviceVulkanMemoryModelFeatures *out, void *physical_device) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkPhysicalDevice vk_physicalDevice = {0};
+    vk_physicalDevice = HANDLE(VkPhysicalDevice, note(call, physical_device));
+    VkPhysicalDeviceFeatures2 made;
+    memset(&made, 0, sizeof made);
+    made.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    VkPhysicalDeviceVulkanMemoryModelFeatures link;
+    memset(&link, 0, sizeof link);
+    link.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES;
+    made.pNext = &link;
+    vkGetPhysicalDeviceFeatures2(vk_physicalDevice, &made);
+    from_PhysicalDeviceVulkanMemoryModelFeatures(out, &link);
+    call_end(call);
+}
+
 void volute_vk__get_physical_device_acceleration_structure_features_khr(PhysicalDeviceAccelerationStructureFeaturesKHR *out, void *physical_device) {
     Call frame = {0};
     Call *call = &frame;
@@ -3368,6 +3750,23 @@ void volute_vk__get_physical_device_ray_tracing_pipeline_features_khr(PhysicalDe
     made.pNext = &link;
     vkGetPhysicalDeviceFeatures2(vk_physicalDevice, &made);
     from_PhysicalDeviceRayTracingPipelineFeaturesKHR(out, &link);
+    call_end(call);
+}
+
+void volute_vk__get_physical_device_scalar_block_layout_features(PhysicalDeviceScalarBlockLayoutFeatures *out, void *physical_device) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkPhysicalDevice vk_physicalDevice = {0};
+    vk_physicalDevice = HANDLE(VkPhysicalDevice, note(call, physical_device));
+    VkPhysicalDeviceFeatures2 made;
+    memset(&made, 0, sizeof made);
+    made.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    VkPhysicalDeviceScalarBlockLayoutFeatures link;
+    memset(&link, 0, sizeof link);
+    link.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SCALAR_BLOCK_LAYOUT_FEATURES;
+    made.pNext = &link;
+    vkGetPhysicalDeviceFeatures2(vk_physicalDevice, &made);
+    from_PhysicalDeviceScalarBlockLayoutFeatures(out, &link);
     call_end(call);
 }
 
@@ -3439,6 +3838,40 @@ void volute_vk__get_physical_device_dynamic_rendering_features(PhysicalDeviceDyn
     call_end(call);
 }
 
+void volute_vk__get_physical_device_cooperative_matrix_features_khr(PhysicalDeviceCooperativeMatrixFeaturesKHR *out, void *physical_device) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkPhysicalDevice vk_physicalDevice = {0};
+    vk_physicalDevice = HANDLE(VkPhysicalDevice, note(call, physical_device));
+    VkPhysicalDeviceFeatures2 made;
+    memset(&made, 0, sizeof made);
+    made.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    VkPhysicalDeviceCooperativeMatrixFeaturesKHR link;
+    memset(&link, 0, sizeof link);
+    link.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR;
+    made.pNext = &link;
+    vkGetPhysicalDeviceFeatures2(vk_physicalDevice, &made);
+    from_PhysicalDeviceCooperativeMatrixFeaturesKHR(out, &link);
+    call_end(call);
+}
+
+void volute_vk__get_physical_device_shader_bfloat_16_features_khr(PhysicalDeviceShaderBfloat16FeaturesKHR *out, void *physical_device) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkPhysicalDevice vk_physicalDevice = {0};
+    vk_physicalDevice = HANDLE(VkPhysicalDevice, note(call, physical_device));
+    VkPhysicalDeviceFeatures2 made;
+    memset(&made, 0, sizeof made);
+    made.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    VkPhysicalDeviceShaderBfloat16FeaturesKHR link;
+    memset(&link, 0, sizeof link);
+    link.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_BFLOAT16_FEATURES_KHR;
+    made.pNext = &link;
+    vkGetPhysicalDeviceFeatures2(vk_physicalDevice, &made);
+    from_PhysicalDeviceShaderBfloat16FeaturesKHR(out, &link);
+    call_end(call);
+}
+
 void volute_vk__get_physical_device_properties_2(PhysicalDeviceProperties2 *out, void *physical_device) {
     Call frame = {0};
     Call *call = &frame;
@@ -3449,6 +3882,23 @@ void volute_vk__get_physical_device_properties_2(PhysicalDeviceProperties2 *out,
     made.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
     vkGetPhysicalDeviceProperties2(vk_physicalDevice, &made);
     from_PhysicalDeviceProperties2(out, &made);
+    call_end(call);
+}
+
+void volute_vk__get_physical_device_subgroup_properties(PhysicalDeviceSubgroupProperties *out, void *physical_device) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkPhysicalDevice vk_physicalDevice = {0};
+    vk_physicalDevice = HANDLE(VkPhysicalDevice, note(call, physical_device));
+    VkPhysicalDeviceProperties2 made;
+    memset(&made, 0, sizeof made);
+    made.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    VkPhysicalDeviceSubgroupProperties link;
+    memset(&link, 0, sizeof link);
+    link.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+    made.pNext = &link;
+    vkGetPhysicalDeviceProperties2(vk_physicalDevice, &made);
+    from_PhysicalDeviceSubgroupProperties(out, &link);
     call_end(call);
 }
 
@@ -4110,6 +4560,152 @@ void volute_vk__cmd_trace_rays_khr(void *command_buffer, const StridedDeviceAddr
     vk_depth = depth;
     vkCmdTraceRaysKHR(vk_commandBuffer, vk_pRaygenShaderBindingTable, vk_pMissShaderBindingTable, vk_pHitShaderBindingTable, vk_pCallableShaderBindingTable, vk_width, vk_height, vk_depth);
     hold_noted(call, command_buffer, 0);
+    call_end(call);
+}
+
+void volute_vk__cmd_push_constants(void *command_buffer, void *layout, const uint32_t *stage_flags, uint32_t offset, const VoluteSpan *values) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkCommandBuffer vk_commandBuffer = {0};
+    VkPipelineLayout vk_layout = {0};
+    VkShaderStageFlags vk_stageFlags = {0};
+    uint32_t vk_offset = {0};
+    uint32_t vk_size = {0};
+    const void* vk_pValues = {0};
+    vk_commandBuffer = HANDLE(VkCommandBuffer, note(call, command_buffer));
+    vk_layout = HANDLE(VkPipelineLayout, note(call, layout));
+    vk_stageFlags = (VkShaderStageFlags)(*stage_flags);
+    vk_offset = offset;
+    vk_pValues = (*values).data;
+    if (!vk_size) vk_size = (*values).len;
+    if ((*values).len && (*values).len != vk_size) die("vkCmdPushConstants", "pValues and size differ");
+    vkCmdPushConstants(vk_commandBuffer, vk_layout, vk_stageFlags, vk_offset, vk_size, vk_pValues);
+    hold_noted(call, command_buffer, 0);
+    call_end(call);
+}
+
+void volute_vk__cmd_fill_buffer(void *command_buffer, void *dst_buffer, uint64_t dst_offset, uint64_t size, uint32_t data) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkCommandBuffer vk_commandBuffer = {0};
+    VkBuffer vk_dstBuffer = {0};
+    VkDeviceSize vk_dstOffset = {0};
+    VkDeviceSize vk_size = {0};
+    uint32_t vk_data = {0};
+    vk_commandBuffer = HANDLE(VkCommandBuffer, note(call, command_buffer));
+    vk_dstBuffer = HANDLE(VkBuffer, note(call, dst_buffer));
+    vk_dstOffset = dst_offset;
+    vk_size = size;
+    vk_data = data;
+    vkCmdFillBuffer(vk_commandBuffer, vk_dstBuffer, vk_dstOffset, vk_size, vk_data);
+    hold_noted(call, command_buffer, 0);
+    call_end(call);
+}
+
+void volute_vk__cmd_set_cull_mode(void *command_buffer, const uint32_t *cull_mode) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkCommandBuffer vk_commandBuffer = {0};
+    VkCullModeFlags vk_cullMode = {0};
+    vk_commandBuffer = HANDLE(VkCommandBuffer, note(call, command_buffer));
+    vk_cullMode = (VkCullModeFlags)(*cull_mode);
+    vkCmdSetCullMode(vk_commandBuffer, vk_cullMode);
+    hold_noted(call, command_buffer, 0);
+    call_end(call);
+}
+
+void volute_vk__create_fence(HandleResult *out, void *device, const FenceCreateInfo *create_info) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkDevice vk_device = {0};
+    const VkFenceCreateInfo* vk_pCreateInfo = {0};
+    vk_device = HANDLE(VkDevice, note(call, device));
+    {
+        VkFenceCreateInfo *one = call_allocate(call, 1, sizeof *one);
+        to_FenceCreateInfo(call, one, &(*create_info));
+        vk_pCreateInfo = one;
+    }
+    VkFence made = VK_NULL_HANDLE;
+    VkResult result = vkCreateFence(vk_device, vk_pCreateInfo, NULL, &made);
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    } else {
+        Object *object = object_new(made, device, destroy_fence);
+        object_hold(object, device);
+        hold_noted(call, object, 0);
+        out->ok.tag = VOLUTE_OK;
+        out->ok.value = boxed(object);
+    }
+    call_end(call);
+}
+
+void volute_vk__wait_for_fences(UnitResult *out, void *device, const VoluteSpan *fences, uint32_t wait_all) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkDevice vk_device = {0};
+    uint32_t vk_fenceCount = {0};
+    const VkFence* vk_pFences = {0};
+    VkBool32 vk_waitAll = {0};
+    uint64_t vk_timeout = {0};
+    vk_timeout = UINT64_MAX;
+    vk_device = HANDLE(VkDevice, note(call, device));
+    if ((*fences).len) vk_pFences = vk_handles(call, &(*fences));
+    if (!vk_fenceCount) vk_fenceCount = (*fences).len;
+    if ((*fences).len && (*fences).len != vk_fenceCount) die("vkWaitForFences", "pFences and fenceCount differ");
+    vk_waitAll = wait_all ? VK_TRUE : VK_FALSE;
+    VkResult result = vkWaitForFences(vk_device, vk_fenceCount, vk_pFences, vk_waitAll, vk_timeout);
+    out->tag = VOLUTE_OK;
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    }
+    call_end(call);
+}
+
+void volute_vk__reset_fences(UnitResult *out, void *device, const VoluteSpan *fences) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkDevice vk_device = {0};
+    uint32_t vk_fenceCount = {0};
+    const VkFence* vk_pFences = {0};
+    vk_device = HANDLE(VkDevice, note(call, device));
+    if ((*fences).len) vk_pFences = vk_handles(call, &(*fences));
+    if (!vk_fenceCount) vk_fenceCount = (*fences).len;
+    if ((*fences).len && (*fences).len != vk_fenceCount) die("vkResetFences", "pFences and fenceCount differ");
+    VkResult result = vkResetFences(vk_device, vk_fenceCount, vk_pFences);
+    out->tag = VOLUTE_OK;
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    }
+    for (size_t i = 0; i < fences->len; ++i) object_release_held(object_at(fences, i), 1);
+    call_end(call);
+}
+
+void volute_vk__get_physical_device_cooperative_matrix_properties_khr(SpanResult *out, void *physical_device) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkPhysicalDevice vk_physicalDevice = {0};
+    vk_physicalDevice = HANDLE(VkPhysicalDevice, note(call, physical_device));
+    uint32_t count = 0;
+    VkCooperativeMatrixPropertiesKHR *made = NULL;
+    VkResult result;
+    do {
+        result = vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR(vk_physicalDevice, &count, NULL);
+        if (result < 0) break;
+        made = call_allocate(call, count, sizeof *made);
+        for (uint32_t i = 0; i < count; ++i) made[i].sType = VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR;
+        result = vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR(vk_physicalDevice, &count, made);
+    } while (result == VK_INCOMPLETE);
+    if (result < 0) {
+        out->err.tag = VOLUTE_ERR;
+        out->err.error = result;
+    } else {
+        out->ok.tag = VOLUTE_OK;
+        CooperativeMatrixPropertiesKHR *given = volute_alloc_span(&out->ok.value, count, sizeof *given, "Span(CooperativeMatrixPropertiesKHR)");
+        for (uint32_t i = 0; i < count; ++i) from_CooperativeMatrixPropertiesKHR(&given[i], &made[i]);
+    }
     call_end(call);
 }
 

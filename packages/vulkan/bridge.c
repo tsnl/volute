@@ -57,6 +57,15 @@ void object_release(void *pointer) {
     free(object);
 }
 
+Object *object_at(const VoluteSpan *handles, size_t index) {
+    return ((const VoluteHostRef *const *)handles->data)[index]->value;
+}
+
+/* How many objects a handle holds, which a test asks of a fence and a queue. */
+size_t volute_vk__held_by(void *object) {
+    return ((Object *)object)->held_count;
+}
+
 VoluteHostRef handle_of(Object *object) {
     VoluteHostRef ref = { object, object_release };
     return ref;
@@ -124,10 +133,7 @@ void text_of(VoluteSpan *out, const char *string) {
 
 void *vk_handles(Call *call, const VoluteSpan *handles) {
     void **vk = call_allocate(call, handles->len, sizeof *vk);
-    for (size_t i = 0; i < handles->len; ++i) {
-        Object *object = ((const VoluteHostRef *const *)handles->data)[i]->value;
-        vk[i] = HANDLE(void *, note(call, object));
-    }
+    for (size_t i = 0; i < handles->len; ++i) vk[i] = HANDLE(void *, note(call, object_at(handles, i)));
     return vk;
 }
 

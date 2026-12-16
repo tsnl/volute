@@ -781,6 +781,59 @@ export {
   physical_device_type_discrete_gpu,
   physical_device_type_virtual_gpu,
   physical_device_type_cpu,
+  ComponentTypeKHR,
+  component_type_float16_khr,
+  component_type_float32_khr,
+  component_type_float64_khr,
+  component_type_sint8_khr,
+  component_type_sint16_khr,
+  component_type_sint32_khr,
+  component_type_sint64_khr,
+  component_type_uint8_khr,
+  component_type_uint16_khr,
+  component_type_uint32_khr,
+  component_type_uint64_khr,
+  component_type_bfloat16_khr,
+  component_type_sint8_packed_nv,
+  component_type_uint8_packed_nv,
+  component_type_float8_e4m3_ext,
+  component_type_float8_e5m2_ext,
+  component_type_float6_e2m3_ext,
+  component_type_float6_e3m2_ext,
+  component_type_float4_e2m1_ext,
+  component_type_float8_unsigned_e8m0_ext,
+  component_type_mxint8_ext,
+  ScopeKHR,
+  scope_device_khr,
+  scope_workgroup_khr,
+  scope_subgroup_khr,
+  scope_queue_family_khr,
+  ShaderStageFlagBits,
+  ShaderStageFlags,
+  shader_stage_vertex,
+  shader_stage_tessellation_control,
+  shader_stage_tessellation_evaluation,
+  shader_stage_geometry,
+  shader_stage_fragment,
+  shader_stage_compute,
+  shader_stage_all_graphics,
+  shader_stage_all,
+  shader_stage_raygen_khr,
+  shader_stage_any_hit_khr,
+  shader_stage_closest_hit_khr,
+  shader_stage_miss_khr,
+  shader_stage_intersection_khr,
+  shader_stage_callable_khr,
+  shader_stage_task_ext,
+  shader_stage_mesh_ext,
+  shader_stage_subpass_shading_huawei,
+  shader_stage_cluster_culling_huawei,
+  CullModeFlagBits,
+  CullModeFlags,
+  cull_mode_none,
+  cull_mode_front,
+  cull_mode_back,
+  cull_mode_front_and_back,
   InstanceCreateFlagBits,
   InstanceCreateFlags,
   instance_create_enumerate_portability_khr,
@@ -821,26 +874,6 @@ export {
   pipeline_stage_command_preprocess_ext,
   ShaderModuleCreateFlagBits,
   ShaderModuleCreateFlags,
-  ShaderStageFlagBits,
-  ShaderStageFlags,
-  shader_stage_vertex,
-  shader_stage_tessellation_control,
-  shader_stage_tessellation_evaluation,
-  shader_stage_geometry,
-  shader_stage_fragment,
-  shader_stage_compute,
-  shader_stage_all_graphics,
-  shader_stage_all,
-  shader_stage_raygen_khr,
-  shader_stage_any_hit_khr,
-  shader_stage_closest_hit_khr,
-  shader_stage_miss_khr,
-  shader_stage_intersection_khr,
-  shader_stage_callable_khr,
-  shader_stage_task_ext,
-  shader_stage_mesh_ext,
-  shader_stage_subpass_shading_huawei,
-  shader_stage_cluster_culling_huawei,
   DescriptorSetLayoutCreateFlagBits,
   DescriptorSetLayoutCreateFlags,
   descriptor_set_layout_create_update_after_bind_pool,
@@ -1176,12 +1209,6 @@ export {
   PipelineViewportStateCreateFlags,
   PipelineRasterizationStateCreateFlagBits,
   PipelineRasterizationStateCreateFlags,
-  CullModeFlagBits,
-  CullModeFlags,
-  cull_mode_none,
-  cull_mode_front,
-  cull_mode_back,
-  cull_mode_front_and_back,
   PipelineMultisampleStateCreateFlagBits,
   PipelineMultisampleStateCreateFlags,
   PipelineDepthStencilStateCreateFlagBits,
@@ -1243,6 +1270,9 @@ export {
   build_acceleration_structure_allow_opacity_micromap_update_khr,
   build_acceleration_structure_allow_disable_opacity_micromaps_khr,
   build_acceleration_structure_micromap_lossy_khr,
+  FenceCreateFlagBits,
+  FenceCreateFlags,
+  fence_create_signaled,
   GeometryInstanceFlagBitsKHR,
   GeometryInstanceFlagsKHR,
   geometry_instance_triangle_facing_cull_disable_khr,
@@ -1278,16 +1308,36 @@ export {
   memory_heap_device_local,
   memory_heap_multi_instance,
   memory_heap_tile_memory_qcom,
+  SubgroupFeatureFlagBits,
+  SubgroupFeatureFlags,
+  subgroup_feature_basic,
+  subgroup_feature_vote,
+  subgroup_feature_arithmetic,
+  subgroup_feature_ballot,
+  subgroup_feature_shuffle,
+  subgroup_feature_shuffle_relative,
+  subgroup_feature_clustered,
+  subgroup_feature_quad,
+  subgroup_feature_rotate,
+  subgroup_feature_rotate_clustered,
+  subgroup_feature_partitioned_ext,
   ApplicationInfo,
   InstanceCreateInfo,
   DeviceQueueCreateInfo,
   PhysicalDeviceFeatures,
+  PhysicalDevice16BitStorageFeatures,
+  PhysicalDeviceShaderFloat16Int8Features,
+  PhysicalDeviceDescriptorIndexingFeatures,
+  PhysicalDeviceVulkanMemoryModelFeatures,
   PhysicalDeviceAccelerationStructureFeaturesKHR,
   PhysicalDeviceRayTracingPipelineFeaturesKHR,
+  PhysicalDeviceScalarBlockLayoutFeatures,
   PhysicalDeviceBufferDeviceAddressFeatures,
   PhysicalDeviceSynchronization2Features,
   PhysicalDeviceUnifiedImageLayoutsFeaturesKHR,
   PhysicalDeviceDynamicRenderingFeatures,
+  PhysicalDeviceCooperativeMatrixFeaturesKHR,
+  PhysicalDeviceShaderBfloat16FeaturesKHR,
   DeviceCreateInfo,
   DeviceCreateInfoNext,
   SubmitInfo,
@@ -1371,6 +1421,7 @@ export {
   RayTracingPipelineInterfaceCreateInfoKHR,
   RayTracingPipelineCreateInfoKHR,
   StridedDeviceAddressRegionKHR,
+  FenceCreateInfo,
   TransformMatrixKHR,
   AccelerationStructureInstanceKHR,
   PhysicalDeviceLimits,
@@ -1383,10 +1434,12 @@ export {
   MemoryRequirements,
   ExtensionProperties,
   PhysicalDeviceFeatures2,
+  PhysicalDeviceSubgroupProperties,
   PhysicalDeviceAccelerationStructurePropertiesKHR,
   PhysicalDeviceRayTracingPipelinePropertiesKHR,
   PhysicalDeviceProperties2,
   AccelerationStructureBuildSizesInfoKHR,
+  CooperativeMatrixPropertiesKHR,
   create_instance,
   enumerate_physical_devices,
   get_physical_device_properties,
@@ -1416,13 +1469,21 @@ export {
   cmd_dispatch,
   enumerate_device_extension_properties,
   get_physical_device_features_2,
+  get_physical_device_16_bit_storage_features,
+  get_physical_device_shader_float_16_int_8_features,
+  get_physical_device_descriptor_indexing_features,
+  get_physical_device_vulkan_memory_model_features,
   get_physical_device_acceleration_structure_features_khr,
   get_physical_device_ray_tracing_pipeline_features_khr,
+  get_physical_device_scalar_block_layout_features,
   get_physical_device_buffer_device_address_features,
   get_physical_device_synchronization_2_features,
   get_physical_device_unified_image_layouts_features_khr,
   get_physical_device_dynamic_rendering_features,
+  get_physical_device_cooperative_matrix_features_khr,
+  get_physical_device_shader_bfloat_16_features_khr,
   get_physical_device_properties_2,
+  get_physical_device_subgroup_properties,
   get_physical_device_acceleration_structure_properties_khr,
   get_physical_device_ray_tracing_pipeline_properties_khr,
   device_wait_idle,
@@ -1452,6 +1513,13 @@ export {
   create_ray_tracing_pipelines_khr,
   get_ray_tracing_shader_group_handles_khr,
   cmd_trace_rays_khr,
+  cmd_push_constants,
+  cmd_fill_buffer,
+  cmd_set_cull_mode,
+  create_fence,
+  wait_for_fences,
+  reset_fences,
+  get_physical_device_cooperative_matrix_properties_khr,
   write_memory_f32,
   read_memory_f32,
   write_memory_u32,
@@ -3062,9 +3130,117 @@ physical_device_type_virtual_gpu = PhysicalDeviceType { raw = 3 };
 
 physical_device_type_cpu = PhysicalDeviceType { raw = 4 };
 
+derive(Eq)
+ComponentTypeKHR = struct { raw: i32 };
+
+component_type_float16_khr = ComponentTypeKHR { raw = 0 };
+
+component_type_float32_khr = ComponentTypeKHR { raw = 1 };
+
+component_type_float64_khr = ComponentTypeKHR { raw = 2 };
+
+component_type_sint8_khr = ComponentTypeKHR { raw = 3 };
+
+component_type_sint16_khr = ComponentTypeKHR { raw = 4 };
+
+component_type_sint32_khr = ComponentTypeKHR { raw = 5 };
+
+component_type_sint64_khr = ComponentTypeKHR { raw = 6 };
+
+component_type_uint8_khr = ComponentTypeKHR { raw = 7 };
+
+component_type_uint16_khr = ComponentTypeKHR { raw = 8 };
+
+component_type_uint32_khr = ComponentTypeKHR { raw = 9 };
+
+component_type_uint64_khr = ComponentTypeKHR { raw = 10 };
+
+component_type_bfloat16_khr = ComponentTypeKHR { raw = 1000141000 };
+
+component_type_sint8_packed_nv = ComponentTypeKHR { raw = 1000491000 };
+
+component_type_uint8_packed_nv = ComponentTypeKHR { raw = 1000491001 };
+
+component_type_float8_e4m3_ext = ComponentTypeKHR { raw = 1000491002 };
+
+component_type_float8_e5m2_ext = ComponentTypeKHR { raw = 1000491003 };
+
+component_type_float6_e2m3_ext = ComponentTypeKHR { raw = 1000672000 };
+
+component_type_float6_e3m2_ext = ComponentTypeKHR { raw = 1000672001 };
+
+component_type_float4_e2m1_ext = ComponentTypeKHR { raw = 1000672002 };
+
+component_type_float8_unsigned_e8m0_ext = ComponentTypeKHR { raw = 1000672003 };
+
+component_type_mxint8_ext = ComponentTypeKHR { raw = 1000672004 };
+
+derive(Eq)
+ScopeKHR = struct { raw: i32 };
+
+scope_device_khr = ScopeKHR { raw = 1 };
+
+scope_workgroup_khr = ScopeKHR { raw = 2 };
+
+scope_subgroup_khr = ScopeKHR { raw = 3 };
+
+scope_queue_family_khr = ScopeKHR { raw = 5 };
+
 #
 # Flags
 #
+ShaderStageFlagBits = struct {};
+
+ShaderStageFlags = Flags(ShaderStageFlagBits);
+
+shader_stage_vertex = flags(ShaderStageFlagBits, 1);
+
+shader_stage_tessellation_control = flags(ShaderStageFlagBits, 2);
+
+shader_stage_tessellation_evaluation = flags(ShaderStageFlagBits, 4);
+
+shader_stage_geometry = flags(ShaderStageFlagBits, 8);
+
+shader_stage_fragment = flags(ShaderStageFlagBits, 16);
+
+shader_stage_compute = flags(ShaderStageFlagBits, 32);
+
+shader_stage_all_graphics = flags(ShaderStageFlagBits, 31);
+
+shader_stage_all = flags(ShaderStageFlagBits, 2147483647);
+
+shader_stage_raygen_khr = flags(ShaderStageFlagBits, 256);
+
+shader_stage_any_hit_khr = flags(ShaderStageFlagBits, 512);
+
+shader_stage_closest_hit_khr = flags(ShaderStageFlagBits, 1024);
+
+shader_stage_miss_khr = flags(ShaderStageFlagBits, 2048);
+
+shader_stage_intersection_khr = flags(ShaderStageFlagBits, 4096);
+
+shader_stage_callable_khr = flags(ShaderStageFlagBits, 8192);
+
+shader_stage_task_ext = flags(ShaderStageFlagBits, 64);
+
+shader_stage_mesh_ext = flags(ShaderStageFlagBits, 128);
+
+shader_stage_subpass_shading_huawei = flags(ShaderStageFlagBits, 16384);
+
+shader_stage_cluster_culling_huawei = flags(ShaderStageFlagBits, 524288);
+
+CullModeFlagBits = struct {};
+
+CullModeFlags = Flags(CullModeFlagBits);
+
+cull_mode_none = flags(CullModeFlagBits, 0);
+
+cull_mode_front = flags(CullModeFlagBits, 1);
+
+cull_mode_back = flags(CullModeFlagBits, 2);
+
+cull_mode_front_and_back = flags(CullModeFlagBits, 3);
+
 InstanceCreateFlagBits = struct {};
 
 InstanceCreateFlags = Flags(InstanceCreateFlagBits);
@@ -3144,46 +3320,6 @@ pipeline_stage_command_preprocess_ext = flags(PipelineStageFlagBits, 131072);
 ShaderModuleCreateFlagBits = struct {};
 
 ShaderModuleCreateFlags = Flags(ShaderModuleCreateFlagBits);
-
-ShaderStageFlagBits = struct {};
-
-ShaderStageFlags = Flags(ShaderStageFlagBits);
-
-shader_stage_vertex = flags(ShaderStageFlagBits, 1);
-
-shader_stage_tessellation_control = flags(ShaderStageFlagBits, 2);
-
-shader_stage_tessellation_evaluation = flags(ShaderStageFlagBits, 4);
-
-shader_stage_geometry = flags(ShaderStageFlagBits, 8);
-
-shader_stage_fragment = flags(ShaderStageFlagBits, 16);
-
-shader_stage_compute = flags(ShaderStageFlagBits, 32);
-
-shader_stage_all_graphics = flags(ShaderStageFlagBits, 31);
-
-shader_stage_all = flags(ShaderStageFlagBits, 2147483647);
-
-shader_stage_raygen_khr = flags(ShaderStageFlagBits, 256);
-
-shader_stage_any_hit_khr = flags(ShaderStageFlagBits, 512);
-
-shader_stage_closest_hit_khr = flags(ShaderStageFlagBits, 1024);
-
-shader_stage_miss_khr = flags(ShaderStageFlagBits, 2048);
-
-shader_stage_intersection_khr = flags(ShaderStageFlagBits, 4096);
-
-shader_stage_callable_khr = flags(ShaderStageFlagBits, 8192);
-
-shader_stage_task_ext = flags(ShaderStageFlagBits, 64);
-
-shader_stage_mesh_ext = flags(ShaderStageFlagBits, 128);
-
-shader_stage_subpass_shading_huawei = flags(ShaderStageFlagBits, 16384);
-
-shader_stage_cluster_culling_huawei = flags(ShaderStageFlagBits, 524288);
 
 DescriptorSetLayoutCreateFlagBits = struct {};
 
@@ -3855,18 +3991,6 @@ PipelineRasterizationStateCreateFlagBits = struct {};
 
 PipelineRasterizationStateCreateFlags = Flags(PipelineRasterizationStateCreateFlagBits);
 
-CullModeFlagBits = struct {};
-
-CullModeFlags = Flags(CullModeFlagBits);
-
-cull_mode_none = flags(CullModeFlagBits, 0);
-
-cull_mode_front = flags(CullModeFlagBits, 1);
-
-cull_mode_back = flags(CullModeFlagBits, 2);
-
-cull_mode_front_and_back = flags(CullModeFlagBits, 3);
-
 PipelineMultisampleStateCreateFlagBits = struct {};
 
 PipelineMultisampleStateCreateFlags = Flags(PipelineMultisampleStateCreateFlagBits);
@@ -3989,6 +4113,12 @@ build_acceleration_structure_allow_disable_opacity_micromaps_khr = flags(BuildAc
 
 build_acceleration_structure_micromap_lossy_khr = flags(BuildAccelerationStructureFlagBitsKHR, 1024);
 
+FenceCreateFlagBits = struct {};
+
+FenceCreateFlags = Flags(FenceCreateFlagBits);
+
+fence_create_signaled = flags(FenceCreateFlagBits, 1);
+
 GeometryInstanceFlagBitsKHR = struct {};
 
 GeometryInstanceFlagsKHR = Flags(GeometryInstanceFlagBitsKHR);
@@ -4058,6 +4188,32 @@ memory_heap_device_local = flags(MemoryHeapFlagBits, 1);
 memory_heap_multi_instance = flags(MemoryHeapFlagBits, 2);
 
 memory_heap_tile_memory_qcom = flags(MemoryHeapFlagBits, 8);
+
+SubgroupFeatureFlagBits = struct {};
+
+SubgroupFeatureFlags = Flags(SubgroupFeatureFlagBits);
+
+subgroup_feature_basic = flags(SubgroupFeatureFlagBits, 1);
+
+subgroup_feature_vote = flags(SubgroupFeatureFlagBits, 2);
+
+subgroup_feature_arithmetic = flags(SubgroupFeatureFlagBits, 4);
+
+subgroup_feature_ballot = flags(SubgroupFeatureFlagBits, 8);
+
+subgroup_feature_shuffle = flags(SubgroupFeatureFlagBits, 16);
+
+subgroup_feature_shuffle_relative = flags(SubgroupFeatureFlagBits, 32);
+
+subgroup_feature_clustered = flags(SubgroupFeatureFlagBits, 64);
+
+subgroup_feature_quad = flags(SubgroupFeatureFlagBits, 128);
+
+subgroup_feature_rotate = flags(SubgroupFeatureFlagBits, 512);
+
+subgroup_feature_rotate_clustered = flags(SubgroupFeatureFlagBits, 1024);
+
+subgroup_feature_partitioned_ext = flags(SubgroupFeatureFlagBits, 256);
 
 #
 # Records
@@ -4141,6 +4297,47 @@ PhysicalDeviceFeatures = struct {
   inherited_queries: bool,
 };
 
+PhysicalDevice16BitStorageFeatures = struct {
+  storage_buffer_16_bit_access: bool,
+  uniform_and_storage_buffer_16_bit_access: bool,
+  storage_push_constant_16: bool,
+  storage_input_output_16: bool,
+};
+
+PhysicalDeviceShaderFloat16Int8Features = struct {
+  shader_float_16: bool,
+  shader_int_8: bool,
+};
+
+PhysicalDeviceDescriptorIndexingFeatures = struct {
+  shader_input_attachment_array_dynamic_indexing: bool,
+  shader_uniform_texel_buffer_array_dynamic_indexing: bool,
+  shader_storage_texel_buffer_array_dynamic_indexing: bool,
+  shader_uniform_buffer_array_non_uniform_indexing: bool,
+  shader_sampled_image_array_non_uniform_indexing: bool,
+  shader_storage_buffer_array_non_uniform_indexing: bool,
+  shader_storage_image_array_non_uniform_indexing: bool,
+  shader_input_attachment_array_non_uniform_indexing: bool,
+  shader_uniform_texel_buffer_array_non_uniform_indexing: bool,
+  shader_storage_texel_buffer_array_non_uniform_indexing: bool,
+  descriptor_binding_uniform_buffer_update_after_bind: bool,
+  descriptor_binding_sampled_image_update_after_bind: bool,
+  descriptor_binding_storage_image_update_after_bind: bool,
+  descriptor_binding_storage_buffer_update_after_bind: bool,
+  descriptor_binding_uniform_texel_buffer_update_after_bind: bool,
+  descriptor_binding_storage_texel_buffer_update_after_bind: bool,
+  descriptor_binding_update_unused_while_pending: bool,
+  descriptor_binding_partially_bound: bool,
+  descriptor_binding_variable_descriptor_count: bool,
+  runtime_descriptor_array: bool,
+};
+
+PhysicalDeviceVulkanMemoryModelFeatures = struct {
+  vulkan_memory_model: bool,
+  vulkan_memory_model_device_scope: bool,
+  vulkan_memory_model_availability_visibility_chains: bool,
+};
+
 PhysicalDeviceAccelerationStructureFeaturesKHR = struct {
   acceleration_structure: bool,
   acceleration_structure_capture_replay: bool,
@@ -4155,6 +4352,10 @@ PhysicalDeviceRayTracingPipelineFeaturesKHR = struct {
   ray_tracing_pipeline_shader_group_handle_capture_replay_mixed: bool,
   ray_tracing_pipeline_trace_rays_indirect: bool,
   ray_traversal_primitive_culling: bool,
+};
+
+PhysicalDeviceScalarBlockLayoutFeatures = struct {
+  scalar_block_layout: bool,
 };
 
 PhysicalDeviceBufferDeviceAddressFeatures = struct {
@@ -4176,13 +4377,31 @@ PhysicalDeviceDynamicRenderingFeatures = struct {
   dynamic_rendering: bool,
 };
 
+PhysicalDeviceCooperativeMatrixFeaturesKHR = struct {
+  cooperative_matrix: bool,
+  cooperative_matrix_robust_buffer_access: bool,
+};
+
+PhysicalDeviceShaderBfloat16FeaturesKHR = struct {
+  shader_b_float_16_type: bool,
+  shader_b_float_16_dot_product: bool,
+  shader_b_float_16_cooperative_matrix: bool,
+};
+
 DeviceCreateInfoNext = enum {
+  PhysicalDevice16BitStorageFeatures { it: PhysicalDevice16BitStorageFeatures },
+  PhysicalDeviceShaderFloat16Int8Features { it: PhysicalDeviceShaderFloat16Int8Features },
+  PhysicalDeviceDescriptorIndexingFeatures { it: PhysicalDeviceDescriptorIndexingFeatures },
+  PhysicalDeviceVulkanMemoryModelFeatures { it: PhysicalDeviceVulkanMemoryModelFeatures },
   PhysicalDeviceAccelerationStructureFeaturesKHR { it: PhysicalDeviceAccelerationStructureFeaturesKHR },
   PhysicalDeviceRayTracingPipelineFeaturesKHR { it: PhysicalDeviceRayTracingPipelineFeaturesKHR },
+  PhysicalDeviceScalarBlockLayoutFeatures { it: PhysicalDeviceScalarBlockLayoutFeatures },
   PhysicalDeviceBufferDeviceAddressFeatures { it: PhysicalDeviceBufferDeviceAddressFeatures },
   PhysicalDeviceSynchronization2Features { it: PhysicalDeviceSynchronization2Features },
   PhysicalDeviceUnifiedImageLayoutsFeaturesKHR { it: PhysicalDeviceUnifiedImageLayoutsFeaturesKHR },
   PhysicalDeviceDynamicRenderingFeatures { it: PhysicalDeviceDynamicRenderingFeatures },
+  PhysicalDeviceCooperativeMatrixFeaturesKHR { it: PhysicalDeviceCooperativeMatrixFeaturesKHR },
+  PhysicalDeviceShaderBfloat16FeaturesKHR { it: PhysicalDeviceShaderBfloat16FeaturesKHR },
 };
 
 DeviceCreateInfo = struct {
@@ -4801,6 +5020,10 @@ StridedDeviceAddressRegionKHR = struct {
   size: u64,
 };
 
+FenceCreateInfo = struct {
+  flags: FenceCreateFlags,
+};
+
 TransformMatrixKHR = struct {
   matrix: Arr(f32, 12),
 };
@@ -4982,6 +5205,13 @@ PhysicalDeviceFeatures2 = struct {
   features: PhysicalDeviceFeatures,
 };
 
+PhysicalDeviceSubgroupProperties = struct {
+  subgroup_size: u32,
+  supported_stages: ShaderStageFlags,
+  supported_operations: SubgroupFeatureFlags,
+  quad_operations_in_all_stages: bool,
+};
+
 PhysicalDeviceAccelerationStructurePropertiesKHR = struct {
   max_geometry_count: u64,
   max_instance_count: u64,
@@ -5012,6 +5242,18 @@ AccelerationStructureBuildSizesInfoKHR = struct {
   acceleration_structure_size: u64,
   update_scratch_size: u64,
   build_scratch_size: u64,
+};
+
+CooperativeMatrixPropertiesKHR = struct {
+  m_size: u32,
+  n_size: u32,
+  k_size: u32,
+  a_type: ComponentTypeKHR,
+  b_type: ComponentTypeKHR,
+  c_type: ComponentTypeKHR,
+  result_type: ComponentTypeKHR,
+  saturating_accumulation: bool,
+  scope: ScopeKHR,
 };
 
 #
@@ -5075,9 +5317,19 @@ enumerate_device_extension_properties = extern Fn (physical_device: PhysicalDevi
 
 get_physical_device_features_2 = extern Fn (physical_device: PhysicalDevice) PhysicalDeviceFeatures2 from "volute_vk__get_physical_device_features_2";
 
+get_physical_device_16_bit_storage_features = extern Fn (physical_device: PhysicalDevice) PhysicalDevice16BitStorageFeatures from "volute_vk__get_physical_device_16_bit_storage_features";
+
+get_physical_device_shader_float_16_int_8_features = extern Fn (physical_device: PhysicalDevice) PhysicalDeviceShaderFloat16Int8Features from "volute_vk__get_physical_device_shader_float_16_int_8_features";
+
+get_physical_device_descriptor_indexing_features = extern Fn (physical_device: PhysicalDevice) PhysicalDeviceDescriptorIndexingFeatures from "volute_vk__get_physical_device_descriptor_indexing_features";
+
+get_physical_device_vulkan_memory_model_features = extern Fn (physical_device: PhysicalDevice) PhysicalDeviceVulkanMemoryModelFeatures from "volute_vk__get_physical_device_vulkan_memory_model_features";
+
 get_physical_device_acceleration_structure_features_khr = extern Fn (physical_device: PhysicalDevice) PhysicalDeviceAccelerationStructureFeaturesKHR from "volute_vk__get_physical_device_acceleration_structure_features_khr";
 
 get_physical_device_ray_tracing_pipeline_features_khr = extern Fn (physical_device: PhysicalDevice) PhysicalDeviceRayTracingPipelineFeaturesKHR from "volute_vk__get_physical_device_ray_tracing_pipeline_features_khr";
+
+get_physical_device_scalar_block_layout_features = extern Fn (physical_device: PhysicalDevice) PhysicalDeviceScalarBlockLayoutFeatures from "volute_vk__get_physical_device_scalar_block_layout_features";
 
 get_physical_device_buffer_device_address_features = extern Fn (physical_device: PhysicalDevice) PhysicalDeviceBufferDeviceAddressFeatures from "volute_vk__get_physical_device_buffer_device_address_features";
 
@@ -5087,7 +5339,13 @@ get_physical_device_unified_image_layouts_features_khr = extern Fn (physical_dev
 
 get_physical_device_dynamic_rendering_features = extern Fn (physical_device: PhysicalDevice) PhysicalDeviceDynamicRenderingFeatures from "volute_vk__get_physical_device_dynamic_rendering_features";
 
+get_physical_device_cooperative_matrix_features_khr = extern Fn (physical_device: PhysicalDevice) PhysicalDeviceCooperativeMatrixFeaturesKHR from "volute_vk__get_physical_device_cooperative_matrix_features_khr";
+
+get_physical_device_shader_bfloat_16_features_khr = extern Fn (physical_device: PhysicalDevice) PhysicalDeviceShaderBfloat16FeaturesKHR from "volute_vk__get_physical_device_shader_bfloat_16_features_khr";
+
 get_physical_device_properties_2 = extern Fn (physical_device: PhysicalDevice) PhysicalDeviceProperties2 from "volute_vk__get_physical_device_properties_2";
+
+get_physical_device_subgroup_properties = extern Fn (physical_device: PhysicalDevice) PhysicalDeviceSubgroupProperties from "volute_vk__get_physical_device_subgroup_properties";
 
 get_physical_device_acceleration_structure_properties_khr = extern Fn (physical_device: PhysicalDevice) PhysicalDeviceAccelerationStructurePropertiesKHR from "volute_vk__get_physical_device_acceleration_structure_properties_khr";
 
@@ -5146,6 +5404,20 @@ create_ray_tracing_pipelines_khr = extern Fn (device: Device, deferred_operation
 get_ray_tracing_shader_group_handles_khr = extern Fn (device: Device, pipeline: Pipeline, first_group: u32, group_count: u32, data_size: usize) {IO} Result(Span(u8), VkResult) from "volute_vk__get_ray_tracing_shader_group_handles_khr";
 
 cmd_trace_rays_khr = extern Fn (command_buffer: CommandBuffer, raygen_shader_binding_table: StridedDeviceAddressRegionKHR, miss_shader_binding_table: StridedDeviceAddressRegionKHR, hit_shader_binding_table: StridedDeviceAddressRegionKHR, callable_shader_binding_table: StridedDeviceAddressRegionKHR, width: u32, height: u32, depth: u32) {IO} unit from "volute_vk__cmd_trace_rays_khr";
+
+cmd_push_constants = extern Fn (command_buffer: CommandBuffer, layout: PipelineLayout, stage_flags: ShaderStageFlags, offset: u32, values: Span(u8)) {IO} unit from "volute_vk__cmd_push_constants";
+
+cmd_fill_buffer = extern Fn (command_buffer: CommandBuffer, dst_buffer: Buffer, dst_offset: u64, size: u64, data: u32) {IO} unit from "volute_vk__cmd_fill_buffer";
+
+cmd_set_cull_mode = extern Fn (command_buffer: CommandBuffer, cull_mode: CullModeFlags) {IO} unit from "volute_vk__cmd_set_cull_mode";
+
+create_fence = extern Fn (device: Device, create_info: FenceCreateInfo) {IO} Result(Fence, VkResult) from "volute_vk__create_fence";
+
+wait_for_fences = extern Fn (device: Device, fences: Span(Fence), wait_all: bool) {IO} Result(unit, VkResult) from "volute_vk__wait_for_fences";
+
+reset_fences = extern Fn (device: Device, fences: Span(Fence)) {IO} Result(unit, VkResult) from "volute_vk__reset_fences";
+
+get_physical_device_cooperative_matrix_properties_khr = extern Fn (physical_device: PhysicalDevice) Result(Span(CooperativeMatrixPropertiesKHR), VkResult) from "volute_vk__get_physical_device_cooperative_matrix_properties_khr";
 
 #
 # Memory

@@ -28,7 +28,7 @@ Common commands:
     -   Zed grammar pin (only after a parser PR lands on `main`; see [Changing the Parser](#changing-the-parser)):
         `bazelisk run //editors/zed:pin_grammar`
 -   **Manual Vulkan driver tests** (need a system Vulkan driver or Mesa lavapipe):
-    `bazelisk test //packages/vulkan:compute_test //packages/vulkan:picture_copied_test //packages/vulkan:picture_drawn_test`
+    `bazelisk test //packages/vulkan:compute_test //packages/vulkan:fences_test //packages/vulkan:picture_copied_test //packages/vulkan:picture_drawn_test`
     (and `//packages/vulkan:picture_traced_test` where `VK_KHR_ray_tracing_pipeline` is available), and
     `bazelisk test //packages/graph_vulkan:numbers_test //packages/graph_vulkan:picture_test`.
 -   **Generate fuzz tests:** `bazelisk run //tests:fuzz -- tests/programs/fuzz SEED ROUNDS`
@@ -123,8 +123,8 @@ library (the prelude and `std`), and the packages listed in its `deps`:
 -   `packages/vulkan` (`//packages/vulkan`, docs in `doc/vulkan.md`) — Vulkan C API bindings generated from Khronos
     `vk.xml` by a Volute program (`generate.volute`, driven by `generate.py` via `//packages/vulkan:generate`), C
     bridge (`bridge.c`, `bridge.h`, generated `commands.c` over `@volk` and `@vulkan_headers`), driverless registry
-    test (`values_test`), and GPU apps (`compute`, `picture_copied`, `picture_drawn`, `picture_traced` with SPIR-V
-    shaders under `app/shaders/`).
+    test (`values_test`), driver test of what a fence holds (`fences_test`), and GPU apps (`compute`,
+    `picture_copied`, `picture_drawn`, `picture_traced` with SPIR-V shaders under `app/shaders/`).
 
 ### Tree-sitter Grammar (`tree-sitter-volute/`)
 

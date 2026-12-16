@@ -59,7 +59,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends libvulkan1 mesa-vulkan-drivers vulkan-tools vulkan-validationlayers
-          bazelisk test //packages/vulkan:compute_test //packages/vulkan:picture_copied_test //packages/vulkan:picture_drawn_test
+          bazelisk test //packages/vulkan:compute_test //packages/vulkan:fences_test //packages/vulkan:picture_copied_test //packages/vulkan:picture_drawn_test
           # The layer prints what it finds on stdout, which a test compares with its .out.
           bazelisk test --test_env=VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation //packages/graph_vulkan:numbers_test //packages/graph_vulkan:picture_test
           # Rays are traced where this Mesa has them.

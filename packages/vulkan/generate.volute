@@ -94,6 +94,13 @@ bound = [
   "vkCreateRayTracingPipelinesKHR",
   "vkGetRayTracingShaderGroupHandlesKHR",
   "vkCmdTraceRaysKHR",
+  "vkCmdPushConstants",
+  "vkCmdFillBuffer",
+  "vkCmdSetCullMode",
+  "vkCreateFence",
+  "vkWaitForFences",
+  "vkResetFences",
+  "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR",
 ];
 
 # Those that only read what cannot change, and so have no effect.
@@ -107,6 +114,7 @@ pure = [
   "vkGetImageMemoryRequirements",
   "vkGetAccelerationStructureBuildSizesKHR",
   "vkGetDeviceQueue",
+  "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR",
 ];
 
 # The structs that are bound of those that go in another's `pNext`. The
@@ -118,8 +126,16 @@ chained = [
   "VkPhysicalDeviceAccelerationStructureFeaturesKHR",
   "VkPhysicalDeviceRayTracingPipelineFeaturesKHR",
   "VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR",
+  "VkPhysicalDeviceDescriptorIndexingFeatures",
+  "VkPhysicalDeviceScalarBlockLayoutFeatures",
+  "VkPhysicalDevice16BitStorageFeatures",
+  "VkPhysicalDeviceShaderFloat16Int8Features",
+  "VkPhysicalDeviceVulkanMemoryModelFeatures",
+  "VkPhysicalDeviceCooperativeMatrixFeaturesKHR",
+  "VkPhysicalDeviceShaderBfloat16FeaturesKHR",
   "VkPhysicalDeviceAccelerationStructurePropertiesKHR",
   "VkPhysicalDeviceRayTracingPipelinePropertiesKHR",
+  "VkPhysicalDeviceSubgroupProperties",
   "VkPipelineRenderingCreateInfo",
   "VkMemoryAllocateFlagsInfo",
   "VkWriteDescriptorSetAccelerationStructureKHR",
@@ -143,7 +159,13 @@ is_written_count (field: Field) bool = field.owner == "VkWriteDescriptorSet" and
 # descriptor of a storage image has no sampler, and one of a sampler no view.
 may_be_left_out (owner: Text, c_name: Text) bool = owner == "VkDescriptorImageInfo" and (c_name == "sampler" or c_name == "imageView");
 
-# How a handle is destroyed, where it is not by `vkDestroy…(device, handle, NULL)`.
+# What a parameter is always given, as an `sType` is: a wait for fences waits
+# until they are signalled, since `VK_TIMEOUT`, a second success, is not
+# reported.
+always_given (owner: Text, c_name: Text) Text = if (owner == "vkWaitForFences" and c_name == "timeout") "UINT64_MAX" else "";
+
+# How a handle is destroyed, where it is not by `vkDestroy…(device, handle,
+# NULL)`. A fence that is not signalled may be in a submit that has not run.
 destroyed (handle: Text) Text =
   if (handle == "VkInstance")
     "vkDestroyInstance(HANDLE(VkInstance, object), NULL);"
@@ -153,6 +175,8 @@ destroyed (handle: Text) Text =
     "vkDeviceWaitIdle(HANDLE(VkDevice, object));\n    vkDestroyDevice(HANDLE(VkDevice, object), NULL);"
   else if (handle == "VkQueue")
     "vkQueueWaitIdle(HANDLE(VkQueue, object));"
+  else if (handle == "VkFence")
+    "if (vkGetFenceStatus(DEVICE(object), HANDLE(VkFence, object)) == VK_NOT_READY) vkDeviceWaitIdle(DEVICE(object));\n    vkDestroyFence(DEVICE(object), HANDLE(VkFence, object), NULL);"
   else if (handle == "VkDeviceMemory")
     "vkFreeMemory(DEVICE(object), HANDLE(VkDeviceMemory, object), NULL);"
   else if (handle == "VkDescriptorSet")
@@ -173,8 +197,15 @@ before (command: Text) Text =
   else
     "";
 
-# What it does once Vulkan has done it.
-after (command: Text) Text = if (command == "vkQueueWaitIdle") "    object_release_held(queue, 1);\n" else "";
+# What it does once Vulkan has done it: a queue that has run what it was
+# handed, and a fence that is reset, let go of it.
+after (command: Text) Text =
+  if (command == "vkQueueWaitIdle")
+    "    object_release_held(queue, 1);\n"
+  else if (command == "vkResetFences")
+    "    for (size_t i = 0; i < fences->len; ++i) object_release_held(object_at(fences, i), 1);\n"
+  else
+    "";
 
 # What it does with the `object` of what Vulkan `made`.
 on_made (command: Text) Text =
@@ -185,16 +216,18 @@ on_made (command: Text) Text =
   else
     "";
 
-# The argument that holds the handles a command is handed, by its place: a
-# command buffer what is bound in it, a queue what it is to run, and a buffer
-# its memory.
-holder (command: Text) Option(usize) =
-  if (starts_with(command, "vkCmd") or starts_with(command, "vkQueueSubmit"))
-    Option(usize).Some { value = 0 }
-  else if (starts_with(command, "vkBind") and ends_with(command, "Memory"))
-    Option(usize).Some { value = 1 }
+# What holds the handles a command is handed: a command buffer what is bound
+# in it, a buffer its memory, and the fence of a submit what the queue is to
+# run, or the queue where the submit has no fence.
+holder (command: Command) Text =
+  if (starts_with(command.c_name, "vkQueueSubmit"))
+    "fence ? fence : queue"
+  else if (starts_with(command.c_name, "vkCmd"))
+    field_name(list.at(command.params, 0))
+  else if (starts_with(command.c_name, "vkBind") and ends_with(command.c_name, "Memory"))
+    field_name(list.at(command.params, 1))
   else
-    Option(usize).None;
+    "";
 
 # The member of a record that holds the other handles in it: a descriptor set
 # what is written to it, and an acceleration structure what it is built from.
@@ -384,7 +417,7 @@ Field = struct {
   divisor: Text,
   is_terminated: bool,
   is_optional: bool,
-  # The `sType` that says which record this is, on that member.
+  # What it is always given: on `sType`, what says which record this is.
   values: Text,
   # On a union, the member that says which of its members is meant, and on a
   # member of a union, what that one is when this is meant.
@@ -409,7 +442,7 @@ field_of (owner: Text, node: xml.Node) Field = (
     divisor = trimmed(text.after(counted, "/")),
     is_terminated = contains(len, "null-terminated"),
     is_optional = starts_with(attr(node, "optional"), "true") or may_be_left_out(owner, inner(node, "name")),
-    values = attr(node, "values"),
+    values = if (attr(node, "values") == "") always_given(owner, inner(node, "name")) else attr(node, "values"),
     selector = attr(node, "selector"),
     selection = attr(node, "selection"),
   }
@@ -496,14 +529,14 @@ Shape = enum {
   Bytes,
   Array { element: Arc(Shape) },
   Fixed { element: Arc(Shape), length: Text },
-  # `sType`, a count that a span has, what the case of a union says, and what
-  # is for a render pass.
+  # What is always given, as `sType` is, a count that a span has, what the
+  # case of a union says, and what is for a render pass.
   Skipped,
   Unbound,
 };
 
 shape_of (registry: Registry, field: Field, siblings: List(Field)) Shape =
-  if (field.c_name == "sType" or counts(field, siblings) or selects(field, siblings) or is_of_render_pass(field))
+  if (field.values != "" or counts(field, siblings) or selects(field, siblings) or is_of_render_pass(field))
     Shape.Skipped
   else if (field.c_name == "pNext")
     (if (is_chain(registry, field)) Shape.Chain { name = field.owner } else Shape.Skipped)
@@ -1154,18 +1187,12 @@ command_text (registry: Registry, command: Command) Text = (
   taken = list.keep(inputs, lambda (param: Field) => is_bound(shape_of(registry, param, inputs)));
   params = separated(taken, lambda (param: Field) => fmt("{}: {}", field_name(param), volute_type(shape_of(registry, param, inputs))));
   made = made_type(registry, command);
-  if (command.returns != "VkResult") fmt(
+  fmt(
     "{} = extern Fn ({}){} {} from \"volute_vk__{}\";\n\n",
     command.name,
     params,
     if (is_in(list.of(array.span(pure)), command.c_name)) "" else " {IO}",
-    made,
-    command.name,
-  ) else fmt(
-    "{} = extern Fn ({}) {{IO}} Result({}, VkResult) from \"volute_vk__{}\";\n\n",
-    command.name,
-    params,
-    made,
+    if (command.returns == "VkResult") fmt("Result({}, VkResult)", made) else made,
     command.name,
   )
 );
@@ -1275,7 +1302,7 @@ struct_code (registry: Registry, record: Text, is_taken: bool, is_given: bool) T
         record,
         bare,
         if (holding.c_name == "") "" else "    size_t noted = call->noted_count;\n",
-        each(list.keep(all, lambda (member: Field) => member.values != ""), lambda (member: Field) => fmt("    out->{} = {};\n", member.c_name, member.values)),
+        stamp(all, "out->"),
         each(
           kept_members,
           lambda (member: Field) => taken_code(
@@ -1592,6 +1619,7 @@ command_code (registry: Registry, command: Command) Text = (
   taken = list.keep(inputs, lambda (param: Field) => is_bound(shape_of(registry, param, inputs)));
   output = output_of(registry, command.params);
   fails = command.returns == "VkResult";
+  handles_holder = holder(command);
   text.join(
     [
       fmt(
@@ -1612,6 +1640,7 @@ command_code (registry: Registry, command: Command) Text = (
         ),
       ),
       each(inputs, lambda (param: Field) => fmt("    {} vk_{} = {{0}};\n", param.declared, param.c_name)),
+      stamp(inputs, "vk_"),
       each(
         taken,
         lambda (param: Field) => taken_code(
@@ -1627,10 +1656,7 @@ command_code (registry: Registry, command: Command) Text = (
       ),
       before(command.c_name),
       output_code(registry, command, output, fails),
-      match (holder(command.c_name)) {
-        Option(usize).Some { value } => fmt("    hold_noted(call, {}, 0);\n", field_name(list.at(command.params, value))),
-        Option(usize).None => "",
-      },
+      if (handles_holder == "") "" else fmt("    hold_noted(call, {}, 0);\n", handles_holder),
       after(command.c_name),
       "    call_end(call);\n",
       if (returned(command) != "" or (!fails and makes_one_handle(registry, command))) "    return given;\n" else "",
@@ -1726,8 +1752,8 @@ output_code (registry: Registry, command: Command, output: Output, fails: bool) 
   Output.One { made } =>
     if (!is_handle(registry, made.type)) text.join(
       [
-        fmt("    {} made;\n    memset(&made, 0, sizeof made);\n{}", made.type, stamp(registry, made.type, "made")),
-        if (command.link == "") "" else fmt("    {} link;\n    memset(&link, 0, sizeof link);\n{}    made.pNext = &link;\n", command.link, stamp(registry, command.link, "link")),
+        fmt("    {} made;\n    memset(&made, 0, sizeof made);\n{}", made.type, stamp(members(registry, made.type), "made.")),
+        if (command.link == "") "" else fmt("    {} link;\n    memset(&link, 0, sizeof link);\n{}    made.pNext = &link;\n", command.link, stamp(members(registry, command.link), "link.")),
         fmt(
           "    {};\n    from_{}(out, &{});\n",
           call_text(command, output, "&made", ""),
@@ -1760,14 +1786,16 @@ output_code (registry: Registry, command: Command, output: Output, fails: bool) 
     [
       fmt("    uint32_t count = 0;\n    {} *made = NULL;\n", made.type),
       if (fails) fmt(
-        "    VkResult result;\n    do {{\n        result = {};\n        if (result < 0) break;\n        made = call_allocate(call, count, sizeof *made);\n        result = {};\n    }} while (result == VK_INCOMPLETE);\n{} else {{\n        out->ok.tag = VOLUTE_OK;\n{}    }}\n",
+        "    VkResult result;\n    do {{\n        result = {};\n        if (result < 0) break;\n        made = call_allocate(call, count, sizeof *made);\n{}        result = {};\n    }} while (result == VK_INCOMPLETE);\n{} else {{\n        out->ok.tag = VOLUTE_OK;\n{}    }}\n",
         call_text(command, output, "NULL", "&count"),
+        indented(stamp_each(registry, made.type)),
         call_text(command, output, "made", "&count"),
         failed,
         counted_code(registry, command, made, "&out->ok.value"),
       ) else fmt(
-        "    {};\n    made = call_allocate(call, count, sizeof *made);\n    {};\n    {{\n{}    }}\n",
+        "    {};\n    made = call_allocate(call, count, sizeof *made);\n{}    {};\n    {{\n{}    }}\n",
         call_text(command, output, "NULL", "&count"),
+        stamp_each(registry, made.type),
         call_text(command, output, "made", "&count"),
         counted_code(registry, command, made, "out"),
       ),
@@ -1775,11 +1803,15 @@ output_code (registry: Registry, command: Command, output: Output, fails: bool) 
   ),
 };
 
-# The lines that write what says which record `variable` is.
-stamp (registry: Registry, record: Text, variable: Text) Text = each(
-  list.keep(members(registry, record), lambda (member: Field) => member.values != ""),
-  lambda (member: Field) => fmt("    {}.{} = {};\n", variable, member.c_name, member.values),
+# The lines that write what each of `fields` is always given, to `target`
+# and its name.
+stamp (fields: List(Field), target: Text) Text = each(
+  list.keep(fields, lambda (field: Field) => field.values != ""),
+  lambda (field: Field) => fmt("    {}{} = {};\n", target, field.c_name, field.values),
 );
+
+# The same, of each of the `count` records that `made` points to.
+stamp_each (registry: Registry, record: Text) Text = stamp(members(registry, record), "for (uint32_t i = 0; i < count; ++i) made[i].");
 
 # What the C of a command writes where Vulkan's `result` is an error: the
 # `Err` of a `Result`.

@@ -50,6 +50,8 @@ void object_hold(Object *object, Object *held);
 /* Let go of what `object` holds, from the one at `first` on. */
 void object_release_held(Object *object, size_t first);
 void object_release(void *object);
+/* The object of the handle at `index` in a span of handles. */
+Object *object_at(const VoluteSpan *handles, size_t index);
 
 /* A handle as an extern returns one alone, and as one is in a struct or a span. */
 VoluteHostRef handle_of(Object *object);
