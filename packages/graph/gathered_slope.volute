@@ -1,0 +1,15 @@
+# A gather passes no slope back until a scatter that adds exists: `grad`
+# through one ends the program.
+
+import {
+  graph
+  graph.grad { grad }
+  std.span
+}
+
+main () {IO} = (
+  x = graph.param(f32, 0, array.span([the(usize, 3)]));
+  at = graph.constant(array.span([the(u32, 2), 0]), array.span([the(usize, 2)]));
+  _ = grad(graph.sum_all(graph.gather(x, span.only(at))), x);
+  print("a slope through a gather\n")
+);

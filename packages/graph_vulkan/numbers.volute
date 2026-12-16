@@ -54,6 +54,12 @@ main () {IO} = (
   network = program.of(array.span([loss.node, slopes[0].node]));
   weights = graph.tensor(array.span([the(f32, 0.2), -0.3, 0.4, 0.1, -0.5, 0.25]), array.span([the(usize, 3), 2]));
   print(fmt("{}\n", agree(gpu, network, array.span([given[0], weights]), 0.0001)));
+  # Numbers read where others say, each place clamped into its axis, a
+  # shift, and the least along an axis.
+  rows = graph.constant(array.span([the(u32, 4294967295), 1, 5]), array.span([the(usize, 3), 1]));
+  columns = graph.constant(array.span([the(u32, 2), 0, 9]), array.span([the(usize, 3)]));
+  gathers = program.of(array.span([graph.gather(a, array.span([rows, columns])).node, graph.shifted(a, 1, -1).node, graph.min(a, 1).node]));
+  print(fmt("{} {}\n", shown(on_gpu(gpu, gathers, given)[0]), agree(gpu, gathers, given, 0.0)));
   # Numbers that are not `f32` are moved, on the host as on a GPU.
   u = graph.param(u32, 0, two_by_three);
   moved = program.of(span.only(graph.reshape(graph.t(u), array.span([the(usize, 6)])).node));
@@ -96,6 +102,10 @@ main () {IO} = (
     ),
   );
   print(fmt("fields: {}\n", alike(gpu, fields, words, exactly)));
+  # A field of the structs gathered reads that field alone, of its own kind.
+  near = graph.gather(hits, span.only(graph.constant(array.span([the(u32, 2), 0, 7, 4294967295]), array.span([the(usize, 4)]))));
+  gathered = program.of(array.span([graph.field(u32, near, "triangle").node, (graph.field(f32, near, "v") - graph.field(f32, near, "t")).node]));
+  print(fmt("gathered fields: {}\n", alike(gpu, gathered, words, exactly)));
   # Every function of each kind, as the host works it out: exactly, though
   # what is no number may have other bits; a quotient within 3 units in the
   # last place, a root within 5, and the rest within a thousandth.

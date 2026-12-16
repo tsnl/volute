@@ -51,6 +51,23 @@ volute_test(
     deps = [":graph"],
 )
 
+# Numbers read where others say, clamped into their axes, and shifted; a
+# field of a gather reads the field alone; the least along an axis, and the
+# slopes of a least number and of a place.
+volute_test(
+    name = "gathers_test",
+    src = "gathers.volute",
+    out = "gathers.out",
+    deps = [":graph"],
+)
+
+# `grad` through a gather ends the program.
+volute_test(
+    name = "gathered_slope_test",
+    src = "gathered_slope.volute",
+    deps = [":graph"],
+)
+
 # Each function of numbers of each kind gives on the host what Volute's
 # operators do, and what shader's table defines where a GPU does not.
 volute_test(

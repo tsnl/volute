@@ -3,10 +3,12 @@
 [2, 2, 2]: 4 5 10 11 3 1 2 3
 true
 true
+[3, 3]: 3 1 3 6 4 6 6 4 6 true
 [6]: 1 4 2 4000000000 3 6 true
 true
 places: true
 fields: true
+gathered fields: true
 exactly: true true true
 nearly: true true true
 packed: true in 2 steps
