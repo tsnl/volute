@@ -142,12 +142,15 @@ library (the prelude and `std`), and the packages listed in its `deps`:
     drawn through `Pipelines`, which makes each pipeline once, and a scene's textures made by `graph_vulkan.textures`
     in one set of 4096, which `graph_vulkan.sampling` binds for an operator to sample.
 -   `packages/shader` (`//packages/shader`, docs in `doc/shader.md`) — shaders as values: the graph of what a GPU
-    program works out, built by the host as it runs: its nodes in `shader.nodes`, the table of functions of numbers
-    in `shader.functions`, the varyings that a vertex stage gives a fragment stage in `shader.link`, a region for
-    each value in `shader.schedule`, and a scheduled compute, vertex or fragment stage written as SPIR-V by
-    `shader.spirv` (manual GPU tests `written_test`, which checks doc/shader.md's kernels with `spirv_check`,
-    `compute_test`, which runs them through `graph_vulkan`, `square_test`, which squares numbers as `vulkan`'s GLSL
-    kernel did, and `raster_test`, which draws a G-buffer of four targets through `graph_vulkan.raster`).
+    program works out, built by the host as it runs, with workgroup memory in phases, atomics and subgroup
+    operations: its nodes in `shader.nodes`, the table of functions of numbers in `shader.functions`, the varyings
+    that a vertex stage gives a fragment stage in `shader.link`, a region for each value in `shader.schedule`, which
+    also walks workgroup memory's phases (`phases_test`), and a scheduled compute, vertex or fragment stage written
+    as SPIR-V by `shader.spirv` (manual GPU tests `written_test`, which checks doc/shader.md's kernels with
+    `spirv_check`, `compute_test`, which runs the first through `graph_vulkan`, `workgroups_test`, which sums, scans,
+    counts by atomics and votes across subgroups on 65,536 numbers in subgroups of the device's size,
+    `square_test`, which squares numbers as `vulkan`'s GLSL kernel did, and `raster_test`, which draws a G-buffer of
+    four targets through `graph_vulkan.raster`).
 -   `packages/images` (`//packages/images`) — reads and writes pictures over `stb_image` and `stb_image_write`, and
     makes their mip levels over `stb_image_resize2` (`codecs.c`, `@stb`).
 -   `packages/bcn` (`//packages/bcn`) — encodes pictures as BC1, BC3, BC4 and BC5 blocks over `stb_dxt`

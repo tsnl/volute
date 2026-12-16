@@ -489,9 +489,16 @@ region_at (offset: u64, level: u32, extent: vulkan.Extent3D) vulkan.BufferImageC
 };
 
 # A stage of a pipeline that runs the SPIR-V `code` from its `main`.
-shader_stage (gpu: Gpu, stage: vulkan.ShaderStageFlags, code: Span(u32)) {IO} vulkan.PipelineShaderStageCreateInfo = vulkan.PipelineShaderStageCreateInfo {
-  next = vulkan.absent(),
-  flags = vulkan.none(),
+shader_stage (gpu: Gpu, stage: vulkan.ShaderStageFlags, code: Span(u32), subgroups: Option(Subgroups)) {IO} vulkan.PipelineShaderStageCreateInfo = vulkan.PipelineShaderStageCreateInfo {
+  next = match (subgroups) {
+    Option(Subgroups).Some { value } => vulkan.only(
+      vulkan.PipelineShaderStageCreateInfoNext.PipelineShaderStageRequiredSubgroupSizeCreateInfo {
+        it = vulkan.PipelineShaderStageRequiredSubgroupSizeCreateInfo { required_subgroup_size = value.size },
+      },
+    ),
+    Option(Subgroups).None => vulkan.absent(),
+  },
+  flags = if (option.is_some(subgroups)) vulkan.pipeline_shader_stage_create_require_full_subgroups else vulkan.none(),
   stage = stage,
   module = Option(vulkan.ShaderModule).Some {
     value = check(vulkan.create_shader_module(gpu.device, vulkan.ShaderModuleCreateInfo { flags = vulkan.none(), code = code })),
@@ -870,7 +877,8 @@ pipeline_for (gpu: Gpu, pipelines: Pipelines, stages: Span(Shader)) {IO} Result(
 made (gpu: Gpu, pipelines: Pipelines, stages: Span(Shader), modules: Span(Span(u32))) {IO} Found = (
   pipeline = match (stages[span.len(stages) - 1].stage) {
     Stage.Fragment { formats, tested } => drawing_pipeline(gpu, pipelines.layout, modules, formats, tested),
-    _ => compute_pipeline(gpu, pipelines.layout, modules[0]),
+    Stage.Compute { subgroups } => compute_pipeline(gpu, pipelines.layout, modules[0], subgroups),
+    Stage.Vertex => trap(),
   };
   Found {
     pipelines = Pipelines {
@@ -890,14 +898,14 @@ bind_point_of (last: Stage) vulkan.PipelineBindPoint = match (last) {
   _ => vulkan.pipeline_bind_point_compute,
 };
 
-compute_pipeline (gpu: Gpu, layout: vulkan.PipelineLayout, words: Span(u32)) {IO} vulkan.Pipeline = check(
+compute_pipeline (gpu: Gpu, layout: vulkan.PipelineLayout, words: Span(u32), subgroups: Option(Subgroups)) {IO} vulkan.Pipeline = check(
   vulkan.create_compute_pipelines(
     gpu.device,
     Option(vulkan.PipelineCache).None,
     vulkan.only(
       vulkan.ComputePipelineCreateInfo {
         flags = vulkan.none(),
-        stage = shader_stage(gpu, vulkan.shader_stage_compute, words),
+        stage = shader_stage(gpu, vulkan.shader_stage_compute, words, subgroups),
         layout = Option(vulkan.PipelineLayout).Some { value = layout },
         base_pipeline_handle = Option(vulkan.Pipeline).None,
         base_pipeline_index = -1,
@@ -929,7 +937,9 @@ drawing_pipeline (gpu: Gpu, layout: vulkan.PipelineLayout, modules: Span(Span(u3
         ),
         flags = vulkan.none(),
         stage_count = 2,
-        stages = array.span([shader_stage(gpu, vulkan.shader_stage_vertex, modules[0]), shader_stage(gpu, vulkan.shader_stage_fragment, modules[1])]),
+        stages = array.span(
+          [shader_stage(gpu, vulkan.shader_stage_vertex, modules[0], Option(Subgroups).None), shader_stage(gpu, vulkan.shader_stage_fragment, modules[1], Option(Subgroups).None)],
+        ),
         vertex_input_state = vulkan.only(
           vulkan.PipelineVertexInputStateCreateInfo {
             flags = vulkan.none(),
@@ -1072,23 +1082,43 @@ layouts_allowed (physical_device: vulkan.PhysicalDevice) Result(unit, Text) = (
 floats_kept (physical_device: vulkan.PhysicalDevice) Option(Text) = if (vulkan.get_physical_device_float_controls_properties(physical_device).shader_signed_zero_inf_nan_preserve_float_32) Option(Text).None else Option(Text).Some { value = "the device does not keep the signed zeros, infinities and NaN of f32 (shaderSignedZeroInfNanPreserveFloat32)" };
 
 # What a pipeline's stages need of the device: a workgroup no larger than it
-# allows, and no more targets than it draws into at once.
+# allows, with no more workgroup memory than it has, in subgroups that it
+# runs; and no more targets than it draws into at once.
 stages_allowed (physical_device: vulkan.PhysicalDevice, stages: Span(Shader)) Result(unit, Text) = (
   limits = vulkan.get_physical_device_properties(physical_device).limits;
-  allowed(flat(span.map(stages, lambda (it: Shader) => stage_limits(limits, it.stage))))
+  control = vulkan.get_physical_device_subgroup_size_control_properties(physical_device);
+  allowed(flat(span.map(stages, lambda (it: Shader) => stage_limits(limits, control, it.stage))))
 );
 
-stage_limits (limits: vulkan.PhysicalDeviceLimits, stage: Stage) Span(Option(Text)) = match (stage) {
-  Stage.Compute { size } => array.span(
-    [
-      past("invocations across a workgroup", size[0], "maxComputeWorkGroupSize[0]", limits.max_compute_work_group_size[0]),
-      past("invocations down a workgroup", size[1], "maxComputeWorkGroupSize[1]", limits.max_compute_work_group_size[1]),
-      past("invocations in a workgroup", size[0] * size[1], "maxComputeWorkGroupInvocations", limits.max_compute_work_group_invocations),
-    ],
+stage_limits (limits: vulkan.PhysicalDeviceLimits, control: vulkan.PhysicalDeviceSubgroupSizeControlProperties, stage: Stage) Span(Option(Text)) = match (stage) {
+  Stage.Compute { size, subgroups, shared_bytes } => span.appended(
+    array.span(
+      [
+        past("invocations across a workgroup", size[0], "maxComputeWorkGroupSize[0]", limits.max_compute_work_group_size[0]),
+        past("invocations down a workgroup", size[1], "maxComputeWorkGroupSize[1]", limits.max_compute_work_group_size[1]),
+        past("invocations in a workgroup", size[0] * size[1], "maxComputeWorkGroupInvocations", limits.max_compute_work_group_invocations),
+        past("bytes of workgroup memory", shared_bytes, "maxComputeSharedMemorySize", limits.max_compute_shared_memory_size),
+      ],
+    ),
+    match (subgroups) {
+      Option(Subgroups).Some { value } => subgroup_limits(control, size, value.size),
+      Option(Subgroups).None => span.empty(),
+    },
   ),
   Stage.Vertex => span.empty(),
   Stage.Fragment { formats } => span.only(past("targets", u32(span.len(formats)), "maxColorAttachments", limits.max_color_attachments)),
 };
+
+# What a compute stage that asks for full subgroups of `size` needs: a size
+# that the device lets a compute stage ask for, workgroups a whole number of
+# subgroups across, and no more subgroups to a workgroup than it allows.
+subgroup_limits (control: vulkan.PhysicalDeviceSubgroupSizeControlProperties, workgroup: Arr(u32, 2), size: u32) Span(Option(Text)) = array.span(
+  [
+    if (size < control.min_subgroup_size or size > control.max_subgroup_size or !vulkan.has(control.required_subgroup_size_stages, vulkan.shader_stage_compute)) Option(Text).Some { value = fmt("subgroups of {}, which a compute stage of the device cannot ask for", size) } else Option(Text).None,
+    if (workgroup[0] % size != 0) Option(Text).Some { value = fmt("{} invocations across a workgroup, not a whole number of subgroups of {}", workgroup[0], size) } else Option(Text).None,
+    past("invocations in a workgroup", workgroup[0] * workgroup[1], fmt("maxComputeWorkgroupSubgroups subgroups of {}", size), size * control.max_compute_workgroup_subgroups),
+  ],
+);
 
 # No more workgroups than the device allows.
 groups_allowed (physical_device: vulkan.PhysicalDevice, groups: Arr(u32, 3)) Result(unit, Text) = (

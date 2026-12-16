@@ -1,0 +1,11 @@
+a get after a put, through a handle from before the barrier: a read of workgroup memory that was written since its last barrier
+a put after a get, through a handle from before the barrier: a put to workgroup memory that was read since its last barrier
+a put after an atomic: a put to workgroup memory that was updated since its last barrier
+arms that put and get: a read of workgroup memory that was written since its last barrier
+a loop's body that gets, then puts in its next round: a put to workgroup memory that was read since its last barrier
+a loop's body that ends with a barrier: built
+a loop that carries an array: built
+a loop that steps to another array: one of two workgroup arrays as one value
+two arrays given their phases at one barrier: built
+a phase at a state that is not a barrier's: a phase at a state that is not a barrier's
+a branch that gives one of two arrays: one of two workgroup arrays as one value

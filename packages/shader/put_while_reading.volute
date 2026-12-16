@@ -1,0 +1,22 @@
+# A put to a workgroup array that is being read: after a barrier to
+# `Reading`, its handle is a `Rep(Workgroup(u32, Reading))`, and `put` takes
+# a `Rep(Workgroup(u32, Writing))`, so this does not compile.
+
+import {
+  shader
+  shader { State, Rep, Invocation, Reading, Subgroups, field, constant, shared, put, synced }
+}
+
+main () = (
+  _ = shader.compute(
+    u32,
+    [64, 1],
+    Subgroups { size = 8 },
+    lambda (state: State, it: Rep(Invocation), _: Rep(u32)) => (
+      made = shared(state, u32, 64);
+      reading = synced(made.state, made.value, Reading);
+      put(reading.state, reading.value, field(it, "local_index"), constant(the(u32, 1))).state
+    ),
+  );
+  ()
+);

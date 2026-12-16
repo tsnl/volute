@@ -4,7 +4,7 @@ export { written }
 
 import {
   shader { Kind, Ty, Function, Op, Value, Node, Stage, look, carried_of, texture_count }
-  shader.nodes { kind_of, leaves_of, leaves_before }
+  shader.nodes { kind_of, leaves_of, leaves_before, size_of, kind_size }
   shader.schedule { Step, Scheduled }
   std.list
   std.list { List }
@@ -154,8 +154,6 @@ fresh (writer: Writer) Made = match (writer.module) {
     id = next,
   },
 };
-
-fresh_ids (writer: Writer, count: usize) Many = made_each(writer, count, lambda (it: Writer, _: usize) => fresh(it));
 
 named (writer: Writer, key: Text, id: u32) Writer = match (writer.module) {
   Module { next, declared, capabilities, interface, annotations, globals, variables, failure } => with_module(writer, Module { next = next, declared = map.put(declared, key, id), capabilities = capabilities, interface = interface, annotations = annotations, globals = globals, variables = variables, failure = failure }),
@@ -344,6 +342,13 @@ value_written (writer: Writer, it: Node, inputs: Span(Written)) Wrote = match (i
   Op.Derivative { axis } => leaf(derived(writer, it, inputs, axis)),
   Op.SampleAtLevel => leaf(sampled_at_level(writer, it, inputs)),
   Op.SampleByDerivatives => leaf(sampled_by_derivatives(writer, it, inputs)),
+  Op.Shared => leaves(made_per_leaf(writer, it.ty, lambda (so_far: Writer, _: usize, leaf: Ty) => workgroup_variable(so_far, leaf))),
+  Op.Phased => Wrote { writer = writer, written = inputs[1] },
+  Op.Barrier => no_leaves(barrier_written(writer)),
+  Op.Added => leaf(added(writer, it, inputs)),
+  Op.SubgroupSum { scan } => leaf(subgroup_summed(writer, it, inputs, scan)),
+  Op.Broadcast { lane } => leaf(broadcast_written(writer, it, inputs, lane)),
+  Op.Ballot => leaf(ballot_written(writer, it, inputs)),
   _ => no_leaves(writer),
 };
 
@@ -470,9 +475,7 @@ element_written (writer: Writer, it: Node, inputs: Span(Written)) Many = (
 
 # The one of `ids` at `at`, kept in a Function variable of an array of them.
 leaf_element (writer: Writer, ty: Ty, ids: Span(u32), at: u32) Made = (
-  leaf = type_of(writer, ty);
-  length = constant_of(leaf.writer, uint, u64(span.len(ids)));
-  kept = declaration(length.writer, fmt("array {} {}", leaf.id, length.id), lambda (so_far: Writer, id: u32) => global(so_far, ins(28, [id, leaf.id, length.id])));
+  kept = leaf_array(writer, ty, span.len(ids));
   pointer = pointer_to_id(kept.writer, 7, kept.id);
   variable = fresh(pointer.writer);
   made = op(local(variable.writer, ins(59, [pointer.id, variable.id, 7])), 80, kept.id, ids);
@@ -481,8 +484,20 @@ leaf_element (writer: Writer, ty: Ty, ids: Span(u32), at: u32) Made = (
   op_of(reached.writer, 61, ty, array.span([reached.id]))
 );
 
+# The type of an array of `count` of the leaf `ty`, which has no layout.
+leaf_array (writer: Writer, ty: Ty, count: usize) Made = (
+  leaf = type_of(writer, ty);
+  length = constant_of(leaf.writer, uint, u64(count));
+  declaration(length.writer, fmt("array {} {}", leaf.id, length.id), lambda (so_far: Writer, id: u32) => global(so_far, ins(28, [id, leaf.id, length.id])))
+);
+
 is_vector (ty: Ty) bool = match (ty) {
   Ty.Vector => true,
+  _ => false,
+};
+
+is_shared (ty: Ty) bool = match (ty) {
+  Ty.Shared => true,
   _ => false,
 };
 
@@ -492,12 +507,17 @@ is_leaf (ty: Ty) bool = match (ty) {
   _ => false,
 };
 
-# `yes` where the condition holds and `no` where it does not, a leaf at a time.
+# `yes` where the condition holds and `no` where it does not, a leaf at a
+# time: of workgroup arrays, the one that both are.
 selected (writer: Writer, it: Node, inputs: Span(Written)) Many = (
   yes = input_ids(writer, it, inputs, 0);
   no = input_ids(yes.writer, it, inputs, 1);
   condition = input_ids(no.writer, it, inputs, 2);
-  made_per_leaf(condition.writer, it.ty, lambda (so_far: Writer, index: usize, leaf: Ty) => op_of(so_far, 169, leaf, array.span([condition.ids[0], yes.ids[index], no.ids[index]])))
+  made_per_leaf(
+    condition.writer,
+    it.ty,
+    lambda (so_far: Writer, index: usize, leaf: Ty) => if (is_shared(leaf)) one_array(so_far, yes.ids[index], no.ids[index]) else op_of(so_far, 169, leaf, array.span([condition.ids[0], yes.ids[index], no.ids[index]])),
+  )
 );
 
 # How much a number changes from a pixel to the next along `axis`.
@@ -707,37 +727,49 @@ placed_of (ty: Ty, offset: usize) Span(Placed) = match (ty) {
   _ => span.empty(),
 };
 
-size_of (ty: Ty) usize = match (ty) {
-  Ty.Scalar { kind } => kind_size(kind),
-  Ty.Vector { kind, count } => count * kind_size(kind),
-  Ty.Array { element, count } => count * size_of(element[0]),
-  Ty.Struct { size } => size,
-  _ => 0,
-};
-
-kind_size (kind: Kind) usize = if (kind == Kind.U64) 8 else 4;
-
 u64_ty = Ty.Scalar { kind = Kind.U64 };
 
 # The leaves of the `T` that the load or read `it` reads: from the buffer
-# that its input `source` gives the address of, at the place after it.
+# that its input `source` gives the address of, or from the workgroup array
+# that it gives, at the place after it.
 loaded (writer: Writer, it: Node, inputs: Span(Written), source: usize) Many = (
-  buffer = input_ids(writer, it, inputs, source);
-  at = input_ids(buffer.writer, it, inputs, source + 1);
-  base = element_address(at.writer, buffer.ids[0], at.ids[0], size_of(it.ty));
-  placed = placed_of(it.ty, 0);
-  made_each(base.writer, span.len(placed), lambda (so_far: Writer, index: usize) => leaf_loaded(so_far, base.id, placed[index]))
+  memory = input_ids(writer, it, inputs, source);
+  at = input_ids(memory.writer, it, inputs, source + 1);
+  if (is_shared(look(it.inputs[source]).ty)) made_per_leaf(
+    at.writer,
+    it.ty,
+    lambda (so_far: Writer, index: usize, leaf: Ty) => (
+      pointer = workgroup_element(so_far, memory.ids[index], at.ids[0], leaf);
+      op_of(pointer.writer, 61, leaf, array.span([pointer.id, non_private]))
+    ),
+  ) else (
+    base = element_address(at.writer, memory.ids[0], at.ids[0], size_of(it.ty));
+    placed = placed_of(it.ty, 0);
+    made_each(base.writer, span.len(placed), lambda (so_far: Writer, index: usize) => leaf_loaded(so_far, base.id, placed[index]))
+  )
 );
 
 # What the store `it` stores, where it says.
 stored (writer: Writer, it: Node, inputs: Span(Written)) Writer = (
-  buffer = input_ids(writer, it, inputs, 1);
-  at = input_ids(buffer.writer, it, inputs, 2);
+  memory = input_ids(writer, it, inputs, 1);
+  at = input_ids(memory.writer, it, inputs, 2);
   value = input_ids(at.writer, it, inputs, 3);
   ty = look(it.inputs[3]).ty;
-  base = element_address(value.writer, buffer.ids[0], at.ids[0], size_of(ty));
-  placed = placed_of(ty, 0);
-  span.fold(span.build(span.len(placed), lambda (index: usize) => index), base.writer, lambda (so_far: Writer, index: usize) => leaf_stored(so_far, base.id, placed[index], value.ids[index]))
+  if (is_shared(look(it.inputs[1]).ty)) (
+    types = leaves_of(ty);
+    span.fold(
+      span.build(span.len(types), lambda (index: usize) => index),
+      value.writer,
+      lambda (so_far: Writer, index: usize) => (
+        pointer = workgroup_element(so_far, memory.ids[index], at.ids[0], types[index]);
+        stmt(pointer.writer, 62, array.span([pointer.id, value.ids[index], non_private]))
+      ),
+    )
+  ) else (
+    base = element_address(value.writer, memory.ids[0], at.ids[0], size_of(ty));
+    placed = placed_of(ty, 0);
+    span.fold(span.build(span.len(placed), lambda (index: usize) => index), base.writer, lambda (so_far: Writer, index: usize) => leaf_stored(so_far, base.id, placed[index], value.ids[index]))
+  )
 );
 
 element_address (writer: Writer, raw: u32, at: u32, size: usize) Made = (
@@ -847,6 +879,92 @@ set_declared (writer: Writer, image: u32) Made = declaration(
     pointer = pointer_to_id(typed.writer, 0, typed.id);
     interfaced(annotated(global(pointer.writer, ins(59, [pointer.id, id, 0])), span.appended(ins(71, [id, 34, 0]), ins(71, [id, 33, 0]))), id)
   ),
+);
+
+#
+# Workgroup memory, atomics and subgroups
+#
+# A Workgroup variable of the array of a leaf that `shared` names, in the
+# entry point's interface: a workgroup array is one of each leaf of its
+# element.
+workgroup_variable (writer: Writer, shared: Ty) Made = match (shared) {
+  Ty.Shared { element, count } => (
+    kept = leaf_array(writer, element[0], count);
+    pointer = pointer_to_id(kept.writer, 4, kept.id);
+    variable = fresh(pointer.writer);
+    Made { writer = interfaced(global(variable.writer, ins(59, [pointer.id, variable.id, 4])), variable.id), id = variable.id }
+  ),
+  _ => trap(),
+};
+
+# A pointer to the element at `at` of the Workgroup variable `variable` of
+# an array of `ty`.
+workgroup_element (writer: Writer, variable: u32, at: u32, ty: Ty) Made = (
+  pointer = pointer_to(writer, 4, ty);
+  op(pointer.writer, 65, pointer.id, array.span([variable, at]))
+);
+
+# Of two leaves that are workgroup arrays, the one that both are: SPIR-V
+# does not choose between variables without `VariablePointers`.
+one_array (writer: Writer, a: u32, b: u32) Made = Made { writer = if (a == b) writer else failed(writer, "one of two workgroup arrays as one value"), id = a };
+
+# An access that other invocations see as the memory model orders it.
+non_private = the(u32, 32);
+
+# Each invocation of the workgroup waits for the others, and sees what they
+# put before: Workgroup scope, acquiring and releasing workgroup memory, made
+# available and visible.
+barrier_written (writer: Writer) Writer = (
+  workgroup = constant_of(writer, uint, 2);
+  semantics = constant_of(workgroup.writer, uint, 24840);
+  stmt(semantics.writer, 224, array.span([workgroup.id, workgroup.id, semantics.id]))
+);
+
+# The number before the addition `it`: in a workgroup array, relaxed at
+# Workgroup scope, which the barriers around it order; in a buffer, at Device
+# scope, acquiring and releasing what the dispatch writes, made available
+# and visible.
+added (writer: Writer, it: Node, inputs: Span(Written)) Made = (
+  memory = input_ids(writer, it, inputs, 1);
+  at = input_ids(memory.writer, it, inputs, 2);
+  value = input_ids(at.writer, it, inputs, 3);
+  if (is_shared(look(it.inputs[1]).ty))
+    atomic_added(workgroup_element(value.writer, memory.ids[0], at.ids[0], uint), value.ids[0], 2, 0)
+  else (
+    base = element_address(capable(value.writer, 5346), memory.ids[0], at.ids[0], 4);
+    atomic_added(leaf_pointer(base.writer, base.id, Placed { ty = uint, offset = 0 }), value.ids[0], 1, 24648)
+  )
+);
+
+atomic_added (pointer: Made, value: u32, scope: u64, semantics: u64) Made = (
+  scoped = constant_of(pointer.writer, uint, scope);
+  ordered = constant_of(scoped.writer, uint, semantics);
+  op_of(ordered.writer, 234, uint, array.span([pointer.id, scoped.id, ordered.id, value]))
+);
+
+# The sum across the subgroup, or the sums up to each: the group operation
+# `Reduce` (0) or `InclusiveScan` (1).
+subgroup_summed (writer: Writer, it: Node, inputs: Span(Written), scan: u32) Made = (
+  x = input_ids(writer, it, inputs, 0);
+  in_subgroup(x.writer, 63, if (kind_of(it.ty) == Kind.F32) 350 else 349, it.ty, array.span([scan, x.ids[0]]))
+);
+
+broadcast_written (writer: Writer, it: Node, inputs: Span(Written), lane: u32) Made = (
+  x = input_ids(writer, it, inputs, 0);
+  chosen = constant_of(x.writer, uint, u64(lane));
+  in_subgroup(chosen.writer, 64, 337, it.ty, array.span([x.ids[0], chosen.id]))
+);
+
+ballot_written (writer: Writer, it: Node, inputs: Span(Written)) Made = (
+  condition = input_ids(writer, it, inputs, 0);
+  in_subgroup(condition.writer, 64, 339, it.ty, span.only(condition.ids[0]))
+);
+
+# The instruction `opcode` of the capability `capability` across the
+# subgroup, of `operands` after its scope.
+in_subgroup (writer: Writer, capability: u32, opcode: u32, ty: Ty, operands: Span(u32)) Made = (
+  subgroup = constant_of(capable(writer, capability), uint, 3);
+  op_of(subgroup.writer, opcode, ty, span.appended(span.only(subgroup.id), operands))
 );
 
 #
@@ -1072,7 +1190,8 @@ demoted (writer: Writer, kept: Value) Writer =
 #
 # Branches and loops
 #
-# Each arm a block of its own; their values meet in an `OpPhi` a leaf.
+# Each arm a block of its own; their values meet in an `OpPhi` a leaf, but
+# a workgroup array, which both give.
 branch_written (writer: Writer, value: Value, then: Span(Step), otherwise: Span(Step)) Writer = (
   it = look(value);
   condition = value_ids(writer, it.inputs[0]);
@@ -1083,7 +1202,11 @@ branch_written (writer: Writer, value: Value, then: Span(Step), otherwise: Span(
   yes = arm_written(opened, then, it.inputs[3], merge.id);
   no = arm_written(labelled(scoped(yes.writer, writer.seen), no_label.id), otherwise, it.inputs[5], merge.id);
   joined = labelled(scoped(no.writer, writer.seen), merge.id);
-  phis = made_per_leaf(joined, it.ty, lambda (so_far: Writer, index: usize, leaf: Ty) => op_of(so_far, 245, leaf, array.span([yes.ids[index], yes.block, no.ids[index], no.block])));
+  phis = made_per_leaf(
+    joined,
+    it.ty,
+    lambda (so_far: Writer, index: usize, leaf: Ty) => if (is_shared(leaf)) one_array(so_far, yes.ids[index], no.ids[index]) else op_of(so_far, 245, leaf, array.span([yes.ids[index], yes.block, no.ids[index], no.block])),
+  );
   remembered(leaves(phis), value)
 );
 
@@ -1096,7 +1219,8 @@ arm_written (writer: Writer, steps: Span(Step), result: Value, merge: u32) Arm =
 );
 
 # A do-while loop: its header takes the start, or what the last step gave,
-# and the step's value is copied in the block that goes round again.
+# and the step's value is copied in the block that goes round again. A
+# workgroup array is the one it starts with, which each step must give.
 loop_written (writer: Writer, value: Value, body: Span(Step)) Writer = (
   it = look(value);
   start = value_ids(writer, it.inputs[1]);
@@ -1105,8 +1229,8 @@ loop_written (writer: Writer, value: Value, body: Span(Step)) Writer = (
   inner = fresh(header.writer);
   continuing = fresh(inner.writer);
   merge = fresh(continuing.writer);
-  carried = fresh_ids(merge.writer, span.len(types));
-  copied = fresh_ids(carried.writer, span.len(types));
+  carried = held_ids(merge.writer, types, start.ids);
+  copied = held_ids(carried.writer, types, start.ids);
   entered = labelled(stmt(copied.writer, 249, array.span([header.id])), header.id);
   phis = each_leaf(entered, types, lambda (so_far: Writer, index: usize, type: u32) => stmt(so_far, 245, array.span([type, carried.ids[index], start.ids[index], start.writer.block, copied.ids[index], continuing.id])));
   begun = labelled(stmt(stmt(phis, 246, array.span([merge.id, continuing.id, 0])), 249, array.span([inner.id])), inner.id);
@@ -1116,15 +1240,28 @@ loop_written (writer: Writer, value: Value, body: Span(Step)) Writer = (
   round = labelled(stmt(again.writer, 249, array.span([continuing.id])), continuing.id);
   copies = each_leaf(round, types, lambda (so_far: Writer, index: usize, type: u32) => stmt(so_far, 83, array.span([type, copied.ids[index], next.ids[index]])));
   ended = labelled(stmt(copies, 250, array.span([again.ids[0], header.id, merge.id])), merge.id);
-  remembered(Wrote { writer = scoped(ended, writer.seen), written = Written.Leaves { ids = copied.ids } }, value)
+  kept = span.fold(
+    span.build(span.len(types), lambda (index: usize) => index),
+    ended,
+    lambda (so_far: Writer, index: usize) => if (is_shared(types[index])) one_array(so_far, start.ids[index], next.ids[index]).writer else so_far,
+  );
+  remembered(Wrote { writer = scoped(kept, writer.seen), written = Written.Leaves { ids = copied.ids } }, value)
 );
 
-# `made` of each leaf type of `types` by its id, in order.
+# An id for each leaf of `types`: a fresh one, but of a workgroup array the
+# one of `start`.
+held_ids (writer: Writer, types: Span(Ty), start: Span(u32)) Many = made_each(writer, span.len(types), lambda (so_far: Writer, index: usize) => if (is_shared(types[index])) Made { writer = so_far, id = start[index] } else fresh(so_far));
+
+# `made` of each leaf type of `types` but a workgroup array, by its id, in
+# order.
 each_leaf (writer: Writer, types: Span(Ty), made: Fn (Writer, usize, u32) Writer) Writer = span.fold(
   span.build(span.len(types), lambda (index: usize) => index),
   writer,
-  lambda (so_far: Writer, index: usize) => (
-    typed = type_of(so_far, types[index]);
-    made(typed.writer, index, typed.id)
-  ),
+  lambda (so_far: Writer, index: usize) =>
+    if (is_shared(types[index]))
+      so_far
+    else (
+      typed = type_of(so_far, types[index]);
+      made(typed.writer, index, typed.id)
+    ),
 );

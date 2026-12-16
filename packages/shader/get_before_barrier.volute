@@ -1,0 +1,21 @@
+# A get from a workgroup array that is still being written, before a
+# barrier: until one, its handle is a `Rep(Workgroup(u32, Writing))`, and
+# `get` takes a `Rep(Workgroup(u32, Reading))`, so this does not compile.
+
+import {
+  shader
+  shader { State, Rep, Invocation, Subgroups, field, shared, get }
+}
+
+main () = (
+  _ = shader.compute(
+    u32,
+    [64, 1],
+    Subgroups { size = 8 },
+    lambda (state: State, it: Rep(Invocation), _: Rep(u32)) => (
+      made = shared(state, u32, 64);
+      get(made.state, made.value, field(it, "local_index")).state
+    ),
+  );
+  ()
+);

@@ -5,3 +5,8 @@ picked: valid
 functions: valid
 summed: valid
 square: valid
+workgroup sum: valid, in subgroups of 8
+scanned: valid, in subgroups of 8
+added back: valid
+counted: valid
+voted: valid, in subgroups of 8
