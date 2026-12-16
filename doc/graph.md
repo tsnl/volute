@@ -168,8 +168,8 @@ also turns on ray tracing, cooperative matrices and bfloat16 where the device
 lists them: a device without them opens all the same.
 `graph_vulkan.pipelines(gpu)` is the cache that pipelines are made in: one
 layout for every pipeline, of the texture set and 256 bytes of push constants,
-and the pipeline of each `shader.Shader` made so far, each made once
-(doc/shader.md). `graph_vulkan.compile(gpu, pipelines, program, operators)`
+and the pipeline of each compute stage, or vertex and fragment stage, of
+`shader` made so far, kept under its stages and made once (doc/shader.md). `graph_vulkan.compile(gpu, pipelines, program, operators)`
 makes a buffer on the GPU for each of the program's, each with a device
 address, and a *table* that holds, at each buffer's slot (its place among the
 program's buffers), the buffer's address and its count of words, as a
@@ -225,13 +225,17 @@ pass, built with `shader`, between kernels, and a second program compiled with
 the first's pipelines keeps the pass's.
 
 `graph_vulkan.raster` is such an operator: triangles drawn as a picture.
-`drawing(V, name, vertex, fragment)` is a `Drawing(V)`, a way of drawing
-corners that are `V`s with the two shaders, as SPIR-V, whose vertex shader
-takes the fields of a `V` as its inputs in order.
+A `Drawing(C, V)` is a way of drawing corners that are `C`s, with a name and
+two stages of `shader`: `placed` places a corner and gives the varyings, a
+`V`, that the pixels of its triangles are given interpolated, and `shaded`
+gives what such a pixel is. The vertex stage reads its own corner, the one
+that the order names at its vertex, from the words of the corners, so its
+pipeline has no vertex input.
 `drawn(how, corners, order, width, height)` is the picture, whose pixels are
 each a red, a green, a blue and an alpha, and `operator(how)` is how Vulkan
 draws it. It takes two passes, one that draws into an image and
 one that copies the image to the buffer of its value, and the host has no
-form for it. Its pipeline is made with the one layout each time it is
-recorded, until `shader` builds its stages (S3 in doc/renderer.md). Once
-drawn, the picture is numbers as any other.
+form for it. Its pipeline is made once among the recording's, as a kernel's
+is. `raster.drew` draws into a target of each of several formats, each copied
+into the value from an offset of its own, for an operator of a program's own.
+Once drawn, the picture is numbers as any other.
