@@ -1,0 +1,129 @@
+sums:
+%0 = entry 0
+%1 = input 0: {u32 at 0, u32 x 2 at 4, u32 at 12, u32 x 3 at 16, u32 at 28, u32 at 32, u32 at 36; 40 bytes}(%0)
+%2 = part 0(%1)
+%3 = pushed: {{u64 at 0, u32 at 8, empty at 12; 16 bytes} at 0, {u64 at 0, u32 at 8, empty at 12; 16 bytes} at 16, u32 at 32, f32 at 36; 40 bytes}
+%4 = part 1(%3)
+%5 = part 1(%4)
+%6 = lt(%2, %5)
+%7 = zero: {u32 at 0, f32 at 4; 8 bytes}
+%8 = with 0(%7, %2)
+%9 = f32 0
+%10 = with 1(%8, %9)
+%11 = u32 64
+%12 = part 0(%3)
+%13 = part 0(%12)
+%14 = u32 0
+%15 = part 1(%12)
+%16 = part 3(%3)
+%17 = f32 0.5
+%18 = mul(%16, %17)
+%19 = part 2(%3)
+%20 = loop(%0, %10)
+  %21 = top(%0, %10)
+  %22 = carried(%21)
+  %23 = part 0(%22)
+  %24 = add(%23, %11)
+  %25 = with 0(%22, %24)
+  %26 = part 1(%22)
+  %27 = lt(%23, %15)
+  %28 = select(%23, %14, %27)
+  %29 = load(%13, %28)
+  %30 = select(%29, %9, %27)
+  %31 = mul(%30, %18)
+  %32 = add(%26, %31)
+  %33 = with 1(%25, %32)
+  %34 = lt(%24, %19)
+  gives %21, %33, %34
+%35 = state of(%20)
+%36 = zero: empty
+%37 = branch(%6, %35)
+  %38 = arm 0(%6, %35)
+  %39 = part 0(%4)
+  %40 = part 1(%20)
+  %41 = store(%38, %39, %2, %40)
+  gives %41, %36
+  %42 = arm 1(%6, %35)
+  gives %42, %36
+%43 = state of(%37)
+
+arms:
+%0 = entry 0
+%1 = input 0: {u32 at 0, u32 x 2 at 4, u32 at 12, u32 x 3 at 16, u32 at 28, u32 at 32, u32 at 36; 40 bytes}(%0)
+%2 = part 0(%1)
+%3 = pushed: {{u64 at 0, u32 at 8, empty at 12; 16 bytes} at 0, {u64 at 0, u32 at 8, empty at 12; 16 bytes} at 16, u32 at 32, f32 at 36; 40 bytes}
+%4 = part 1(%3)
+%5 = part 1(%4)
+%6 = lt(%2, %5)
+%7 = zero: empty
+%8 = branch(%6, %0)
+  %9 = arm 0(%6, %0)
+  %10 = part 0(%4)
+  %11 = part 2(%3)
+  %12 = lt(%2, %11)
+  %13 = part 3(%3)
+  %14 = f32 2
+  %15 = mul(%13, %14)
+  %16 = branch(%12, %0)
+    %17 = arm 0(%12, %0)
+    %18 = f32 1
+    %19 = add(%15, %18)
+    gives %17, %19
+    %20 = arm 1(%12, %0)
+    %21 = part 0(%3)
+    %22 = part 0(%21)
+    %23 = u32 0
+    %24 = part 1(%21)
+    %25 = lt(%2, %24)
+    %26 = select(%2, %23, %25)
+    %27 = load(%22, %26)
+    %28 = f32 0
+    %29 = select(%27, %28, %25)
+    %30 = mul(%15, %29)
+    gives %20, %30
+  %31 = store(%9, %10, %2, %16)
+  gives %31, %7
+  %32 = arm 1(%6, %0)
+  gives %32, %7
+%33 = state of(%8)
+
+two branches on one condition from one state:
+%0 = entry 0
+%1 = input 0: {u32 at 0, u32 x 2 at 4, u32 at 12, u32 x 3 at 16, u32 at 28, u32 at 32, u32 at 36; 40 bytes}(%0)
+%2 = part 0(%1)
+%3 = pushed: {{u64 at 0, u32 at 8, empty at 12; 16 bytes} at 0, {u64 at 0, u32 at 8, empty at 12; 16 bytes} at 16, u32 at 32, f32 at 36; 40 bytes}
+%4 = part 1(%3)
+%5 = part 1(%4)
+%6 = lt(%2, %5)
+%7 = zero: empty
+%8 = branch(%6, %0)
+  %9 = arm 0(%6, %0)
+  %10 = part 0(%4)
+  %11 = part 2(%3)
+  %12 = lt(%2, %11)
+  %13 = branch(%12, %0)
+    %14 = arm 0(%12, %0)
+    %15 = part 3(%3)
+    gives %14, %15
+    %16 = arm 1(%12, %0)
+    %17 = f32 0
+    gives %16, %17
+  %18 = f32 1
+  %19 = branch(%12, %0)
+    %20 = arm 0(%12, %0)
+    %21 = part 3(%3)
+    %22 = add(%21, %18)
+    gives %20, %22
+    %23 = arm 1(%12, %0)
+    gives %23, %18
+  %24 = mul(%13, %19)
+  %25 = store(%9, %10, %2, %24)
+  gives %25, %7
+  %26 = arm 1(%6, %0)
+  gives %26, %7
+%27 = state of(%8)
+
+a loop and a store from one state: a state was used twice
+
+a store in an arm from the state before the branch: the effects of a region start from a state outside it
+

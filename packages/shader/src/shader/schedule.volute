@@ -1,0 +1,294 @@
+# Where and in what order a shader's values are worked out: its regions,
+# each a list of steps, every value after what it is made of, and its
+# effects in the order of the chain of states that they take.
+
+export { Step, Scheduled, scheduled, shown }
+
+import {
+  shader { Value, Op, Stage, Shader, look, entry_of, arm_of, top_of, carried_of }
+  shader.nodes { shown_line }
+  std.list
+  std.list { List }
+  std.map
+  std.map { Map }
+  std.option
+  std.span
+  std.text
+}
+
+#
+# Public API
+#
+# A value worked out where it is; or a branch or a loop, with the steps of
+# its arms or of its body.
+Step = enum {
+  Plain { value: Value },
+  If { value: Value, then: Span(Step), otherwise: Span(Step) },
+  Repeat { value: Value, body: Span(Step) },
+};
+
+Scheduled = struct { stage: Stage, steps: Span(Step) };
+
+# Each value in the region that needs it, after what it is made of. What a
+# loop's body needs that does not depend on where it starts is worked out
+# before the loop, and what both arms of a branch need before the branch,
+# but a load, and what is made of one, only where it is used. Effects follow
+# the chain of states from the stage's entry: a state that two effects take,
+# and an effect in a region that takes a state from outside it, are errors.
+scheduled (shader: Shader) Result(Scheduled, Text) = (
+  done = region(shader.results, span.only(entry_of(shader.stage).node), map.empty());
+  match (done.failure) {
+    Option(Text).Some { value } => Result(Scheduled, Text).Err { error = value },
+    Option(Text).None => Result(Scheduled, Text).Ok { value = Scheduled { stage = shader.stage, steps = done.steps } },
+  }
+);
+
+# The steps as text: a line for each value and for each state a region
+# starts from, a region's lines indented under its branch or loop, and what
+# it gives after them.
+shown (it: Scheduled) Text = (
+  entry = entry_of(it.stage).node;
+  done = steps_shown(numbered(Lines { numbers = map.empty(), next = 0, lines = list.empty(Text) }, entry, span.empty(), 0), it.steps, 0);
+  text.joined(list.to_span(list.reversed(done.lines)), "\n")
+);
+
+#
+# Regions
+#
+# A region's steps, and the first failure in it.
+Region = struct { steps: Span(Step), failure: Option(Text) };
+
+# A region inside a branch or a loop: what it gives, and the states and
+# values it starts from.
+Inner = struct { results: Span(Value), starts: Span(Value) };
+
+# What a region knows as it is walked: what is worked out before it, and what
+# it works out anyway, before its branches and loops ask it for more.
+Around = struct { outside: Map(Value, bool), anyway: Map(Value, bool) };
+
+# How far the walk of a region is: what is worked out so far, its steps last
+# first, the states its effects took, and the first failure.
+Walk = struct { seen: Map(Value, bool), steps: List(Step), taken: Map(Value, bool), failure: Option(Text) };
+
+# The steps of a region that gives `results`, from `starts`, after what
+# `outside` holds.
+region (results: Span(Value), starts: Span(Value), outside: Map(Value, bool)) Region = (
+  ready = span.fold(starts, outside, marked);
+  around = Around { outside = outside, anyway = span.fold(results, ready, reached) };
+  done = span.fold(
+    results,
+    Walk { seen = ready, steps = list.empty(Step), taken = map.empty(), failure = Option(Text).None },
+    lambda (walk: Walk, value: Value) => visited(around, walk, value),
+  );
+  Region { steps = list.to_span(list.reversed(done.steps)), failure = done.failure }
+);
+
+visited (around: Around, walk: Walk, value: Value) Walk =
+  if (map.has(walk.seen, value))
+    walk
+  else if (is_start(look(value).op))
+    failed(walk, "a state that a region starts from is used outside it")
+  else match (look(value).op) {
+    Op.Branch => with_regions(around, walk, value),
+    Op.Loop => with_regions(around, walk, value),
+    _ => taking(around, stepped(all_visited(around, walk, look(value).inputs), value, Step.Plain { value = value }), value),
+  };
+
+all_visited (around: Around, walk: Walk, values: Span(Value)) Walk = span.fold(values, walk, lambda (so_far: Walk, value: Value) => visited(around, so_far, value));
+
+# A branch or a loop, after what it takes from the region it is in and what
+# its own regions need that this one works out before it.
+with_regions (around: Around, walk: Walk, made: Value) Walk = (
+  outer = all_visited(around, walk, outer_of(made));
+  lifted = all_visited(around, outer, hoisted(around, outer.seen, made));
+  regions = span.map(inner_of(made), lambda (inner: Inner) => region(inner.results, inner.starts, lifted.seen));
+  checked = span.fold(regions, lifted, lambda (so_far: Walk, it: Region) => option.unwrap_or(option.map(it.failure, lambda (why: Text) => failed(so_far, why)), so_far));
+  step = match (look(made).op) {
+    Op.Loop => Step.Repeat { value = made, body = regions[0].steps },
+    _ => Step.If { value = made, then = regions[0].steps, otherwise = regions[1].steps },
+  };
+  taking(around, stepped(checked, made, step), made)
+);
+
+stepped (walk: Walk, value: Value, step: Step) Walk = Walk { seen = map.put(walk.seen, value, true), steps = list.cons(step, walk.steps), taken = walk.taken, failure = walk.failure };
+
+# The first failure is the one reported.
+failed (walk: Walk, why: Text) Walk = Walk { seen = walk.seen, steps = walk.steps, taken = walk.taken, failure = Option(Text).Some { value = option.unwrap_or(walk.failure, why) } };
+
+marked (so_far: Map(Value, bool), value: Value) Map(Value, bool) = map.put(so_far, value, true);
+
+# What a branch or a loop takes from the region it is in: a branch's
+# condition and state, a loop's state and start.
+outer_of (made: Value) Span(Value) = span.subspan(look(made).inputs, 0, 2);
+
+# The arms of a branch, or the body of a loop.
+inner_of (made: Value) Span(Inner) = (
+  inputs = look(made).inputs;
+  match (look(made).op) {
+    Op.Loop => span.only(Inner { results = span.subspan(inputs, 2, 3), starts = array.span([top_of(made), carried_of(made)]) }),
+    _ => array.span(
+      [
+        Inner { results = span.subspan(inputs, 2, 2), starts = span.only(arm_of(made, 0)) },
+        Inner { results = span.subspan(inputs, 4, 2), starts = span.only(arm_of(made, 1)) },
+      ],
+    ),
+  }
+);
+
+# `so_far` with `value` and what it is made of in its region: of a branch or
+# a loop, only what it takes from the region.
+reached (so_far: Map(Value, bool), value: Value) Map(Value, bool) =
+  if (map.has(so_far, value))
+    so_far
+  else span.fold(
+    match (look(value).op) {
+      Op.Branch => outer_of(value),
+      Op.Loop => outer_of(value),
+      _ => look(value).inputs,
+    },
+    marked(so_far, value),
+    reached,
+  );
+
+#
+# The chain
+#
+# `walk`, with the state that the effect `value` takes taken: an error where
+# another effect took it, or where it is outside the region.
+taking (around: Around, walk: Walk, value: Value) Walk = match (state_taken(value)) {
+  Option(Value).None => walk,
+  Option(Value).Some { value = state } =>
+    if (map.has(around.outside, state))
+      failed(walk, "the effects of a region start from a state outside it")
+    else if (map.has(walk.taken, state))
+      failed(walk, "a state was used twice")
+    else
+      Walk { seen = walk.seen, steps = walk.steps, taken = marked(walk.taken, state), failure = walk.failure },
+};
+
+# The state that an effect takes: a read's, a store's, a loop's, and a
+# branch's whose arms do something to the state. A pure value takes none.
+state_taken (value: Value) Option(Value) = (
+  inputs = look(value).inputs;
+  match (look(value).op) {
+    Op.Read => Option(Value).Some { value = inputs[0] },
+    Op.Store => Option(Value).Some { value = inputs[0] },
+    Op.Loop => Option(Value).Some { value = inputs[0] },
+    Op.Branch => if (inputs[2] == arm_of(value, 0) and inputs[4] == arm_of(value, 1)) Option(Value).None else Option(Value).Some { value = inputs[1] },
+    _ => Option(Value).None,
+  }
+);
+
+#
+# Moving values out of a region
+#
+# What the arms or the body of `made` need that the region it is in works
+# out before it: what is free of each of them, or free of one and worked out
+# in the region anyway.
+hoisted (around: Around, seen: Map(Value, bool), made: Value) Span(Value) = (
+  sorts = span.map(inner_of(made), lambda (inner: Inner) => sorted_from(inner, seen, around.anyway));
+  span.fold(
+    sorts,
+    the(Span(Value), span.empty()),
+    lambda (so_far: Span(Value), sort: Sorted) => span.appended(
+      so_far,
+      list.to_span(
+        list.keep(
+          list.reversed(sort.order),
+          lambda (value: Value) => is_free(sort, value) and (map.has(around.anyway, value) or span.all(sorts, lambda (other: Sorted) => is_free(other, value))),
+        ),
+      ),
+    ),
+  )
+);
+
+# Of the values a region inside a branch or a loop needs, however deep,
+# whether each is free of it: whether the region around may work it out.
+# A value is not where it is made of where the region starts, or is a load,
+# an effect, a branch or a loop, or is made of one, unless the region around
+# works it out anyway. In the order they are reached, last first.
+Sorted = struct { free: Map(Value, bool), order: List(Value) };
+
+sorted_from (inner: Inner, seen: Map(Value, bool), anyway: Map(Value, bool)) Sorted = span.fold(
+  inner.results,
+  Sorted { free = span.fold(inner.starts, the(Map(Value, bool), map.empty()), lambda (so_far: Map(Value, bool), start: Value) => map.put(so_far, start, false)), order = list.empty(Value) },
+  lambda (so_far: Sorted, value: Value) => sorting(so_far, value, seen, anyway),
+);
+
+sorting (so_far: Sorted, value: Value, seen: Map(Value, bool), anyway: Map(Value, bool)) Sorted =
+  if (map.has(seen, value) or map.has(so_far.free, value))
+    so_far
+  else (
+    before = span.fold(look(value).inputs, so_far, lambda (it: Sorted, input: Value) => sorting(it, input, seen, anyway));
+    free = map.has(anyway, value) or (is_movable(look(value).op) and span.all(look(value).inputs, lambda (input: Value) => map.has(seen, input) or is_free(before, input)));
+    Sorted { free = map.put(before.free, value, free), order = list.cons(value, before.order) }
+  );
+
+is_free (sort: Sorted, value: Value) bool = option.unwrap_or(map.get(sort.free, value), false);
+
+# Whether a value may be worked out in a region other than the one that
+# needs it: arithmetic may, but not a load, an effect, the start of a
+# region, a branch or a loop.
+is_movable (op: Op) bool =
+  !is_start(op) and match (op) {
+    Op.Load => false,
+    Op.Read => false,
+    Op.Store => false,
+    Op.StateOf => false,
+    Op.Branch => false,
+    Op.Loop => false,
+    _ => true,
+  };
+
+# Whether a value is where a region starts: its state, or a loop's value at
+# the top of its body.
+is_start (op: Op) bool = match (op) {
+  Op.Entry => true,
+  Op.Arm => true,
+  Op.Top => true,
+  Op.Carried => true,
+  _ => false,
+};
+
+#
+# Text
+#
+# The lines so far, last first, and the number of each value that the
+# region being shown has.
+Lines = struct { numbers: Map(Value, usize), next: usize, lines: List(Text) };
+
+steps_shown (so_far: Lines, steps: Span(Step), depth: usize) Lines = span.fold(steps, so_far, lambda (it: Lines, step: Step) => step_shown(it, step, depth));
+
+step_shown (so_far: Lines, step: Step, depth: usize) Lines = match (step) {
+  Step.Plain { value } => numbered(so_far, value, look(value).inputs, depth),
+  Step.If { value, then, otherwise } => regions_shown(numbered(so_far, value, outer_of(value), depth), value, array.span([then, otherwise]), depth + 1),
+  Step.Repeat { value, body } => regions_shown(numbered(so_far, value, outer_of(value), depth), value, span.only(body), depth + 1),
+};
+
+# Each region of `made`: the states and values it starts from, its steps,
+# and what it gives. The numbers a region gives are its own.
+regions_shown (so_far: Lines, made: Value, steps: Span(Span(Step)), depth: usize) Lines = (
+  inners = inner_of(made);
+  span.fold(
+    span.build(span.len(inners), lambda (index: usize) => index),
+    so_far,
+    lambda (before: Lines, index: usize) => (
+      started = span.fold(inners[index].starts, before, lambda (it: Lines, start: Value) => numbered(it, start, look(start).inputs, depth));
+      done = steps_shown(started, steps[index], depth);
+      given = span.map(inners[index].results, lambda (result: Value) => fmt("%{}", option.unwrap(map.get(done.numbers, result))));
+      Lines { numbers = before.numbers, next = done.next, lines = list.cons(fmt("{}gives {}", indent(depth), text.joined(given, ", ")), done.lines) }
+    ),
+  )
+);
+
+# `value` with the next number, and its line, of the numbers of `inputs`.
+numbered (so_far: Lines, value: Value, inputs: Span(Value), depth: usize) Lines = Lines {
+  numbers = map.put(so_far.numbers, value, so_far.next),
+  next = so_far.next + 1,
+  lines = list.cons(
+    fmt("{}{}", indent(depth), shown_line(so_far.next, look(value), span.map(inputs, lambda (input: Value) => option.unwrap(map.get(so_far.numbers, input))))),
+    so_far.lines,
+  ),
+};
+
+indent (depth: usize) Text = text.joined(span.alloc(depth, "  "), "");

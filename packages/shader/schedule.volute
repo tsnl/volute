@@ -1,0 +1,89 @@
+# Schedules as text: what a loop's body needs that does not depend on where
+# it starts comes before the loop, and its load stays in it; what both arms
+# of a branch need comes before the branch, and what one needs stays in it;
+# two branches on one condition from one state each have arms of their own.
+# And the chain's two errors: a state that two effects take, and an effect
+# in an arm from the state before the branch.
+
+import {
+  shader
+  shader { Rep, State, Next, Address, Writable, Invocation, Subgroups, Compute, Scope, Shader }
+  shader { after, branch, loop, nothing, store, constant, field, with, zero, lt }
+  shader.schedule
+}
+
+Sums = struct { input: Address(f32), output: Writable(f32), count: u32, scale: f32 };
+
+Strided = struct { index: u32, total: f32 };
+
+main () {IO} = (
+  print(shown("sums", shader.compute(Sums, [the(u32, 64), 1], device, sums)));
+  print(shown("arms", shader.compute(Sums, [the(u32, 64), 1], device, arms)));
+  print(shown("two branches on one condition from one state", shader.compute(Sums, [the(u32, 64), 1], device, alike)));
+  print(shown("a loop and a store from one state", shader.compute(Sums, [the(u32, 64), 1], device, forked)));
+  print(shown("a store in an arm from the state before the branch", shader.compute(Sums, [the(u32, 64), 1], device, outside)))
+);
+
+device = Subgroups { size = 8 };
+
+shown (title: Text, it: Shader) Text = match (schedule.scheduled(it)) {
+  Result(schedule.Scheduled, Text).Ok { value } => fmt("{}:\n{}\n\n", title, schedule.shown(value)),
+  Result(schedule.Scheduled, Text).Err { error } => fmt("{}: {}\n\n", title, error),
+};
+
+# Each invocation sums every 64th number from its own on, each scaled by
+# half of `scale`, and stores the sum.
+sums (state: State, it: Rep(Invocation), given: Rep(Sums)) {Compute, Scope} State = (
+  index = field(it, "index");
+  summed = loop(
+    state,
+    with(with(zero(Strided), "index", index), "total", constant(the(f32, 0.0))),
+    lambda (inside: State, s: Rep(Strided)) => Next(Strided) {
+      state = inside,
+      next = with(with(s, "index", field(s, "index") + 64), "total", field(s, "total") + field(given, "input")[field(s, "index")] * (field(given, "scale") * 0.5)),
+      again = lt(field(s, "index") + 64, field(given, "count")),
+    },
+  );
+  store(summed.state, field(given, "output"), index, field(summed.value, "total"))
+);
+
+# Twice the scale, which both arms need; one more than it, which one arm
+# needs; and a number loaded, which the other needs.
+arms (state: State, it: Rep(Invocation), given: Rep(Sums)) {Compute, Scope} State = (
+  index = field(it, "index");
+  twice = field(given, "scale") * 2.0;
+  chosen = branch(
+    state,
+    lt(index, field(given, "count")),
+    lambda (inside: State) => after(inside, twice + 1.0),
+    lambda (outside: State) => after(outside, twice * field(given, "input")[index]),
+  );
+  store(chosen.state, field(given, "output"), index, chosen.value)
+);
+
+# Two branches that do nothing to the state, on one condition from one
+# state: they share the states their arms start from.
+alike (state: State, it: Rep(Invocation), given: Rep(Sums)) {Compute, Scope} State = (
+  index = field(it, "index");
+  inside = lt(index, field(given, "count"));
+  a = branch(state, inside, lambda (yes: State) => after(yes, field(given, "scale")), lambda (no: State) => after(no, constant(the(f32, 0.0))));
+  b = branch(state, inside, lambda (yes: State) => after(yes, field(given, "scale") + 1.0), lambda (no: State) => after(no, constant(the(f32, 1.0))));
+  store(state, field(given, "output"), index, a.value * b.value)
+);
+
+# A loop gives a state of its own, which this store does not take.
+forked (state: State, _: Rep(Invocation), given: Rep(Sums)) {Compute, Scope} State = (
+  counted = loop(
+    state,
+    constant(the(u32, 0)),
+    lambda (inside: State, at: Rep(u32)) => Next(u32) { state = inside, next = at + 1, again = lt(at + 1, 4) },
+  );
+  store(state, field(given, "output"), counted.value, field(given, "scale"))
+);
+
+outside (state: State, it: Rep(Invocation), given: Rep(Sums)) {Compute, Scope} State = branch(
+  state,
+  lt(field(it, "index"), field(given, "count")),
+  lambda (_: State) => after(store(state, field(given, "output"), field(it, "index"), field(given, "scale")), nothing()),
+  lambda (other: State) => after(other, nothing()),
+).state;
