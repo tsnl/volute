@@ -1,0 +1,75 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "written by hand, \"as an exporter would\" — for packages/json"
+  },
+  "extensionsUsed": ["KHR_materials_emissive_strength"],
+  "scene": 0,
+  "scenes": [{"name": "Scene", "nodes": [0, 1]}],
+  "nodes": [
+    {
+      "name": "Leaf",
+      "mesh": 0,
+      "translation": [0.0, 0.5, -2.0],
+      "rotation": [0.0, 0.38268343236509, 0.0, 0.923879532511287],
+      "scale": [2, 2, 2]
+    },
+    {
+      "name": "Camera",
+      "camera": 0,
+      "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1.5, 4, 1]
+    }
+  ],
+  "cameras": [
+    {
+      "type": "perspective",
+      "perspective": {"aspectRatio": 1.5, "yfov": 0.691111207008362, "znear": 0.1, "zfar": 100}
+    }
+  ],
+  "meshes": [
+    {
+      "name": "Quad",
+      "primitives": [
+        {
+          "attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2},
+          "indices": 3,
+          "material": 0,
+          "mode": 4
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "Leaf",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [0.2, 0.6, 0.1, 0.75],
+        "metallicFactor": 0,
+        "roughnessFactor": 0.5
+      },
+      "emissiveFactor": [1, 0.5, 0.25],
+      "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": 2.5}},
+      "alphaMode": "MASK",
+      "alphaCutoff": 0.25,
+      "doubleSided": true
+    }
+  ],
+  "accessors": [
+    {"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3", "min": [-1, -1, 0], "max": [1, 1, 0]},
+    {"bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC3"},
+    {"bufferView": 2, "componentType": 5126, "count": 4, "type": "VEC2"},
+    {"bufferView": 3, "componentType": 5123, "count": 6, "type": "SCALAR"}
+  ],
+  "bufferViews": [
+    {"buffer": 0, "byteOffset": 0, "byteLength": 48, "target": 34962},
+    {"buffer": 0, "byteOffset": 48, "byteLength": 48, "target": 34962},
+    {"buffer": 0, "byteOffset": 96, "byteLength": 32, "target": 34962},
+    {"buffer": 0, "byteOffset": 128, "byteLength": 12, "target": 34963}
+  ],
+  "buffers": [
+    {
+      "byteLength": 140,
+      "uri": "data:application/octet-stream;base64,AACAvwAAgL8AAAAAAACAPwAAgL8AAAAAAACAPwAAgD8AAAAAAACAvwAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAgD8AAIA/AACAPwAAgD8AAAAAAAAAAAAAAAAAAAEAAgAAAAIAAwA="
+    }
+  ]
+}

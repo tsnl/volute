@@ -1,0 +1,34 @@
+load("//bazel:defs.bzl", "volute_library", "volute_test")
+
+filegroup(
+    name = "sources",
+    srcs = glob(["**/*.volute"]),
+    visibility = ["//tests:__pkg__"],
+)
+
+volute_library(
+    name = "json",
+    srcs = glob(["src/**/*.volute"]),
+    visibility = ["//visibility:public"],
+)
+
+# Every kind of value is read, and a glTF's JSON, written out, reads back the
+# same.
+volute_test(
+    name = "read_test",
+    src = "read.volute",
+    out = "read.out",
+    data = [
+        "escapes.json",
+        "scene.gltf",
+    ],
+    deps = [":json"],
+)
+
+# What RFC 8259 refuses is refused, with the byte where it went wrong.
+volute_test(
+    name = "refused_test",
+    src = "refused.volute",
+    out = "refused.out",
+    deps = [":json"],
+)

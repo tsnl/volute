@@ -1,0 +1,25 @@
+# `text.parse_f64` reads a decimal number as the f64 nearest it, which is the
+# one that the compiler reads from the same literal, and reads nothing else
+# that C's `strtod` takes.
+
+import {
+  std.option
+  std.text
+}
+
+main () {IO} = (
+  print(fmt("{} {} {} {}\n", is(text.parse_f64("0"), 0.0), is(text.parse_f64("42"), 42.0), is(text.parse_f64("-17"), -17.0), is(text.parse_f64("+8"), 8.0)));
+  print(fmt("{} {} {} {}\n", is(text.parse_f64("1e3"), 1000.0), is(text.parse_f64("2.5E-3"), 0.0025), is(text.parse_f64("-0.125e+2"), -12.5), is(text.parse_f64("0.1"), 0.1)));
+  print(fmt("{} {}\n", is(text.parse_f64("1."), 1.0), is(text.parse_f64(".5"), 0.5)));
+  zero = option.unwrap(text.parse_f64("-0"));
+  print(fmt("{} {}\n", zero == 0.0, 1.0 / zero < 0.0));
+  # The largest f64, the least above zero, and 2^53 + 1, which is as near
+  # 2^53 as 2^53 + 2 and goes to the one whose last bit is 0.
+  print(fmt("{} {} {}\n", is(text.parse_f64("1.7976931348623157e308"), 1.7976931348623157e+308), is(text.parse_f64("5e-324"), 5e-324), is(text.parse_f64("9007199254740993"), 9007199254740992.0)));
+  print(fmt("{} {} {} {} {} {}\n", refused("1x"), refused(" 1"), refused("1 "), refused("inf"), refused("nan"), refused("0x1p3")));
+  print(fmt("{} {} {} {} {} {}\n", refused(""), refused("-"), refused("."), refused("1e"), refused("1e+"), refused("--1")))
+);
+
+is (read: Option(f64), literal: f64) bool = read == Option(f64).Some { value = literal };
+
+refused (it: Text) bool = text.parse_f64(it) == Option(f64).None;

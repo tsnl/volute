@@ -120,6 +120,8 @@ library (the prelude and `std`), and the packages listed in its `deps`:
     operator of `graph_vulkan.raster`.
 -   `packages/images` (`//packages/images`) — reads and writes pictures over `stb_image` and `stb_image_write`
     (`codecs.c`, `@stb`).
+-   `packages/json` (`//packages/json`) — pure Volute JSON parser, reading JSON as RFC 8259 writes it into a `Json`
+    tree.
 -   `packages/vulkan` (`//packages/vulkan`, docs in `doc/vulkan.md`) — Vulkan C API bindings generated from Khronos
     `vk.xml` by a Volute program (`generate.volute`, driven by `generate.py` via `//packages/vulkan:generate`), C
     bridge (`bridge.c`, `bridge.h`, generated `commands.c` over `@volk` and `@vulkan_headers`), driverless registry

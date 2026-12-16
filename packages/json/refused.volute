@@ -1,0 +1,32 @@
+# What RFC 8259 does not write is refused, and the error names the byte where
+# it went wrong and what could have been there.
+
+import {
+  json
+  json { Json }
+  std.span
+  std.text
+}
+
+main () {IO} = (
+  # Numbers of other languages.
+  print(refused(["+1", "01", ".5", "1.", "-", "1e", "1e+", "-01", "0x10", "inf", "NaN"]));
+  print(refused(["", "  ", "[", "[1 2]", "[1,]", "{\"a\": 1 \"b\": 2}", "{a: 1}", "{\"a\" 1}", "{\"a\": 1,}", "{\"a\":", "tru", "[1] [2]"]));
+  # A string that does not end, escapes that are none, and a line's end in a
+  # string.
+  print(refused(["\"abc", "\"a\\x\"", "\"\\u12g4\"", "\"\\u12\"", "\"a\\", "\"a\nb\""]));
+  # Arrays and objects nested 128 deep, read in a task of
+  # `task.default_stack_size`, and 129 deep.
+  task.run(task.start(lambda () {IO} => print(fmt("{} {}\n", why_not(json.parse(nested(128, "[", "]"))), why_not(json.parse(nested(128, "{\"a\":", "}"))))), task.default_stack_size));
+  print(fmt("{}\n{}\n", why_not(json.parse(nested(129, "[", "]"))), why_not(json.parse(nested(129, "{\"a\":", "}")))))
+);
+
+refused [n: usize] (sources: Arr(Text, n)) Text = text.join_span(span.map(array.span(sources), lambda (source: Text) => fmt("{} -> {}\n", source, why_not(json.parse(source)))));
+
+why_not (read: Result(Json, Text)) Text = match (read) {
+  Result(Json, Text).Ok => "read",
+  Result(Json, Text).Err { error } => error,
+};
+
+# `depth` of `open`, a 0, and `depth` of `close`.
+nested (depth: usize, open: Text, close: Text) Text = text.join([text.join_span(span.alloc(depth, open)), "0", text.join_span(span.alloc(depth, close))]);

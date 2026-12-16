@@ -1,0 +1,33 @@
++1 -> at byte 0: a value
+01 -> at byte 1: the end
+.5 -> at byte 0: a value
+1. -> at byte 2: a digit
+- -> at byte 1: a digit
+1e -> at byte 2: a digit
+1e+ -> at byte 3: a digit
+-01 -> at byte 2: the end
+0x10 -> at byte 1: the end
+inf -> at byte 0: a value
+NaN -> at byte 0: a value
+ -> at byte 0: a value
+   -> at byte 2: a value
+[ -> at byte 1: a value
+[1 2] -> at byte 3: a `,` or a `]`
+[1,] -> at byte 3: a value
+{"a": 1 "b": 2} -> at byte 8: a `,` or a `}`
+{a: 1} -> at byte 1: a `"`
+{"a" 1} -> at byte 5: a `:`
+{"a": 1,} -> at byte 8: a `"`
+{"a": -> at byte 5: a value
+tru -> at byte 0: a value
+[1] [2] -> at byte 4: the end
+"abc -> at byte 4: a `"`
+"a\x" -> at byte 3: one of `"\/bfnrtu`
+"\u12g4" -> at byte 3: four hex digits
+"\u12" -> at byte 3: four hex digits
+"a\ -> at byte 3: one of `"\/bfnrtu`
+"a
+b" -> at byte 2: an escape for a control character
+read read
+at byte 128: nesting no deeper than 128
+at byte 640: nesting no deeper than 128
