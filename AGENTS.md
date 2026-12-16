@@ -173,8 +173,9 @@ library (the prelude and `std`), and the packages listed in its `deps`:
     `furnace_test`, `cornell_test` and `frames_test`) — the renderer, so far a model's scene, the words its shaders
     read (vertices, triangles, materials, the `bvh` tree, clusters and cards, and textures in BCn with their mip
     levels, over `gltf`, `images` and `bcn`), its camera and the camera's rays as values of `graph`, their nearest
-    hits drawn on Vulkan by `graph_vulkan.raster`, the opaque triangles and then the cards, whose pixels below their
-    cutoff are not drawn, the surfaces there, worked out by a pass that samples textures at the level a ray's cone
+    hits drawn on Vulkan by `graph_vulkan.raster`, the opaque triangles a cluster at a time, front to back as
+    `graph_vulkan.sort` orders them, and then the cards, whose pixels below their cutoff are not drawn, the surfaces
+    there, worked out by a pass that samples textures at the level a ray's cone
     covers and bends normals by normal maps, a frame of their albedo, and frames of paths traced from them, each
     bounce a kernel of `graph` and the walk of the tree with the cards' cutout, filtered by `svgf` with the history
     and the camera that each frame carries to the next; random numbers by PCG hashes
