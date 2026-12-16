@@ -24,6 +24,7 @@ DATA = {
         "//packages/renderer:sources",
         "//packages/shader:sources",
         "//packages/spirv_check:sources",
+        "//packages/svgf:sources",
         "//packages/vulkan:sources",
         "//packages/xml:sources",
         "//tests/programs:sources",

@@ -1,0 +1,28 @@
+load("//bazel:defs.bzl", "volute_library", "volute_test")
+
+filegroup(
+    name = "sources",
+    srcs = glob(["**/*.volute"]),
+    visibility = ["//tests:__pkg__"],
+)
+
+# Spatiotemporal variance-guided filtering of a frame's illumination, as
+# values of a graph.
+volute_library(
+    name = "svgf",
+    srcs = glob(["src/**/*.volute"]),
+    visibility = ["//visibility:public"],
+    deps = ["//packages/graph"],
+)
+
+# Frames of noise over an edge, filtered on the host: what one frame leaves
+# of the noise, and how long the history grows.
+volute_test(
+    name = "filtered_test",
+    src = "filtered.volute",
+    out = "filtered.out",
+    deps = [
+        ":svgf",
+        "//packages/graph",
+    ],
+)

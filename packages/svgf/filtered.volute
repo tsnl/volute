@@ -1,0 +1,157 @@
+# Noise over the edge between two surfaces, filtered on the host: a frame of
+# 32 by 32 pixels takes the deviation down threefold or more and keeps the
+# means, and nothing bleeds over the edge. Frame after frame of 4 by 4, the
+# length grows to 32 and no further, a guide that moves throws its history
+# away, and so does a fresh frame.
+
+import {
+  graph
+  graph { Flow, Data, Tensor }
+  graph.cpu
+  graph.program
+  graph.program { Program }
+  graph.vec
+  graph.vec { Vec3 }
+  std.math
+  std.result
+  std.span
+  svgf
+  svgf { Guides, History }
+}
+
+main () {IO} = (
+  large = scene(32);
+  first = ran(large, empty_history(large), 1, large.materials, 0);
+  before = noisy(large, 0);
+  print(
+    fmt(
+      "a frame takes the deviation down threefold: {} {}\n",
+      spread(large, first.color, 2, 13).deviation * 3.0 <= spread(large, before, 2, 13).deviation,
+      spread(large, first.color, 18, 29).deviation * 3.0 <= spread(large, before, 18, 29).deviation,
+    ),
+  );
+  print(fmt("and keeps the means to 2%: {} {}\n", near(spread(large, first.color, 2, 13).mean, 0.2), near(spread(large, first.color, 18, 29).mean, 0.8)));
+  print(fmt("nothing bleeds over the edge: {} {}\n", near(spread(large, first.color, 14, 15).mean, 0.2), near(spread(large, first.color, 16, 17).mean, 0.8)));
+  small = scene(4);
+  # A column of another material from the sixth frame on.
+  moved = span.build(small.side * small.side, lambda (index: usize) => if (index % small.side == 2) the(u32, 3) else small.materials[index]);
+  five = frames(small, ran(small, empty_history(small), 1, small.materials, 0).history, small.materials, 1, 5);
+  sixth = ran(small, five, 0, moved, 5);
+  print(fmt("lengths after five and six frames: {} {}\n", length_at(small, five, 1), length_at(small, sixth.history, 1)));
+  print(fmt("a moved guide starts again: {}\n", length_at(small, sixth.history, 2)));
+  long = frames(small, sixth.history, moved, 6, 33);
+  print(fmt("after thirty-three frames: {}\n", length_at(small, long, 1)));
+  print(fmt("a fresh frame: {}\n", length_at(small, ran(small, long, 1, moved, 33).history, 1)))
+);
+
+# A picture of `side` by `side` pixels, half of material 1 and half of 2, and
+# the program of one frame of it: param 0 is the history, 1 whether the
+# frame is fresh, 2 the illumination and 3 the material of each pixel.
+Scene = struct { side: usize, materials: Span(u32), lowered: Program };
+
+scene (side: usize) Scene = (
+  dims = array.span([side, side]);
+  done = svgf.filtered(
+    vec.of(graph.param(Arr(f32, 3), 2, dims)),
+    guides(side, graph.param(u32, 3, dims)),
+    graph.param(History, 0, dims),
+    graph.cast(Arr(f32, 16), graph.constant(span.build(16, lambda (index: usize) => if (index % 5 == 0) the(f32, 1.0) else 0.0), array.span([the(usize, 16)]))),
+    graph.param(u32, 1, span.empty()),
+  );
+  Scene {
+    side = side,
+    materials = span.build(side * side, lambda (index: usize) => if (index % side < side / 2) the(u32, 1) else 2),
+    lowered = program.of(array.span([vec.packed(done.color).node, done.history.node])),
+  }
+);
+
+# The left half is a wall at depth 2 that faces the camera, the right half one
+# at depth 3 that faces left. Each pixel's position is where the identity puts
+# it, so that the camera sees it where it was.
+guides (side: usize, material: Flow(u32)) Guides = (
+  dims = array.span([side, side]);
+  depth = lambda (index: usize) f32 => if (index % side < side / 2) 2.0 else 3.0;
+  half = 0.5 * f32(side);
+  Guides {
+    position = vector(
+      side,
+      lambda (index: usize) => array.span([(f32(index % side) + 0.5) / half - 1.0, (f32(index / side) + 0.5) / half - 1.0, -depth(index)]),
+    ),
+    normal = vector(side, lambda (index: usize) => if (index % side < side / 2) array.span([the(f32, 0.0), 0.0, 1.0]) else array.span([the(f32, -1.0), 0.0, 0.0])),
+    depth = graph.constant(span.build(side * side, depth), dims),
+    material = material,
+    hit = graph.constant(span.alloc(side * side, the(u32, 1)), dims),
+  }
+);
+
+vector (side: usize, of: Fn (index: usize) Span(f32)) Vec3 = vec.of(
+  graph.cast(
+    Arr(f32, 3),
+    graph.constant(span.build(3 * side * side, lambda (index: usize) => of(index / 3)[index % 3]), array.span([side, side, 3])),
+  ),
+);
+
+# What a frame gives: the filtered colours, and the history's words.
+Frame = struct { color: Span(f32), history: Tensor };
+
+ran (it: Scene, history: Tensor, fresh: u32, materials: Span(u32), frame: u32) Frame = (
+  made = result.unwrap(
+    cpu.run(
+      it.lowered,
+      array.span(
+        [
+          history,
+          graph.tensor(span.only(fresh), span.empty()),
+          graph.tensor(noisy(it, frame), array.span([it.side, it.side, 3])),
+          graph.tensor(materials, array.span([it.side, it.side])),
+        ],
+      ),
+    ),
+  );
+  Frame { color = graph.numbers(made[0].data), history = made[1] }
+);
+
+# The history after the frames from `frame` up to `last`, none fresh.
+frames (it: Scene, history: Tensor, materials: Span(u32), frame: u32, last: u32) Tensor = if (frame >= last) history else frames(it, ran(it, history, 0, materials, frame).history, materials, frame + 1, last);
+
+empty_history (it: Scene) Tensor = graph.tensor(span.alloc(13 * it.side * it.side, the(u32, 0)), array.span([it.side, it.side, 13]));
+
+# How many frames the history of the pixel in the middle row and the column
+# `column` has seen.
+length_at (it: Scene, history: Tensor, column: usize) f32 = match (history.data) {
+  Data.U32 { values } => math.f32_of_bits(values[(it.side / 2 * it.side + column) * 13 + 5]),
+  _ => trap(),
+};
+
+# Grey light, 0.2 on the left and 0.8 on the right, each with noise of up to
+# 0.1 either way from a hash of the pixel and the frame.
+noisy (it: Scene, frame: u32) Span(f32) = span.build(
+  3 * it.side * it.side,
+  lambda (index: usize) => (
+    pixel = index / 3;
+    (if (pixel % it.side < it.side / 2) the(f32, 0.2) else 0.8) + (f32(hashed(u32(pixel) + frame * 9781) >> 8) / 16777216.0 - 0.5) * 0.2
+  ),
+);
+
+hashed (it: u32) u32 = (
+  state = it * 747796405 + 2891336453;
+  word = ((state >> ((state >> 28) + 4)) ^ state) * 277803737;
+  (word >> 22) ^ word
+);
+
+# The mean and the deviation of the red numbers of the columns from `first`
+# to `last` of every row.
+Spread = struct { mean: f32, deviation: f32 };
+
+spread (it: Scene, numbers: Span(f32), first: usize, last: usize) Spread = (
+  wide = last - first + 1;
+  reds = span.build(it.side * wide, lambda (index: usize) => numbers[(index / wide * it.side + first + index % wide) * 3]);
+  mean = span.fold(reds, the(f32, 0.0), lambda (so_far: f32, red: f32) => so_far + red) / f32(span.len(reds));
+  Spread {
+    mean = mean,
+    deviation = math.sqrtf(span.fold(reds, the(f32, 0.0), lambda (so_far: f32, red: f32) => so_far + (red - mean) * (red - mean)) / f32(span.len(reds))),
+  }
+);
+
+# Whether `it` is within 2% of `wanted`.
+near (it: f32, wanted: f32) bool = it - wanted <= wanted * 0.02 and wanted - it <= wanted * 0.02;

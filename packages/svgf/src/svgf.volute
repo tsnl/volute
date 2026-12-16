@@ -1,0 +1,280 @@
+export { History, Guides, Filtered, filtered }
+
+import {
+  graph
+  graph { Flow }
+  graph.vec
+  graph.vec { Vec3 }
+  std.span
+}
+
+#
+# Public API
+#
+# Spatiotemporal variance-guided filtering (Schied et al. 2017) of a frame's
+# illumination, as values of a graph: the history reprojected and mixed in,
+# the variance of what is mixed, and five à-trous levels that it guides, each
+# a pack of colour and variance that one step works out.
+#
+# What a pixel keeps from one frame to the next: the colour of the first
+# level, the first two moments of its luminance, how many frames it has seen,
+# and its guides. A miss keeps a length of 0, so that no later frame takes
+# from it.
+History = struct { color: Arr(f32, 3), moments: Arr(f32, 2), length: f32, position: Arr(f32, 3), normal: Arr(f32, 3), material: u32 };
+
+# What a frame's first hits say of each pixel: where it is, which way it
+# faces, how far it is, what it is of, and 1 where a ray met anything.
+Guides = struct { position: Vec3, normal: Vec3, depth: Flow(f32), material: Flow(u32), hit: Flow(u32) };
+
+# The illumination filtered, and the history the next frame is given.
+Filtered = struct { color: Vec3, history: Flow(History) };
+
+# `illumination` of each pixel of a picture, filtered under `guides`, with
+# `history` from the frame before, whose camera's view and projection were
+# `previous_view_projection`. Where `fresh` is not 0, no history is taken.
+filtered (
+  illumination: Vec3,
+  guides: Guides,
+  history: Flow(History),
+  previous_view_projection: Flow(Arr(f32, 16)),
+  fresh: Flow(u32),
+) Filtered = (
+  around = surroundings(guides);
+  mixed = accumulated(illumination, guides, reprojected(guides, history, previous_view_projection, fresh));
+  first = level(started(mixed, around), around, 1);
+  last = span.fold(array.span([the(i32, 2), 4, 8, 16]), first, lambda (so_far: Flow(Level), step: i32) => level(so_far, around, step));
+  Filtered {
+    color = color_of(last),
+    history = graph.pack(
+      History,
+      span.appended(
+        span.appended(vec.parts(color_of(first)), array.span([moment(mixed, 0).node, moment(mixed, 1).node, number_of(mixed, "length").node])),
+        span.appended(span.appended(vec.parts(guides.position), vec.parts(guides.normal)), span.only(guides.material.node)),
+      ),
+    ),
+  }
+);
+
+#
+# Reprojection
+#
+# What the history gives each pixel: each number that `mixed_of` says of it,
+# a mean of the four taps around where the last frame saw the pixel, of those
+# that count. None counts where the pixel is a miss or the history is not
+# taken, and then each is 0.
+reprojected (guides: Guides, history: Flow(History), view_projection: Flow(Arr(f32, 16)), fresh: Flow(u32)) Span(Flow(f32)) = (
+  dims = graph.look(guides.depth.node).shape;
+  seen = seen_before(guides.position, view_projection, dims);
+  column = graph.floor(seen.column);
+  row = graph.floor(seen.row);
+  across = seen.column - column;
+  down = seen.row - row;
+  left = as_place(column);
+  top = as_place(row);
+  taken = guides.hit * graph.eq(fresh, graph.number(the(u32, 0))) * seen.ahead;
+  taps = array.span(
+    [
+      tap(history, top, left, (-across + 1.0) * (-down + 1.0)),
+      tap(history, top, moved(left, 1), across * (-down + 1.0)),
+      tap(history, moved(top, 1), left, (-across + 1.0) * down),
+      tap(history, moved(top, 1), moved(left, 1), across * down),
+    ],
+  );
+  weights = span.map(taps, lambda (it: Tap) => graph.select(taken * counts(it, guides, dims), it.weight, zero()));
+  span.build(6, lambda (index: usize) => weighed(weights, span.map(taps, lambda (it: Tap) => mixed_of(it.seen)[index]), zero()))
+);
+
+# A place of the last frame's picture, the history there, and how much it
+# weighs among four.
+Tap = struct { row: Flow(u32), column: Flow(u32), seen: Flow(History), weight: Flow(f32) };
+
+tap (history: Flow(History), row: Flow(u32), column: Flow(u32), weight: Flow(f32)) Tap = Tap { row = row, column = column, seen = graph.gather(history, array.span([row, column])), weight = weight };
+
+# 1 where a tap counts: it is in the picture, and its history is of a hit, of
+# the same material, facing within about 25° and no further than 1% of the
+# depth, or than 1% of 1 near the camera.
+counts (it: Tap, guides: Guides, dims: Span(usize)) Flow(u32) = (
+  inside = graph.lt(it.row, graph.number(u32(dims[0]))) * graph.lt(it.column, graph.number(u32(dims[1])));
+  alike = graph.eq(graph.field(u32, it.seen, "material"), guides.material) * graph.ge(vec.dot(guides.normal, vector_of(it.seen, "normal")), graph.number(the(f32, 0.9)));
+  inside * graph.gt(number_of(it.seen, "length"), zero()) * alike * graph.le(vec.length(guides.position - vector_of(it.seen, "position")), graph.maximum(guides.depth, one()) * 0.01)
+);
+
+# Where the last frame saw each position, in pixels from the corner of the
+# picture, whose centres are at whole numbers, and 1 where it was before the
+# camera. A view and projection is a column-major matrix, which puts row 0
+# of the picture at -1.
+Seen = struct { column: Flow(f32), row: Flow(f32), ahead: Flow(u32) };
+
+seen_before (position: Vec3, view_projection: Flow(Arr(f32, 16)), dims: Span(usize)) Seen = (
+  matrix = graph.cast(f32, view_projection);
+  clip = lambda (row: usize) Flow(f32) => entry(matrix, row) * position.x + entry(matrix, 4 + row) * position.y + entry(matrix, 8 + row) * position.z + entry(matrix, 12 + row);
+  w = clip(3);
+  Seen {
+    column = (clip(0) / w + 1.0) * (0.5 * f32(dims[1])) - 0.5,
+    row = (clip(1) / w + 1.0) * (0.5 * f32(dims[0])) - 0.5,
+    ahead = graph.gt(w, zero()),
+  }
+);
+
+entry (matrix: Flow(f32), index: usize) Flow(f32) = graph.reshape(graph.slice(matrix, 0, index, 1), span.empty());
+
+# A whole number of pixels as a place, read as an `i32` by a gather; one
+# before the picture is past its end to `counts`.
+as_place (it: Flow(f32)) Flow(u32) = graph.bitcast(u32, graph.convert(i32, it));
+
+#
+# Accumulation
+#
+# A colour, the first two moments of its luminance, and how many frames are
+# mixed into them.
+Mixed = struct { color: Arr(f32, 3), moments: Arr(f32, 2), length: f32 };
+
+# The numbers of a `Mixed` that a record of `it` holds, in order.
+mixed_of [T: Type] (it: Flow(T)) Span(Flow(f32)) = span.appended(numbers_of(color_of(it)), array.span([moment(it, 0), moment(it, 1), number_of(it, "length")]));
+
+# The illumination, its luminance and the square of that, each mixed into
+# what the history gives, `before`, by `1 / length` and never less than 0.2;
+# and the length after this frame, 0 at a miss.
+accumulated (illumination: Vec3, guides: Guides, before: Span(Flow(f32))) Flow(Mixed) = (
+  length = graph.select(guides.hit, graph.minimum(before[5] + 1.0, graph.number(the(f32, 32.0))), zero());
+  share = graph.maximum(graph.number(the(f32, 0.2)), one() / graph.maximum(length, one()));
+  bright = luminance(illumination);
+  now = span.appended(numbers_of(illumination), array.span([bright, bright * bright]));
+  graph.pack(Mixed, span.appended(span.build(5, lambda (index: usize) => (before[index] + (now[index] - before[index]) * share).node), span.only(length.node)))
+);
+
+luminance (it: Vec3) Flow(f32) = it.x * 0.2126 + it.y * 0.7152 + it.z * 0.0722;
+
+#
+# Variance
+#
+# A level's colour, and the variance of its luminance.
+Level = struct { color: Arr(f32, 3), variance: f32 };
+
+# The first level: the colour mixed, and the variance of its luminance from
+# its moments, or while fewer than 4 frames are mixed, from the moments of
+# the 7 by 7 pixels around it that its guides weigh.
+started (mixed: Flow(Mixed), around: Flow(Around)) Flow(Level) = (
+  taps = span.build(49, lambda (index: usize) => Offset { rows = i32(index / 7) - 3, columns = i32(index % 7) - 3 });
+  weights = span.map(taps, lambda (by: Offset) => guided(around, by));
+  near = lambda (index: usize) Flow(f32) => weighed(weights, span.map(taps, lambda (by: Offset) => moment(shifted_by(mixed, by), index)), zero());
+  spread = graph.maximum(zero(), near(1) - near(0) * near(0));
+  own = graph.maximum(zero(), moment(mixed, 1) - moment(mixed, 0) * moment(mixed, 0));
+  graph.pack(Level, span.appended(vec.parts(color_of(mixed)), span.only(graph.select(graph.lt(number_of(mixed, "length"), graph.number(the(f32, 4.0))), spread, own).node)))
+);
+
+#
+# À-trous levels
+#
+# A level `step` pixels apart: each pixel the mean of the 25 around it,
+# weighed by the B3 spline and by how alike their depths, normals and
+# luminances are, the last against the variance around it; the variance
+# filtered by the squares of the weights. Taps outside the picture, and
+# misses, weigh 0; a pixel that nothing weighs keeps what it has.
+level (it: Flow(Level), around: Flow(Around), step: i32) Flow(Level) = (
+  taps = span.build(25, lambda (index: usize) => Offset { rows = (i32(index / 5) - 2) * step, columns = (i32(index % 5) - 2) * step });
+  spline = array.span([the(f32, 0.0625), 0.25, 0.375, 0.25, 0.0625]);
+  bright = luminance(color_of(it));
+  reach = graph.sqrt(blurred_variance(it)) * 4.0 + 0.0001;
+  weights = span.build(
+    25,
+    lambda (index: usize) => (
+      unlike = graph.abs(luminance(color_of(shifted_by(it, taps[index]))) - bright);
+      guided(around, taps[index]) * graph.exp(-(unlike / reach)) * (spline[index / 5] * spline[index % 5])
+    ),
+  );
+  own = numbers_of(color_of(it));
+  there = span.map(taps, lambda (by: Offset) => numbers_of(color_of(shifted_by(it, by))));
+  means = span.build(3, lambda (part: usize) => weighed(weights, span.map(there, lambda (color: Span(Flow(f32))) => color[part]), own[part]).node);
+  total = summed(weights);
+  variance = graph.select(
+    graph.gt(total, zero()),
+    summed(span.build(25, lambda (index: usize) => weights[index] * weights[index] * number_of(shifted_by(it, taps[index]), "variance"))) / (total * total),
+    number_of(it, "variance"),
+  );
+  graph.pack(Level, span.appended(means, span.only(variance.node)))
+);
+
+# The variance of a level, blurred over the 3 by 3 pixels around.
+blurred_variance (it: Flow(Level)) Flow(f32) = (
+  kernel = array.span([the(f32, 0.25), 0.5, 0.25]);
+  summed(span.build(9, lambda (index: usize) => number_of(shifted_by(it, Offset { rows = i32(index / 3) - 1, columns = i32(index % 3) - 1 }), "variance") * (kernel[index / 3] * kernel[index % 3])))
+);
+
+#
+# Guides
+#
+# What a pixel's guides say to the pixels around it: its depth, its normal, 1
+# where it is a hit, and the slopes of the depth along columns and along
+# rows, by central differences.
+Around = struct { depth: f32, normal: Arr(f32, 3), hit: f32, slopes: Arr(f32, 2) };
+
+surroundings (guides: Guides) Flow(Around) = graph.pack(
+  Around,
+  array.span(
+    [
+      guides.depth.node,
+      guides.normal.x.node,
+      guides.normal.y.node,
+      guides.normal.z.node,
+      graph.convert(f32, guides.hit).node,
+      ((graph.shifted(guides.depth, 0, 1) - graph.shifted(guides.depth, 0, -1)) * 0.5).node,
+      ((graph.shifted(guides.depth, 1, 0) - graph.shifted(guides.depth, -1, 0)) * 0.5).node,
+    ],
+  ),
+);
+
+# How much a pixel `by` away weighs by its guides: 0 outside the picture and
+# at a miss, else by its depth against the slope of the depth here, and by
+# its normal raised to the power 128.
+guided (around: Flow(Around), by: Offset) Flow(f32) = (
+  there = shifted_by(around, by);
+  slope = graph.abs(pair_of(around, "slopes", 0) * f32(by.columns) + pair_of(around, "slopes", 1) * f32(by.rows));
+  depth = graph.exp(-(graph.abs(number_of(there, "depth") - number_of(around, "depth")) / (slope + 0.01)));
+  facing = graph.maximum(zero(), vec.dot(vector_of(around, "normal"), vector_of(there, "normal")));
+  graph.convert(f32, inside_at(around, by)) * number_of(there, "hit") * depth * span.fold(span.alloc(7, the(usize, 0)), facing, lambda (so_far: Flow(f32), _: usize) => so_far * so_far)
+);
+
+# 1 where the pixel `by` away is in the picture.
+inside_at [T: Type] (it: Flow(T), by: Offset) Flow(u32) = (
+  dims = span.subspan(graph.look(it.node).shape, 0, 2);
+  graph.lt(moved(graph.place(dims, 0), by.rows), graph.number(u32(dims[0]))) * graph.lt(moved(graph.place(dims, 1), by.columns), graph.number(u32(dims[1])))
+);
+
+#
+# Records and taps
+#
+# How far apart two pixels are.
+Offset = struct { rows: i32, columns: i32 };
+
+# Each pixel's record of the pixel `by` away, clamped into the picture.
+shifted_by [T: Type] (it: Flow(T), by: Offset) Flow(T) = graph.shifted(it, by.rows, by.columns);
+
+number_of [T: Type] (it: Flow(T), name: Text) Flow(f32) = graph.field(f32, it, name);
+
+vector_of [T: Type] (it: Flow(T), name: Text) Vec3 = vec.of(graph.field(Arr(f32, 3), it, name));
+
+color_of [T: Type] (it: Flow(T)) Vec3 = vector_of(it, "color");
+
+numbers_of (it: Vec3) Span(Flow(f32)) = array.span([it.x, it.y, it.z]);
+
+# The number `index` of the field `name`, of two numbers, of each record.
+pair_of [T: Type] (it: Flow(T), name: Text, index: usize) Flow(f32) = graph.flow(graph.word(graph.field(Arr(f32, 2), it, name).node, index));
+
+# The mean, or the mean of the square, of the luminance that a record keeps.
+moment [T: Type] (it: Flow(T), index: usize) Flow(f32) = pair_of(it, "moments", index);
+
+# The sum of `values` that `weights` weigh, over the sum of the weights, or
+# `otherwise` where nothing weighs any.
+weighed (weights: Span(Flow(f32)), values: Span(Flow(f32)), otherwise: Flow(f32)) Flow(f32) = (
+  total = summed(weights);
+  graph.select(graph.gt(total, zero()), summed(span.build(span.len(weights), lambda (index: usize) => weights[index] * values[index])) / total, otherwise)
+);
+
+moved (it: Flow(u32), by: i32) Flow(u32) = if (by == 0) it else it + graph.number(u32(by));
+
+summed (them: Span(Flow(f32))) Flow(f32) = span.fold(span.subspan(them, 1, span.len(them) - 1), them[0], lambda (so_far: Flow(f32), it: Flow(f32)) => so_far + it);
+
+zero () Flow(f32) = graph.number(the(f32, 0.0));
+
+one () Flow(f32) = graph.number(the(f32, 1.0));
