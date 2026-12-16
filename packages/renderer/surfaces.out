@@ -1,0 +1,20 @@
+the triangle that gives off light, whose normals lean
+  where the hit is: true
+  its triangle's normal and its own: true
+  its material: true
+  which, how far, and that it is a hit: true true 1
+the triangle of normals that lean behind it: its normal turned toward its front and the view: true
+the triangle seen from behind: its normals turned toward the ray: true
+the bent triangle: its normal as its normal map bends it: true
+the checker, at the camera's spread: the mean of its cells: true
+  at a spread of 0: a white cell: true
+a miss: the sky, and nothing else: true
+the albedo frame in 8-bit sRGB: the sky 137 0 255 255, the triangle seen from behind 255 255 255 255
+valid
+valid
+valid
+valid
+valid
+valid
+valid
+valid

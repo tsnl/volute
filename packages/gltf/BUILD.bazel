@@ -33,6 +33,12 @@ filegroup(
     visibility = ["//packages/renderer:__pkg__"],
 )
 
+# The file that renderer's app is given in its test.
+exports_files(
+    ["models/BoxTextured/BoxTextured.gltf"],
+    visibility = ["//packages/renderer:__pkg__"],
+)
+
 volute_test(
     name = "read_test",
     src = "read.volute",

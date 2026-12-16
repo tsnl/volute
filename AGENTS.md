@@ -15,7 +15,8 @@ Common commands:
 -   **Full test suite** (compiler tests, parser/Vulkan generated-file freshness tests, C-caller test, `tests/programs`,
     and `examples`): `bazelisk test //...`
 -   **Test native programs optimized:** `bazelisk test -c opt //tests/programs/... //examples/...`
--   **Run an example or package binary:** `bazelisk run //examples:hello_world`, `bazelisk run //packages/graph:demo`
+-   **Run an example or package binary:** `bazelisk run //examples:hello_world`, `bazelisk run //packages/graph:demo`,
+    `bazelisk run -c opt //packages/renderer:frames -- SCENE.gltf PICTURE.png [WIDTH HEIGHT]` (a GPU, absolute paths)
 -   **Run the compiler CLI directly** (writes `OUT.ast`, `OUT.ll`, `OUT_ffi.c`, `OUT.h`):
     `bazelisk run //src/volute:volutec -- compile FILE.volute -o OUT [--entry NAME] [--target TRIPLE] [--dependency PKG] [--package NAME ROOT [DEP ...]]`
 -   **Format Volute files directly:** `bazelisk run //src/volute:volutec -- format [--check] [PATHS...]`
@@ -161,13 +162,15 @@ library (the prelude and `std`), and the packages listed in its `deps`:
 -   `packages/gltf` (`//packages/gltf`, sample models under `models/`) — reads a glTF or GLB file, over `json` and
     `images`, into the triangles, materials, textures and cameras that its default scene places in the world, with
     transforms in `gltf.space`.
--   `packages/renderer` (`//packages/renderer`, design in `doc/renderer.md`, GPU test `hits_test`) — the renderer, so
-    far a model's scene, the words its shaders read (vertices, triangles, materials, the `bvh` tree, clusters and
-    cards, and textures in BCn with their mip levels, over `gltf`, `images` and `bcn`), its camera and the camera's
-    rays as values of `graph`, and their nearest hits drawn on Vulkan by `graph_vulkan.raster`, the opaque
-    triangles and then the cards, whose pixels below their cutoff are not drawn; and random numbers by PCG hashes
-    (`renderer.random`), the BRDF and its sampling (`renderer.brdf`) and tonemapping (`renderer.tonemap`), as values
-    of `graph`.
+-   `packages/renderer` (`//packages/renderer`, design in `doc/renderer.md`, GPU tests `hits_test`, `surfaces_test`
+    and `frames_test`) — the renderer, so far a model's scene, the words its shaders read (vertices, triangles,
+    materials, the `bvh` tree, clusters and cards, and textures in BCn with their mip levels, over `gltf`, `images`
+    and `bcn`), its camera and the camera's rays as values of `graph`, their nearest hits drawn on Vulkan by
+    `graph_vulkan.raster`, the opaque triangles and then the cards, whose pixels below their cutoff are not drawn,
+    the surfaces there, worked out by a pass that samples textures at the level a ray's cone covers and bends
+    normals by normal maps, and a frame of their albedo; random numbers by PCG hashes (`renderer.random`), the BRDF
+    and its sampling (`renderer.brdf`) and tonemapping (`renderer.tonemap`), as values of `graph`; and the app
+    `frames` (`app/frames.volute`), which draws that frame of a glTF scene into a PNG.
 -   `packages/vulkan` (`//packages/vulkan`, docs in `doc/vulkan.md`) — Vulkan C API bindings generated from Khronos
     `vk.xml` by a Volute program (`generate.volute`, driven by `generate.py` via `//packages/vulkan:generate`), C
     bridge (`bridge.c`, `bridge.h`, generated `commands.c` over `@volk` and `@vulkan_headers`), driverless registry
@@ -193,8 +196,9 @@ library (the prelude and `std`), and the packages listed in its `deps`:
     and compiles the emitted `.ll` with the hermetic clang toolchain (`-mllvm -optimize-regalloc`).
 -   `bazel/BUILD.bazel` — `//bazel:check`, `//bazel:format`, and the 5 platform `config_setting` targets.
 -   `bazel/lint.py` — workspace linter/formatter wrapper invoking `uv`, `ruff`, `basedpyright`, and `volute.formatter`.
--   `bazel/run_program.py` — test harness behind `volute_test` that runs a program with the test's `args` and checks
-    stdout, empty stderr, and exit code against a `.out` file (or `--fails`).
+-   `bazel/run_program.py` — test harness behind `volute_test` that runs a program with the test's `args`, a file of
+    its `data` by its absolute path, and checks stdout, empty stderr, and exit code against a `.out` file (or
+    `--fails`).
 -   `bazel/compile_error.py` — test harness behind `volute_error_test` that runs `volutec` in-process on the
     command line the rule wrote and checks that it stops with `error[CODE]`.
 -   `MODULE.bazel`, `.bazelrc`, `.bazelversion`, `tools/bazel` (`bazel.bat`) — hermetic Bazel module configuration
@@ -233,7 +237,8 @@ library (the prelude and `std`), and the packages listed in its `deps`:
 -   `doc/shader.md` — design of `shader`, typed per-thread code staged as values and compiled to SPIR-V when a program
     runs (its compute, vertex and fragment stages built, the rest planned).
 -   `doc/renderer.md` — design of the renderer on `graph` and `shader`, and the stack of pull requests that builds it
-    (a scene, a camera and its hits, random numbers, the BRDF and tonemapping built, the rest planned).
+    (a scene, its camera, hits and surfaces, random numbers, the BRDF, tonemapping and the first picture built, the
+    rest planned).
 -   `README.md`, `.editorconfig`, `.vscode/`, `.zed/`, `.agents/`, `.claude/` — overview, editor defaults, and
     repository agent skills (`CLAUDE.md` is a symlink to `AGENTS.md`).
 

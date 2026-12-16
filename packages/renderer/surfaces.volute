@@ -1,0 +1,250 @@
+# The surfaces that a frame's rays meet, worked out on a GPU at the hits it
+# draws, at chosen pixels of a frame of 16 by 16, each as the host works it
+# out within 1e-5: a triangle whose normals lean, of a material that gives
+# off light; a triangle whose normals lean behind it, turned toward its
+# front and the view; a double-sided triangle seen from behind, its normals
+# turned toward the ray; a triangle that a normal map bends; a checker,
+# sampled at the level that the camera's cone covers and, at a spread of 0,
+# at its first; and a miss, which gives the sky. The albedo frame's words
+# there are the sky's and a white triangle's in 8-bit sRGB. SPIRV-Tools
+# finds every module valid.
+
+import {
+  bvh
+  bvh { Hit }
+  gltf
+  gltf { Model, Placed, Alpha, Wrap }
+  graph
+  graph.program
+  graph_vulkan
+  images { Image }
+  renderer
+  renderer { Scene, Settings, Camera, Surface }
+  spirv_check { spirv_check }
+  std.math
+  std.result
+  std.span
+  std.text
+}
+
+main () {IO} = (
+  gpu = graph_vulkan.open();
+  pipelines = result.unwrap(graph_vulkan.pipelines(gpu));
+  it = renderer.scene(model_of(pieces()), sky);
+  scene = renderer.constants(it);
+  camera = graph.param(Camera, 0, span.empty());
+  rays = renderer.camera_rays(camera, settings);
+  hits = renderer.hits(scene, camera, graph.place(span.only(span.len(it.spheres)), 0), settings);
+  coned = renderer.surfaces(scene, rays, hits, graph.field(f32, camera, "spread"));
+  flat = renderer.surfaces(scene, rays, hits, graph.number(the(f32, 0.0)));
+  frame = renderer.albedo_frame(it, settings);
+  compiled = result.unwrap(
+    graph_vulkan.compile(
+      gpu,
+      pipelines,
+      program.of(array.span([hits.node, coned.node, flat.node, frame.node])),
+      renderer.operators(it.sides, result.unwrap(renderer.textures(gpu, pipelines, it))),
+    ),
+  );
+  words = span.map(result.unwrap(graph_vulkan.run(compiled, span.only(renderer.camera_numbers(camera_at())))), lambda (it: graph.Tensor) => graph.words_of(it.data));
+  at = lambda (x: usize, y: usize) => Met { hit = hit_at(words[0], x, y), coned = surface_at(words[1], x, y), flat = surface_at(words[2], x, y) };
+  plain = at(2, 2);
+  print(fmt("{}, whose normals lean\n", named(plain.hit)));
+  print(fmt("  where the hit is: {}\n", is_near3(plain.coned.position, weighted(it, plain.hit, lambda (vertex: renderer.Vertex) => vertex.position), 1e-05)));
+  print(fmt("  its triangle's normal and its own: {}\n", is_near3(plain.coned.geometric, [0.0, 0.0, 1.0], 1e-05) and is_near3(plain.coned.normal, normalized(weighted(it, plain.hit, lambda (vertex: renderer.Vertex) => vertex.normal)), 1e-05)));
+  print(fmt("  its material: {}\n", is_near3(plain.coned.albedo, [0.25, 0.5, 0.75], 1e-05) and is_near(plain.coned.metallic, 0.5, 1e-05) and is_near(plain.coned.roughness, 0.04, 1e-05) and is_near3(plain.coned.emission, [2.0, 3.0, 4.0], 1e-05)));
+  print(fmt("  which, how far, and that it is a hit: {} {} {}\n", plain.coned.material == plain.hit.triangle, plain.coned.t == plain.hit.t, plain.coned.hit));
+  leaning = at(6, 5).coned;
+  print(fmt("{}: its normal turned toward its front and the view: {}\n", named(at(6, 5).hit), dot(leaning.normal, leaning.geometric) > 0.0 and dot(leaning.normal, minus(camera_at().position, leaning.position)) > 0.0));
+  behind = at(2, 10).coned;
+  print(fmt("{}: its normals turned toward the ray: {}\n", named(at(2, 10).hit), is_near3(behind.geometric, [0.0, 0.0, 1.0], 1e-05) and is_near3(behind.normal, normalized([-0.3, 0.0, 1.0]), 1e-05)));
+  print(fmt("{}: its normal as its normal map bends it: {}\n", named(at(11, 12).hit), is_near3(at(11, 12).coned.normal, bent(it), 1e-05)));
+  checker = at(11, 5);
+  print(fmt("{}, at the camera's spread: the mean of its cells: {}\n", named(checker.hit), is_near3(checker.coned.albedo, [0.5, 0.5, 0.5], 0.02)));
+  print(fmt("  at a spread of 0: a white cell: {}\n", is_near3(checker.flat.albedo, [1.0, 1.0, 1.0], 1e-05)));
+  missed = span.build(20, lambda (index: usize) => if (index >= 16 and index < 19) math.f32_bits(sky[index - 16]) else 0);
+  print(fmt("a miss: the sky, and nothing else: {}\n", span.subspan(words[1], 20 * 15, 20) == missed));
+  print(fmt("the albedo frame in 8-bit sRGB: the sky {}, the triangle seen from behind {}\n", bytes_of(words[3][15]), bytes_of(words[3][16 * 10 + 2])));
+  span.each(graph_vulkan.modules(compiled.pipelines), lambda (it: Span(u32)) {IO} => print(fmt("{}\n", checked(it))))
+);
+
+settings = Settings { width = 16, height = 16, bounces = 2, exposure = 1.0 };
+
+sky = [the(f32, 0.25), 0.0, 1.0];
+
+# At 4 along z, looking down it, and seeing 90 degrees: a point at z = 0 is
+# drawn 2 pixels from the middle for each unit it is from the axis, and a
+# pixel spans an eighth of a radian.
+camera_at () Camera = renderer.camera([0.0, 0.0, 4.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0], 1.5707964, settings);
+
+# What a pixel's ray meets: its hit, and its surface where the cone around
+# the ray widens as the camera's pixels do, and where it does not.
+Met = struct { hit: Hit, coned: Surface, flat: Surface };
+
+#
+# The scene
+#
+# A triangle of the scene, at z = 0: its corners, counter-clockwise seen
+# from its front, each where it is and where it samples its textures; the
+# normal of each; and its material.
+Piece = struct { name: Text, corners: Arr(Arr(f32, 4), 3), normals: Arr(Vec3, 3), material: gltf.Material };
+
+# Each takes up half of a quarter of the frame, but the checker, which is
+# two triangles, at the top right: 4 pixels wide, over the 256 texels of its
+# picture from a sixteenth of the way along it, so that a pixel's middle is
+# in the middle of one of the picture's cells of 32 texels.
+pieces () Span(Piece) = array.span(
+  [
+    Piece {
+      name = "the triangle that gives off light",
+      corners = [[-3.5, 3.5, 0.0, 0.0], [-3.5, 0.5, 0.0, 1.0], [-0.5, 3.5, 1.0, 0.0]],
+      normals = [[0.3, 0.0, 1.0], [0.0, 0.3, 1.0], [-0.3, -0.3, 1.0]],
+      material = material(false, [0.25, 0.5, 0.75], [2.0, 3.0, 4.0], Option(usize).None, Option(usize).None),
+    },
+    Piece {
+      name = "the triangle of normals that lean behind it",
+      corners = [[-3.5, 0.5, 0.0, 0.0], [-0.5, 0.5, 1.0, 0.0], [-0.5, 3.5, 1.0, 1.0]],
+      normals = [[1.0, 0.0, -0.5], [1.0, 0.0, -0.5], [1.0, 0.0, -0.5]],
+      material = plain(false),
+    },
+    Piece {
+      name = "the triangle seen from behind",
+      corners = [[-3.5, -0.5, 0.0, 0.0], [-0.5, -0.5, 1.0, 0.0], [-3.5, -3.5, 0.0, 1.0]],
+      normals = [[0.3, 0.0, -1.0], [0.3, 0.0, -1.0], [0.3, 0.0, -1.0]],
+      material = plain(true),
+    },
+    Piece {
+      name = "the bent triangle",
+      corners = [[0.5, -3.5, 0.0, 1.0], [3.5, -3.5, 1.0, 1.0], [0.5, -0.5, 0.0, 0.0]],
+      normals = facing,
+      material = material(false, [1.0, 1.0, 1.0], [0.0, 0.0, 0.0], Option(usize).None, Option(usize).Some { value = 1 }),
+    },
+    Piece { name = "the checker", corners = [[0.5, 0.5, 0.0625, 1.0625], [2.5, 0.5, 1.0625, 1.0625], [2.5, 2.5, 1.0625, 0.0625]], normals = facing, material = checkered() },
+    Piece { name = "the checker", corners = [[0.5, 0.5, 0.0625, 1.0625], [2.5, 2.5, 1.0625, 0.0625], [0.5, 2.5, 0.0625, 0.0625]], normals = facing, material = checkered() },
+  ],
+);
+
+facing = [[the(f32, 0.0), 0.0, 1.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]];
+
+# A model of each of `pieces`, its own primitive of its own material, each
+# tangent along x: a checker of 256 by 256 texels in cells of 32, and a
+# normal map that leans along x.
+model_of (pieces: Span(Piece)) Model = Model {
+  placed = span.build(
+    span.len(pieces),
+    lambda (index: usize) => (
+      it = pieces[index];
+      Placed {
+        positions = span.build(9, lambda (at: usize) => if (at % 3 == 2) the(f32, 0.0) else it.corners[at / 3][at % 3]),
+        normals = span.build(9, lambda (at: usize) => it.normals[at / 3][at % 3]),
+        tangents = span.build(12, lambda (at: usize) => if (at % 4 == 0 or at % 4 == 3) the(f32, 1.0) else 0.0),
+        uvs = span.build(6, lambda (at: usize) => it.corners[at / 2][2 + at % 2]),
+        indices = array.span([the(u32, 0), 1, 2]),
+        material = index,
+      }
+    ),
+  ),
+  materials = span.map(pieces, lambda (it: Piece) => it.material),
+  textures = array.span([gltf.Texture { image = 0, wrap_s = Wrap.Repeat, wrap_t = Wrap.Repeat }, gltf.Texture { image = 1, wrap_s = Wrap.Repeat, wrap_t = Wrap.Repeat }]),
+  images = array.span(
+    [
+      Image(u8) { width = 256, height = 256, channels = 3, samples = span.build(3 * 256 * 256, lambda (at: usize) => if ((at / 3 % 256 / 32 + at / 3 / 256 / 32) % 2 == 0) the(u8, 255) else 0) },
+      Image(u8) { width = 4, height = 4, channels = 3, samples = span.build(3 * 16, lambda (at: usize) => [the(u8, 200), 128, 255][at % 3]) },
+    ],
+  ),
+  cameras = span.empty(),
+};
+
+plain (double_sided: bool) gltf.Material = material(double_sided, [1.0, 1.0, 1.0], [0.0, 0.0, 0.0], Option(usize).None, Option(usize).None);
+
+checkered () gltf.Material = material(false, [1.0, 1.0, 1.0], [0.0, 0.0, 0.0], Option(usize).Some { value = 0 }, Option(usize).None);
+
+material (double_sided: bool, base: Vec3, emissive: Vec3, base_color_texture: Option(usize), normal_texture: Option(usize)) gltf.Material = gltf.Material {
+  base_color = [base[0], base[1], base[2], 1.0],
+  metallic = 0.5,
+  roughness = 0.02,
+  emissive = emissive,
+  normal_scale = 0.5,
+  alpha = Alpha.Opaque,
+  double_sided = double_sided,
+  base_color_texture = base_color_texture,
+  metallic_roughness_texture = Option(usize).None,
+  normal_texture = normal_texture,
+  emissive_texture = Option(usize).None,
+};
+
+#
+# The host's
+#
+# What the corners of the triangle of `hit` have, weighed by its
+# barycentrics.
+weighted (it: Scene, hit: Hit, of: Fn (vertex: renderer.Vertex) Vec3) Vec3 = (
+  corners = it.triangles[usize(hit.triangle)];
+  a = of(it.vertices[usize(corners[0])]);
+  plus(plus(a, scaled(minus(of(it.vertices[usize(corners[1])]), a), hit.u)), scaled(minus(of(it.vertices[usize(corners[2])]), a), hit.v))
+);
+
+# The normal of the bent triangle, as glTF bends a normal along z, tangent
+# along x, by the first texel of its normal map, half as far as the map
+# says.
+bent (it: Scene) Vec3 = (
+  texel = it.textures[usize(it.materials[3].textures[2])].levels[0];
+  x = f32(texel[0]) / 255.0 * 2.0 - 1.0;
+  y = f32(texel[8]) / 255.0 * 2.0 - 1.0;
+  normalized([x * 0.5, y * 0.5, math.sqrtf(1.0 - x * x - y * y)])
+);
+
+#
+# What is printed
+#
+hit_at (words: Span(u32), x: usize, y: usize) Hit = (
+  at = 4 * (16 * y + x);
+  Hit { t = math.f32_of_bits(words[at]), u = math.f32_of_bits(words[at + 1]), v = math.f32_of_bits(words[at + 2]), triangle = words[at + 3] }
+);
+
+surface_at (words: Span(u32), x: usize, y: usize) Surface = (
+  at = 20 * (16 * y + x);
+  number = lambda (index: usize) => math.f32_of_bits(words[at + index]);
+  three = lambda (index: usize) => [number(index), number(index + 1), number(index + 2)];
+  Surface {
+    position = three(0),
+    hit = words[at + 3],
+    geometric = three(4),
+    roughness = number(7),
+    normal = three(8),
+    metallic = number(11),
+    albedo = three(12),
+    material = words[at + 15],
+    emission = three(16),
+    t = number(19),
+  }
+);
+
+# The red, green, blue and alpha of a word of a picture.
+bytes_of (word: u32) Text = fmt("{} {} {} {}", word & 255, word >> 8 & 255, word >> 16 & 255, word >> 24);
+
+named (hit: Hit) Text = if (hit.triangle == bvh.none) "nothing" else pieces()[usize(hit.triangle)].name;
+
+checked (module: Span(u32)) Text = match (spirv_check(module)) {
+  Result(unit, Text).Ok => "valid",
+  Result(unit, Text).Err { error } => text.trimmed(error),
+};
+
+is_near (a: f32, b: f32, within: f32) bool = math.max(a - b, b - a) <= within;
+
+is_near3 (a: Vec3, b: Vec3, within: f32) bool = is_near(a[0], b[0], within) and is_near(a[1], b[1], within) and is_near(a[2], b[2], within);
+
+#
+# Vectors
+#
+Vec3 = Arr(f32, 3);
+
+plus (a: Vec3, b: Vec3) Vec3 = [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+
+minus (a: Vec3, b: Vec3) Vec3 = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+
+scaled (a: Vec3, k: f32) Vec3 = [a[0] * k, a[1] * k, a[2] * k];
+
+dot (a: Vec3, b: Vec3) f32 = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+normalized (it: Vec3) Vec3 = scaled(it, 1.0 / math.sqrtf(dot(it, it)));
