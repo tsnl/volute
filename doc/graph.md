@@ -309,6 +309,15 @@ hands its pipelines on to the next program compiled. `compile` gives an error
 where the program has an operator of its own that none of `operators` is
 named for. A failure of Vulkan itself ends the program.
 
+As the steps run in order, a buffer that a step fills lends its memory, once
+its last reader has run, to one that a later step fills of no more words,
+first fit; an output and a next lend to none, and no step fills a param, a
+constant or a state. `graph_vulkan.lenders(program)` says whose memory each
+buffer is in. Each keeps a buffer of its own size, bound to the start of the
+memory, and its slot, whose entry holds its own count, so a load past its end
+gives zero. `packages/graph_vulkan/pooling.volute` runs a chain of made values
+and a state in less memory, against the host.
+
 A compiled program runs a frame after another. `graph_vulkan.frames(compiled,
 in_flight)` is what the host touches of each frame in flight, `in_flight` of
 them at a time, frame `f` in flight `f % in_flight`: a buffer that the host

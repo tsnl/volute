@@ -132,10 +132,11 @@ library (the prelude and `std`), and the packages listed in its `deps`:
     `graph.cpu` through `shader.evaluated`, with slopes in `graph.grad`, shapes in `graph.shape`, and vectors of flows
     in `graph.vec`.
 -   `packages/graph_vulkan` (`//packages/graph_vulkan`, GPU tests `customs_test`, `features_test`, `frames_test`,
-    `numbers_test`, `pass_test`, `picture_test`, `sort_test` and `textures_test`, which check every module they make
-    with `spirv_check`) — a program of `graph` run on Vulkan a frame after another, several in flight, its steps
-    recorded once and each flight with what the host writes and reads back: its buffers reached by address through a
-    table, every step given the same push constants (`Given`), its kernels built with `shader` by
+    `numbers_test`, `pass_test`, `picture_test`, `pooling_test`, `sort_test` and `textures_test`, which check every
+    module they make with `spirv_check`) — a program of `graph` run on Vulkan a frame after another, several in
+    flight, its steps recorded once and each flight with what the host writes and reads back: its buffers reached by
+    address through a table, a buffer that a step fills lending its memory, once its last reader has run, to a later
+    one (`lenders`), every step given the same push constants (`Given`), its kernels built with `shader` by
     `graph_vulkan.kernels`, operators of one pass of a `shader` compute stage made by `graph_vulkan.pass`, the features
     and extensions a device is opened with by `graph_vulkan.features`, triangles drawn by the operator of
     `graph_vulkan.raster` with a vertex and a fragment stage of `shader`, in draws that cull faces and test a depth, the
