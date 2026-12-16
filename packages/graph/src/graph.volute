@@ -3,9 +3,8 @@ export {
   Value,
   Node,
   Op,
-  Function,
   Folder,
-  scalar,
+  slopes,
   fold_of,
   Custom,
   Kind,
@@ -49,6 +48,7 @@ export {
 
 import {
   graph.shape { numel, broadcast, without_axis, swapped }
+  shader { Function, name_of }
   std.hash
   std.hash { Hash }
   std.list
@@ -322,15 +322,6 @@ Op = enum {
   Custom { op: Custom },
 };
 
-# A function of one or two numbers: how the host works it out, and how much
-# each input changes what it gives, as a value of the graph for each input,
-# or none where it never does.
-Scalar = struct {
-  name: Text,
-  apply: Fn (f32, f32) f32,
-  slopes: Fn (inputs: Span(Value), out: Value, adjoint: Value) Span(Value),
-};
-
 # What folds the numbers along an axis into one, from `start` on, and how
 # much each of them changes what it gives.
 Fold = struct {
@@ -421,7 +412,7 @@ key (op: Op) u64 = match (op) {
   Op.Param { slot } => hash.mix(1, u64(slot)),
   Op.Const { values } => hash.mix(2, data_hash(values)),
   Op.Fill { value } => hash.mix(3, u64(math.f32_bits(value))),
-  Op.Map { f } => hash.mix(4, hash.of_bytes(scalar(f).name.bytes)),
+  Op.Map { f } => hash.mix(4, hash.of_bytes(name_of(f).bytes)),
   Op.Reduce { f, axis } => hash.mix(hash.mix(5, hash.of_bytes(fold_of(f).name.bytes)), u64(axis)),
   Op.Reshape => 6,
   Op.Transpose { first, second } => hash.mix(hash.mix(7, u64(first)), u64(second)),
@@ -439,83 +430,35 @@ data_hash (values: Data) u64 = match (values) {
 #
 # Functions of numbers
 #
-# A function of numbers that a node may be of, by name.
-derive(Eq)
-Function = enum { Add, Sub, Mul, Div, Max, Gt, Eq, Neg, Exp, Log, Sqrt, Tanh };
-
 derive(Eq)
 Folder = enum { Sum, Max };
 
-# What a function is: each is written here, and nowhere else.
-scalar (f: Function) Scalar = match (f) {
-  Function.Add => Scalar {
-    name = "add",
-    apply = lambda (a: f32, b: f32) => a + b,
-    slopes = lambda (_: Span(Value), _: Value, adjoint: Value) => array.span([adjoint, adjoint]),
-  },
-  Function.Sub => Scalar {
-    name = "sub",
-    apply = lambda (a: f32, b: f32) => a - b,
-    slopes = lambda (_: Span(Value), _: Value, adjoint: Value) => array.span([adjoint, -adjoint]),
-  },
-  Function.Mul => Scalar {
-    name = "mul",
-    apply = lambda (a: f32, b: f32) => a * b,
-    slopes = lambda (inputs: Span(Value), _: Value, adjoint: Value) => array.span([adjoint * inputs[1], adjoint * inputs[0]]),
-  },
-  Function.Div => Scalar {
-    name = "div",
-    apply = lambda (a: f32, b: f32) => a / b,
-    slopes = lambda (inputs: Span(Value), out: Value, adjoint: Value) => (
-      over = adjoint / inputs[1];
-      array.span([over, -(over * out)])
-    ),
-  },
-  # The greater of two, and what is no number where either is none. All of
-  # the slope goes to the greater, and to the first of two that are equal.
-  Function.Max => Scalar {
-    name = "max",
-    apply = lambda (a: f32, b: f32) => if (a < b or b != b) b else a,
-    slopes = lambda (inputs: Span(Value), _: Value, adjoint: Value) => (
-      second = mapped_with(Function.Gt, inputs[1], inputs[0]);
-      array.span([adjoint * (like(second, 1.0) - second), adjoint * second])
-    ),
-  },
-  Function.Gt => Scalar {
-    name = "gt",
-    apply = lambda (a: f32, b: f32) => if (a > b) 1.0 else 0.0,
-    slopes = lambda (_: Span(Value), _: Value, _: Value) => span.empty(),
-  },
-  Function.Eq => Scalar {
-    name = "eq",
-    apply = lambda (a: f32, b: f32) => if (a == b) 1.0 else 0.0,
-    slopes = lambda (_: Span(Value), _: Value, _: Value) => span.empty(),
-  },
-  Function.Neg => Scalar {
-    name = "neg",
-    apply = lambda (a: f32, _: f32) => -a,
-    slopes = lambda (_: Span(Value), _: Value, adjoint: Value) => span.only(-adjoint),
-  },
-  Function.Exp => Scalar {
-    name = "exp",
-    apply = lambda (a: f32, _: f32) => math.expf(a),
-    slopes = lambda (_: Span(Value), out: Value, adjoint: Value) => span.only(adjoint * out),
-  },
-  Function.Log => Scalar {
-    name = "log",
-    apply = lambda (a: f32, _: f32) => math.logf(a),
-    slopes = lambda (inputs: Span(Value), _: Value, adjoint: Value) => span.only(adjoint / inputs[0]),
-  },
-  Function.Sqrt => Scalar {
-    name = "sqrt",
-    apply = lambda (a: f32, _: f32) => math.sqrtf(a),
-    slopes = lambda (_: Span(Value), out: Value, adjoint: Value) => span.only(adjoint / (out * like(out, 2.0))),
-  },
-  Function.Tanh => Scalar {
-    name = "tanh",
-    apply = lambda (a: f32, _: f32) => math.tanhf(a),
-    slopes = lambda (_: Span(Value), out: Value, adjoint: Value) => span.only(adjoint * (like(out, 1.0) - out * out)),
-  },
+# How much each input of `f`, a function of `shader`'s table, changes what
+# it gives, `out`, whose slope is `adjoint`: a value of the graph for each
+# input, or none where it never does. Only the functions that graph makes
+# have slopes.
+slopes (f: Function, inputs: Span(Value), out: Value, adjoint: Value) Span(Value) = match (f) {
+  Function.Add => array.span([adjoint, adjoint]),
+  Function.Sub => array.span([adjoint, -adjoint]),
+  Function.Mul => array.span([adjoint * inputs[1], adjoint * inputs[0]]),
+  Function.Div => (
+    over = adjoint / inputs[1];
+    array.span([over, -(over * out)])
+  ),
+  # All of the slope goes to the one that `max` gives: the greater, or the
+  # first of two that are equal or where either is NaN.
+  Function.Max => (
+    second = mapped_with(Function.Gt, inputs[1], inputs[0]);
+    array.span([adjoint * (like(second, 1.0) - second), adjoint * second])
+  ),
+  Function.Gt => span.empty(),
+  Function.Eq => span.empty(),
+  Function.Neg => span.only(-adjoint),
+  Function.Exp => span.only(adjoint * out),
+  Function.Log => span.only(adjoint / inputs[0]),
+  Function.Sqrt => span.only(adjoint / (out * like(out, 2.0))),
+  Function.Tanh => span.only(adjoint * (like(out, 1.0) - out * out)),
+  _ => trap(),
 };
 
 fold_of (f: Folder) Fold = match (f) {

@@ -460,9 +460,9 @@ begun (gpu: Gpu) {IO} vulkan.CommandBuffer = (
 # shader over the places of its grid.
 recorded (it: Recording, held: Span(Held), operators: Span(Operator), step: Step) {IO} Result(Recording, Text) = result.map(
   match (step) {
-    Step.Kernel { buffer, grid, loads, expr, fold } => dispatched(
+    Step.Kernel { buffer, grid, loads, element, fold } => dispatched(
       it,
-      Pass { shader = kernel(grid, loads, expr, fold, subgroups_of(it.gpu)), own = span.empty(), places = numel(grid) },
+      Pass { shader = kernel(grid, loads, element, fold, subgroups_of(it.gpu)), own = span.empty(), places = numel(grid) },
       span.map(loads, lambda (view: View) => bound(held, view.buffer, view.dims)),
       span.only(bound(held, buffer, grid)),
     ),

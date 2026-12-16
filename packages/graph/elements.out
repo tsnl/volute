@@ -1,0 +1,22 @@
+%0 = param 0 of 3
+%1 = made of 3
+%1 <- over [3] from %0
+  %0 = input 0: f32
+  %1 = f32 0
+  %2 = max(%0, %1)
+  %3 = f32 0.5
+  %4 = mul(%0, %3)
+  %5 = gt(%0, %4)
+  %6 = f32(%5)
+  %7 = add(%2, %6)
+  %8 = f32 2
+  %9 = mul(%7, %8)
+[3]: 0 3 6
+
+%0 = param 0 of 6
+%1 = made of 2
+%1 <- sum of 3 along 1 over [2, 1] from %0
+  %0 = input 0: f32
+  %1 = mul(%0, %0)
+  %2 = add(%0, %1)
+[2]: 20 92

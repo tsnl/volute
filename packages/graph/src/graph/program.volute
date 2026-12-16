@@ -1,9 +1,11 @@
-export { Program, Buffer, Source, View, Step, Folding, Expr, of, starts, outputs_from, word_at, gathered, shown }
+export { Program, Buffer, Source, View, Step, Folding, of, starts, outputs_from, word_at, gathered, shown }
 
 import {
-  graph { Value, Node, Op, Folder, Function, Custom, Kind, Data, Tensor, look, scalar, fold_of, length, kind_of }
+  graph { Value, Node, Op, Folder, Custom, Kind, Data, Tensor, look, fold_of, length, kind_of }
   graph.shape
   graph.shape { numel, strides, swapped, stretched_at }
+  shader
+  shader.functions { result_kind }
   std.list
   std.list { List }
   std.map
@@ -36,20 +38,18 @@ derive(Eq)
 View = struct { buffer: usize, offset: usize, dims: Span(usize), pitch: Span(usize) };
 
 Step = enum {
-  # `expr` at each place of `grid`, into `buffer`: a function of numbers and
-  # all that it is of are one step. Where `fold` says, each place is `expr`
-  # at each place along its axis, folded into one.
-  Kernel { buffer: usize, grid: Span(usize), loads: Span(View), expr: Expr, fold: Option(Folding) },
+  # `element` at each place of `grid`, into `buffer`: a function of numbers
+  # and all that it is of are one step, a value of `shader` whose input
+  # `slot` is the number that the view `loads[slot]` has at the place. Where
+  # `fold` says, each place is `element` at each place along its axis,
+  # folded into one.
+  Kernel { buffer: usize, grid: Span(usize), loads: Span(View), element: shader.Value, fold: Option(Folding) },
   # What an operator of the program's own makes of whole buffers.
   Custom { buffer: usize, dims: Span(usize), op: Custom, inputs: Span(View) },
 };
 
 # `extent` places along `axis`, folded into one by `f`.
 Folding = struct { f: Folder, axis: usize, extent: usize };
-
-# A number at a place: the one that the view `input` of the step has there, a
-# number that is the same everywhere, or a function of others.
-Expr = enum { Load { input: usize }, Number { value: f32 }, Apply { f: Function, operands: Span(Expr) } };
 
 # The program that works out `outputs`.
 of (outputs: Span(Value)) Program = (
@@ -100,7 +100,8 @@ outputs_from [E: Type] (program: Program, filled: Fn (buffer: usize) {E} Data) {
 # the shape `dims`, which passes over `steps` numbers along each axis.
 word_at (view: View, dims: Span(usize), steps: Span(usize), index: usize) usize = word_from(view, dims, steps, index, 0, view.offset);
 
-# A program as text, a line for each buffer and each step.
+# A program as text, a line for each buffer and each step, and under a
+# kernel's, its element as `shader.shown` writes it.
 shown (program: Program) Text = text.joined(
   span.appended(
     span.build(span.len(program.buffers), lambda (index: usize) => shown_buffer(index, program.buffers[index])),
@@ -227,7 +228,7 @@ made_view (state: Lowering, value: Value) With(Lowering, View) = (
     Op.Fill => kernel(computed(fusing(state), value), it, Option(Folding).None),
     Op.Map => kernel(computed(fusing(state), value), it, Option(Folding).None),
     Op.Reduce { f, axis } => kernel(
-      expr_of(fusing(state), it.inputs[0]),
+      element_of(fusing(state), it.inputs[0]),
       it,
       Option(Folding).Some { value = Folding { f = f, axis = axis, extent = look(it.inputs[0]).shape[axis] } },
     ),
@@ -264,7 +265,7 @@ copied (state: Lowering, view: View, kind: Kind) With(Lowering, View) = made_by(
     buffer = buffer,
     grid = view.dims,
     loads = span.only(view),
-    expr = Expr.Load { input = 0 },
+    element = input_of(0, kind),
     fold = Option(Folding).None,
   },
 );
@@ -299,46 +300,65 @@ Fusing = struct { state: Lowering, loads: Span(View) };
 
 fusing (state: Lowering) Fusing = Fusing { state = state, loads = span.empty() };
 
-# The step that works out `body` at each place of `it`.
-kernel (body: With(Fusing, Expr), it: Node, fold: Option(Folding)) With(Lowering, View) = made_by(
-  body.state.state,
+# The step that works out `element` at each place of `it`.
+kernel (element: With(Fusing, shader.Value), it: Node, fold: Option(Folding)) With(Lowering, View) = made_by(
+  element.state.state,
   it.shape,
   it.kind,
-  lambda (buffer: usize) Step => Step.Kernel { buffer = buffer, grid = it.shape, loads = body.state.loads, expr = body.it, fold = fold },
+  lambda (buffer: usize) Step => Step.Kernel { buffer = buffer, grid = it.shape, loads = element.state.loads, element = element.it, fold = fold },
 );
 
 # `value` as a number at each place of a kernel. A function of numbers that
 # something else uses too is loaded from its view.
-expr_of (fusing: Fusing, value: Value) With(Fusing, Expr) = match (look(value).op) {
+element_of (fusing: Fusing, value: Value) With(Fusing, shader.Value) = match (look(value).op) {
   Op.Map => if (option.unwrap(map.get(fusing.state.uses, value)) > 1) loaded(fusing.state, fusing.loads, value) else computed(fusing, value),
   _ => computed(fusing, value),
 };
 
-# `value` worked out at each place of a kernel: a fill is a number, and a
-# function of numbers is worked out there, with what it is of. Any other
-# value is loaded from its view.
-computed (fusing: Fusing, value: Value) With(Fusing, Expr) = (
+# `value` worked out at each place of a kernel, made through `shader`'s
+# constructors, which fold what is known and find a value made twice to be
+# one: a fill is a constant, and a function of numbers is worked out there,
+# with what it is of. Any other value is loaded from its view.
+computed (fusing: Fusing, value: Value) With(Fusing, shader.Value) = (
   it = look(value);
   match (it.op) {
-    Op.Fill { value = number } => With(Fusing, Expr) { state = fusing, it = Expr.Number { value = number } },
+    Op.Fill { value = number } => With(Fusing, shader.Value) { state = fusing, it = shader.constant(number).node },
     Op.Map { f } => (
-      operands = threaded(fusing, it.inputs, expr_of);
-      With(Fusing, Expr) { state = operands.state, it = Expr.Apply { f = f, operands = operands.it } }
+      operands = threaded(fusing, it.inputs, element_of);
+      With(Fusing, shader.Value) { state = operands.state, it = applied_as_f32(f, operands.it) }
     ),
     _ => loaded(fusing.state, fusing.loads, value),
   }
 );
 
+# `f` of `operands`, as the `f32` that a function of numbers of graph gives:
+# 1 where a comparison holds and 0 where it does not.
+applied_as_f32 (f: shader.Function, operands: Span(shader.Value)) shader.Value = (
+  made = shader.applied(f, operands, shader.Ty.Scalar { kind = result_kind(f, shader.Kind.F32) });
+  if (shader.look(made).ty == shader.ty_of(f32)) made else shader.applied(shader.Function.Convert { to = shader.Kind.F32 }, span.only(made), shader.ty_of(f32))
+);
+
 # The state and the loads come apart, so that nothing else holds the state
 # while a view is added to it.
-loaded (state: Lowering, loads: Span(View), value: Value) With(Fusing, Expr) = (
+loaded (state: Lowering, loads: Span(View), value: Value) With(Fusing, shader.Value) = (
   viewed = view_of(state, value);
   count = span.len(loads);
   input = option.unwrap_or(span.position(loads, lambda (load: View) => load == viewed.it), count);
-  With(Fusing, Expr) {
+  With(Fusing, shader.Value) {
     state = Fusing { state = viewed.state, loads = if (input < count) loads else span.appended(loads, span.only(viewed.it)) },
-    it = Expr.Load { input = input },
+    it = input_of(input, look(value).kind),
   }
+);
+
+# The number of `kind` that a kernel loads from its view `slot`.
+input_of (slot: usize, kind: Kind) shader.Value = shader.node(
+  shader.Op.Input { slot = u32(slot) },
+  span.empty(),
+  match (kind) {
+    Kind.F32 => shader.ty_of(f32),
+    Kind.I32 => shader.ty_of(i32),
+    Kind.U32 => shader.ty_of(u32),
+  },
 );
 
 #
@@ -356,31 +376,22 @@ shown_buffer (index: usize, buffer: Buffer) Text = fmt(
 );
 
 shown_step (step: Step) Text = match (step) {
-  Step.Kernel { buffer, grid, loads, expr, fold } => fmt(
-    "%{} <- {}{} over {}",
+  Step.Kernel { buffer, grid, loads, element, fold } => fmt(
+    "%{} <- {}over {}{}\n  {}",
     buffer,
     match (fold) {
-      Option(Folding).Some { value } => fmt("{} of {} along {} of ", fold_of(value.f).name, value.extent, value.axis),
+      Option(Folding).Some { value } => fmt("{} of {} along {} ", fold_of(value.f).name, value.extent, value.axis),
       Option(Folding).None => "",
     },
-    shown_expr(expr, loads),
     shape.shown(grid),
+    if (span.len(loads) == 0) "" else fmt(" from {}", text.joined(span.map(loads, shown_view), ", ")),
+    text.joined(text.lines(shader.shown(span.only(element))), "\n  "),
   ),
   Step.Custom { buffer, op, inputs } => fmt(
     "%{} <- {}({})",
     buffer,
     op.name,
     text.joined(span.map(inputs, shown_view), ", "),
-  ),
-};
-
-shown_expr (expr: Expr, loads: Span(View)) Text = match (expr) {
-  Expr.Load { input } => shown_view(loads[input]),
-  Expr.Number { value } => fmt("{}", value),
-  Expr.Apply { f, operands } => fmt(
-    "{}({})",
-    scalar(f).name,
-    text.joined(span.map(operands, lambda (operand: Expr) => shown_expr(operand, loads)), ", "),
   ),
 };
 

@@ -1,12 +1,12 @@
 export { Given, pushed_words, kernel }
 
 import {
-  graph { Function, fold_of }
-  graph.program { View, Expr, Folding }
+  graph { fold_of }
+  graph.program { View, Folding }
   graph.shape { strides }
   shader
-  shader { State, After, Next, Rep, Invocation, Address, Subgroups, Shader }
-  shader { field, with, zero, constant, after, loop, store, writable, lt, bitcast }
+  shader { Value, Node, Op, State, After, Next, Rep, Invocation, Address, Subgroups, Shader }
+  shader { field, with, zero, constant, after, loop, store, writable, lt, bitcast, rep, look, node, ordered, applied, ty_of }
   std.span
 }
 
@@ -14,9 +14,10 @@ import {
 # Public API
 #
 # The shaders of a program's kernels, built with `shader` from their steps: a
-# step's `Expr` is read as a value of the shader, a fold is a loop, a view is
-# arithmetic on where the place is, and every buffer is found in the
-# program's table by a slot that a push word holds.
+# step's element, a value of `shader`, is worked out of the numbers its
+# views have at the place, a fold is a loop, a view is arithmetic on where
+# the place is, and every buffer is found in the program's table by a slot
+# that a push word holds.
 #
 # What every step is given as its push constants: the table of the
 # program's buffers, and its push words. Word 0 is the slot of the buffer it
@@ -29,13 +30,13 @@ Given = struct { table: Address(Address(u32)), words: Arr(u32, pushed_words) };
 # the 256 bytes of push constants that every GPU has.
 pushed_words = the(usize, 60);
 
-# The shader of a kernel: `expr` at each place of `grid`, of the words that
-# `loads` have there, and where `fold` says, at each place along its axis
+# The shader of a kernel: `element` at each place of `grid`, of the words
+# that `loads` have there, and where `fold` says, at each place along its axis
 # folded into one, stored at the place in the buffer that the step fills.
 # Shapes, offsets and pitches are constants of the shader, so steps that
 # differ only in their buffers have one shader. A place past the grid's last
 # stores nothing, as no store past the end of a buffer does.
-kernel (grid: Span(usize), loads: Span(View), expr: Expr, fold: Option(Folding), device: Subgroups) Shader = shader.compute(
+kernel (grid: Span(usize), loads: Span(View), element: Value, fold: Option(Folding), device: Subgroups) Shader = shader.compute(
   Given,
   [the(u32, 64), 1],
   device,
@@ -46,9 +47,9 @@ kernel (grid: Span(usize), loads: Span(View), expr: Expr, fold: Option(Folding),
       Option(Folding).Some { value } => folded(
         state,
         value,
-        lambda (along: Rep(u32)) => element_of(expr, loaded(given, loads, span.set(at, value.axis, along))),
+        lambda (along: Rep(u32)) => substituted(element, loaded(given, loads, span.set(at, value.axis, along))),
       ),
-      Option(Folding).None => after(state, mapped(expr, loaded(given, loads, at))),
+      Option(Folding).None => after(state, mapped(element, loaded(given, loads, at))),
     };
     store(word.state, writable(buffer_of(given, 0)), place, word.value)
   ),
@@ -96,9 +97,9 @@ word_of (view: View, at: Span(Rep(u32))) Rep(u32) = span.fold(
 #
 # The word that a step of no fold stores: a load alone is a copy, of numbers
 # of any kind, and anything else an `f32` worked out.
-mapped (expr: Expr, words: Span(Rep(u32))) Rep(u32) = match (expr) {
-  Expr.Load { input } => words[input],
-  _ => bitcast(u32, element_of(expr, words)),
+mapped (element: Value, words: Span(Rep(u32))) Rep(u32) = match (look(element).op) {
+  Op.Input { slot } => words[usize(slot)],
+  _ => bitcast(u32, substituted(element, words)),
 };
 
 # What a fold carries from one place along its axis to the next.
@@ -119,7 +120,7 @@ folded (state: State, fold: Folding, element: Fn (along: Rep(u32)) Rep(f32)) Aft
         along = field(it, "along");
         Next(Folded) {
           state = inside,
-          next = with(with(it, "along", along + 1), "so_far", applied_to(by.step, array.span([field(it, "so_far"), element(along)]))),
+          next = with(with(it, "along", along + 1), "so_far", rep(applied(by.step, array.span([field(it, "so_far").node, element(along).node]), ty_of(f32)))),
           again = lt(along + 1, u32(fold.extent)),
         }
       ),
@@ -128,26 +129,19 @@ folded (state: State, fold: Folding, element: Fn (along: Rep(u32)) Rep(f32)) Aft
   )
 );
 
-# `expr` as an `f32` of the shader, of the words that its loads have.
-element_of (expr: Expr, words: Span(Rep(u32))) Rep(f32) = match (expr) {
-  Expr.Load { input } => bitcast(f32, words[input]),
-  Expr.Number { value } => constant(value),
-  Expr.Apply { f, operands } => applied_to(f, span.map(operands, lambda (operand: Expr) => element_of(operand, words))),
-};
+# `element` with each input the `f32` of the word that its load has: each
+# node made again, after those it is made of.
+substituted (element: Value, words: Span(Rep(u32))) Rep(f32) = (
+  order = ordered(span.only(element));
+  made = span.fold(
+    span.build(span.len(order.nodes), lambda (at: usize) => at),
+    span.alloc(span.len(order.nodes), element),
+    lambda (made: Span(Value), at: usize) => span.set(made, at, made_again(order.nodes[at], span.map(order.inputs[at], lambda (input: usize) => made[input]), words)),
+  );
+  rep(made[order.roots[0]])
+);
 
-# graph's function `f` of `x`: a comparison gives 1 where it holds and 0
-# where it does not.
-applied_to (f: Function, x: Span(Rep(f32))) Rep(f32) = match (f) {
-  Function.Add => x[0] + x[1],
-  Function.Sub => x[0] - x[1],
-  Function.Mul => x[0] * x[1],
-  Function.Div => x[0] / x[1],
-  Function.Max => shader.max(x[0], x[1]),
-  Function.Gt => shader.convert(f32, shader.gt(x[0], x[1])),
-  Function.Eq => shader.convert(f32, shader.eq(x[0], x[1])),
-  Function.Neg => -x[0],
-  Function.Exp => shader.exp(x[0]),
-  Function.Log => shader.log(x[0]),
-  Function.Sqrt => shader.sqrt(x[0]),
-  Function.Tanh => shader.tanh(x[0]),
+made_again (it: Node, inputs: Span(Value), words: Span(Rep(u32))) Value = match (it.op) {
+  Op.Input { slot } => bitcast(f32, words[usize(slot)]).node,
+  _ => node(it.op, inputs, it.ty),
 };

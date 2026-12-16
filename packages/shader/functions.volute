@@ -29,8 +29,6 @@ of_f32s () Span(Text) = (
   );
   numbers = span.appended(xs, array.span([the(u64, 2139095040), 4286578688, 2143289344]));
   every = lambda (_: u64, _: u64) => true;
-  # NaN aside, where `min` and `max` give a NaN of either.
-  numbers_only = lambda (x: u64, y: u64) => f32_of(x) == f32_of(x) and f32_of(y) == f32_of(y);
   array.span(
     [
       checked_two("f32 add", Function.Add, Kind.F32, numbers, lambda (x: u64, y: u64) => f32_bits(f32_of(x) + f32_of(y)), every),
@@ -38,8 +36,8 @@ of_f32s () Span(Text) = (
       checked_two("f32 mul", Function.Mul, Kind.F32, numbers, lambda (x: u64, y: u64) => f32_bits(f32_of(x) * f32_of(y)), every),
       checked_two("f32 div", Function.Div, Kind.F32, numbers, lambda (x: u64, y: u64) => f32_bits(f32_of(x) / f32_of(y)), every),
       checked_one("f32 neg", Function.Neg, Kind.F32, numbers, lambda (x: u64) => f32_bits(-f32_of(x))),
-      checked_two("f32 min", Function.Min, Kind.F32, numbers, lambda (x: u64, y: u64) => f32_bits(math.min(f32_of(x), f32_of(y))), numbers_only),
-      checked_two("f32 max", Function.Max, Kind.F32, numbers, lambda (x: u64, y: u64) => f32_bits(math.max(f32_of(x), f32_of(y))), numbers_only),
+      checked_two("f32 min", Function.Min, Kind.F32, numbers, lambda (x: u64, y: u64) => f32_bits(math.min(f32_of(x), f32_of(y))), every),
+      checked_two("f32 max", Function.Max, Kind.F32, numbers, lambda (x: u64, y: u64) => f32_bits(math.max(f32_of(x), f32_of(y))), every),
       checked_one("f32 floor", Function.Floor, Kind.F32, numbers, lambda (x: u64) => f32_bits(math.floorf(f32_of(x)))),
       checked_one("f32 sqrt", Function.Sqrt, Kind.F32, numbers, lambda (x: u64) => f32_bits(math.sqrtf(f32_of(x)))),
       checked_one("f32 exp", Function.Exp, Kind.F32, numbers, lambda (x: u64) => f32_bits(math.expf(f32_of(x)))),

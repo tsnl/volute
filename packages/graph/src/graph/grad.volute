@@ -1,7 +1,7 @@
 export { grad, grads }
 
 import {
-  graph { Flow, Value, Node, Op, Folder, flow, look, reshaped, transposed, like, folded, scalar, fold_of }
+  graph { Flow, Value, Node, Op, Folder, flow, look, reshaped, transposed, like, folded, slopes, fold_of }
   graph.shape { numel, stretched_at }
   std.list
   std.list { List }
@@ -85,7 +85,7 @@ added (slopes: Map(Value, Value), to: Value, slope: Value) Map(Value, Value) = m
 # slice and an operator of a program's own pass none back, and a value made of
 # no other is never walked back from.
 passed_back (it: Node, value: Value, slope: Value) Span(Value) = match (it.op) {
-  Op.Map { f } => scalar(f).slopes(it.inputs, value, slope),
+  Op.Map { f } => slopes(f, it.inputs, value, slope),
   Op.Reduce { f, axis } => span.only(fold_of(f).slope(it.inputs[0], value, slope, axis)),
   Op.Reshape => span.only(reshaped(slope, look(it.inputs[0]).shape)),
   Op.Transpose { first, second } => span.only(transposed(slope, first, second)),
