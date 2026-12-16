@@ -113,3 +113,33 @@ KERNELS = {
     )
     for entry, name in KERNELS.items()
 ]
+
+# The vertex and fragment stages on the device: a G-buffer of four targets
+# of three formats drawn through `graph_vulkan.raster`, a pixel not kept
+# demoted, and a fragment stage whose output its target cannot store
+# refused.
+volute_test(
+    name = "raster_test",
+    src = "raster.volute",
+    out = "raster.out",
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    deps = [
+        ":shader",
+        "//packages/graph",
+        "//packages/graph_vulkan",
+        "//packages/spirv_check",
+        "//packages/vulkan",
+    ],
+)
+
+# Only a fragment stage has derivatives: `ddx` in a compute stage finds no
+# instance of `Derivatives`.
+volute_error_test(
+    name = "ddx_in_compute_test",
+    src = "ddx_in_compute.volute",
+    error = "missing-implementation",
+    deps = [":shader"],
+)

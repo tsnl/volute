@@ -11,6 +11,8 @@ export {
   look,
   ty_of,
   kind_of,
+  leaves_of,
+  leaves_before,
   applied,
   part_value,
   with_value,
@@ -110,6 +112,9 @@ Op = enum {
   # The state after a value is stored in a buffer, of a state, the buffer's
   # address, a place in it and the value.
   Store,
+  # How much the first input changes from a pixel to the next along `axis`,
+  # of the state its region starts from, which the pixels around run too.
+  Derivative { axis: u32 },
 };
 
 # How a value is laid out, which the writer declares. An array of two to
@@ -151,6 +156,24 @@ ty_of (T: Type) Ty = ty_in(reflect.of(T), "it");
 kind_of (ty: Ty) Kind = match (ty) {
   Ty.Scalar { kind } => kind,
   Ty.Vector { kind } => kind,
+  _ => trap(),
+};
+
+# The numbers and vectors that a value of `ty` is made of, in order: what
+# the writer keeps it as, and what a varying has a location for. A part with
+# no layout is one, which the writer reports.
+leaves_of (ty: Ty) Span(Ty) = match (ty) {
+  Ty.Struct { parts } => leaves_of_each(parts),
+  Ty.Array { element, count } => leaves_of_each(span.alloc(count, element[0])),
+  Ty.Empty => span.empty(),
+  Ty.State => span.empty(),
+  _ => span.only(ty),
+};
+
+# How many leaves come before the part `index` of `whole`.
+leaves_before (whole: Ty, index: usize) usize = match (whole) {
+  Ty.Struct { parts } => span.fold(span.subspan(parts, 0, index), 0, lambda (so_far: usize, part: Ty) => so_far + span.len(leaves_of(part))),
+  Ty.Array { element } => index * span.len(leaves_of(element[0])),
   _ => trap(),
 };
 
@@ -331,6 +354,7 @@ key (op: Op) u64 = match (op) {
   Op.Read => 18,
   Op.Store => 19,
   Op.Pushed => 20,
+  Op.Derivative { axis } => tagged(21, u64(axis)),
 };
 
 # An op's tag, stirred before what it holds is mixed in: `hash.mix(1, 4)`
@@ -439,6 +463,8 @@ ty_in (info: Info, name: Text) Ty = match (info) {
   Info.Other { size } => if (size == 0) Ty.Empty else Ty.Unstaged { name = name },
 };
 
+leaves_of_each (types: Span(Ty)) Span(Ty) = span.fold(types, the(Span(Ty), span.empty()), lambda (so_far: Span(Ty), it: Ty) => span.appended(so_far, leaves_of(it)));
+
 vector_or_array (element: Ty, count: usize) Ty = match (element) {
   Ty.Scalar { kind } => if (count >= 2 and count <= 4) Ty.Vector { kind = kind, count = count } else Ty.Array { element = span.only(element), count = count },
   _ => Ty.Array { element = span.only(element), count = count },
@@ -524,6 +550,7 @@ op_text (it: Node) Text = match (it.op) {
   Op.Read => "read",
   Op.Store => "store",
   Op.Pushed => fmt("pushed: {}", shown_ty(it.ty)),
+  Op.Derivative { axis } => fmt("derivative {}", axis),
 };
 
 # `-0` for the `f32` below zero that the runtime writes as `0`.

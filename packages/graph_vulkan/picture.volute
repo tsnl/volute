@@ -1,6 +1,6 @@
 # Triangles are drawn in the middle of a program: an operator that only a GPU
 # has, between steps that any program has. SPIRV-Tools finds every module of
-# its kernels' pipelines valid.
+# its pipelines valid, the drawing's and the kernels'.
 
 import {
   graph
@@ -10,23 +10,32 @@ import {
   graph_vulkan
   graph_vulkan { Pipelines }
   graph_vulkan.raster
+  shader { Rep, State, Pixel, Placed, Shaded, field, constant, array_of, joined, single }
   spirv_check { spirv_check }
   std.result
   std.span
   std.text
-  vulkan
 }
 
-# What the vertex shader takes of a corner: where it is, and its colour.
+# What the vertex stage takes of a corner: where it is, and its colour.
 Corner = struct { position: Arr(f32, 2), color: Arr(f32, 3) };
 
+# A corner where it is, at depth 0, giving its pixels its colour.
+placed (corner: Rep(Corner)) Placed(Arr(f32, 3)) = Placed(Arr(f32, 3)) {
+  position = joined(field(corner, "position"), array_of(2, array.span([constant(the(f32, 0.0)), constant(the(f32, 1.0))]))),
+  varyings = field(corner, "color"),
+};
+
+# A pixel of the colour it is given, opaque.
+shaded (state: State, color: Rep(Arr(f32, 3)), _: Rep(Pixel)) Shaded = Shaded {
+  state = state,
+  kept = constant(true),
+  outputs = span.only(joined(color, single(constant(the(f32, 1.0)))).node),
+  depth = Option(Rep(f32)).None,
+};
+
 main () {IO} = (
-  how = raster.drawing(
-    Corner,
-    "triangles",
-    vulkan.words(include_bytes("shaders/corner.vert.spv")),
-    vulkan.words(include_bytes("shaders/pixel.frag.spv")),
-  );
+  how = raster.Drawing(Corner, Arr(f32, 3)) { name = "triangles", placed = placed, shaded = shaded };
   # The corners are given as numbers, five to a corner, at half their size:
   # a step of the graph doubles where each is before it is drawn.
   numbers = graph.param(f32, 0, array.span([the(usize, 3), 5]));

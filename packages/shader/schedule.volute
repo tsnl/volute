@@ -1,15 +1,19 @@
 # Schedules as text: what a loop's body needs that does not depend on where
 # it starts comes before the loop, and its load stays in it; what both arms
 # of a branch need comes before the branch, and what one needs stays in it;
-# two branches on one condition from one state each have arms of their own.
-# And the chain's two errors: a state that two effects take, and an effect
-# in an arm from the state before the branch.
+# two branches on one condition from one state each have arms of their own;
+# and a derivative that one arm uses comes before the branch, in the region
+# whose start it takes. And the chain's two errors: a state that two effects
+# take, and an effect in an arm from the state before the branch; and a
+# value of another stage, whose entry is outside the stage.
 
 import {
   shader
-  shader { Rep, State, Next, Address, Writable, Invocation, Subgroups, Compute, Scope, Shader }
-  shader { after, branch, loop, nothing, store, constant, field, with, zero, lt }
+  shader { Rep, State, Next, Address, Writable, Invocation, Subgroups, Compute, Scope, Shader, Vertex, Placed, Pixel, Shaded, Fragment }
+  shader { after, branch, loop, nothing, store, constant, field, with, zero, lt, array_of, convert, ddx }
   shader.schedule
+  std.result
+  std.span
 }
 
 Sums = struct { input: Address(f32), output: Writable(f32), count: u32, scale: f32 };
@@ -20,8 +24,10 @@ main () {IO} = (
   print(shown("sums", shader.compute(Sums, [the(u32, 64), 1], device, sums)));
   print(shown("arms", shader.compute(Sums, [the(u32, 64), 1], device, arms)));
   print(shown("two branches on one condition from one state", shader.compute(Sums, [the(u32, 64), 1], device, alike)));
+  print(shown("a derivative that one arm uses", result.unwrap(shader.fragment(Sums, f32, span.only(shader.rgba32f), sloped))));
   print(shown("a loop and a store from one state", shader.compute(Sums, [the(u32, 64), 1], device, forked)));
-  print(shown("a store in an arm from the state before the branch", shader.compute(Sums, [the(u32, 64), 1], device, outside)))
+  print(shown("a store in an arm from the state before the branch", shader.compute(Sums, [the(u32, 64), 1], device, outside)));
+  print(shown("a fragment stage that uses where a vertex stage is", result.unwrap(shader.fragment(unit, f32, span.only(shader.rgba32f), stolen))))
 );
 
 device = Subgroups { size = 8 };
@@ -71,6 +77,24 @@ alike (state: State, it: Rep(Invocation), given: Rep(Sums)) {Compute, Scope} Sta
   store(state, field(given, "output"), index, a.value * b.value)
 );
 
+# How much `u` changes along x, taken where the fragment stage starts and
+# stored by one arm: it is worked out before the branch, where the pixels
+# around run it too.
+sloped (state: State, u: Rep(f32), _: Rep(Pixel), given: Rep(Sums)) {Fragment, Scope} Shaded = (
+  slope = ddx(u);
+  Shaded {
+    state = branch(
+      state,
+      lt(u, 0.5),
+      lambda (inside: State) => after(store(inside, field(given, "output"), constant(the(u32, 0)), slope), nothing()),
+      lambda (outside: State) => after(outside, nothing()),
+    ).state,
+    kept = constant(true),
+    outputs = span.only(array_of(4, array.span([u, u, u, u])).node),
+    depth = Option(Rep(f32)).None,
+  }
+);
+
 # A loop gives a state of its own, which this store does not take.
 forked (state: State, _: Rep(Invocation), given: Rep(Sums)) {Compute, Scope} State = (
   counted = loop(
@@ -80,6 +104,16 @@ forked (state: State, _: Rep(Invocation), given: Rep(Sums)) {Compute, Scope} Sta
   );
   store(state, field(given, "output"), counted.value, field(given, "scale"))
 );
+
+# The index of a vertex stage's vertex, which only that stage has.
+vertex_index () Rep(u32) = shader.rep(shader.vertex(unit, u32, lambda (it: Rep(Vertex), _: Rep(unit)) => Placed(u32) { position = zero(Arr(f32, 4)), varyings = field(it, "index") }).results[1]);
+
+stolen (state: State, _: Rep(f32), _: Rep(Pixel), _: Rep(unit)) Shaded = Shaded {
+  state = state,
+  kept = constant(true),
+  outputs = span.only(array_of(4, span.alloc(4, convert(f32, vertex_index()))).node),
+  depth = Option(Rep(f32)).None,
+};
 
 outside (state: State, it: Rep(Invocation), given: Rep(Sums)) {Compute, Scope} State = branch(
   state,

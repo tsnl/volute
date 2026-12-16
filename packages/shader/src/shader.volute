@@ -90,6 +90,20 @@ export {
   Stage,
   Shader,
   compute,
+  Vertex,
+  Placed,
+  vertex,
+  Pixel,
+  Shaded,
+  Format,
+  rgba32f,
+  rg16_snorm,
+  rg32_uint,
+  Derivatives,
+  Fragment,
+  fragment,
+  ddx,
+  ddy,
   entry_of,
   arm_of,
   top_of,
@@ -97,7 +111,7 @@ export {
 }
 
 import {
-  shader.functions { Kind, Function, Known, name_of }
+  shader.functions { Kind, Function, Known, kind_name, name_of }
   shader.nodes {
     Value,
     Node,
@@ -127,7 +141,9 @@ import {
   std.hash
   std.hash { Hash }
   std.math
+  std.option
   std.reflect
+  std.result
   std.span
 }
 
@@ -386,20 +402,39 @@ Subgroups = struct { size: u32 };
 Compute = struct { impl workgroups: Workgroups, impl subgroups: Subgroups };
 
 # What runs a shader, with what its pipeline must know of it: a compute
-# stage's workgroup size.
+# stage's workgroup size, and a fragment stage's targets. A vertex and a
+# fragment stage that link has seen also know the leaves of the varyings
+# that the fragment stage reads, each at the location of its place among
+# them.
 derive(Eq)
-Stage = enum { Compute { size: Arr(u32, 2) } };
+Stage = enum {
+  Compute { size: Arr(u32, 2) },
+  Vertex { varyings: Span(usize) },
+  Fragment { formats: Span(Format), varyings: Span(usize) },
+};
 
-# A stage and what it works out: of a compute stage, its last state. Two
-# are equal when they work out the same values in the same stage, so that a
-# pipeline is made once for each.
+# A stage and what it works out: of a compute stage, its last state; of a
+# vertex stage, where it places its corner, and its varyings; of a fragment
+# stage, its last state, whether its pixel is kept, its depth or nothing, and
+# an output for each target. Two are equal when they work out the same
+# values in the same stage.
 derive(Eq)
 Shader = struct { stage: Stage, results: Span(Value) };
 
-impl _ = Hash(Shader) { hash (it) = span.fold(it.results, stage_hash(it.stage), lambda (so_far: u64, result: Value) => hash.mix(so_far, look(result).hash)) };
+# A pipeline's stages, by which the cache finds the pipeline, so that it is
+# made once.
+impl _ = Hash(Span(Shader)) {
+  hash (it) = span.fold(
+    it,
+    the(u64, 0),
+    lambda (so_far: u64, stage: Shader) => span.fold(stage.results, hash.mix(so_far, stage_hash(stage.stage)), lambda (mixed: u64, result: Value) => hash.mix(mixed, look(result).hash)),
+  ),
+};
 
 stage_hash (stage: Stage) u64 = match (stage) {
   Stage.Compute { size } => hash.mix(u64(size[0]), u64(size[1])),
+  Stage.Vertex => 1,
+  Stage.Fragment { formats } => span.fold(formats, the(u64, 2), lambda (so_far: u64, format: Format) => hash.mix(so_far, u64(format.raw))),
 };
 
 # The compute stage of `body` in workgroups of `size`, from the stage's
@@ -414,9 +449,96 @@ compute (R: Type, size: Arr(u32, 2), device: Subgroups, body: Fn (State, Rep(Inv
   Shader { stage = stage, results = span.only(done.node) }
 );
 
+# Where a vertex stage is: Vulkan's `VertexIndex`, which for a draw without
+# indices counts from the draw's first vertex, and `InstanceIndex`.
+Vertex = struct { index: u32, instance: u32 };
+
+# Where a vertex stage places its corner, and what it gives the pixels of
+# its triangles, interpolated: the varyings, a `V`.
+Placed (V: Type) = struct { position: Rep(Arr(f32, 4)), varyings: Rep(V) };
+
+# The vertex stage of `body`, given its vertex, which takes the stage's
+# entry, and the push constants, a `P`. It reads its corner itself, so its
+# pipeline has no vertex input.
+vertex (P: Type, V: Type, body: Fn (Rep(Vertex), Rep(P)) {Scope} Placed(V)) Shader = (
+  stage = Stage.Vertex { varyings = span.empty() };
+  entry = entry_of(stage);
+  impl _ = Scope { here = entry };
+  placed = body(rep(node(Op.Input { slot = 0 }, span.only(entry.node), ty_of(Vertex))), rep(node(Op.Pushed, span.empty(), ty_of(P))));
+  Shader { stage = stage, results = array.span([placed.position.node, placed.varyings.node]) }
+);
+
+# Where a fragment stage's pixel is, in the picture and in depth, the
+# primitive it is of, and whether that faces the viewer.
+Pixel = struct { position: Arr(f32, 4), primitive: u32, front: bool };
+
+# What a fragment stage gives: its last state, whether its pixel is kept, a
+# value for each target, and the pixel's depth where it sets it.
+Shaded = struct { state: State, kept: Rep(bool), outputs: Span(Value), depth: Option(Rep(f32)) };
+
+# What a target of a fragment stage holds at each pixel: `channels` numbers
+# of `kind`, which is `f32` for a float, UNORM or SNORM format. `raw` is the
+# format's number in Vulkan, and `name` its name.
+derive(Eq)
+Format = struct { name: Text, raw: i32, channels: usize, kind: Kind };
+
+rgba32f = Format { name = "R32G32B32A32_SFLOAT", raw = 109, channels = 4, kind = Kind.F32 };
+
+rg16_snorm = Format { name = "R16G16_SNORM", raw = 78, channels = 2, kind = Kind.F32 };
+
+rg32_uint = Format { name = "R32G32_UINT", raw = 101, channels = 2, kind = Kind.U32 };
+
+# What lets code take derivatives, which only a fragment stage has: its
+# pixels run together, so it knows how a number changes between them.
+Derivatives = struct {};
+
+Fragment = struct { impl derivatives: Derivatives };
+
+# The fragment stage of `body`, given its varyings, a `V`, and its pixel,
+# which take the stage's entry, and the push constants, a `P`, and writing a
+# target of each of `formats`. An output that is not what its target stores,
+# which Vulkan leaves undefined, is an error.
+fragment (
+  P: Type,
+  V: Type,
+  formats: Span(Format),
+  body: Fn (State, Rep(V), Rep(Pixel), Rep(P)) {Fragment, Scope} Shaded,
+) Result(Shader, Text) = (
+  stage = Stage.Fragment { formats = formats, varyings = span.empty() };
+  entry = entry_of(stage);
+  impl _ = Fragment { derivatives = Derivatives {} };
+  impl _ = Scope { here = entry };
+  shaded = body(
+    entry,
+    rep(node(Op.Input { slot = 0 }, span.only(entry.node), ty_of(V))),
+    rep(node(Op.Input { slot = 1 }, span.only(entry.node), ty_of(Pixel))),
+    rep(node(Op.Pushed, span.empty(), ty_of(P))),
+  );
+  depth = option.unwrap_or(option.map(shaded.depth, lambda (it: Rep(f32)) => it.node), nothing().node);
+  result.map(
+    fitting(shaded.outputs, formats),
+    lambda (_: unit) => Shader { stage = stage, results = span.appended(array.span([shaded.state.node, shaded.kept.node, depth]), shaded.outputs) },
+  )
+);
+
+# How much `x` changes from this pixel to the next along x, and along y.
+ddx (x: Rep(f32)) {Derivatives, s: Scope} Rep(f32) = derivative(x, 0, s.here);
+
+ddy (x: Rep(f32)) {Derivatives, s: Scope} Rep(f32) = derivative(x, 1, s.here);
+
 # The state that a stage starts from.
-entry_of (stage: Stage) State = match (stage) {
-  Stage.Compute => State { node = node(Op.Entry { stage = 0 }, span.empty(), Ty.State) },
+entry_of (stage: Stage) State = State {
+  node = node(
+    Op.Entry {
+      stage = match (stage) {
+        Stage.Compute => 0,
+        Stage.Vertex => 1,
+        Stage.Fragment => 2,
+      },
+    },
+    span.empty(),
+    Ty.State,
+  ),
 };
 
 # The state that the arm `side` of the branch `made` starts from.
@@ -546,6 +668,28 @@ state_of (made: Value) State = State { node = node(Op.StateOf, span.only(made), 
 #
 # The workgroup memory that every Vulkan device has.
 least_shared_bytes = the(u32, 16384);
+
+# Nothing where each of `outputs` is what its target, of the format at its
+# place among `formats`, stores: a number of the format's kind for each of
+# its channels. Else why not.
+fitting (outputs: Span(Value), formats: Span(Format)) Result(unit, Text) =
+  if (span.len(outputs) != span.len(formats))
+    Result(unit, Text).Err { error = fmt("{} outputs are given for {} targets", span.len(outputs), span.len(formats)) }
+  else match (span.position(span.build(span.len(formats), lambda (index: usize) => index), lambda (index: usize) => !holds(formats[index], look(outputs[index]).ty))) {
+    Option(usize).None => Result(unit, Text).Ok { value = () },
+    Option(usize).Some { value } => Result(unit, Text).Err {
+      error = fmt("output {} is not {} {} numbers, as its target {} stores", value, formats[value].channels, kind_name(formats[value].kind), formats[value].name),
+    },
+  };
+
+# Whether a target of `format` stores a value of `ty`.
+holds (format: Format, ty: Ty) bool = match (ty) {
+  Ty.Scalar { kind } => kind == format.kind and format.channels == 1,
+  Ty.Vector { kind, count } => kind == format.kind and count == format.channels,
+  _ => false,
+};
+
+derivative (x: Rep(f32), axis: u32, here: State) Rep(f32) = rep(node(Op.Derivative { axis = axis }, array.span([x.node, here.node]), ty_of(f32)));
 
 #
 # Walks of a layout

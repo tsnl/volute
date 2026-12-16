@@ -49,22 +49,17 @@ volute_test(
 )
 
 # Triangles drawn by an operator that only a GPU has, in a program whose
-# other steps any program has. Its shaders are compiled with
-# `glslc --target-env=vulkan1.3 corner.vert -o corner.vert.spv` and its like.
+# other steps any program has.
 volute_test(
     name = "picture_test",
     src = "picture.volute",
     out = "picture.out",
-    data = [
-        "shaders/corner.vert.spv",
-        "shaders/pixel.frag.spv",
-    ],
     tags = ["manual", "gpu"],
     deps = [
         ":graph_vulkan",
         "//packages/graph",
+        "//packages/shader",
         "//packages/spirv_check",
-        "//packages/vulkan",
     ],
 )
 

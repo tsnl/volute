@@ -5,7 +5,7 @@
 export { Step, Scheduled, scheduled, shown }
 
 import {
-  shader { Value, Op, Stage, Shader, look, entry_of, arm_of, top_of, carried_of }
+  shader { Value, Op, Ty, Stage, Shader, look, entry_of, arm_of, top_of, carried_of }
   shader.nodes { shown_line }
   std.list
   std.list { List }
@@ -27,19 +27,22 @@ Step = enum {
   Repeat { value: Value, body: Span(Step) },
 };
 
-Scheduled = struct { stage: Stage, steps: Span(Step) };
+# A stage's steps, and the values it gives, which they work out.
+Scheduled = struct { stage: Stage, steps: Span(Step), results: Span(Value) };
 
 # Each value in the region that needs it, after what it is made of. What a
 # loop's body needs that does not depend on where it starts is worked out
 # before the loop, and what both arms of a branch need before the branch,
-# but a load, and what is made of one, only where it is used. Effects follow
+# but a load, and what is made of one, only where it is used. A value that
+# takes the state its region starts from, as a derivative does, is worked
+# out in that region, before any branch or loop that uses it. Effects follow
 # the chain of states from the stage's entry: a state that two effects take,
 # and an effect in a region that takes a state from outside it, are errors.
 scheduled (shader: Shader) Result(Scheduled, Text) = (
   done = region(shader.results, span.only(entry_of(shader.stage).node), map.empty());
   match (done.failure) {
     Option(Text).Some { value } => Result(Scheduled, Text).Err { error = value },
-    Option(Text).None => Result(Scheduled, Text).Ok { value = Scheduled { stage = shader.stage, steps = done.steps } },
+    Option(Text).None => Result(Scheduled, Text).Ok { value = Scheduled { stage = shader.stage, steps = done.steps, results = shader.results } },
   }
 );
 
@@ -195,7 +198,7 @@ hoisted (around: Around, seen: Map(Value, bool), made: Value) Span(Value) = (
       list.to_span(
         list.keep(
           list.reversed(sort.order),
-          lambda (value: Value) => is_free(sort, value) and (map.has(around.anyway, value) or span.all(sorts, lambda (other: Sorted) => is_free(other, value))),
+          lambda (value: Value) => is_free(sort, value) and (map.has(around.anyway, value) or is_pinned(value, seen) or span.all(sorts, lambda (other: Sorted) => is_free(other, value))),
         ),
       ),
     ),
@@ -206,7 +209,8 @@ hoisted (around: Around, seen: Map(Value, bool), made: Value) Span(Value) = (
 # whether each is free of it: whether the region around may work it out.
 # A value is not where it is made of where the region starts, or is a load,
 # an effect, a branch or a loop, or is made of one, unless the region around
-# works it out anyway. In the order they are reached, last first.
+# works it out anyway or it is pinned there. In the order they are reached,
+# last first.
 Sorted = struct { free: Map(Value, bool), order: List(Value) };
 
 sorted_from (inner: Inner, seen: Map(Value, bool), anyway: Map(Value, bool)) Sorted = span.fold(
@@ -220,11 +224,16 @@ sorting (so_far: Sorted, value: Value, seen: Map(Value, bool), anyway: Map(Value
     so_far
   else (
     before = span.fold(look(value).inputs, so_far, lambda (it: Sorted, input: Value) => sorting(it, input, seen, anyway));
-    free = map.has(anyway, value) or (is_movable(look(value).op) and span.all(look(value).inputs, lambda (input: Value) => map.has(seen, input) or is_free(before, input)));
+    free = map.has(anyway, value) or is_pinned(value, seen) or (is_movable(look(value).op) and span.all(look(value).inputs, lambda (input: Value) => map.has(seen, input) or is_free(before, input)));
     Sorted { free = map.put(before.free, value, free), order = list.cons(value, before.order) }
   );
 
 is_free (sort: Sorted, value: Value) bool = option.unwrap_or(map.get(sort.free, value), false);
+
+# Whether `value` depends on which invocations run it, as a derivative does,
+# and takes the state that a region worked out before starts from: it is
+# worked out in that region.
+is_pinned (value: Value, seen: Map(Value, bool)) bool = is_movable(look(value).op) and span.any(look(value).inputs, lambda (input: Value) => look(input).ty == Ty.State and map.has(seen, input));
 
 # Whether a value may be worked out in a region other than the one that
 # needs it: arithmetic may, but not a load, an effect, the start of a
