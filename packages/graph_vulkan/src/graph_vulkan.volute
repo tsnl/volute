@@ -147,7 +147,15 @@ dispatch (
   groups: Arr(u32, 3),
 ) {IO} Result(Pipelines, Text) = result.then(
   dispatch_allowed(gpu.physical_device, pushed, groups),
-  lambda (_: unit) {IO} => result.map(pipeline_for(gpu, pipelines, it), lambda (found: Found) {IO} => ran_in(commands, found, pushed, groups)),
+  lambda (_: unit) {IO} => result.map(
+    pipeline_for(gpu, pipelines, it),
+    lambda (found: Found) {IO} => (
+      vulkan.cmd_bind_pipeline(commands, vulkan.pipeline_bind_point_compute, found.pipeline);
+      if (span.len(pushed) > 0) vulkan.cmd_push_constants(commands, found.pipelines.layout, vulkan.shader_stage_all, 0, pushed) else ();
+      vulkan.cmd_dispatch(commands, groups[0], groups[1], groups[2]);
+      found.pipelines
+    ),
+  ),
 );
 
 # How Vulkan works out an operator that a program brings: `record` is given
@@ -588,15 +596,6 @@ compute_pipeline (gpu: Gpu, layout: vulkan.PipelineLayout, words: Span(u32)) {IO
     ),
   ),
 )[0];
-
-# `found`'s pipeline run in `groups` workgroups, given `pushed` as its push
-# constants, recorded into `commands`; and the cache.
-ran_in (commands: vulkan.CommandBuffer, found: Found, pushed: Span(u8), groups: Arr(u32, 3)) {IO} Pipelines = (
-  vulkan.cmd_bind_pipeline(commands, vulkan.pipeline_bind_point_compute, found.pipeline);
-  if (span.len(pushed) > 0) vulkan.cmd_push_constants(commands, found.pipelines.layout, vulkan.shader_stage_all, 0, pushed) else ();
-  vulkan.cmd_dispatch(commands, groups[0], groups[1], groups[2]);
-  found.pipelines
-);
 
 #
 # What a device allows
