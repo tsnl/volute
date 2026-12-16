@@ -40,4 +40,7 @@ impl _ = Sub(Vec3, Vec3, Vec3) { sub (a, b) = Vec3 { x = a.x - b.x, y = a.y - b.
 # Each component of one times the same of the other.
 impl _ = Mul(Vec3, Vec3, Vec3) { mul (a, b) = Vec3 { x = a.x * b.x, y = a.y * b.y, z = a.z * b.z } };
 
+# Each component of one over the same of the other.
+impl _ = Div(Vec3, Vec3, Vec3) { div (a, b) = Vec3 { x = a.x / b.x, y = a.y / b.y, z = a.z / b.z } };
+
 impl _ = Neg(Vec3, Vec3) { neg (a) = Vec3 { x = -a.x, y = -a.y, z = -a.z } };

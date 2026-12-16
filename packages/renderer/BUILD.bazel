@@ -9,8 +9,8 @@ filegroup(
 # The renderer of doc/renderer.md: so far, a model's scene, as the words that
 # its shaders read, its camera and the camera's rays, the hits of those rays
 # and the surfaces there, which a GPU works out, a frame of their albedo, and
-# frames of paths traced from them; and random numbers, the BRDF and its
-# sampling, and tonemapping.
+# frames of paths traced from them and filtered; and random numbers, the BRDF
+# and its sampling, and tonemapping.
 volute_library(
     name = "renderer",
     srcs = glob(["src/**/*.volute"]),
@@ -23,6 +23,7 @@ volute_library(
         "//packages/graph_vulkan",
         "//packages/images",
         "//packages/shader",
+        "//packages/svgf",
         "//packages/vulkan",
     ],
 )
@@ -83,7 +84,8 @@ volute_test(
 )
 
 # The stages of a frame that the host works out: its camera, the numbers a
-# frame is given of it, and its rays; random numbers and tonemapping.
+# frame is given of it, and its rays; random numbers, tonemapping, a bounce
+# and the light filtered.
 volute_test(
     name = "stages_test",
     src = "stages.volute",
@@ -92,6 +94,7 @@ volute_test(
         ":renderer",
         "//packages/bvh",
         "//packages/graph",
+        "//packages/svgf",
     ],
 )
 
@@ -186,9 +189,10 @@ volute_test(
 # Paths traced on a GPU, two frames in flight: a quad that gives off light
 # under a black sky, exactly; a white quad under a white sky, as bright as
 # the host's paths; and the Cornell box, finite, as bright in one half of
-# its frames as in the other, its walls coloured, and the same frames one at
-# a time. models/cornell.py writes models/cornell.gltf. SPIRV-Tools finds
-# every module valid.
+# its frames as in the other, its walls coloured, filtered as bright and
+# varying less than a quarter as much, and the same frames one at a time.
+# models/cornell.py writes models/cornell.gltf. SPIRV-Tools finds every
+# module valid.
 [
     volute_test(
         name = entry + "_test",

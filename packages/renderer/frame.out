@@ -1,18 +1,18 @@
 no cards, 2 bounces
   6 passes: renderer.hits 1, renderer.surfaces 3, bvh.closest.cards 2
-  10 kernels
+  20 kernels
   params: 0 of 32 f32, 1 of 1 u32
-  0 states
-  outputs: 4 by 8 of u32, 4 by 8 by 3 of f32
+  states: 1 of 32 f32, 0 of 416 u32
+  outputs: 4 by 8 of u32, 4 by 8 by 3 of f32, 4 by 8 by 3 of f32
 no cards, 4 bounces
   10 passes: renderer.hits 1, renderer.surfaces 5, bvh.closest.cards 4
-  14 kernels
+  24 kernels
   params: 0 of 32 f32, 1 of 1 u32
-  0 states
-  outputs: 4 by 8 of u32, 4 by 8 by 3 of f32
+  states: 1 of 32 f32, 0 of 416 u32
+  outputs: 4 by 8 of u32, 4 by 8 by 3 of f32, 4 by 8 by 3 of f32
 no clusters, 2 bounces
   6 passes: renderer.hits 1, renderer.surfaces 3, bvh.closest.cards 2
-  10 kernels
+  20 kernels
   params: 0 of 32 f32, 1 of 1 u32
-  0 states
-  outputs: 4 by 8 of u32, 4 by 8 by 3 of f32
+  states: 1 of 32 f32, 0 of 416 u32
+  outputs: 4 by 8 of u32, 4 by 8 by 3 of f32, 4 by 8 by 3 of f32

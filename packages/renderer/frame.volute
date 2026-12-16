@@ -1,9 +1,9 @@
 # The program of a frame, as `graph.program` lowers it: 2B + 2 passes, the
 # hits, the surfaces that the camera's rays and each bounce's meet, and the
 # walk of each bounce; its kernels; its params, a camera and the frame's
-# number; no states; and its picture and its light. Of a triangle that is no
-# card, so of no cards, at 2 and 4 bounces, and of a card alone, so of no
-# clusters.
+# number; its states, the history and the camera before; and its picture,
+# its light and the light filtered. Of a triangle that is no card, so of no
+# cards, at 2 and 4 bounces, and of a card alone, so of no clusters.
 
 import {
   gltf
@@ -24,7 +24,7 @@ main () {IO} = (
       settings = Settings { width = 8, height = 4, bounces = it.bounces, exposure = 1.0 };
       frame = renderer.frame(renderer.scene(triangle_of(it.alpha), [0.0, 0.0, 0.0]), settings);
       print(fmt("{}, {} bounces\n", it.what, it.bounces));
-      print(fmt("{}\n", described(program.of(array.span([frame.picture.node, frame.radiance.node])))))
+      print(fmt("{}\n", described(program.carrying(array.span([frame.picture.node, frame.radiance.node, frame.filtered.node]), frame.carried))))
     ),
   )
 );
@@ -42,19 +42,13 @@ described (it: Program) Text = (
     },
   );
   named = lambda (name: Text) => fmt("{} {}", name, span.fold(passes, the(usize, 0), lambda (so_far: usize, it: Text) => if (it == name) so_far + 1 else so_far));
-  params = span.fold(
+  shown = lambda (so_far: Span(Text), slot: usize, buffer: Buffer) => span.appended(so_far, span.only(fmt("{} of {} {}", slot, buffer.count, kind_name(buffer.kind))));
+  sourced = lambda (states: bool) => span.fold(
     it.buffers,
     the(Span(Text), span.empty()),
     lambda (so_far: Span(Text), buffer: Buffer) => match (buffer.source) {
-      Source.Param { slot } => span.appended(so_far, span.only(fmt("{} of {} {}", slot, buffer.count, kind_name(buffer.kind)))),
-      _ => so_far,
-    },
-  );
-  states = span.fold(
-    it.buffers,
-    the(usize, 0),
-    lambda (so_far: usize, buffer: Buffer) => match (buffer.source) {
-      Source.State => so_far + 1,
+      Source.Param { slot } => if (states) so_far else shown(so_far, slot, buffer),
+      Source.State { slot } => if (states) shown(so_far, slot, buffer) else so_far,
       _ => so_far,
     },
   );
@@ -63,8 +57,8 @@ described (it: Program) Text = (
       [
         fmt("  {} passes: {}", span.len(passes), text.joined(span.map(array.span(["renderer.hits", "renderer.surfaces", "bvh.closest.cards"]), named), ", ")),
         fmt("  {} kernels", span.len(it.steps) - span.len(passes)),
-        fmt("  params: {}", text.joined(params, ", ")),
-        fmt("  {} states", states),
+        fmt("  params: {}", text.joined(sourced(false), ", ")),
+        fmt("  states: {}", text.joined(sourced(true), ", ")),
         fmt("  outputs: {}", text.joined(span.map(it.outputs, shape_of), ", ")),
       ],
     ),

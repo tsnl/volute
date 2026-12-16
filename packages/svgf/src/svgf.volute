@@ -16,10 +16,10 @@ import {
 # the variance of what is mixed, and five à-trous levels that it guides, each
 # a pack of colour and variance that one step works out.
 #
-# What a pixel keeps from one frame to the next: the colour of the first
-# level, the first two moments of its luminance, how many frames it has seen,
-# and its guides. A miss keeps a length of 0, so that no later frame takes
-# from it.
+# What a pixel keeps from one frame to the next: its colour and the first
+# two moments of its luminance, mixed over the frames that it has seen, how
+# many those are, and its guides. A miss keeps a length of 0, so that no
+# later frame takes from it.
 History = struct { color: Arr(f32, 3), moments: Arr(f32, 2), length: f32, position: Arr(f32, 3), normal: Arr(f32, 3), material: u32 };
 
 # What a frame's first hits say of each pixel: where it is, which way it
@@ -41,14 +41,13 @@ filtered (
 ) Filtered = (
   around = surroundings(guides);
   mixed = accumulated(illumination, guides, reprojected(guides, history, previous_view_projection, fresh));
-  first = level(started(mixed, around), around, 1);
-  last = span.fold(array.span([the(i32, 2), 4, 8, 16]), first, lambda (so_far: Flow(Level), step: i32) => level(so_far, around, step));
+  last = span.fold(array.span([the(i32, 2), 4, 8, 16]), level(started(mixed, around), around, 1), lambda (so_far: Flow(Level), step: i32) => level(so_far, around, step));
   Filtered {
     color = color_of(last),
     history = graph.pack(
       History,
       span.appended(
-        span.appended(vec.parts(color_of(first)), array.span([moment(mixed, 0).node, moment(mixed, 1).node, number_of(mixed, "length").node])),
+        span.map(mixed_of(mixed), lambda (it: Flow(f32)) => it.node),
         span.appended(span.appended(vec.parts(guides.position), vec.parts(guides.normal)), span.only(guides.material.node)),
       ),
     ),
@@ -133,11 +132,12 @@ Mixed = struct { color: Arr(f32, 3), moments: Arr(f32, 2), length: f32 };
 mixed_of [T: Type] (it: Flow(T)) Span(Flow(f32)) = span.appended(numbers_of(color_of(it)), array.span([moment(it, 0), moment(it, 1), number_of(it, "length")]));
 
 # The illumination, its luminance and the square of that, each mixed into
-# what the history gives, `before`, by `1 / length` and never less than 0.2;
-# and the length after this frame, 0 at a miss.
+# what the history gives, `before`, by `1 / length`: the mean of the frames
+# seen, and once they are 32, each frame a 32nd of the mix; and the length
+# after this frame, 0 at a miss.
 accumulated (illumination: Vec3, guides: Guides, before: Span(Flow(f32))) Flow(Mixed) = (
   length = graph.select(guides.hit, graph.minimum(before[5] + 1.0, graph.number(the(f32, 32.0))), zero());
-  share = graph.maximum(graph.number(the(f32, 0.2)), one() / graph.maximum(length, one()));
+  share = one() / graph.maximum(length, one());
   bright = luminance(illumination);
   now = span.appended(numbers_of(illumination), array.span([bright, bright * bright]));
   graph.pack(Mixed, span.appended(span.build(5, lambda (index: usize) => (before[index] + (now[index] - before[index]) * share).node), span.only(length.node)))

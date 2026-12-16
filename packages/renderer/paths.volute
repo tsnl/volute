@@ -4,8 +4,10 @@
 # once, is as bright as the host's paths of the same bounce, within four
 # standard deviations. `cornell`: eight frames of the Cornell box are finite,
 # the first four as bright as the last four within 10%, the left wall red
-# and the right green; the same frames, one at a time, are the same numbers,
-# and SPIRV-Tools finds every module valid.
+# and the right green; filtered, they are as bright within 10%, their halves
+# too, and each pixel varies over the last four less than a quarter as much;
+# the same frames, one at a time, are the same numbers, and SPIRV-Tools
+# finds every module valid.
 
 import {
   gltf
@@ -14,6 +16,7 @@ import {
   graph { Tensor }
   graph.cpu
   graph.program
+  graph.program { Program }
   graph.vec
   graph_vulkan
   graph_vulkan { Gpu, Pipelines, Compiled }
@@ -54,16 +57,21 @@ cornell () {IO} = (
   it = renderer.scene(result.unwrap(on_disk(lambda () => gltf.read(process.arguments()[1]))), [0.0, 0.0, 0.0]);
   gpu = graph_vulkan.open();
   pipelines = result.unwrap(graph_vulkan.pipelines(gpu));
-  compiled = compiled_for(gpu, pipelines, it, settings);
+  frame = renderer.frame(it, settings);
+  compiled = compiled_for(gpu, pipelines, it, program.carrying(array.span([frame.radiance.node, frame.filtered.node]), frame.carried));
   camera = renderer.camera([0.0, 1.0, 3.75], [0.0, 1.0, 0.0], [0.0, 1.0, 0.0], 0.6911, settings);
-  frames = in_flight(compiled, camera, 8);
-  print(fmt("8 frames of 64 by 64, 2 bounces: every number finite: {}\n", span.all(frames, lambda (frame: Span(f32)) => span.all(frame, lambda (it: f32) => math.max(it, -it) < 1.0 / 0.0))));
-  print(fmt("the first four as bright as the last four within 10%: {}\n", is_near(brightness(span.subspan(frames, 0, 4)), brightness(span.subspan(frames, 4, 4)), 0.1 * brightness(frames))));
+  outputs = in_flight(compiled, camera, 8);
+  frames = span.map(outputs, lambda (it: Span(Span(f32))) => it[0]);
+  filtered = span.map(outputs, lambda (it: Span(Span(f32))) => it[1]);
+  print(fmt("8 frames of 64 by 64, 2 bounces: every number finite: {}\n", span.all(outputs, lambda (it: Span(Span(f32))) => span.all(it, lambda (numbers: Span(f32)) => span.all(numbers, lambda (number: f32) => math.max(number, -number) < 1.0 / 0.0)))));
+  print(fmt("the first four as bright as the last four within 10%: {}\n", halves_alike(frames)));
   left = summed(frames, 1, 8);
   right = summed(frames, 56, 63);
   print(fmt("the left wall red, and the right green: {}\n", left[0] > left[1] and right[1] > right[0]));
-  alone = span.build(8, lambda (frame: usize) {IO} => numbers_of(result.unwrap(graph_vulkan.run(compiled, renderer.params_of(camera, frame)))[0]));
-  print(fmt("the same frames, one at a time: the same numbers: {}; each frame its own: {}\n", alone == frames, frames[0] != frames[1]));
+  print(fmt("filtered: as bright within 10%, and the halves too: {}\n", is_near(brightness(filtered), brightness(frames), 0.1 * brightness(frames)) and halves_alike(filtered)));
+  print(fmt("each pixel varying over the last four less than a quarter as much: {}\n", varied(span.subspan(filtered, 4, 4)) < 0.25 * varied(span.subspan(frames, 4, 4))));
+  alone = span.build(8, lambda (frame: usize) {IO} => span.map(result.unwrap(graph_vulkan.run(compiled, renderer.params_of(camera, frame))), numbers_of));
+  print(fmt("the same frames, one at a time: the same numbers: {}; each frame its own: {}\n", alone == outputs, frames[0] != frames[1]));
   invalid = span.fold(
     graph_vulkan.modules(compiled.pipelines),
     the(Span(Text), span.empty()),
@@ -82,22 +90,24 @@ cornell () {IO} = (
 # three to a pixel.
 traced (it: Scene, settings: Settings, camera: Camera, count: usize) {IO} Span(Span(f32)) = (
   gpu = graph_vulkan.open();
-  in_flight(compiled_for(gpu, result.unwrap(graph_vulkan.pipelines(gpu)), it, settings), camera, count)
+  compiled = compiled_for(gpu, result.unwrap(graph_vulkan.pipelines(gpu)), it, program.of(span.only(renderer.frame(it, settings).radiance.node)));
+  span.map(in_flight(compiled, camera, count), lambda (outputs: Span(Span(f32))) => outputs[0])
 );
 
-compiled_for (gpu: Gpu, pipelines: Pipelines, it: Scene, settings: Settings) {IO} Compiled = result.unwrap(
-  graph_vulkan.compile(gpu, pipelines, program.of(span.only(renderer.frame(it, settings).radiance.node)), renderer.operators(it.sides, result.unwrap(renderer.textures(gpu, pipelines, it)))),
+compiled_for (gpu: Gpu, pipelines: Pipelines, it: Scene, lowered: Program) {IO} Compiled = result.unwrap(
+  graph_vulkan.compile(gpu, pipelines, lowered, renderer.operators(it.sides, result.unwrap(renderer.textures(gpu, pipelines, it)))),
 );
 
-# Each frame submitted once the one before it is, and read back once the one
-# after it is, two in flight.
-in_flight (compiled: Compiled, camera: Camera, count: usize) {IO} Span(Span(f32)) = (
+# The numbers of each output of frames 0 to `count` - 1, each submitted once
+# the one before it is, and read back once the one after it is, two in
+# flight.
+in_flight (compiled: Compiled, camera: Camera, count: usize) {IO} Span(Span(Span(f32))) = (
   frames = graph_vulkan.frames(compiled, 2);
   read = span.build(
     count + 1,
     lambda (step: usize) {IO} => (
       if (step < count) result.unwrap(graph_vulkan.submit(frames, step, renderer.params_of(camera, step))) else ();
-      if (step > 0) numbers_of(graph_vulkan.outputs(frames, step - 1)[0]) else span.empty()
+      if (step > 0) span.map(graph_vulkan.outputs(frames, step - 1), numbers_of) else span.empty()
     ),
   );
   span.subspan(read, 1, count)
@@ -184,6 +194,19 @@ moments (numbers: Span(f32)) Moments = (
   count = f32(span.len(numbers));
   mean = span.fold(numbers, the(f32, 0.0), lambda (so_far: f32, it: f32) => so_far + it) / count;
   Moments { mean = mean, variance = span.fold(numbers, the(f32, 0.0), lambda (so_far: f32, it: f32) => so_far + (it - mean) * (it - mean)) / (count - 1.0) }
+);
+
+# How much each number of `frames` varies over them, summed.
+varied (frames: Span(Span(f32))) f32 = span.fold(
+  span.build(span.len(frames[0]), lambda (at: usize) => at),
+  the(f32, 0.0),
+  lambda (so_far: f32, at: usize) => so_far + moments(span.map(frames, lambda (frame: Span(f32)) => frame[at])).variance,
+);
+
+# Whether the first half of `frames` is as bright as the second within 10%.
+halves_alike (frames: Span(Span(f32))) bool = (
+  half = span.len(frames) / 2;
+  is_near(brightness(span.subspan(frames, 0, half)), brightness(span.subspan(frames, half, half)), 0.1 * brightness(frames))
 );
 
 # The mean of every number of `frames`.
