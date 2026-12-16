@@ -156,10 +156,11 @@ library (the prelude and `std`), and the packages listed in its `deps`:
     makes their mip levels over `stb_image_resize2` (`codecs.c`, `@stb`).
 -   `packages/bcn` (`//packages/bcn`) — encodes pictures as BC1, BC3, BC4 and BC5 blocks over `stb_dxt`
     (`encoders.c`, `@stb`).
--   `packages/bvh` (`//packages/bvh`, GPU tests `traced_test` and `cutout_test`) — a tree of triangles built on the
-    host by binned SAH, laid out as the records a shader reads, and walked for the closest hit or any hit: on the host,
-    in a compute shader by `bvh.tracers.with_walk`, and as a pass of a program of `graph` by `bvh.walk`, whose cutouts
-    cut hits on tested triangles.
+-   `packages/bvh` (`//packages/bvh`, GPU tests `traced_test`, `cutout_test`, `grown_test` and `trees_test`) — a tree
+    of triangles built on the host by binned SAH, or grown on a GPU as Karras's LBVH by `bvh.grown`, laid out as the
+    records a shader reads, and walked for the closest hit or any hit: on the host, in a compute shader by
+    `bvh.tracers.with_walk`, and as a pass of a program of `graph` by `bvh.walk`, whose cutouts cut hits on tested
+    triangles.
 -   `packages/svgf` (`//packages/svgf`, test `filtered_test`) — spatiotemporal variance-guided filtering of a frame's
     illumination as values of `graph`: the history reprojected and mixed in, the mean of up to 32 frames, its
     variance, and five à-trous levels.

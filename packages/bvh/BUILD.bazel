@@ -7,9 +7,9 @@ filegroup(
 )
 
 # A bounding volume hierarchy of triangles: the words a tree is laid out
-# in, a tree built on the host by the surface area heuristic, walks of it on
-# the host, and the walk of it on a GPU, in a shader of `shader` and as a
-# pass of a program of `graph`.
+# in, a tree built on the host by the surface area heuristic or grown on a
+# GPU, walks of it on the host, and the walk of it on a GPU, in a shader of
+# `shader` and as a pass of a program of `graph`.
 volute_library(
     name = "bvh",
     srcs = glob(["src/**/*.volute"]),
@@ -26,7 +26,29 @@ volute_test(
     name = "built_test",
     src = "built.volute",
     out = "built.out",
-    deps = [":bvh"],
+    deps = [
+        ":bvh",
+        "//packages/graph",
+        "//packages/graph_vulkan",
+    ],
+)
+
+# So does a tree grown on a GPU, each triangle in a leaf of its own, and it
+# is no deeper than a walk's stack.
+volute_test(
+    name = "grown_test",
+    src = "built.volute",
+    out = "grown.out",
+    entry = "grown_trees",
+    tags = [
+        "manual",
+        "gpu",
+    ],
+    deps = [
+        ":bvh",
+        "//packages/graph",
+        "//packages/graph_vulkan",
+    ],
 )
 
 # The walks find what testing every triangle finds.
@@ -44,9 +66,10 @@ volute_test(
     deps = [":bvh"],
 )
 
-# The walk on a GPU finds what the host walks find, and cuts holes in
-# tested triangles by the words and the textures it is given. Every module
-# it makes is valid to SPIRV-Tools.
+# The walk on a GPU finds what the host walks find, through trees built on
+# the host and grown on the GPU, and cuts holes in tested triangles by the
+# words and the textures it is given. Every module it makes is valid to
+# SPIRV-Tools.
 [
     volute_test(
         name = entry + "_test",
@@ -63,5 +86,9 @@ volute_test(
             "//packages/vulkan",
         ],
     )
-    for entry in ["traced", "cutout"]
+    for entry in [
+        "traced",
+        "cutout",
+        "trees",
+    ]
 ]

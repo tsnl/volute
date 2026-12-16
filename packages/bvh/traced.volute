@@ -7,18 +7,21 @@
 # box's edges, where a GPU that divides otherwise than the host, as the 5090
 # does, meets the other triangle of an edge. `cutout` cuts holes in tested
 # triangles by the words of an input and by the alpha of their textures.
+# `trees` walks `traced`'s scenes and rays through trees that `bvh.grown`
+# grows on the GPU, and finds what the host walks of built trees find.
 # Every module is valid to SPIRV-Tools.
 
 import {
   bvh { Ray, Hit, Built, Cut, tested, single_sided, none, built, closest_here, occluded_here }
+  bvh.grown
   bvh.tracers { Sampling }
   bvh.walk
-  bvh.walk { Cutout }
+  bvh.walk { Tree, Cutout }
   graph
   graph { Value, Tensor }
   graph.program
   graph_vulkan
-  graph_vulkan { Texture }
+  graph_vulkan { Texture, Operator }
   shader { Rep, Scope, Address, field, lt, bitcast, array_of }
   spirv_check { spirv_check }
   std.math
@@ -28,7 +31,13 @@ import {
   vulkan
 }
 
-traced () {IO} = (
+traced () {IO} = printed(compared_on_gpu(walked(), array.span([kept().cutout, below_half().cutout]), span.empty(), constants()));
+
+trees () {IO} = printed(compared_on_gpu(walked(), array.span([kept().cutout, below_half().cutout]), span.empty(), growing()));
+
+printed (lines: Span(Text)) {IO} = print(text.join_span(span.map(lines, lambda (line: Text) => fmt("{}\n", line))));
+
+walked () Span(Case) = (
   triangles = seeded(1000);
   box = boxed(0);
   one_sided = boxed(single_sided);
@@ -41,37 +50,32 @@ traced () {IO} = (
   face = Scene { positions = box.positions, corners = span.subspan(box.corners, 0, 6), flags = span.subspan(box.flags, 0, 2) };
   nothing = Scene { positions = span.empty(), corners = span.empty(), flags = span.empty() };
   one = Scene { positions = array.span([the(f32, 0.0), 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]), corners = array.span([the(u32, 0), 1, 2]), flags = array.span([the(u32, 0)]) };
-  lines = compared_on_gpu(
-    array.span(
-      [
-        Case { what = "seeded triangles", scene = triangles, rays = span.build(65536, seeded_ray), cutting = kept() },
-        Case { what = "seeded triangles, cut where u is below 0.5", scene = triangles, rays = span.build(65536, seeded_ray), cutting = below_half() },
-        Case { what = "a box from outside", scene = box, rays = outside, cutting = kept() },
-        Case { what = "a box from inside", scene = box, rays = inside, cutting = kept() },
-        Case { what = "a single-sided box from outside", scene = one_sided, rays = outside, cutting = kept() },
-        Case { what = "a single-sided box from inside", scene = one_sided, rays = inside, cutting = kept() },
-        Case { what = "a box from its middle through its corners, edges and faces", scene = box, rays = outward, cutting = kept() },
-        Case { what = "a single-sided box from its middle through its corners, edges and faces", scene = one_sided, rays = outward, cutting = kept() },
-        Case { what = "a box from outside through its corners, edges and faces", scene = box, rays = inward, cutting = kept() },
-        Case { what = "a single-sided box from outside through its corners, edges and faces", scene = one_sided, rays = inward, cutting = kept() },
-        Case { what = "a box along its axes, from in it, on it and outside it", scene = box, rays = aligned, cutting = kept() },
-        Case { what = "a single-sided box along its axes, from in it, on it and outside it", scene = one_sided, rays = aligned, cutting = kept() },
-        Case {
-          what = "seeded triangles along the axes through their corners",
-          scene = triangles,
-          rays = span.build(span.len(triangles.corners), lambda (index: usize) => through_corner(triangles, index)),
-          cutting = kept(),
-        },
-        Case { what = "a face of the box by rays of a NaN or an infinity", scene = face, rays = span.build(18, unfinished), cutting = kept() },
-        Case { what = "no triangles", scene = nothing, rays = span.build(1000, seeded_ray), cutting = kept() },
-        Case { what = "one triangle", scene = one, rays = span.build(1000, toward_floor), cutting = kept() },
-        Case { what = "a box from inside, by rays whose t_min is below 0 or NaN", scene = box, rays = span.build(1000, unsound), cutting = kept() },
-      ],
-    ),
-    array.span([kept().cutout, below_half().cutout]),
-    span.empty(),
-  );
-  print(text.join_span(span.map(lines, lambda (line: Text) => fmt("{}\n", line))))
+  array.span(
+    [
+      Case { what = "seeded triangles", scene = triangles, rays = span.build(65536, seeded_ray), cutting = kept() },
+      Case { what = "seeded triangles, cut where u is below 0.5", scene = triangles, rays = span.build(65536, seeded_ray), cutting = below_half() },
+      Case { what = "a box from outside", scene = box, rays = outside, cutting = kept() },
+      Case { what = "a box from inside", scene = box, rays = inside, cutting = kept() },
+      Case { what = "a single-sided box from outside", scene = one_sided, rays = outside, cutting = kept() },
+      Case { what = "a single-sided box from inside", scene = one_sided, rays = inside, cutting = kept() },
+      Case { what = "a box from its middle through its corners, edges and faces", scene = box, rays = outward, cutting = kept() },
+      Case { what = "a single-sided box from its middle through its corners, edges and faces", scene = one_sided, rays = outward, cutting = kept() },
+      Case { what = "a box from outside through its corners, edges and faces", scene = box, rays = inward, cutting = kept() },
+      Case { what = "a single-sided box from outside through its corners, edges and faces", scene = one_sided, rays = inward, cutting = kept() },
+      Case { what = "a box along its axes, from in it, on it and outside it", scene = box, rays = aligned, cutting = kept() },
+      Case { what = "a single-sided box along its axes, from in it, on it and outside it", scene = one_sided, rays = aligned, cutting = kept() },
+      Case {
+        what = "seeded triangles along the axes through their corners",
+        scene = triangles,
+        rays = span.build(span.len(triangles.corners), lambda (index: usize) => through_corner(triangles, index)),
+        cutting = kept(),
+      },
+      Case { what = "a face of the box by rays of a NaN or an infinity", scene = face, rays = span.build(18, unfinished), cutting = kept() },
+      Case { what = "no triangles", scene = nothing, rays = span.build(1000, seeded_ray), cutting = kept() },
+      Case { what = "one triangle", scene = one, rays = span.build(1000, toward_floor), cutting = kept() },
+      Case { what = "a box from inside, by rays whose t_min is below 0 or NaN", scene = box, rays = span.build(1000, unsound), cutting = kept() },
+    ],
+  )
 );
 
 cutout () {IO} = (
@@ -90,6 +94,7 @@ cutout () {IO} = (
     ),
     span.only(opaque.cutout),
     array.span([texture(255), texture(0)]),
+    constants(),
   );
   print(
     fmt(
@@ -174,36 +179,54 @@ walled_hits (scene: Scene, rays: Span(Ray), cutting: Cutting) usize = (
 );
 
 # Whether SPIRV-Tools takes each module of the walks of `cutouts`, and then,
-# for each case, how its rays meet its scene on a GPU against the host: one
-# program of every case's closest hits and occlusion, where `textures` are
-# the scene's.
-compared_on_gpu (cases: Span(Case), cutouts: Span(Cutout), textures: Span(Texture)) {IO} Span(Text) = (
+# for each case, how its rays meet its scene on a GPU against the host walks
+# of its built tree: one program of every case's closest hits and
+# occlusion, where `textures` are the scene's, through the trees that
+# `trees` has the GPU walk.
+compared_on_gpu (cases: Span(Case), cutouts: Span(Cutout), textures: Span(Texture), trees: Trees) {IO} Span(Text) = (
   gpu = graph_vulkan.open();
   pipelines = result.unwrap(graph_vulkan.pipelines(gpu));
   set = result.unwrap(graph_vulkan.textures(gpu, pipelines, textures));
-  trees = span.map(cases, lambda (case: Case) => built(case.scene.positions, case.scene.corners, case.scene.flags));
-  queries = span.build(span.len(cases), lambda (index: usize) => queried(trees[index], cases[index]));
+  built_trees = span.map(cases, lambda (case: Case) => built(case.scene.positions, case.scene.corners, case.scene.flags));
+  queries = span.build(span.len(cases), lambda (index: usize) => queried(trees.of(cases[index].scene, built_trees[index]), cases[index]));
   compiled = result.unwrap(
     graph_vulkan.compile(
       gpu,
       pipelines,
       program.of(flat(queries)),
-      flat(span.map(cutouts, lambda (it: Cutout) => walk.operators(it, set))),
+      span.appended(flat(span.map(cutouts, lambda (it: Cutout) => walk.operators(it, set))), trees.operators),
     ),
   );
   ran = result.unwrap(graph_vulkan.run(compiled, span.empty()));
   span.appended(
     span.only(fmt("the walks' modules: {}", text.joined(span.map(graph_vulkan.modules(compiled.pipelines), checked), ", "))),
-    span.build(span.len(cases), lambda (index: usize) => fmt("{}: {}", cases[index].what, compared(trees[index], cases[index], ran[2 * index], ran[2 * index + 1]))),
+    span.build(span.len(cases), lambda (index: usize) => fmt("{}: {}", cases[index].what, compared(built_trees[index], cases[index], ran[2 * index], ran[2 * index + 1]))),
   )
 );
 
-# The closest hits of a case's rays, and whether each is occluded.
-queried (tree: Built, case: Case) Span(Value) = (
-  on_gpu = walk.constant(tree);
+# The tree of a scene that the GPU walks, of the tree built on the host, and
+# the operators that make it.
+Trees = struct { of: Fn (scene: Scene, tree: Built) Tree, operators: Span(Operator) };
+
+# The tree built on the host, as constants.
+constants () Trees = Trees { of = lambda (_: Scene, tree: Built) => walk.constant(tree), operators = span.empty() };
+
+# A tree that `bvh.grown` grows on the GPU.
+growing () Trees = Trees {
+  of = lambda (scene: Scene, _: Built) => grown.tree(
+    graph.cast(Arr(f32, 3), graph.constant(scene.positions, array.span([span.len(scene.positions) / 3, 3]))),
+    graph.cast(Arr(u32, 3), graph.constant(scene.corners, array.span([span.len(scene.flags), 3]))),
+    graph.constant(scene.flags, span.only(span.len(scene.flags))),
+  ),
+  operators = grown.operators(),
+};
+
+# The closest hits of a case's rays through `tree`, and whether each is
+# occluded.
+queried (tree: Tree, case: Case) Span(Value) = (
   rays = graph.cast(Ray, graph.constant(span.build(8 * span.len(case.rays), lambda (index: usize) => numbers_of(case.rays[index / 8])[index % 8]), array.span([span.len(case.rays), 8])));
   inputs = span.map(case.cutting.inputs, lambda (words: Span(u32)) => graph.constant(words, span.only(span.len(words))).node);
-  array.span([walk.closest(on_gpu, rays, case.cutting.cutout, inputs).node, walk.occluded(on_gpu, rays, case.cutting.cutout, inputs).node])
+  array.span([walk.closest(tree, rays, case.cutting.cutout, inputs).node, walk.occluded(tree, rays, case.cutting.cutout, inputs).node])
 );
 
 numbers_of (ray: Ray) Arr(f32, 8) = [ray.origin[0], ray.origin[1], ray.origin[2], ray.t_min, ray.direction[0], ray.direction[1], ray.direction[2], ray.t_max];

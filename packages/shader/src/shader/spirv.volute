@@ -745,7 +745,7 @@ loaded (writer: Writer, it: Node, inputs: Span(Written), source: usize) Many = (
   ) else (
     base = element_address(at.writer, memory.ids[0], at.ids[0], size_of(it.ty));
     placed = placed_of(it.ty, 0);
-    made_each(base.writer, span.len(placed), lambda (so_far: Writer, index: usize) => leaf_loaded(so_far, base.id, placed[index]))
+    made_each(base.writer, span.len(placed), lambda (so_far: Writer, index: usize) => leaf_loaded(so_far, base.id, placed[index], buffer_access(it.op)))
   )
 );
 
@@ -768,7 +768,7 @@ stored (writer: Writer, it: Node, inputs: Span(Written)) Writer = (
   ) else (
     base = element_address(value.writer, memory.ids[0], at.ids[0], size_of(ty));
     placed = placed_of(ty, 0);
-    span.fold(span.build(span.len(placed), lambda (index: usize) => index), base.writer, lambda (so_far: Writer, index: usize) => leaf_stored(so_far, base.id, placed[index], value.ids[index]))
+    span.fold(span.build(span.len(placed), lambda (index: usize) => index), base.writer, lambda (so_far: Writer, index: usize) => leaf_stored(so_far, base.id, placed[index], value.ids[index], buffer_access(it.op)))
   )
 );
 
@@ -779,15 +779,23 @@ element_address (writer: Writer, raw: u32, at: u32, size: usize) Made = (
   op_of(offset.writer, 128, u64_ty, array.span([raw, offset.id]))
 );
 
-leaf_loaded (writer: Writer, base: u32, placed: Placed) Made = (
+leaf_loaded (writer: Writer, base: u32, placed: Placed, access: u32) Made = (
   pointer = leaf_pointer(writer, base, placed);
-  op_of(pointer.writer, 61, placed.ty, array.span([pointer.id, 2, alignment_of(placed.ty)]))
+  op_of(pointer.writer, 61, placed.ty, array.span([pointer.id, access, alignment_of(placed.ty)]))
 );
 
-leaf_stored (writer: Writer, base: u32, placed: Placed, value: u32) Writer = (
+leaf_stored (writer: Writer, base: u32, placed: Placed, value: u32, access: u32) Writer = (
   pointer = leaf_pointer(writer, base, placed);
-  stmt(pointer.writer, 62, array.span([pointer.id, value, 2, alignment_of(placed.ty)]))
+  stmt(pointer.writer, 62, array.span([pointer.id, value, access, alignment_of(placed.ty)]))
 );
+
+# The memory operands of the access `op` to a leaf in a buffer: `Aligned`;
+# and in a buffer that the stage writes, `NonPrivatePointer`, so that an
+# atomic's release and acquire carry what invocations store and read there.
+buffer_access (op: Op) u32 = match (op) {
+  Op.Load => 2,
+  _ => 2 | non_private,
+};
 
 # A pointer to a leaf in a buffer: a `bool` has no layout there.
 leaf_pointer (writer: Writer, base: u32, placed: Placed) Made =

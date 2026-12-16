@@ -1,70 +1,147 @@
 # A tree that `bvh.built` makes holds each triangle of the scene in one
 # leaf, of at most 4, under boxes that hold it, with its corners and flags
 # as the scene gives them; and its records are as large as a shader takes
-# them to be.
+# them to be. `grown_trees` checks the same of the trees that `bvh.grown` grows
+# on a GPU, and that they are no more nodes deep than 30 and the bits of
+# their count, so that a walk's stack of 64 holds them, however many
+# triangles have one middle.
 
 import {
   bvh { Slot, Triangle, Ray, Hit, Built, none, built, closest_here, occluded_here }
+  bvh.grown
+  bvh.walk { Tree }
+  graph
+  graph { Value }
+  graph.program
+  graph_vulkan
   std.math
   std.reflect
+  std.result
   std.span
 }
 
 main () {IO} = (
   print(fmt("bytes of a slot, a triangle, a ray and a hit: {} {} {} {}\n", reflect.size_of(Slot), reflect.size_of(Triangle), reflect.size_of(Ray), reflect.size_of(Hit)));
-  print(fmt("seeded: {}\n", checked(seeded(1000))));
-  print(fmt("a box: {}\n", checked(boxed())));
-  # Triangles that are all one, which no bin parts.
-  print(fmt("one place: {}\n", checked(repeated(9, 0.0))));
-  # Triangles so near one another that halving them costs more than one
-  # leaf of them all.
-  print(fmt("nearly one place: {}\n", checked(repeated(9, 0.001))));
-  print(fmt("one triangle: {}\n", checked(repeated(1, 0.0))));
-  nothing = Scene { positions = span.empty(), corners = span.empty(), flags = span.empty() };
-  print(fmt("none: {}\n", checked(nothing)));
-  empty = built(nothing.positions, nothing.corners, nothing.flags);
+  span.each(cases(), lambda (case: Case) {IO} => print(fmt("{}: {}\n", case.what, checked(case.scene, built(case.scene.positions, case.scene.corners, case.scene.flags)).text)));
+  empty = built(span.empty(), span.empty(), span.empty());
   keep = lambda (_: u32, _: f32, _: f32) => false;
   rays = span.build(100, seeded_ray);
   print(fmt("rays through a tree of none miss: {}\n", span.all(rays, lambda (ray: Ray) => closest_here(empty, ray, keep).triangle == none and !occluded_here(empty, ray, keep))))
 );
+
+grown_trees () {IO} = (
+  all = cases();
+  trees = grown_on_gpu(span.map(all, lambda (case: Case) => case.scene));
+  span.each(
+    span.build(span.len(all), lambda (index: usize) => index),
+    lambda (index: usize) {IO} => (
+      seen = checked(all[index].scene, trees[index]);
+      print(fmt("{}: {}; {} nodes deep, at most 30 and the bits of the count: {}\n", all[index].what, seen.text, seen.deepest, seen.deepest <= 30 + bits_of(span.len(all[index].scene.flags))))
+    ),
+  )
+);
+
+Case = struct { what: Text, scene: Scene };
+
+cases () Span(Case) = array.span(
+  [
+    Case { what = "seeded", scene = seeded(1000) },
+    Case { what = "a box", scene = boxed() },
+    # Triangles that are all one, which no bin parts, and whose middles
+    # have one code.
+    Case { what = "one place", scene = repeated(9, 0.0) },
+    Case { what = "one place, a thousand times", scene = repeated(1000, 0.0) },
+    # Triangles so near one another that halving them costs more than one
+    # leaf of them all.
+    Case { what = "nearly one place", scene = repeated(9, 0.001) },
+    Case { what = "two triangles", scene = repeated(2, 0.5) },
+    Case { what = "one triangle", scene = repeated(1, 0.0) },
+    Case { what = "none", scene = Scene { positions = span.empty(), corners = span.empty(), flags = span.empty() } },
+  ],
+);
+
+# The trees of `scenes` grown on a GPU by one program, and read back.
+grown_on_gpu (scenes: Span(Scene)) {IO} Span(Built) = (
+  gpu = graph_vulkan.open();
+  trees = span.map(
+    scenes,
+    lambda (scene: Scene) => grown.tree(
+      graph.cast(Arr(f32, 3), graph.constant(scene.positions, array.span([span.len(scene.positions) / 3, 3]))),
+      graph.cast(Arr(u32, 3), graph.constant(scene.corners, array.span([span.len(scene.flags), 3]))),
+      graph.constant(scene.flags, span.only(span.len(scene.flags))),
+    ),
+  );
+  wanted = span.fold(span.map(trees, lambda (tree: Tree) => array.span([tree.slots.node, tree.triangles.node])), the(Span(Value), span.empty()), span.appended);
+  compiled = result.unwrap(graph_vulkan.compile(gpu, result.unwrap(graph_vulkan.pipelines(gpu)), program.of(wanted), grown.operators()));
+  ran = result.unwrap(graph_vulkan.run(compiled, span.empty()));
+  span.build(span.len(scenes), lambda (index: usize) => Built { slots = graph.words_of(ran[2 * index].data), triangles = graph.words_of(ran[2 * index + 1].data) })
+);
+
+# The fewest bits that number `count` things apart: ⌈log₂ count⌉.
+bits_of (count: usize) usize = if (count <= 1) 0 else 1 + bits_of((count + 1) / 2);
 
 #
 # Trees, checked
 #
 Scene = struct { positions: Span(f32), corners: Span(u32), flags: Span(u32) };
 
-checked (scene: Scene) Text = (
-  tree = built(scene.positions, scene.corners, scene.flags);
-  tally = under_slot(scene, tree, slot_at(tree, 1), under_slot(scene, tree, slot_at(tree, 0), Tally { held = span.alloc(span.len(scene.flags), the(u32, 0)), leaves = 0, nodes = 1, boxed = true, small = true, given = true }));
-  fmt(
-    "{} triangles, {} leaves, {} nodes; in one leaf each: {}; boxes hold what is under them: {}; at most 4 a leaf: {}; corners and flags as given: {}",
-    span.len(scene.flags),
-    tally.leaves,
-    tally.nodes,
-    span.all(tally.held, lambda (times: u32) => times == 1) and tally.nodes == span.len(tree.slots) / 16,
-    tally.boxed,
-    tally.small,
-    tally.given,
-  )
+# What a tree of a scene is seen to be, and how many nodes its deepest leaf
+# is under.
+Seen = struct { text: Text, deepest: usize };
+
+checked (scene: Scene, tree: Built) Seen = (
+  start = Tally { held = span.alloc(span.len(scene.flags), the(u32, 0)), leaves = 0, nodes = 1, deepest = 1, boxed = true, small = true, given = true };
+  tally = under_slot(scene, tree, slot_at(tree, 1), 1, under_slot(scene, tree, slot_at(tree, 0), 1, start));
+  Seen {
+    text = fmt(
+      "{} triangles, {} leaves, {} nodes; in one leaf each: {}; boxes hold what is under them: {}; at most 4 a leaf: {}; corners and flags as given: {}",
+      span.len(scene.flags),
+      tally.leaves,
+      tally.nodes,
+      span.all(tally.held, lambda (times: u32) => times == 1) and tally.nodes == span.len(tree.slots) / 16,
+      tally.boxed,
+      tally.small,
+      tally.given,
+    ),
+    deepest = tally.deepest,
+  }
 );
 
 # What is under the slots seen so far: how many leaves hold each triangle
-# of the scene, how many leaves and nodes there are, and whether each box
-# holds what is under it, each leaf has at most 4 triangles, and each
-# triangle has its corners and flags as the scene gives them.
-Tally = struct { held: Span(u32), leaves: usize, nodes: usize, boxed: bool, small: bool, given: bool };
+# of the scene, how many leaves and nodes there are, how many nodes the
+# deepest leaf is under, and whether each box holds what is under it, each
+# leaf has at most 4 triangles, and each triangle has its corners and flags
+# as the scene gives them.
+Tally = struct { held: Span(u32), leaves: usize, nodes: usize, deepest: usize, boxed: bool, small: bool, given: bool };
 
-under_slot (scene: Scene, tree: Built, slot: Slot, tally: Tally) Tally =
+# `tally` with what is under `slot`, a slot of a node `depth` nodes deep.
+under_slot (scene: Scene, tree: Built, slot: Slot, depth: usize, tally: Tally) Tally =
   if (slot.count == 0 and slot.low[0] > slot.high[0])
     tally
   else if (slot.count == 0) (
     first = slot_at(tree, 2 * usize(slot.link));
     second = slot_at(tree, 2 * usize(slot.link) + 1);
     boxed = holds(slot, first.low, first.high) and holds(slot, second.low, second.high);
-    with_node = Tally { held = tally.held, leaves = tally.leaves, nodes = tally.nodes + 1, boxed = tally.boxed and boxed, small = tally.small, given = tally.given };
-    under_slot(scene, tree, second, under_slot(scene, tree, first, with_node))
+    with_node = Tally {
+      held = tally.held,
+      leaves = tally.leaves,
+      nodes = tally.nodes + 1,
+      deepest = math.max(tally.deepest, depth + 1),
+      boxed = tally.boxed and boxed,
+      small = tally.small,
+      given = tally.given,
+    };
+    under_slot(scene, tree, second, depth + 1, under_slot(scene, tree, first, depth + 1, with_node))
   ) else (
-    with_leaf = Tally { held = tally.held, leaves = tally.leaves + 1, nodes = tally.nodes, boxed = tally.boxed, small = tally.small and slot.count <= 4, given = tally.given };
+    with_leaf = Tally {
+      held = tally.held,
+      leaves = tally.leaves + 1,
+      nodes = tally.nodes,
+      deepest = tally.deepest,
+      boxed = tally.boxed,
+      small = tally.small and slot.count <= 4,
+      given = tally.given,
+    };
     in_leaf(scene, tree, slot, usize(slot.link), with_leaf)
   );
 
@@ -85,6 +162,7 @@ in_leaf (scene: Scene, tree: Built, slot: Slot, at: usize, tally: Tally) Tally =
         held = span.set(tally.held, id, tally.held[id] + 1),
         leaves = tally.leaves,
         nodes = tally.nodes,
+        deepest = tally.deepest,
         boxed = tally.boxed and boxed,
         small = tally.small,
         given = tally.given and given,
