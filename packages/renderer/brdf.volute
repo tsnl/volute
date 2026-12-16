@@ -1,0 +1,301 @@
+# The BRDF of glTF's metallic-roughness model and its sampling, for 9
+# materials, of three roughnesses and three kinds, each seen at 4 angles.
+# `sampled`, on `graph.cpu`, draws what the BRDF's formulas below draw on
+# the host, bit for bit, about normals on every side. By those formulas:
+# what the samples estimate is reflected of light that comes from everywhere
+# alike, `∫ f cos`, is what a fine grid of directions sums, within 1%. In
+# such a white furnace a metal reflects no more than it is given, and a
+# white surface about all of it, more at grazing angles, where the model's
+# diffuse light, less what the Fresnel term reflects at each direction,
+# gains up to a fifth. The pdf covers the sphere once, within 1%, and no
+# weight is not a number.
+
+import {
+  graph
+  graph { Flow }
+  graph.cpu
+  graph.program
+  graph.vec
+  graph.vec { Vec3 }
+  renderer.brdf { Patch, sampled }
+  std.math
+  std.result
+  std.span
+}
+
+main () {IO} = (
+  span.each(
+    span.build(9, lambda (index: usize) => index),
+    lambda (index: usize) {IO} => print(fmt("{}\n", checked(kinds[index % 3], roughnesses[index / 3]))),
+  );
+  print(fmt("the graph's samples are the host's, bit for bit: {}\n", agree(span.build(9 * 4 * 16, case_of))))
+);
+
+#
+# Materials
+#
+roughnesses = [the(f32, 0.3), 0.6, 1.0];
+
+angles = [the(f32, 0.0), 0.5235988, 1.0471976, 1.3962634];
+
+up = [the(f32, 0.0), 0.0, 1.0];
+
+# A kind of surface, and the least and the most it reflects of a white
+# furnace in any channel, from any angle.
+Kind = struct { name: Text, albedo: Arr(f32, 3), metallic: f32, least: f64, most: f64 };
+
+kinds = [
+  Kind { name = "white", albedo = [1.0, 1.0, 1.0], metallic = 0.0, least = 0.95, most = 1.25 },
+  Kind { name = "gold", albedo = [1.0, 0.78, 0.34], metallic = 1.0, least = 0.0, most = 1.0 },
+  Kind { name = "a half metallic red", albedo = [0.8, 0.2, 0.1], metallic = 0.5, least = 0.0, most = 1.0 },
+];
+
+# A surface of `kind` and `roughness` whose normals are `normal`.
+Surface = struct { normal: Arr(f32, 3), albedo: Arr(f32, 3), metallic: f32, roughness: f32 };
+
+surface_of (kind: Kind, roughness: f32, normal: Arr(f32, 3)) Surface = Surface { normal = normal, albedo = kind.albedo, metallic = kind.metallic, roughness = roughness };
+
+#
+# Estimates
+#
+draws = the(usize, 131072);
+
+# What holds of a surface of `kind` and `roughness` facing up, seen at each
+# of `angles`. A weight that is not a number makes the mean none.
+checked (kind: Kind, roughness: f32) Text = (
+  surface = surface_of(kind, roughness, up);
+  views = span.map(array.span(angles), lambda (angle: f32) => [math.sinf(angle), 0.0, math.cosf(angle)]);
+  means = span.map(views, lambda (view: Arr(f32, 3)) => sampled_mean(surface, view));
+  sums = span.map(views, lambda (view: Arr(f32, 3)) => grid_sum(surface, view));
+  channels = span.build(12, lambda (index: usize) => index);
+  mean_at (index: usize) f64 = means[index / 3][index % 3];
+  sum_at (index: usize) f64 = sums[index / 3][index % 3];
+  fmt(
+    "{} of roughness {}: sampled as the grid sums within 1%: {}; reflecting {} to {} of a white furnace: {}; the pdf's total 1 within 1%: {}; no weight not a number: {}",
+    kind.name,
+    roughness,
+    span.all(channels, lambda (index: usize) => is_near(mean_at(index), sum_at(index))),
+    kind.least,
+    kind.most,
+    span.all(channels, lambda (index: usize) => sum_at(index) >= kind.least and sum_at(index) <= kind.most),
+    span.all(views, lambda (view: Arr(f32, 3)) => is_near(pdf_total(surface, view), 1.0)),
+    span.all(channels, lambda (index: usize) => mean_at(index) - mean_at(index) == 0.0),
+  )
+);
+
+# The mean of the weights of samples drawn by `sampled_here`.
+sampled_mean (surface: Surface, view: Arr(f32, 3)) Arr(f64, 3) = scaled64(total(span.build(draws, lambda (index: usize) => widened(sampled_here(surface, view, drawn(index)).weight))), 1.0 / f64(draws));
+
+# The `index`th point of Roberts' R3 sequence, three numbers in [0, 1) that
+# fill the cube evenly.
+drawn (index: usize) Arr(f32, 3) = [fraction(index, 0.8191725133961645), fraction(index, 0.6710436067037893), fraction(index, 0.5497004779019703)];
+
+fraction (index: usize, step: f64) f32 = (
+  it = 0.5 + step * f64(index);
+  f32(math.floor((it - math.floor(it)) * 16777216.0)) / 16777216.0
+);
+
+# `∫ f cos` over the hemisphere above the normal, summed over a grid of 512
+# by 512 directions, evenly spaced in angle down from the normal and about
+# it.
+grid_sum (surface: Surface, view: Arr(f32, 3)) Arr(f64, 3) = on_grid(
+  half_pi,
+  lambda (light: Arr(f32, 3)) => scaled64(widened(scattering(surface, view, light).reflected), f64(light[2])),
+);
+
+# The pdf summed over the sphere, over a grid of 512 by 512 directions.
+pdf_total (surface: Surface, view: Arr(f32, 3)) f64 = on_grid(pi64, lambda (light: Arr(f32, 3)) => [f64(scattering(surface, view, light).pdf), 0.0, 0.0])[0];
+
+# `term` summed over directions down to `bottom` from the normal, each
+# weighed by the solid angle about it.
+on_grid (bottom: f64, term: Fn (light: Arr(f32, 3)) Arr(f64, 3)) Arr(f64, 3) = (
+  down = bottom / 512.0;
+  about = 2.0 * pi64 / 512.0;
+  total(
+    span.build(
+      512 * 512,
+      lambda (index: usize) => (
+        theta = (f64(index / 512) + 0.5) * down;
+        phi = (f64(index % 512) + 0.5) * about;
+        light = [f32(math.sin(theta) * math.cos(phi)), f32(math.sin(theta) * math.sin(phi)), f32(math.cos(theta))];
+        scaled64(term(light), math.sin(theta) * down * about)
+      ),
+    ),
+  )
+);
+
+#
+# On the graph
+#
+# A surface, a view and three numbers.
+Case = struct { surface: Surface, view: Arr(f32, 3), numbers: Arr(f32, 3) };
+
+# The `index`th of 16 cases of each material and angle: about four normals,
+# each seen at the angle, with four draws.
+case_of (index: usize) Case = (
+  normal = normals()[index % 4];
+  angle = angles[index / 16 % 4];
+  Case {
+    surface = surface_of(kinds[index / 64 % 3], roughnesses[index / 192], normal),
+    view = in_world(frame_of(normal), [math.sinf(angle), 0.0, math.cosf(angle)]),
+    numbers = drawn(index),
+  }
+);
+
+normals () Arr(Arr(f32, 3), 4) = [up, normalized([0.0, 0.0001, -1.0]), normalized([1.0, 2.0, 3.0]), normalized([-0.3, 0.1, -0.9])];
+
+# Whether `sampled`, run on `graph.cpu`, gives the bits that `sampled_here`
+# does for each case.
+agree (cases: Span(Case)) bool = (
+  count = span.len(cases);
+  it = sampled(
+    Patch {
+      normal = vectors(span.map(cases, lambda (one: Case) => one.surface.normal)),
+      geometric = vectors(span.map(cases, lambda (one: Case) => one.surface.normal)),
+      albedo = vectors(span.map(cases, lambda (one: Case) => one.surface.albedo)),
+      metallic = graph.constant(span.map(cases, lambda (one: Case) => one.surface.metallic), array.span([count])),
+      roughness = graph.constant(span.map(cases, lambda (one: Case) => one.surface.roughness), array.span([count])),
+    },
+    vectors(span.map(cases, lambda (one: Case) => one.view)),
+    [numbers_at(cases, 0), numbers_at(cases, 1), numbers_at(cases, 2)],
+  );
+  worked = result.unwrap(cpu.run(program.of(array.span([vec.packed(it.direction).node, vec.packed(it.weight).node, it.pdf.node])), span.empty()));
+  here = span.map(cases, lambda (one: Case) => sampled_here(one.surface, one.view, one.numbers));
+  span.map(worked, lambda (tensor: graph.Tensor) => graph.words_of(tensor.data)) == array.span(
+    [
+      bits_of(here, lambda (one: SampleHere) => array.span(one.direction)),
+      bits_of(here, lambda (one: SampleHere) => array.span(one.weight)),
+      bits_of(here, lambda (one: SampleHere) => span.only(one.pdf)),
+    ],
+  )
+);
+
+vectors (them: Span(Arr(f32, 3))) Vec3 = vec.of(graph.cast(Arr(f32, 3), graph.constant(span.build(3 * span.len(them), lambda (index: usize) => them[index / 3][index % 3]), array.span([span.len(them), 3]))));
+
+numbers_at (cases: Span(Case), at: usize) Flow(f32) = graph.constant(span.map(cases, lambda (one: Case) => one.numbers[at]), array.span([span.len(cases)]));
+
+bits_of (here: Span(SampleHere), numbers: Fn (one: SampleHere) Span(f32)) Span(u32) = (
+  each = span.map(here, numbers);
+  width = span.len(each[0]);
+  span.build(span.len(here) * width, lambda (index: usize) => math.f32_bits(each[index / width][index % width]))
+);
+
+#
+# The BRDF on the host
+#
+# `renderer.brdf`'s formulas, each operation in its order, for a surface
+# whose two normals are one.
+SampleHere = struct { direction: Arr(f32, 3), weight: Arr(f32, 3), pdf: f32 };
+
+sampled_here (surface: Surface, view: Arr(f32, 3), random: Arr(f32, 3)) SampleHere = (
+  lobes = lobes_of(surface);
+  frame = frame_of(surface.normal);
+  half = in_world(frame, visible_normal(in_frame(frame, view), lobes.alpha, random[1], random[2]));
+  mirrored = minus(scaled(half, dot(view, half) * 2.0), view);
+  light = if (random[0] < lobes.specular_chance) mirrored else cosine(surface.normal, random[1], random[2]);
+  at = scattering(surface, view, light);
+  weight = scaled(at.reflected, dot(surface.normal, light) / at.pdf);
+  counts = dot(surface.normal, light) > 0.0 and dot(surface.normal, view) > 0.0 and at.pdf > 0.0 and is_finite(weight[0]) and is_finite(weight[1]) and is_finite(weight[2]);
+  SampleHere { direction = light, weight = if (counts) weight else [0.0, 0.0, 0.0], pdf = at.pdf }
+);
+
+cosine (normal: Arr(f32, 3), first: f32, second: f32) Arr(f32, 3) = (
+  across = math.sqrtf(first);
+  around = second * (2.0 * pi);
+  in_world(frame_of(normal), [across * math.cosf(around), across * math.sinf(around), math.sqrtf(math.max(1.0 - first, 0.0))])
+);
+
+Lobes = struct { alpha: f32, f0: Arr(f32, 3), specular_chance: f32 };
+
+lobes_of (surface: Surface) Lobes = (
+  metallic = surface.metallic;
+  f0 = [head_on(surface.albedo[0], metallic), head_on(surface.albedo[1], metallic), head_on(surface.albedo[2], metallic)];
+  diffuse = luminance(surface.albedo) * (1.0 - metallic);
+  Lobes {
+    alpha = math.max(surface.roughness * surface.roughness, 0.0001),
+    f0 = f0,
+    specular_chance = math.max(math.min(luminance(f0) / (diffuse + luminance(f0)), 0.95), 0.05),
+  }
+);
+
+head_on (channel: f32, metallic: f32) f32 = (1.0 - metallic) * 0.04 + channel * metallic;
+
+luminance (color: Arr(f32, 3)) f32 = color[0] * 0.2126 + color[1] * 0.7152 + color[2] * 0.0722;
+
+Scattering = struct { reflected: Arr(f32, 3), pdf: f32 };
+
+scattering (surface: Surface, view: Arr(f32, 3), light: Arr(f32, 3)) Scattering = (
+  lobes = lobes_of(surface);
+  alpha2 = lobes.alpha * lobes.alpha;
+  n_l = dot(surface.normal, light);
+  n_v = dot(surface.normal, view);
+  half = normalized(plus(view, light));
+  n_h = dot(surface.normal, half);
+  far = 1.0 - dot(view, half);
+  fifth = far * far * (far * far) * far;
+  q = n_h * n_h * (alpha2 - 1.0) + 1.0;
+  ggx = alpha2 / (q * q * pi);
+  seen = masked(n_v, alpha2);
+  specular = ggx * seen * masked(n_l, alpha2) / (n_v * n_l * 4.0);
+  diffuse = 1.0 - surface.metallic;
+  channel (f0: f32, albedo: f32) f32 = (
+    fresnel = f0 + (1.0 - f0) * fifth;
+    (1.0 - fresnel) * diffuse * albedo / pi + fresnel * specular
+  );
+  Scattering {
+    reflected = [channel(lobes.f0[0], surface.albedo[0]), channel(lobes.f0[1], surface.albedo[1]), channel(lobes.f0[2], surface.albedo[2])],
+    pdf = math.max(n_l, 0.0) / pi * (1.0 - lobes.specular_chance) + (if (n_h > 0.0) ggx * seen / (n_v * 4.0) else 0.0) * lobes.specular_chance,
+  }
+);
+
+masked (n_x: f32, alpha2: f32) f32 = n_x * 2.0 / (n_x + math.sqrtf(alpha2 + (1.0 - alpha2) * n_x * n_x));
+
+visible_normal (view: Arr(f32, 3), alpha: f32, first: f32, second: f32) Arr(f32, 3) = (
+  seen = normalized([view[0] * alpha, view[1] * alpha, view[2]]);
+  around = (first * 2.0 - 1.0) * pi;
+  z = (1.0 - second) * (seen[2] + 1.0) - seen[2];
+  across = math.sqrtf(math.max(math.min(1.0 - z * z, 1.0), 0.0));
+  cap = plus([across * math.cosf(around), across * math.sinf(around), z], seen);
+  normalized([cap[0] * alpha, cap[1] * alpha, cap[2]])
+);
+
+frame_of (normal: Arr(f32, 3)) Arr(Arr(f32, 3), 3) = (
+  sign = if (normal[2] >= 0.0) the(f32, 1.0) else -1.0;
+  a = -1.0 / (sign + normal[2]);
+  b = normal[0] * normal[1] * a;
+  [[sign * normal[0] * normal[0] * a + 1.0, sign * b, -(sign * normal[0])], [b, sign + normal[1] * normal[1] * a, -normal[1]], normal]
+);
+
+in_frame (frame: Arr(Arr(f32, 3), 3), it: Arr(f32, 3)) Arr(f32, 3) = [dot(it, frame[0]), dot(it, frame[1]), dot(it, frame[2])];
+
+in_world (frame: Arr(Arr(f32, 3), 3), it: Arr(f32, 3)) Arr(f32, 3) = plus(plus(scaled(frame[0], it[0]), scaled(frame[1], it[1])), scaled(frame[2], it[2]));
+
+#
+# Numbers
+#
+pi = the(f32, 3.14159265358979);
+
+pi64 = 3.141592653589793;
+
+half_pi = pi64 / 2.0;
+
+total (them: Span(Arr(f64, 3))) Arr(f64, 3) = span.fold(them, [0.0, 0.0, 0.0], lambda (so_far: Arr(f64, 3), it: Arr(f64, 3)) => [so_far[0] + it[0], so_far[1] + it[1], so_far[2] + it[2]]);
+
+scaled64 (a: Arr(f64, 3), by: f64) Arr(f64, 3) = [a[0] * by, a[1] * by, a[2] * by];
+
+widened (a: Arr(f32, 3)) Arr(f64, 3) = [f64(a[0]), f64(a[1]), f64(a[2])];
+
+# Whether `a` is within 1% of `b`.
+is_near (a: f64, b: f64) bool = math.max(a - b, b - a) <= 0.01 * b;
+
+is_finite (it: f32) bool = math.f32_of_bits(math.f32_bits(it) & 2147483647) < 1.0 / 0.0;
+
+dot (a: Arr(f32, 3), b: Arr(f32, 3)) f32 = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+plus (a: Arr(f32, 3), b: Arr(f32, 3)) Arr(f32, 3) = [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+
+minus (a: Arr(f32, 3), b: Arr(f32, 3)) Arr(f32, 3) = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+
+scaled (a: Arr(f32, 3), by: f32) Arr(f32, 3) = [a[0] * by, a[1] * by, a[2] * by];
+
+normalized (a: Arr(f32, 3)) Arr(f32, 3) = scaled(a, 1.0 / math.sqrtf(dot(a, a)));

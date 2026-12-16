@@ -1,0 +1,162 @@
+export { Patch, Sample, sampled, cosine }
+
+import {
+  graph
+  graph { Flow }
+  graph.vec
+  graph.vec { Vec3 }
+}
+
+#
+# Public API
+#
+# What the BRDF reads of a patch of a surface: its shading normal and its
+# triangle's, each of length 1 and turned toward the view, and its material,
+# of glTF's metallic-roughness model.
+Patch = struct { normal: Vec3, geometric: Vec3, albedo: Vec3, metallic: Flow(f32), roughness: Flow(f32) };
+
+# A direction that light comes from, drawn by the BRDF, what it weighs, `f`
+# times its cosine over `pdf`, and the pdf it was drawn by. The weight is 0
+# where the direction is not above both normals, the view is not above the
+# shading normal or the pdf is not above 0, and where it is not a finite
+# number.
+Sample = struct { direction: Vec3, weight: Vec3, pdf: Flow(f32) };
+
+# A direction drawn at each point, seen from `view`, the direction toward
+# the eye: with the chance that the specular lobe is drawn, the mirror of
+# `view` about a visible GGX normal, drawn by spherical caps (Dupuy and
+# Benyoub 2023), and otherwise one distributed by its cosine. `random` are
+# three numbers in [0, 1): the first chooses, the others draw. `f` is
+# Lambert's diffuse light, less what the Fresnel term reflects, and GGX's,
+# with Smith's separable masking and Schlick's Fresnel term.
+sampled (it: Patch, view: Vec3, random: Arr(Flow(f32), 3)) Sample = (
+  lobes = lobes_of(it);
+  frame = frame_of(it.normal);
+  half = in_world(frame, visible_normal(in_frame(frame, view), lobes.alpha, random[1], random[2]));
+  mirrored = vec.scaled(half, vec.dot(view, half) * 2.0) - view;
+  light = chosen(graph.lt(random[0], lobes.specular_chance), mirrored, cosine(it.normal, random[1], random[2]));
+  at = scattering(it, lobes, view, light);
+  weight = vec.scaled(at.reflected, vec.dot(it.normal, light) / at.pdf);
+  counts = above(vec.dot(it.normal, light)) & above(vec.dot(it.geometric, light)) & above(vec.dot(it.normal, view)) & above(at.pdf) & finite(weight.x) & finite(weight.y) & finite(weight.z);
+  Sample { direction = light, weight = chosen(counts, weight, Vec3 { x = zero(), y = zero(), z = zero() }), pdf = at.pdf }
+);
+
+# A direction above `normal` distributed by its cosine, drawn from two
+# numbers in [0, 1).
+cosine (normal: Vec3, first: Flow(f32), second: Flow(f32)) Vec3 = (
+  across = graph.sqrt(first);
+  around = second * (2.0 * pi);
+  in_world(frame_of(normal), Vec3 { x = across * graph.cos(around), y = across * graph.sin(around), z = graph.sqrt(graph.maximum(number(1.0) - first, zero())) })
+);
+
+#
+# Lobes
+#
+# GGX's alpha, the colour reflected head on, a metal's own and 4% of any
+# other's, and the chance of drawing from the specular lobe: the share of
+# the luminance of what it reflects, between 5% and 95%.
+Lobes = struct { alpha: Flow(f32), f0: Vec3, specular_chance: Flow(f32) };
+
+lobes_of (it: Patch) Lobes = (
+  f0 = Vec3 { x = head_on(it.albedo.x, it.metallic), y = head_on(it.albedo.y, it.metallic), z = head_on(it.albedo.z, it.metallic) };
+  diffuse = luminance(it.albedo) * (number(1.0) - it.metallic);
+  Lobes {
+    alpha = graph.maximum(it.roughness * it.roughness, number(0.0001)),
+    f0 = f0,
+    specular_chance = clamped(luminance(f0) / (diffuse + luminance(f0)), 0.05, 0.95),
+  }
+);
+
+head_on (channel: Flow(f32), metallic: Flow(f32)) Flow(f32) = (number(1.0) - metallic) * 0.04 + channel * metallic;
+
+luminance (color: Vec3) Flow(f32) = color.x * 0.2126 + color.y * 0.7152 + color.z * 0.0722;
+
+# The BRDF for light from `light` seen from `view`, `f`, and the pdf that
+# `sampled` draws `light` by, over the whole sphere: that of each lobe,
+# times the chance that it is drawn, and 0 for the directions that it never
+# draws.
+Scattering = struct { reflected: Vec3, pdf: Flow(f32) };
+
+scattering (it: Patch, lobes: Lobes, view: Vec3, light: Vec3) Scattering = (
+  alpha2 = lobes.alpha * lobes.alpha;
+  n_l = vec.dot(it.normal, light);
+  n_v = vec.dot(it.normal, view);
+  half = vec.normalized(view + light);
+  n_h = vec.dot(it.normal, half);
+  far = number(1.0) - vec.dot(view, half);
+  fifth = far * far * (far * far) * far;
+  q = n_h * n_h * (alpha2 - 1.0) + 1.0;
+  ggx = alpha2 / (q * q * pi);
+  seen = masked(n_v, alpha2);
+  specular = ggx * seen * masked(n_l, alpha2) / (n_v * n_l * 4.0);
+  diffuse = number(1.0) - it.metallic;
+  channel (f0: Flow(f32), albedo: Flow(f32)) Flow(f32) = (
+    fresnel = f0 + (number(1.0) - f0) * fifth;
+    (number(1.0) - fresnel) * diffuse * albedo / pi + fresnel * specular
+  );
+  Scattering {
+    reflected = Vec3 { x = channel(lobes.f0.x, it.albedo.x), y = channel(lobes.f0.y, it.albedo.y), z = channel(lobes.f0.z, it.albedo.z) },
+    pdf = graph.maximum(n_l, zero()) / pi * (number(1.0) - lobes.specular_chance) + graph.select(above(n_h), ggx * seen / (n_v * 4.0), zero()) * lobes.specular_chance,
+  }
+);
+
+# Smith's masking of GGX for a direction of cosine `n_x` with the normal.
+masked (n_x: Flow(f32), alpha2: Flow(f32)) Flow(f32) = n_x * 2.0 / (n_x + graph.sqrt(alpha2 + (number(1.0) - alpha2) * n_x * n_x));
+
+# A GGX normal of `alpha` seen from `view`, both in the frame of the normal,
+# drawn by spherical caps from two numbers in [0, 1).
+visible_normal (view: Vec3, alpha: Flow(f32), first: Flow(f32), second: Flow(f32)) Vec3 = (
+  seen = vec.normalized(Vec3 { x = view.x * alpha, y = view.y * alpha, z = view.z });
+  around = (first * 2.0 - 1.0) * pi;
+  z = (number(1.0) - second) * (seen.z + 1.0) - seen.z;
+  across = graph.sqrt(clamped(number(1.0) - z * z, 0.0, 1.0));
+  cap = Vec3 { x = across * graph.cos(around), y = across * graph.sin(around), z = z } + seen;
+  vec.normalized(Vec3 { x = cap.x * alpha, y = cap.y * alpha, z = cap.z })
+);
+
+#
+# Frames
+#
+# A normal and two directions square to it and to each other (Duff et al.
+# 2017).
+Frame = struct { tangent: Vec3, bitangent: Vec3, normal: Vec3 };
+
+frame_of (normal: Vec3) Frame = (
+  sign = graph.select(graph.ge(normal.z, zero()), number(1.0), number(-1.0));
+  a = number(-1.0) / (sign + normal.z);
+  b = normal.x * normal.y * a;
+  Frame {
+    tangent = Vec3 { x = sign * normal.x * normal.x * a + 1.0, y = sign * b, z = -(sign * normal.x) },
+    bitangent = Vec3 { x = b, y = sign + normal.y * normal.y * a, z = -normal.y },
+    normal = normal,
+  }
+);
+
+# A direction of the world in `frame`, and one in `frame` in the world.
+in_frame (frame: Frame, it: Vec3) Vec3 = Vec3 { x = vec.dot(it, frame.tangent), y = vec.dot(it, frame.bitangent), z = vec.dot(it, frame.normal) };
+
+in_world (frame: Frame, it: Vec3) Vec3 = vec.scaled(frame.tangent, it.x) + vec.scaled(frame.bitangent, it.y) + vec.scaled(frame.normal, it.z);
+
+#
+# Numbers
+#
+pi = the(f32, 3.14159265358979);
+
+number (it: f32) Flow(f32) = graph.number(it);
+
+zero () Flow(f32) = number(0.0);
+
+clamped (it: Flow(f32), low: f32, high: f32) Flow(f32) = graph.maximum(graph.minimum(it, number(high)), number(low));
+
+# 1 where a number is above 0.
+above (it: Flow(f32)) Flow(u32) = graph.gt(it, zero());
+
+# 1 where a number is neither NaN nor an infinity.
+finite (it: Flow(f32)) Flow(u32) = graph.lt(graph.abs(it), number(1.0 / 0.0));
+
+# Of each place, `yes` where `condition` is not 0, and `no` where it is.
+chosen (condition: Flow(u32), yes: Vec3, no: Vec3) Vec3 = Vec3 {
+  x = graph.select(condition, yes.x, no.x),
+  y = graph.select(condition, yes.y, no.y),
+  z = graph.select(condition, yes.z, no.z),
+};

@@ -1,0 +1,58 @@
+export { tonemapped }
+
+import {
+  graph
+  graph { Flow }
+  graph.vec
+  graph.vec { Vec3 }
+}
+
+#
+# Public API
+#
+# The word of a picture's pixel of each colour: the colour times `exposure`,
+# through Khronos PBR Neutral and then sRGB's transfer function, each
+# channel to 8 bits in `r | g << 8 | b << 16 | 255 << 24`.
+tonemapped (color: Vec3, exposure: f32) Flow(u32) = (
+  it = neutral(vec.scaled(color, number(exposure)));
+  byte(it.x) | byte(it.y) << word(8) | byte(it.z) << word(16) | word(4278190080)
+);
+
+#
+# Khronos PBR Neutral
+#
+# A colour whose greatest channel, less an offset of its least, is below
+# `compression_start` keeps its hue; a brighter one is compressed below 1,
+# toward white.
+neutral (color: Vec3) Vec3 = (
+  low = graph.minimum(color.x, graph.minimum(color.y, color.z));
+  offset = graph.select(graph.lt(low, number(0.08)), low - low * 6.25 * low, number(0.04));
+  shifted = color - Vec3 { x = offset, y = offset, z = offset };
+  peak = graph.maximum(shifted.x, graph.maximum(shifted.y, shifted.z));
+  room = 1.0 - compression_start;
+  new_peak = number(1.0) - number(room * room) / (peak + room - compression_start);
+  toward_white = number(1.0) - number(1.0) / ((peak - new_peak) * 0.15 + 1.0);
+  scale = new_peak / peak * (number(1.0) - toward_white);
+  compressed (channel: Flow(f32)) Flow(f32) = graph.select(graph.lt(peak, number(compression_start)), channel, channel * scale + new_peak * toward_white);
+  Vec3 { x = compressed(shifted.x), y = compressed(shifted.y), z = compressed(shifted.z) }
+);
+
+compression_start = the(f32, 0.76);
+
+#
+# Bytes
+#
+# A linear channel through sRGB's transfer function, clamped into [0, 1],
+# to the nearest of 0 to 255: NaN to 0.
+byte (channel: Flow(f32)) Flow(u32) = (
+  encoded = graph.select(
+    graph.le(channel, number(0.0031308)),
+    channel * 12.92,
+    graph.pow(channel, number(1.0 / 2.4)) * 1.055 - 0.055,
+  );
+  graph.convert(u32, graph.maximum(graph.minimum(encoded, number(1.0)), number(0.0)) * 255.0 + 0.5)
+);
+
+number (it: f32) Flow(f32) = graph.number(it);
+
+word (it: u32) Flow(u32) = graph.number(it);

@@ -1,15 +1,21 @@
 # The stages of a frame that the host works out. A camera: its axes and
 # tangents, where its view-projection puts points, and its numbers, each
 # field's where `reflect.of(Camera)` puts it. Its rays, through the middle
-# of each pixel, row 0 at the top.
+# of each pixel, row 0 at the top. Random numbers: the PCG hashes of words,
+# the seeds of a frame's pixels and two dimensions that they draw, as a
+# reference in Python gives them. Tonemapping: the words of a picture's
+# pixels of colours, as the reference gives them, a NaN black.
 
 import {
   bvh { Ray }
   graph
-  graph { Tensor, Data }
+  graph { Flow, Tensor, Data }
   graph.cpu
   graph.program
+  graph.vec
   renderer { Settings, Camera, camera, camera_numbers, camera_rays }
+  renderer.random { pcg, seeds, uniform }
+  renderer.tonemap { tonemapped }
   std.list
   std.list { List }
   std.math
@@ -48,8 +54,35 @@ main () {IO} = (
   print(fmt("{} rays, each from the eye and from 0 to infinity: {}\n", span.len(rays), span.all(rays, lambda (ray: Ray) => ray.origin == eye and ray.t_min == 0.0 and ray.t_max == infinity)));
   print(fmt("the middle one along the view: {}\n", is_along(rays[7].direction, seen.forward)));
   print(fmt("the top left one toward {}\n", shown(rays[0].direction)));
-  print(fmt("each toward the middle of its pixel: {}\n", span.all(span.build(15, lambda (index: usize) => index), lambda (index: usize) => is_along(rays[index].direction, toward(seen, small, index % 5, index / 5)))))
+  print(fmt("each toward the middle of its pixel: {}\n", span.all(span.build(15, lambda (index: usize) => index), lambda (index: usize) => is_along(rays[index].direction, toward(seen, small, index % 5, index / 5)))));
+  hashed = array.span([the(u32, 0), 1, 2, 12345, 4294967295]);
+  print(fmt("pcg of {}: {}\n", words_shown(hashed), words_shown(worked(pcg(graph.constant(hashed, span.only(span.len(hashed))))))));
+  seed = seeds(graph.number(the(u32, 7)), 3, 4);
+  print(fmt("the seeds of frame 7 of 3 by 4 pixels: {}\n", words_shown(worked(seed))));
+  print(fmt("their numbers of bounce 0, dimension 0, times 2^24: {}\n", words_shown(worked(graph.convert(u32, uniform(seed, 0, 0) * 16777216.0)))));
+  print(fmt("of bounce 3, dimension 2: {}\n", words_shown(worked(graph.convert(u32, uniform(seed, 3, 2) * 16777216.0)))));
+  colors = array.span([[the(f32, 0.0), 0.0, 0.0], [0.2, 0.4, 0.6], [0.05, 0.02, 0.01], [1.0, 1.0, 1.0], [4.0, 2.0, 1.0], [100.0, 0.0, 0.0], [-1.0, 0.5, 2.0], [0.0 / 0.0, 0.5, 0.5]]);
+  pictured = pixels_of(colors, 1.0);
+  print(fmt("tonemapped: {}\n", text.joined(span.map(pictured, rgb_shown), ", ")));
+  print(fmt("exposed 4 times as long: {}\n", rgb_shown(pixels_of(span.only([the(f32, 0.1), 0.2, 0.3]), 4.0)[0])));
+  print(fmt("each opaque: {}\n", span.all(pictured, lambda (it: u32) => it >> 24 == 255)))
 );
+
+#
+# Random numbers and pixels
+#
+# The words of `it`, as `graph.cpu` works them out.
+worked [T: Type] (it: Flow(T)) Span(u32) = graph.words_of(result.unwrap(cpu.run(program.of(span.only(it.node)), span.empty()))[0].data);
+
+# The word of a pixel of each of `colors`, exposed by `exposure`.
+pixels_of (colors: Span(Arr(f32, 3)), exposure: f32) Span(u32) = (
+  numbers = graph.constant(span.build(3 * span.len(colors), lambda (index: usize) => colors[index / 3][index % 3]), array.span([span.len(colors), 3]));
+  worked(tonemapped(vec.of(graph.cast(Arr(f32, 3), numbers)), exposure))
+);
+
+words_shown (them: Span(u32)) Text = text.joined(span.map(them, lambda (it: u32) => fmt("{}", it)), " ");
+
+rgb_shown (it: u32) Text = fmt("({}, {}, {})", it & 255, it >> 8 & 255, it >> 16 & 255);
 
 #
 # Rays

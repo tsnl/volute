@@ -1,0 +1,10 @@
+white of roughness 0.3: sampled as the grid sums within 1%: true; reflecting 0.95 to 1.25 of a white furnace: true; the pdf's total 1 within 1%: true; no weight not a number: true
+gold of roughness 0.3: sampled as the grid sums within 1%: true; reflecting 0 to 1 of a white furnace: true; the pdf's total 1 within 1%: true; no weight not a number: true
+a half metallic red of roughness 0.3: sampled as the grid sums within 1%: true; reflecting 0 to 1 of a white furnace: true; the pdf's total 1 within 1%: true; no weight not a number: true
+white of roughness 0.6: sampled as the grid sums within 1%: true; reflecting 0.95 to 1.25 of a white furnace: true; the pdf's total 1 within 1%: true; no weight not a number: true
+gold of roughness 0.6: sampled as the grid sums within 1%: true; reflecting 0 to 1 of a white furnace: true; the pdf's total 1 within 1%: true; no weight not a number: true
+a half metallic red of roughness 0.6: sampled as the grid sums within 1%: true; reflecting 0 to 1 of a white furnace: true; the pdf's total 1 within 1%: true; no weight not a number: true
+white of roughness 1: sampled as the grid sums within 1%: true; reflecting 0.95 to 1.25 of a white furnace: true; the pdf's total 1 within 1%: true; no weight not a number: true
+gold of roughness 1: sampled as the grid sums within 1%: true; reflecting 0 to 1 of a white furnace: true; the pdf's total 1 within 1%: true; no weight not a number: true
+a half metallic red of roughness 1: sampled as the grid sums within 1%: true; reflecting 0 to 1 of a white furnace: true; the pdf's total 1 within 1%: true; no weight not a number: true
+the graph's samples are the host's, bit for bit: true
