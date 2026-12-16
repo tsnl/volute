@@ -152,18 +152,21 @@ buffers it reads, in order, of the other buffers it fills, and the step's own
 numbers. A step of no places records nothing, and one given more than 60 words
 is an error.
 
-The shader of a kernel is written as SPIR-V by `graph_vulkan.spirv`: every
-shape, and every place a view starts at, is a constant of the shader, and a
-fold is a loop in it. It finds its buffers in the table by the slots of its
-push words, so steps that differ only in their buffers have one shader. Until
-`shader` builds it (G1a in doc/renderer.md), a kernel's pipeline is made for
-its step alone, with the one layout, and its words are among
-`graph_vulkan.modules`. No GLSL is written, and no compiler is run.
+The shader of a kernel is a compute stage that `graph_vulkan.kernels` builds
+with `shader` (doc/shader.md): the step's `Expr` is read as a value of the
+shader, a fold is a loop in it, and a view is arithmetic on where the place
+is. Every shape, and every place a view starts at, is a constant of the
+shader, which finds its buffers in the table by the slots of its push words,
+so steps that differ only in their buffers have one shader, and one pipeline.
+Each kernel is recorded as a pass of its own shader, and `shader.spirv`
+writes the module of its pipeline. No GLSL is written, and no compiler is
+run.
 
 `graph_vulkan` is a package of its own, so that a program that runs on the
 host alone links no Vulkan. Its tests need a driver, which
 `bazelisk test //...` does not ask for, and are tagged `gpu`: CI runs them on
-Mesa's lavapipe under the validation layer.
+Mesa's lavapipe under the validation layer. Each that makes pipelines checks
+every module of `graph_vulkan.modules` with `spirv_check`.
 
 ## Operators of a program's own
 
