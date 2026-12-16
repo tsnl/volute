@@ -355,11 +355,16 @@ every module of `graph_vulkan.modules` with `spirv_check`.
 ## Operators of a program's own
 
 An operator that a program brings is a `graph.Custom` in the graph, made by
-`graph.custom`, and the host has no form for it. `graph_vulkan.compile` takes
-the `Operator` of the same name from its `operators`, whose `record` is given
-a `Recording` (the GPU, the commands, the pipelines and the table's address)
-and the `Bound` buffers of its inputs and of its value, each with its slot and
-shape. It records its passes into the command buffer, as many as it needs,
+`graph.custom`, and the host has no form for it. `graph.customs(op, inputs,
+made)` is one that makes several values in one step, one of the kind and the
+shape of each `Shaped` of `made`, each in a buffer of its own that the step
+fills whole; one that nothing else reads is the operator's scratch, so an
+operator never makes a buffer itself. `graph.custom` makes one value.
+`graph_vulkan.compile` takes the `Operator` of the same name from its
+`operators`, whose `record` is given a `Recording` (the GPU, the commands,
+the pipelines and the table's address) and the `Bound` buffers of its inputs
+and of its values, each with its slot and shape, from which it reads its
+counts. It records its passes into the command buffer, as many as it needs,
 with a barrier between one and the next, and gives back the recording with any
 pipeline it made among its pipelines. `graph_vulkan.pass(name, built)` is an
 operator of one pass: `built` makes a `Pass` of the bound buffers, a
@@ -368,7 +373,9 @@ which is recorded with its push constants in a 2-D grid of workgroups, as a
 kernel is, its pipeline made once among the recording's.
 `packages/graph_vulkan/pass.volute` reverses each row of a value by such a
 pass, built with `shader`, between kernels, and a second program compiled with
-the first's pipelines keeps the pass's.
+the first's pipelines keeps the pass's; `packages/graph_vulkan/customs.volute`
+halves a value into two by one pass, whose second buffer filled is the push
+word after those of what it reads.
 
 `graph_vulkan.raster` is such an operator: triangles drawn as a picture.
 A `Drawing(C, V)` is a way of drawing corners that are `C`s, with a name and

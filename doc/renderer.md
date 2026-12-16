@@ -388,7 +388,7 @@ tonemapped (color: vec.Vec3, exposure: f32) Flow(u32)
 ```volute
 Step = enum {
   Kernel { filled: usize, grid: Span(usize), loads: Span(View), element: shader.Value, fold: Option(Folding) },
-  Custom { filled: Span(usize), op: Custom, inputs: Span(View) },
+  Custom { filled: Span(View), op: Custom, inputs: Span(View) },
 };
 View = struct { buffer: usize, kind: Kind, offset: usize, dims: Span(usize), pitch: Span(usize) };
 ```
@@ -401,7 +401,7 @@ View = struct { buffer: usize, kind: Kind, offset: usize, dims: Span(usize), pit
 
 A fold stays its step's property, of `f32`s; `Folder` gains `Min`, from +∞. A fold of other kinds, from its function's identity, waits for a stage that needs one.
 
-**Values of no places** (`cards` of a scene without cards, `opaque` of one of cards alone, an empty sort) still have a buffer of one element that nothing reads, their views of extent 0, so Vulkan never sees size 0. A step of no places does nothing; graph_vulkan leaves out its dispatch and any copy of nothing. A fold over an empty axis gives its start; a gather from an axis of extent 0 is a fill of zeros, decided while building; a sort of 0 or 1 pairs is the pairs. An operator reads counts from `Bound.dims`, never a buffer's size.
+**Values of no places** (`cards` of a scene without cards, `opaque` of one of cards alone, an empty sort) still have a buffer of one element that nothing reads, their views of extent 0, so Vulkan never sees size 0. A step of no places does nothing; graph_vulkan leaves out its dispatch and any copy of nothing. A fold over an empty axis gives its start; a gather from an axis of extent 0 is a fill of zeros, decided while building; a sort of 0 or 1 pairs is the pairs. An operator reads counts from `Bound.dims`, never a buffer's size: the views a custom step fills give them, each the whole of its buffer (G3c).
 
 **Slopes of the new values.** `place`, `number`, `state` are sources: none (no slope passes between runs). A `pack` of one float kind gives each part its word's slope, and a `field` of it passes its slope to the parts that made its words. A view changing kind traps; `gather` and `shifted` trap until a scatter-add exists; customs trap; `min` shares as `max`; `matmul` is a multiply and a sum.
 
@@ -521,7 +521,7 @@ rendered (it: Recording, targets: Span(Target), cleared: Arr(u32, 4), draws: Spa
 
 `compile` calls each step's operator once, in order, as it records. A pipeline is made on a cache miss. The hits raster makes its two graphics pipelines through the cache and its attachments as it records; the body holds them. `graph_vulkan.raster` is an operator of this form since V1; S3 made `Drawing(V)`, which held SPIR-V words, into `Drawing(C, V)`, which holds the bodies of a vertex stage, its corners pulled, and a fragment stage, and binds their pipeline through the cache with `bind`, given `Given` from `given_for`. It makes, views, hands on and copies its images with graph_vulkan's `image_of`, `view_of`, `handed` and `region_at`, which the textures use too (V2). P2a split `rendered` out of `drew`, which is one draw of it, culling nothing: the hits raster records its four draws with it. A drawing pipeline takes its cull mode as it draws, and one whose fragment stage is `tested` (doc/shader.md) has a `D32_SFLOAT` depth, `GREATER` with writes, which `rendered` makes, clears to 0 and hands on with the depth aspect; `view_of` takes its aspect from the format, and `handed` is given it. `dispatched` records a pass through S2c's `dispatch`, which checks the device's limits, in a 2-D grid of workgroups as kernels are; with 0 places it records nothing, and puts no barrier after it: the step's barrier follows. A kernel is recorded as a pass of its own shader (G1a).
 
-**Several values from one operator** (G3c): `graph.customs(op, inputs, made)` gives an `Op.Output { index }` per value, one buffer each, all in the step's `filled`. Scratch is more values the front end drops, so operators never allocate. The sort needs it first.
+**Several values from one operator** (G3c, built): `graph.customs(op, inputs, made)` gives an `Op.Output { index }` per value of the step's `Op.Custom { op, made }`, one buffer each, made one after another, all in the step's `filled` as views of whole buffers, in order, after its inputs in the push words; `graph.custom` is customs of one. Scratch is more values the front end drops, so operators never allocate. The sort needs it first.
 
 ### 3.11 Sorting: radix passes
 
@@ -843,7 +843,7 @@ Fixtures are small and vendored with licences; other scenes, the Cornell box inc
 | F1 | `svgf` | `packages/svgf` (§4.6) | `svgf`'s row | — | G3b | M |
 | P4 | `renderer-svgf` | demodulation, history, the camera before, remodulation | `cornell_test` whole | variance falls; Sponza 720p locally, PSNR met | P3b, F1, G4 | M |
 | S4 | `shader-workgroups` | workgroup memory's phases, `synced`, `phased`, the phase walk; subgroup sum, scan, broadcast, ballot with required sizes; atomics; the sum and scan | `workgroups_test`, its passes recorded by hand as `compute_test`'s are, three dispatches with barriers for 65,536 numbers; phase errors as `volute_error_test`s and host-build errors; subgroups of 32 by hand | — | S2c | L |
-| G3c | `graph-customs` | `customs`, `Op.Output`, `Step.Custom.filled` a span | a custom node with two outputs on Vulkan | — | G3a | S |
+| G3c | `graph-customs` | `customs`, `Shaped`, `Op.Output`; `Step.Custom.filled` a span of views, each whole of its buffer; `Step.Kernel.buffer` named `filled` | `customs_test`: a pass halving a value into two in one step, a kernel reading both after it, the host's error, every module through `spirv_check` | built; graph_vulkan's other tests print the same on lavapipe | G3a | S: 163 lines added and 31 removed, of which the test 105 |
 | V4 | `graph-vulkan-sort` | `graph_vulkan.sort` (§3.11) | `sort_test` | — | S4, G3c | L |
 | P5 | `renderer-front-to-back` | cluster keys, their sort, `order` into `hits` | `hits_test`'s order clause | the sort's time on the 5090 printed | P4, V4 | S |
 | B2 | `bvh-grown` | `grown` (§5.3) | `grown_test`, `trees_test` | — | B1, V4, S4, G3b | L |
