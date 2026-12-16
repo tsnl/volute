@@ -1,4 +1,4 @@
-export { Slot, Triangle, Ray, Hit, tested, single_sided, none, Built, built, closest_here, occluded_here, brute_closest, Cut }
+export { Slot, Triangle, Ray, Hit, tested, single_sided, none, widened, Built, built, closest_here, occluded_here, brute_closest, Cut }
 
 import {
   std.math
@@ -23,8 +23,9 @@ Slot = struct { low: Vec3, link: u32, high: Vec3, count: u32 };
 Triangle = struct { a: Vec3, id: u32, b: Vec3, flags: u32, c: Vec3, unused: u32 };
 
 # A ray meets what is more than `t_min` and less than `t_max` along it. Its
-# `t_min` must be at least 0: a walk stops the program, with a message, for
-# one that is below 0 or NaN.
+# `t_min` must be at least 0: a walk on the host stops the program, with a
+# message, for one that is below 0 or NaN, and the walk on a GPU, which
+# cannot, misses.
 Ray = struct { origin: Vec3, t_min: f32, direction: Vec3, t_max: f32 };
 
 # A hit at a + u (b - a) + v (c - a) of the scene's triangle `triangle`, `t`

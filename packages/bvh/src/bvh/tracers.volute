@@ -1,0 +1,298 @@
+# What traces rays in a shader, over the records of `bvh` (doc/shader.md):
+# so far the walk of a tree in a compute shader, one invocation a ray, as
+# the host walks of `bvh` walk it.
+
+export { Sampling, Nodes, Shading, Tracer, trace, with_walk }
+
+import {
+  bvh { Slot, Triangle, Ray, Hit, tested, single_sided, none, widened }
+  shader
+  shader { Rep, State, After, Scope, Next, Address }
+  shader { field, with, array_of, zero, constant, select, lt, le, gt, ge, eq, ne, min, max, abs, branch, loop, after }
+  std.span
+}
+
+#
+# Public API
+#
+# How a stage samples a texture of the scene's set at `uv`: a fragment
+# stage by its derivatives, any other at a level of its own.
+Sampling = struct { sampled: Fn (texture: Rep(u32), uv: Rep(Arr(f32, 2))) {Scope} Rep(Arr(f32, 4)) };
+
+# A tree as a shader reaches it: its slots and its triangles, laid out as
+# `bvh` lays them out.
+Nodes = struct { slots: Address(Slot), triangles: Address(Triangle) };
+
+# How rays meet triangles, with a payload `P` sent along each ray: whether
+# any hit that counts will do, whether a hit on a tested triangle does not
+# count, and the payload where a ray hits and where it misses.
+Shading (P: Type) = struct {
+  any: bool,
+  cut: Fn (hit: Rep(Hit), ray: Rep(Ray), sent: Rep(P)) {Sampling, Scope} Rep(bool),
+  hit: Fn (hit: Rep(Hit), ray: Rep(Ray), sent: Rep(P)) {Sampling, Scope} Rep(P),
+  missed: Fn (ray: Rep(Ray), sent: Rep(P)) {Scope} Rep(P),
+};
+
+# What traces rays of a payload `P`, for code that does not know how.
+Tracer (P: Type) = struct { traced: Fn (state: State, ray: Rep(Ray), sent: Rep(P)) {Scope} After(P) };
+
+trace [P: Type] (state: State, ray: Rep(Ray), sent: Rep(P)) {t: Tracer(P), Scope} After(P) = t.traced(state, ray, sent);
+
+# `action`, whose rays are traced by walking the tree that `nodes` reaches.
+# The walk's loops are not uniform, so the shading it calls samples at
+# level 0.
+with_walk [P: Type, A: Type, E: Type] (nodes: Rep(Nodes), shading: Shading(P), action: Fn () {E | Tracer(P) | Scope} A) {E, Scope} A = (
+  impl _ = Tracer(P) { traced (state, ray, sent) = walked(nodes, shading, state, ray, sent) };
+  action()
+);
+
+#
+# The walk
+#
+# What a walk is given: the tree's records, its ray made ready, its shading,
+# and the payload sent with the ray.
+Walk (P: Type) = struct { slots: Rep(Address(Slot)), triangles: Rep(Address(Triangle)), aim: Aim, shading: Shading(P), sent: Rep(P) };
+
+# The payload of `ray`: `shading`'s of the nearest hit that counts, or of a
+# miss. A ray of no length meets nothing, and so does one whose `t_min` is
+# below 0 or NaN, for which the host walks stop the program, as a shader
+# cannot.
+walked [P: Type] (nodes: Rep(Nodes), shading: Shading(P), state: State, ray: Rep(Ray), sent: Rep(P)) {Scope} After(P) = (
+  impl _ = Sampling { sampled (texture, uv) = shader.sampled_at(texture, uv, constant(the(f32, 0.0))) };
+  walk = Walk(P) { slots = field(nodes, "slots"), triangles = field(nodes, "triangles"), aim = aimed(ray), shading = shading, sent = sent };
+  nearest = branch(
+    state,
+    ge(field(ray, "t_min"), the(f32, 0.0)) & !le(field(ray, "t_max"), field(ray, "t_min")),
+    lambda (inside: State) => from_root(walk, inside),
+    lambda (outside: State) => after(outside, unmet(ray)),
+  );
+  branch(
+    nearest.state,
+    ne(field(nearest.value, "triangle"), none),
+    lambda (inside: State) => after(inside, shading.hit(nearest.value, ray, sent)),
+    lambda (outside: State) => after(outside, shading.missed(ray, sent)),
+  )
+);
+
+# Where a walk is: the nodes it has yet to visit, the next first and `none`
+# after the last; the nearest hit that counts so far; and how many nodes it
+# has visited.
+Walking = struct { stack: Arr(u32, stacked), nearest: Hit, visited: u32 };
+
+# How many nodes a walk holds to visit: more than the depth of a tree that
+# either builder makes.
+stacked = the(usize, 64);
+
+# The nearest hit that counts under the root, node 0.
+from_root [P: Type] (walk: Walk(P), state: State) {Sampling, Scope} After(Hit) = (
+  stack = array_of(stacked, span.build(stacked, lambda (at: usize) => constant(if (at == 0) the(u32, 0) else none)));
+  start = with(with(with(zero(Walking), "stack", stack), "nearest", unmet(walk.aim.ray)), "visited", constant(the(u32, 0)));
+  done = loop(state, start, lambda (inside: State, at: Rep(Walking)) => node_visited(walk, inside, at));
+  after(done.state, field(done.value, "nearest"))
+);
+
+# A step of the walk: the node on top of the stack visited. Each of its two
+# slots whose box the ray is in before the nearest hit is a leaf, whose
+# triangles are tested now, the nearer leaf's first, or a node, pushed to be
+# visited after the nodes above it, the nearer on top. A walk visits no more
+# nodes than the tree has slots, so not even a tree whose links lead back up
+# keeps it from ending.
+node_visited [P: Type] (walk: Walk(P), state: State, at: Rep(Walking)) {Sampling, Scope} Next(Walking) = (
+  stack = field(at, "stack");
+  nearest = field(at, "nearest");
+  node = stack[0];
+  first = walk.slots[node * 2];
+  second = walk.slots[node * 2 + 1];
+  through_first = passage_through(walk.aim, first);
+  through_second = passage_through(walk.aim, second);
+  first_seen = Seen { slot = first, entered = is_entered(through_first, nearest) };
+  second_seen = Seen { slot = second, entered = is_entered(through_second, nearest) };
+  second_first = lt(through_second.enter, through_first.enter);
+  near = chosen(second_first, second_seen, first_seen);
+  far = chosen(second_first, first_seen, second_seen);
+  tested = leaves_tested(walk, state, nearest, near, far);
+  rest = pushed(pushed(popped(stack), is_node(far), field(far.slot, "link")), is_node(near), field(near.slot, "link"));
+  visited = field(at, "visited") + 1;
+  Next(Walking) {
+    state = tested.state,
+    next = with(with(with(at, "stack", rest), "nearest", tested.value), "visited", visited),
+    again = is_going(walk, tested.value) & ne(rest[0], none) & lt(visited, field(walk.slots, "count")),
+  }
+);
+
+# A slot of the node visited, and whether the ray is in its box before the
+# nearest hit.
+Seen = struct { slot: Rep(Slot), entered: Rep(bool) };
+
+# `yes` where `condition` holds, else `no`.
+chosen (condition: Rep(bool), yes: Seen, no: Seen) Seen = Seen { slot = select(condition, yes.slot, no.slot), entered = select(condition, yes.entered, no.entered) };
+
+is_node (seen: Seen) Rep(bool) = seen.entered & eq(field(seen.slot, "count"), the(u32, 0));
+
+# How many triangles of a leaf the ray is in are to be tested: none of a
+# node, or of a slot the ray is not in.
+leaf_count (seen: Seen) Rep(u32) = select(seen.entered, field(seen.slot, "count"), constant(the(u32, 0)));
+
+# Whether a walk goes on past `nearest`: unless any hit will do and
+# `nearest` is one.
+is_going [P: Type] (walk: Walk(P), nearest: Rep(Hit)) Rep(bool) = if (walk.shading.any) eq(field(nearest, "triangle"), none) else constant(true);
+
+# The stack without its top, `none` coming in at the bottom.
+popped (stack: Rep(Arr(u32, stacked))) Rep(Arr(u32, stacked)) = array_of(stacked, span.build(stacked, lambda (at: usize) => if (at + 1 == stacked) constant(none) else stack[at + 1]));
+
+# The stack with `node` on top, where `wanted` holds. A node pushed onto a
+# full stack drops its bottom one, past the depth either builder makes.
+pushed (stack: Rep(Arr(u32, stacked)), wanted: Rep(bool), node: Rep(u32)) Rep(Arr(u32, stacked)) = array_of(stacked, span.build(stacked, lambda (at: usize) => select(wanted, if (at == 0) node else stack[at - 1], stack[at])));
+
+#
+# Leaves
+#
+# Where a test of a node's leaves is: at which of their triangles, and the
+# nearest hit that counts so far.
+Leafing = struct { at: u32, nearest: Hit };
+
+# `nearest`, or a nearer hit that counts on the triangles of the leaves
+# `near` and `far`, the nearer's first.
+leaves_tested [P: Type] (walk: Walk(P), state: State, nearest: Rep(Hit), near: Seen, far: Seen) {Sampling, Scope} After(Hit) = branch(
+  state,
+  ne(leaf_count(near) + leaf_count(far), the(u32, 0)),
+  lambda (inside: State) => (
+    start = with(with(zero(Leafing), "at", constant(the(u32, 0))), "nearest", nearest);
+    tested = loop(inside, start, lambda (step: State, it: Rep(Leafing)) => triangle_tested(walk, near, far, step, it));
+    after(tested.state, field(tested.value, "nearest"))
+  ),
+  lambda (outside: State) => after(outside, nearest),
+);
+
+triangle_tested [P: Type] (walk: Walk(P), near: Seen, far: Seen, state: State, it: Rep(Leafing)) {Sampling, Scope} Next(Leafing) = (
+  at = field(it, "at");
+  before = leaf_count(near);
+  index = select(lt(at, before), field(near.slot, "link") + at, field(far.slot, "link") + (at - before));
+  met = nearer(walk, state, walk.triangles[index], field(it, "nearest"));
+  Next(Leafing) {
+    state = met.state,
+    next = with(with(it, "at", at + 1), "nearest", met.value),
+    again = is_going(walk, met.value) & lt(at + 1, before + leaf_count(far)),
+  }
+);
+
+#
+# Where a ray meets triangles and boxes, as the host walks work it out
+#
+# A ray made ready for a walk: for boxes, the inverse of its direction; for
+# triangles, its axes, the one it runs most along last and the other two in
+# the order that keeps a triangle's winding, and the shear that turns it to
+# run along that axis.
+Aim = struct {
+  ray: Rep(Ray),
+  inverse: Arr(Rep(f32), 3),
+  x: Rep(u32),
+  y: Rep(u32),
+  z: Rep(u32),
+  shear: Arr(Rep(f32), 3),
+};
+
+aimed (ray: Rep(Ray)) Aim = (
+  d = field(ray, "direction");
+  z = longest_axis(d);
+  backward = lt(d[z], the(f32, 0.0));
+  x = select(backward, (z + 2) % 3, (z + 1) % 3);
+  y = select(backward, (z + 1) % 3, (z + 2) % 3);
+  Aim {
+    ray = ray,
+    inverse = [1.0 / d[0], 1.0 / d[1], 1.0 / d[2]],
+    x = x,
+    y = y,
+    z = z,
+    shear = [d[x] / d[z], d[y] / d[z], 1.0 / d[z]],
+  }
+);
+
+longest_axis (d: Rep(Arr(f32, 3))) Rep(u32) = (
+  x = abs(d[0]);
+  y = abs(d[1]);
+  z = abs(d[2]);
+  select(gt(x, y) & gt(x, z), constant(the(u32, 0)), select(gt(y, z), constant(the(u32, 1)), constant(the(u32, 2))))
+);
+
+# `best`, or the hit of the walk's ray on `triangle` where it is nearer and
+# counts, by the host walks' watertight test, worked out in their order.
+# Only a hit on a tested triangle asks the shading's cut.
+nearer [P: Type] (walk: Walk(P), state: State, triangle: Rep(Triangle), best: Rep(Hit)) {Sampling, Scope} After(Hit) = (
+  a = sheared(walk.aim, field(triangle, "a"));
+  b = sheared(walk.aim, field(triangle, "b"));
+  c = sheared(walk.aim, field(triangle, "c"));
+  at_a = c[0] * b[1] - c[1] * b[0];
+  at_b = a[0] * c[1] - a[1] * c[0];
+  at_c = b[0] * a[1] - b[1] * a[0];
+  determinant = at_a + at_b + at_c;
+  flags = field(triangle, "flags");
+  inverse = 1.0 / determinant;
+  hit = hit_of((at_a * a[2] + at_b * b[2] + at_c * c[2]) * inverse, at_b * inverse, at_c * inverse, field(triangle, "id"));
+  misses = is_mixed(at_a, at_b, at_c) | eq(determinant, the(f32, 0.0)) | ne(flags & single_sided, the(u32, 0)) & lt(determinant, the(f32, 0.0));
+  candidate = !misses & gt(field(hit, "t"), field(walk.aim.ray, "t_min")) & is_before(hit, best);
+  counted = branch(
+    state,
+    candidate & ne(flags & tested, the(u32, 0)),
+    lambda (inside: State) => after(inside, !walk.shading.cut(hit, walk.aim.ray, walk.sent)),
+    lambda (outside: State) => after(outside, candidate),
+  );
+  after(counted.state, select(counted.value, hit, best))
+);
+
+# Whether `hit` is nearer than `best`, or as near and of a higher triangle.
+is_before (hit: Rep(Hit), best: Rep(Hit)) Rep(bool) = lt(field(hit, "t"), field(best, "t")) | eq(field(hit, "t"), field(best, "t")) & gt(field(hit, "triangle"), field(best, "triangle"));
+
+# `corner` from the ray's origin, sheared along the ray's axes.
+sheared (aim: Aim, corner: Rep(Arr(f32, 3))) Arr(Rep(f32), 3) = (
+  moved = corner - field(aim.ray, "origin");
+  x = moved[aim.x];
+  y = moved[aim.y];
+  z = moved[aim.z];
+  [x - aim.shear[0] * z, y - aim.shear[1] * z, aim.shear[2] * z]
+);
+
+# Whether some shares are below 0 and some above, so that the ray passes
+# beside the triangle.
+is_mixed (a: Rep(f32), b: Rep(f32), c: Rep(f32)) Rep(bool) = (lt(a, the(f32, 0.0)) | lt(b, the(f32, 0.0)) | lt(c, the(f32, 0.0))) & (gt(a, the(f32, 0.0)) | gt(b, the(f32, 0.0)) | gt(c, the(f32, 0.0)));
+
+hit_of (t: Rep(f32), u: Rep(f32), v: Rep(f32), triangle: Rep(u32)) Rep(Hit) = with(with(with(with(zero(Hit), "t", t), "u", u), "v", v), "triangle", triangle);
+
+unmet (ray: Rep(Ray)) Rep(Hit) = hit_of(field(ray, "t_max"), constant(the(f32, 0.0)), constant(the(f32, 0.0)), constant(none));
+
+# Where a ray is in a box: from `enter` to `leave` along it, and nowhere
+# where `enter` is past `leave`.
+Passage = struct { enter: Rep(f32), leave: Rep(f32) };
+
+# Whether the ray is in the box before `nearest`: where it leaves the box,
+# and where it meets `nearest`, put later by `widened`, as the host walks put
+# them. The test fails on a NaN.
+is_entered (passage: Passage, nearest: Rep(Hit)) Rep(bool) = le(passage.enter, min(passage.leave, field(nearest, "t")) * widened);
+
+# Where the ray is in `slot`'s box, from `t_min` on.
+passage_through (aim: Aim, slot: Rep(Slot)) Passage = (
+  x = passage_across(aim, slot, 0);
+  y = passage_across(aim, slot, 1);
+  z = passage_across(aim, slot, 2);
+  Passage { enter = max(max(max(x.enter, y.enter), z.enter), field(aim.ray, "t_min")), leave = min(min(x.leave, y.leave), z.leave) }
+);
+
+# Where the ray is between the two faces of `slot`'s box across `axis`. A
+# ray that runs along them, or so nearly that the inverse of its direction
+# is infinite, is between them everywhere if its origin is, and else
+# nowhere.
+passage_across (aim: Aim, slot: Rep(Slot), axis: usize) Passage = (
+  origin = field(aim.ray, "origin")[axis];
+  inverse = aim.inverse[axis];
+  low = field(slot, "low")[axis];
+  high = field(slot, "high")[axis];
+  backward = lt(inverse, the(f32, 0.0));
+  finite = lt(abs(inverse), infinity);
+  inside = le(low, origin) & le(origin, high);
+  Passage {
+    enter = select(finite, (select(backward, high, low) - origin) * inverse, select(inside, constant(-infinity), constant(infinity))),
+    leave = select(finite, (select(backward, low, high) - origin) * inverse, select(inside, constant(infinity), constant(-infinity))),
+  }
+);
+
+infinity = the(f32, 1.0 / 0.0);

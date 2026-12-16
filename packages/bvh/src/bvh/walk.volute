@@ -1,0 +1,125 @@
+# The walk of `bvh.tracers` as a pass of a program of `graph`: a tree as
+# values, and for each ray of a value the nearest hit that counts, or
+# whether any hit counts, which only a GPU works out.
+
+export { Tree, constant, Cutout, plain, closest, occluded, operators }
+
+import {
+  bvh { Slot, Triangle, Ray, Hit, Built, none }
+  bvh.tracers { Sampling, Nodes, Shading, trace, with_walk }
+  graph
+  graph { Flow, Value, Custom }
+  graph.shape { numel }
+  graph_vulkan
+  graph_vulkan { Given, Bound, Pass, Operator, Textures }
+  shader
+  shader { Rep, State, Scope, Address, Invocation, Subgroups, Shader }
+  shader { field, with, zero, store, writable, as_records }
+  std.reflect
+  std.span
+}
+
+#
+# Public API
+#
+# A tree as values of a program: the records of its slots and of its
+# triangles.
+Tree = struct { slots: Flow(Slot), triangles: Flow(Triangle) };
+
+# A tree built on the host, as constants.
+constant (tree: Built) Tree = Tree { slots = records(Slot, tree.slots), triangles = records(Triangle, tree.triangles) };
+
+# Which hits on tested triangles do not count, under a name: `cut` holds
+# where one does not, and reads the words of the inputs that a query is
+# given after its tree and its rays.
+Cutout = struct { name: Text, cut: Fn (hit: Rep(Hit), inputs: Span(Rep(Address(u32)))) {Sampling, Scope} Rep(bool) };
+
+# The cutout under which every hit counts.
+plain = Cutout { name = "plain", cut = lambda (_: Rep(Hit), _: Span(Rep(Address(u32)))) => shader.constant(false) };
+
+# For each of `rays`, the nearest hit that counts under `cutout`, which reads
+# `inputs`, or a miss at its `t_max`. A ray whose `t_min` is below 0 or NaN,
+# which stops the host walks, misses.
+closest (tree: Tree, rays: Flow(Ray), cutout: Cutout, inputs: Span(Value)) Flow(Hit) = queried(Hit, "closest", tree, rays, cutout, inputs);
+
+# For each of `rays`, 1 where any hit counts under `cutout`, and else 0.
+occluded (tree: Tree, rays: Flow(Ray), cutout: Cutout, inputs: Span(Value)) Flow(u32) = queried(u32, "occluded", tree, rays, cutout, inputs);
+
+# How a GPU works out `closest` and `occluded` under `cutout`: a pass each,
+# where the set of `textures` is bound for the cutout to sample.
+operators (cutout: Cutout, textures: Textures) Span(Operator) = array.span(
+  [
+    graph_vulkan.sampling(textures, walk("closest", cutout, nearest)),
+    graph_vulkan.sampling(textures, walk("occluded", cutout, blocked)),
+  ],
+);
+
+#
+# Queries
+#
+# What a GPU works out of `inputs` after the tree and `rays`, a `P` for each
+# ray, by the operator named for `query` and `cutout`.
+queried (P: Type, query: Text, tree: Tree, rays: Flow(Ray), cutout: Cutout, inputs: Span(Value)) Flow(P) = (
+  whole = graph.look(rays.node).shape;
+  graph.custom(
+    P,
+    Custom { name = name_of(query, cutout) },
+    span.appended(array.span([tree.slots.node, tree.triangles.node, rays.node]), inputs),
+    span.subspan(whole, 0, span.len(whole) - 1),
+  )
+);
+
+name_of (query: Text, cutout: Cutout) Text = fmt("bvh.{}.{}", query, cutout.name);
+
+# The records of `T` that `words` are, one after another.
+records (T: Type, words: Span(u32)) Flow(T) = graph.cast(T, graph.constant(words, array.span([span.len(words) / words_in(T), words_in(T)])));
+
+words_in (T: Type) usize = reflect.size_of(T) / 4;
+
+#
+# The pass
+#
+# The operator of `query` under `cutout`: one pass over the rays, input 2.
+walk [P: Type] (query: Text, cutout: Cutout, shaded: ShadingUnder(P)) Operator = graph_vulkan.pass(
+  name_of(query, cutout),
+  lambda (inputs: Span(Bound), _: Span(Bound)) => Pass { shader = walked(cutout, span.len(inputs) - 3, shaded), own = span.empty(), places = numel(inputs[2].dims) / words_in(Ray) },
+);
+
+# How rays meet triangles under a cutout that reads `inputs`.
+ShadingUnder (P: Type) = Fn (cutout: Cutout, inputs: Span(Rep(Address(u32)))) Shading(P);
+
+# One invocation a ray: the ray at its place in the buffer of push word 4,
+# traced through the tree of words 2 and 3, and what the shading gives
+# stored at the place in the buffer of word 0. The cutout reads the `read`
+# buffers of the words from 5 on.
+walked [P: Type] (cutout: Cutout, read: usize, shaded: ShadingUnder(P)) Shader = shader.compute(
+  Given,
+  [the(u32, 64), 1],
+  Subgroups { size = 1 },
+  lambda (state: State, it: Rep(Invocation), given: Rep(Given)) => (
+    place = field(it, "index");
+    nodes = with(with(zero(Nodes), "slots", as_records(Slot, buffer(given, 2))), "triangles", as_records(Triangle, buffer(given, 3)));
+    shading = shaded(cutout, span.build(read, lambda (index: usize) => buffer(given, 5 + index)));
+    traced = with_walk(nodes, shading, lambda () => trace(state, as_records(Ray, buffer(given, 4))[place], zero(P)));
+    store(traced.state, writable(as_records(P, buffer(given, 0))), place, traced.value)
+  ),
+);
+
+# The buffer whose slot is push word `word`.
+buffer (given: Rep(Given), word: usize) Rep(Address(u32)) = field(given, "table")[field(given, "words")[word]];
+
+# The nearest hit that counts, or a miss at `t_max`.
+nearest (cutout: Cutout, inputs: Span(Rep(Address(u32)))) Shading(Hit) = Shading(Hit) {
+  any = false,
+  cut = lambda (hit: Rep(Hit), _: Rep(Ray), _: Rep(Hit)) => cutout.cut(hit, inputs),
+  hit = lambda (hit: Rep(Hit), _: Rep(Ray), _: Rep(Hit)) => hit,
+  missed = lambda (ray: Rep(Ray), _: Rep(Hit)) => with(with(zero(Hit), "t", field(ray, "t_max")), "triangle", shader.constant(none)),
+};
+
+# 1 where any hit counts, else 0.
+blocked (cutout: Cutout, inputs: Span(Rep(Address(u32)))) Shading(u32) = Shading(u32) {
+  any = true,
+  cut = lambda (hit: Rep(Hit), _: Rep(Ray), _: Rep(u32)) => cutout.cut(hit, inputs),
+  hit = lambda (_: Rep(Hit), _: Rep(Ray), _: Rep(u32)) => shader.constant(the(u32, 1)),
+  missed = lambda (_: Rep(Ray), _: Rep(u32)) => shader.constant(the(u32, 0)),
+};

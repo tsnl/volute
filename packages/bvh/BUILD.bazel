@@ -7,12 +7,18 @@ filegroup(
 )
 
 # A bounding volume hierarchy of triangles: the words a tree is laid out
-# in, a tree built on the host by the surface area heuristic, and walks of
-# it on the host.
+# in, a tree built on the host by the surface area heuristic, walks of it on
+# the host, and the walk of it on a GPU, in a shader of `shader` and as a
+# pass of a program of `graph`.
 volute_library(
     name = "bvh",
     srcs = glob(["src/**/*.volute"]),
     visibility = ["//visibility:public"],
+    deps = [
+        "//packages/graph",
+        "//packages/graph_vulkan",
+        "//packages/shader",
+    ],
 )
 
 # A built tree holds each triangle once, under boxes that hold it.
