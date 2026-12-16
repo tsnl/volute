@@ -192,6 +192,8 @@ S2a built `compute`, with `Stage = enum { Compute { size: Arr(u32, 2) } }` and `
 
 **Subgroup size.** A kernel with subgroup or tile operations is built for the device's size, asks for it with `requiredSubgroupSize` and full subgroups, and so needs its X size a multiple of the size (VUID-VkPipelineShaderStageCreateInfo-pNext-02757) and at most the size times `maxComputeWorkgroupSubgroups` invocations (pNext-02756): 8 × 32 = 256 on lavapipe, 32 × 32 = 1024 on the 5090. Both numbers come from `VkPhysicalDeviceSubgroupSizeControlProperties` (K1). A kernel without them asks for no size. The stage derives which it is from its graph, where reading `Invocation`'s subgroup or lane counts as a subgroup operation, since it places values by subgroups of the size the kernel was built for. graph_vulkan's pipeline asks for that size with full subgroups, and refuses a size the device's compute stages cannot ask for, an X size not a whole number of subgroups, or more invocations than `maxComputeWorkgroupSubgroups` subgroups (S4; `workgroups_test`: `subgroups of 128, which a compute stage of the device cannot ask for`). Lavapipe 26.2.5 runs subgroups of 8 only, and the 5090 of 32 only.
 
+**Names in scope.** A curly parameter puts its fields in scope (doc/language.md), so in code given `Compute` a bare `size` is the subgroup's, before any `size` of the module: V4's workgroup arrays of a module's `size`, meant to be 256, were of 32 on the 5090, and the module's number is `width`.
+
 What a stage is given:
 
 ```volute

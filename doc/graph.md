@@ -399,6 +399,19 @@ cleared to 0, and a pixel is drawn only where it is nearer than the one drawn
 there before, the greater nearer. The renderer draws its hits so
 (doc/renderer.md §4.2). Once drawn, the picture is numbers as any other.
 
+`graph_vulkan.sort` is an operator of several passes. `by_key(keys, values)`
+gives `Sorted { keys, values }`, pairs of `u32`s in order of their keys, those
+of equal keys in the order of their places, by a radix sort of each byte of
+the keys from the lowest; 0 or 1 pairs are themselves. It is one step, which
+also fills its scratch: the pairs between bytes, and the counts that it scans.
+`operators()` gives how Vulkan records it: for each byte, how many of each
+workgroup's pairs have each digit, a scan of those counts, and the pairs moved
+where the scan says, passes of `shader` built for the subgroups that
+`graph_vulkan.subgroups_of(gpu)` gives, each recorded by
+`graph_vulkan.dispatched` with `graph_vulkan.written_through`'s barrier
+between one and the next (doc/renderer.md §3.11).
+`packages/graph_vulkan/sort.volute` checks it against a sort on the host.
+
 `bvh.walk` is another: `closest(tree, rays, cutout, inputs)` and
 `occluded(...)` are values of a hit, or of 1 or 0, for each ray of `rays`,
 which a pass of each works out by walking the tree, itself values, in a
