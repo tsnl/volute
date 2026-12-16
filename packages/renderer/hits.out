@@ -1,0 +1,29 @@
+the wall, a triangle before it, one turned away and two cards
+  where the triangle before the wall is: the triangle before it
+  where the triangle turned away is: the wall
+  a cell of the card: the card
+  a hole of the card: the wall
+  a cell of the card turned away: the card turned away
+  a hole of the card turned away: nothing
+  each as the host's walk finds it: true
+without the cards
+  where the triangle before the wall is: the triangle before it
+  where the triangle turned away is: the wall
+  a cell of the card: the wall
+  a hole of the card: the wall
+  a cell of the card turned away: nothing
+  a hole of the card turned away: nothing
+  each as the host's walk finds it: true
+the cards alone
+  where the triangle before the wall is: nothing
+  where the triangle turned away is: nothing
+  a cell of the card: the card
+  a hole of the card: nothing
+  a cell of the card turned away: the card turned away
+  a hole of the card turned away: nothing
+  each as the host's walk finds it: true
+valid
+valid
+valid
+valid
+valid

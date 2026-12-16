@@ -24,10 +24,10 @@ main () {IO} = (
   print(shown("sums", shader.compute(Sums, [the(u32, 64), 1], device, sums)));
   print(shown("arms", shader.compute(Sums, [the(u32, 64), 1], device, arms)));
   print(shown("two branches on one condition from one state", shader.compute(Sums, [the(u32, 64), 1], device, alike)));
-  print(shown("a derivative that one arm uses", result.unwrap(shader.fragment(Sums, f32, span.only(shader.rgba32f), sloped))));
+  print(shown("a derivative that one arm uses", result.unwrap(shader.fragment(Sums, f32, span.only(shader.rgba32f), false, sloped))));
   print(shown("a loop and a store from one state", shader.compute(Sums, [the(u32, 64), 1], device, forked)));
   print(shown("a store in an arm from the state before the branch", shader.compute(Sums, [the(u32, 64), 1], device, outside)));
-  print(shown("a fragment stage that uses where a vertex stage is", result.unwrap(shader.fragment(unit, f32, span.only(shader.rgba32f), stolen))))
+  print(shown("a fragment stage that uses where a vertex stage is", result.unwrap(shader.fragment(unit, f32, span.only(shader.rgba32f), false, stolen))))
 );
 
 device = Subgroups { size = 8 };

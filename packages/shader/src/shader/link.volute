@@ -74,6 +74,6 @@ leaves_in (value: Value) Option(Leaves) = match (look(value).op) {
 
 # A vertex or a fragment stage, knowing `varyings`.
 with_varyings (stage: Stage, varyings: Span(usize)) Stage = match (stage) {
-  Stage.Fragment { formats } => Stage.Fragment { formats = formats, varyings = varyings },
+  Stage.Fragment { formats, tested } => Stage.Fragment { formats = formats, tested = tested, varyings = varyings },
   _ => Stage.Vertex { varyings = varyings },
 };

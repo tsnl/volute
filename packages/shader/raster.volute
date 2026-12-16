@@ -27,7 +27,7 @@ import {
 }
 
 main () {IO} = (
-  print(fmt("{}\n", why_not(shader.fragment(unit, f32, span.only(shader.rg32_uint), wrong))));
+  print(fmt("{}\n", why_not(shader.fragment(unit, f32, span.only(shader.rg32_uint), false, wrong))));
   print(fmt("varyings {}\n", varyings_of(linked()[0].stage)));
   print(fmt("{}\n", why_not(result.then(schedule.scheduled(forged()), spirv.written))));
   corners = graph.param(f32, 0, array.span([the(usize, 6), 8]));
@@ -111,6 +111,7 @@ linked () Span(Shader) = link.linked(
           unit,
           Surface,
           span.map(array.span(targets), lambda (it: Target) => it.format),
+          false,
           lambda (state: State, surface: Rep(Surface), pixel: Rep(Pixel), _: Rep(unit)) => shaded(state, surface, pixel),
         ),
       ),

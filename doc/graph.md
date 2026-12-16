@@ -299,7 +299,12 @@ one that copies the image to the buffer of its value, and the host has no
 form for it. Its pipeline is made once among the recording's, as a kernel's
 is. `raster.drew` draws into a target of each of several formats, each copied
 into the value from an offset of its own, for an operator of a program's own.
-Once drawn, the picture is numbers as any other.
+`raster.rendered` records several draws into such targets, cleared to words of
+its own: each a pipeline's two stages, the faces it culls and a range of
+vertices. Where their fragment stage is tested, the draws also keep a depth,
+cleared to 0, and a pixel is drawn only where it is nearer than the one drawn
+there before, the greater nearer. The renderer draws its hits so
+(doc/renderer.md §4.2). Once drawn, the picture is numbers as any other.
 
 `bvh.walk` is another: `closest(tree, rays, cutout, inputs)` and
 `occluded(...)` are values of a hit, or of 1 or 0, for each ray of `rays`,
