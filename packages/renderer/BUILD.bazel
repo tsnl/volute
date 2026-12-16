@@ -7,10 +7,10 @@ filegroup(
 )
 
 # The renderer of doc/renderer.md: so far, a model's scene, as the words that
-# its shaders read, its camera and the camera's rays, the hits of those rays
-# and the surfaces there, which a GPU works out, a frame of their albedo, and
-# frames of paths traced from them and filtered; and random numbers, the BRDF
-# and its sampling, and tonemapping.
+# its shaders read, its camera and the camera's rays, the hits of those rays,
+# its clusters drawn front to back, and the surfaces there, which a GPU works
+# out, a frame of their albedo, and frames of paths traced from them and
+# filtered; and random numbers, the BRDF and its sampling, and tonemapping.
 volute_library(
     name = "renderer",
     srcs = glob(["src/**/*.volute"]),
@@ -98,9 +98,9 @@ volute_test(
     ],
 )
 
-# The program of a frame: its passes, two for each bounce and two more, its
-# kernels, params, states and outputs, of a scene of no cards and of one of
-# no clusters.
+# The program of a frame: its passes, two for each bounce and two more, and
+# the sort of its clusters, its kernels, params, states and outputs, of a
+# scene of no cards, of one of no clusters and of one of two.
 volute_test(
     name = "frame_test",
     src = "frame.volute",
@@ -140,9 +140,11 @@ volute_test(
 # The hits of a camera's rays, drawn on a GPU: the nearest of overlapping
 # triangles, a card's holes showing what is behind them, single-sided
 # triangles culled from behind, and scenes without cards and of cards
-# alone, each as the host's walk of the tree finds it. SPIRV-Tools finds
-# every module valid. `agreement_test`: the walk of the tree on the GPU, the
-# cards' holes cut, meets what is drawn at 99% of the pixels or more.
+# alone, each as the host's walk of the tree finds it; and clusters drawn
+# back to front and as the GPU sorts them front to back, the same.
+# SPIRV-Tools finds every module valid. `agreement_test`: the walk of the
+# tree on the GPU, the cards' holes cut, meets what is drawn at 99% of the
+# pixels or more.
 [
     volute_test(
         name = name + "_test",

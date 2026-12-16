@@ -1,9 +1,11 @@
 # The program of a frame, as `graph.program` lowers it: 2B + 2 passes, the
 # hits, the surfaces that the camera's rays and each bounce's meet, and the
-# walk of each bounce; its kernels; its params, a camera and the frame's
-# number; its states, the history and the camera before; and its picture,
-# its light and the light filtered. Of a triangle that is no card, so of no
-# cards, at 2 and 4 bounces, and of a card alone, so of no clusters.
+# walk of each bounce, and the sort of the clusters where there are two or
+# more; its kernels; its params, a camera and the frame's number; its
+# states, the history and the camera before; and its picture, its light and
+# the light filtered. Of a triangle that is no card, so of no cards, at 2
+# and 4 bounces, of a card alone, so of no clusters, and of 65 triangles,
+# so of two clusters.
 
 import {
   gltf
@@ -19,17 +21,24 @@ import {
 
 main () {IO} = (
   span.each(
-    array.span([Shown { what = "no cards", alpha = Alpha.Opaque, bounces = 2 }, Shown { what = "no cards", alpha = Alpha.Opaque, bounces = 4 }, Shown { what = "no clusters", alpha = Alpha.Mask { cutoff = 0.5 }, bounces = 2 }]),
+    array.span(
+      [
+        Shown { what = "no cards", alpha = Alpha.Opaque, triangles = 1, bounces = 2 },
+        Shown { what = "no cards", alpha = Alpha.Opaque, triangles = 1, bounces = 4 },
+        Shown { what = "no clusters", alpha = Alpha.Mask { cutoff = 0.5 }, triangles = 1, bounces = 2 },
+        Shown { what = "two clusters", alpha = Alpha.Opaque, triangles = 65, bounces = 2 },
+      ],
+    ),
     lambda (it: Shown) {IO} => (
       settings = Settings { width = 8, height = 4, bounces = it.bounces, exposure = 1.0 };
-      frame = renderer.frame(renderer.scene(triangle_of(it.alpha), [0.0, 0.0, 0.0]), settings);
+      frame = renderer.frame(renderer.scene(triangles_of(it.alpha, it.triangles), [0.0, 0.0, 0.0]), settings);
       print(fmt("{}, {} bounces\n", it.what, it.bounces));
       print(fmt("{}\n", described(program.carrying(array.span([frame.picture.node, frame.radiance.node, frame.filtered.node]), frame.carried))))
     ),
   )
 );
 
-Shown = struct { what: Text, alpha: Alpha, bounces: usize };
+Shown = struct { what: Text, alpha: Alpha, triangles: usize, bounces: usize };
 
 # Its steps, buffers and outputs.
 described (it: Program) Text = (
@@ -55,7 +64,7 @@ described (it: Program) Text = (
   text.joined(
     array.span(
       [
-        fmt("  {} passes: {}", span.len(passes), text.joined(span.map(array.span(["renderer.hits", "renderer.surfaces", "bvh.closest.cards"]), named), ", ")),
+        fmt("  {} passes: {}", span.len(passes), text.joined(span.map(array.span(["renderer.hits", "renderer.surfaces", "bvh.closest.cards", "graph_vulkan.sort"]), named), ", ")),
         fmt("  {} kernels", span.len(it.steps) - span.len(passes)),
         fmt("  params: {}", text.joined(sourced(false), ", ")),
         fmt("  states: {}", text.joined(sourced(true), ", ")),
@@ -74,15 +83,15 @@ kind_name (kind: Kind) Text = match (kind) {
   Kind.U32 => "u32",
 };
 
-# A model of one triangle, of a material of `alpha`.
-triangle_of (alpha: Alpha) Model = Model {
+# A model of `count` triangles, each the same, of a material of `alpha`.
+triangles_of (alpha: Alpha, count: usize) Model = Model {
   placed = span.only(
     Placed {
       positions = array.span([the(f32, 0.0), 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
       normals = span.build(9, lambda (at: usize) => if (at % 3 == 2) the(f32, 1.0) else 0.0),
       tangents = span.build(12, lambda (at: usize) => if (at % 4 == 0 or at % 4 == 3) the(f32, 1.0) else 0.0),
       uvs = span.alloc(6, the(f32, 0.0)),
-      indices = array.span([the(u32, 0), 1, 2]),
+      indices = span.build(3 * count, lambda (at: usize) => u32(at % 3)),
       material = 0,
     },
   ),

@@ -13,6 +13,7 @@ export {
   constants,
   records,
   camera_rays,
+  front_to_back,
   hits,
   Surface,
   surfaces,
@@ -45,6 +46,7 @@ import {
   graph_vulkan.kernels { Given, buffer_of, input_of }
   graph_vulkan.raster
   graph_vulkan.raster { Draw, Target }
+  graph_vulkan.sort
   images
   images { Image }
   renderer.brdf
@@ -252,6 +254,21 @@ camera_rays (camera: Flow(Camera), settings: Settings) Flow(bvh.Ray) = (
   graph.pack(bvh.Ray, ray_words(vector_of(camera, "position"), direction, graph.number(infinity)))
 );
 
+# The places of the scene's clusters in the order that `hits` draws them
+# for `camera`: those of single-sided materials first, and each side front
+# to back, by how far the eye is from the sphere around each cluster, those
+# as far in the order of the leaves. The GPU sorts them by a key of each:
+# its side in the highest bit, and the bits of that distance, at least 0,
+# which order as the distances do.
+front_to_back (it: Scene, camera: Flow(Camera)) Flow(u32) = (
+  spheres = records(it.spheres);
+  part = lambda (index: usize) => the(Flow(f32), graph.flow(graph.word(spheres.node, index)));
+  places = graph.place(span.only(span.len(it.spheres)), 0);
+  away = vec.length(vec.Vec3 { x = part(0), y = part(1), z = part(2) } - vector_of(camera, "position")) - part(3);
+  double_sided = graph.ge(places, graph.number(u32(it.sides.clusters)));
+  sort.by_key(double_sided << graph.number(the(u32, 31)) | graph.bitcast(u32, graph.maximum(away, number(0.0))), places).values
+);
+
 # The nearest hit of each camera ray of a frame of `settings`, found by
 # drawing the scene's triangles, the nearest kept at each pixel: the opaque
 # triangles a cluster at a time, the clusters in `order`, and then the
@@ -300,7 +317,7 @@ surfaces (scene: Constants, rays: Flow(bvh.Ray), hits: Flow(bvh.Hit), spread: Fl
 albedo_frame (it: Scene, settings: Settings) Flow(u32) = (
   scene = constants(it);
   camera = graph.param(Camera, 0, span.empty());
-  met = first_met(scene, camera, camera_rays(camera, settings), settings);
+  met = first_met(scene, camera, camera_rays(camera, settings), front_to_back(it, camera), settings);
   tonemap.srgb_words(vector_of(met, "albedo") + vector_of(met, "emission"))
 );
 
@@ -319,7 +336,7 @@ frame (it: Scene, settings: Settings) Frame = (
   before = graph.state(Camera, 1, span.empty());
   history = graph.state(svgf.History, 0, array.span([settings.height, settings.width]));
   rays = camera_rays(camera, settings);
-  first = first_met(scene, camera, rays, settings);
+  first = first_met(scene, camera, rays, front_to_back(it, camera), settings);
   light = traced(scene, first, Incoming { direction = vector_of(rays, "direction"), throughput = filled(1.0), radiance = filled(0.0) }, index, settings.bounces, 0);
   done = filtered(light, first, history, before, index);
   Frame {
@@ -386,10 +403,11 @@ closest (scene: Constants, rays: Flow(bvh.Ray)) Flow(bvh.Hit) = walk.closest(sce
 textures (gpu: Gpu, pipelines: Pipelines, it: Scene) {IO} Result(Textures, Text) = graph_vulkan.textures(gpu, pipelines, span.map(it.textures, on_gpu));
 
 # How Vulkan works out the operators of a frame of a scene whose clusters
-# and cards are of `sides`, which sample its `textures`.
+# and cards are of `sides`, which sample its `textures`, and sorts its
+# clusters.
 operators (sides: Sides, textures: Textures) Span(Operator) = span.appended(
   span.map(array.span([hits_operator(sides), surfaces_operator]), lambda (it: Operator) => graph_vulkan.sampling(textures, it)),
-  walk.operators(cards, textures),
+  span.appended(walk.operators(cards, textures), sort.operators()),
 );
 
 #
@@ -891,12 +909,12 @@ rgb (it: Rep(Arr(f32, 4))) Rep(Arr(f32, 3)) = array_of(3, span.build(3, lambda (
 #
 # Paths
 #
-# What the camera's `rays` meet first: their hits drawn, the clusters in the
-# order of the tree's leaves, and their surfaces at the camera's spread.
-first_met (scene: Constants, camera: Flow(Camera), rays: Flow(bvh.Ray), settings: Settings) Flow(Surface) = surfaces(
+# What the camera's `rays` meet first: their hits drawn, the clusters in
+# `order`, and their surfaces at the camera's spread.
+first_met (scene: Constants, camera: Flow(Camera), rays: Flow(bvh.Ray), order: Flow(u32), settings: Settings) Flow(Surface) = surfaces(
   scene,
   rays,
-  hits(scene, camera, graph.place(span.only(numel(graph.look(scene.opaque.node).shape) / cluster_size), 0), settings),
+  hits(scene, camera, order, settings),
   graph.field(f32, camera, "spread"),
 );
 

@@ -22,6 +22,15 @@ the cards alone
   a cell of the card turned away: the card turned away
   a hole of the card turned away: nothing
   each as the host's walk finds it: true
+sheets 2, 3, 5, 6, 7 away, 5 clusters, 3 single-sided
+  in the order of the leaves: 7, 5, 3, 6, 2
+  front to back: 3, 5, 7, 2, 6
+  drawn the same in either order: true
+  pixels of each sheet seen: 32, 20, 32, 8, 27
+valid
+valid
+valid
+valid
 valid
 valid
 valid
