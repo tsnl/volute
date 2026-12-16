@@ -172,8 +172,9 @@ of_numbers (f: Function, kind: Kind, x: u64, y: u64) u64 = match (kind) {
 };
 
 # Volute's operators, which agree with SPIR-V's: comparisons are ordered,
-# but `!=`, which holds where either is NaN. `min` and `max` give a NaN of
-# either.
+# but `!=`, which holds where either is NaN. `min` and `max` are
+# `std.math`'s, as the writer's comparison and select are: the first where
+# either is NaN.
 of_f32s (f: Function, x: u64, y: u64) u64 = (
   a = f32_of(x);
   b = f32_of(y);
@@ -183,8 +184,8 @@ of_f32s (f: Function, x: u64, y: u64) u64 = (
     Function.Mul => f32_bits(a * b),
     Function.Div => f32_bits(a / b),
     Function.Neg => f32_bits(-a),
-    Function.Min => if (b < a or b != b) y else x,
-    Function.Max => if (a < b or b != b) y else x,
+    Function.Min => if (b < a) y else x,
+    Function.Max => if (a < b) y else x,
     Function.Abs => x & 2147483647,
     Function.Floor => f32_bits(math.floorf(a)),
     Function.Sqrt => f32_bits(math.sqrtf(a)),

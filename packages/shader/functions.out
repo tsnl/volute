@@ -3,8 +3,8 @@ f32 sub: 196 of 196
 f32 mul: 196 of 196
 f32 div: 196 of 196
 f32 neg: 14 of 14
-f32 min: 169 of 169
-f32 max: 169 of 169
+f32 min: 196 of 196
+f32 max: 196 of 196
 f32 floor: 14 of 14
 f32 sqrt: 14 of 14
 f32 exp: 14 of 14
@@ -101,9 +101,9 @@ leading_zeros(u32 1) = u32 31
 leading_zeros(u32 65535) = u32 16
 leading_zeros(i32 -1) = i32 0
 min(f32 NaN, f32 1) = f32 NaN
-min(f32 1, f32 NaN) = f32 NaN
+min(f32 1, f32 NaN) = f32 1
 max(f32 NaN, f32 1) = f32 NaN
-max(f32 1, f32 NaN) = f32 NaN
+max(f32 1, f32 NaN) = f32 1
 min(f32 -0, f32 0) = f32 -0
 max(f32 0, f32 -0) = f32 0
 abs(f32 -0) = f32 0

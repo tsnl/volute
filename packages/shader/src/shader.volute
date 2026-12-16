@@ -236,8 +236,8 @@ select [T: Type] (condition: Rep(bool), yes: Rep(T), no: Rep(T)) Rep(T) = rep(se
 # is `a + (b - a) * t`, and any other part is `a`'s.
 mixed [T: Type] (a: Rep(T), b: Rep(T), t: Rep(f32)) Rep(T) = rep(mixed_value(a.node, b.node, t.node));
 
-# The lesser and the greater of two: of floats, a NaN of either; of two
-# equal, the first.
+# The lesser and the greater of two, as `std.math`'s: of two equal, or of
+# floats where either is NaN, the first.
 min [T: Type] (a: Rep(T), b: Rep(T)) {Arith(T)} Rep(T) = binary(Function.Min, a, b.node);
 
 max [T: Type] (a: Rep(T), b: Rep(T)) {Arith(T)} Rep(T) = binary(Function.Max, a, b.node);
