@@ -1,0 +1,247 @@
+# The nodes of a shader's values, untyped: what makes each, of what, and how
+# it is laid out; and the graph of them in order, as text, and worked out on
+# the host.
+
+export { Value, Node, Op, Ty, node, look, ty_of, Order, ordered, evaluated, shown, shown_ty, shown_known }
+
+import {
+  shader.functions { Kind, Function, Known, kind_name, name_of, worked_out }
+  std.hash
+  std.hash { Hash }
+  std.list
+  std.list { List }
+  std.map
+  std.map { Map }
+  std.math
+  std.option
+  std.reflect
+  std.reflect { Info }
+  std.span
+  std.text
+}
+
+#
+# Public API
+#
+# A value that a shader works out when it runs: a node, which says what made
+# it, of what values, and its type. Two values made alike of equal values
+# are equal, so a value made twice is found to be one.
+Value = struct { held: Arc(Node) };
+
+# Its hash is worked out when it is made, from its op and its inputs' hashes.
+Node = struct { op: Op, inputs: Span(Value), ty: Ty, hash: u64 };
+
+derive(Eq)
+Op = enum {
+  # The `slot`th value that the stage is given.
+  Input { slot: u32 },
+  # A number, as the bits of its kind.
+  Constant { bits: u64 },
+  # A function of the table, of the inputs.
+  Apply { f: Function },
+};
+
+# How a value is laid out, which the writer declares. An array of two to
+# four numbers is a vector. A part of no size is `Empty`, which the writer
+# leaves out. Offsets and sizes are C's, as `std.reflect` gives them.
+derive(Eq)
+Ty = enum {
+  Scalar { kind: Kind },
+  Vector { kind: Kind, count: usize },
+  Array { element: Span(Ty), count: usize },
+  Struct { parts: Span(Ty), offsets: Span(usize), size: usize },
+  Empty,
+  # A part with no layout in a shader, by its field's name: an error where
+  # the writer meets it.
+  Unstaged { name: Text },
+};
+
+node (op: Op, inputs: Span(Value), ty: Ty) Value = Value {
+  held = arc.new(
+    Node {
+      op = op,
+      inputs = inputs,
+      ty = ty,
+      hash = span.fold(inputs, hash.mix(key(op), ty_hash(ty)), lambda (so_far: u64, input: Value) => hash.mix(so_far, stored_hash(input))),
+    },
+  ),
+};
+
+# The node that a value is.
+look (value: Value) Node = arc.get(value.held);
+
+# How a `T` is laid out: what `std.reflect` says of it. An enum, `Span`,
+# `Text`, `Arc`, `Ptr`, a function or a number no shader has is `Unstaged`.
+ty_of (T: Type) Ty = ty_in(reflect.of(T), "it");
+
+# The nodes that some values are made of, each once and after the nodes it
+# is made of; where among them each node's inputs are, and the values.
+Order = struct { nodes: Span(Node), inputs: Span(Span(usize)), roots: Span(usize) };
+
+ordered (roots: Span(Value)) Order = (
+  done = span.fold(roots, Ordering { seen = map.empty(), nodes = list.empty(Node), inputs = list.empty(Span(usize)) }, ordering);
+  Order {
+    nodes = list.to_span(list.reversed(done.nodes)),
+    inputs = list.to_span(list.reversed(done.inputs)),
+    roots = span.map(roots, lambda (root: Value) => option.unwrap(map.get(done.seen, root))),
+  }
+);
+
+# What the values of `order` are, worked out on the host, each node once and
+# after what it is made of: a constant and a function as the table says, and
+# any other node as `given` says, such as an input.
+evaluated [E: Type] (order: Order, given: Fn (node: Node) {E} Known) {E} Span(Known) = (
+  known = known_from(order, given, 0, span.alloc(span.len(order.nodes), Known.Number { kind = Kind.Bool, bits = 0 }));
+  span.map(order.roots, lambda (at: usize) => known[at])
+);
+
+# The nodes that `roots` are made of, a line for each, each after what it is
+# made of: `%2 = add(%0, %1)`.
+shown (roots: Span(Value)) Text = (
+  order = ordered(roots);
+  text.joined(span.build(span.len(order.nodes), lambda (at: usize) => line(at, order.nodes[at], order.inputs[at])), "\n")
+);
+
+shown_ty (ty: Ty) Text = match (ty) {
+  Ty.Scalar { kind } => kind_name(kind),
+  Ty.Vector { kind, count } => fmt("{} x {}", kind_name(kind), count),
+  Ty.Array { element, count } => fmt("Arr({}, {})", shown_ty(element[0]), count),
+  Ty.Struct { parts, offsets, size } => fmt(
+    "{{{}; {} bytes}}",
+    text.joined(span.build(span.len(parts), lambda (at: usize) => fmt("{} at {}", shown_ty(parts[at]), offsets[at])), ", "),
+    size,
+  ),
+  Ty.Empty => "empty",
+  Ty.Unstaged { name } => fmt("unstaged {}", name),
+};
+
+# A number by its kind and value, `f32 -0`, and parts in brackets.
+shown_known (it: Known) Text = match (it) {
+  Known.Number { kind, bits } => fmt("{} {}", kind_name(kind), number_text(kind, bits)),
+  Known.Parts { parts } => fmt("[{}]", text.joined(span.map(parts, shown_known), ", ")),
+};
+
+#
+# Nodes
+#
+impl _ = Hash(Value) { hash = stored_hash };
+
+impl _ = Eq(Value) { eq (a, b) = arc.ptr_eq(a.held, b.held) or (stored_hash(a) == stored_hash(b) and made_alike(look(a), look(b))) };
+
+stored_hash (value: Value) u64 = arc.get(value.held).hash;
+
+# One level down, then by hashes, as graph's nodes are compared.
+made_alike (a: Node, b: Node) bool = a.op == b.op and a.ty == b.ty and span.map(a.inputs, stored_hash) == span.map(b.inputs, stored_hash);
+
+key (op: Op) u64 = match (op) {
+  Op.Input { slot } => tagged(1, u64(slot)),
+  Op.Constant { bits } => tagged(2, bits),
+  Op.Apply { f } => tagged(3, hash.of_bytes(name_of(f).bytes)),
+};
+
+# An op's tag, stirred before what it holds is mixed in: `hash.mix(1, 4)`
+# is `hash.mix(2, 7)`.
+tagged (tag: u64, held: u64) u64 = hash.mix(hash.mix(0, tag), held);
+
+# A type's hash, from what it is made of: one made of nothing, by its name.
+ty_hash (ty: Ty) u64 = match (ty) {
+  Ty.Vector { kind, count } => hash.mix(tagged(1, u64(count)), hash.of_bytes(kind_name(kind).bytes)),
+  Ty.Array { element, count } => hash.mix(tagged(2, u64(count)), ty_hash(element[0])),
+  Ty.Struct { parts, size } => span.fold(parts, tagged(3, u64(size)), lambda (so_far: u64, part: Ty) => hash.mix(so_far, ty_hash(part))),
+  _ => hash.of_bytes(shown_ty(ty).bytes),
+};
+
+#
+# Types
+#
+# `info` of the field `name`.
+ty_in (info: Info, name: Text) Ty = match (info) {
+  Info.Number { name = number } => match (kind_named(number)) {
+    Option(Kind).Some { value } => Ty.Scalar { kind = value },
+    Option(Kind).None => Ty.Unstaged { name = name },
+  },
+  Info.Array { element, count, size } => if (size == 0) Ty.Empty else vector_or_array(ty_in(arc.get(element), name), count),
+  Info.Struct { fields, size } =>
+    if (size == 0)
+      Ty.Empty
+    else (
+      listed = list.to_span(fields);
+      Ty.Struct {
+        parts = span.map(listed, lambda (it: reflect.Field) => ty_in(it.info, it.name)),
+        offsets = span.map(listed, lambda (it: reflect.Field) => it.offset),
+        size = size,
+      }
+    ),
+  Info.Other { size } => if (size == 0) Ty.Empty else Ty.Unstaged { name = name },
+};
+
+vector_or_array (element: Ty, count: usize) Ty = match (element) {
+  Ty.Scalar { kind } => if (count >= 2 and count <= 4) Ty.Vector { kind = kind, count = count } else Ty.Array { element = span.only(element), count = count },
+  _ => Ty.Array { element = span.only(element), count = count },
+};
+
+# The kind that `kind_name` calls `name`.
+kind_named (name: Text) Option(Kind) = span.find(array.span([Kind.Bool, Kind.F32, Kind.I32, Kind.U32, Kind.U64]), lambda (kind: Kind) => kind_name(kind) == name);
+
+# The kind of a number.
+scalar_kind (ty: Ty) Kind = match (ty) {
+  Ty.Scalar { kind } => kind,
+  _ => trap(),
+};
+
+#
+# Order
+#
+# The nodes seen so far, by where each is among them, and each node with
+# where its inputs are, last first.
+Ordering = struct { seen: Map(Value, usize), nodes: List(Node), inputs: List(Span(usize)) };
+
+ordering (so_far: Ordering, value: Value) Ordering =
+  if (map.has(so_far.seen, value))
+    so_far
+  else (
+    before = span.fold(look(value).inputs, so_far, ordering);
+    inputs = span.map(look(value).inputs, lambda (input: Value) => option.unwrap(map.get(before.seen, input)));
+    at = map.len(before.seen);
+    Ordering { seen = map.put(before.seen, value, at), nodes = list.cons(look(value), before.nodes), inputs = list.cons(inputs, before.inputs) }
+  );
+
+# `known`, with the nodes of `order` from `at` on worked out.
+known_from [E: Type] (order: Order, given: Fn (node: Node) {E} Known, at: usize, known: Span(Known)) {E} Span(Known) =
+  if (at >= span.len(order.nodes))
+    known
+  else (
+    worked = worked_at(order.nodes[at], span.map(order.inputs[at], lambda (input: usize) => known[input]), given);
+    known_from(order, given, at + 1, span.set(known, at, worked))
+  );
+
+worked_at [E: Type] (it: Node, inputs: Span(Known), given: Fn (node: Node) {E} Known) {E} Known = match (it.op) {
+  Op.Constant { bits } => Known.Number { kind = scalar_kind(it.ty), bits = bits },
+  Op.Apply { f } => worked_out(f, inputs),
+  _ => given(it),
+};
+
+#
+# Text
+#
+line (at: usize, it: Node, inputs: Span(usize)) Text = fmt(
+  "%{} = {}{}",
+  at,
+  op_text(it),
+  if (span.len(inputs) == 0) "" else fmt("({})", text.joined(span.map(inputs, lambda (input: usize) => fmt("%{}", input)), ", ")),
+);
+
+op_text (it: Node) Text = match (it.op) {
+  Op.Input { slot } => fmt("input {}: {}", slot, shown_ty(it.ty)),
+  Op.Constant { bits } => shown_known(Known.Number { kind = scalar_kind(it.ty), bits = bits }),
+  Op.Apply { f } => name_of(f),
+};
+
+# `-0` for the `f32` below zero that the runtime writes as `0`.
+number_text (kind: Kind, bits: u64) Text = match (kind) {
+  Kind.Bool => if (bits == 0) "false" else "true",
+  Kind.F32 => if (bits == 2147483648) "-0" else fmt("{}", math.f32_of_bits(u32(bits))),
+  Kind.I32 => fmt("{}", i32(u32(bits))),
+  Kind.U32 => fmt("{}", u32(bits)),
+  Kind.U64 => fmt("{}", bits),
+};

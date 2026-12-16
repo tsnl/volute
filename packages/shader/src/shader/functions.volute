@@ -1,0 +1,376 @@
+# The functions of numbers that a node may be of, and how the host works
+# each out: what folds constants, `shader.evaluated` and `graph.cpu` use.
+# Where GPUs leave a result undefined, it is defined here once.
+
+export { Kind, Function, Known, kind_name, name_of, worked_out }
+
+import {
+  std.math
+  std.option
+  std.span
+}
+
+#
+# Public API
+#
+# The kind of a number in a shader. A `u64` is an address's, which no
+# function takes.
+derive(Eq)
+Kind = enum { Bool, F32, I32, U32, U64 };
+
+# A function of numbers. A comparison gives a `bool`; `Select` holds `yes`,
+# `no` and a `bool` condition; `Convert` and `Bitcast` give numbers of the
+# kind `to`; `Dot`, `Cross`, `Normalize` and `Length` take vectors of `f32`.
+# Any other works on each number of a vector, and a number beside a vector
+# stands for itself in each place: a vector times a number.
+derive(Eq)
+Function = enum {
+  Add,
+  Sub,
+  Mul,
+  Div,
+  Neg,
+  Rem,
+  Min,
+  Max,
+  Abs,
+  Floor,
+  Sqrt,
+  Exp,
+  Log,
+  Sin,
+  Cos,
+  Tanh,
+  Pow,
+  Lt,
+  Le,
+  Gt,
+  Ge,
+  Eq,
+  Ne,
+  Select,
+  And,
+  Or,
+  Xor,
+  Not,
+  Shl,
+  Shr,
+  LeadingZeros,
+  Convert { to: Kind },
+  Bitcast { to: Kind },
+  Dot,
+  Cross,
+  Normalize,
+  Length,
+};
+
+# A value worked out on the host: a number of its kind, as the bits that the
+# kind is (an `f32`'s or an `i32`'s 32, a `bool`'s 0 or 1), or the parts of
+# a vector, an array or a struct.
+Known = enum { Number { kind: Kind, bits: u64 }, Parts { parts: Span(Known) } };
+
+kind_name (kind: Kind) Text = match (kind) {
+  Kind.Bool => "bool",
+  Kind.F32 => "f32",
+  Kind.I32 => "i32",
+  Kind.U32 => "u32",
+  Kind.U64 => "u64",
+};
+
+# How a function is written: a conversion as Volute's, `f32(x)`.
+name_of (f: Function) Text = match (f) {
+  Function.Add => "add",
+  Function.Sub => "sub",
+  Function.Mul => "mul",
+  Function.Div => "div",
+  Function.Neg => "neg",
+  Function.Rem => "rem",
+  Function.Min => "min",
+  Function.Max => "max",
+  Function.Abs => "abs",
+  Function.Floor => "floor",
+  Function.Sqrt => "sqrt",
+  Function.Exp => "exp",
+  Function.Log => "log",
+  Function.Sin => "sin",
+  Function.Cos => "cos",
+  Function.Tanh => "tanh",
+  Function.Pow => "pow",
+  Function.Lt => "lt",
+  Function.Le => "le",
+  Function.Gt => "gt",
+  Function.Ge => "ge",
+  Function.Eq => "eq",
+  Function.Ne => "ne",
+  Function.Select => "select",
+  Function.And => "and",
+  Function.Or => "or",
+  Function.Xor => "xor",
+  Function.Not => "not",
+  Function.Shl => "shl",
+  Function.Shr => "shr",
+  Function.LeadingZeros => "leading_zeros",
+  Function.Convert { to } => kind_name(to),
+  Function.Bitcast { to } => fmt("{}_of_bits", kind_name(to)),
+  Function.Dot => "dot",
+  Function.Cross => "cross",
+  Function.Normalize => "normalize",
+  Function.Length => "length",
+};
+
+# What `f` gives on the host for `inputs`, numbers of the kind of the first.
+worked_out (f: Function, inputs: Span(Known)) Known = match (f) {
+  Function.Select => if (bits_of(inputs[2]) == 0) inputs[1] else inputs[0],
+  Function.Dot => f32_known(dot(inputs[0], inputs[1])),
+  Function.Cross => cross(inputs[0], inputs[1]),
+  Function.Normalize => normalized(inputs[0]),
+  Function.Length => f32_known(math.sqrtf(dot(inputs[0], inputs[0]))),
+  _ => each_number(f, inputs),
+};
+
+#
+# Numbers, a place at a time
+#
+# `f` of the numbers in each place of `inputs`, where one is a vector.
+each_number (f: Function, inputs: Span(Known)) Known = match (span.find(inputs, is_parts)) {
+  Option(Known).Some { value } => Known.Parts {
+    parts = span.build(
+      span.len(parts_of(value)),
+      lambda (at: usize) => each_number(f, span.map(inputs, lambda (it: Known) => in_place(it, at))),
+    ),
+  },
+  Option(Known).None => (
+    kind = kind_of(inputs[0]);
+    Known.Number {
+      kind = result_kind(f, kind),
+      bits = of_numbers(f, kind, bits_of(inputs[0]), if (span.len(inputs) > 1) bits_of(inputs[1]) else 0),
+    }
+  ),
+};
+
+# The kind of what `f` gives for numbers of `kind`.
+result_kind (f: Function, kind: Kind) Kind = match (f) {
+  Function.Lt => Kind.Bool,
+  Function.Le => Kind.Bool,
+  Function.Gt => Kind.Bool,
+  Function.Ge => Kind.Bool,
+  Function.Eq => Kind.Bool,
+  Function.Ne => Kind.Bool,
+  Function.Convert { to } => to,
+  Function.Bitcast { to } => to,
+  _ => kind,
+};
+
+# `f` of the numbers `x` and `y`, the bits of two numbers of `kind`: `y` is
+# 0 for a function of one.
+of_numbers (f: Function, kind: Kind, x: u64, y: u64) u64 = match (kind) {
+  Kind.Bool => of_bools(f, x != 0, y != 0),
+  Kind.F32 => of_f32s(f, x, y),
+  Kind.I32 => of_i32s(f, i32_of(x), i32_of(y)),
+  Kind.U32 => of_u32s(f, u32(x), u32(y)),
+  Kind.U64 => trap(),
+};
+
+# Volute's operators, which agree with SPIR-V's: comparisons are ordered,
+# but `!=`, which holds where either is NaN. `min` and `max` give a NaN of
+# either.
+of_f32s (f: Function, x: u64, y: u64) u64 = (
+  a = f32_of(x);
+  b = f32_of(y);
+  match (f) {
+    Function.Add => f32_bits(a + b),
+    Function.Sub => f32_bits(a - b),
+    Function.Mul => f32_bits(a * b),
+    Function.Div => f32_bits(a / b),
+    Function.Neg => f32_bits(-a),
+    Function.Min => if (b < a or b != b) y else x,
+    Function.Max => if (a < b or b != b) y else x,
+    Function.Abs => x & 2147483647,
+    Function.Floor => f32_bits(math.floorf(a)),
+    Function.Sqrt => f32_bits(math.sqrtf(a)),
+    Function.Exp => f32_bits(math.expf(a)),
+    Function.Log => f32_bits(math.logf(a)),
+    Function.Sin => f32_bits(math.sinf(a)),
+    Function.Cos => f32_bits(math.cosf(a)),
+    Function.Tanh => f32_bits(math.tanhf(a)),
+    Function.Pow => f32_bits(math.powf(a, b)),
+    Function.Lt => bool_bits(a < b),
+    Function.Le => bool_bits(a <= b),
+    Function.Gt => bool_bits(a > b),
+    Function.Ge => bool_bits(a >= b),
+    Function.Eq => bool_bits(a == b),
+    Function.Ne => bool_bits(a != b),
+    Function.Convert { to } => of_f32(a, to),
+    Function.Bitcast => x,
+    _ => trap(),
+  }
+);
+
+# Division by 0 gives 0, and its remainder 0; `MIN / -1` is `MIN`, as the
+# negation that wraps, where Volute's `/` and `%` trap. Shift counts are
+# taken `& 31`.
+of_i32s (f: Function, a: i32, b: i32) u64 = match (f) {
+  Function.Add => i32_bits(a + b),
+  Function.Sub => i32_bits(a - b),
+  Function.Mul => i32_bits(a * b),
+  Function.Div => i32_bits(
+    if (b == 0)
+      0
+    else if (b == -1)
+      0 - a
+    else
+      a / b,
+  ),
+  Function.Rem => i32_bits(if (b == 0 or b == -1) 0 else a % b),
+  Function.Neg => i32_bits(0 - a),
+  Function.Min => i32_bits(math.min(a, b)),
+  Function.Max => i32_bits(math.max(a, b)),
+  Function.Abs => i32_bits(if (a < 0) 0 - a else a),
+  Function.Lt => bool_bits(a < b),
+  Function.Le => bool_bits(a <= b),
+  Function.Gt => bool_bits(a > b),
+  Function.Ge => bool_bits(a >= b),
+  Function.Eq => bool_bits(a == b),
+  Function.Ne => bool_bits(a != b),
+  Function.And => i32_bits(a & b),
+  Function.Or => i32_bits(a | b),
+  Function.Xor => i32_bits(a ^ b),
+  Function.Not => i32_bits(~a),
+  Function.Shl => i32_bits(a << (b & 31)),
+  Function.Shr => i32_bits(a >> (b & 31)),
+  Function.LeadingZeros => u32_bits(leading_zeros(u32(a), 0)),
+  Function.Convert { to } => of_integer(i64(a), to),
+  Function.Bitcast => i32_bits(a),
+  _ => trap(),
+};
+
+of_u32s (f: Function, a: u32, b: u32) u64 = match (f) {
+  Function.Add => u32_bits(a + b),
+  Function.Sub => u32_bits(a - b),
+  Function.Mul => u32_bits(a * b),
+  Function.Div => u32_bits(if (b == 0) 0 else a / b),
+  Function.Rem => u32_bits(if (b == 0) 0 else a % b),
+  Function.Neg => u32_bits(0 - a),
+  Function.Min => u32_bits(math.min(a, b)),
+  Function.Max => u32_bits(math.max(a, b)),
+  Function.Abs => u32_bits(a),
+  Function.Lt => bool_bits(a < b),
+  Function.Le => bool_bits(a <= b),
+  Function.Gt => bool_bits(a > b),
+  Function.Ge => bool_bits(a >= b),
+  Function.Eq => bool_bits(a == b),
+  Function.Ne => bool_bits(a != b),
+  Function.And => u32_bits(a & b),
+  Function.Or => u32_bits(a | b),
+  Function.Xor => u32_bits(a ^ b),
+  Function.Not => u32_bits(~a),
+  Function.Shl => u32_bits(a << (b & 31)),
+  Function.Shr => u32_bits(a >> (b & 31)),
+  Function.LeadingZeros => u32_bits(leading_zeros(a, 0)),
+  Function.Convert { to } => of_integer(i64(a), to),
+  Function.Bitcast => u32_bits(a),
+  _ => trap(),
+};
+
+of_bools (f: Function, a: bool, b: bool) u64 = match (f) {
+  Function.And => bool_bits(a and b),
+  Function.Or => bool_bits(a or b),
+  Function.Xor => bool_bits(a != b),
+  Function.Not => bool_bits(!a),
+  Function.Eq => bool_bits(a == b),
+  Function.Ne => bool_bits(a != b),
+  Function.Convert { to } => of_integer(if (a) 1 else 0, to),
+  _ => trap(),
+};
+
+# A float to an integer truncates toward zero and saturates, NaN to 0, as
+# Volute converts; a number to a `bool` is whether it is not 0.
+of_f32 (a: f32, to: Kind) u64 = match (to) {
+  Kind.Bool => bool_bits(a != 0.0),
+  Kind.F32 => f32_bits(a),
+  Kind.I32 => i32_bits(i32(a)),
+  Kind.U32 => u64(u32(a)),
+  Kind.U64 => u64(a),
+};
+
+# An integer of any kind, whose value an `i64` holds.
+of_integer (n: i64, to: Kind) u64 = match (to) {
+  Kind.Bool => bool_bits(n != 0),
+  Kind.F32 => f32_bits(f32(n)),
+  Kind.I32 => i32_bits(i32(n)),
+  Kind.U32 => u64(u32(n)),
+  Kind.U64 => u64(n),
+};
+
+# How many zeros the 32 bits of `x` start with, `count` already counted: 32
+# for 0.
+leading_zeros (x: u32, count: u32) u32 = if (count == 32 or x >= 2147483648) count else leading_zeros(x << 1, count + 1);
+
+#
+# Vectors of `f32`
+#
+dot (a: Known, b: Known) f32 = (
+  products = span.build(span.len(parts_of(a)), lambda (at: usize) => f32_in(a, at) * f32_in(b, at));
+  span.fold(span.subspan(products, 1, span.len(products) - 1), products[0], lambda (so_far: f32, it: f32) => so_far + it)
+);
+
+cross (a: Known, b: Known) Known = Known.Parts {
+  parts = array.span(
+    [
+      f32_known(f32_in(a, 1) * f32_in(b, 2) - f32_in(a, 2) * f32_in(b, 1)),
+      f32_known(f32_in(a, 2) * f32_in(b, 0) - f32_in(a, 0) * f32_in(b, 2)),
+      f32_known(f32_in(a, 0) * f32_in(b, 1) - f32_in(a, 1) * f32_in(b, 0)),
+    ],
+  ),
+};
+
+# `a` over its length, as GLSL's `normalize`.
+normalized (a: Known) Known = (
+  length = math.sqrtf(dot(a, a));
+  Known.Parts { parts = span.build(span.len(parts_of(a)), lambda (at: usize) => f32_known(f32_in(a, at) / length)) }
+);
+
+f32_in (it: Known, at: usize) f32 = f32_of(bits_of(parts_of(it)[at]));
+
+#
+# Bits
+#
+is_parts (it: Known) bool = match (it) {
+  Known.Number => false,
+  Known.Parts => true,
+};
+
+parts_of (it: Known) Span(Known) = match (it) {
+  Known.Number => trap(),
+  Known.Parts { parts } => parts,
+};
+
+# A number, or a vector's number at `at`.
+in_place (it: Known, at: usize) Known = match (it) {
+  Known.Number => it,
+  Known.Parts { parts } => parts[at],
+};
+
+kind_of (it: Known) Kind = match (it) {
+  Known.Number { kind } => kind,
+  Known.Parts => trap(),
+};
+
+bits_of (it: Known) u64 = match (it) {
+  Known.Number { bits } => bits,
+  Known.Parts => trap(),
+};
+
+f32_known (x: f32) Known = Known.Number { kind = Kind.F32, bits = f32_bits(x) };
+
+f32_bits (x: f32) u64 = u64(math.f32_bits(x));
+
+f32_of (bits: u64) f32 = math.f32_of_bits(u32(bits));
+
+i32_bits (x: i32) u64 = u64(u32(x));
+
+i32_of (bits: u64) i32 = i32(u32(bits));
+
+u32_bits (x: u32) u64 = u64(x);
+
+bool_bits (x: bool) u64 = if (x) 1 else 0;

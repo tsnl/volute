@@ -1,0 +1,288 @@
+# Each function of the table, worked out on the host, against Volute's
+# operators wherever Volute defines them; and the cases that GPUs leave
+# undefined, against the values that doc/shader.md gives them.
+
+import {
+  shader
+  shader { Function, Kind, Known, Node, Op, Ty }
+  std.math
+  std.span
+  std.text
+}
+
+main () {IO} = (
+  print(lines(of_f32s()));
+  print(lines(of_i32s()));
+  print(lines(of_u32s()));
+  print(lines(of_bools()));
+  print(lines(defined()));
+  print(lines(of_vectors()))
+);
+
+#
+# Against Volute's operators
+#
+of_f32s () Span(Text) = (
+  xs = span.map(
+    array.span([the(f32, 0.0), -0.0, 1.0, -1.5, 3.25, 0.1, 7e-39, 1e+30, -3000000000.0, 3000000000.0, 3.4028235e+38]),
+    lambda (x: f32) => f32_bits(x),
+  );
+  numbers = span.appended(xs, array.span([the(u64, 2139095040), 4286578688, 2143289344]));
+  every = lambda (_: u64, _: u64) => true;
+  # NaN aside, where `min` and `max` give a NaN of either.
+  numbers_only = lambda (x: u64, y: u64) => f32_of(x) == f32_of(x) and f32_of(y) == f32_of(y);
+  array.span(
+    [
+      checked_two("f32 add", Function.Add, Kind.F32, numbers, lambda (x: u64, y: u64) => f32_bits(f32_of(x) + f32_of(y)), every),
+      checked_two("f32 sub", Function.Sub, Kind.F32, numbers, lambda (x: u64, y: u64) => f32_bits(f32_of(x) - f32_of(y)), every),
+      checked_two("f32 mul", Function.Mul, Kind.F32, numbers, lambda (x: u64, y: u64) => f32_bits(f32_of(x) * f32_of(y)), every),
+      checked_two("f32 div", Function.Div, Kind.F32, numbers, lambda (x: u64, y: u64) => f32_bits(f32_of(x) / f32_of(y)), every),
+      checked_one("f32 neg", Function.Neg, Kind.F32, numbers, lambda (x: u64) => f32_bits(-f32_of(x))),
+      checked_two("f32 min", Function.Min, Kind.F32, numbers, lambda (x: u64, y: u64) => f32_bits(math.min(f32_of(x), f32_of(y))), numbers_only),
+      checked_two("f32 max", Function.Max, Kind.F32, numbers, lambda (x: u64, y: u64) => f32_bits(math.max(f32_of(x), f32_of(y))), numbers_only),
+      checked_one("f32 floor", Function.Floor, Kind.F32, numbers, lambda (x: u64) => f32_bits(math.floorf(f32_of(x)))),
+      checked_one("f32 sqrt", Function.Sqrt, Kind.F32, numbers, lambda (x: u64) => f32_bits(math.sqrtf(f32_of(x)))),
+      checked_one("f32 exp", Function.Exp, Kind.F32, numbers, lambda (x: u64) => f32_bits(math.expf(f32_of(x)))),
+      checked_one("f32 log", Function.Log, Kind.F32, numbers, lambda (x: u64) => f32_bits(math.logf(f32_of(x)))),
+      checked_one("f32 sin", Function.Sin, Kind.F32, numbers, lambda (x: u64) => f32_bits(math.sinf(f32_of(x)))),
+      checked_one("f32 cos", Function.Cos, Kind.F32, numbers, lambda (x: u64) => f32_bits(math.cosf(f32_of(x)))),
+      checked_one("f32 tanh", Function.Tanh, Kind.F32, numbers, lambda (x: u64) => f32_bits(math.tanhf(f32_of(x)))),
+      checked_two("f32 pow", Function.Pow, Kind.F32, numbers, lambda (x: u64, y: u64) => f32_bits(math.powf(f32_of(x), f32_of(y))), every),
+      checked_two("f32 lt", Function.Lt, Kind.F32, numbers, lambda (x: u64, y: u64) => bool_bits(f32_of(x) < f32_of(y)), every),
+      checked_two("f32 le", Function.Le, Kind.F32, numbers, lambda (x: u64, y: u64) => bool_bits(f32_of(x) <= f32_of(y)), every),
+      checked_two("f32 gt", Function.Gt, Kind.F32, numbers, lambda (x: u64, y: u64) => bool_bits(f32_of(x) > f32_of(y)), every),
+      checked_two("f32 ge", Function.Ge, Kind.F32, numbers, lambda (x: u64, y: u64) => bool_bits(f32_of(x) >= f32_of(y)), every),
+      checked_two("f32 eq", Function.Eq, Kind.F32, numbers, lambda (x: u64, y: u64) => bool_bits(f32_of(x) == f32_of(y)), every),
+      checked_two("f32 ne", Function.Ne, Kind.F32, numbers, lambda (x: u64, y: u64) => bool_bits(f32_of(x) != f32_of(y)), every),
+      checked_one("f32 to i32", Function.Convert { to = Kind.I32 }, Kind.F32, numbers, lambda (x: u64) => i32_bits(i32(f32_of(x)))),
+      checked_one("f32 to u32", Function.Convert { to = Kind.U32 }, Kind.F32, numbers, lambda (x: u64) => u64(u32(f32_of(x)))),
+      checked_one("f32 to bool", Function.Convert { to = Kind.Bool }, Kind.F32, numbers, lambda (x: u64) => bool_bits(f32_of(x) != 0.0)),
+      checked_one("f32 to f32", Function.Convert { to = Kind.F32 }, Kind.F32, numbers, lambda (x: u64) => x),
+      checked_one("f32 bits as u32", Function.Bitcast { to = Kind.U32 }, Kind.F32, numbers, lambda (x: u64) => x),
+    ],
+  )
+);
+
+of_i32s () Span(Text) = (
+  numbers = span.map(array.span([the(i32, 0), 1, -1, 7, -7, 31, 32, 33, 100000, -2147483648, 2147483647]), lambda (x: i32) => i32_bits(x));
+  every = lambda (_: u64, _: u64) => true;
+  # Not by 0, and not `MIN / -1`, where Volute traps.
+  dividing = lambda (x: u64, y: u64) => i32_of(y) != 0 and !(i32_of(x) == -2147483648 and i32_of(y) == -1);
+  array.span(
+    [
+      checked_two("i32 add", Function.Add, Kind.I32, numbers, lambda (x: u64, y: u64) => i32_bits(i32_of(x) + i32_of(y)), every),
+      checked_two("i32 sub", Function.Sub, Kind.I32, numbers, lambda (x: u64, y: u64) => i32_bits(i32_of(x) - i32_of(y)), every),
+      checked_two("i32 mul", Function.Mul, Kind.I32, numbers, lambda (x: u64, y: u64) => i32_bits(i32_of(x) * i32_of(y)), every),
+      checked_two("i32 div", Function.Div, Kind.I32, numbers, lambda (x: u64, y: u64) => i32_bits(i32_of(x) / i32_of(y)), dividing),
+      checked_two("i32 rem", Function.Rem, Kind.I32, numbers, lambda (x: u64, y: u64) => i32_bits(i32_of(x) % i32_of(y)), dividing),
+      checked_one("i32 neg", Function.Neg, Kind.I32, numbers, lambda (x: u64) => i32_bits(-i32_of(x))),
+      checked_two("i32 min", Function.Min, Kind.I32, numbers, lambda (x: u64, y: u64) => i32_bits(math.min(i32_of(x), i32_of(y))), every),
+      checked_two("i32 max", Function.Max, Kind.I32, numbers, lambda (x: u64, y: u64) => i32_bits(math.max(i32_of(x), i32_of(y))), every),
+      checked_one("i32 abs", Function.Abs, Kind.I32, numbers, lambda (x: u64) => i32_bits(if (i32_of(x) < 0) -i32_of(x) else i32_of(x))),
+      checked_two("i32 lt", Function.Lt, Kind.I32, numbers, lambda (x: u64, y: u64) => bool_bits(i32_of(x) < i32_of(y)), every),
+      checked_two("i32 le", Function.Le, Kind.I32, numbers, lambda (x: u64, y: u64) => bool_bits(i32_of(x) <= i32_of(y)), every),
+      checked_two("i32 gt", Function.Gt, Kind.I32, numbers, lambda (x: u64, y: u64) => bool_bits(i32_of(x) > i32_of(y)), every),
+      checked_two("i32 ge", Function.Ge, Kind.I32, numbers, lambda (x: u64, y: u64) => bool_bits(i32_of(x) >= i32_of(y)), every),
+      checked_two("i32 eq", Function.Eq, Kind.I32, numbers, lambda (x: u64, y: u64) => bool_bits(i32_of(x) == i32_of(y)), every),
+      checked_two("i32 ne", Function.Ne, Kind.I32, numbers, lambda (x: u64, y: u64) => bool_bits(i32_of(x) != i32_of(y)), every),
+      checked_two("i32 and", Function.And, Kind.I32, numbers, lambda (x: u64, y: u64) => i32_bits(i32_of(x) & i32_of(y)), every),
+      checked_two("i32 or", Function.Or, Kind.I32, numbers, lambda (x: u64, y: u64) => i32_bits(i32_of(x) | i32_of(y)), every),
+      checked_two("i32 xor", Function.Xor, Kind.I32, numbers, lambda (x: u64, y: u64) => i32_bits(i32_of(x) ^ i32_of(y)), every),
+      checked_one("i32 not", Function.Not, Kind.I32, numbers, lambda (x: u64) => i32_bits(~i32_of(x))),
+      checked_two("i32 shl", Function.Shl, Kind.I32, numbers, lambda (x: u64, y: u64) => i32_bits(i32_of(x) << i32_of(y)), every),
+      checked_two("i32 shr", Function.Shr, Kind.I32, numbers, lambda (x: u64, y: u64) => i32_bits(i32_of(x) >> i32_of(y)), every),
+      checked_one("i32 to f32", Function.Convert { to = Kind.F32 }, Kind.I32, numbers, lambda (x: u64) => f32_bits(f32(i32_of(x)))),
+      checked_one("i32 to u32", Function.Convert { to = Kind.U32 }, Kind.I32, numbers, lambda (x: u64) => u64(u32(i32_of(x)))),
+      checked_one("i32 to bool", Function.Convert { to = Kind.Bool }, Kind.I32, numbers, lambda (x: u64) => bool_bits(i32_of(x) != 0)),
+      checked_one("i32 bits as f32", Function.Bitcast { to = Kind.F32 }, Kind.I32, numbers, lambda (x: u64) => f32_bits(math.f32_of_bits(u32(i32_of(x))))),
+    ],
+  )
+);
+
+of_u32s () Span(Text) = (
+  numbers = span.map(array.span([the(u32, 0), 1, 7, 31, 32, 33, 100000, 2147483648, 4294967295]), lambda (x: u32) => u64(x));
+  every = lambda (_: u64, _: u64) => true;
+  dividing = lambda (_: u64, y: u64) => y != 0;
+  array.span(
+    [
+      checked_two("u32 add", Function.Add, Kind.U32, numbers, lambda (x: u64, y: u64) => u64(u32(x) + u32(y)), every),
+      checked_two("u32 sub", Function.Sub, Kind.U32, numbers, lambda (x: u64, y: u64) => u64(u32(x) - u32(y)), every),
+      checked_two("u32 mul", Function.Mul, Kind.U32, numbers, lambda (x: u64, y: u64) => u64(u32(x) * u32(y)), every),
+      checked_two("u32 div", Function.Div, Kind.U32, numbers, lambda (x: u64, y: u64) => u64(u32(x) / u32(y)), dividing),
+      checked_two("u32 rem", Function.Rem, Kind.U32, numbers, lambda (x: u64, y: u64) => u64(u32(x) % u32(y)), dividing),
+      checked_two("u32 min", Function.Min, Kind.U32, numbers, lambda (x: u64, y: u64) => u64(math.min(u32(x), u32(y))), every),
+      checked_two("u32 max", Function.Max, Kind.U32, numbers, lambda (x: u64, y: u64) => u64(math.max(u32(x), u32(y))), every),
+      checked_one("u32 abs", Function.Abs, Kind.U32, numbers, lambda (x: u64) => x),
+      checked_two("u32 lt", Function.Lt, Kind.U32, numbers, lambda (x: u64, y: u64) => bool_bits(u32(x) < u32(y)), every),
+      checked_two("u32 le", Function.Le, Kind.U32, numbers, lambda (x: u64, y: u64) => bool_bits(u32(x) <= u32(y)), every),
+      checked_two("u32 gt", Function.Gt, Kind.U32, numbers, lambda (x: u64, y: u64) => bool_bits(u32(x) > u32(y)), every),
+      checked_two("u32 ge", Function.Ge, Kind.U32, numbers, lambda (x: u64, y: u64) => bool_bits(u32(x) >= u32(y)), every),
+      checked_two("u32 eq", Function.Eq, Kind.U32, numbers, lambda (x: u64, y: u64) => bool_bits(u32(x) == u32(y)), every),
+      checked_two("u32 ne", Function.Ne, Kind.U32, numbers, lambda (x: u64, y: u64) => bool_bits(u32(x) != u32(y)), every),
+      checked_two("u32 and", Function.And, Kind.U32, numbers, lambda (x: u64, y: u64) => u64(u32(x) & u32(y)), every),
+      checked_two("u32 or", Function.Or, Kind.U32, numbers, lambda (x: u64, y: u64) => u64(u32(x) | u32(y)), every),
+      checked_two("u32 xor", Function.Xor, Kind.U32, numbers, lambda (x: u64, y: u64) => u64(u32(x) ^ u32(y)), every),
+      checked_one("u32 not", Function.Not, Kind.U32, numbers, lambda (x: u64) => u64(~u32(x))),
+      checked_two("u32 shl", Function.Shl, Kind.U32, numbers, lambda (x: u64, y: u64) => u64(u32(x) << u32(y)), every),
+      checked_two("u32 shr", Function.Shr, Kind.U32, numbers, lambda (x: u64, y: u64) => u64(u32(x) >> u32(y)), every),
+      checked_one("u32 to f32", Function.Convert { to = Kind.F32 }, Kind.U32, numbers, lambda (x: u64) => f32_bits(f32(u32(x)))),
+      checked_one("u32 to i32", Function.Convert { to = Kind.I32 }, Kind.U32, numbers, lambda (x: u64) => i32_bits(i32(u32(x)))),
+      checked_one("u32 to bool", Function.Convert { to = Kind.Bool }, Kind.U32, numbers, lambda (x: u64) => bool_bits(u32(x) != 0)),
+      checked_one("u32 bits as f32", Function.Bitcast { to = Kind.F32 }, Kind.U32, numbers, lambda (x: u64) => f32_bits(math.f32_of_bits(u32(x)))),
+    ],
+  )
+);
+
+of_bools () Span(Text) = (
+  numbers = array.span([the(u64, 0), 1]);
+  every = lambda (_: u64, _: u64) => true;
+  array.span(
+    [
+      checked_two("bool and", Function.And, Kind.Bool, numbers, lambda (x: u64, y: u64) => bool_bits(x == 1 and y == 1), every),
+      checked_two("bool or", Function.Or, Kind.Bool, numbers, lambda (x: u64, y: u64) => bool_bits(x == 1 or y == 1), every),
+      checked_two("bool xor", Function.Xor, Kind.Bool, numbers, lambda (x: u64, y: u64) => bool_bits((x == 1) != (y == 1)), every),
+      checked_one("bool not", Function.Not, Kind.Bool, numbers, lambda (x: u64) => bool_bits(!(x == 1))),
+      checked_two("bool eq", Function.Eq, Kind.Bool, numbers, lambda (x: u64, y: u64) => bool_bits((x == 1) == (y == 1)), every),
+      checked_two("bool ne", Function.Ne, Kind.Bool, numbers, lambda (x: u64, y: u64) => bool_bits((x == 1) != (y == 1)), every),
+      checked_one("bool to f32", Function.Convert { to = Kind.F32 }, Kind.Bool, numbers, lambda (x: u64) => f32_bits(if (x == 1) 1.0 else 0.0)),
+      checked_one("bool to u32", Function.Convert { to = Kind.U32 }, Kind.Bool, numbers, lambda (x: u64) => x),
+    ],
+  )
+);
+
+# How many of the pairs of `numbers` that `defined` holds for `f` gives the
+# bits of as `expected` does.
+checked_two (
+  name: Text,
+  f: Function,
+  kind: Kind,
+  numbers: Span(u64),
+  expected: Fn (x: u64, y: u64) u64,
+  defined: Fn (x: u64, y: u64) bool,
+) Text = (
+  count = span.len(numbers);
+  pairs = span.build(count * count, lambda (at: usize) => [numbers[at / count], numbers[at % count]]);
+  kept = span.fold(pairs, the(usize, 0), lambda (so_far: usize, pair: Arr(u64, 2)) => if (defined(pair[0], pair[1])) so_far + 1 else so_far);
+  agreed = span.fold(
+    pairs,
+    the(usize, 0),
+    lambda (so_far: usize, pair: Arr(u64, 2)) => if (defined(pair[0], pair[1]) and bits_of(worked(f, kind, array.span(pair))) == expected(pair[0], pair[1])) so_far + 1 else so_far,
+  );
+  fmt("{}: {} of {}", name, agreed, kept)
+);
+
+checked_one (name: Text, f: Function, kind: Kind, numbers: Span(u64), expected: Fn (x: u64) u64) Text = (
+  agreed = span.fold(numbers, the(usize, 0), lambda (so_far: usize, x: u64) => if (bits_of(worked(f, kind, span.only(x))) == expected(x)) so_far + 1 else so_far);
+  fmt("{}: {} of {}", name, agreed, span.len(numbers))
+);
+
+#
+# Where GPUs leave a result undefined
+#
+defined () Span(Text) = array.span(
+  [
+    shown_case(Function.Div, array.span([i32_known(7), i32_known(0)])),
+    shown_case(Function.Rem, array.span([i32_known(7), i32_known(0)])),
+    shown_case(Function.Div, array.span([i32_known(-2147483648), i32_known(-1)])),
+    shown_case(Function.Rem, array.span([i32_known(-2147483648), i32_known(-1)])),
+    shown_case(Function.Div, array.span([u32_known(7), u32_known(0)])),
+    shown_case(Function.Rem, array.span([u32_known(7), u32_known(0)])),
+    shown_case(Function.Shl, array.span([u32_known(1), u32_known(33)])),
+    shown_case(Function.Shr, array.span([i32_known(-8), i32_known(33)])),
+    shown_case(Function.Shr, array.span([u32_known(4294967295), u32_known(63)])),
+    shown_case(Function.Convert { to = Kind.I32 }, span.only(f32_known(math.f32_of_bits(2143289344)))),
+    shown_case(Function.Convert { to = Kind.U32 }, span.only(f32_known(math.f32_of_bits(2143289344)))),
+    shown_case(Function.Convert { to = Kind.I32 }, span.only(f32_known(3000000000.0))),
+    shown_case(Function.Convert { to = Kind.I32 }, span.only(f32_known(-3000000000.0))),
+    shown_case(Function.Convert { to = Kind.U32 }, span.only(f32_known(-1.5))),
+    shown_case(Function.Convert { to = Kind.U32 }, span.only(f32_known(1e+30))),
+    shown_case(Function.LeadingZeros, span.only(u32_known(0))),
+    shown_case(Function.LeadingZeros, span.only(u32_known(1))),
+    shown_case(Function.LeadingZeros, span.only(u32_known(65535))),
+    shown_case(Function.LeadingZeros, span.only(i32_known(-1))),
+    shown_case(Function.Min, array.span([f32_known(math.f32_of_bits(2143289344)), f32_known(1.0)])),
+    shown_case(Function.Min, array.span([f32_known(1.0), f32_known(math.f32_of_bits(2143289344))])),
+    shown_case(Function.Max, array.span([f32_known(math.f32_of_bits(2143289344)), f32_known(1.0)])),
+    shown_case(Function.Max, array.span([f32_known(1.0), f32_known(math.f32_of_bits(2143289344))])),
+    shown_case(Function.Min, array.span([f32_known(-0.0), f32_known(0.0)])),
+    shown_case(Function.Max, array.span([f32_known(0.0), f32_known(-0.0)])),
+    shown_case(Function.Abs, span.only(f32_known(-0.0))),
+    shown_case(Function.Abs, span.only(i32_known(-2147483648))),
+    shown_case(Function.Neg, span.only(u32_known(1))),
+    shown_case(Function.Select, array.span([u32_known(1), u32_known(2), Known.Number { kind = Kind.Bool, bits = 0 }])),
+  ],
+);
+
+of_vectors () Span(Text) = (
+  a = f32s(array.span([the(f32, 1.0), 2.0, 3.0]));
+  b = f32s(array.span([the(f32, 4.0), 5.0, 6.0]));
+  array.span(
+    [
+      shown_case(Function.Dot, array.span([a, b])),
+      shown_case(Function.Cross, array.span([f32s(array.span([the(f32, 1.0), 0.0, 0.0])), f32s(array.span([the(f32, 0.0), 1.0, 0.0]))])),
+      shown_case(Function.Normalize, span.only(f32s(array.span([the(f32, 3.0), 4.0, 0.0])))),
+      shown_case(Function.Length, span.only(f32s(array.span([the(f32, 3.0), 4.0, 0.0])))),
+      shown_case(Function.Add, array.span([a, b])),
+      shown_case(Function.Mul, array.span([a, f32_known(2.0)])),
+      shown_case(Function.Lt, array.span([a, f32_known(2.0)])),
+      shown_case(Function.Select, array.span([a, b, Known.Number { kind = Kind.Bool, bits = 1 }])),
+    ],
+  )
+);
+
+shown_case (f: Function, inputs: Span(Known)) Text = fmt(
+  "{}({}) = {}",
+  shader.name_of(f),
+  text.joined(span.map(inputs, shader.shown_known), ", "),
+  shader.shown_known(worked_from(f, inputs)),
+);
+
+#
+# Worked out through a graph
+#
+# What the host works `f` out to, for inputs of `kind` with the bits `words`.
+worked (f: Function, kind: Kind, words: Span(u64)) Known = worked_from(f, span.map(words, lambda (bits: u64) => Known.Number { kind = kind, bits = bits }));
+
+worked_from (f: Function, inputs: Span(Known)) Known = shader.evaluated(
+  shader.ordered(span.only(applied(f, inputs))),
+  lambda (it: Node) => match (it.op) {
+    Op.Input { slot } => inputs[usize(slot)],
+    _ => trap(),
+  },
+)[0];
+
+applied (f: Function, inputs: Span(Known)) shader.Value = shader.node(
+  Op.Apply { f = f },
+  span.build(span.len(inputs), lambda (slot: usize) => shader.node(Op.Input { slot = u32(slot) }, span.empty(), ty_of(inputs[slot]))),
+  ty_of(inputs[0]),
+);
+
+ty_of (it: Known) Ty = match (it) {
+  Known.Number { kind } => Ty.Scalar { kind = kind },
+  Known.Parts { parts } => Ty.Vector { kind = Kind.F32, count = span.len(parts) },
+};
+
+bits_of (it: Known) u64 = match (it) {
+  Known.Number { bits } => bits,
+  Known.Parts => trap(),
+};
+
+f32s (xs: Span(f32)) Known = Known.Parts { parts = span.map(xs, f32_known) };
+
+f32_known (x: f32) Known = Known.Number { kind = Kind.F32, bits = f32_bits(x) };
+
+i32_known (x: i32) Known = Known.Number { kind = Kind.I32, bits = i32_bits(x) };
+
+u32_known (x: u32) Known = Known.Number { kind = Kind.U32, bits = u64(x) };
+
+f32_bits (x: f32) u64 = u64(math.f32_bits(x));
+
+f32_of (bits: u64) f32 = math.f32_of_bits(u32(bits));
+
+i32_bits (x: i32) u64 = u64(u32(x));
+
+i32_of (bits: u64) i32 = i32(u32(bits));
+
+bool_bits (x: bool) u64 = if (x) 1 else 0;
+
+lines (texts: Span(Text)) Text = text.joined(span.map(texts, lambda (it: Text) => fmt("{}\n", it)), "");
