@@ -133,9 +133,10 @@ library (the prelude and `std`), and the packages listed in its `deps`:
     run on Vulkan: its buffers reached by address through a table, every step given the same push constants (`Given`),
     its kernels built with `shader` by `graph_vulkan.kernels`, operators of one pass of a `shader` compute stage made by
     `graph_vulkan.pass`, the features and extensions a device is opened with by `graph_vulkan.features`, triangles drawn
-    by the operator of `graph_vulkan.raster` with a vertex and a fragment stage of `shader`, the shaders of `shader`
-    dispatched and drawn through `Pipelines`, which makes each pipeline once, and a scene's textures made by
-    `graph_vulkan.textures` in one set of 4096, which `graph_vulkan.sampling` binds for an operator to sample.
+    by the operator of `graph_vulkan.raster` with a vertex and a fragment stage of `shader`, in draws that cull faces
+    and test a depth, the shaders of `shader` dispatched and drawn through `Pipelines`, which makes each pipeline
+    once, and a scene's textures made by `graph_vulkan.textures` in one set of 4096, which `graph_vulkan.sampling`
+    binds for an operator to sample.
 -   `packages/shader` (`//packages/shader`, docs in `doc/shader.md`) — shaders as values: the graph of what a GPU
     program works out, built by the host as it runs: its nodes in `shader.nodes`, the table of functions of numbers
     in `shader.functions`, the varyings that a vertex stage gives a fragment stage in `shader.link`, a region for
@@ -156,9 +157,11 @@ library (the prelude and `std`), and the packages listed in its `deps`:
 -   `packages/gltf` (`//packages/gltf`, sample models under `models/`) — reads a glTF or GLB file, over `json` and
     `images`, into the triangles, materials, textures and cameras that its default scene places in the world, with
     transforms in `gltf.space`.
--   `packages/renderer` (`//packages/renderer`, design in `doc/renderer.md`) — the renderer, so far a model's scene,
-    the words its shaders read (vertices, triangles, materials, the `bvh` tree, clusters and cards, and textures in
-    BCn with their mip levels, over `gltf`, `images` and `bcn`), and its camera.
+-   `packages/renderer` (`//packages/renderer`, design in `doc/renderer.md`, GPU test `hits_test`) — the renderer, so
+    far a model's scene, the words its shaders read (vertices, triangles, materials, the `bvh` tree, clusters and
+    cards, and textures in BCn with their mip levels, over `gltf`, `images` and `bcn`), its camera and the camera's
+    rays as values of `graph`, and their nearest hits drawn on Vulkan by `graph_vulkan.raster`, the opaque
+    triangles and then the cards, whose pixels below their cutoff are not drawn.
 -   `packages/vulkan` (`//packages/vulkan`, docs in `doc/vulkan.md`) — Vulkan C API bindings generated from Khronos
     `vk.xml` by a Volute program (`generate.volute`, driven by `generate.py` via `//packages/vulkan:generate`), C
     bridge (`bridge.c`, `bridge.h`, generated `commands.c` over `@volk` and `@vulkan_headers`), driverless registry
