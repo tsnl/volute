@@ -196,13 +196,15 @@ Program = struct { buffers: Span(Buffer), steps: Span(Step), outputs: Span(View)
 Buffer = struct { count: usize, kind: Kind, source: Source };   # count at least 1
 Source = enum { Param { slot: usize }, Const { values: Data }, State { slot: usize }, Made };
 Carried = struct { state: usize, next: usize };
-of (outputs: Span(Value), carried: Span(Carry)) Program
+of (outputs: Span(Value)) Program                                    # carrying(outputs, [])
+carrying (outputs: Span(Value), carried: Span(Carry)) Program        # G4
 initial (program: Program) Span(Tensor)
 shown (program: Program) Text
 
 # graph.cpu
 Ran = struct { outputs: Span(Tensor), state: Span(Tensor) };
-run (program: Program, params: Span(Tensor), state: Span(Tensor)) Result(Ran, Text)
+run (program: Program, params: Span(Tensor)) Result(Span(Tensor), Text)   # a first run
+run_after (program: Program, params: Span(Tensor), state: Span(Tensor)) Result(Ran, Text)
 ```
 
 ```volute
@@ -414,7 +416,9 @@ A struct of 4-byte numbers of several kinds (`Hit`, `Slot`, `Triangle`, `Materia
 
 A camera is `graph.param(Camera, 0, [])`, stretched to every pixel by views of pitch 0; the frames since the last cut are `graph.param(u32, 1, [])`. `camera_numbers` lays a camera out in `Camera`'s field order, which a test checks against `reflect.of(Camera)`.
 
-**Carried** (G4): `graph.state(T, slot, dims)` is what the run before gave that slot's carry, zeros at first. `program.of(outputs, carried)` takes `Carry { state, next }` pairs; each `next` is a whole buffer, and a state and next of different shape or kind end the program. On the host `cpu.run` gives `Ran { outputs, state }`; on Vulkan each state is a buffer zeroed at compile, and the body's end copies each next into it. The host never writes state. The renderer carries the SVGF history (`state(svgf.History, 0, [H, W])`) and the camera before (`state(Camera, 1, [])`). History is unused where the frame number is 0, which the host sets at a cut.
+**Carried** (G4): `graph.state(T, slot, dims)` is what the run before gave that slot's carry, zeros at first. `program.carrying(outputs, carried)` takes `Carry { state, next }` pairs; each `next` is a whole buffer, and a state and next of different shape or kind end the program. On the host `cpu.run_after` gives `Ran { outputs, state }`; on Vulkan each state is a buffer zeroed at compile, and the body's end copies each next into it. The host never writes state. The renderer carries the SVGF history (`state(svgf.History, 0, [H, W])`) and the camera before (`state(Camera, 1, [])`). History is unused where the frame number is 0, which the host sets at a cut.
+
+**As built (G4).** `of(outputs)` is `carrying(outputs, [])`, and `cpu.run(program, params)` is a first run, `run_after` from `initial`, so neither changed for its callers. A run reads each state as it began, on both back ends: an output that views a state's buffer is first copied to one of its own, and so is a next that is not a whole buffer or is a state's, so two states may swap. `initial` gives each slot's zeros as one axis; `Ran.state` has each carried slot's next and the rest as given. `program.shown` writes a carry as `%0 <- %2 for the next run`. Until V3, `graph_vulkan.run` refuses a program with a state.
 
 ### 3.5 Buffers by address, and the push words
 
@@ -822,7 +826,7 @@ Fixtures are small and vendored with licences; other scenes, the Cornell box inc
 | P2a | `renderer-hits` | `constants` of what the hits read; camera rays; `renderer.hits` (§4.2): two pipelines, pulled vertices, four draws, leaf order, the operator made for the scene's `sides`; shader's `tested` fragment stage and `rgba32_uint`; graph_vulkan's depth, cull mode as it draws, and `raster.rendered` | `stages_test`'s ray clauses; `hits_test` but its order clause | built; the GPU tests print the same on lavapipe and the 5090 | G3a, V2, P1 | L: 753 lines added and 79 removed, of which the tests 312 |
 | P2b | `renderer-surfaces` | `renderer.surfaces` (§4.3) with ray cones and normal maps; an albedo frame; the app, one frame at a time | `surfaces_test`; the app in CI's step | **the first picture**: BoxTextured's albedo as a PNG in CI; Sponza's locally | P2a, R6 | M |
 | B1 | `bvh-walk` | `Tree`, `constant`, `Cutout`, `plain`, `closest`, `occluded`, `operators` in `bvh.walk`; `Sampling`, `Nodes`, `Shading`, `Tracer`, `trace`, `with_walk` in `bvh.tracers`; the walk as a pass made with `with_walk`; `shader.as_records` | `traced_test`, `cutout_test` | built; the tests print the same on lavapipe and the 5090 | G3a, V2, R5 | L: 913 lines added and 5 removed, of which the tests 472 |
-| G4 | `graph-carried` | §3.4 | carried rows | — | G3a | S |
+| G4 | `graph-carried` | §3.4: `state`, `carry`, `carrying`, `initial`, `Ran`, `run_after`; `of` and `cpu.run` kept | `carried_test`: a counter, a moving average, two states that swap, a first run, states refused | built | G3a | M: 230 lines added and 34 removed, 84 of them the test; its code alone 180, S |
 | V3 | `graph-vulkan-frames` | §3.7's placement, staging, readback; §3.8's flights, `submit`, `outputs`, `run`; states | `frames_test` | three in flight give the host's outputs and state | G4, V1, R1 | L |
 | P3a | `renderer-brdf` | PCG, the BRDF and its sampling (§4.5), tonemapping (§4.7), as graph values in `renderer.random`, `renderer.brdf` and `renderer.tonemap`; `sampled` reads a `Patch` (§2) | `lambert_test`, `brdf_test`; `stages_test`'s tonemap and PCG clauses | built; `brdf_test` checks `graph.cpu`'s samples bit for bit against the BRDF's formulas on the host, which its statistics use | G3a | L: 721 lines added and 5 removed, of which the tests 459 |
 | P3b | `renderer-paths` | `Bounce`, roulette, radiance; the cards' cutout (§4.4); the paths; two frames in flight | `frame_test`, `emissive_test`, `furnace_test`, `cornell_test` but SVGF, `determinism_test`, `agreement_test` | **the first path-traced picture** | P2b, P3a, B1, V3 | L |
