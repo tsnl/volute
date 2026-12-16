@@ -65,7 +65,7 @@ main () {IO} = (
 );
 
 on_gpu (gpu: Gpu, lowered: Program, params: Span(Tensor)) {IO} Span(Tensor) = result.unwrap(
-  graph_vulkan.run(result.unwrap(graph_vulkan.compile(gpu, lowered, span.empty())), params),
+  graph_vulkan.run(result.unwrap(graph_vulkan.compile(gpu, result.unwrap(graph_vulkan.pipelines(gpu)), lowered, span.empty())), params),
 );
 
 # Whether what the GPU gives is no further than `most` from what the host

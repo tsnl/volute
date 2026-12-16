@@ -4,7 +4,7 @@ import {
   graph
   graph { Flow, Custom }
   graph.shape { numel }
-  graph_vulkan { Gpu, Operator, Bound, memory_for, shader_stage }
+  graph_vulkan { Gpu, Operator, Recording, Bound, memory_for, shader_stage }
   std.list
   std.reflect
   std.reflect { Info }
@@ -46,7 +46,10 @@ drawn [V: Type] (how: Drawing(V), corners: Flow(V), order: Flow(u32), width: usi
 # How Vulkan works `how` out.
 operator [V: Type] (how: Drawing(V)) Operator = Operator {
   name = how.name,
-  record = lambda (gpu: Gpu, commands: vulkan.CommandBuffer, given: Span(Bound), filled: Bound) {IO} => recorded(gpu, commands, how, given, filled),
+  record = lambda (it: Recording, given: Span(Bound), filled: Span(Bound)) {IO} => (
+    recorded(it.gpu, it.commands, it.pipelines.layout, how, given, filled[0]);
+    Result(Recording, Text).Ok { value = it }
+  ),
 };
 
 #
@@ -90,9 +93,16 @@ float_formats = [
 #
 picture_format = vulkan.format_r32g32b32a32_sfloat;
 
-# An image of the picture's size and a pipeline, and the commands that draw
-# into the image and copy it.
-recorded [V: Type] (gpu: Gpu, commands: vulkan.CommandBuffer, how: Drawing(V), given: Span(Bound), filled: Bound) {IO} unit = (
+# An image of the picture's size and a pipeline of `layout`, and the
+# commands that draw into the image and copy it.
+recorded [V: Type] (
+  gpu: Gpu,
+  commands: vulkan.CommandBuffer,
+  layout: vulkan.PipelineLayout,
+  how: Drawing(V),
+  given: Span(Bound),
+  filled: Bound,
+) {IO} unit = (
   extent = vulkan.Extent2D { width = u32(filled.dims[1]), height = u32(filled.dims[0]) };
   whole = vulkan.Rect2D { offset = vulkan.Offset2D { x = 0, y = 0 }, extent = extent };
   image = image_of(gpu, extent);
@@ -140,7 +150,7 @@ recorded [V: Type] (gpu: Gpu, commands: vulkan.CommandBuffer, how: Drawing(V), g
       stencil_attachment = vulkan.absent(),
     },
   );
-  vulkan.cmd_bind_pipeline(commands, vulkan.pipeline_bind_point_graphics, pipeline_of(gpu, how));
+  vulkan.cmd_bind_pipeline(commands, vulkan.pipeline_bind_point_graphics, pipeline_of(gpu, layout, how));
   vulkan.cmd_set_viewport(
     commands,
     0,
@@ -255,17 +265,9 @@ handed (commands: vulkan.CommandBuffer, image: vulkan.Image, old_layout: vulkan.
   },
 );
 
-pipeline_of [V: Type] (gpu: Gpu, how: Drawing(V)) {IO} vulkan.Pipeline = (
-  layout = check(
-    vulkan.create_pipeline_layout(
-      gpu.device,
-      vulkan.PipelineLayoutCreateInfo {
-        flags = vulkan.none(),
-        set_layouts = vulkan.absent(),
-        push_constant_ranges = vulkan.absent(),
-      },
-    ),
-  );
+# A pipeline of `how`'s two shaders, made each time it is recorded until S3
+# makes it through the cache.
+pipeline_of [V: Type] (gpu: Gpu, layout: vulkan.PipelineLayout, how: Drawing(V)) {IO} vulkan.Pipeline = (
   check(
     vulkan.create_graphics_pipelines(
       gpu.device,

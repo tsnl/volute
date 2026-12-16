@@ -64,3 +64,17 @@ volute_test(
         "//packages/vulkan",
     ],
 )
+
+# A pass of a program's own, built with `shader`, between kernels, and two
+# programs that share its pipeline.
+volute_test(
+    name = "pass_test",
+    src = "pass.volute",
+    out = "pass.out",
+    tags = ["manual", "gpu"],
+    deps = [
+        ":graph_vulkan",
+        "//packages/graph",
+        "//packages/shader",
+    ],
+)
