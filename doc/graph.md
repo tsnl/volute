@@ -144,7 +144,8 @@ that fill them in order.
   numbers that are not one after another, other than by adding or dropping
   axes of extent 1, or is handed to an operator of a program's own and they
   are not one after another from the start of its buffer: it is then first
-  copied to a buffer of its own. A view of a function of numbers is made as
+  copied to a buffer of its own, once for the operators that read it, and
+  the copy is its view from then on. A view of a function of numbers is made as
   the function of views of what it is of, a view of a place or a gather is
   made of views of where it reads, and a view of one as another kind as the
   bits of each number, so it has no buffer either: where `pairs` is a param
@@ -411,8 +412,12 @@ camera ray, drawn by `raster.rendered`, and `renderer.surfaces`, a pass that
 turns each hit into the surface there, sampling the scene's textures at the
 level that a cone around the ray covers (doc/renderer.md §4.2 and §4.3).
 `renderer.albedo_frame` sets them between graph values: the camera's rays
-before them, and after them each surface's albedo as words of 8-bit sRGB,
-which `packages/renderer/app/frames.volute` writes as a PNG.
+before them, and after them each surface's albedo as words of 8-bit sRGB.
+`renderer.frame` sets them and the walk of the tree with the cards' cutout
+between graph values too: after the first surfaces, each bounce is one
+kernel of `renderer.bounced`, whose rays the walk and `surfaces` read, and
+the light the paths gather is tonemapped into words of a picture, which
+`packages/renderer/app/frames.volute` writes as PNGs, two frames in flight.
 
 ## Textures
 
