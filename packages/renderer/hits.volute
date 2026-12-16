@@ -4,7 +4,10 @@
 # wall shows; a single-sided card of a checker, whose holes show the wall;
 # and a double-sided card turned away, whose holes show nothing. Then the
 # same without the cards, and the cards alone. Each hit is the one that the
-# host's walk of the tree finds, and SPIRV-Tools finds every module valid.
+# host's walk of the tree finds. Then sheets of a cluster each, which the
+# leaves order back to front and the GPU sorts front to back, single-sided
+# first: drawn the same in either order, each seen where no nearer one is.
+# SPIRV-Tools finds every module valid.
 # `agreement`: at 64 by 64, from a little off the axis, so that no edge
 # runs through the middles of pixels, the walk of the tree on the GPU, the
 # cards' holes cut, meets the triangle drawn at 99% of the pixels or more.
@@ -35,7 +38,8 @@ main () {IO} = (
   whole = drawn(gpu, pipelines, "the wall, a triangle before it, one turned away and two cards", pieces());
   without = drawn(gpu, whole, "without the cards", span.subspan(pieces(), 0, 3));
   alone = drawn(gpu, without, "the cards alone", span.subspan(pieces(), 3, 2));
-  span.each(graph_vulkan.modules(alone), lambda (it: Span(u32)) {IO} => print(fmt("{}\n", checked(it))))
+  ordered = in_each_order(gpu, alone);
+  span.each(graph_vulkan.modules(ordered), lambda (it: Span(u32)) {IO} => print(fmt("{}\n", checked(it))))
 );
 
 agreement () {IO} = (
@@ -73,6 +77,32 @@ drawn (gpu: Gpu, pipelines: Pipelines, title: Text, pieces: Span(Piece)) {IO} Pi
   print(fmt("  each as the host's walk finds it: {}\n", span.all(span.build(span.len(walked), lambda (index: usize) => index), lambda (index: usize) => agrees(hit_at(words, chosen[index]), walked[index]))));
   compiled.pipelines
 );
+
+# The clusters of the sheets in the order of the leaves, which is back to
+# front, and in the order that the GPU sorts them front to back, each named
+# by how far its sheet is from the eye; whether their hits are the same
+# drawn in either order; and how many pixels of each sheet are seen. And
+# the pipelines after.
+in_each_order (gpu: Gpu, pipelines: Pipelines) {IO} Pipelines = (
+  it = renderer.scene(model_of(span.fold(array.span(sheets), the(Span(Piece), span.empty()), lambda (so_far: Span(Piece), sheet: Sheet) => span.appended(so_far, pieces_of(sheet)))), [0.0, 0.0, 0.0]);
+  scene = renderer.constants(it);
+  eye = graph.param(Camera, 0, span.empty());
+  order = renderer.front_to_back(it, eye);
+  leaves = graph.place(span.only(span.len(it.spheres)), 0);
+  outputs = array.span([leaves.node, order.node, renderer.hits(scene, eye, leaves, settings).node, renderer.hits(scene, eye, order, settings).node]);
+  compiled = result.unwrap(graph_vulkan.compile(gpu, pipelines, program.of(outputs), renderer.operators(it.sides, result.unwrap(renderer.textures(gpu, pipelines, it)))));
+  ran = span.map(result.unwrap(graph_vulkan.run(compiled, span.only(renderer.camera_numbers(camera())))), lambda (it: graph.Tensor) => graph.words_of(it.data));
+  away = lambda (triangle: u32) => sheets[usize(triangle) / 64].away;
+  named = lambda (clusters: Span(u32)) => listed(span.map(clusters, lambda (cluster: u32) => away(it.opaque[64 * usize(cluster)])));
+  seen = lambda (sheet: Sheet) => span.fold(span.build(256, lambda (pixel: usize) => ran[3][4 * pixel + 3]), the(usize, 0), lambda (so_far: usize, triangle: u32) => if (triangle != bvh.none and away(triangle) == sheet.away) so_far + 1 else so_far);
+  print(fmt("sheets {} away, {} clusters, {} single-sided\n", listed(span.map(array.span(sheets), lambda (sheet: Sheet) => sheet.away)), span.len(it.spheres), it.sides.clusters));
+  print(fmt("  in the order of the leaves: {}\n  front to back: {}\n", named(ran[0]), named(ran[1])));
+  print(fmt("  drawn the same in either order: {}\n", ran[2] == ran[3]));
+  print(fmt("  pixels of each sheet seen: {}\n", listed(span.map(array.span(sheets), seen))));
+  compiled.pipelines
+);
+
+listed (numbers: Span(usize)) Text = text.joined(span.map(numbers, lambda (it: usize) => fmt("{}", it)), ", ");
 
 settings = Settings { width = 16, height = 16, bounces = 2, exposure = 1.0 };
 
@@ -114,6 +144,39 @@ chosen = [
   Chosen { what = "a cell of the card turned away", x = 14, y = 1 },
   Chosen { what = "a hole of the card turned away", x = 11, y = 1 },
 ];
+
+# A sheet of 8 by 4 squares facing the eye, each two triangles a pixel
+# wide where the sheet is, `away` from the eye, the top left square at the
+# pixel (`x`, `y`).
+Sheet = struct { away: usize, x: usize, y: usize, double_sided: bool };
+
+# Sheets of 64 triangles, each a cluster, that hide parts of those further
+# away: of each sheet's 32 pixels, 32, 20, 32, 8 and 27 are seen.
+sheets = [
+  Sheet { away = 2, x = 1, y = 1, double_sided = true },
+  Sheet { away = 3, x = 3, y = 3, double_sided = false },
+  Sheet { away = 5, x = 7, y = 7, double_sided = false },
+  Sheet { away = 6, x = 5, y = 5, double_sided = true },
+  Sheet { away = 7, x = 4, y = 10, double_sided = false },
+];
+
+pieces_of (it: Sheet) Span(Piece) = (
+  z = 4.0 - f32(it.away);
+  wide = f32(it.away) / 8.0;
+  corner = lambda (x: f32, y: f32) => [x, y, z, 0.0, 0.0];
+  span.build(
+    64,
+    lambda (index: usize) => (
+      left = (f32(it.x + index / 2 % 8) - 8.0) * wide;
+      top = (8.0 - f32(it.y + index / 16)) * wide;
+      Piece {
+        name = fmt("the sheet {} away", it.away),
+        corners = if (index % 2 == 0) [corner(left, top - wide), corner(left + wide, top - wide), corner(left + wide, top)] else [corner(left, top - wide), corner(left + wide, top), corner(left, top)],
+        material = plain(it.double_sided),
+      }
+    ),
+  )
+);
 
 # A model of each of `pieces`, its own primitive of its own material, the
 # cards' base colour a checker of 2 by 2 texels, clear where its row and
