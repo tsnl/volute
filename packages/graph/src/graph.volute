@@ -345,15 +345,11 @@ shader_kind (kind: Kind) shader.Kind = match (kind) {
 
 # The kind of what `f` gives of numbers of `kind`: a comparison's `bool` is a
 # `u32`, 1 or 0.
-kind_after (f: Function, kind: Kind) Kind = (
-  it = result_kind(f, shader_kind(kind));
-  if (it == shader.Kind.F32)
-    Kind.F32
-  else if (it == shader.Kind.I32)
-    Kind.I32
-  else
-    Kind.U32
-);
+kind_after (f: Function, kind: Kind) Kind = match (result_kind(f, shader_kind(kind))) {
+  shader.Kind.F32 => Kind.F32,
+  shader.Kind.I32 => Kind.I32,
+  _ => Kind.U32,
+};
 
 # The kind of number that a `T` is made of: `f32`s, `i32`s or `u32`s, and
 # the words of `u32`s for a struct of numbers of several kinds, each field of
