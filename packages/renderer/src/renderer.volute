@@ -10,7 +10,6 @@ export {
   Camera,
   camera,
   camera_numbers,
-  Constants,
   constants,
   camera_rays,
   hits,
@@ -21,6 +20,7 @@ export {
 import {
   bcn
   bvh
+  bvh.tracers { Sampling }
   gltf
   gltf { Model, Placed, Alpha, Wrap }
   graph
@@ -36,7 +36,7 @@ import {
   images { Image }
   shader
   shader { Rep, State, Scope, Shader, Pixel, Shaded, Fragment, Address }
-  shader { field, with, zero, constant, array_of, eq, ge, convert, bitcast, length, unpacked, sampled }
+  shader { field, with, zero, constant, array_of, eq, ge, convert, bitcast, length, as_records }
   std.list
   std.math
   std.option
@@ -280,7 +280,7 @@ cutoff_of (alpha: Alpha) f32 = match (alpha) {
 
 # The scene's triangles in the order of the tree's leaves.
 leaf_order (tree: bvh.Built) Span(u32) = (
-  words = words_in(bvh.Triangle);
+  words = bvh.words_in(bvh.Triangle);
   id = word_of(bvh.Triangle, "id");
   span.build(span.len(tree.triangles) / words, lambda (index: usize) => tree.triangles[words * index + id])
 );
@@ -547,22 +547,23 @@ sided (stages: Span(Shader), corners: usize, single_sided: usize, count: usize) 
   ],
 );
 
-# The words of the inputs of hits, in the order it is given them.
+# The inputs of hits, in the order it is given them, as the records that
+# their words are.
 Inputs = struct {
-  vertices: Rep(Address(u32)),
-  triangles: Rep(Address(u32)),
-  materials: Rep(Address(u32)),
-  camera: Rep(Address(u32)),
+  vertices: Rep(Address(Vertex)),
+  triangles: Rep(Address(Arr(u32, 4))),
+  materials: Rep(Address(Material)),
+  camera: Rep(Address(Camera)),
   opaque: Rep(Address(u32)),
   order: Rep(Address(u32)),
   cards: Rep(Address(u32)),
 };
 
 inputs_of (given: Rep(Given)) Inputs = Inputs {
-  vertices = input_of(given, 0),
-  triangles = input_of(given, 1),
-  materials = input_of(given, 2),
-  camera = input_of(given, 3),
+  vertices = as_records(Vertex, input_of(given, 0)),
+  triangles = as_records(Arr(u32, 4), input_of(given, 1)),
+  materials = as_records(Material, input_of(given, 2)),
+  camera = as_records(Camera, input_of(given, 3)),
   opaque = input_of(given, 4),
   order = input_of(given, 5),
   cards = input_of(given, 6),
@@ -595,8 +596,8 @@ placed (scene: Inputs, index: Rep(u32), cards: bool) shader.Placed(Drawn) = (
   corners = u32(3 * cluster_size);
   triangle = if (cards) scene.cards[index / 3] else scene.opaque[scene.order[index / corners] * u32(cluster_size) + index % corners / 3];
   corner = index % 3;
-  vertex = the(Rep(Vertex), unpacked(scene.vertices, scene.triangles[triangle * 4 + corner] * u32(words_in(Vertex))));
-  camera = the(Rep(Camera), unpacked(scene.camera, constant(the(u32, 0))));
+  vertex = scene.vertices[scene.triangles[triangle][corner]];
+  camera = scene.camera[constant(the(u32, 0))];
   position = field(vertex, "position");
   bary = array_of(2, array.span([convert(f32, eq(corner, the(u32, 1))), convert(f32, eq(corner, the(u32, 2)))]));
   shader.Placed(Drawn) {
@@ -626,13 +627,13 @@ hit_at (state: State, drawn: Rep(Drawn), kept: Rep(bool)) Shaded = (
 # Whether a pixel of a card is drawn, its base colour sampled at the level
 # that how far its uv runs from a pixel to the next gives.
 kept_on_card (scene: Inputs, drawn: Rep(Drawn)) {Fragment, Scope} Rep(bool) = (
-  material = the(Rep(Material), unpacked(scene.materials, scene.triangles[field(drawn, "triangle") * 4 + 3] * u32(words_in(Material))));
-  opaque_at(material, sampled(field(material, "textures")[0], field(drawn, "uv")))
+  impl _ = Sampling { sampled (texture, uv) = shader.sampled(texture, uv) };
+  opaque_at(scene.materials[scene.triangles[field(drawn, "triangle")][3]], field(drawn, "uv"))
 );
 
-# glTF keeps a point of `material` whose alpha, its base colour's times that
-# of `texel`, its texture's there, is at least its cutoff.
-opaque_at (material: Rep(Material), texel: Rep(Arr(f32, 4))) Rep(bool) = ge(texel[3] * field(material, "base_color")[3], field(material, "cutoff"));
+# glTF keeps a point of `material` at `uv` whose alpha, its base colour's
+# times that of its texture there, is at least its cutoff.
+opaque_at (material: Rep(Material), uv: Rep(Arr(f32, 2))) {s: Sampling, Scope} Rep(bool) = ge(s.sampled(field(material, "textures")[0], uv)[3] * field(material, "base_color")[3], field(material, "cutoff"));
 
 #
 # Records
@@ -640,15 +641,13 @@ opaque_at (material: Rep(Material), texel: Rep(Arr(f32, 4))) Rep(bool) = ge(texe
 # `items` as a constant of a `T` at each place, the words of each as
 # `std.reflect` lays it out.
 records [T: Type] (items: Span(T)) Flow(T) = (
-  words = words_in(T);
+  words = bvh.words_in(T);
   bytes = span.map(items, lambda (it: T) => reflect.bytes_of(it));
   graph.cast(
     T,
     graph.constant(span.build(words * span.len(items), lambda (index: usize) => word_at(bytes[index / words], index % words)), array.span([span.len(items), words])),
   )
 );
-
-words_in (T: Type) usize = reflect.size_of(T) / 4;
 
 # The word `index` of `bytes`, its lowest byte first.
 word_at (bytes: Span(u8), index: usize) u32 = u32(bytes[4 * index]) | u32(bytes[4 * index + 1]) << 8 | u32(bytes[4 * index + 2]) << 16 | u32(bytes[4 * index + 3]) << 24;
