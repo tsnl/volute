@@ -1,0 +1,25 @@
+{
+  "asset": {"version": "2.0"},
+  "scenes": [{"nodes": [0]}],
+  "nodes": [{"mesh": 0}],
+  "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+  "accessors": [
+    {
+      "componentType": 5126,
+      "count": 3,
+      "type": "VEC3",
+      "min": [0, 0, 0],
+      "max": [1, 1, 1],
+      "sparse": {
+        "count": 1,
+        "indices": {"bufferView": 0, "componentType": 5121},
+        "values": {"bufferView": 1}
+      }
+    }
+  ],
+  "bufferViews": [
+    {"buffer": 0, "byteLength": 1},
+    {"buffer": 0, "byteOffset": 4, "byteLength": 12}
+  ],
+  "buffers": [{"byteLength": 16, "uri": "data:application/octet-stream;base64,AQAAAAAAgD8AAIA/AACAPw=="}]
+}

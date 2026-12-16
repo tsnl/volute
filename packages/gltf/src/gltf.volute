@@ -1,0 +1,678 @@
+export { Model, Placed, Material, Alpha, Texture, Wrap, Camera, read, parsed }
+
+import {
+  gltf.space
+  gltf.space { Transform }
+  images
+  images { Image }
+  json
+  json { Json }
+  std.ascii
+  std.fs { Files }
+  std.list
+  std.list { List }
+  std.math
+  std.option
+  std.result
+  std.span
+  std.text
+}
+
+#
+# Public API
+#
+# What a glTF file holds that a renderer of still scenes draws: each triangle
+# primitive that the default scene places, in the world, and what it is made
+# of. Each index in it is of something it has.
+Model = struct {
+  placed: Span(Placed),
+  materials: Span(Material),
+  textures: Span(Texture),
+  images: Span(Image(u8)),
+  cameras: Span(Camera),
+};
+
+# A primitive in the world, its vertices one after another: a position and a
+# normal are 3 numbers, a tangent 4, and a uv of TEXCOORD_0 2. A triangle is
+# 3 indices, counter-clockwise seen from its front. Where the file gives no
+# normals, each corner is a vertex of its own, with the normal of its
+# triangle; tangents it gives none of are worked out from the uvs, and uvs it
+# gives none of are 0. A tangent's fourth number is its handedness, which
+# times the normal's cross with the tangent points the way that v falls, up
+# the picture. `material` is the one the file names, or the last of
+# `Model.materials`, glTF's default.
+Placed = struct {
+  positions: Span(f32),
+  normals: Span(f32),
+  tangents: Span(f32),
+  uvs: Span(f32),
+  indices: Span(u32),
+  material: usize,
+};
+
+# A material of glTF's metallic-roughness model. `emissive` is the emissive
+# factor times the strength that `KHR_materials_emissive_strength` gives it.
+# A texture is one of `Model.textures`.
+Material = struct {
+  base_color: Arr(f32, 4),
+  metallic: f32,
+  roughness: f32,
+  emissive: Arr(f32, 3),
+  normal_scale: f32,
+  alpha: Alpha,
+  double_sided: bool,
+  base_color_texture: Option(usize),
+  metallic_roughness_texture: Option(usize),
+  normal_texture: Option(usize),
+  emissive_texture: Option(usize),
+};
+
+Alpha = enum { Opaque, Mask { cutoff: f32 }, Blend };
+
+# An image of `Model.images`, and how it wraps along u and along v.
+Texture = struct { image: usize, wrap_s: Wrap, wrap_t: Wrap };
+
+Wrap = enum { Repeat, Clamp, Mirror };
+
+# A perspective camera: its place in the world, a matrix written column
+# after column, and its lens. It looks along its -z, with its y up.
+Camera = struct { world: Arr(f32, 16), yfov: f32, aspect: Option(f32), znear: f32 };
+
+# The model in the `.gltf` or `.glb` file at `path`, whose other files are
+# beside it.
+read (path: Text) {Files} Result(Model, Text) = result.then(file_bytes(path), lambda (bytes: Span(u8)) => parsed(bytes, directory_of(path)));
+
+# The model in `bytes`, those of a `.gltf` or `.glb` file. Its buffers and
+# images are `data:` URIs, the GLB's binary chunk, or files whose paths are
+# `directory`, which is empty or ends in a `/`, and then their URIs,
+# unescaped. A file that requires an extension but
+# `KHR_materials_emissive_strength` is refused, as are primitives of anything
+# but triangles, accessors that are sparse or have no buffer view, and images
+# that are neither PNG nor JPEG.
+parsed (bytes: Span(u8), directory: Text) {Files} Result(Model, Text) = result.then(
+  result.then(contained(bytes), lambda (it: Container) => asset_of(it, directory)),
+  lambda (asset: Asset) => modeled(asset, directory),
+);
+
+#
+# The file
+#
+# The JSON of a file, and its binary chunk, which only a GLB has.
+Container = struct { json: Text, binary: Span(u8) };
+
+# `bytes` as a GLB where they start with its magic, and as JSON otherwise.
+contained (bytes: Span(u8)) Result(Container, Text) =
+  if (!starts(bytes, 0, "glTF".bytes))
+    ok(Container { json = Text { bytes = bytes }, binary = span.empty() })
+  else if (u32_at(bytes, 4) != 2)
+    failed(fmt("a GLB of version {}, where 2 is read", u32_at(bytes, 4)))
+  else match (chunk_at(bytes, 12, "JSON")) {
+    Option(Span(u8)).Some { value } => ok(Container { json = Text { bytes = value }, binary = option.unwrap_or(chunk_at(bytes, 20 + span.len(value), "BIN\0"), span.empty()) }),
+    Option(Span(u8)).None => failed("a GLB whose first chunk is not its JSON"),
+  };
+
+# The bytes of the chunk at `at`, where it is of the type `kind` and all
+# there.
+chunk_at (bytes: Span(u8), at: usize, kind: Text) Option(Span(u8)) = (
+  length = usize(u32_at(bytes, at));
+  if (starts(bytes, at + 4, kind.bytes) and is_within(bytes, at + 8, length)) Option(Span(u8)).Some { value = span.subspan(bytes, at + 8, length) } else Option(Span(u8)).None
+);
+
+# A file of glTF: its JSON, and the bytes of each of its buffers.
+Asset = struct { document: Json, buffers: Span(Span(u8)) };
+
+asset_of (container: Container, directory: Text) {Files} Result(Asset, Text) = result.then(
+  result.then(json.parse(container.json), supported),
+  lambda (document: Json) => result.map(buffers_of(document, container.binary, directory), lambda (buffers: Span(Span(u8))) => Asset { document = document, buffers = buffers }),
+);
+
+# `document`, where each extension it requires is one that is read.
+supported (document: Json) Result(Json, Text) = match (span.find(json.items(member_of(document, "extensionsRequired")), lambda (it: Json) => it != Json.String { value = emissive_strength })) {
+  Option(Json).Some { value } => failed(fmt("the file requires {}, which is not read", option.unwrap_or(json.string(value), "an extension that it does not name"))),
+  Option(Json).None => ok(document),
+};
+
+emissive_strength = "KHR_materials_emissive_strength";
+
+# The bytes of each buffer: those its URI names, or the binary chunk where it
+# has none.
+buffers_of (document: Json, binary: Span(u8), directory: Text) {Files} Result(Span(Span(u8)), Text) = result.all(
+  span.map(
+    json.items(member_of(document, "buffers")),
+    lambda (buffer: Json) => match (json.string(member_of(buffer, "uri"))) {
+      Option(Text).Some { value } => uri_bytes(value, directory),
+      Option(Text).None => ok(binary),
+    },
+  ),
+);
+
+#
+# The model
+#
+modeled (asset: Asset, directory: Text) {Files} Result(Model, Text) = result.then(
+  images_of(asset, directory),
+  lambda (pictures: Span(Image(u8))) => result.then(
+    textures_of(asset.document, span.len(pictures)),
+    lambda (textures: Span(Texture)) => result.then(
+      placements_of(asset.document),
+      lambda (placements: Span(Placement)) => result.map(
+        result.all(flattened(span.map(placements, lambda (it: Placement) => primitives_at(asset, it)))),
+        lambda (placed: Span(Placed)) => Model {
+          placed = placed,
+          materials = materials_of(asset.document, span.len(textures)),
+          textures = textures,
+          images = pictures,
+          cameras = flattened(span.map(placements, lambda (it: Placement) => cameras_at(asset.document, it))),
+        },
+      ),
+    ),
+  ),
+);
+
+#
+# Images and textures
+#
+# Each image of the file, with four channels.
+images_of (asset: Asset, directory: Text) {Files} Result(Span(Image(u8)), Text) = (
+  found = json.items(member_of(asset.document, "images"));
+  result.all(
+    span.build(
+      span.len(found),
+      lambda (index: usize) => result.then(image_bytes(asset, found[index], directory), lambda (bytes: Span(u8)) => picture(bytes, index)),
+    ),
+  )
+);
+
+# The bytes of an image: those its URI names, or those of its buffer view.
+image_bytes (asset: Asset, image: Json, directory: Text) {Files} Result(Span(u8), Text) = match (json.string(member_of(image, "uri"))) {
+  Option(Text).Some { value } => uri_bytes(value, directory),
+  Option(Text).None => view_bytes(asset, item_of(asset.document, "bufferViews", index_of(image, "bufferView"))),
+};
+
+# The picture of image `index`, with four channels, where `bytes` are a PNG
+# or a JPEG.
+picture (bytes: Span(u8), index: usize) Result(Image(u8), Text) = if (starts(bytes, 0, array.span(png)) or starts(bytes, 0, array.span(jpeg))) images.decode_as(bytes, 4) else failed(fmt("image {} is neither a PNG nor a JPEG", index));
+
+png = [the(u8, 137), 80, 78, 71, 13, 10, 26, 10];
+
+jpeg = [the(u8, 255), 216, 255];
+
+# Each texture of the file, whose image is one of `images`.
+textures_of (document: Json, images: usize) Result(Span(Texture), Text) = result.all(span.map(json.items(member_of(document, "textures")), lambda (texture: Json) => texture_of(document, texture, images)));
+
+texture_of (document: Json, texture: Json, images: usize) Result(Texture, Text) = (
+  image = index_or(texture, "source", images);
+  sampler = item_of(document, "samplers", index_of(texture, "sampler"));
+  if (image >= images) failed("a texture with no image") else ok(Texture { image = image, wrap_s = wrap_of(sampler, "wrapS"), wrap_t = wrap_of(sampler, "wrapT") })
+);
+
+wrap_of (sampler: Json, name: Text) Wrap = match (index_or(sampler, name, 10497)) {
+  33071 => Wrap.Clamp,
+  33648 => Wrap.Mirror,
+  _ => Wrap.Repeat,
+};
+
+#
+# Materials
+#
+# Each material of the file, and after them glTF's default material, which is
+# the material of one that says nothing.
+materials_of (document: Json, textures: usize) Span(Material) = span.map(
+  span.appended(json.items(member_of(document, "materials")), span.only(Json.Null)),
+  lambda (material: Json) => material_of(material, textures),
+);
+
+material_of (material: Json, textures: usize) Material = (
+  pbr = member_of(material, "pbrMetallicRoughness");
+  base_color = numbers_or(pbr, "baseColorFactor", [1.0, 1.0, 1.0, 1.0]);
+  emissive = numbers_or(material, "emissiveFactor", [0.0, 0.0, 0.0]);
+  strength = f32(number_or(member_of(member_of(material, "extensions"), emissive_strength), "emissiveStrength", 1.0));
+  Material {
+    base_color = [base_color[0], base_color[1], base_color[2], base_color[3]],
+    metallic = f32(number_or(pbr, "metallicFactor", 1.0)),
+    roughness = f32(number_or(pbr, "roughnessFactor", 1.0)),
+    emissive = [emissive[0] * strength, emissive[1] * strength, emissive[2] * strength],
+    normal_scale = f32(number_or(member_of(material, "normalTexture"), "scale", 1.0)),
+    alpha = alpha_of(material),
+    double_sided = member_of(material, "doubleSided") == Json.Bool { value = true },
+    base_color_texture = texture_in(pbr, "baseColorTexture", textures),
+    metallic_roughness_texture = texture_in(pbr, "metallicRoughnessTexture", textures),
+    normal_texture = texture_in(material, "normalTexture", textures),
+    emissive_texture = texture_in(material, "emissiveTexture", textures),
+  }
+);
+
+alpha_of (material: Json) Alpha = match (text_or(material, "alphaMode", "OPAQUE")) {
+  "MASK" => Alpha.Mask { cutoff = f32(number_or(material, "alphaCutoff", 0.5)) },
+  "BLEND" => Alpha.Blend,
+  _ => Alpha.Opaque,
+};
+
+# The texture that the texture info `name` of `it` names, where it is one of
+# `count`.
+texture_in (it: Json, name: Text, count: usize) Option(usize) = option.then(index_of(member_of(it, name), "index"), lambda (index: usize) => if (index < count) Option(usize).Some { value = index } else Option(usize).None);
+
+#
+# Scenes
+#
+# A node that the default scene reaches, and where it is in the world.
+Placement = struct { node: Json, world: Transform };
+
+# The nodes of the default scene, and those under them, each after its
+# parent: a node under two nodes is placed under each. A walk that places
+# more nodes than the file has is refused, so a node under itself is.
+placements_of (document: Json) Result(Span(Placement), Text) = (
+  nodes = json.items(member_of(document, "nodes"));
+  scene = item_of(document, "scenes", Option(usize).Some { value = index_or(document, "scene", 0) });
+  placed_from(nodes, placed_under(nodes, member_of(scene, "nodes"), space.identity), list.empty(Span(Placement)), 0)
+);
+
+# The placements of `level` and of the levels under it, after the `count`
+# placements of the levels `above`, the last of which is first.
+placed_from (nodes: Span(Json), level: Span(Placement), above: List(Span(Placement)), count: usize) Result(Span(Placement), Text) =
+  if (span.len(level) == 0)
+    ok(flattened(list.to_span(list.reversed(above))))
+  else if (count + span.len(level) > span.len(nodes))
+    failed("a node under itself, or under two nodes")
+  else placed_from(
+    nodes,
+    flattened(span.map(level, lambda (it: Placement) => placed_under(nodes, member_of(it.node, "children"), it.world))),
+    list.cons(level, above),
+    count + span.len(level),
+  );
+
+# The nodes that `indices` name, under a node at `world`.
+placed_under (nodes: Span(Json), indices: Json, world: Transform) Span(Placement) = span.map(
+  json.items(indices),
+  lambda (index: Json) => (
+    node = item(nodes, index_in(index), Json.Null);
+    Placement { node = node, world = space.product(world, local_of(node)) }
+  ),
+);
+
+# Where `node` puts its space in its parent's: its matrix, and then its
+# translation, rotation and scale, each the identity where it has none.
+local_of (node: Json) Transform = (
+  matrix = numbers_in(node, "matrix");
+  space.product(
+    if (span.len(matrix) == 16) space.from_matrix(matrix) else space.identity,
+    space.trs(numbers_or(node, "translation", [0.0, 0.0, 0.0]), numbers_or(node, "rotation", [0.0, 0.0, 0.0, 1.0]), numbers_or(node, "scale", [1.0, 1.0, 1.0])),
+  )
+);
+
+# The camera at `placement`, where it has a perspective one, as a span of
+# that one or none.
+cameras_at (document: Json, placement: Placement) Span(Camera) = (
+  camera = item_of(document, "cameras", index_of(placement.node, "camera"));
+  lens = member_of(camera, "perspective");
+  if (text_or(camera, "type", "") != "perspective")
+    span.empty()
+  else span.only(
+    Camera {
+      world = space.matrix_of(placement.world),
+      yfov = f32(number_or(lens, "yfov", 0.0)),
+      aspect = option.map(json.number(member_of(lens, "aspectRatio")), lambda (value: f64) => f32(value)),
+      znear = f32(number_or(lens, "znear", 0.0)),
+    },
+  )
+);
+
+#
+# Primitives
+#
+# Each primitive of the mesh at `placement`, placed in the world.
+primitives_at (asset: Asset, placement: Placement) Span(Result(Placed, Text)) = span.map(
+  json.items(member_of(item_of(asset.document, "meshes", index_of(placement.node, "mesh")), "primitives")),
+  lambda (primitive: Json) => primitive_at(asset, primitive, placement.world),
+);
+
+# `primitive` placed at `world`, where it is of triangles.
+primitive_at (asset: Asset, primitive: Json, world: Transform) Result(Placed, Text) = (
+  mode = index_or(primitive, "mode", 4);
+  materials = span.len(json.items(member_of(asset.document, "materials")));
+  if (mode != 4)
+    failed(fmt("a primitive of mode {}, where only triangles, mode 4, are read", mode))
+  else result.then(
+    vertices_of(asset, member_of(primitive, "attributes")),
+    lambda (vertices: Vertices) => result.map(
+      indices_of(asset, index_of(primitive, "indices"), span.len(vertices.positions) / 3),
+      lambda (indices: Span(u32)) => placed(world, vertices, indices, math.min(index_or(primitive, "material", materials), materials)),
+    ),
+  )
+);
+
+# What the file gives of a primitive's vertices: their positions, and their
+# normals, tangents and uvs, each empty where it gives none.
+Vertices = struct { positions: Span(f32), normals: Span(f32), tangents: Span(f32), uvs: Span(f32) };
+
+vertices_of (asset: Asset, attributes: Json) Result(Vertices, Text) = match (index_of(attributes, "POSITION")) {
+  Option(usize).Some { value } => result.then(floats_of(asset, value, 3), lambda (positions: Span(f32)) => vertices_at(asset, attributes, positions)),
+  Option(usize).None => failed("a primitive with no POSITION"),
+};
+
+# The vertices at `positions`, with what else `attributes` give of them.
+vertices_at (asset: Asset, attributes: Json, positions: Span(f32)) Result(Vertices, Text) = (
+  count = span.len(positions) / 3;
+  result.then(
+    attribute_of(asset, attributes, "NORMAL", 3, count),
+    lambda (normals: Span(f32)) => result.then(
+      attribute_of(asset, attributes, "TANGENT", 4, count),
+      lambda (tangents: Span(f32)) => result.map(
+        attribute_of(asset, attributes, "TEXCOORD_0", 2, count),
+        lambda (uvs: Span(f32)) => Vertices { positions = positions, normals = normals, tangents = tangents, uvs = uvs },
+      ),
+    ),
+  )
+);
+
+# The numbers of the attribute `name`, `width` to each of `count` vertices,
+# and none where `attributes` have no such attribute.
+attribute_of (asset: Asset, attributes: Json, name: Text, width: usize, count: usize) Result(Span(f32), Text) = match (index_of(attributes, name)) {
+  Option(usize).Some { value } => result.then(
+    floats_of(asset, value, width),
+    lambda (numbers: Span(f32)) => if (span.len(numbers) == width * count) ok(numbers) else failed(fmt("{} of {} vertices, where POSITION has {}", name, span.len(numbers) / width, count)),
+  ),
+  Option(usize).None => ok(the(Span(f32), span.empty())),
+};
+
+# The vertex of each corner: those that accessor `index` names, of the
+# `count` vertices, or each vertex in turn where there is no accessor.
+indices_of (asset: Asset, index: Option(usize), count: usize) Result(Span(u32), Text) = match (index) {
+  Option(usize).Some { value } => result.then(
+    layout_of(asset, value, 1),
+    lambda (layout: Layout) => (
+      indices = span.build(layout.count, lambda (at: usize) => u32(component_at(layout, at)));
+      if (span.all(indices, lambda (it: u32) => usize(it) < count)) ok(indices) else failed(fmt("accessor {} has an index past the {} vertices", value, count))
+    ),
+  ),
+  Option(usize).None => ok(span.build(count, lambda (vertex: usize) => u32(vertex))),
+};
+
+# A primitive's vertices, and the corners of its triangles, placed at
+# `world`.
+placed (world: Transform, vertices: Vertices, indices: Span(u32), material: usize) Placed = (
+  positions = space.points_placed(world, vertices.positions);
+  uvs = if (span.len(vertices.uvs) == 0) span.alloc(span.len(positions) / 3 * 2, the(f32, 0.0)) else vertices.uvs;
+  corners = space.wound(world, indices);
+  if (span.len(vertices.normals) == 0) faceted(space.gathered(positions, 3, corners), space.gathered(uvs, 2, corners), material) else completed(positions, space.normals_placed(world, vertices.normals), space.tangents_placed(world, vertices.tangents), uvs, corners, material)
+);
+
+# Triangles whose corners are vertices of their own, one after another, each
+# with the normal of its triangle.
+faceted (positions: Span(f32), uvs: Span(f32), material: usize) Placed = completed(
+  positions,
+  space.flat_normals(positions),
+  span.empty(),
+  uvs,
+  span.build(span.len(positions) / 3, lambda (corner: usize) => u32(corner)),
+  material,
+);
+
+# A primitive in the world, with tangents worked out where `tangents` has
+# none.
+completed (
+  positions: Span(f32),
+  normals: Span(f32),
+  tangents: Span(f32),
+  uvs: Span(f32),
+  indices: Span(u32),
+  material: usize,
+) Placed = Placed {
+  positions = positions,
+  normals = normals,
+  tangents = if (span.len(tangents) == 0) space.tangents_of(positions, normals, uvs, indices) else tangents,
+  uvs = uvs,
+  indices = indices,
+  material = material,
+};
+
+#
+# Accessors
+#
+# Where the components of an accessor's `count` elements are in `bytes`, its
+# buffer view: element `e` starts at `start + e * stride`, and its `width`
+# components of `component_type` are one after another.
+Layout = struct {
+  bytes: Span(u8),
+  start: usize,
+  stride: usize,
+  width: usize,
+  count: usize,
+  component_type: usize,
+  normalized: bool,
+};
+
+# The numbers of accessor `index`, whose elements are of `width`, each a f32.
+floats_of (asset: Asset, index: usize, width: usize) Result(Span(f32), Text) = result.map(
+  layout_of(asset, index, width),
+  lambda (layout: Layout) => span.build(layout.count * width, lambda (at: usize) => f32(component_at(layout, at))),
+);
+
+# Where the components of accessor `index` are, where its elements are of
+# `width` and it is one that is read.
+layout_of (asset: Asset, index: usize, width: usize) Result(Layout, Text) = (
+  accessor = item_of(asset.document, "accessors", Option(usize).Some { value = index });
+  view = item_of(asset.document, "bufferViews", index_of(accessor, "bufferView"));
+  type = if (width == 1) "SCALAR" else fmt("VEC{}", width);
+  component_type = index_or(accessor, "componentType", 0);
+  if (option.is_some(json.member(accessor, "sparse")))
+    failed(fmt("accessor {} is sparse, which is not read", index))
+  else if (view == Json.Null)
+    failed(fmt("accessor {} has no buffer view", index))
+  else if (text_or(accessor, "type", "") != type)
+    failed(fmt("accessor {} is not of {}s", index, type))
+  else if (component_size(component_type) == 0)
+    failed(fmt("accessor {} has components of type {}, which glTF has none of", index, component_type))
+  else result.then(
+    view_bytes(asset, view),
+    lambda (bytes: Span(u8)) => laid_out(
+      index,
+      Layout {
+        bytes = bytes,
+        start = index_or(accessor, "byteOffset", 0),
+        stride = index_or(view, "byteStride", width * component_size(component_type)),
+        width = width,
+        count = index_or(accessor, "count", 0),
+        component_type = component_type,
+        normalized = member_of(accessor, "normalized") == Json.Bool { value = true },
+      },
+    ),
+  )
+);
+
+# `layout` of accessor `index`, where its elements are all in its bytes.
+laid_out (index: usize, layout: Layout) Result(Layout, Text) =
+  if (layout.stride == 0)
+    failed(fmt("accessor {} is in a buffer view of stride 0", index))
+  else if (layout.count > room_for(layout))
+    failed(fmt("accessor {} is not all in its buffer view", index))
+  else
+    ok(layout);
+
+# How many elements of `layout` its bytes have room for, from its start on.
+room_for (layout: Layout) usize = (
+  element = layout.width * component_size(layout.component_type);
+  if (is_within(layout.bytes, layout.start, element)) (span.len(layout.bytes) - layout.start - element) / layout.stride + 1 else 0
+);
+
+# The bytes of the buffer view `view`, and none for null.
+view_bytes (asset: Asset, view: Json) Result(Span(u8), Text) = (
+  buffer = item(asset.buffers, index_of(view, "buffer"), span.empty());
+  start = index_or(view, "byteOffset", 0);
+  length = index_or(view, "byteLength", 0);
+  if (is_within(buffer, start, length)) ok(span.subspan(buffer, start, length)) else failed("a buffer view that is not all in its buffer")
+);
+
+# The `at`th component of `layout`'s elements, whose components are one
+# element's after another's.
+component_at (layout: Layout, at: usize) f64 = value_at(
+  layout.bytes,
+  layout.start + at / layout.width * layout.stride + at % layout.width * component_size(layout.component_type),
+  layout.component_type,
+  layout.normalized,
+);
+
+# The component of `component_type` at `at` in `bytes`. One that is
+# normalized is the fraction it is of the largest its type holds, and no less
+# than -1.
+value_at (bytes: Span(u8), at: usize, component_type: usize, normalized: bool) f64 = match (component_type) {
+  5120 => fraction(f64(i8(bytes[at])), 127.0, normalized),
+  5121 => fraction(f64(bytes[at]), 255.0, normalized),
+  5122 => fraction(f64(i16(u16_at(bytes, at))), 32767.0, normalized),
+  5123 => fraction(f64(u16_at(bytes, at)), 65535.0, normalized),
+  5125 => f64(u32_at(bytes, at)),
+  _ => f64(math.f32_of_bits(u32_at(bytes, at))),
+};
+
+fraction (value: f64, largest: f64, normalized: bool) f64 = if (normalized) math.max(value / largest, -1.0) else value;
+
+# The bytes of a component of `component_type`, and 0 for a type that glTF
+# has none of.
+component_size (component_type: usize) usize = match (component_type) {
+  5120 => 1,
+  5121 => 1,
+  5122 => 2,
+  5123 => 2,
+  5125 => 4,
+  5126 => 4,
+  _ => 0,
+};
+
+#
+# URIs
+#
+# The bytes that `uri` names: those it writes, where it is a `data:` URI, and
+# those of the file at its path from `directory` where it is not.
+uri_bytes (uri: Text, directory: Text) {Files} Result(Span(u8), Text) = if (text.starts_with(uri, "data:")) data_bytes(uri) else file_bytes(text.concat(directory, unescaped(uri)));
+
+# `uri` with each `%` and the two hex digits after it, which RFC 3986 escapes
+# a byte with, as that byte.
+unescaped (uri: Text) Text = text.built(unescaped_from(text.builder(text.len(uri)), uri.bytes, 0));
+
+# What is written in `out`, and then the bytes from `at` on, unescaped.
+unescaped_from (out: text.Builder, bytes: Span(u8), at: usize) text.Builder =
+  if (at >= span.len(bytes))
+    out
+  else match (escaped_at(bytes, at)) {
+    Option(u8).Some { value } => unescaped_from(text.put(out, value), bytes, at + 3),
+    Option(u8).None => unescaped_from(text.put(out, bytes[at]), bytes, at + 1),
+  };
+
+# The byte that an escape at `at` writes, where one is there.
+escaped_at (bytes: Span(u8), at: usize) Option(u8) = if (bytes[at] == percent and is_within(bytes, at + 1, 2)) option.map(text.parse_base(Text { bytes = span.subspan(bytes, at + 1, 2) }, 16), lambda (it: u64) => u8(it)) else Option(u8).None;
+
+file_bytes (path: Text) {Files} Result(Span(u8), Text) = result.map_error(read_file(path), lambda (why: Text) => fmt("{}: {}", path, why));
+
+# What is before the last `/` or `\` of `path`, and that separator.
+directory_of (path: Text) Text = text.part(path, 0, directory_end(path.bytes, text.len(path)));
+
+directory_end (bytes: Span(u8), end: usize) usize = if (end == 0 or bytes[end - 1] == slash or bytes[end - 1] == backslash) end else directory_end(bytes, end - 1);
+
+# The bytes of a `data:` URI, which glTF writes in base64.
+data_bytes (uri: Text) Result(Span(u8), Text) = match (text.find(uri, ";base64,")) {
+  Option(usize).Some { value } => base64_bytes(text.drop(uri, value + 8)),
+  Option(usize).None => failed("a `data:` URI that is not in base64"),
+};
+
+# The bytes that the base64 `digits` write, where each is a digit of it.
+base64_bytes (digits: Text) Result(Span(u8), Text) = (
+  sextets = span.map(unpadded(digits).bytes, sextet);
+  if (span.contains(sextets, no_sextet)) failed("a `data:` URI with a byte that is no digit of base64") else ok(span.build(span.len(sextets) * 3 / 4, lambda (index: usize) => byte_of(sextets, index)))
+);
+
+# Byte `index` of what `sextets` write, the bits of each after those of the
+# one before.
+byte_of (sextets: Span(u8), index: usize) u8 = (
+  first = index * 4 / 3;
+  shift = u8(index % 3 * 2 + 2);
+  sextets[first] << shift | sextets[first + 1] >> 6 - shift
+);
+
+# `digits` without the `=` that pad them.
+unpadded (digits: Text) Text = if (text.ends_with(digits, "=")) unpadded(text.part(digits, 0, text.len(digits) - 1)) else digits;
+
+# The number that a digit of base64 stands for, and `no_sextet` for a byte
+# that is none.
+sextet (byte: u8) u8 =
+  if (ascii.is_upper(byte))
+    byte - 65
+  else if (ascii.is_lower(byte))
+    byte - 71
+  else if (ascii.is_digit(byte))
+    byte + 4
+  else if (byte == plus)
+    62
+  else if (byte == slash)
+    63
+  else
+    no_sextet;
+
+no_sextet = the(u8, 64);
+
+#
+# JSON
+#
+# The member `name` of `it`, and null where it has none.
+member_of (it: Json, name: Text) Json = option.unwrap_or(json.member(it, name), Json.Null);
+
+# The item at `index` of the array `name` of `it`, and null where there is
+# none.
+item_of (it: Json, name: Text, index: Option(usize)) Json = item(json.items(member_of(it, name)), index, Json.Null);
+
+# The item of `items` at `index`, and `fallback` where there is none.
+item [T: Type] (items: Span(T), index: Option(usize), fallback: T) T = match (index) {
+  Option(usize).Some { value } => if (value < span.len(items)) items[value] else fallback,
+  Option(usize).None => fallback,
+};
+
+# The index that `it` is, where it is a number.
+index_in (it: Json) Option(usize) = option.map(json.number(it), lambda (value: f64) => usize(value));
+
+index_of (it: Json, name: Text) Option(usize) = index_in(member_of(it, name));
+
+index_or (it: Json, name: Text, fallback: usize) usize = option.unwrap_or(index_of(it, name), fallback);
+
+number_or (it: Json, name: Text, fallback: f64) f64 = option.unwrap_or(json.number(member_of(it, name)), fallback);
+
+text_or (it: Json, name: Text, fallback: Text) Text = option.unwrap_or(json.string(member_of(it, name)), fallback);
+
+# The numbers of the array `name` of `it`, an item that is no number being 0.
+numbers_in (it: Json, name: Text) Span(f32) = span.map(json.items(member_of(it, name)), lambda (item: Json) => f32(option.unwrap_or(json.number(item), 0.0)));
+
+# Those numbers, or `fallback` where they are not as many.
+numbers_or [n: usize] (it: Json, name: Text, fallback: Arr(f32, n)) Span(f32) = (
+  numbers = numbers_in(it, name);
+  if (span.len(numbers) == n) numbers else array.span(fallback)
+);
+
+#
+# Bytes
+#
+# The byte at `at`, and 0 past the end.
+byte_at (bytes: Span(u8), at: usize) u8 = if (at < span.len(bytes)) bytes[at] else 0;
+
+u16_at (bytes: Span(u8), at: usize) u16 = u16(byte_at(bytes, at)) | u16(byte_at(bytes, at + 1)) << 8;
+
+u32_at (bytes: Span(u8), at: usize) u32 = u32(u16_at(bytes, at)) | u32(u16_at(bytes, at + 2)) << 16;
+
+# Whether `prefix` is in `bytes` at `at`.
+starts (bytes: Span(u8), at: usize, prefix: Span(u8)) bool = is_within(bytes, at, span.len(prefix)) and span.subspan(bytes, at, span.len(prefix)) == prefix;
+
+# Whether the `length` bytes from `start` are all in `bytes`, however large a
+# file makes the two.
+is_within (bytes: Span(u8), start: usize, length: usize) bool = start <= span.len(bytes) and length <= span.len(bytes) - start;
+
+# The items of each of `parts`, one part after another.
+flattened [T: Type] (parts: Span(Span(T))) Span(T) = list.to_span(list.reversed(span.fold(parts, list.empty(T), lambda (so_far: List(T), part: Span(T)) => span.fold(part, so_far, lambda (rest: List(T), it: T) => list.cons(it, rest)))));
+
+ok [T: Type] (value: T) Result(T, Text) = Result(T, Text).Ok { value = value };
+
+failed [T: Type] (why: Text) Result(T, Text) = Result(T, Text).Err { error = why };
+
+percent = the(u8, 37);
+
+plus = the(u8, 43);
+
+slash = the(u8, 47);
+
+backslash = the(u8, 92);
