@@ -239,3 +239,23 @@ form for it. Its pipeline is made once among the recording's, as a kernel's
 is. `raster.drew` draws into a target of each of several formats, each copied
 into the value from an offset of its own, for an operator of a program's own.
 Once drawn, the picture is numbers as any other.
+
+## Textures
+
+Textures are not values of a graph: a scene makes its own once, and the
+operators that sample them bind them. `graph_vulkan.textures(gpu, pipelines,
+images)` makes each `Texture` an image of its levels in memory of the device's
+own, in the general layout, filled from one staging buffer, with a sampler for
+each pair of wraps, linear between texels and between levels. The set that it
+gives holds 4096 textures, every one written: texture i at element i, and white
+at each after them; its layout is the one that every pipeline has. A texture is
+BC1, BC3, BC4 or BC5 blocks (as `bcn` encodes them) or RGBA bytes, and
+`textures` gives an error naming one whose format is not among them, whose
+levels are more than its texels have or none, or whose level has other bytes
+than its texels take; or where there are more than 4096.
+`graph_vulkan.sampling(textures, operator)` is `operator` recorded where the
+set is bound, so that its passes and drawings sample it with
+`shader.sampled_at`, at a level in any stage, or `shader.sampled`, at the level
+that the derivatives give in a fragment stage (doc/shader.md).
+`packages/graph_vulkan/textures.volute` samples textures at a level by a pass,
+and by derivatives by a drawing of `graph_vulkan.raster`.

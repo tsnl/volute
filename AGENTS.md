@@ -127,13 +127,14 @@ library (the prelude and `std`), and the packages listed in its `deps`:
     as a graph: lowered to a program by `graph.program`, each step's element a value of `shader` over the table of
     functions of `shader.functions`, run on the host by `graph.cpu` through `shader.evaluated`, with slopes in
     `graph.grad` and shapes in `graph.shape`.
--   `packages/graph_vulkan` (`//packages/graph_vulkan`, GPU tests `features_test`, `numbers_test`, `pass_test` and
-    `picture_test`, which check every module they make with `spirv_check`) — a program of `graph` run on Vulkan: its
-    buffers reached by address through a table, every step given the same push constants (`Given`), its kernels built
-    with `shader` by `graph_vulkan.kernels`, operators of one pass of a `shader` compute stage made by
+-   `packages/graph_vulkan` (`//packages/graph_vulkan`, GPU tests `features_test`, `numbers_test`, `pass_test`,
+    `picture_test` and `textures_test`, which check every module they make with `spirv_check`) — a program of `graph`
+    run on Vulkan: its buffers reached by address through a table, every step given the same push constants (`Given`),
+    its kernels built with `shader` by `graph_vulkan.kernels`, operators of one pass of a `shader` compute stage made by
     `graph_vulkan.pass`, the features and extensions a device is opened with by `graph_vulkan.features`, triangles drawn
-    by the operator of `graph_vulkan.raster` with a vertex and a fragment stage of `shader`, and the shaders of
-    `shader` dispatched and drawn through `Pipelines`, which makes each pipeline once.
+    by the operator of `graph_vulkan.raster` with a vertex and a fragment stage of `shader`, the shaders of `shader`
+    dispatched and drawn through `Pipelines`, which makes each pipeline once, and a scene's textures made by
+    `graph_vulkan.textures` in one set of 4096, which `graph_vulkan.sampling` binds for an operator to sample.
 -   `packages/shader` (`//packages/shader`, docs in `doc/shader.md`) — shaders as values: the graph of what a GPU
     program works out, built by the host as it runs: its nodes in `shader.nodes`, the table of functions of numbers
     in `shader.functions`, the varyings that a vertex stage gives a fragment stage in `shader.link`, a region for
