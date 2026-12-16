@@ -313,21 +313,7 @@ run (compiled: Compiled, params: Span(Tensor)) {IO} Result(Span(Tensor), Text) =
         _ => (),
       },
     );
-    check(
-      vulkan.queue_submit(
-        compiled.gpu.queue,
-        vulkan.only(
-          vulkan.SubmitInfo {
-            wait_semaphores = vulkan.absent(),
-            wait_dst_stage_mask = vulkan.absent(),
-            command_buffers = vulkan.only(compiled.commands),
-            signal_semaphores = vulkan.absent(),
-          },
-        ),
-        Option(vulkan.Fence).None,
-      ),
-    );
-    check(vulkan.queue_wait_idle(compiled.gpu.queue));
+    submitted(compiled.gpu, compiled.commands);
     outputs_from(
       compiled.program,
       lambda (buffer: usize) {IO} => read(compiled.gpu, compiled.held[buffer], compiled.program.buffers[buffer]),
@@ -520,6 +506,25 @@ begun (gpu: Gpu) {IO} vulkan.CommandBuffer = (
     ),
   );
   commands
+);
+
+# `commands`, ended, run on the queue, which the host waits for to be idle.
+submitted (gpu: Gpu, commands: vulkan.CommandBuffer) {IO} unit = (
+  check(
+    vulkan.queue_submit(
+      gpu.queue,
+      vulkan.only(
+        vulkan.SubmitInfo {
+          wait_semaphores = vulkan.absent(),
+          wait_dst_stage_mask = vulkan.absent(),
+          command_buffers = vulkan.only(commands),
+          signal_semaphores = vulkan.absent(),
+        },
+      ),
+      Option(vulkan.Fence).None,
+    ),
+  );
+  check(vulkan.queue_wait_idle(gpu.queue))
 );
 
 # A step's commands, and after them a barrier. A kernel is a pass of its own
@@ -1143,21 +1148,7 @@ uploaded (gpu: Gpu, staging: vulkan.Buffer, all: Span(Texture), laid: Laid, imag
     },
   );
   check(vulkan.end_command_buffer(commands));
-  check(
-    vulkan.queue_submit(
-      gpu.queue,
-      vulkan.only(
-        vulkan.SubmitInfo {
-          wait_semaphores = vulkan.absent(),
-          wait_dst_stage_mask = vulkan.absent(),
-          command_buffers = vulkan.only(commands),
-          signal_semaphores = vulkan.absent(),
-        },
-      ),
-      Option(vulkan.Fence).None,
-    ),
-  );
-  check(vulkan.queue_wait_idle(gpu.queue))
+  submitted(gpu, commands)
 );
 
 derive(Eq)
