@@ -175,6 +175,8 @@ library (the prelude and `std`), and the packages listed in its `deps`:
 -   `doc/language.md` — full reference for Volute's syntax, type system, memory model, and toolchain.
 -   `doc/vulkan.md` — Vulkan package design and usage guide.
 -   `doc/graph.md` — `graph` and `graph_vulkan` package design and usage guide.
+-   `doc/shader.md` — design of `shader`, typed per-thread code staged as values and compiled to SPIR-V when a program runs (planned).
+-   `doc/renderer.md` — design of the renderer on `graph` and `shader`, and the stack of pull requests that builds it (planned).
 -   `README.md`, `.editorconfig`, `.vscode/`, `.zed/`, `.agents/`, `.claude/` — overview, editor defaults, and
     repository agent skills (`CLAUDE.md` is a symlink to `AGENTS.md`).
 

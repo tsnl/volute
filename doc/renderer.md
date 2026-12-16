@@ -1,0 +1,843 @@
+
+# A renderer on the graph
+
+*The design of the renderer of 2026-12-15, written for `shader` (`doc/shader.md`): every shader is built by the host when it runs; there is no GLSL, no glslang and no checked-in SPIR-V. Names follow the `graph` branch at `f061d3e9f`, on #1145 and #1144, and R1 to R6 as built (§9). D1 commits this document and `doc/shader.md`; each later pull request keeps true what it touches, and takes the names it finds.*
+
+## 0. The design on one page
+
+A frame is one program of `graph`, compiled once by `graph_vulkan` and run once a frame.
+
+```
+params:    camera, frames since the last cut           state:  SVGF history, the camera before
+constants: vertices, triangles, materials, sky, tree, clusters, cards
+textures:  the scene's set of 4096 combined image samplers, bound by the passes that sample
+
+  cluster keys ─▶ graph_vulkan.sort ─▶ order ─┐     radix passes
+                                              ▼
+  camera rays ──────────────▶ renderer.hits         raster pass: opaque clusters front to back,
+       │                              │             then alpha-tested cards; reverse-Z depth
+       │                              ▼ Flow(Hit) [H, W]
+       └──────────────────▶ renderer.surfaces       pass: one shading path for every hit
+                                      │ Flow(Surface) [H, W]
+           ┌── bounce k = 0 .. B-1 ───┴─────────────────────────────────────────┐
+           │  emission, random numbers, BRDF sample, roulette, Bounce   graph values, one kernel
+           │  bvh.closest with the cards' cutout                         pass: the walk
+           │  renderer.surfaces                                          pass
+           └──────────────────────────┬─────────────────────────────────────────┘
+                                      ▼
+  demodulate ─▶ svgf: reproject, variance, five à-trous levels ─▶ next history (carried)
+                                      ▼
+  remodulate ─▶ tonemap ─▶ RGBA8 words: the picture, the program's output
+```
+
+1. **The rasterizer is the closest-hit query for camera rays.** It writes the `bvh.Hit` records traversal writes: a distance, barycentrics relative to the scene's corners, and the scene's triangle (§5.1). Reverse-Z D32 makes the result right in any order. Opaque triangles come first, in clusters of 64 sorted front to back, by a fragment shader that never demotes; cards come after, demoting below the cutoff. Rays test card alpha in traversal through a *cutout*.
+2. **glTF's `doubleSided` holds for raster and rays**: single-sided back faces are culled in the raster (four draws, the cull mode set between them) and in traversal, as enlighten's ray queries did.
+3. **One shading path**: the pass `renderer.surfaces` turns rays and hits into surfaces, for the first hit and every bounce. A miss is the sky.
+4. **Light from emission and the sky, by BRDF sampling only**: enlighten's glTF metallic-roughness model (Lambert plus GGX, visible-normal sampling, a one-sample mixture pdf), a `Bounce` record per path and bounce, roulette from bounce 2, no NEE and no RIS.
+5. **A function of values at places is graph values; the rest is a pass.** Camera rays, random numbers, BRDF sampling, throughput, roulette, SVGF, tonemapping and Morton codes are graph values, which also run on the host and are tested on all four runners. A loop with state, workgroup memory, rasterization, traversal or texture sampling is a pass: a custom operator whose shaders `shader` builds (the hits raster, `surfaces`, the walk, the radix sort, the LBVH's topology and refit). graph's own kernels are built by `shader` too: one SPIR-V writer.
+6. **Buffers by device address, frames in flight.** A compiled program has a table of its buffers' addresses; every step gets the same 256 bytes of push constants: the table's address and the slots of its buffers (§3.5). The scene owns its textures' set (§3.6). One command buffer, the *body*, holds every step and is recorded once; each frame in flight has only what the host touches.
+7. **The kernel language grows**: `f16` and `bf16` last; about 30 functions from `shader`'s table, with one meaning on host and GPU (+, −, × bit for bit outside f32's denormals) and their slopes; values worked out once per step; records stored; clamped gathers; buffers for values of no places; values carried between runs.
+8. **Small packages**: `json`, `gltf`, `bcn`, `shader`, `bvh`, `svgf`, `renderer`, with `graph` and `graph_vulkan` grown; no `*_vulkan` split. No runner builds a shader compiler; `vulkan` loads its driver only when an instance is made, so host programs linking it run everywhere.
+9. **CI finds GPU tests by tag** and runs them on Ubuntu's Mesa 25.2.8 under the validation layer. H3's cooperative test tries the kisak PPA's lavapipe, and a skip is a warning.
+
+## 1. Goals and non-goals
+
+**Goals.** A headless path tracer of still glTF scenes writing PNGs, on lavapipe in CI at 64×64 to 256×256 and on the RTX 5090 at 1080p. The flagship of `graph`: every stage a value or operator, graph-value stages tested on the host. Every shader a value of `shader`, built for the device and scene. Faithful to enlighten where it was good (BRDF and sampling, demote in the raster and a cutout in traversal, culling by `doubleSided`, SVGF); §10 names each departure. The user's alpha rule: opaque front to back, cards after with an alpha test, card alpha tested in traversal. Ready for a window: frames in flight, per-frame state apart from what is made once. Matrix products over every kind, on cooperative matrices where the device has them for the flow's own type. Small draft pull requests, each green, ordered for the earliest picture (§9).
+
+| Not now | Instead |
+| --- | --- |
+| A window, swapchain, GLFW | Headless frames; §3.8 says where a window plugs in. |
+| NEE, RIS, ReSTIR, sky importance sampling | BRDF sampling only; `bvh.occluded` is ready for light sampling. |
+| A sky texture or sun | One sky radiance. |
+| `BLEND` | Drawn as `MASK` at 0.5. |
+| Animation, skins, morphs, instancing | Scenes flattened to world space under a one-level tree. |
+| TAA, upscaling, motion vectors | SVGF reprojects by world position. |
+| BC6H, BC7, KTX2 | BC1, BC3, BC4, BC5 through stb_dxt. |
+| Hardware ray tracing in the frame | Compute traversal, which every device runs; queries and pipelines are `bvh`'s other tracers (S5, S6), used only where the device offers ray tracing (§10.34). |
+| A host form of custom operators | Passes run on Vulkan; graph-value stages are tested on the host. |
+| Quantized vertex attributes | `gltf` gives `f32`s and refuses KHR_mesh_quantization. |
+| Overlapping frames' GPU work | Frames in flight overlap host and GPU (§3.8). |
+| A staged syntax | Combinators over `lambda`; the syntax is a later design (§10.29). |
+
+## 2. Packages
+
+```
+std ── json ── gltf ◀── images
+images ── bcn ◀── @stb (stb_dxt), C glue
+vulkan ── shader ── graph ──┬── graph_vulkan ──── bvh ──┐
+                            └── svgf ───────────────────┤
+                                                        ▼
+                renderer ◀── gltf, bcn, images, and all of the above   (app/frames.volute)
+@spirv_tools ── spirv_check   (tests only)
+```
+
+| Package | `deps` | Shaders it builds |
+| --- | --- | --- |
+| `json`, `gltf`, `bcn` | std; `json`, `images`; `images`, `:encoders` | — |
+| `shader` | `vulkan`, for its formats | — |
+| `graph` | `shader` | — |
+| `graph_vulkan` | `graph`, `shader`, `vulkan` | graph's kernels, `raster`, passes, `sort` |
+| `bvh` | `graph`, `shader`, `graph_vulkan`, `vulkan` | the walk; the LBVH's topology and refit |
+| `svgf` | `graph` | — |
+| `renderer` | all of the above, `gltf`, `bcn`, `images` | the hits raster, `surfaces`, the cards' cutout |
+| `spirv_check` | `@spirv_tools` | — |
+
+The bridge initializes volk in `vkCreateInstance`, so `bvh`'s and `renderer`'s host tests run on all four runners; every test that makes an instance is tagged `["manual", "gpu"]` (§7). `std` gains `text.parse_f64` (R2) and `process.arguments` (R6); `images` mips and coverage (R4); `graph` the module `graph.vec`; `graph_vulkan` `graph_vulkan.sort`.
+
+### Public APIs
+
+Signatures only; `shader`'s names are written bare.
+
+```volute
+# std.text: the f64 nearest the decimal number all of `it` is; None for anything
+# else, spaces, `inf`, `nan` and hex floats included (§6.1).
+parse_f64 (it: Text) Option(f64)
+
+# std.process: the command line, the program's name first, as UTF-8. The
+# runtime's `main` (src/volute/runtime/main.c) hands it `argc` and `argv`; on
+# Windows the runtime reads the UTF-16 command line.
+arguments () {IO} Span(Text)
+```
+
+```volute
+# json, as built
+Json = enum { Null, Bool { value: bool }, Number { value: f64 }, String { value: Text }, Array { items: Span(Json) }, Object { members: Span(Member) } };
+Member = struct { name: Text, value: Json };
+parse (source: Text) Result(Json, Text)       # "at byte 812: a `,` or a `}`"
+member (it: Json, name: Text) Option(Json)
+items (it: Json) Span(Json)
+number (it: Json) Option(f64)
+string (it: Json) Option(Text)
+```
+
+```volute
+# gltf, as built: each triangle primitive the default scene places, in the world.
+Model = struct { placed: Span(Placed), materials: Span(Material), textures: Span(Texture), images: Span(images.Image(u8)), cameras: Span(Camera) };
+Placed = struct {
+  positions: Span(f32),   # 3 a vertex
+  normals: Span(f32),     # 3 a vertex: flat where the file has none
+  tangents: Span(f32),    # 4 a vertex: from uv gradients where the file has none
+  uvs: Span(f32),         # 2 a vertex, TEXCOORD_0; 0 where none
+  indices: Span(u32),     # 3 a triangle, counter-clockwise seen from its front
+  material: usize,        # the default material, last, where the file names none
+};
+Material = struct {
+  base_color: Arr(f32, 4), metallic: f32, roughness: f32,
+  emissive: Arr(f32, 3),  # times KHR_materials_emissive_strength
+  normal_scale: f32, alpha: Alpha, double_sided: bool,
+  base_color_texture: Option(usize), metallic_roughness_texture: Option(usize),
+  normal_texture: Option(usize), emissive_texture: Option(usize),
+};
+Alpha = enum { Opaque, Mask { cutoff: f32 }, Blend };
+Texture = struct { image: usize, wrap_s: Wrap, wrap_t: Wrap };
+Wrap = enum { Repeat, Clamp, Mirror };
+Camera = struct { world: Arr(f32, 16), yfov: f32, aspect: Option(f32), znear: f32 };
+read (path: Text) {Files} Result(Model, Text)
+parsed (bytes: Span(u8), directory: Text) {Files} Result(Model, Text)
+```
+
+```volute
+# images, as built: over stb_image_resize2
+halved (image: Image(u8), srgb: bool) Image(u8)
+mipmapped (image: Image(u8), srgb: bool) Span(Image(u8))
+picked (image: Image(u8), channels: Span(usize)) Image(u8)              # [1, 2]: G and B into R and G
+coverage (image: Image(u8), cutoff: u8) f32
+with_coverage (image: Image(u8), cutoff: u8, wanted: f32) Image(u8)
+
+# bcn, as built
+Format = enum { Bc1, Bc3, Bc4, Bc5 };
+encoded (image: images.Image(u8), format: Format) Span(u8)              # padded to whole blocks
+block_bytes (format: Format) usize
+```
+
+`shader`'s interface is `doc/shader.md`'s.
+
+```volute
+# graph, new and changed. A kernel works on f16 and bf16 in f32 (§3.1).
+Kind = enum { F32, F16, BF16, I32, U32 };
+Data = enum { F32 { values: Span(f32) }, F16 { values: Span(f16) }, BF16 { values: Span(bf16) }, I32 { values: Span(i32) }, U32 { values: Span(u32) } };
+number [T: Type] (value: T) {Element(T)} Flow(T)
+place (dims: Span(usize), axis: usize) Flow(u32)
+pack (T: Type, parts: Span(Value)) Flow(T)
+# Clamped into each axis, coordinates read as signed; zeros from an axis of extent 0.
+gather [T: Type] (data: Flow(T), at: Span(Flow(u32))) Flow(T)
+shifted [T: Type] (image: Flow(T), rows: i32, columns: i32) Flow(T)
+select [T: Type] (condition: Flow(u32), yes: Flow(T), no: Flow(T)) Flow(T)
+lt, le, gt, ge, eq, ne [T: Type] (a: Flow(T), b: Flow(T)) Flow(u32)
+minimum, maximum [T: Type] (a: Flow(T), b: Flow(T)) Flow(T)
+abs, floor, sin, cos [T: Type] (it: Flow(T)) Flow(T)
+pow [T: Type] (it: Flow(T), by: Flow(T)) Flow(T)
+leading_zeros (it: Flow(u32)) Flow(u32)
+convert [T: Type] (U: Type, it: Flow(T)) Flow(U)
+bitcast [T: Type] (U: Type, it: Flow(T)) Flow(U)
+# and % & | ^ << >> ~ on flows of i32 and u32
+min_keepdim, min [T: Type] (it: Flow(T), axis: usize) Flow(T)
+state (T: Type, slot: usize, dims: Span(usize)) Flow(T)
+Carry = struct { state: Value, next: Value };
+carry [T: Type] (state: Flow(T), next: Flow(T)) Carry
+Shaped = struct { kind: Kind, shape: Span(usize) };
+customs (op: Custom, inputs: Span(Value), made: Span(Shaped)) Span(Value)
+# A sum of products in one folded step; 16-bit operands widened to f32 and the sum converted back (§3.12).
+matmul [T: Type] (a: Flow(T), b: Flow(T)) Flow(T)
+```
+
+`gt_mask` stays, as `convert(T, gt(a, b))`, keeping its type for every kind. `Add(Flow(T), f32, Flow(T))` and kin stay, converted to the flow's kind for `f16` and `bf16`; integer scalars use `number`.
+
+```volute
+# graph.vec: vectors over flows of single numbers, each component once, in one kernel.
+Vec3 = struct { x: Flow(f32), y: Flow(f32), z: Flow(f32) };
+of (it: Flow(Arr(f32, 3))) Vec3
+packed (it: Vec3) Flow(Arr(f32, 3))
+parts (it: Vec3) Span(Value)
+dot, cross, length, normalized, scaled, and Add, Sub, Mul, Neg
+
+# graph.program
+Program = struct { buffers: Span(Buffer), steps: Span(Step), outputs: Span(View), carried: Span(Carried) };
+Buffer = struct { count: usize, kind: Kind, source: Source };   # count at least 1
+Source = enum { Param { slot: usize }, Const { values: Data }, State { slot: usize }, Made };
+Carried = struct { state: usize, next: usize };
+of (outputs: Span(Value), carried: Span(Carry)) Program
+initial (program: Program) Span(Tensor)
+shown (program: Program) Text
+
+# graph.cpu
+Ran = struct { outputs: Span(Tensor), state: Span(Tensor) };
+run (program: Program, params: Span(Tensor), state: Span(Tensor)) Result(Ran, Text)
+```
+
+```volute
+# graph_vulkan
+Gpu = struct { physical_device: vulkan.PhysicalDevice, device: vulkan.Device, queue: vulkan.Queue, queue_family: u32 };
+open () {IO} Gpu
+Pipelines = struct { ... };                     # the cache, the pipeline layout, the texture set layout
+pipelines (gpu: Gpu) {IO} Result(Pipelines, Text)
+# The SPIR-V of every pipeline made so far, which tests check with spirv_check.
+modules (pipelines: Pipelines) Span(Span(u32))
+Texture = struct { format: vulkan.Format, width: u32, height: u32, levels: Span(Span(u8)), wrap_s: vulkan.SamplerAddressMode, wrap_t: vulkan.SamplerAddressMode };
+Textures = struct { set: vulkan.DescriptorSet, images: Span(vulkan.Image), views: Span(vulkan.ImageView), samplers: Span(vulkan.Sampler) };
+textures (gpu: Gpu, pipelines: Pipelines, images: Span(Texture)) {IO} Result(Textures, Text)
+compile (gpu: Gpu, pipelines: Pipelines, program: Program, operators: Span(Operator), in_flight: usize) {IO} Result(Compiled, Text)
+submit (compiled: Compiled, frame: usize, params: Span(Tensor)) {IO} Result(unit, Text)
+outputs (compiled: Compiled, frame: usize) {IO} Span(Tensor)
+run (compiled: Compiled, params: Span(Tensor)) {IO} Result(Span(Tensor), Text)
+```
+
+```volute
+# bvh. R5, as built:
+Slot = struct { low: Vec3, link: u32, high: Vec3, count: u32 };
+Triangle = struct { a: Vec3, id: u32, b: Vec3, flags: u32, c: Vec3, unused: u32 };
+Ray = struct { origin: Vec3, t_min: f32, direction: Vec3, t_max: f32 };
+Hit = struct { t: f32, u: f32, v: f32, triangle: u32 };
+tested = the(u32, 1);          # a hit counts only where the cut does not hold
+single_sided = the(u32, 2);    # met only against (b - a) × (c - a)
+none = the(u32, 4294967295);
+Built = struct { slots: Span(u32), triangles: Span(u32) };
+built (positions: Span(f32), corners: Span(u32), flags: Span(u32)) Built
+Cut = Fn (triangle: u32, u: f32, v: f32) bool;   # whether a hit on a tested triangle does not count
+closest_here (tree: Built, ray: Ray, cut: Cut) Hit
+occluded_here (tree: Built, ray: Ray, cut: Cut) bool
+brute_closest (positions: Span(f32), corners: Span(u32), flags: Span(u32), ray: Ray, cut: Cut) Hit
+
+# B1: a tree as values, and the queries only a GPU answers.
+Tree = struct { slots: Flow(Slot), triangles: Flow(Triangle) };
+constant (tree: Built) Tree
+# `cut` has R5's polarity, as Cut and Shading.cut do; it reads the words of the inputs the query is given.
+Cutout = struct { name: Text, cut: Fn (hit: Rep(Hit), inputs: Span(Rep(Address(u32)))) {Sampling, Scope} Rep(bool) };
+plain = Cutout { name = "plain", cut = ... };
+closest (tree: Tree, rays: Flow(Ray), cutout: Cutout, inputs: Span(Value)) Flow(Hit)     # "bvh.closest.<name>"
+occluded (tree: Tree, rays: Flow(Ray), cutout: Cutout, inputs: Span(Value)) Flow(u32)    # "bvh.occluded.<name>"
+operators (cutout: Cutout, textures: graph_vulkan.Textures) Span(graph_vulkan.Operator)
+
+# B2: an LBVH built on the GPU (§5.3).
+grown (positions: Flow(Arr(f32, 3)), corners: Flow(Arr(u32, 3)), flags: Flow(u32)) Tree
+
+# The tracers of doc/shader.md: the walk (B1), queries (S5), pipelines (S6).
+Nodes = struct { slots: Address(Slot), triangles: Address(Triangle) };
+Shading (P: Type) = struct {
+  any: bool,
+  cut: Fn (hit: Rep(Hit), ray: Rep(Ray), sent: Rep(P)) {Sampling, Scope} Rep(bool),
+  hit: Fn (hit: Rep(Hit), ray: Rep(Ray), sent: Rep(P)) {Sampling, Scope} Rep(P),
+  missed: Fn (ray: Rep(Ray), sent: Rep(P)) {Scope} Rep(P),
+};
+Tracer (P: Type) = struct { traced: Fn (state: State, ray: Rep(Ray), sent: Rep(P)) {Scope} After(P) };
+trace [P: Type] (state: State, ray: Rep(Ray), sent: Rep(P)) {t: Tracer(P), Scope} After(P)
+# Installs level-0 Sampling for the shading it calls: its loops are not uniform.
+with_walk [P: Type, A: Type, E: Type] (nodes: Rep(Nodes), shading: Shading(P), action: Fn () {E | Tracer(P) | Scope} A) {E, Scope} A
+```
+
+```volute
+# svgf
+History = struct { color: Arr(f32, 3), moments: Arr(f32, 2), length: f32, position: Arr(f32, 3), normal: Arr(f32, 3), material: u32 };
+Guides = struct { position: vec.Vec3, normal: vec.Vec3, depth: Flow(f32), material: Flow(u32), hit: Flow(u32) };
+Filtered = struct { color: vec.Vec3, history: Flow(History) };
+filtered (illumination: vec.Vec3, guides: Guides, history: Flow(History), previous_view_projection: Flow(Arr(f32, 16)), fresh: Flow(u32)) Filtered
+```
+
+```volute
+# renderer
+Scene = struct {
+  vertices: Span(Vertex), triangles: Span(Arr(u32, 4)), materials: Span(Material), sky: Arr(f32, 3),
+  tree: bvh.Built,             # flagged tested and single-sided
+  opaque: Span(u32),           # opaque triangles in leaf order, 64 a cluster, padded with bvh.none
+  spheres: Span(Arr(f32, 4)),  # each cluster's bounding sphere
+  cards: Span(u32), sides: Sides,
+  textures: Span(Texture),     # slot 0 white, slot 1 a flat normal, then the materials' (§6.3)
+};
+Vertex = struct { position: Arr(f32, 3), normal: Arr(f32, 3), tangent: Arr(f32, 4), uv: Arr(f32, 2) };
+Material = struct { base_color: Arr(f32, 4), emissive: Arr(f32, 3), metallic: f32, roughness: f32, normal_scale: f32, cutoff: f32, textures: Arr(u32, 4) };
+Sides = struct { clusters: usize, cards: usize };     # how many are single-sided; they come first
+Texture = struct { format: TextureFormat, width: u32, height: u32, levels: Span(Span(u8)), wrap_s: gltf.Wrap, wrap_t: gltf.Wrap };
+TextureFormat = enum { Bc1Srgb, Bc3Srgb, Bc5 };
+scene (model: gltf.Model, sky: Arr(f32, 3)) Scene
+Constants = struct { vertices: Flow(Vertex), triangles: Flow(Arr(u32, 4)), materials: Flow(Material), sky: Flow(Arr(f32, 3)), tree: bvh.Tree, opaque: Flow(u32), spheres: Flow(Arr(f32, 4)), cards: Flow(u32), sides: Sides };
+constants (scene: Scene) Constants
+Settings = struct { width: usize, height: usize, bounces: usize, exposure: f32 };
+Camera = struct {
+  position: Arr(f32, 3), spread: f32, right: Arr(f32, 3), tan_half_width: f32,
+  up: Arr(f32, 3), tan_half_height: f32, forward: Arr(f32, 3), near: f32,
+  view_projection: Arr(f32, 16),
+};
+camera (eye: Arr(f32, 3), target: Arr(f32, 3), up: Arr(f32, 3), yfov: f32, settings: Settings) Camera
+camera_numbers (camera: Camera) Tensor
+Surface = struct {
+  position: Arr(f32, 3), hit: u32, geometric: Arr(f32, 3), roughness: f32,
+  normal: Arr(f32, 3), metallic: f32, albedo: Arr(f32, 3), material: u32,
+  emission: Arr(f32, 3), t: f32,
+};
+Bounce = struct { ray: bvh.Ray, throughput: Arr(f32, 3), radiance: Arr(f32, 3) };
+Frame = struct { picture: Flow(u32), radiance: Flow(Arr(f32, 3)), carried: Span(graph.Carry) };
+frame (scene: Scene, settings: Settings) Frame
+camera_rays (camera: Flow(Camera), settings: Settings) Flow(bvh.Ray)
+Sample = struct { direction: vec.Vec3, weight: vec.Vec3, pdf: Flow(f32) };
+sampled (surface: Flow(Surface), view: vec.Vec3, random: Arr(Flow(f32), 3)) Sample
+Incoming = struct { direction: vec.Vec3, throughput: vec.Vec3, radiance: vec.Vec3 };
+bounced (surface: Flow(Surface), incoming: Incoming, frame: Flow(u32), k: usize) Flow(Bounce)
+tonemapped (color: vec.Vec3, exposure: f32) Flow(u32)
+hits (scene: Constants, camera: Flow(Camera), order: Flow(u32), settings: Settings) Flow(bvh.Hit)
+surfaces (scene: Constants, rays: Flow(bvh.Ray), hits: Flow(bvh.Hit), spread: Flow(f32)) Flow(Surface)
+cards = bvh.Cutout { name = "cards", cut = ... };
+textures (gpu: graph_vulkan.Gpu, pipelines: graph_vulkan.Pipelines, scene: Scene) {IO} Result(graph_vulkan.Textures, Text)
+operators (textures: graph_vulkan.Textures) Span(graph_vulkan.Operator)
+compiled (gpu: graph_vulkan.Gpu, pipelines: graph_vulkan.Pipelines, scene: Scene, settings: Settings, in_flight: usize) {IO} Result(graph_vulkan.Compiled, Text)
+```
+
+`packages/renderer/app/frames.volute` runs as `frames SCENE COUNT [WIDTH HEIGHT]`, reads its arguments with `std.process.arguments`, and renders `frame_000.png` and on, two in flight, from the file's first camera or one framing the scene.
+
+## 3. What `graph` and `graph_vulkan` gain
+
+### 3.1 Numbers of every kind
+
+**Functions** are `shader`'s table, with any number of operands and a result kind that follows from them; GPU-undefined results are defined once (`doc/shader.md`). graph's `Function` is that table from G1b; G2 gives the front end §2's functions. A comparison gives a `u32` 1 or 0. `Select` holds `yes, no, condition`, so its slopes are the first two.
+
+**Exact float arithmetic.** The writer decorates `OpFAdd`, `OpFSub` and `OpFMul` `NoContraction` and declares `SignedZeroInfNanPreserve` for f32, so +, − and × agree with the host bit for bit, NaN, infinities and −0 included, except at denormals, which neither lavapipe nor the 5090 preserves and either may flush. Division, roots and transcendentals keep Vulkan's precision (§8.1).
+
+**On the host**, `graph.cpu` orders a step's element once with `shader.ordered` and works its nodes out at each place with `shader.evaluated`, one number per node, so a shared node is worked out once, as on a GPU.
+
+**`f16` and `bf16`** are the language's types from `halves` (H1), lowered to LLVM `half` and `bfloat`; H2 makes them kinds.
+- `Data` gains `F16` and `BF16`; buffers of them have 2-byte elements, loaded and stored as 16-bit integers (`storageBuffer16BitAccess`, `shaderInt16`).
+- A kernel works in f32: it widens what it loads and rounds every function's result to that function's kind, on both back ends, so a value means the same whether it has a buffer or not. f16 rounds by `OpFConvert` (`shaderFloat16`); bf16 by integer round-to-nearest-even, `(b + 0x7fff + ((b >> 16) & 1)) >> 16`, NaN kept as `0x7fc0`, so elementwise bf16 needs no extension. f32 has the precision for this to equal the narrow IEEE operation, so the back ends agree but where a GPU's `OpFConvert` does not round to nearest even: f16 within one unit there.
+- A fold of a 16-bit kind keeps its running value in f32 and rounds once, when it stores; its element is rounded as any value.
+- `matmul` of 16-bit operands widens them to f32 before it multiplies: `convert(T, sum(convert(F32, a) · convert(F32, b)))`. Each product is exact, the sum is f32's, and the conversion back is the one rounding (§3.12).
+- A struct may not mix 2- and 4-byte numbers; the program ends where such a flow is made.
+
+**The front end** gains §2's functions and `% & | ^ << >> ~` on integer flows (G2); `Op.Fill` becomes `Fill { bits: u32 }`.
+
+**Slopes.** Every function keeps `slopes`, one per operand; "none" is `span.empty()`, and an integer operand or result passes none.
+
+| Function | Slope of each operand from `adjoint` |
+| --- | --- |
+| `Add Sub Mul Div Neg Sqrt Exp Log Tanh` | as now |
+| `Sin`, `Cos` | `adjoint · cos(x)`; `−adjoint · sin(x)` |
+| `Pow(x, y)` | `adjoint · y · pow(x, y − 1)`; `adjoint · out · log(x)` where `x > 0`, else 0 |
+| `Min`, `Max` | to the operand chosen, by `select` on its condition |
+| `Abs` | `select(x ≥ 0, adjoint, −adjoint)` |
+| `Select` | `select(c, adjoint, 0)` to `yes`, `select(c, 0, adjoint)` to `no` |
+| `Floor`, comparisons, `Rem`, bits, `LeadingZeros`, `Bitcast`, integer `Convert` | none |
+| `Convert` between floats | the slope converted back |
+
+### 3.2 Kernels: worked out once, storing records, reading anywhere
+
+```volute
+Step = enum {
+  Kernel { filled: usize, grid: Span(usize), loads: Span(View), element: shader.Value, fold: Option(Folding) },
+  Custom { filled: Span(usize), op: Custom, inputs: Span(View) },
+};
+View = struct { buffer: usize, kind: Kind, offset: usize, dims: Span(usize), pitch: Span(usize) };
+```
+
+1. **A step's element is a value of `shader`**, worked out once at a place. Its leaves are `Input { slot }`, the same over coordinate values for a gather, and `Place { axis }`; graph_vulkan substitutes loads and coordinates, `graph.cpu` numbers.
+2. **Which values have buffers.** Sources (params, constants, states) do. Any other value has one only where something reads it as one: wanted, carried, an operator's input, a product's operand, gathered data, a fold, a pack, or a view no pitch can say. Every other value is worked out once in each step that uses it. This replaces today's `uses` rule and keeps BRDF sampling to one kernel a bounce instead of some forty. The rule for graph code: **pack what a stage makes into one record**, so later stages read its fields as views.
+3. **A view of a function is pushed into its operands** where it is made, so viewing a computed value makes no buffer; a field of a gather is a gather of the field; a field of a pack is a view of the pack's buffer, not the part, which would work the stage out again.
+4. **A step may store several words at a place**: `pack(T, parts)`, one part per number of `T`. Rays, guides, bounce records and SVGF levels are packs.
+5. **A load has coordinates**: at the place, or where a gather's `at` says, each clamped into its axis on host and GPU alike, read as signed, so `bvh.none` reads row 0, which code then selects away. `shifted` is a gather at a fixed offset.
+
+A fold stays its step's property; `Folder` gains `Min`; a fold works on every kind from its function's identity.
+
+**Values of no places** (`cards` of a scene without cards, `opaque` of one of cards alone, an empty sort) still have a buffer of one element that nothing reads, their views of extent 0, so Vulkan never sees size 0. A step of no places does nothing; graph_vulkan leaves out its dispatch and any copy of nothing. A fold over an empty axis gives its start; a gather from an axis of extent 0 is a fill of zeros, decided while building; a sort of 0 or 1 pairs is the pairs. An operator reads counts from `Bound.dims`, never a buffer's size.
+
+**Slopes of the new values.** `place`, `number`, `state` are sources: none (no slope passes between runs). A `pack` of one float kind gives each part its word's slope, and a `field` of it passes its slope to the parts that made its words. A view changing kind traps; `gather` and `shifted` trap until a scatter-add exists; customs trap; `min` shares as `max`; `matmul` is a multiply and a sum.
+
+**Dispatch** past 65535 workgroups is 2-D (c3ea09540), and `numbers_test` runs a step past that line; kernels built by `shader` and passes keep the rule. 1080p is 32,400 groups of 64.
+
+**SPIR-V.** From G1a, graph's kernels are compute stages of `shader`. A test that compiles a program checks every module through `graph_vulkan.modules(pipelines)` with `spirv_check` (C1).
+
+### 3.3 Structs of several kinds
+
+A struct of 4-byte numbers of several kinds (`Hit`, `Slot`, `Triangle`, `Material`, `Surface`, `History`) is a flow of `U32` words. `field` gives a view of the field's kind, `cast` between types of one size a view of another; neither copies. On the host, an output viewed as another kind is reinterpreted bit for bit; params and outputs of such structs are `Data.U32` words.
+
+### 3.4 Values given per run, and carried
+
+A camera is `graph.param(Camera, 0, [])`, stretched to every pixel by views of pitch 0; the frames since the last cut are `graph.param(u32, 1, [])`. `camera_numbers` lays a camera out in `Camera`'s field order, which a test checks against `reflect.of(Camera)`.
+
+**Carried** (G4): `graph.state(T, slot, dims)` is what the run before gave that slot's carry, zeros at first. `program.of(outputs, carried)` takes `Carry { state, next }` pairs; each `next` is a whole buffer, and a state and next of different shape or kind end the program. On the host `cpu.run` gives `Ran { outputs, state }`; on Vulkan each state is a buffer zeroed at compile, and the body's end copies each next into it. The host never writes state. The renderer carries the SVGF history (`state(svgf.History, 0, [H, W])`) and the camera before (`state(Camera, 1, [])`). History is unused where the frame number is 0, which the host sets at a cut.
+
+### 3.5 Buffers by address, and the push words
+
+`compile` makes every buffer with `SHADER_DEVICE_ADDRESS` usage from memory allocated with the device-address flag, asks each address once, and writes a **table**: for each slot, its address and its own count of words, an `Address(u32)`, written once at compile. A slot is the buffer's index in `Program.buffers`, always; pooling (V5) keeps it, and gives the entry the address of the memory it shares with its own count (§3.7), so a load past a value's end gives zero with or without pooling. No descriptor sets of buffers: lavapipe caps one at 128 MiB, and a 1080p `Surface` buffer is about 166 MB.
+
+Every step, kernel or pass, gets `Given = struct { table: Address(Address(u32)), words: Arr(u32, 60) }`:
+
+| Push word | What |
+| --- | --- |
+| 0 | the slot of the buffer filled, or of the first |
+| 1 | its number of places |
+| 2 … 2 + n − 1 | the slots of the n buffers it reads, in order |
+| after them | the slots of other buffers it fills, then a pass's own numbers |
+
+A kernel's shapes, offsets and pitches are constants of its shader; its slots come from push words, so steps differing only in buffers share a pipeline (`surfaces` and the walk, once each for all bounces). A pass's numbers past word 59 are an error. **One pipeline layout** (S2c), the texture set's layout and the 256 bytes, is owned by `Pipelines`, so a pipeline serves any program.
+
+**What `open` turns on** (K1), as per-feature structs, which R1 generated; the spec forbids mixing them with `Vulkan11/12/13Features` (VUID-VkDeviceCreateInfo-pNext-02830, pNext-06532). `open` picks the first device with every one:
+
+| Struct or list | Members |
+| --- | --- |
+| core `PhysicalDeviceFeatures` | `shaderInt64`, `shaderInt16`, `textureCompressionBC`, `geometryShader` (`PrimitiveId`), `fragmentStoresAndAtomics`, `shaderSampledImageArrayDynamicIndexing` |
+| `BufferDeviceAddressFeatures`; `DescriptorIndexingFeatures`; `ScalarBlockLayoutFeatures` | `bufferDeviceAddress`; `shaderSampledImageArrayNonUniformIndexing`; `scalarBlockLayout` |
+| `VulkanMemoryModelFeatures` | `vulkanMemoryModel`, `vulkanMemoryModelDeviceScope` |
+| `ShaderDemoteToHelperInvocationFeatures`; `SubgroupSizeControlFeatures` | `shaderDemoteToHelperInvocation`; `subgroupSizeControl`, `computeFullSubgroups` |
+| `DynamicRenderingFeatures`, `Synchronization2Features` | as now |
+| `16BitStorageFeatures`, `ShaderFloat16Int8Features` | `storageBuffer16BitAccess`, `shaderFloat16` |
+| `AccelerationStructureFeaturesKHR`, `RayQueryFeaturesKHR`, `RayTracingPipelineFeaturesKHR`, with `VK_KHR_deferred_host_operations`, `VK_KHR_acceleration_structure`, `VK_KHR_ray_query` and `VK_KHR_ray_tracing_pipeline` (picture.volute's `ray_extensions` and ray query) | `accelerationStructure`, `rayQuery`, `rayTracingPipeline`: only where the device lists them, since ray tracing is not required (§10.34) |
+| `CooperativeMatrixFeaturesKHR`, `ShaderBfloat16FeaturesKHR`, with their extensions | `cooperativeMatrix`; `shaderBFloat16Type`, `shaderBFloat16CooperativeMatrix`: only where the device lists them |
+
+Properties are asked where they are needed, never carried in `Gpu`: `SubgroupSizeControlProperties` for required sizes and local-size limits, `FloatControlsProperties` for `SignedZeroInfNanPreserve`, which `pipelines` requires (lavapipe 26.2.5 and the 5090 have it; neither preserves f32 denormals). Limits that bind, each an error naming it: push word 59; local size, subgroup rules, eight attachments, workgroup memory; more than 4096 textures, or a device below 4096 in `maxPerStageDescriptorSamplers`, `maxPerStageDescriptorSampledImages`, `maxDescriptorSetSamplers` or `maxDescriptorSetSampledImages`.
+
+### 3.6 Textures: the scene's set
+
+Textures are not graph values. `graph_vulkan.textures` (V2) makes a scene's at load: device-local images in `GENERAL` with their levels as mips, filled from one staging buffer; one sampler per pair of wrap modes, linear filtering and mips, `maxLod` unclamped. The set has one binding of 4096 `COMBINED_IMAGE_SAMPLER`s, for every stage: texture i at element i, white after, so every element is written and no partial binding, update-after-bind or extension of `DescriptorSetLayoutCreateInfo` is needed; its layout is every scene's. A shader clamps an index to 4095 and marks it `NonUniform`. It is written at load and dropped after the last frame reading it, so nothing changes in flight. The hits raster's card pipeline, `surfaces` and the walk with the cards' cutout bind it; kernels and other passes bind nothing; `compile` takes no textures. Images rendered into are an operator's own.
+
+### 3.7 Memory
+
+V3 moves what the GPU reads each frame to device-local memory, keeping host-visible memory for staging and readback; today params, constants and outputs are host-visible (e2e925f9c). `memory_for` takes flags in order of preference.
+
+| Buffer | Memory | Written | How many |
+| --- | --- | --- | --- |
+| `Const`, the table | device-local | once, from staging | one |
+| `Param` | device-local | each frame's upload | one |
+| `State` | device-local, zeroed by `cmd_fill_buffer` | the body's copy | one |
+| `Made` | device-local, pooled by liveness | its step | one |
+| params' staging | host-visible, coherent | the host | per flight |
+| readback | host-visible, coherent, cached where offered | each download | per flight |
+
+**Pooling** (V5): steps run in order with a barrier after each, so a made buffer whose last reader has run lends its memory to a later one of at most its size; outputs and carried nexts never lend. `compile` notes last readers and gives out memory first-fit. Each value keeps its slot, its entry holding the shared address and its own count. At 1080p a bounce makes about 380 MB, so four bounces hold some 1.5 GB without pooling.
+
+### 3.8 Frames in flight
+
+Made once: the layouts and pipelines (`Pipelines`); the textures, samplers and set (the scene); every buffer and the table (`Compiled`); operators' images; **the body**, one command buffer of every step and the state copies, recorded once with `SIMULTANEOUS_USE`. In each flight (frame `f` uses `f % in_flight`): params' staging, readback, an **upload** command buffer (barrier, staging → params), a **download** one (barrier, outputs → readback, barrier to host), and a fence made signalled.
+
+`compile` makes the buffers and table, submits a setup that copies constants and the table and zeroes states, records the body (operators make their pipelines through the cache), and makes the flights. `submit(compiled, frame, params)` waits for and resets its flight's fence, checks and writes the params, and submits `[upload, body, download]`. `outputs` waits and reads; read a frame's outputs before frame + `in_flight` is submitted. `run` is frame 0.
+
+**Where this departs from the brief**, which lists params, history, command buffers and descriptor sets as per-frame: history is made once, since each frame reads what the one before wrote; param buffers are made once, each flight staging into them in queue order; one table and the scene's one set; one body. These hold because every command buffer begins with a barrier from all before it (§3.9): flights overlap host and GPU, not two frames' GPU work. If frames ever overlap on the GPU, each flight gains its made and param buffers, a table and a body; states stay one, a semaphore ordering them.
+
+**The bridge rule** (R1): a fence given to a submit holds what the queue runs until the fence is reset; without one the queue holds it; an unsignalled fence waits before it is destroyed; `vkWaitForFences` waits with timeout 2^64 − 1.
+
+**A window, later**: a `window` package over GLFW; `open` takes extensions; each flight gains acquire and present semaphores and a copy of the picture into the acquired image, recorded once per swapchain image. A resize rebuilds and recompiles; the cache makes no pipeline twice.
+
+### 3.9 Recording and synchronization
+
+Every command buffer begins with a full barrier, from all commands and writes to all commands, reads and writes. The body: that barrier; for each step a kernel (bind, push `Given`, 2-D dispatch) or the operator's record, then a full barrier; then each carried next copied into its state. Copies of no bytes and steps of no places are left out everywhere. The barrier after every step is kept: correct, in one place, and frames are serial anyway; finer barriers change no interface. An operator records its own barriers between passes with `written_through`.
+
+### 3.10 Operators and passes
+
+```volute
+Operator = struct {
+  name: Text,
+  record: Fn (it: Recording, inputs: Span(Bound), filled: Span(Bound)) {IO} Result(Recording, Text),
+};
+Recording = struct { gpu: Gpu, commands: vulkan.CommandBuffer, pipelines: Pipelines, table: Address(Address(u32)) };
+Bound = struct { buffer: vulkan.Buffer, slot: u32, dims: Span(usize) };
+Pass = struct { shader: shader.Shader, own: Span(u32), places: usize };
+pass (name: Text, built: Fn (inputs: Span(Bound), filled: Span(Bound)) Pass) Operator
+dispatched (it: Recording, pass: Pass, inputs: Span(Bound), filled: Span(Bound)) {IO} Result(Recording, Text)
+written_through (commands: vulkan.CommandBuffer) {IO} unit
+```
+
+`compile` calls each step's operator once, in order, as it records. A pipeline is made on a cache miss. The hits raster makes its two graphics pipelines through the cache and its attachments as it records; the body holds them. `graph_vulkan.raster` becomes an operator of this form in V1, keeping `Drawing(V)`; S3 changes `Drawing(V)`, which holds SPIR-V words, into `Drawing(C, V)`, which holds stage functions. Its image helpers are exported when `renderer.hits` needs them. `dispatched` with 0 places records nothing.
+
+**Several values from one operator** (G3c): `graph.customs(op, inputs, made)` gives an `Op.Output { index }` per value, one buffer each, all in the step's `filled`. Scratch is more values the front end drops, so operators never allocate. The sort needs it first.
+
+### 3.11 Sorting: radix passes
+
+```volute
+Sorted = struct { keys: Flow(u32), values: Flow(u32) };
+by_key (keys: Flow(u32), values: Flow(u32)) Sorted     # stable; 0 or 1 pairs are themselves
+operators () Span(Operator)
+```
+
+`graph_vulkan.sort` (V4) is an LSD radix sort of four 8-bit digits. Each digit is three kinds of step, passes of 256 invocations a workgroup: a **histogram** by workgroup atomics, its counts digit-major; an exclusive **scan** of them (2⌈log₂₅₆ c⌉ − 1 passes for c counts); a stable **scatter**, ordering each workgroup's pairs by eight one-bit splits, each a workgroup scan, and filling keys and values. Up to 256 pairs take 12 steps; up to 65,536, 20; up to 2^24, 28. The renderer's clusters take 20 steps up to 65,536 clusters, four million opaque triangles; Sponza has about 4,100. Passes, not graph values: the user framed sorting as an operator of several passes; it needs workgroup memory and atomics; it is O(n) with a handful of pipelines, where a bitonic network of graph values was O(n log² n) with 78 kernels for 4096 keys. A host program that runs it gets `graph.cpu`'s error for a custom step.
+
+### 3.12 Matrix products and cooperative matrices
+
+`matmul [T] (a, b)` stays a reshape, a multiply and a sum, lowering to one folded step: `a` is `[..., m, k]`, `b` `[..., k, n]`, batch axes stretched; its slopes are `grad`'s. For `F16` and `BF16` it widens its operands: `convert(T, sum(convert(F32, a) · convert(F32, b)))`. Products of 16-bit numbers are exact in f32, the sum runs in f32 in order of `k`, and the conversion back is the one rounding, a map worked out in whatever step uses it. `F32`, `I32` and `U32` sum in `T` in order of `k`; integers wrap. The host does exactly this, and the general kernel, the folded step with `NoContraction`, agrees bit for bit on f32, i32, u32 and bf16 outside f32's denormals.
+
+**Cooperative matrices** (H3). For a folded f32 sum whose element is the product of two widened loads of `F16` or `BF16`, graph_vulkan asks `get_physical_device_cooperative_matrix_properties_khr` for an entry with A and B of that kind, C and the result `F32`, Subgroup scope and no saturation, and takes the largest shape on `shader`'s menu it lists: 16×16×16 on the 5090 for f16 and bf16; 8×8×8 for f16 on this machine's lavapipe (Mesa 26.2.5, which has no bf16 entry; lavapipe first has the extension in 26.0). bf16 also needs `shaderBFloat16CooperativeMatrix`. f16 accumulators would change the meaning and are not taken; no device offers f32 inputs. The choice is `tile_for(gpu, kind) Option(Shape)`, which the test calls too.
+
+The kernel is `doc/shader.md`'s: four subgroups two by two, each two by two tiles, a block of 4Mt × 4Nt per workgroup, X size four subgroups; dispatch `(⌈N / 4Nt⌉, ⌈M / 4Mt⌉, batch)`, the batch read from `Invocation.group[2]`. Each step of Kt: every invocation stages its share of A and B into one workgroup array through the operands' views, zero outside M, N and K; a barrier (`0x6108`, puts `NonPrivatePointer`); two tile loads of each operand and four multiply-adds; a barrier. After the loop the accumulators go to a workgroup array of f32, and each invocation writes its share of the block into the fold's f32 buffer, guarded by `m < M` and `n < N`. Nothing is a matrix in a storage buffer, so alignment and `cooperativeMatrixRobustBufferAccess` (false on NVIDIA) do not matter and any shape takes tiles. At 16×16×16 in f16: 4 KiB staging and 16 KiB of block, against lavapipe's 32 KiB.
+
+### 3.13 What the Vulkan binding gains
+
+Entries in the generator's lists, then `bazelisk run //packages/vulkan:generate`.
+
+**R1** (`vulkan-additions`), as built: `bound` gains `vkCmdPushConstants`, `vkCmdFillBuffer`, `vkCmdSetCullMode`, `vkCreateFence`, `vkWaitForFences`, `vkResetFences`, `vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR` (also `pure`); `chained` gains the descriptor indexing, scalar block layout, 16-bit storage, float16/int8, memory model, cooperative matrix and bfloat16 features and `VkPhysicalDeviceSubgroupProperties`; the bridge gains the fence rule and `volute_vk__held_by`, which `fences_test` declares itself. `doc/vulkan.md` counts 64 commands, 115 records and 19 extending structs. Before R1: device addresses, `MemoryAllocateFlagsInfo`, acceleration structures, ray-tracing pipelines, `vkCreateSampler`, core features.
+
+**K1** (`vulkan-features`) adds to `chained` `VkPhysicalDeviceShaderDemoteToHelperInvocationFeatures`, `VkPhysicalDeviceSubgroupSizeControlFeatures`, `VkPhysicalDeviceSubgroupSizeControlProperties`, `VkPhysicalDeviceFloatControlsProperties`, `VkPhysicalDeviceRayQueryFeaturesKHR` and `VkPipelineShaderStageRequiredSubgroupSizeCreateInfo`. The last extends a stage's create info, so `PipelineShaderStageCreateInfo` gains `next`, which graph_vulkan and the apps set to `vulkan.absent()`. `open` enables §3.5's extensions. Nothing extends `DescriptorSetLayoutCreateInfo`.
+
+**S5** adds `vkGetAccelerationStructureDeviceAddressKHR` to `bound`. **H2** adds `"f16"` and `"bf16"` to `memory_scalars`, as C's `_Float16` and `__bf16`. Push constants are `bytes_of(given)` (L1) as `Span(u8)`.
+
+## 4. The graph of one frame
+
+`H × W` pixels; `B` bounces (4, 2 in CI); `C` clusters of 64; `K` cards.
+
+| # | Value | Type and shape | Made by |
+| --- | --- | --- | --- |
+| 1 | `camera` | `Flow(Camera)` [] | param 0 |
+| 2 | `frame` | `Flow(u32)` [] | param 1 |
+| 3 | `before` | `Flow(Camera)` [] | state 1; next `camera` |
+| 4 | `history` | `Flow(svgf.History)` [H, W] | state 0; next #20 |
+| 5 | scene | [V], [T], [M], [], tree, [64C], [C], [K] | constants; textures in the set |
+| 6 | `keys` | `Flow(u32)` [C] | graph values: `group << 31 \| bits(max(0, ‖eye − centre‖ − radius))` |
+| 7 | `order` | `Flow(u32)` [C] | `sort.by_key(keys, place).values` (P5; before it, leaf order) |
+| 8 | `hits₀` | `Flow(bvh.Hit)` [H, W] | **pass** `renderer.hits` |
+| 9 | `rays₀` | `Flow(bvh.Ray)` [H, W] | graph values, a pack |
+| 10 | `surface₀` | `Flow(Surface)` [H, W] | **pass** `renderer.surfaces`, `spread` = `camera.spread` |
+| 11ₖ | `path_k` | `Flow(Bounce)` [H, W] | graph values, one kernel |
+| 12ₖ | `rays_{k+1}` | `Flow(bvh.Ray)` [H, W] | `field(path_k, "ray")` copied whole |
+| 13ₖ | `hits_{k+1}` | `Flow(bvh.Hit)` [H, W] | **pass** `bvh.closest.cards` |
+| 14ₖ | `surface_{k+1}` | `Flow(Surface)` [H, W] | **pass** `renderer.surfaces`, `spread` = 0 |
+| 15 | `illumination` | [H, W] | graph values: demodulated |
+| 16–19 | guides, temporal, variance, `level₁ … level₅` | packs [H, W, …] | graph values (§4.6) |
+| 20 | `history′` | [H, W] | graph values, a pack |
+| 21 | `picture` | `Flow(u32)` [H, W] | graph values: tonemapped RGBA8. **The output.** |
+
+About 3B + 12 kernels, 2B + 2 pass steps, and 20 sort steps. C, K and the texture count may be 0: such flows still have a buffer (§3.2), their draws are left out, and the set holds white.
+
+```volute
+frame (it: Scene, settings: Settings) Frame = (
+  scene = constants(it);
+  camera = graph.param(Camera, 0, span.empty());
+  index = graph.param(u32, 1, span.empty());
+  before = graph.state(Camera, 1, span.empty());
+  history = graph.state(svgf.History, 0, array.span([settings.height, settings.width]));
+  rays = camera_rays(camera, settings);
+  first = surfaces(scene, rays, hits(scene, camera, front_to_back(scene, camera), settings), graph.field(f32, camera, "spread"));
+  paths = traced_paths(scene, settings, index, first, rays);
+  filtered = svgf.filtered(
+    demodulated(paths, first),
+    guides(first),
+    history,
+    graph.field(Arr(f32, 16), before, "view_projection"),
+    graph.eq(index, graph.number(the(u32, 0))),
+  );
+  Frame {
+    picture = tonemapped(remodulated(filtered.color, first), settings.exposure),
+    radiance = vec.packed(paths.radiance),
+    carried = array.span([graph.carry(history, filtered.history), graph.carry(before, camera)]),
+  }
+);
+```
+
+### 4.1 The camera and camera rays (graph values)
+
+`Camera` is 32 f32 words from eye, target, up and `yfov`. `spread = 2 tan(yfov / 2) / height`. `view_projection` is column-major, reverse Z with an infinite far plane, y flipped for Vulkan: depth is `near / −z_view`, cleared to 0, compared `GREATER`. A ray goes through its pixel's centre, row 0 at the top: direction `normalize(forward + ((x + ½)/W · 2 − 1) · tan_half_width · right − ((y + ½)/H · 2 − 1) · tan_half_height · up)`, origin `position`, `t_min` 0, `t_max` ∞, `x` and `y` from `graph.place`.
+
+### 4.2 `renderer.hits`: closest hits by rasterization (a pass)
+
+Inputs in push order: `vertices`, `triangles`, `materials`, `camera`, `opaque`, `order`, `cards`; it fills `[H, W, 4]` words; its own numbers are `sides.clusters` and `sides.cards`. Two graphics pipelines through the cache, each without vertex input state, one `R32G32B32A32_UINT` target, `D32_SFLOAT` depth `GREATER` with writes, and dynamic cull mode: **opaque**, which never demotes; **card**, whose `kept` is `opaque_at` at the derivatives' level, binding the scene's set. `front_face` is chosen for the y flip; `hits_test` checks it from both sides.
+
+Recording makes an H × W colour attachment cleared to `(bits of ∞, 0, 0, bvh.none)` and depth cleared to 0; C and K come from `Bound.dims`. One rendering: the opaque pipeline culling back faces draws `sides.clusters · 192` vertices, then culling none `(C − sides.clusters) · 192` from first vertex `sides.clusters · 192`; the card pipeline and the set, likewise with `sides.cards · 3`; a draw of none is left out. Then the image is copied into the filled buffer.
+
+**Vertices are pulled.** `Vertex.index` is Vulkan's `VertexIndex`, which for draws without indices starts at the draw's `firstVertex`, so the second and fourth draws continue the ranks of the first and third. Opaque: `rank = index / 192`, `triangle = opaque[order[rank] · 64 + index % 192 / 3]`; cards: `triangle = cards[index / 3]`. The corner is `triangles[triangle][index % 3]`, placed by `view_projection`; a padding triangle (`bvh.none`) is placed at `(0, 0, 0, 1)` and covers nothing. Varyings: the triangle, flat, so no `PrimitiveId`; `bary`, (0, 0), (1, 0), (0, 1) at corners 0, 1, 2; the world position; for cards the uv.
+
+**Fragments** give `(bits of length(world − camera.position), bits of bary.x, bits of bary.y, triangle)`, four `u32`s; perspective-correct interpolation gives `bvh.Hit`'s barycentrics. The card shader keeps the pixel where `opaque_at(material, uv)` holds; the walk's cutout is the same function at level 0.
+
+**Front to back** (P5). `opaque` holds opaque triangles in the tree's leaf order, split stably into single- and double-sided, cut into clusters of 64. A key is the eye's distance to the cluster's sphere as f32 bits, sidedness in bit 31. The depth test, not the sort, makes the result right ("correctness does not depend on sorting"); the sort lets early depth rejection skip shading.
+
+### 4.3 `renderer.surfaces`: one shading path (a pass)
+
+Inputs: `vertices`, `triangles`, `materials`, `sky`, `rays`, `hits`, `spread`; it fills `[N, 20]` words, one invocation a ray, binding the set. Records (scalar): `Vertex` 12 words; `triangles[i]` 4 (corners, material); `Material` 15 (a card's cutoff is above 0); `Surface` 20.
+
+A miss gives `hit = 0` and the sky as emission. A hit: fetch the corners; `position = a + u(b − a) + v(c − a)`, exactly on the triangle; geometric normal `normalize(cross(b − a, c − a))` turned against the ray; the shading normal interpolated and turned likewise, normal-mapped in the interpolated tangent frame from the texture's x and y with `z = sqrt(1 − x² − y²)`, x and y scaled by `normal_scale`, then clamped into the view's hemisphere as enlighten's `clamp_shading_to_surface`. Textures are sampled at a ray-cone LOD (Akenine-Möller et al. 2019): width `t · spread`, LOD `0.5 log2(texel area / world area) + log2(width / |n_g · d|)`, clamped at 0; a `spread` of 0 reads level 0. Roughness is `max(roughness, 0.04)`; albedo the factor times the sRGB texture; roughness and metallic their factors times the texture's R and G (§6.3); emission the factor times its texture; `t` the hit's.
+
+### 4.4 Tracing a bounce: `bvh.closest` with the cards' cutout (a pass)
+
+`bvh.closest(scene.tree, rays, renderer.cards, [vertices, triangles, materials])`. `renderer.cards` cuts where `!opaque_at(material, uv)` at level 0, reading `triangles[hit.triangle]` and its corners' uvs through its inputs' words and interpolating `(1 − u − v) uv₀ + u uv₁ + v uv₂`. `bvh.operators(renderer.cards, textures)` builds the passes for `bvh.closest.cards` and `bvh.occluded.cards`, the cutout's inputs at push words 5 to 7. Only tested triangles, the cards, are asked.
+
+### 4.5 BRDF sampling, roulette and the bounce record (graph values)
+
+enlighten's `brdf.glsl` on `Vec3`s of flows: `α = max(r², 1e−4)`, `f0 = mix(0.04, albedo, metallic)`, Schlick `F`, GGX `D`, Smith `G1` and `G = G1(v) G1(l)`, `f = (1 − F)(1 − metallic) albedo / π + D G F / (4 (n·v)(n·l))`; lobe choice `p_spec = clamp(lum(f0) / (lum(albedo)(1 − metallic) + lum(f0)), 0.05, 0.95)`; pdf `(1 − p_spec)(n·l)/π + p_spec D G1(v) / (4 n·v)`. Where `u₀ < p_spec`, `h` is a visible GGX normal by spherical caps (Dupuy and Benyoub 2023) and `l = reflect(−v, h)`; else `l` is cosine-distributed; the frame is Duff et al. 2017's. `weight = f (n·l) / pdf`, 0 where `n·l`, `n_g·l`, `n·v` or `pdf` is not positive or the weight is not finite, by `select`.
+
+**Random numbers** are PCG hashes (Jarzynski and Olano 2020) in u32 graph values: `pcg(x)`: `s = x·747796405 + 2891336453`, `w = ((s >> ((s >> 28) + 4)) ^ s)·277803737`, `(w >> 22) ^ w`; `seed = pcg(x + y·W + frame·9781)`; `u(k, d) = unit(pcg(seed ^ pcg(4k + d + 1)))`, `unit(x) = f32(x >> 8) · 2⁻²⁴`; bounce k uses dimensions 0 to 3.
+
+**Each bounce is one kernel**, a pack `path_k`, reading `surface_k` and the record before (for k = 0 the camera's rays, throughput 1, radiance 0): `radiance_k = radiance_{k−1} + throughput_{k−1} ⊙ emission_k`; a BRDF sample toward `v = −direction_{k−1}`; from k = 2 roulette with `survival = clamp(max(throughput ⊙ weight), 0.05, 0.95)`; `throughput_k = throughput ⊙ weight / survival`, or 0 at a miss, a zero weight or roulette; the next ray from `position + geometric · max(1e−4, maxabs(position) · 2e−6)` along `l`, its `t_max` 0 where the path ended. The last surface adds `throughput_{B−1} ⊙ emission_B`. **Demodulation**: `illumination = (radiance − emission₀) / max(albedo₀, 0.001)` where the first ray hit, else 0.
+
+### 4.6 SVGF (graph values, `svgf`)
+
+Schied et al. 2017, with enlighten's choices: (1) guides: position, shading normal, depth, material, hit; (2) reprojection by the last view-projection, four bilinear history taps, each counting where in the image, of the same material, `n · n′ ≥ 0.9` and `|position − position′| ≤ 0.01 · max(depth, 1)`, renormalized, length 0 where none counts or `fresh`; (3) `length′ = min(length + 1, 32)`, `α = max(0.2, 1 / length′)`, colour and luminance moments mixed by α; (4) variance `max(0, μ₂ − μ₁²)`, or a 7×7 estimate while `length′ < 4`; (5) five à-trous levels at steps 1 to 16, each a pack over 25 `shifted` taps with B3 weights, one kernel each: `w_z = exp(−|z_p − z_q| / (|∇z_p · (p − q)| + ε))` with ∇z by central differences, `w_n = max(0, n_p · n_q)^128` by seven squarings, `w_l = exp(−|l_p − l_q| / (4 sqrt(g₃ₓ₃(Var)) + ε))` with the 3×3 prefilter enlighten left out, outside taps and sky weighing 0, variance as `Σ h²w² Var / (Σ hw)²`; (6) level 1, the moments, length and guides become the history; (7) `color = level₅ · albedo₀ + emission₀`, or the sky. No history clamp: reprojection is exact in still scenes.
+
+### 4.7 Tonemapping (graph values)
+
+Exposure, then Khronos PBR Neutral, then the sRGB transfer function, then each channel to 8 bits in `r | g << 8 | b << 16 | 255 << 24`: integer arithmetic in the kernel, a quarter of float readback. The host writes a PNG.
+
+## 5. `bvh`
+
+### 5.1 Layout (R5, as built)
+
+A node is two slots, each with its child's box (Aila and Laine), so one load tests both children: snail's `BvhSlot`.
+
+| Record | Bytes | Meaning |
+| --- | --- | --- |
+| `Slot` | 32 | `count == 0`: the node `link`, slots `2·link`, `2·link + 1`; `count > 0`: a leaf of `count` triangles from `link`; an empty slot has `low` above `high` |
+| `Triangle` | 48 | world corners in the scene's order; `id` the scene's index; `flags` |
+| `Ray` | 32 | |
+| `Hit` | 16 | `triangle == none`, `t = t_max` on a miss |
+
+The root is node 0; one leaf's worth is node 0 with one empty slot; no triangles, two empty slots. Triangles are in leaf order with `id` naming the original. Both builders keep the scene's corner order and traversal writes `id`, so `u`, `v` mean what the raster's `bary` means. No instances: one level, still scenes. `built_test` checks the sizes 32, 48, 32, 16.
+
+### 5.2 The CPU builder and the host walks (R5, as built)
+
+Binned SAH (Wald 2007): 16 bins per axis over the middles' box; split cost `1 + (A_L N_L + A_R N_R) / A`, leaf `N`; a leaf at 48 levels or at most 4 triangles where splitting costs no less; coincident middles halved by index. The renderer flags card triangles `tested` and those of single-sided materials `single_sided`. The host walks recurse nearer-first, test with Woop, Benthin and Wald's watertight test (2013), widen box exits and the best hit by 1.0000004 (Ize 2013), keep the highest triangle of hits as near, fail box tests on NaN, and take a `Cut`; `brute_closest` checks them.
+
+### 5.3 The GPU builder: an LBVH (B2)
+
+Karras 2012: (1) triangle boxes and centroids, graph values; (2) scene bounds by two-level `min`/`max` folds; (3) 30-bit Morton codes, each axis spread by `(x | x << 16) & 0x030000FF`, `<< 8` and `0x0300F00F`, `<< 4` and `0x030C30C3`, `<< 2` and `0x09249249`; (4) `sort.by_key`, stable; (5) **topology**, a pass per inner node: `δ(i, j)` is `clz(kᵢ ^ kⱼ)`, or `32 + clz(i ^ j)` for equal codes, −1 outside; direction by `δ`; exponential and binary searches as `loop`s; links, counts, parents and which slot; (6) **refit** (Apetrei 2014), a pass per leaf: write the box into the parent's slot, add to its counter by a device-scope atomic (`0x6048`, `NonPrivatePointer`, `vulkanMemoryModelDeviceScope`); the second to arrive unions both slots and climbs; counters zeroed by `cmd_fill_buffer`; no invocation waits; (7) triangles gathered into leaf order. A tree of 0 or 1 triangles is constant. Depth is at most 30 + ⌈log₂ T⌉. Cost: about 10 kernels, the sort, two passes. The LBVH traces worse than SAH (snail: 4.4× slower at Hyde Street), so still scenes build on the CPU.
+
+### 5.4 Traversal (a pass, B1)
+
+`doc/shader.md`'s walk, one invocation a ray: a 64-entry stack in registers; both slots slab-tested against the inverse direction within `[t_min, best_t]`, exits widened; leaves tested in an inner loop by the watertight test in the host walk's order of operations; a candidate counting where `t_min < t < best_t`, the triangle not `single_sided` or met against its normal, and not `tested` or `cut` not holding; the highest triangle of ties; `t_max ≤ t_min` a miss; the hit `(t, u, v, id)`. Occlusion stops at the first hit and writes 1 or 0. Push words: 0 the filled buffer, 1 the rays' count, 2 to 4 slots, triangles, rays, the cutout's inputs from 5.
+
+The pass is `with_walk` in a compute stage: closest's shading is a `Shading(Hit)` whose `cut` is the cutout's, whose `hit` gives the hit and `missed` a miss; occluded's a `Shading(u32)` with `any`. So the frame's walk and a shader's traced rays are one walk, built once per cutout by `bvh.operators`. One polarity serves the package: `Cut`, `Cutout.cut` and `Shading.cut` are each true where a hit on a tested triangle does not count.
+
+**Tracers.** Queries (S5) and pipelines (S6) trace an acceleration structure of the same triangles as four instances, one per pair of sidedness and testing, each of one geometry, the custom index the group's start in a table of scene indices; only the tested geometry is not `OPAQUE`. Vulkan's default facing already matches glTF and R5's `single_sided`, so no instance flips it (§10.32). The frame uses neither.
+
+**Precision.** A GPU may divide otherwise (2.5 units), so tests compare ids by agreement and `t` to relative 1e−5 where ids agree.
+
+## 6. JSON, glTF and BCn
+
+### 6.1 `json` (R2)
+
+A recursive-descent reader over bytes, as `xml` is: every RFC 8259 value, all escapes, surrogate pairs as UTF-8 and a lone one as U+FFFD. It checks RFC 8259's number grammar itself and refuses `+1`, `01`, `.5`, `1.`, `inf`, `0x10`, then hands the bytes to `std.text.parse_f64`, which checks a looser grammar and calls the runtime's `volute_parse_f64` (`__mingw_strtod` on Windows, `strtod` elsewhere, both correctly rounded), the locale's decimal point put in. It refuses trailing bytes and nesting past 128; of two members with one name the first stands; errors say "at byte N". Sponza's 167 KB reads in about 2 ms.
+
+### 6.2 `gltf` (R3)
+
+Reads `.glb` (version 2) and `.gltf` with file or base64 `data:` buffers; PNG and JPEG images by uri or buffer view; accessors of every component type, normalized or not, with offsets and strides; indices of `u8`, `u16`, `u32` or none; the default scene's nodes by matrix or TRS, normals by the inverse transpose, tangents with `w` kept, mirrored nodes rewound; metallic-roughness, normal with scale, emissive with its strength, `alphaMode` and cutoff, `doubleSided`; wrap modes; perspective cameras. `gltf.space` makes flat normals, Lengyel tangents (the spec says *should* use MikkTSpace), zero uvs and the default material. It refuses sparse accessors, accessors without views, required extensions other than emissive strength, non-triangle modes, other image types, out-of-buffer views, stride 0, indices past the vertices, node cycles and GLB other than 2; it ignores occlusion, vertex colours, other uv sets, texture transforms, animation, skins, morphs and lights. `BLEND` is drawn as `MASK` at 0.5 by `renderer.scene`. Fixtures: Box.glb and BoxTextured (glTF-Sample-Assets at 6927e3f, CC BY 4.0, notices beside them), `models/quads.gltf` written by `models/quads.py`, and `models/refused/`.
+
+### 6.3 Textures: channels, mips, coverage, BCn
+
+| Slot or use | Channels | Mips | Format |
+| --- | --- | --- | --- |
+| 0: white | RGBA 1×1 | none | `BC1_RGB_SRGB` |
+| 1: a flat normal | (128, 128) 1×1 | none | `BC5_UNORM` |
+| Base colour, opaque | RGB | sRGB-correct | `BC1_RGB_SRGB` |
+| Base colour, card | RGBA | sRGB colour, linear alpha scaled to keep level 0's coverage (Castaño 2010) | `BC3_SRGB` |
+| Metallic-roughness | the file's G and B into R and G | linear | `BC5_UNORM` |
+| Normal | X and Y; `z = sqrt(1 − x² − y²)` in the shader | linear, renormalized | `BC5_UNORM` |
+| Emissive | RGB | sRGB | `BC1_RGB_SRGB` |
+
+A material without a texture names slot 0, or slot 1 with `normal_scale` 0, so `surfaces` has no case for a missing texture. In the metallic-roughness texture R is roughness and G metallic. **stb_dxt** (v1.12) is built in R4: `stb.BUILD` gains `stb_dxt.h` and `stb_image_resize2.h`; `images` gains `halved`, `mipmapped`, `picked`, `coverage`, `with_coverage`; `bcn/encoders.c` calls stb_dxt's block encoders (`STB_DXT_HIGHQUAL`) behind `volute_bcn__encoded`, in C11 with `-ffp-contract=off`. Every level is encoded down to 1×1. BC7 would bring the first C++ source (§10.18).
+
+## 7. CI
+
+From C1 the x86_64 Linux job finds GPU tests by tag and runs them on Ubuntu's Mesa under the validation layer:
+
+```yaml
+      # Every test tagged `gpu`, on Mesa's lavapipe, under the Khronos
+      # validation layer. Ubuntu's Mesa 25.2.8 has what they need.
+      - name: Test on lavapipe
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libvulkan1 mesa-vulkan-drivers vulkan-tools vulkan-validationlayers
+          vulkaninfo --summary
+          bazelisk test --local_test_jobs=1 --test_env=VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation \
+            $(bazelisk query 'attr(tags, "\bgpu\b", tests(//...))')
+```
+
+H3 adds, after it:
+
+```yaml
+      # Cooperative matrices: lavapipe has VK_KHR_cooperative_matrix from Mesa
+      # 26.0. Only cooperative_test runs on the PPA's Mesa.
+      - name: Test cooperative matrices on a newer lavapipe
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          if sudo add-apt-repository --yes ppa:kisak/kisak-mesa \
+              && sudo apt-get update \
+              && sudo apt-get install --yes --only-upgrade mesa-vulkan-drivers \
+              && vulkaninfo | grep -q VK_KHR_cooperative_matrix; then
+            vulkaninfo --summary
+            bazelisk test //packages/graph_vulkan:cooperative_test
+          else
+            echo "::warning title=cooperative_test was not run::no lavapipe with VK_KHR_cooperative_matrix"
+            echo "cooperative_test was not run: no lavapipe with VK_KHR_cooperative_matrix" >> "$GITHUB_STEP_SUMMARY"
+          fi
+```
+
+- **Tags.** A test that needs a driver, or builds SPIRV-Tools through `spirv_check`, is `["manual", "gpu"]`. `bazel query` sees `manual` targets, `bazelisk test //...` does not, so no list is kept in `ci.yml`, and the other runners never build SPIRV-Tools. C1 tags the existing GPU tests and `fences_test`, and replaces AGENTS.md's list of them with the query. A test that needs ray tracing is also tagged `rays`, and CI runs those only where `vulkaninfo` lists the extensions, as it runs the traced picture today: ray tracing is not required (§10.34).
+- **The layer** is Ubuntu's 1.3.275; any message fails a test. A message about what is not wrong is muted by its VUID (§10.24).
+- **The cooperative test** is `["manual", "cooperative"]` and runs only in H3's step, gated on the PPA and the extension (which covers lavapipe's AVX2 need). A skip is a warning on the checks and a line in the run's summary; H3 is done only once the test has run there.
+- **Time.** Tests run one at a time (`--local_test_jobs=1`), since llvmpipe takes every core. A GPU test should take at most 15 s on CI; one past 30 s gets a smaller scene or `timeout = "moderate"` (§8.1). About 30 GPU tests make the step some 5 to 10 minutes, plus minutes for SPIRV-Tools when the cache is evicted (§10.25). The job's cap is 45 minutes and its slowest run today 11.5; if it nears 30, the lavapipe step moves to a job of its own, beside the others.
+- **Mesa.** Ubuntu's 25.2.8 has device addresses, descriptor indexing, scalar layout, 16-bit storage, `shaderFloat16`, BC formats, dynamic rendering, synchronization2, ray query, acceleration structures and ray-tracing pipelines. The PPA's is unverified, so the step tests for the extension, not a version. Nix's lavapipe cannot load into a noble process (glibc).
+- **SPIRV-Tools** comes from the BCR (`spirv_tools` 2026.1 to 2026.3) and builds with `-Werror` under the hermetic clang, on the Linux runner only (§10.8).
+
+## 8. Tests
+
+### 8.1 How pictures are checked without flaky comparisons
+
+- No image is compared across drivers in CI (CI's lavapipe on LLVM 20, this machine's on LLVM 21, NVIDIA).
+- Exact checks are of words: ids, hit or miss, counts, keys, RGBA8 where the input is exact.
+- +, −, ×, integer functions, comparisons, `select`, conversions and bitcasts agree with the host bit for bit, by `NoContraction` and `SignedZeroInfNanPreserve`, with numbers kept out of f32's denormal range, which neither device preserves. Division is allowed 3 units in the last place (Vulkan's 2.5); square roots 5, since Vulkan derives them from `inversesqrt` (2 units) and a division; lengths and normalizations 8, which add a dot product. Transcendentals keep `agree(…, 0.001)`.
+- Statistical checks compare means and variances over regions with host values from the same graph code, printed as thresholded facts.
+- Tests print words, counts or rounded numbers, never raw floats, and nothing on stderr. Pixels are chosen inside triangles.
+- Every module a test builds passes `spirv_check`, through `graph_vulkan.modules` where graph_vulkan built it; every GPU test runs under the layer.
+- Locally only: goldens by PSNR ≥ 40 dB against a 4096-frame host reference; timings on the 5090.
+
+**Calibrate first** on this machine's lavapipe, which matches CI's features within about 2× its speed; pipeline creation is expected to dominate. On NixOS: `--test_env=LD_LIBRARY_PATH=<vulkan-loader>/lib`, and `VK_DRIVER_FILES=<mesa>/share/vulkan/icd.d/lvp_icd.x86_64.json` for lavapipe. **Timeouts**: `volute_test` is `small` (60 s); a test past 30 s here gets `timeout = "moderate"` or a smaller scene (`cornell_test` and `grown_test` may). New Vulkan code is also run by hand, as the binary, on the 5090 and this lavapipe with `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` and `VK_LAYER_VALIDATE_SYNC=1`, printing nothing; here the layer loads only that way.
+
+### 8.2 What each package tests
+
+| Package | On the host (all four runners) | On lavapipe (`gpu`) | Locally |
+| --- | --- | --- | --- |
+| `std` | `std_text/03` (R2): `parse_f64` exact on integers, exponents, `+8`, `1.`, `.5`, `-0`, extremes and a tie, refusing `1x`, spaces, `inf`, `nan`, `0x1p3`, empty, `-`, `.`, `1e`, `1e+`, `--1`. `std_process/01` (R6): `one`, `two words`, `ünïcødé` | — | — |
+| `json` | `read_test`: every kind, escapes, surrogates, order, a glTF's JSON. `refused_test`: RFC-refused numbers and 25 malformed texts with their byte; nesting past 128 | — | — |
+| `gltf` | `read_test`: Box.glb, BoxTextured, `quads.gltf`'s features, counts, bounds and facing normals and tangents. `refused_test`: each refused file, missing files, bad base64, a cycle, not JSON, GLB 1 | — | Sponza: 103 primitives, 262,267 triangles, 25 materials, 3 MASK |
+| `images`, `bcn` | `mips_test`: sizes, sRGB halving, coverage kept. `encoded_test`: exact solid, two-colour and alpha blocks; a picture not of whole blocks made whole; decodes within bounds. `misshapen_test`: a picture with fewer channels than its format reads ends the program (no `out`) | — | — |
+| `shader` | each function against Volute's operators where Volute defines them, and the defined cases against `doc/shader.md`'s values; `Ty`; folding and sharing as text; `mixed`, `unpacked`; schedules as text; the chain's and phase walk's errors. `volute_error_test`s: a wrong field, a mixed comparison, `ddx` in compute, a `Writable` without the state, a get before a barrier, a misfit tile | `compute_test`: `sums`, a loop holding a branch, a load outside gives 0, a store outside is dropped; `square_test`. `raster_test`: a demote, an output of the wrong kind refused, the four-target G-buffer. `workgroups_test`, passes recorded by hand: sum and scan in subgroups of 8, a scan of 65,536 numbers in three dispatches. `queries_test`: the walk's hits at ≥ 99.9%, a single-sided triangle met from its front only, a fragment's shadow ray. The `picture_*` tests. `spirv_check_test` | subgroups of 32 on the 5090 |
+| `graph` | typed functions against Volute's operators where defined, exact; defined cases against the stated values (division by 0, `MIN / −1`, shifts past 31, saturating and NaN conversions, `leading_zeros(0)`, NaN through `min` and `max`); `select` with ∞ and NaN arms; mixed structs by `field`; one kernel with shared values and several stores, by `program.shown`; a field of a map lowers to no buffer; `gather` clamped at both edges and from an empty axis; `shifted`; `place`; a fold over an empty axis; a carried counter and a moving average; `vec`; products of every kind; slopes of `select`, a product, `min`, `max`, `abs`, `pow`, `sin`, `cos`; `grad` through a `gather` traps | `numbers_test`: every function and kind against the host by §8.1, past the 2-D line | — |
+| `graph_vulkan` | — | `pass_test`: a reversing pass; two programs sharing the cache. `frames_test`: three in flight over 7 frames, a carried counter. `textures_test`: BC1 at each mip, RGBA8, white past the scene's. `sort_test`: 0, 1, 63, 64, 1000, 65,536 keys with ties. `pooling_test`: 100 chained steps in at most 3 made buffers, and a load past a pooled value's end gives zero. `picture_test`. `products_test`: the general kernel on f32, i32, u32, bf16 equals the host's words. `features_test` | `cooperative_test` bf16 16×16×16 on the 5090 |
+| `graph_vulkan` (gated) | — | `cooperative_test`, in H3's step: f16 products of 1×1×1, 7×9×13, 33×17×40, 64×64×64, batch 3, transposed, within relative 1e−2 and NMSE 5e−4; prints `f16 cooperative: true` | — |
+| `vulkan` | `values_test`, `generated_test` | `fences_test` (R1). `compute_test` and the `picture_*_test`s move to `shader` in S2c and S6 | — |
+| `bvh` | `built_test` (R5): sizes; over seeded and degenerate sets every triangle in one leaf, boxes hold what is under them, at most 4 a leaf, corners and flags kept. `traversed_test` (R5): host walks against brute force on 10,000 rays, with a cut, boxes from inside and out, rays of NaN and ∞ | `traced_test`: 65,536 rays against the host walk, ids at ≥ 99.9%, `t` within 1e−5. `cutout_test`: a quad with a cut hole. `grown_test`: `built_test`'s invariants, equal centroids within the stack, hits at ≥ 99.9% | Sponza build time |
+| `svgf` | on `graph.cpu` at 32×32: noise over an edge loses ≥ 3× deviation in a frame, means kept to 2%, no bleeding; length grows to 32; a moved guide disoccludes; `fresh` discards | through `renderer` | — |
+| `renderer` | `lambert_test`: cosine sampling gives the albedo within 1e−6. `brdf_test`: 9 materials by 4 angles, importance-sampled `∫ f cos` equals a uniform estimate within 1%, pdf integrates to 1, no non-finite weights. `stages_test`: `camera_numbers`' order, the centre ray, tonemap words, PCG values. `scene_test`: a hand-written `Model`, and K = 0 and C = 0. `frame_test`: 2B + 2 pass steps, params, states, outputs; K = 0 and C = 0 | `hits_test`: overlapping triangles and a checkered card, ids at chosen pixels, the hole shows behind, reverse order the same, K = 0, single-sided culled from behind. `surfaces_test`: within 1e−5, a miss gives the sky. `agreement_test`: raster and traversal agree at ≥ 99%. `emissive_test`: exact (2, 3, 4) and 0. `furnace_test`: within 4σ. `cornell_test`: 64×64, 2 bounces, 8 frames, finite, halves within 10%, variance falling below a quarter. `determinism_test`. `trees_test`: CPU and `grown` trees differ at most 0.1% | Sponza at 1080p: PSNR and ms a frame |
+
+Fixtures are small and vendored with licences; other scenes, the Cornell box included, are `Model` values in Volute, so CI fetches nothing. Sponza is never vendored.
+
+## 9. The stack of pull requests
+
+**Base.** main → #1144 (`images`) → #1145 (`std`) → `graph`, to be opened. The stack sits on `graph` in the table's order, one linear stack of drafts linked with `gh stack`, merged by nobody, building both documents.
+
+**Done**, for every pull request: CI green on all four runners and in the lavapipe step under the layer; `//bazel:check` and `//bazel:format` change nothing; the documents it touches say what is true (`doc/graph.md`, `doc/vulkan.md`, `doc/shader.md`, this one, AGENTS.md); new Vulkan code run by hand on the 5090 and this lavapipe under validation with no message; nothing on stderr; each new package has its `sources` filegroup listed in `tests/BUILD.bazel`'s `DATA`.
+
+**Sizes** are lines changed without generated files, documents and fixtures: S < 200, M 200–500, L 500–1000, XL above. A row planned here that grows past 1000 lines splits along its scope into two. R1 to R6 were built before this plan; R3 and R5 pass 1000 by their tests (R3's code is 970 lines, R5's 567) and stay whole, each one package that reviews whole, unless the user asks (§10.33).
+
+**Builds from** names the rows whose code a pull request needs. Each is built in its own worktree from those rows, against this document's interfaces, and rebased into place once the row below is green.
+
+| # | Branch | Scope | Tests | Done also means | Builds from | Size |
+| --- | --- | --- | --- | --- | --- | --- |
+| D1 | `renderer-design` | `doc/shader.md` and this document; AGENTS.md lists them | — | they agree with each other and with R1 to R6 | `graph` | S |
+| R1 | `vulkan-additions` | §3.13's R1 lists; the fence rule; `volute_vk__held_by` | `values_test`, `generated_test`, `fences_test` | built; the apps print as before | `graph` | M: 270 and the bindings |
+| R2 | `json` | `packages/json`; `parse_f64` over `volute_parse_f64` | `read_test`, `refused_test`, `std_text/03` | built; exact on all four runners | `graph` | L: 563 |
+| R3 | `gltf` | `packages/gltf`, `gltf.space`, fixtures | `read_test`, `refused_test` | built | R2 | XL: 1,459, of which 232 tests and 256 the fixture script |
+| R4 | `bcn` | `stb.BUILD`; `images` additions; `packages/bcn`, `encoders.c` | `mips_test`, `encoded_test`, `misshapen_test` | built | `graph` | L: 649 |
+| R5 | `bvh` | records, `built`, host walks, brute force | `built_test`, `traversed_test` | built | `graph` | XL: 1,039, of which 471 tests |
+| R6 | `process-arguments` | `std.process.arguments` over two externs; the runtime's `main.c` hands it `argc` and `argv`; Windows' `CommandLineToArgvW` with `shell32`; `volute_test`'s `args` | `std_process/01` | built; four runners | `graph` | S: 134 |
+| P1 | `renderer-scene` | `Scene`, `scene` (mips, coverage, BCn, slots 0 and 1, clusters, sides, the tree and flags), `Settings`, `Camera`, `camera`, `camera_numbers` | `scene_test`; `stages_test`'s camera clauses | Sponza's scene builds locally, timed | R3, R4, R5 | M |
+| L1 | `staging-language` | gaps 1 to 5; `volute_error_test` in `bazel/defs.bzl`, which compiles a program when the test runs and passes where the compiler stops with the error it names | `index_of`; `missing-field`; `bytes_of` against `offset_of`; the instance field; the two-way row's `cannot-infer` and the one-way row's `f32 0 bool 1`; errors as `volute_error_test`s | each test fails with `graph`'s compiler and passes with L1's | `graph` | M |
+| C1 | `gpu-checks` | `packages/spirv_check`; tags and the query, AGENTS.md's list replaced; the layer in CI; tests needing ray tracing tagged `rays` and run where the device offers it | `spirv_check_test`; every GPU test under the layer | no list in `ci.yml`; a pipeline made wrong on purpose failed in CI once | `graph` | M |
+| K1 | `vulkan-features` | §3.13's K1 entries; `open` turns on §3.5's features and extensions | `features_test`: a device opens with all of them, a power-of-two subgroup size, f32 NaN, ∞ and −0 kept | graph_vulkan's tests pass on CI's lavapipe under the layer | R1 | M |
+| S1a | `shader-nodes` | nodes, hashing, equality; `Ty` with `Unstaged`; the table of functions, its host evaluation guarded where Volute traps, its defined cases; `ordered`, `evaluated`, `shown` | functions and defined cases (§8.2); `Ty` of records; a value made twice is one node | — | L1 | M |
+| S1b | `shader-values` | `Rep`, `Number`, `Arith`, `Compare`, vectors, smart constructors; `field`, `with`, `part`, arrays, `zero`, `select`, `mixed`, `unpacked` | folding and sharing as text; `mixed`, `unpacked`; field and comparison `volute_error_test`s | — | S1a | M |
+| S1c | `shader-effects` | `State`, `After`, `Scope`; `branch`, `loop`; `Address`, `Writable`, checked accesses | regions and effects as text; a `Writable` without the state as a `volute_error_test` | — | S1b | M |
+| S2a | `shader-schedule` | the compute stage, `Invocation`; link for one stage; the schedule and its chain checks | schedules as text; the chain's two errors | — | S1c | M |
+| S2b | `shader-writer` | the writer for compute: SPIR-V 1.6, `PhysicalStorageBuffer64`, the memory model, two declarations, `NoContraction`, `SignedZeroInfNanPreserve`, capabilities from instructions | `spirv_check` on every shader S1 and S2a build | — | S2a, C1 | L |
+| S2c | `shader-compute` | `Pipelines`, the layout, `modules`; graph_vulkan runs a `Shader` with push constants and checks limits; the `compute` app and `square.comp` move to shader's tests, with doc/vulkan.md's and AGENTS.md's words on them | `compute_test`, `square_test` | a Volute compute kernel runs in CI; no `.comp` left | S2b, K1 | M |
+| V1 | `graph-vulkan-passes` | §3.5's addresses, table, `Given`; §3.10's operators and passes; `raster` an operator keeping `Drawing(V)` | `pass_test`; `numbers_test`, `picture_test` unchanged | — | S2c | L |
+| G1a | `graph-vulkan-on-shader` | graph_vulkan builds kernels with `shader` from the step's `Expr` read as a shader value: maps, folds as loops, views as word arithmetic, slots from push words; `spirv.volute` goes | graph_vulkan's tests unchanged; their modules pass `spirv_check` | one SPIR-V writer | V1 | M |
+| G1b | `graph-elements` | `Step.Kernel.element` a shader value built through shader's constructors; `Function` shader's, slopes graph's own; `graph.cpu` through `ordered` and `evaluated`; reading `Expr` goes | graph's suite on both back ends; a map's and a fold's graphs as text; `cpu_ops_views_broadcast_and_batched_matmul/01` and `symbolic_grad_and_second_derivative/01` expect shader's text, `mul(1, %0)` folded | no other expected output changes | G1a | L |
+| S3 | `shader-raster` | vertex and fragment stages: `Vertex`, `Pixel`, state, outputs by format, depth, demote; link with varyings; `Drawing(C, V)` with vertices pulled; `corner.vert`, `pixel.frag`, their `.spv` and BUILD comment go | `picture_test` the same; `raster_test`; `ddx` in compute as a `volute_error_test` | graph_vulkan has no GLSL and no `.spv` | V1 | L |
+| G2 | `graph-numbers` | §3.1 for F32, I32, U32: functions and operators, `Fill { bits }`, `place`, `number`, slopes; §3.3 | `graph`'s typed rows; `numbers_test` extended | old tests unchanged | G1b | L |
+| G3a | `graph-buffers` | §3.2's buffer rule without `uses`; views pushed into maps; `pack`, several stores, their slopes; values of no places, `Buffer.count`; `graph.vec` | kernel, pack and no-places rows; `vec`; `cpu_ops…/01` expects its shared value worked out in one step | a BRDF-like program of 40 values lowers to one kernel | G2 | L |
+| V2 | `graph-vulkan-textures` | §3.6; sampling at a level and by derivatives, indexes clamped and `NonUniform` | `textures_test`; a fragment shader sampling by derivatives | — | S3, V1 | M |
+| P2a | `renderer-hits` | `constants`; camera rays; `renderer.hits` (§4.2): two pipelines, pulled vertices, four draws, leaf order | `stages_test`'s ray clauses; `hits_test` but its order clause | — | G3a, V2, P1 | L |
+| P2b | `renderer-surfaces` | `renderer.surfaces` (§4.3) with ray cones and normal maps; an albedo frame; the app, one frame at a time | `surfaces_test`; the app in CI's step | **the first picture**: BoxTextured's albedo as a PNG in CI; Sponza's locally | P2a, R6 | M |
+| B1 | `bvh-walk` | `Tree`, `constant`, `Cutout`, `plain`, `closest`, `occluded`, `operators`; `Nodes`, `Shading`, `Tracer`, `trace`, `with_walk`; the walk as a pass made with `with_walk` | `traced_test`, `cutout_test` | — | G3a, V2, R5 | L |
+| G4 | `graph-carried` | §3.4 | carried rows | — | G3a | S |
+| V3 | `graph-vulkan-frames` | §3.7's placement, staging, readback; §3.8's flights, `submit`, `outputs`, `run`; states | `frames_test` | three in flight give the host's outputs and state | G4, V1, R1 | L |
+| P3a | `renderer-brdf` | PCG, the BRDF and its sampling (§4.5), tonemapping (§4.7), as graph values | `lambert_test`, `brdf_test`; `stages_test`'s tonemap and PCG clauses | — | G3a | M |
+| P3b | `renderer-paths` | `Bounce`, roulette, radiance; the cards' cutout (§4.4); the paths; two frames in flight | `frame_test`, `emissive_test`, `furnace_test`, `cornell_test` but SVGF, `determinism_test`, `agreement_test` | **the first path-traced picture** | P2b, P3a, B1, V3 | L |
+| G3b | `graph-gathers` | clamped `gather`, `shifted`; `Folder.Min`; slopes of `place`, `gather`, `min` | gather and min rows; `grad` through a `gather` traps | — | G3a | M |
+| F1 | `svgf` | `packages/svgf` (§4.6) | `svgf`'s row | — | G3b | M |
+| P4 | `renderer-svgf` | demodulation, history, the camera before, remodulation | `cornell_test` whole | variance falls; Sponza 720p locally, PSNR met | P3b, F1, G4 | M |
+| S4 | `shader-workgroups` | workgroup memory's phases, `synced`, `phased`, the phase walk; subgroup sum, scan, broadcast, ballot with required sizes; atomics; the sum and scan | `workgroups_test`, its passes recorded by hand as `compute_test`'s are, three dispatches with barriers for 65,536 numbers; phase errors as `volute_error_test`s and host-build errors; subgroups of 32 by hand | — | S2c | L |
+| G3c | `graph-customs` | `customs`, `Op.Output`, `Step.Custom.filled` a span | a custom node with two outputs on Vulkan | — | G3a | S |
+| V4 | `graph-vulkan-sort` | `graph_vulkan.sort` (§3.11) | `sort_test` | — | S4, G3c | L |
+| P5 | `renderer-front-to-back` | cluster keys, their sort, `order` into `hits` | `hits_test`'s order clause | the sort's time on the 5090 printed | P4, V4 | S |
+| B2 | `bvh-grown` | `grown` (§5.3) | `grown_test`, `trees_test` | — | B1, V4, S4, G3b | L |
+| S5 | `shader-queries` | where the device offers ray queries: query operations on the chain; four single-geometry instances with their table; `vkGetAccelerationStructureDeviceAddressKHR` bound; `with_queries` in compute and fragment | `queries_test` | — | B1, K1 | L |
+| S6 | `shader-pipelines` | where the device offers ray-tracing pipelines: ray-tracing stages, `Kinds`, the table, depth 1, the capture rule; the `picture` app and its five shaders move to shader's tests, with doc/vulkan.md's sections on them, its `glslc` paragraph and AGENTS.md's line on the apps | the copied, drawn and traced pictures unchanged; two kinds; the alpha any-hit; a hit shader using a ray-generation value is an error | **no GLSL and no SPIR-V file is left** | S5, S3 | L |
+| V5 | `graph-vulkan-pooling` | §3.7's pooling, each value keeping its slot and count | `pooling_test`; others unchanged | — | V3 | S |
+| H1 | `halves` | `f16` and `bf16` from `537c6daf9` (and its WIP commit), ported onto `core_*`: conversions, arithmetic, `Display`, `reflect` names, `_Float16` and `__bf16` at externs, LLVM on all four targets | its own tests on four runners | — | `graph` | L |
+| H2 | `graph-halves` | `F16`, `BF16` kinds (§3.1): `Data`, `Element`, 2-byte buffers, 16-bit loads, rounding, f32 folds; `memory_scalars` through V3's staging and readback; `Number` instances and 16-bit floats in the writer; `matmul` polymorphic, widening 16-bit operands | graph's suite in f16 against f32; `products_test` | `matmul` takes `Flow(f16)` and `Flow(bf16)` | H1, G3a, S2b, V3 | L |
+| H3 | `cooperative-matrices` | shader's tiles; the kernel (§3.12) and menu; `tile_for`; graph_vulkan takes it for widened 16-bit products; CI's kisak step | `cooperative_test` in CI's step and here (8×8×8 f16); bf16 16×16×16 on the 5090 by hand; unoffered shapes take the general kernel; a misfit tile as a `volute_error_test` | f16 and bf16 products on tiles where offered; `cooperative_test` ran in CI's step at least once | H2, S4 | L |
+
+**The critical path** to the first picture is L1 → S1a → S1b → S1c → S2a → S2b → S2c → V1 → G1a → G1b → G2 → G3a → P2a → P2b. C1 and K1 go beside L1, green before S2b and S2c; S3, V2, P1 and R6 beside the path, green before P2a and P2b. The first path-traced picture is P3b.
+
+**Waves:** now, from `graph`'s head: D1, L1, C1, K1, P1 and H1 (R1 to R6 are built). After L1: S1a to S2a in turn; S2b after C1; S2c after K1. After S2c: V1 and S4. After V1: G1a, then G1b, G2, G3a; and S3, then V2. After G3a: P3a, G3b, G3c, G4, B1 (with V2, R5) and P2a (with V2, P1), then P2b. Then V3 after G4; P3b after P2b, P3a, B1, V3; F1 after G3b; P4 after P3b and F1. After S4 and G3c: V4, then P5 and B2. S5 after B1, then S6; V5 after V3; H2 and H3 at the top. Some work starts ahead of its base against these interfaces: the BRDF and SVGF against G2's and G3's names, the passes' shader code against S1's.
+
+**If the night runs short**, each boundary is worth reviewing: R1 to R6 and P1; L1 to S2c, compute shaders in Volute; V1 to G3a, graph on `shader`; P2b the first picture, P3b the first path-traced one.
+
+## 10. Risks and open questions
+
+Each states the decision taken if no one answers.
+
+1. **The user listed BVH build among the shaders.** The LBVH is graph values where it is a function of places, and passes for the sort, topology and refit (§5.3); still scenes build on the CPU. If lavapipe's device-scope atomics misbehave, the refit falls back to relaxation passes of graph values.
+2. **The radix sort** is new code on lavapipe's subgroups of 8. Its workgroup of 256 is exactly 8 × 32, which a test checks; if its splits cost too much, a subgroup match replaces them.
+3. **Front to back costs 20 steps a frame.** Kept, as asked, and timed locally; it comes at P5. If it costs more than it saves, sort coarser clusters.
+4. **Traversal culls single-sided back faces**, as enlighten's queries did, so light can pass a wall's back. Follow glTF; if a scene leaks, leave `single_sided` off in the tree only.
+5. **A field of a pack is a view, not its part**: taking the part would work the stage out again in every later step. Fields of maps and gathers are pushed down; for slopes a pack's field passes to its parts.
+6. **Each bounce copies its rays** for traversal: accepted; views with a record pitch if it matters.
+7. **§3.2's rule works values out again** in each step using them: one rule; a buffer for "used by two folds" waits for a measurement.
+8. **SPIRV-Tools may not build** under the hermetic clang (`-Werror`, `-Wconversion`, `-Wshadow`, `-Wundef`). Only the Linux runner builds it; else `--per_file_copt=external/.*spirv_tools.*@-Wno-error`, then the registry's previous version, then Ubuntu's `spirv-val` behind `spirv_check`.
+9. **The kisak PPA's Mesa is unverified.** Only H3 adds it, after the other GPU tests, for `cooperative_test` alone; a skip is a warning, and H3 waits until the test has run once in CI.
+10. **`graph` still moves names.** L1, C1, K1 and P1 start from its final head; pull requests take the names they find.
+11. **Pipelines compile slowly on lavapipe** (about 40 for the frame). Calibrate first; the cache makes each once; CI keeps clusters at 64 or below.
+12. **Lowering recurses as deep as a chain** (a crash at 12,000 with an 8 MB stack); the deepest here is a few hundred. Noted in `doc/graph.md`.
+13. **Host and GPU differ near ties and in division**: `NoContraction`, the host walk's operations, the highest triangle of ties, agreement counts.
+14. **`OpFConvert` to f16 rounds as the device chooses**: f16 within one unit; bf16 by integer code, exact.
+15. **`BLEND` as `MASK` at 0.5**: kept; stochastic opacity fits the cutout later.
+16. **Bounces read level 0**, as enlighten: kept; carry the travelled distance if noisy.
+17. **Tangents are Lengyel's**, as R3 built; vendor `mikktspace.c` if an asset needs it.
+18. **No BC7**: it would bring the first C++ source (`bc7e_scalar`, `extern "C"`, `-std=c++17`, a guard since `volute_runtime.h` has no `extern "C"`).
+19. **Demodulation and no history clamp** depart from enlighten, as the paper and snail; each is undone where written.
+20. **A cut resets the frame number** and so the random sequence: accepted; a `fresh` param if not.
+21. **No sky texture or sun**: accepted; one more texture and a few lines of `surfaces`.
+22. **Frames run one after another on the GPU** (§3.8): history, params, table and body made once.
+23. **60 push words** after the table: an error past them.
+24. **Validation layers in CI.** Ubuntu's 1.3.275 layer predates the 1.4 headers and may not know what the code chains where a device lists it, such as `VK_KHR_unified_image_layouts`, which `picture.volute` enables where offered, and R1's bfloat16 features. Run it from C1; a message about what is not wrong is muted by its VUID in `VK_LAYER_MESSAGE_ID_FILTER` in CI's step, with a comment saying why, so the rest of validation stays on. New GPU code also runs under a current layer by hand.
+25. **CI's cache is over 10 GB**, so SPIRV-Tools is sometimes rebuilt, taking minutes: accepted (§7).
+26. **`halves`** must give conversions, arithmetic, `Display`, `reflect` names, `_Float16` and `__bf16` at externs and LLVM lowering on four targets; it is based on `graph` before `core_*`, with an unreviewed WIP commit. H1 ports it and tests all of these; H1 to H3 go last.
+27. **Building the graph hashes constants** (10 to 200 ms for Sponza at `-O2`): once per scene and size; the app runs at `-c opt`.
+28. **The set is fixed at 4096**: one layout for every scene; more is an error; `pipelines` checks the device's limits.
+29. **Staged code is written with combinators**, longer than GLSL, until the syntax design, which comes once staging works, in the user's words; its questions and work are `doc/shader.md`'s gap 7. Until L1 reports split rows, a payload's type comes from an argument.
+30. **Small pieces.** `shader`'s first rows are planned as S1a to S1c and S2a to S2c, graph's largest as G1a, G1b and G3a to G3c, and the renderer's as P2a, P2b, P3a, P3b: 45 rows. A row still passing 1000 lines splits along its scope.
+31. **The raster draws hits, not a G-buffer.** The user asked for a G-buffer rasterizer, and enlighten wrote one. The raster writes a visibility buffer, one `R32G32B32A32_UINT` target holding a `bvh.Hit`, which `surfaces` turns into what a G-buffer would hold. Decision: the visibility buffer: one shading path for first hits and bounces, one record from raster and traversal that `agreement_test` compares, 16 bytes a pixel. The renderer then specializes by material (the card pipeline's demote, the cutout staged into the walk) and device (subgroup size, tile shapes); targets by format are exercised only by S3's test, and vertex attributes not at all. A G-buffer, if wanted, is S3's test's shader moved into `renderer.hits`.
+32. **Facing in acceleration structures.** Vulkan's Ray Traversal chapter makes a ray meet a triangle's front where its ray-space area is negative, which is where the ray travels against `(b − a) × (c − a)`: "clockwise in a left-handed system" is counter-clockwise in glTF's right-handed one. So the default is glTF's and R5's, no instance flips it, and `queries_test` checks a single-sided triangle from both sides.
+33. **R3 and R5 are past 1000 lines** by their tests. Kept whole: the user chose to keep R3 one pull request, and R5 stays whole with it.
+34. **Ray tracing is not required.** In the user's words: "no need to use hardware RT pipelines, we should have a compute shader fallback path." The frame traces with the compute walk (B1), which every device runs; `open` turns on the ray-tracing features and extensions only where the device lists them; queries (S5) and pipelines (S6) are used only there, and their tests are tagged `rays`, which CI runs only where `vulkaninfo` lists the extensions.
+
+## 11. Sources
+
+- **The user's renderers**: `tsnl/enlighten` main-v1 (`brdf.glsl`, SVGF, per-material cull mode, ray queries' culling and any-hit alpha); snail's tracer at `07e8313` (`bvh`, `rays`, `svgf` shaders, `tracer.md`, #945), its first LBVH at `0e4e701f0`; resin #252 and its `CustomNode`.
+- **Papers**: Schied et al. 2017; Karras 2012; Apetrei 2014; Wald 2007; Woop, Benthin and Wald 2013; Ize 2013; Dupuy and Benyoub 2023; Duff et al. 2017; Jarzynski and Olano 2020; Akenine-Möller et al. 2019; Castaño 2010; Khronos PBR Neutral.
+- **The Vulkan specification**: its precision table, float controls, and the Ray Traversal chapter's facing.
+- **`doc/shader.md`** and its sketches under `/tmp/claude-1000/shader_sketches/`, not in the repository.
+- **Tonight's research**, scratch that may be gone: `/tmp/claude-1000/research/renderer/` and `/tmp/claude-1000/research/coopmat/`. SPIR-V numbers checked against SPIRV-Headers 1.4.357; float controls and subgroup properties read from `vulkaninfo` on lavapipe 26.2.5 and the 5090 (driver 595.104.02).
