@@ -22,3 +22,4 @@ a bounce at a hit: what the surface gives off, gathered: true
   the throughput times the BRDF's weight, toward its sample from just above the surface: true
 at a miss: the sky gathered, and the path ended: true
 the third bounce: a path goes on where its number is below its chance, its throughput's greatest part from 0.05 to 0.95, divided by it: true
+filtered, the first frame of hits and misses: the light of each within a millionth: true

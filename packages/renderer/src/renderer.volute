@@ -20,6 +20,7 @@ export {
   Frame,
   frame,
   params_of,
+  filtered,
   Bounce,
   Incoming,
   bounced,
@@ -36,7 +37,7 @@ import {
   gltf
   gltf { Model, Placed, Alpha, Wrap }
   graph
-  graph { Flow, Value, Custom, Tensor }
+  graph { Flow, Value, Custom, Tensor, Carry }
   graph.shape { numel }
   graph.vec
   graph_vulkan
@@ -61,6 +62,7 @@ import {
   std.reflect { Info }
   std.result
   std.span
+  svgf
   vulkan
 }
 
@@ -304,27 +306,46 @@ albedo_frame (it: Scene, settings: Settings) Flow(u32) = (
 
 # A frame of `settings` of the scene from the camera that it is given,
 # param 0, whose number since the last cut, param 1, seeds its paths: the
-# light that the path from each pixel gathers, and the picture of that
-# light, tonemapped.
-Frame = struct { picture: Flow(u32), radiance: Flow(Arr(f32, 3)) };
+# light that the path from each pixel gathers, that light filtered with the
+# frames before since the last cut, and the picture of the filtered light,
+# tonemapped. It carries to the next frame its history, state 0, and its
+# camera, state 1.
+Frame = struct { picture: Flow(u32), radiance: Flow(Arr(f32, 3)), filtered: Flow(Arr(f32, 3)), carried: Span(Carry) };
 
 frame (it: Scene, settings: Settings) Frame = (
   scene = constants(it);
   camera = graph.param(Camera, 0, span.empty());
+  index = graph.param(u32, 1, span.empty());
+  before = graph.state(Camera, 1, span.empty());
+  history = graph.state(svgf.History, 0, array.span([settings.height, settings.width]));
   rays = camera_rays(camera, settings);
-  light = traced(
-    scene,
-    first_met(scene, camera, rays, settings),
-    Incoming { direction = vector_of(rays, "direction"), throughput = filled(1.0), radiance = filled(0.0) },
-    graph.param(u32, 1, span.empty()),
-    settings.bounces,
-    0,
-  );
-  Frame { picture = tonemap.tonemapped(light, settings.exposure), radiance = vec.packed(light) }
+  first = first_met(scene, camera, rays, settings);
+  light = traced(scene, first, Incoming { direction = vector_of(rays, "direction"), throughput = filled(1.0), radiance = filled(0.0) }, index, settings.bounces, 0);
+  done = filtered(light, first, history, before, index);
+  Frame {
+    picture = tonemap.tonemapped(done.color, settings.exposure),
+    radiance = vec.packed(light),
+    filtered = vec.packed(done.color),
+    carried = array.span([graph.carry(history, done.history), graph.carry(before, camera)]),
+  }
 );
 
 # What frame `frame` is given: the numbers of `camera`, and its own.
 params_of (camera: Camera, frame: usize) Span(Tensor) = array.span([camera_numbers(camera), graph.tensor(span.only(u32(frame)), span.empty())]);
+
+# The `light` that the path from each pixel gathers, whose first surfaces
+# are `first`, filtered with `history`, which the frame before left, whose
+# camera was `before`, unless the frame's number since the last cut,
+# `index`, is 0: the light from beyond the first surfaces divided by what
+# they reflect, so that the filter blurs no texture, then multiplied by it
+# again, and what they give off added. A path that meets nothing gathers
+# the sky alone, so its pixel gives the filter 0 and is the sky.
+filtered (light: vec.Vec3, first: Flow(Surface), history: Flow(svgf.History), before: Flow(Camera), index: Flow(u32)) svgf.Filtered = (
+  reflected = reflectance(first);
+  emission = vector_of(first, "emission");
+  done = svgf.filtered((light - emission) / reflected, guides_of(first), history, graph.field(Arr(f32, 16), before, "view_projection"), graph.eq(index, graph.number(the(u32, 0))));
+  svgf.Filtered { color = done.color * reflected + emission, history = done.history }
+);
 
 # What a path has after a bounce: the ray that it goes on along, of no
 # length where it has ended, what is left of the light that comes back
@@ -922,6 +943,30 @@ magnitudes (it: vec.Vec3) vec.Vec3 = vec.Vec3 { x = graph.abs(it.x), y = graph.a
 filled (it: f32) vec.Vec3 = vec.Vec3 { x = number(it), y = number(it), z = number(it) };
 
 number (it: f32) Flow(f32) = graph.number(it);
+
+#
+# Filtering
+#
+# What the first surfaces reflect of the light that comes to them, near
+# enough to divide it by: their albedo, and the 4% that a surface not of
+# metal reflects head on by its specular lobe, which no albedo tints, so
+# that a dark channel of a texture does not blow that lobe up; never less
+# than 0.001.
+reflectance (first: Flow(Surface)) vec.Vec3 = (
+  albedo = vector_of(first, "albedo");
+  specular = (number(1.0) - graph.field(f32, first, "metallic")) * 0.04;
+  at_least = lambda (part: Flow(f32)) => graph.maximum(part + specular, number(0.001));
+  vec.Vec3 { x = at_least(albedo.x), y = at_least(albedo.y), z = at_least(albedo.z) }
+);
+
+# What the first surfaces say of their pixels to a filter.
+guides_of (first: Flow(Surface)) svgf.Guides = svgf.Guides {
+  position = vector_of(first, "position"),
+  normal = vector_of(first, "normal"),
+  depth = graph.field(f32, first, "t"),
+  material = graph.field(u32, first, "material"),
+  hit = graph.field(u32, first, "hit"),
+};
 
 #
 # The cards' cutout
