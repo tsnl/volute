@@ -1096,6 +1096,8 @@ class Body:
         match primitive:
             case core.Conversion(target=target):
                 return Convert(passed[0], PrimitiveType(target))
+            case core.Supplied(name="size_of" | "offset_of" as name, is_intrinsic=True):
+                return self.laid_out(name, raw, type_)
             case core.Supplied(name=name, is_intrinsic=True):
                 return self.intrinsic(name, passed, type_)
             case core.Supplied():
@@ -1132,6 +1134,24 @@ class Body:
                 return Var(held, value, Array((held,) * length, type_), type_)
             case _:
                 return Intrinsic(name, operands, type_)
+
+    def laid_out(
+        self, name: str, known: tuple[core.Value, ...] | None, type_: Type
+    ) -> Expr:
+        """How big a type is, or where its field at an index is: what the
+        next pass, which lays types out, is left to say."""
+        match tuple(core_nbe.force(value) for value in known or ()):
+            case (asked,):
+                return Intrinsic(name, (), type_, self.specializer.type_of(asked))
+            case (asked, core.Lit(value=int() as index)):
+                of = self.specializer.type_of(asked)
+                return Intrinsic(name, (Const(index, USIZE),), type_, of)
+            case _:
+                raise UserError(
+                    self.loc,
+                    "not-comptime",
+                    f"what {name} is asked must be known while compiling",
+                )
 
     def await_(
         self, function: Residual, arguments: tuple[core.Term, ...], env: core.Env

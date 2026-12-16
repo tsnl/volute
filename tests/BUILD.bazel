@@ -14,8 +14,9 @@ DATA = {
     "test_formatter": [
         "//benches:sources",
         "//examples:sources",
+        "//packages/graph:sources",
+        "//packages/graph_vulkan:sources",
         "//packages/images:sources",
-        "//packages/tensor:sources",
         "//packages/vulkan:sources",
         "//packages/xml:sources",
         "//tests/programs:sources",

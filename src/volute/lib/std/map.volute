@@ -1,0 +1,77 @@
+# A map from keys to values. A key has a `Hash` and an `Eq`.
+
+export { Map, empty, len, put, get, has }
+
+import {
+  prelude.core { Option, Eq }
+  std.hash { Hash }
+  std.option
+  std.span
+}
+
+#
+# Public API
+#
+# Each key once, with a value. A map that nothing else holds is added to in
+# place.
+Map (K: Type, V: Type) = struct { slots: Span(Slot(K, V)), count: usize };
+
+empty [K: Type, V: Type] () Map(K, V) = Map(K, V) { slots = span.empty(), count = 0 };
+
+# How many keys it has.
+len [K: Type, V: Type] (it: Map(K, V)) usize = it.count;
+
+# The map with `value` under `key`, in place of what was under it.
+put [K: Type, V: Type] (it: Map(K, V), key: K, value: V) {Hash(K), Eq(K)} Map(K, V) = match (if (4 * (it.count + 1) > 3 * span.len(it.slots)) grown(it) else it) {
+  Map(K, V) { slots, count } => placed(slots, count, key, value),
+};
+
+# What is under `key`.
+get [K: Type, V: Type] (it: Map(K, V), key: K) {Hash(K), Eq(K)} Option(V) =
+  if (it.count == 0)
+    Option(V).None
+  else match (it.slots[slot_of(it.slots, key)]) {
+    Slot(K, V).Full { value } => Option(V).Some { value = value },
+    Slot(K, V).Empty => Option(V).None,
+  };
+
+has [K: Type, V: Type] (it: Map(K, V), key: K) {Hash(K), Eq(K)} bool = option.is_some(get(it, key));
+
+#
+# Slots
+#
+# A key is in the first slot from its home on that is free when it is put,
+# and a map is never more than three quarters full, so a search ends at an
+# empty slot. The slots are a power of two in number.
+Slot (K: Type, V: Type) = enum { Empty, Full { key: K, value: V } };
+
+slot_of [K: Type, V: Type] (slots: Span(Slot(K, V)), key: K) {Hash(K), Eq(K)} usize = slot_from(slots, key, usize(hash(key) >> 32) & span.len(slots) - 1);
+
+# The slot of `key`, or the empty one it goes in, from `index` on.
+slot_from [K: Type, V: Type] (slots: Span(Slot(K, V)), key: K, index: usize) {Eq(K)} usize = match (slots[index]) {
+  Slot(K, V).Empty => index,
+  Slot(K, V).Full { key = held } => if (held == key) index else slot_from(slots, key, index + 1 & span.len(slots) - 1),
+};
+
+# `slots` of `count` keys, with `value` under `key`. Whether the slot was
+# empty is read before it is set, so that the set is the last use of `slots`.
+placed [K: Type, V: Type] (slots: Span(Slot(K, V)), count: usize, key: K, value: V) {Hash(K), Eq(K)} Map(K, V) = (
+  at = slot_of(slots, key);
+  counted = match (slots[at]) {
+    Slot(K, V).Empty => count + 1,
+    Slot(K, V).Full => count,
+  };
+  Map(K, V) { slots = span.set(slots, at, Slot(K, V).Full { key = key, value = value }), count = counted }
+);
+
+# The same keys and values, in twice the slots.
+grown [K: Type, V: Type] (it: Map(K, V)) {Hash(K), Eq(K)} Map(K, V) = span.fold(
+  it.slots,
+  Map(K, V) { slots = span.alloc(if (span.len(it.slots) == 0) 8 else 2 * span.len(it.slots), Slot(K, V).Empty), count = 0 },
+  lambda (into: Map(K, V), slot: Slot(K, V)) => match (slot) {
+    Slot(K, V).Empty => into,
+    Slot(K, V).Full { key, value } => match (into) {
+      Map(K, V) { slots, count } => placed(slots, count, key, value),
+    },
+  },
+);

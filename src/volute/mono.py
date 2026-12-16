@@ -257,11 +257,13 @@ class Binary:
 
 @dataclass(frozen=True)
 class Intrinsic:
-    """An operation the compiler supplies, by the name the prelude binds."""
+    """An operation the compiler supplies, by the name the prelude binds.
+    One that asks how a type is laid out says which type in `of`."""
 
     name: str
     arguments: tuple[Expr, ...]
     type: Type
+    of: Type | None = None
 
 
 @dataclass(frozen=True)

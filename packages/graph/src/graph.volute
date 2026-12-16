@@ -1,0 +1,540 @@
+export {
+  Flow,
+  Value,
+  Node,
+  Op,
+  Function,
+  Folder,
+  scalar,
+  fold_of,
+  Custom,
+  Kind,
+  Data,
+  Tensor,
+  flow,
+  param,
+  constant,
+  custom,
+  cast,
+  field,
+  reshape,
+  t,
+  slice,
+  exp,
+  log,
+  sqrt,
+  tanh,
+  relu,
+  gt_mask,
+  square,
+  sigmoid,
+  softmax,
+  sum_keepdim,
+  max_keepdim,
+  sum,
+  max,
+  sum_all,
+  mean_all,
+  matmul,
+  look,
+  reshaped,
+  transposed,
+  like,
+  folded,
+  tensor,
+  numbers,
+  length,
+  kind_of,
+}
+
+import {
+  graph.shape { numel, broadcast, without_axis, swapped }
+  std.hash
+  std.hash { Hash }
+  std.list
+  std.math
+  std.option
+  std.reflect
+  std.reflect { Info }
+  std.span
+}
+
+#
+# Public API
+#
+# A value that a program works out when it runs: numbers on a grid of a shape
+# that is known when the graph is made. A graph is such values, each made
+# from others. Nothing is worked out as it is made: `graph.program` lowers
+# the values that are wanted to a program, and `graph.cpu` or `graph_vulkan`
+# runs it.
+#
+# Each place of the grid holds a `T`: a number, or an array or a struct of
+# numbers of one kind, which is then the last axis of the numbers.
+Flow (T: Type) = struct { node: Value, of: Phantom(T) };
+
+flow [T: Type] (value: Value) Flow(T) = Flow(T) { node = value, of = phantom };
+
+# A value that is given when the program runs, the `slot`th of them.
+param (T: Type, slot: usize, dims: Span(usize)) Flow(T) = flow(node(Op.Param { slot = slot }, span.empty(), grid(T, dims), kind(T)));
+
+# The numbers `values`, in the shape `dims`.
+constant [T: Type] (values: Span(T), dims: Span(usize)) {Element(T)} Flow(T) = flow(node(Op.Const { values = tensor(values, dims).data }, span.empty(), dims, kind(T)));
+
+# What `op` makes of `inputs`: `T`s in the shape `dims`.
+custom (T: Type, op: Custom, inputs: Span(Value), dims: Span(usize)) Flow(T) = flow(node(Op.Custom { op = op }, inputs, grid(T, dims), kind(T)));
+
+# The shape of the grid, without the axis that the numbers of one `T` are.
+shape [T: Type] (it: Flow(T)) Span(usize) = span.subspan(look(it.node).shape, 0, span.len(look(it.node).shape) - span.len(inner(T)));
+
+# The same numbers as `U`s: the numbers of a `U` are the last axis of `it`.
+cast [T: Type] (U: Type, it: Flow(T)) Flow(U) = (
+  whole = look(it.node);
+  inside = inner(U);
+  last = span.len(whole.shape) - span.len(inside);
+  if (whole.kind != kind(U) or span.subspan(whole.shape, last, span.len(inside)) != inside) trap() else flow(it.node)
+);
+
+# The field `name` of each `T`, as `F`s.
+field [T: Type] (F: Type, it: Flow(T), name: Text) Flow(F) = match (reflect.of(T)) {
+  Info.Struct { fields } => (
+    value = option.unwrap(list.find(fields, lambda (one: reflect.Field) => one.name == name));
+    dims = shape(it);
+    inside = inner_in(value.info);
+    part = sliced(it.node, span.len(dims), value.offset / 4, numel(inside));
+    cast(F, the(Flow(F), flow(reshaped(part, span.appended(dims, inside)))))
+  ),
+  _ => trap(),
+};
+
+# The same numbers in another shape, of as many.
+reshape [T: Type] (it: Flow(T), dims: Span(usize)) Flow(T) = flow(reshaped(it.node, grid(T, dims)));
+
+# `it` with its last two axes in each other's place.
+t [T: Type] (it: Flow(T)) Flow(T) = (
+  rank = span.len(shape(it));
+  if (rank < 2) trap() else flow(transposed(it.node, rank - 2, rank - 1))
+);
+
+# The `count` places from `start` on along `axis`.
+slice [T: Type] (it: Flow(T), axis: usize, start: usize, count: usize) Flow(T) = flow(sliced(it.node, grid_axis(it, axis), start, count));
+
+exp [T: Type] (it: Flow(T)) Flow(T) = flow(mapped(Function.Exp, it.node));
+
+log [T: Type] (it: Flow(T)) Flow(T) = flow(mapped(Function.Log, it.node));
+
+sqrt [T: Type] (it: Flow(T)) Flow(T) = flow(mapped(Function.Sqrt, it.node));
+
+tanh [T: Type] (it: Flow(T)) Flow(T) = flow(mapped(Function.Tanh, it.node));
+
+# The greater of each number and 0.
+relu [T: Type] (it: Flow(T)) Flow(T) = flow(mapped_with(Function.Max, it.node, like(it.node, 0.0)));
+
+# 1 where a number of `it` is greater than the one of `other`, and 0 elsewhere.
+gt_mask [T: Type] (it: Flow(T), other: Flow(T)) Flow(T) = flow(mapped_with(Function.Gt, it.node, other.node));
+
+square [T: Type] (it: Flow(T)) Flow(T) = it * it;
+
+sigmoid [T: Type] (it: Flow(T)) Flow(T) = flow(like(it.node, 1.0)) / (exp(-it) + 1.0);
+
+softmax [T: Type] (it: Flow(T), axis: usize) Flow(T) = (
+  raised = exp(it - max_keepdim(it, axis));
+  raised / sum_keepdim(raised, axis)
+);
+
+# The sum along `axis`, which stays as an axis of extent 1.
+sum_keepdim [T: Type] (it: Flow(T), axis: usize) Flow(T) = flow(folded(Folder.Sum, it.node, grid_axis(it, axis)));
+
+max_keepdim [T: Type] (it: Flow(T), axis: usize) Flow(T) = flow(folded(Folder.Max, it.node, grid_axis(it, axis)));
+
+# The sum along `axis`, without the axis.
+sum [T: Type] (it: Flow(T), axis: usize) Flow(T) = reshape(sum_keepdim(it, axis), without_axis(shape(it), axis));
+
+max [T: Type] (it: Flow(T), axis: usize) Flow(T) = reshape(max_keepdim(it, axis), without_axis(shape(it), axis));
+
+# The sum of every number, as one number.
+sum_all [T: Type] (it: Flow(T)) Flow(f32) = flow(reshaped(folded(Folder.Sum, reshaped(it.node, span.only(numel(look(it.node).shape))), 0), span.empty()));
+
+mean_all [T: Type] (it: Flow(T)) Flow(f32) = sum_all(it) / f32(numel(look(it.node).shape));
+
+# The product of matrices: of the last two axes, over the axes before them
+# stretched to each other. It is a sum of products, and is worked out as one.
+matmul (it: Flow(f32), other: Flow(f32)) Flow(f32) = (
+  a = shape(it);
+  b = shape(other);
+  if (span.len(a) < 2 or span.len(b) < 2 or a[span.len(a) - 1] != b[span.len(b) - 2])
+    trap()
+  else (
+    rows = span.appended(a, span.only(1));
+    columns = span.appended(span.appended(span.subspan(b, 0, span.len(b) - 2), span.only(1)), span.subspan(b, span.len(b) - 2, 2));
+    products = reshape(it, rows) * reshape(other, columns);
+    sum(products, span.len(shape(products)) - 2)
+  )
+);
+
+impl _ [T: Type] = Add(Flow(T), Flow(T), Flow(T)) { add (a, b) = flow(a.node + b.node) };
+
+impl _ [T: Type] = Add(Flow(T), f32, Flow(T)) { add (a, b) = flow(a.node + like(a.node, b)) };
+
+impl _ [T: Type] = Sub(Flow(T), Flow(T), Flow(T)) { sub (a, b) = flow(a.node - b.node) };
+
+impl _ [T: Type] = Sub(Flow(T), f32, Flow(T)) { sub (a, b) = flow(a.node - like(a.node, b)) };
+
+impl _ [T: Type] = Mul(Flow(T), Flow(T), Flow(T)) { mul (a, b) = flow(a.node * b.node) };
+
+impl _ [T: Type] = Mul(Flow(T), f32, Flow(T)) { mul (a, b) = flow(a.node * like(a.node, b)) };
+
+impl _ [T: Type] = Div(Flow(T), Flow(T), Flow(T)) { div (a, b) = flow(a.node / b.node) };
+
+impl _ [T: Type] = Div(Flow(T), f32, Flow(T)) { div (a, b) = flow(a.node / like(a.node, b)) };
+
+impl _ [T: Type] = Neg(Flow(T), Flow(T)) { neg (a) = flow(-a.node) };
+
+#
+# Numbers
+#
+# The kind of number a flow is of. Arithmetic is on `f32`.
+derive(Eq)
+Kind = enum { F32, I32, U32 };
+
+# Numbers on the host.
+derive(Eq)
+Data = enum { F32 { values: Span(f32) }, I32 { values: Span(i32) }, U32 { values: Span(u32) } };
+
+# What a program is given, and what it gives: numbers in a shape.
+derive(Eq)
+Tensor = struct { dims: Span(usize), data: Data };
+
+tensor [T: Type] (values: Span(T), dims: Span(usize)) {Element(T)} Tensor = if (span.len(values) != numel(dims)) trap() else Tensor { dims = dims, data = data(values) };
+
+# The numbers of data of `f32`s.
+numbers (data: Data) Span(f32) = match (data) {
+  Data.F32 { values } => values,
+  _ => trap(),
+};
+
+length (data: Data) usize = match (data) {
+  Data.F32 { values } => span.len(values),
+  Data.I32 { values } => span.len(values),
+  Data.U32 { values } => span.len(values),
+};
+
+kind_of (data: Data) Kind = match (data) {
+  Data.F32 => Kind.F32,
+  Data.I32 => Kind.I32,
+  Data.U32 => Kind.U32,
+};
+
+# A kind of number that the host has spans of.
+Element (T: Type) = struct { data: Fn (values: Span(T)) Data };
+
+impl _ = Element(f32) { data (values) = Data.F32 { values = values } };
+
+impl _ = Element(i32) { data (values) = Data.I32 { values = values } };
+
+impl _ = Element(u32) { data (values) = Data.U32 { values = values } };
+
+# The kind of number that a `T` is made of. Only one made of `f32`s, `i32`s
+# or `u32`s alone is in a flow.
+kind (T: Type) Kind = kind_in(reflect.of(T));
+
+kind_in (info: Info) Kind = match (info) {
+  Info.Number { name } =>
+    if (name == "f32")
+      Kind.F32
+    else if (name == "i32")
+      Kind.I32
+    else if (name == "u32")
+      Kind.U32
+    else
+      trap(),
+  Info.Array { element } => kind_in(arc.get(element)),
+  Info.Struct { fields } => list.fold(
+    fields,
+    kind_in(list.at(fields, 0).info),
+    lambda (so_far: Kind, it: reflect.Field) => if (kind_in(it.info) == so_far) so_far else trap(),
+  ),
+  Info.Other => trap(),
+};
+
+# The axis that the numbers of one `T` are: none for a number.
+inner (T: Type) Span(usize) = inner_in(reflect.of(T));
+
+inner_in (info: Info) Span(usize) = match (info) {
+  Info.Number => span.empty(),
+  Info.Array { size } => span.only(size / 4),
+  Info.Struct { size } => span.only(size / 4),
+  Info.Other => trap(),
+};
+
+# The shape of the numbers of a flow of `T`s in the shape `dims`.
+grid (T: Type, dims: Span(usize)) Span(usize) = span.appended(dims, inner(T));
+
+# `axis`, which is one of the grid of `it` and not of the numbers of a `T`.
+grid_axis [T: Type] (it: Flow(T), axis: usize) usize = if (axis >= span.len(shape(it))) trap() else axis;
+
+#
+# Nodes
+#
+# A value is a node: what makes it, the values it is made of, and the shape
+# and kind of its numbers. Two that are made alike, of values of the same
+# hashes, are equal, so a value used twice is found to be one.
+Value = struct { held: Arc(Node) };
+
+impl _ = Hash(Value) { hash = stored_hash };
+
+impl _ = Eq(Value) { eq (a, b) = arc.ptr_eq(a.held, b.held) or (stored_hash(a) == stored_hash(b) and made_alike(look(a), look(b))) };
+
+impl _ = Add(Value, Value, Value) { add (a, b) = mapped_with(Function.Add, a, b) };
+
+impl _ = Sub(Value, Value, Value) { sub (a, b) = mapped_with(Function.Sub, a, b) };
+
+impl _ = Mul(Value, Value, Value) { mul (a, b) = mapped_with(Function.Mul, a, b) };
+
+impl _ = Div(Value, Value, Value) { div (a, b) = mapped_with(Function.Div, a, b) };
+
+impl _ = Neg(Value, Value) { neg (a) = mapped(Function.Neg, a) };
+
+# The node that a value is.
+look (value: Value) Node = arc.get(value.held);
+
+# The node of a value that arithmetic is on, which is of `f32`s.
+operand (value: Value) Node = (
+  it = look(value);
+  if (it.kind != Kind.F32) trap() else it
+);
+
+Node = struct { op: Op, inputs: Span(Value), shape: Span(usize), kind: Kind, hash: u64 };
+
+derive(Eq)
+Op = enum {
+  Param { slot: usize },
+  Const { values: Data },
+  Fill { value: f32 },
+  # A function of numbers, of each place of inputs of one shape.
+  Map { f: Function },
+  # Every number along `axis` folded into one.
+  Reduce { f: Folder, axis: usize },
+  # The same numbers, placed otherwise, as views of what they place.
+  Reshape,
+  Transpose { first: usize, second: usize },
+  Broadcast,
+  Slice { axis: usize, start: usize },
+  Custom { op: Custom },
+};
+
+# A function of one or two numbers: how the host works it out, and how much
+# each input changes what it gives, as a value of the graph for each input,
+# or none where it never does.
+Scalar = struct {
+  name: Text,
+  apply: Fn (f32, f32) f32,
+  slopes: Fn (inputs: Span(Value), out: Value, adjoint: Value) Span(Value),
+};
+
+# What folds the numbers along an axis into one, from `start` on, and how
+# much each of them changes what it gives.
+Fold = struct {
+  name: Text,
+  start: f32,
+  step: Function,
+  slope: Fn (input: Value, out: Value, adjoint: Value, axis: usize) Value,
+};
+
+# An operator that a program brings, by its name: how Vulkan works it out
+# is given to `graph_vulkan` under the same name.
+derive(Eq)
+Custom = struct { name: Text };
+
+node (op: Op, inputs: Span(Value), dims: Span(usize), of: Kind) Value = Value {
+  held = arc.new(
+    Node {
+      op = op,
+      inputs = inputs,
+      shape = dims,
+      kind = of,
+      hash = span.fold(
+        dims,
+        span.fold(inputs, key(op), lambda (so_far: u64, input: Value) => hash.mix(so_far, stored_hash(input))),
+        lambda (so_far: u64, extent: usize) => hash.mix(so_far, u64(extent)),
+      ),
+    },
+  ),
+};
+
+made_alike (a: Node, b: Node) bool = a.op == b.op and a.shape == b.shape and a.kind == b.kind and span.map(a.inputs, stored_hash) == span.map(b.inputs, stored_hash);
+
+stored_hash (value: Value) u64 = arc.get(value.held).hash;
+
+reshaped (it: Value, dims: Span(usize)) Value = (
+  whole = look(it);
+  if (numel(dims) != numel(whole.shape))
+    trap()
+  else if (dims == whole.shape)
+    it
+  else
+    viewed(Op.Reshape, it, dims)
+);
+
+transposed (it: Value, first: usize, second: usize) Value = viewed(Op.Transpose { first = first, second = second }, it, swapped(look(it).shape, first, second));
+
+stretched (it: Value, dims: Span(usize)) Value = (
+  whole = look(it);
+  if (whole.shape == dims)
+    it
+  else if (broadcast(whole.shape, dims) != dims)
+    trap()
+  else
+    viewed(Op.Broadcast, it, dims)
+);
+
+sliced (it: Value, axis: usize, start: usize, count: usize) Value = (
+  whole = look(it);
+  if (start + count > whole.shape[axis]) trap() else viewed(Op.Slice { axis = axis, start = start }, it, span.set(whole.shape, axis, count))
+);
+
+# The numbers of `it`, placed otherwise by `op` in the shape `dims`. A fill
+# placed otherwise is a fill of the new shape.
+viewed (op: Op, it: Value, dims: Span(usize)) Value = (
+  whole = look(it);
+  match (whole.op) {
+    Op.Fill => node(whole.op, span.empty(), dims, whole.kind),
+    _ => node(op, span.only(it), dims, whole.kind),
+  }
+);
+
+# `value` at every place of the shape of `it`.
+like (it: Value, value: f32) Value = node(Op.Fill { value = value }, span.empty(), look(it).shape, Kind.F32);
+
+# `f` of each number.
+mapped (f: Function, it: Value) Value = node(Op.Map { f = f }, span.only(it), operand(it).shape, Kind.F32);
+
+# `f` of each number of `a` and the one of `b` in its place, each stretched
+# to the shape of both.
+mapped_with (f: Function, a: Value, b: Value) Value = (
+  dims = broadcast(operand(a).shape, operand(b).shape);
+  node(Op.Map { f = f }, array.span([stretched(a, dims), stretched(b, dims)]), dims, Kind.F32)
+);
+
+folded (f: Folder, it: Value, axis: usize) Value = node(Op.Reduce { f = f, axis = axis }, span.only(it), span.set(operand(it).shape, axis, 1), Kind.F32);
+
+key (op: Op) u64 = match (op) {
+  Op.Param { slot } => hash.mix(1, u64(slot)),
+  Op.Const { values } => hash.mix(2, data_hash(values)),
+  Op.Fill { value } => hash.mix(3, u64(math.f32_bits(value))),
+  Op.Map { f } => hash.mix(4, hash.of_bytes(scalar(f).name.bytes)),
+  Op.Reduce { f, axis } => hash.mix(hash.mix(5, hash.of_bytes(fold_of(f).name.bytes)), u64(axis)),
+  Op.Reshape => 6,
+  Op.Transpose { first, second } => hash.mix(hash.mix(7, u64(first)), u64(second)),
+  Op.Broadcast => 8,
+  Op.Slice { axis, start } => hash.mix(hash.mix(9, u64(axis)), u64(start)),
+  Op.Custom { op } => hash.mix(10, hash.of_bytes(op.name.bytes)),
+};
+
+data_hash (values: Data) u64 = match (values) {
+  Data.F32 { values } => span.fold(values, 1, lambda (so_far: u64, it: f32) => hash.mix(so_far, u64(math.f32_bits(it)))),
+  Data.I32 { values } => span.fold(values, 2, lambda (so_far: u64, it: i32) => hash.mix(so_far, u64(it))),
+  Data.U32 { values } => span.fold(values, 3, lambda (so_far: u64, it: u32) => hash.mix(so_far, u64(it))),
+};
+
+#
+# Functions of numbers
+#
+# A function of numbers that a node may be of, by name.
+derive(Eq)
+Function = enum { Add, Sub, Mul, Div, Max, Gt, Eq, Neg, Exp, Log, Sqrt, Tanh };
+
+derive(Eq)
+Folder = enum { Sum, Max };
+
+# What a function is: each is written here, and nowhere else.
+scalar (f: Function) Scalar = match (f) {
+  Function.Add => Scalar {
+    name = "add",
+    apply = lambda (a: f32, b: f32) => a + b,
+    slopes = lambda (_: Span(Value), _: Value, adjoint: Value) => array.span([adjoint, adjoint]),
+  },
+  Function.Sub => Scalar {
+    name = "sub",
+    apply = lambda (a: f32, b: f32) => a - b,
+    slopes = lambda (_: Span(Value), _: Value, adjoint: Value) => array.span([adjoint, -adjoint]),
+  },
+  Function.Mul => Scalar {
+    name = "mul",
+    apply = lambda (a: f32, b: f32) => a * b,
+    slopes = lambda (inputs: Span(Value), _: Value, adjoint: Value) => array.span([adjoint * inputs[1], adjoint * inputs[0]]),
+  },
+  Function.Div => Scalar {
+    name = "div",
+    apply = lambda (a: f32, b: f32) => a / b,
+    slopes = lambda (inputs: Span(Value), out: Value, adjoint: Value) => (
+      over = adjoint / inputs[1];
+      array.span([over, -(over * out)])
+    ),
+  },
+  # The greater of two, and what is no number where either is none. All of
+  # the slope goes to the greater, and to the first of two that are equal.
+  Function.Max => Scalar {
+    name = "max",
+    apply = lambda (a: f32, b: f32) => if (a < b or b != b) b else a,
+    slopes = lambda (inputs: Span(Value), _: Value, adjoint: Value) => (
+      second = mapped_with(Function.Gt, inputs[1], inputs[0]);
+      array.span([adjoint * (like(second, 1.0) - second), adjoint * second])
+    ),
+  },
+  Function.Gt => Scalar {
+    name = "gt",
+    apply = lambda (a: f32, b: f32) => if (a > b) 1.0 else 0.0,
+    slopes = lambda (_: Span(Value), _: Value, _: Value) => span.empty(),
+  },
+  Function.Eq => Scalar {
+    name = "eq",
+    apply = lambda (a: f32, b: f32) => if (a == b) 1.0 else 0.0,
+    slopes = lambda (_: Span(Value), _: Value, _: Value) => span.empty(),
+  },
+  Function.Neg => Scalar {
+    name = "neg",
+    apply = lambda (a: f32, _: f32) => -a,
+    slopes = lambda (_: Span(Value), _: Value, adjoint: Value) => span.only(-adjoint),
+  },
+  Function.Exp => Scalar {
+    name = "exp",
+    apply = lambda (a: f32, _: f32) => math.expf(a),
+    slopes = lambda (_: Span(Value), out: Value, adjoint: Value) => span.only(adjoint * out),
+  },
+  Function.Log => Scalar {
+    name = "log",
+    apply = lambda (a: f32, _: f32) => math.logf(a),
+    slopes = lambda (inputs: Span(Value), _: Value, adjoint: Value) => span.only(adjoint / inputs[0]),
+  },
+  Function.Sqrt => Scalar {
+    name = "sqrt",
+    apply = lambda (a: f32, _: f32) => math.sqrtf(a),
+    slopes = lambda (_: Span(Value), out: Value, adjoint: Value) => span.only(adjoint / (out * like(out, 2.0))),
+  },
+  Function.Tanh => Scalar {
+    name = "tanh",
+    apply = lambda (a: f32, _: f32) => math.tanhf(a),
+    slopes = lambda (_: Span(Value), out: Value, adjoint: Value) => span.only(adjoint * (like(out, 1.0) - out * out)),
+  },
+};
+
+fold_of (f: Folder) Fold = match (f) {
+  Folder.Sum => Fold {
+    name = "sum",
+    start = 0.0,
+    step = Function.Add,
+    slope = lambda (input: Value, _: Value, adjoint: Value, _: usize) => stretched(adjoint, look(input).shape),
+  },
+  # The slope of a greatest number goes to it, shared among those that tie.
+  Folder.Max => Fold {
+    name = "max",
+    start = math.f32_of_bits(4286578688),
+    step = Function.Max,
+    slope = lambda (input: Value, out: Value, adjoint: Value, axis: usize) => (
+      dims = look(input).shape;
+      greatest = mapped_with(Function.Eq, input, stretched(out, dims));
+      share = greatest / stretched(folded(Folder.Sum, greatest, axis), dims);
+      stretched(adjoint, dims) * share
+    ),
+  },
+};

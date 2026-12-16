@@ -224,7 +224,7 @@ def _compile_llvm_ir(ctx, ll):
             # moved, by popping the arguments it was passed on the stack.
             "-mllvm",
             "-optimize-regalloc",
-        ],
+        ] + _TARGET_LLVM_FLAGS.get(_target_triple(ctx), []),
         source_file = ll.path,
         output_file = obj.path,
     )
@@ -263,6 +263,15 @@ _TRIPLES = {
     "linux": "{cpu}-unknown-linux-gnu",
     "macos": "{cpu}-apple-darwin",
     "windows": "{cpu}-w64-windows-gnu",
+}
+
+# What a target's LLVM IR is also compiled with.
+_TARGET_LLVM_FLAGS = {
+    # The epilogues of two paths through a function are not merged. Where they
+    # are, one jumps into the other's before its `.seh_endepilogue`, which the
+    # assembler refuses: LLVM merges them where a `tailcc` callee has popped
+    # its arguments, and the caller moves its stack pointer back after it.
+    "x86_64-w64-windows-gnu": ["-mllvm", "-enable-tail-merge=false"],
 }
 
 _volute_compile = rule(

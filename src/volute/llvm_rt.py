@@ -15,13 +15,13 @@ from .llvm_abi import (
     I64,
     LINKED,
     MUST_TAIL,
-    NO_TAIL,
     PTR,
     VOID,
     Callee,
     VoluteFunction,
     byte_gep,
     emit_call,
+    function_attributes,
     incompatible_extern,
     llvm_return,
     llvm_scalar,
@@ -75,11 +75,8 @@ class Runtime:
             ret = llvm_return(fn.result_scalar)
             if fn.export is None:
                 params += stack_padding(params, self.program.config)
-            ir_fn = VoluteFunction(
-                self.module, ir.FunctionType(ret, params), self.names[fn.name]
-            )
+            ir_fn = self.define(ir.FunctionType(ret, params), self.names[fn.name])
             ir_fn.attributes.add("uwtable")
-            ir_fn.probe_stack = self.program.config.os != "windows"
             if fn.never_suspends:
                 ir_fn.attributes.add("nounwind")
             if fn.returns_never:
@@ -106,8 +103,7 @@ class Runtime:
                 if isinstance(ext.result, anf.ExternRef)
                 else VOID
             )
-            ir_fn = ir.Function(
-                self.module,
+            ir_fn = self.define(
                 ir.FunctionType(
                     ret, params + stack_padding(params, self.program.config)
                 ),
@@ -118,6 +114,12 @@ class Runtime:
             if ext.returns_never:
                 ir_fn.attributes.add("noreturn")
             self.funcs[ext.name] = ir_fn
+
+    def define(self, ftype: ir.FunctionType, name: str) -> VoluteFunction:
+        """A function that the module defines, saying what the target asks."""
+        fn = VoluteFunction(self.module, ftype, name)
+        fn.target_attributes = function_attributes(self.program.config)
+        return fn
 
     def declare_external(
         self,
@@ -206,11 +208,8 @@ class Runtime:
     def call(
         self, b: ir.IRBuilder, callee: str, values: list[ir.Value]
     ) -> ir.CallInstr:
-        """A call of `callee` that its caller goes on after. On Win64, LLVM cannot
-        make a tail call of what takes arguments on the stack, and is told not
-        to try."""
-        tail = NO_TAIL if self.win64_slots.get(callee, 0) > 4 else False
-        return emit_call(b, self.funcs[callee], values, tail=tail)
+        """A call of `callee` that its caller goes on after."""
+        return emit_call(b, self.funcs[callee], values)
 
     def tail_call(
         self, b: ir.IRBuilder, caller: str, callee: str, values: list[ir.Value]
@@ -221,5 +220,5 @@ class Runtime:
             max(4, self.win64_slots[callee]) <= max(4, self.win64_slots[caller])
         )
         return emit_call(
-            b, self.funcs[callee], values, tail=MUST_TAIL if fits else NO_TAIL
+            b, self.funcs[callee], values, tail=MUST_TAIL if fits else False
         )

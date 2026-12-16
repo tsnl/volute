@@ -214,6 +214,18 @@ void volute_format_f64(VoluteSpan *out, double value) {
     volute_format_float(out, value, 15);
 }
 
+uint32_t volute_f32_bits(float value) {
+    uint32_t bits;
+    memcpy(&bits, &value, sizeof bits);
+    return bits;
+}
+
+float volute_f32_of_bits(uint32_t bits) {
+    float value;
+    memcpy(&value, &bits, sizeof value);
+    return value;
+}
+
 void volute_runtime__print_utf8(const VoluteSpan *span) {
     if (!span->len) return;
     fwrite(span->data, 1, span->len, stdout);

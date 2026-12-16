@@ -1,0 +1,71 @@
+export { numel, strides, broadcast, stretched_at, without_axis, swapped, shown }
+
+import {
+  std.math
+  std.span
+  std.text
+}
+
+#
+# Public API
+#
+# A shape is the extent of each axis, the last axis the one that is walked
+# fastest. No axis is one number.
+#
+# How many numbers a shape has.
+numel (shape: Span(usize)) usize = span.fold(shape, 1, lambda (count: usize, extent: usize) => count * extent);
+
+# How many numbers one step along each axis passes over.
+strides (shape: Span(usize)) Span(usize) = span.build(
+  span.len(shape),
+  lambda (axis: usize) => numel(span.subspan(shape, axis + 1, span.len(shape) - axis - 1)),
+);
+
+# The shape that `a` and `b` both stretch to. Their axes are matched from the
+# last, and an extent of 1 stretches to any. Two that do not match end the
+# program.
+broadcast (a: Span(usize), b: Span(usize)) Span(usize) = (
+  rank = math.max(span.len(a), span.len(b));
+  span.build(
+    rank,
+    lambda (axis: usize) => (
+      in_a = extent_at(a, rank, axis);
+      in_b = extent_at(b, rank, axis);
+      if (in_a == in_b or in_b == 1)
+        in_a
+      else if (in_a == 1)
+        in_b
+      else
+        trap()
+    ),
+  )
+);
+
+# Whether `shape`, stretched to the shape `to`, repeats its numbers along
+# `axis` of `to`: it does not have the axis, or has it of another extent.
+stretched_at (shape: Span(usize), to: Span(usize), axis: usize) bool = lacks_axis(shape, span.len(to), axis) or extent_at(shape, span.len(to), axis) != to[axis];
+
+# The extent that `shape` has at `axis` of a shape of `rank` axes, of which
+# it is the last: 1 at an axis before its own.
+extent_at (shape: Span(usize), rank: usize, axis: usize) usize = if (lacks_axis(shape, rank, axis)) 1 else shape[axis + span.len(shape) - rank];
+
+lacks_axis (shape: Span(usize), rank: usize, axis: usize) bool = axis + span.len(shape) < rank;
+
+without_axis (shape: Span(usize), axis: usize) Span(usize) = if (axis >= span.len(shape)) trap() else span.build(span.len(shape) - 1, lambda (index: usize) => shape[if (index < axis) index else index + 1]);
+
+# `items` with those at `first` and `second` in each other's place.
+swapped [T: Type] (items: Span(T), first: usize, second: usize) Span(T) =
+  if (first >= span.len(items) or second >= span.len(items))
+    trap()
+  else span.build(
+    span.len(items),
+    lambda (index: usize) => items[if (index == first)
+      second
+    else if (index == second)
+      first
+    else
+      index],
+  );
+
+# `[2, 3]`.
+shown (shape: Span(usize)) Text = fmt("[{}]", text.joined(span.map(shape, lambda (extent: usize) => fmt("{}", extent)), ", "));

@@ -7,5 +7,6 @@ true false
 ok 13 err lost
 ok 12 err 4
 ok 6 err 3 is odd err lost
+ok 2 err lost
 saw 12
 then 12

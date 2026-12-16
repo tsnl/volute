@@ -1,9 +1,10 @@
 # `Result(T, Why)`: what is done with a value, or why there is none.
 
-export { is_ok, unwrap, unwrap_or, map, map_error, then }
+export { is_ok, unwrap, unwrap_or, map, map_error, then, all }
 
 import {
   prelude.core { Result, trap }
+  std.span
 }
 
 is_ok [T: Type, Why: Type] (it: Result(T, Why)) bool = match (it) {
@@ -47,3 +48,17 @@ then [T: Type, U: Type, Why: Type, E: Type] (
   Result(T, Why).Ok { value } => f(value),
   Result(T, Why).Err { error } => Result(U, Why).Err { error = error },
 };
+
+# The value of each of `items`, or the first error among them.
+all [T: Type, Why: Type] (items: Span(Result(T, Why))) Result(Span(T), Why) = all_from(items, 0);
+
+#
+# By index
+#
+all_from [T: Type, Why: Type] (items: Span(Result(T, Why)), index: usize) Result(Span(T), Why) =
+  if (index >= span.len(items))
+    Result(Span(T), Why).Ok { value = span.map(items, unwrap) }
+  else match (items[index]) {
+    Result(T, Why).Ok => all_from(items, index + 1),
+    Result(T, Why).Err { error } => Result(Span(T), Why).Err { error = error },
+  };

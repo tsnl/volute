@@ -15,6 +15,8 @@ main () {IO} = (
   print(fmt("{} {} {} {}\n", math.sinf(0.0), math.cosf(0.0), math.tanhf(0.0), math.floorf(-2.5) + math.ceilf(2.5)));
   off = math.exp(1.0) - 2.718281828459045;
   print(fmt("{}\n", math.max(off, -off) < 1e-12));
+  # The bits of an `f32`, and back.
+  print(fmt("{} {} {} {}\n", math.f32_bits(1.0), math.f32_bits(-2.5), math.f32_of_bits(1065353216), math.f32_of_bits(math.f32_bits(0.1)) == 0.1));
   # `A`, `z`, `5`, a space, and `_`.
   print(fmt("{} {} {} {}\n", ascii.is_upper(65), ascii.is_upper(122), ascii.is_lower(122), ascii.is_lower(53)));
   print(fmt("{} {} {} {}\n", ascii.is_letter(65), ascii.is_letter(95), ascii.is_digit(53), ascii.is_digit(32)));

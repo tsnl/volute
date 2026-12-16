@@ -1,0 +1,68 @@
+# Triangles are drawn in the middle of a program: an operator that only a GPU
+# has, between steps that any program has.
+
+import {
+  graph
+  graph { Tensor }
+  graph.cpu
+  graph.program
+  graph_vulkan
+  graph_vulkan.raster
+  std.result
+  std.span
+  std.text
+  vulkan
+}
+
+# What the vertex shader takes of a corner: where it is, and its colour.
+Corner = struct { position: Arr(f32, 2), color: Arr(f32, 3) };
+
+main () {IO} = (
+  how = raster.drawing(
+    Corner,
+    "triangles",
+    vulkan.words(include_bytes("shaders/corner.vert.spv")),
+    vulkan.words(include_bytes("shaders/pixel.frag.spv")),
+  );
+  # The corners are given as numbers, five to a corner, at half their size:
+  # a step of the graph doubles where each is before it is drawn.
+  numbers = graph.param(f32, 0, array.span([the(usize, 3), 5]));
+  doubled = numbers * graph.constant(array.span([the(f32, 2.0), 2.0, 1.0, 1.0, 1.0]), array.span([the(usize, 5)]));
+  order = graph.param(u32, 1, array.span([the(usize, 3)]));
+  picture = raster.drawn(how, graph.cast(Corner, doubled), order, 16, 8);
+  # Once drawn, the picture is numbers as any other: its red, and how much
+  # red there is in all.
+  red = graph.reshape(graph.slice(graph.cast(f32, picture), 2, 0, 1), array.span([the(usize, 8), 16]));
+  lowered = program.of(array.span([red.node, graph.sum_all(red).node]));
+  given = array.span(
+    [
+      graph.tensor(
+        array.span([the(f32, -0.45), 0.45, 1.0, 0.0, 0.0, 0.45, 0.45, 1.0, 0.0, 0.0, 0.0, -0.45, 1.0, 0.0, 0.0]),
+        array.span([the(usize, 3), 5]),
+      ),
+      graph.tensor(array.span([the(u32, 0), 1, 2]), array.span([the(usize, 3)])),
+    ],
+  );
+  gpu = graph_vulkan.open();
+  made = result.unwrap(graph_vulkan.run(result.unwrap(graph_vulkan.compile(gpu, lowered, span.only(raster.operator(how)))), given));
+  print(fmt("{}\n{}\n", rows(graph.numbers(made[0].data)), graph.numbers(made[1].data)[0]));
+  # The host has no form for the operator, and neither has a GPU that is not
+  # given one: each says so.
+  print(fmt("{}\n", why_not(cpu.run(lowered, given))));
+  print(fmt("{}\n", why_not(graph_vulkan.compile(gpu, lowered, span.empty()))))
+);
+
+# A `#` for each pixel that is red and a `.` for each that is not, 16 to a
+# row.
+rows (red: Span(f32)) Text = text.joined(
+  span.build(
+    span.len(red) / 16,
+    lambda (row: usize) => text.join_span(span.map(span.subspan(red, 16 * row, 16), lambda (it: f32) => if (it > 0.5) "#" else ".")),
+  ),
+  "\n",
+);
+
+why_not [T: Type] (made: Result(T, Text)) Text = match (made) {
+  Result(T, Text).Ok => "made all the same",
+  Result(T, Text).Err { error } => error,
+};

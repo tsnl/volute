@@ -1,0 +1,28 @@
+Cell = struct { v: i64 };
+
+add_one (x: i64, k: Cont(i64)) {IO} = cont.resume(k, x + 1);
+
+fail_with (a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64) {IO} never = (
+  print(fmt("{} {} {} {}\n", a, b, c, d));
+  print(fmt("{} {} {} {}\n", e, f, g, a));
+  print(fmt("{} {} {} {}\n", b, c, d, e));
+  print(fmt("{} {} {} {}\n", f, g, a, b));
+  print(fmt("{} {} {} {}\n", c, d, e, f));
+  trap()
+);
+
+serve (a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, cell: Arc(Cell), wait: bool) {IO} never =
+  if (wait) (
+    x = await add_one(a);
+    fail_with(x, b, c, d, e, f, arc.get(cell).v)
+  ) else
+    fail_with(a, b, c, d, e, f, arc.get(cell).v);
+
+narrow (a: i64) {IO} i64 = (
+  cell = arc.new(Cell { v = a });
+  serve(a, a + 1, a + 2, a + 3, a + 4, a + 5, cell, false)
+);
+
+main () {IO} = task.start(lambda () {IO} => print(fmt("{}\n", narrow(7))), task.default_stack_size):run();
+
+run = task.run;

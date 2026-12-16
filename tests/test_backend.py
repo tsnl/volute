@@ -2122,7 +2122,14 @@ class BackendTests(unittest.TestCase):
             1
         ].split("\n}\n")[0]
         self.assertIn('musttail call tailcc i64 @"volute_odd"', even_ir)
-        self.assertIn('notail call tailcc i64 @"volute_odd"', entry_ir)
+        self.assertIn('= call tailcc i64 @"volute_odd"', entry_ir)
+        # Nor may LLVM make a tail call of any call that is not `musttail`.
+        definitions = [
+            line for line in win64_tail_ir.splitlines() if line.startswith("define ")
+        ]
+        self.assertTrue(definitions)
+        for line in definitions:
+            self.assertIn('"disable-tail-calls"="true"', line)
 
         # `extern struct` (`VoluteHostRef`) and `Option(ExternStruct)` round-trip via `_ffi.c`.
         ffi_prog = compile_text(

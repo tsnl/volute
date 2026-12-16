@@ -1,0 +1,459 @@
+export { Gpu, open, Operator, Bound, compile, run, memory_for, shader_stage }
+
+import {
+  graph { Tensor, Data, Kind }
+  graph.program { Program, Buffer, Source, View, Step, starts, outputs_from }
+  graph_vulkan.spirv
+  std.math
+  std.result
+  std.span
+  vulkan
+  vulkan { check }
+}
+
+#
+# Public API
+#
+# A program of `graph`, run on a GPU through Vulkan. `compile` makes it
+# buffers and records each of its steps into a command buffer, and `run`
+# gives it its params, runs it and reads back what it works out. A failure of
+# Vulkan itself ends the program, naming its `VkResult`.
+#
+# A device and its queue.
+Gpu = struct {
+  physical_device: vulkan.PhysicalDevice,
+  device: vulkan.Device,
+  queue: vulkan.Queue,
+  queue_family: u32,
+};
+
+# The first GPU that renders without a render pass, and has a queue for
+# graphics and compute.
+open () {IO} Gpu = open_from(
+  check(
+    vulkan.enumerate_physical_devices(
+      check(
+        vulkan.create_instance(
+          vulkan.InstanceCreateInfo {
+            flags = vulkan.none(),
+            application_info = vulkan.only(
+              vulkan.ApplicationInfo {
+                application_name = "graph",
+                application_version = 1,
+                engine_name = "volute",
+                engine_version = 1,
+                api_version = vulkan.make_api_version(1, 3, 0),
+              },
+            ),
+            enabled_layer_names = vulkan.absent(),
+            enabled_extension_names = vulkan.absent(),
+          },
+        ),
+      ),
+    ),
+  ),
+  0,
+);
+
+# How Vulkan works out an operator that a program brings: `record` is given
+# the buffers of its inputs and the one it fills, and records its passes,
+# which are as many as it needs, into `commands`. It is found by the name
+# that the `graph.Custom` has.
+Operator = struct {
+  name: Text,
+  record: Fn (gpu: Gpu, commands: vulkan.CommandBuffer, inputs: Span(Bound), filled: Bound) {IO} unit,
+};
+
+# A buffer of an operator, with the shape of the numbers in it.
+Bound = struct { buffer: vulkan.Buffer, dims: Span(usize) };
+
+# A program with its buffers on a GPU and its steps recorded.
+Compiled = struct { gpu: Gpu, program: Program, held: Span(Held), commands: vulkan.CommandBuffer };
+
+# `program`, made ready to run on `gpu`: every step in one command buffer, in
+# order. An error where it has an operator of its own that none of
+# `operators` is for.
+compile (gpu: Gpu, program: Program, operators: Span(Operator)) {IO} Result(Compiled, Text) = (
+  held = span.build(span.len(program.buffers), lambda (index: usize) {IO} => held_for(gpu, program, index));
+  commands = begun(gpu);
+  result.map(
+    result.all(span.map(program.steps, lambda (step: Step) {IO} => recorded(gpu, commands, held, operators, step))),
+    lambda (_: Span(unit)) {IO} => (
+      check(vulkan.end_command_buffer(commands));
+      Compiled { gpu = gpu, program = program, held = held, commands = commands }
+    ),
+  )
+);
+
+# What the program gives for `params`, each the tensor of the param of its
+# place.
+run (compiled: Compiled, params: Span(Tensor)) {IO} Result(Span(Tensor), Text) = result.map(
+  starts(compiled.program, params),
+  lambda (start: Span(Data)) {IO} => (
+    span.build(
+      span.len(compiled.held),
+      lambda (index: usize) {IO} => match (compiled.program.buffers[index].source) {
+        Source.Param => written(compiled.gpu, compiled.held[index], start[index]),
+        _ => (),
+      },
+    );
+    check(
+      vulkan.queue_submit(
+        compiled.gpu.queue,
+        vulkan.only(
+          vulkan.SubmitInfo {
+            wait_semaphores = vulkan.absent(),
+            wait_dst_stage_mask = vulkan.absent(),
+            command_buffers = vulkan.only(compiled.commands),
+            signal_semaphores = vulkan.absent(),
+          },
+        ),
+        Option(vulkan.Fence).None,
+      ),
+    );
+    check(vulkan.queue_wait_idle(compiled.gpu.queue));
+    outputs_from(
+      compiled.program,
+      lambda (buffer: usize) {IO} => read(compiled.gpu, compiled.held[buffer], compiled.program.buffers[buffer]),
+    )
+  ),
+);
+
+# Memory that is what `needed` asks for, of the first type that is all of
+# `wanted`.
+memory_for (gpu: Gpu, needed: vulkan.MemoryRequirements, wanted: vulkan.MemoryPropertyFlags) {IO} vulkan.DeviceMemory = check(
+  vulkan.allocate_memory(
+    gpu.device,
+    vulkan.MemoryAllocateInfo {
+      next = vulkan.absent(),
+      allocation_size = needed.size,
+      memory_type_index = memory_type_from(vulkan.get_physical_device_memory_properties(gpu.physical_device), needed.memory_type_bits, wanted, 0),
+    },
+  ),
+);
+
+# A stage of a pipeline that runs the SPIR-V `code` from its `main`.
+shader_stage (gpu: Gpu, stage: vulkan.ShaderStageFlags, code: Span(u32)) {IO} vulkan.PipelineShaderStageCreateInfo = vulkan.PipelineShaderStageCreateInfo {
+  flags = vulkan.none(),
+  stage = stage,
+  module = Option(vulkan.ShaderModule).Some {
+    value = check(vulkan.create_shader_module(gpu.device, vulkan.ShaderModuleCreateInfo { flags = vulkan.none(), code = code })),
+  },
+  name = "main",
+  specialization_info = vulkan.absent(),
+};
+
+#
+# A device
+#
+open_from (physical_devices: Span(vulkan.PhysicalDevice), index: usize) {IO} Gpu =
+  if (index >= span.len(physical_devices))
+    trap()
+  else if (!vulkan.get_physical_device_dynamic_rendering_features(physical_devices[index]).dynamic_rendering)
+    open_from(physical_devices, index + 1)
+  else match (span.position(
+    vulkan.get_physical_device_queue_family_properties(physical_devices[index]),
+    lambda (it: vulkan.QueueFamilyProperties) => vulkan.has(it.queue_flags, vulkan.queue_graphics | vulkan.queue_compute),
+  )) {
+    Option(usize).None => open_from(physical_devices, index + 1),
+    Option(usize).Some { value } => open_device(physical_devices[index], u32(value)),
+  };
+
+# A device asks in its `next` for what a program is run with: rendering
+# without a render pass, for an operator that draws, and the barriers of
+# synchronization2, which stand between one step and the next.
+open_device (physical_device: vulkan.PhysicalDevice, queue_family: u32) {IO} Gpu = (
+  device = check(
+    vulkan.create_device(
+      physical_device,
+      vulkan.DeviceCreateInfo {
+        next = array.span(
+          [
+            vulkan.DeviceCreateInfoNext.PhysicalDeviceDynamicRenderingFeatures {
+              it = vulkan.PhysicalDeviceDynamicRenderingFeatures { dynamic_rendering = true },
+            },
+            vulkan.DeviceCreateInfoNext.PhysicalDeviceSynchronization2Features {
+              it = vulkan.PhysicalDeviceSynchronization2Features { synchronization_2 = true },
+            },
+          ],
+        ),
+        flags = vulkan.none(),
+        queue_create_infos = vulkan.only(
+          vulkan.DeviceQueueCreateInfo {
+            flags = vulkan.none(),
+            queue_family_index = queue_family,
+            queue_priorities = vulkan.only(the(f32, 1.0)),
+          },
+        ),
+        enabled_layer_names = vulkan.absent(),
+        enabled_extension_names = vulkan.absent(),
+        enabled_features = vulkan.absent(),
+      },
+    ),
+  );
+  Gpu {
+    physical_device = physical_device,
+    device = device,
+    queue = vulkan.get_device_queue(device, queue_family, 0),
+    queue_family = queue_family,
+  }
+);
+
+#
+# Buffers
+#
+# A buffer of the program on the GPU. A step reads and fills it as storage,
+# and an operator may draw from it or copy to it.
+Held = struct { buffer: vulkan.Buffer, memory: vulkan.DeviceMemory };
+
+# A buffer has a word at least: Vulkan has none of no size.
+held_for (gpu: Gpu, program: Program, index: usize) {IO} Held = (
+  of = program.buffers[index];
+  buffer = check(
+    vulkan.create_buffer(
+      gpu.device,
+      vulkan.BufferCreateInfo {
+        flags = vulkan.none(),
+        size = 4 * u64(math.max(of.words, 1)),
+        usage = vulkan.buffer_usage_storage_buffer | vulkan.buffer_usage_transfer_src | vulkan.buffer_usage_transfer_dst | vulkan.buffer_usage_vertex_buffer | vulkan.buffer_usage_index_buffer,
+        sharing_mode = vulkan.sharing_mode_exclusive,
+        queue_family_indices = vulkan.absent(),
+      },
+    ),
+  );
+  # The host need not flush what it writes to a buffer it maps. Any other
+  # is in memory of the device's own, which a step reads and fills fastest.
+  memory = memory_for(
+    gpu,
+    vulkan.get_buffer_memory_requirements(gpu.device, buffer),
+    if (is_mapped(program, index)) vulkan.memory_property_host_visible | vulkan.memory_property_host_coherent else vulkan.memory_property_device_local,
+  );
+  check(vulkan.bind_buffer_memory(gpu.device, buffer, memory, 0));
+  held = Held { buffer = buffer, memory = memory };
+  match (of.source) {
+    Source.Const { values } => written(gpu, held, values),
+    _ => (),
+  };
+  held
+);
+
+# Whether the host maps the buffer at `index`: it writes a param's and a
+# constant's, and reads back an output's.
+is_mapped (program: Program, index: usize) bool = match (program.buffers[index].source) {
+  Source.Made => span.any(program.outputs, lambda (view: View) => view.buffer == index),
+  _ => true,
+};
+
+memory_type_from (
+  memory: vulkan.PhysicalDeviceMemoryProperties,
+  allowed: u32,
+  wanted: vulkan.MemoryPropertyFlags,
+  index: u32,
+) u32 =
+  if (index >= memory.memory_type_count)
+    trap()
+  else if (allowed >> index & 1 == 1 and vulkan.has(memory.memory_types[usize(index)].property_flags, wanted))
+    index
+  else
+    memory_type_from(memory, allowed, wanted, index + 1);
+
+written (gpu: Gpu, held: Held, data: Data) {IO} unit = match (data) {
+  Data.F32 { values } => check(vulkan.write_memory_f32(gpu.device, held.memory, 0, values)),
+  Data.U32 { values } => check(vulkan.write_memory_u32(gpu.device, held.memory, 0, values)),
+  Data.I32 { values } => check(
+    vulkan.write_memory_u32(gpu.device, held.memory, 0, span.map(values, lambda (it: i32) => u32(it))),
+  ),
+};
+
+read (gpu: Gpu, held: Held, of: Buffer) {IO} Data = match (of.kind) {
+  Kind.F32 => Data.F32 { values = check(vulkan.read_memory_f32(gpu.device, held.memory, 0, of.words)) },
+  Kind.U32 => Data.U32 { values = check(vulkan.read_memory_u32(gpu.device, held.memory, 0, of.words)) },
+  Kind.I32 => Data.I32 {
+    values = span.map(check(vulkan.read_memory_u32(gpu.device, held.memory, 0, of.words)), lambda (it: u32) => i32(it)),
+  },
+};
+
+#
+# Steps
+#
+# A primary command buffer, begun, that the steps are recorded into.
+begun (gpu: Gpu) {IO} vulkan.CommandBuffer = (
+  commands = check(
+    vulkan.allocate_command_buffers(
+      gpu.device,
+      vulkan.CommandBufferAllocateInfo {
+        command_pool = check(
+          vulkan.create_command_pool(
+            gpu.device,
+            vulkan.CommandPoolCreateInfo { flags = vulkan.none(), queue_family_index = gpu.queue_family },
+          ),
+        ),
+        level = vulkan.command_buffer_level_primary,
+        command_buffer_count = 1,
+      },
+    ),
+  )[0];
+  check(
+    vulkan.begin_command_buffer(
+      commands,
+      vulkan.CommandBufferBeginInfo { flags = vulkan.none(), inheritance_info = vulkan.absent() },
+    ),
+  );
+  commands
+);
+
+# A step's commands, and after them a barrier.
+recorded (
+  gpu: Gpu,
+  commands: vulkan.CommandBuffer,
+  held: Span(Held),
+  operators: Span(Operator),
+  step: Step,
+) {IO} Result(unit, Text) = result.map(
+  match (step) {
+    Step.Kernel { buffer, grid, loads, expr, fold } => Result(unit, Text).Ok {
+      value = kernel(
+        gpu,
+        commands,
+        spirv.kernel(grid, loads, expr, fold),
+        span.appended(span.map(loads, lambda (view: View) => held[view.buffer].buffer), span.only(held[buffer].buffer)),
+        grid,
+      ),
+    },
+    Step.Custom { buffer, dims, op, inputs } => match (span.find(operators, lambda (it: Operator) => it.name == op.name)) {
+      Option(Operator).Some { value } => Result(unit, Text).Ok {
+        value = value.record(
+          gpu,
+          commands,
+          span.map(inputs, lambda (view: View) => Bound { buffer = held[view.buffer].buffer, dims = view.dims }),
+          Bound { buffer = held[buffer].buffer, dims = dims },
+        ),
+      },
+      Option(Operator).None => Result(unit, Text).Err { error = fmt("{} has no form on Vulkan among the operators given", op.name) },
+    },
+  },
+  lambda (_: unit) {IO} => written_through(commands),
+);
+
+# A compute pipeline of the shader `code` over `bound`, each a storage
+# buffer at the binding of its place, run over the places of `grid`.
+kernel (
+  gpu: Gpu,
+  commands: vulkan.CommandBuffer,
+  code: Span(u32),
+  bound: Span(vulkan.Buffer),
+  grid: Span(usize),
+) {IO} unit = (
+  set_layout = check(
+    vulkan.create_descriptor_set_layout(
+      gpu.device,
+      vulkan.DescriptorSetLayoutCreateInfo {
+        flags = vulkan.none(),
+        bindings = span.build(
+          span.len(bound),
+          lambda (index: usize) => vulkan.DescriptorSetLayoutBinding {
+            binding = u32(index),
+            descriptor_type = vulkan.descriptor_type_storage_buffer,
+            descriptor_count = 1,
+            stage_flags = vulkan.shader_stage_compute,
+            immutable_samplers = vulkan.absent(),
+          },
+        ),
+      },
+    ),
+  );
+  layout = check(
+    vulkan.create_pipeline_layout(
+      gpu.device,
+      vulkan.PipelineLayoutCreateInfo {
+        flags = vulkan.none(),
+        set_layouts = vulkan.only(set_layout),
+        push_constant_ranges = vulkan.absent(),
+      },
+    ),
+  );
+  pipelines = check(
+    vulkan.create_compute_pipelines(
+      gpu.device,
+      Option(vulkan.PipelineCache).None,
+      vulkan.only(
+        vulkan.ComputePipelineCreateInfo {
+          flags = vulkan.none(),
+          stage = shader_stage(gpu, vulkan.shader_stage_compute, code),
+          layout = Option(vulkan.PipelineLayout).Some { value = layout },
+          base_pipeline_handle = Option(vulkan.Pipeline).None,
+          base_pipeline_index = -1,
+        },
+      ),
+    ),
+  );
+  sets = check(
+    vulkan.allocate_descriptor_sets(
+      gpu.device,
+      vulkan.DescriptorSetAllocateInfo {
+        descriptor_pool = check(
+          vulkan.create_descriptor_pool(
+            gpu.device,
+            vulkan.DescriptorPoolCreateInfo {
+              flags = vulkan.none(),
+              max_sets = 1,
+              pool_sizes = vulkan.only(
+                vulkan.DescriptorPoolSize {
+                  type = vulkan.descriptor_type_storage_buffer,
+                  descriptor_count = u32(span.len(bound)),
+                },
+              ),
+            },
+          ),
+        ),
+        set_layouts = vulkan.only(set_layout),
+      },
+    ),
+  );
+  vulkan.update_descriptor_sets(
+    gpu.device,
+    span.build(
+      span.len(bound),
+      lambda (index: usize) => vulkan.WriteDescriptorSet {
+        dst_set = sets[0],
+        next = vulkan.absent(),
+        dst_binding = u32(index),
+        dst_array_element = 0,
+        descriptor_count = 1,
+        descriptor_type = vulkan.descriptor_type_storage_buffer,
+        image_info = vulkan.absent(),
+        buffer_info = vulkan.only(
+          vulkan.DescriptorBufferInfo {
+            buffer = Option(vulkan.Buffer).Some { value = bound[index] },
+            offset = 0,
+            range = vulkan.whole_size,
+          },
+        ),
+        texel_buffer_view = vulkan.absent(),
+      },
+    ),
+    vulkan.absent(),
+  );
+  vulkan.cmd_bind_pipeline(commands, vulkan.pipeline_bind_point_compute, pipelines[0]);
+  vulkan.cmd_bind_descriptor_sets(commands, vulkan.pipeline_bind_point_compute, layout, 0, sets, vulkan.absent());
+  vulkan.cmd_dispatch(commands, spirv.columns(grid), spirv.rows(grid), 1)
+);
+
+# What a step wrote is there for the next step to read, and for the host
+# once all are done.
+written_through (commands: vulkan.CommandBuffer) {IO} unit = vulkan.cmd_pipeline_barrier_2(
+  commands,
+  vulkan.DependencyInfo {
+    dependency_flags = vulkan.none(),
+    memory_barriers = vulkan.only(
+      vulkan.MemoryBarrier2 {
+        src_stage_mask = vulkan.pipeline_stage_2_all_commands,
+        src_access_mask = vulkan.access_2_memory_write,
+        dst_stage_mask = vulkan.pipeline_stage_2_all_commands | vulkan.pipeline_stage_2_host,
+        dst_access_mask = vulkan.access_2_memory_read | vulkan.access_2_memory_write | vulkan.access_2_host_read,
+      },
+    ),
+    buffer_memory_barriers = vulkan.absent(),
+    image_memory_barriers = vulkan.absent(),
+  },
+);

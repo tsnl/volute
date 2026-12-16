@@ -1,0 +1,37 @@
+# A number that stands for a value, the same for equal values, which a map
+# finds a key by.
+
+export { Hash, mix, of_bytes }
+
+import {
+  prelude.core { the }
+  prelude.text { Text }
+  std.span
+}
+
+# What gives a `K` its hash. Keys that are equal have the same one.
+Hash (K: Type) = struct { hash: Fn (K) u64 };
+
+impl _ = Hash(u64) { hash (key) = mix(basis, key) };
+
+impl _ = Hash(usize) { hash (key) = mix(basis, u64(key)) };
+
+impl _ = Hash(u32) { hash (key) = mix(basis, u64(key)) };
+
+impl _ = Hash(i64) { hash (key) = mix(basis, u64(key)) };
+
+impl _ = Hash(i32) { hash (key) = mix(basis, u64(key)) };
+
+impl _ = Hash(Text) { hash (key) = of_bytes(key.bytes) };
+
+# The hash of `so_far` and then `next`: a value of several parts mixes the
+# hash of each in turn into the one before.
+mix (so_far: u64, next: u64) u64 = (
+  stirred = (so_far ^ next) * 11400714819323198485;
+  stirred ^ stirred >> 29
+);
+
+of_bytes (bytes: Span(u8)) u64 = span.fold(bytes, basis, lambda (so_far: u64, byte: u8) => (so_far ^ u64(byte)) * 1099511628211);
+
+# Where a hash starts, as FNV-1a's does.
+basis = the(u64, 14695981039346656037);

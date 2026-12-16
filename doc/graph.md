@@ -1,0 +1,157 @@
+# Graphs of values
+
+`graph` (the package `packages/graph`) is values that a program works out when
+it runs, written as values of Volute: `a + b` of two of them is a third, made
+of the two. Nothing is worked out as a value is made. A graph of them is
+lowered to a program of buffers and the steps that fill them, and the program
+is run: on the host by `graph.cpu`, or on a GPU through Vulkan by
+`graph_vulkan` (the package `packages/graph_vulkan`).
+`packages/graph/app/demo.volute` differentiates a small network and takes a
+step down its slope, and `packages/graph_vulkan/picture.volute` draws
+triangles in the middle of a program.
+
+- [Values](#values)
+- [What a value holds](#what-a-value-holds)
+- [Programs](#programs)
+- [Slopes](#slopes)
+- [On a GPU](#on-a-gpu)
+- [Operators of a program's own](#operators-of-a-programs-own)
+
+## Values
+
+A `Flow(T)` is numbers on a grid of a shape that is known when the graph is
+made, and is the same as long as the graph is. A value is a `param`, given
+when the program runs, a `constant`, or made of others:
+
+```volute
+x = graph.param(f32, 0, array.span([the(usize, 2), 3]));
+w = graph.constant(array.span([the(f32, 1.0), 2.0, 3.0]), array.span([the(usize, 3), 1]));
+y = graph.tanh(graph.matmul(x, w) + 0.5);
+```
+
+| What | Values |
+| --- | --- |
+| Arithmetic of numbers in the same place, the two grids stretched to each other | `+`, `-`, `*`, `/`, unary `-`, `gt_mask` |
+| A function of each number | `exp`, `log`, `sqrt`, `tanh`, `relu`, `sigmoid`, `square` |
+| A fold along an axis | `sum_keepdim`, `max_keepdim`, `sum`, `max`, `sum_all`, `mean_all`, `softmax` |
+| The same numbers, placed otherwise | `reshape`, `t`, `slice`, `cast`, `field` |
+| The product of matrices | `matmul` |
+
+A shape that does not fit, such as two grids that do not stretch to each
+other, ends the program where the value is made.
+
+A value used twice is one value, worked out once. Each holds a hash of how it
+is made and of the values it is made of, which a program is lowered by: `x =
+a + b; x * x` and `(a + b) * (a + b)` are the same graph.
+
+## What a value holds
+
+`T` is any type made of `f32`s, `i32`s or `u32`s alone: a number, an array of
+them, or a struct of them, which `std.reflect` lays out as C does. The numbers
+of one `T` are the last axis of the grid. `cast` gives the same numbers as
+another such type, and `field` a view of one field of each:
+
+```volute
+Corner = struct { position: Arr(f32, 2), color: Arr(f32, 3) };
+
+corner_numbers = graph.param(f32, 0, array.span([the(usize, 3), 5]));
+corners = graph.cast(Corner, corner_numbers);
+colors = graph.field(Arr(f32, 3), corners, "color");
+```
+
+Arithmetic is of `f32`s. Numbers of the other kinds are moved: given, viewed
+otherwise, and handed to an operator, as the order that triangles join their
+corners in is.
+
+## Programs
+
+`graph.program.of(nodes)` lowers the values that are wanted, the `.node` of
+each flow, and all they are made of, to a `Program`: buffers, and the steps
+that fill them in order.
+
+- A value that only places numbers otherwise is a view of the buffer they are
+  in: an offset, and a pitch for each axis, of 0 along an axis that is
+  stretched. It copies nothing, but where a view is given another shape and
+  its numbers are not one after another, or is handed to an operator of a
+  program's own and they are not one after another from the start of its
+  buffer: it is then first copied to a buffer of its own.
+- A function of numbers that one value alone uses is worked out in the step of
+  that value. A step is so a tree of functions of numbers, each a number
+  loaded from a view at its leaves.
+- A fold takes what it folds into its own step. The product of matrices is a
+  product of stretched views, summed along one axis: one step.
+
+`graph.program.shown(program)` writes a program as text, a line for each
+buffer and each step. For `graph.matmul(a, b)`, where `a` is param 0, of
+shape [2, 3], and `b` is param 1, of shape [3, 2]:
+
+```
+%0 = param 0 of 6
+%1 = param 1 of 6
+%2 = made of 4
+%2 <- sum of 3 along 1 of mul(%0+0[3, 1, 0], %1+0[0, 2, 1]) over [2, 1, 2]
+```
+
+`graph.cpu.run(program, params)` runs a program on the host, where `params`
+are a `Tensor` for each param, in order, and gives a `Tensor` for each value
+that was wanted. It gives an error where the params are not of the kinds and
+sizes of the program's, or a step has no form on the host. `graph.tensor`
+makes a tensor of numbers in a shape, and `graph.numbers` gives back the
+`f32`s of one. For `y` above:
+
+```volute
+lowered = program.of(span.only(y.node));
+given = span.only(graph.tensor(array.span([the(f32, 1.0), 2.0, 3.0, 4.0, 5.0, 6.0]), array.span([the(usize, 2), 3])));
+worked = graph.numbers(result.unwrap(cpu.run(lowered, given))[0].data);
+```
+
+## Slopes
+
+`graph.grad.grad(loss, x)` is how much `loss`, which is one number, changes
+with each number of `x`, and `grads(loss, xs)` the same for each of `xs`, in
+one walk back. A slope is a value of the same graph: it is lowered and run as
+any other, with the values it is worked out with, and has a slope of its own.
+A function of numbers says its slope where it is written, and so does a fold.
+A value made by `slice` or `field`, or by an operator of a program's own,
+passes no slope back: `grad` ends the program where a slope reaches one on
+its way back to `x`. The walk back goes only through values made of `x`, so a
+loss that slices its data, or takes a field of it, still has a slope for each
+weight.
+
+## On a GPU
+
+`graph_vulkan.open()` finds a GPU that renders without a render pass, and
+`graph_vulkan.compile(gpu, program, operators)` makes a buffer on it for each
+of the program's, and records every step into one command buffer, a kernel as
+a compute pipeline, with a barrier after each step.
+`graph_vulkan.run(compiled, params)` writes the params, runs the command
+buffer and reads back what was wanted. `compile` gives an error where the
+program has an operator of its own that none of `operators` is named for, and
+`run`, as `graph.cpu.run` does, where the params are not of the kinds and
+sizes of the program's. A failure of Vulkan itself ends the program.
+
+The shader of a step is written as SPIR-V by `graph_vulkan.spirv`: every
+shape, and every place a view starts at, is a constant of the shader, and a
+fold is a loop in it. No GLSL is written, and no compiler is run.
+
+`graph_vulkan` is a package of its own, so that a program that runs on the
+host alone links no Vulkan. Its tests need a driver, which
+`bazelisk test //...` does not ask for: CI runs them on Mesa's lavapipe.
+
+## Operators of a program's own
+
+An operator that a program brings is a `graph.Custom` in the graph, made by
+`graph.custom`, and the host has no form for it. `graph_vulkan.compile` takes
+the `Operator` of the same name from its `operators`, whose `record` is given
+the buffers of its inputs and of its value, and records its passes into the
+command buffer: as many as it needs.
+
+`graph_vulkan.raster` is such an operator: triangles drawn as a picture.
+`drawing(V, name, vertex, fragment)` is a `Drawing(V)`, a way of drawing
+corners that are `V`s with the two shaders, as SPIR-V, whose vertex shader
+takes the fields of a `V` as its inputs in order.
+`drawn(how, corners, order, width, height)` is the picture, whose pixels are
+each a red, a green, a blue and an alpha, and `operator(how)` is how Vulkan
+draws it. It takes two passes, one that draws into an image and
+one that copies the image to the buffer of its value, and the host has no
+form for it. Once drawn, the picture is numbers as any other.

@@ -1,76 +1,55 @@
+# How much a number changes with what it is made of is a value of the same
+# graph: it is lowered and run as any other, and has a slope of its own.
+
 import {
-  tensor { Tensor, TensorContext, from_span, shape, exp, log, sqrt, relu, sigmoid, sum_all, max_keepdim }
-  tensor.cpu { Cpu, CpuTensor, allclose, item, to_span }
-  tensor.sym { Tracer, Sym, new_tracer, input, grad, eval, eval_one }
+  graph
+  graph { Flow, Tensor }
+  graph.cpu
+  graph.grad { grad }
+  graph.program
+  std.result
+  std.span
+  std.text
 }
 
 main () {IO} = (
-  cpu = Cpu {};
-  tr = new_tracer();
-  s3 = the(Arr(usize, 1), [3]);
-  sx = input(tr, 0, "x", array.span(s3));
-  # f(x) = sum(x^3) -> f'(x) = 3 x^2, f''(x) = 6 x.
-  f = sum_all(sx * sx * sx);
-  df = grad(tr, f, sx);
-  d2f = grad(tr, sum_all(df), sx);
-  dx = the(Arr(f32, 3), [-2.0, 0.5, 3.0]);
-  cx = from_span(cpu, array.span(dx), array.span(s3));
-  outs = the(Arr(Sym, 3), [f, df, d2f]);
-  ins = the(Arr(CpuTensor, 1), [cx]);
-  res = eval(tr, cpu, array.span(outs), array.span(ins));
-  exp_df = the(Arr(f32, 3), [12.0, 0.75, 27.0]);
-  exp_d2f = the(Arr(f32, 3), [-12.0, 3.0, 18.0]);
-  expect(allclose(res[1], from_span(cpu, array.span(exp_df), array.span(s3)), 0.0001));
-  expect(allclose(res[2], from_span(cpu, array.span(exp_d2f), array.span(s3)), 0.0001));
-  # Tied max_keepdim gradient splits 0.5 / 0.5.
-  tr2 = new_tracer();
-  s4 = the(Arr(usize, 1), [4]);
-  sm = input(tr2, 0, "m", array.span(s4));
-  mx = sum_all(max_keepdim(sm, 0));
-  dmx = grad(tr2, mx, sm);
-  dm = the(Arr(f32, 4), [1.0, 5.0, 5.0, 2.0]);
-  in2 = the(Arr(CpuTensor, 1), [from_span(cpu, array.span(dm), array.span(s4))]);
-  got_dmx = eval_one(tr2, cpu, dmx, array.span(in2));
-  exp_dmx = the(Arr(f32, 4), [0.0, 0.5, 0.5, 0.0]);
-  expect(allclose(got_dmx, from_span(cpu, array.span(exp_dmx), array.span(s4)), 0.0001));
-  # Unary math + relu + broadcast grad checked against finite diffs.
-  tr3 = new_tracer();
-  sa = input(tr3, 0, "a", array.span(s3));
-  l = sum_all(log(exp(sa)) + sqrt(sa) + relu(sa) + sigmoid(sa));
-  dla = grad(tr3, l, sa);
-  da = the(Arr(f32, 3), [0.5, 1.5, 2.5]);
-  ca = from_span(cpu, array.span(da), array.span(s3));
-  in3 = the(Arr(CpuTensor, 1), [ca]);
-  got_dla = eval_one(tr3, cpu, dla, array.span(in3));
-  fd = fd_unary(cpu, ca, 0.001);
-  expect(allclose(got_dla, fd, 0.002));
-  expect(text.len(fmt("{}", f)) > 0);
-  print("ok\n")
-);
-
-expect (cond: bool) = if (cond) () else trap();
-
-eval_unary [T: Type] (a: T) {tn: Tensor(T)} T = sum_all(log(exp(a)) + sqrt(a) + relu(a) + sigmoid(a));
-
-fd_unary (cpu: Cpu, a: CpuTensor, eps: f32) CpuTensor = (
-  base = to_span(a);
-  grad_span = fd_loop(cpu, shape(a), base, eps, span.alloc(span.len(base), the(f32, 0.0)), 0);
-  from_span(cpu, grad_span, shape(a))
-);
-
-fd_loop (
-  cpu: Cpu,
-  dims: Span(usize),
-  base: Span(f32),
-  eps: f32,
-  grad_span: Span(f32),
-  i: usize,
-) Span(f32) =
-  if (i >= span.len(base))
-    grad_span
-  else (
-    orig = base[i];
-    lp = item(eval_unary(from_span(cpu, span.set(base, i, orig + eps), dims)));
-    lm = item(eval_unary(from_span(cpu, span.set(base, i, orig - eps), dims)));
-    fd_loop(cpu, dims, base, eps, span.set(grad_span, i, (lp - lm) / (2.0 * eps)), i + 1)
+  three = array.span([the(usize, 3)]);
+  x = graph.param(f32, 0, three);
+  # f(x) is the sum of x^3, so f'(x) is 3 x^2 and f''(x) is 6 x.
+  f = graph.sum_all(x * x * x);
+  df = grad(f, x);
+  d2f = grad(graph.sum_all(df), x);
+  at = graph.tensor(array.span([the(f32, -2.0), 0.5, 3.0]), three);
+  print(fmt("{} / {} / {}\n", shown(f, at), shown(df, at), shown(d2f, at)));
+  # The slope that `sum_all` passes back is 1 at each place: a number in the
+  # step that uses it, with no buffer or step of its own.
+  print(fmt("{}\n", program.shown(program.of(span.only(grad(graph.sum_all(x * x), x).node)))));
+  # The slope of a greatest number is shared among those that tie.
+  m = graph.param(f32, 0, array.span([the(usize, 4)]));
+  tied = graph.tensor(array.span([the(f32, 1.0), 5.0, 5.0, 2.0]), array.span([the(usize, 4)]));
+  print(fmt("{}\n", shown(grad(graph.sum_all(graph.max_keepdim(m, 0)), m), tied)));
+  # The slope of a product of matrices, by the first: the second, stretched.
+  w = graph.param(f32, 0, array.span([the(usize, 2), 3]));
+  v = graph.constant(array.span([the(f32, 1.0), 2.0, 3.0]), array.span([the(usize, 3), 1]));
+  ones = graph.tensor(span.alloc(6, the(f32, 1.0)), array.span([the(usize, 2), 3]));
+  print(fmt("{}\n", shown(grad(graph.sum_all(graph.matmul(w, v)), w), ones)));
+  # The slopes of the functions of numbers, against what nudging each number
+  # gives.
+  loss = graph.sum_all(graph.log(graph.exp(x)) + graph.sqrt(x) + graph.relu(x) + graph.sigmoid(x));
+  point = array.span([the(f32, 0.5), 1.5, 2.5]);
+  slopes = worked(grad(loss, x), graph.tensor(point, three));
+  offs = span.build(
+    3,
+    lambda (index: usize) => (
+      up = worked(loss, graph.tensor(span.set(point, index, point[index] + 0.001), three))[0];
+      down = worked(loss, graph.tensor(span.set(point, index, point[index] - 0.001), three))[0];
+      slopes[index] - (up - down) / 0.002
+    ),
   );
+  print(fmt("{}\n", span.all(offs, lambda (off: f32) => off < 0.002 and off > -0.002)))
+);
+
+# The numbers that `it` is, where its one param is `at`.
+worked (it: Flow(f32), at: Tensor) Span(f32) = graph.numbers(result.unwrap(cpu.run(program.of(span.only(it.node)), span.only(at)))[0].data);
+
+shown (it: Flow(f32), at: Tensor) Text = text.joined(span.map(worked(it, at), lambda (number: f32) => fmt("{}", number)), " ");

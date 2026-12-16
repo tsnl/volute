@@ -1,0 +1,59 @@
+# A network of two layers, written once as a graph: lowered to a program
+# and run, differentiated as a graph, and taken a step down its slope.
+
+import {
+  graph
+  graph { Flow, Tensor }
+  graph.cpu
+  graph.grad { grads }
+  graph.program
+  std.result
+  std.span
+}
+
+main () {IO} = (
+  x = graph.constant(array.span([the(f32, 1.0), -0.5, 0.25, -0.75, 0.5, 1.25]), array.span([the(usize, 2), 3]));
+  y = graph.constant(array.span([the(f32, 0.5), -0.25, -0.5, 0.75]), array.span([the(usize, 2), 2]));
+  # What is learnt is given when the program runs: the graph is of its shape.
+  w1 = graph.param(f32, 0, array.span([the(usize, 3), 4]));
+  b1 = graph.param(f32, 1, array.span([the(usize, 4)]));
+  w2 = graph.param(f32, 2, array.span([the(usize, 4), 2]));
+  b2 = graph.param(f32, 3, array.span([the(usize, 2)]));
+  weights = array.span(
+    [
+      graph.tensor(
+        array.span([the(f32, 0.2), -0.3, 0.4, 0.1, -0.5, 0.25, 0.15, -0.2, 0.3, 0.35, -0.1, 0.45]),
+        array.span([the(usize, 3), 4]),
+      ),
+      graph.tensor(array.span([the(f32, 0.1), -0.1, 0.05, 0.2]), array.span([the(usize, 4)])),
+      graph.tensor(array.span([the(f32, 0.4), -0.2, -0.3, 0.5, 0.25, 0.1, -0.15, 0.35]), array.span([the(usize, 4), 2])),
+      graph.tensor(array.span([the(f32, -0.05), 0.1]), array.span([the(usize, 2)])),
+    ],
+  );
+  # The loss and its slope by each weight are one program: what they share
+  # is worked out once.
+  loss = graph.mean_all(graph.square(forward(x, w1, b1, w2, b2) - y));
+  slopes = grads(loss, array.span([w1, b1, w2, b2]));
+  step = program.of(array.span([loss.node, slopes[0].node, slopes[1].node, slopes[2].node, slopes[3].node]));
+  print(fmt("{} buffers, {} steps\n", span.len(step.buffers), span.len(step.steps)));
+  before = result.unwrap(cpu.run(step, weights));
+  print(fmt("loss: {}\n", graph.numbers(before[0].data)[0]));
+  # A step down the slope lowers the loss.
+  moved = span.build(4, lambda (index: usize) => downhill(weights[index], before[index + 1], 0.2));
+  after = result.unwrap(cpu.run(step, moved));
+  print(fmt("after a step: {}\n", graph.numbers(after[0].data)[0]));
+  if (graph.numbers(after[0].data)[0] < graph.numbers(before[0].data)[0]) () else trap()
+);
+
+forward (x: Flow(f32), w1: Flow(f32), b1: Flow(f32), w2: Flow(f32), b2: Flow(f32)) Flow(f32) =
+  graph.matmul(
+    graph.tanh(graph.matmul(x, w1) + b1),
+    w2,
+  ) + b2;
+
+# `weight`, moved `rate` of its slope down it.
+downhill (weight: Tensor, slope: Tensor, rate: f32) Tensor = (
+  numbers = graph.numbers(weight.data);
+  slopes = graph.numbers(slope.data);
+  graph.tensor(span.build(span.len(numbers), lambda (index: usize) => numbers[index] - rate * slopes[index]), weight.dims)
+);

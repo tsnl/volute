@@ -24,7 +24,6 @@ __all__ = [
     "LINKED",
     "LP_TY",
     "MUST_TAIL",
-    "NO_TAIL",
     "NULL_PTR",
     "PTR",
     "VOID",
@@ -43,6 +42,7 @@ __all__ = [
     "emit_inc_rc",
     "emit_inc_scalar_rc",
     "emit_unary",
+    "function_attributes",
     "has_result_drop",
     "incompatible_extern",
     "int_width",
@@ -246,22 +246,20 @@ LP_TY = ir.LiteralStructType([PTR, I32])
 # LLVM refuses a `musttail` call it cannot make in constant stack, where a
 # `tail` call quietly becomes an ordinary one.
 MUST_TAIL = "musttail"
-NO_TAIL = "notail"
 
 
 class VoluteFunction(ir.Function):
-    """`ir.Function` subclass emitting stack-probe and personality attributes."""
+    """`ir.Function` subclass emitting the attributes that llvmlite has no field
+    for: the target's, and a personality."""
 
     personality: str | None = None
-    probe_stack: bool = False
+    target_attributes: str = ""
 
     def descr_prototype(self, buf: list[str]) -> None:
         super().descr_prototype(buf)
         if not self.blocks:
             return
-        extra = ""
-        if self.probe_stack:
-            extra += ' "probe-stack"="inline-asm"'
+        extra = self.target_attributes
         if self.personality:
             extra += f' personality ptr @"{self.personality}"'
         if extra:
@@ -360,6 +358,22 @@ def padded(target: ir.Function, values: list[ir.Value]) -> list[ir.Value]:
             for param in target.ftype.args[len(values) :]
         ),
     ]
+
+
+def function_attributes(config: vocab.BuildConfig) -> str:
+    """What each function that the module defines says to LLVM on the target.
+
+    On x86-64 Windows, only a `musttail` call is a tail call. LLVM makes one of
+    each `tail` call between `tailcc` functions, and stops where the callee
+    takes more stack than its caller, which Win64 cannot do. Its own passes
+    mark a call `tail` that inlining, or an invoke found never to unwind, leaves
+    last in a function, so no mark on the calls written here rules that out.
+    """
+    if config.os != "windows":
+        return ' "probe-stack"="inline-asm"'
+    if config.arch == "x86_64":
+        return ' "disable-tail-calls"="true"'
+    return ""
 
 
 def emit_call(

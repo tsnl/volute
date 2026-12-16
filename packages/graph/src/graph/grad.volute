@@ -1,0 +1,102 @@
+export { grad, grads }
+
+import {
+  graph { Flow, Value, Node, Op, Folder, flow, look, reshaped, transposed, like, folded, scalar, fold_of }
+  graph.shape { numel, stretched_at }
+  std.list
+  std.list { List }
+  std.map
+  std.map { Map }
+  std.option
+  std.span
+}
+
+#
+# Public API
+#
+# How much `loss`, which is one number, changes with each number of `wrt`:
+# a value of the same graph, so it is lowered and run as any other, and has
+# a slope of its own.
+grad [T: Type] (loss: Flow(f32), wrt: Flow(T)) Flow(T) = grads(loss, span.only(wrt))[0];
+
+# The same for each of `wrts`, in one walk back from `loss`.
+grads [T: Type] (loss: Flow(f32), wrts: Span(Flow(T))) Span(Flow(T)) =
+  if (numel(look(loss.node).shape) != 1)
+    trap()
+  else (
+    walk = walked(
+      span.map(wrts, lambda (wrt: Flow(T)) => wrt.node),
+      Walk { leads = the(Map(Value, bool), map.empty()), order = list.empty(Value) },
+      loss.node,
+    );
+    slopes = list.fold(
+      walk.order,
+      map.put(the(Map(Value, Value), map.empty()), loss.node, like(loss.node, 1.0)),
+      back,
+    );
+    span.map(
+      wrts,
+      lambda (wrt: Flow(T)) Flow(T) => flow(option.unwrap_or(map.get(slopes, wrt.node), like(wrt.node, 0.0))),
+    )
+  );
+
+#
+# Walking back
+#
+# Whether each value that `loss` is made of leads to one of `wrts`, as it is
+# one or is made of one, and the values made of one that leads, each before
+# those it is made of: no other passes a slope back.
+Walk = struct { leads: Map(Value, bool), order: List(Value) };
+
+walked (wrts: Span(Value), walk: Walk, value: Value) Walk =
+  if (map.has(walk.leads, value))
+    walk
+  else match (span.fold(look(value).inputs, walk, lambda (so_far: Walk, input: Value) => walked(wrts, so_far, input))) {
+    Walk { leads, order } => (
+      passes_on = span.any(look(value).inputs, lambda (input: Value) => option.unwrap(map.get(leads, input)));
+      Walk { leads = map.put(leads, value, passes_on or span.contains(wrts, value)), order = if (passes_on) list.cons(value, order) else order }
+    ),
+  };
+
+# `slopes`, with what the slope of `value` adds to that of each value it is
+# made of.
+back (slopes: Map(Value, Value), value: Value) Map(Value, Value) = match (map.get(slopes, value)) {
+  Option(Value).None => slopes,
+  Option(Value).Some { value = slope } => (
+    it = look(value);
+    all_added(slopes, it.inputs, passed_back(it, value, slope), 0)
+  ),
+};
+
+# `slopes`, with each of `passed` added to the slope of the value of `to` at
+# the same index, from `index` on.
+all_added (slopes: Map(Value, Value), to: Span(Value), passed: Span(Value), index: usize) Map(Value, Value) = if (index >= span.len(passed)) slopes else all_added(added(slopes, to[index], passed[index]), to, passed, index + 1);
+
+added (slopes: Map(Value, Value), to: Value, slope: Value) Map(Value, Value) = map.put(
+  slopes,
+  to,
+  match (map.get(slopes, to)) {
+    Option(Value).Some { value } => value + slope,
+    Option(Value).None => slope,
+  },
+);
+
+# The slope of each value that `it` is made of, from the slope of `it`. A
+# slice and an operator of a program's own pass none back, and a value made of
+# no other is never walked back from.
+passed_back (it: Node, value: Value, slope: Value) Span(Value) = match (it.op) {
+  Op.Map { f } => scalar(f).slopes(it.inputs, value, slope),
+  Op.Reduce { f, axis } => span.only(fold_of(f).slope(it.inputs[0], value, slope, axis)),
+  Op.Reshape => span.only(reshaped(slope, look(it.inputs[0]).shape)),
+  Op.Transpose { first, second } => span.only(transposed(slope, first, second)),
+  Op.Broadcast => span.only(unstretched(slope, look(it.inputs[0]).shape)),
+  _ => trap(),
+};
+
+# A slope of a stretched value, for the value before it was stretched to the
+# shape of `slope` from `dims`: what a number was repeated to is summed.
+unstretched (slope: Value, dims: Span(usize)) Value = reshaped(summed_from(slope, dims, look(slope).shape, 0), dims);
+
+# `slope`, summed along each axis of `whole` from `axis` on that `dims` is
+# stretched along.
+summed_from (slope: Value, dims: Span(usize), whole: Span(usize), axis: usize) Value = if (axis >= span.len(whole)) slope else summed_from(if (stretched_at(dims, whole, axis)) folded(Folder.Sum, slope, axis) else slope, dims, whole, axis + 1);

@@ -1,0 +1,41 @@
+# A map holds each key once with a value, finds it by its hash, and is added
+# to in place: half a million keys go in and are found again.
+
+import {
+  std.hash
+  std.map
+  std.map { Map }
+  std.span
+}
+
+main () {IO} = (
+  ages = map.put(map.put(map.put(map.empty(), "ada", 36), "alan", 41), "ada", 37);
+  print(fmt("{} {} {} {}\n", map.len(ages), shown(map.get(ages, "ada")), shown(map.get(ages, "alan")), shown(map.get(ages, "grace"))));
+  print(fmt("{} {} {}\n", map.has(ages, "alan"), map.has(ages, "grace"), shown(map.get(none(), "ada"))));
+  # An earlier map is as it was: `ages` still has two keys.
+  more = map.put(ages, "grace", 85);
+  print(fmt("{} {}\n", map.len(more), map.len(ages)));
+  squares = filled_from(map.empty(), 0, 500000);
+  print(fmt("{} {} {} {}\n", map.len(squares), shown(map.get(squares, 0)), shown(map.get(squares, 707)), shown(map.get(squares, 499999))));
+  print(fmt("{} {}\n", shown(map.get(squares, 500000)), sum_from(squares, 0, 500000, 0)));
+  # Equal keys have equal hashes, and a hash is the same from run to run.
+  print(fmt("{} {}\n", hash.of_bytes("volute".bytes) == hash.of_bytes("volute".bytes), hash.of_bytes("".bytes)))
+);
+
+none () Map(Text, i32) = map.empty();
+
+# `into`, with the square of each number from `from` up to `to` under it.
+filled_from (into: Map(u64, u64), from_: u64, to: u64) Map(u64, u64) = if (from_ >= to) into else filled_from(map.put(into, from_, from_ * from_), from_ + 1, to);
+
+sum_from (squares: Map(u64, u64), from_: u64, to: u64, sum: u64) u64 =
+  if (from_ >= to)
+    sum
+  else match (map.get(squares, from_)) {
+    Option(u64).Some { value } => sum_from(squares, from_ + 1, to, sum + value),
+    Option(u64).None => trap(),
+  };
+
+shown [T: Type] (it: Option(T)) {Display(T)} Text = match (it) {
+  Option(T).Some { value } => fmt("{}", value),
+  Option(T).None => "none",
+};
