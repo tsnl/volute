@@ -1,7 +1,7 @@
 
 # A renderer on the graph
 
-*The design of the renderer of 2026-12-15, written for `shader` (`doc/shader.md`): every shader is built by the host when it runs; there is no GLSL, no glslang and no checked-in SPIR-V. Names follow the `graph` branch at `f061d3e9f`, on #1145 and #1144, and R1 to R6 as built (§9). D1 commits this document and `doc/shader.md`; each later pull request keeps true what it touches, and takes the names it finds.*
+*The design of the renderer of 2026-12-15, written for `shader` (`doc/shader.md`): every shader is built by the host when it runs; there is no GLSL, no glslang and no checked-in SPIR-V. Names follow the `graph` branch at `f061d3e9f`, on #1145 and #1144, and R1 to R6 and P1 as built (§9). D1 commits this document and `doc/shader.md`; each later pull request keeps true what it touches, and takes the names it finds.*
 
 ## 0. The design on one page
 
@@ -274,14 +274,15 @@ filtered (illumination: vec.Vec3, guides: Guides, history: Flow(History), previo
 ```
 
 ```volute
-# renderer
+# renderer. P1, as built: a model's scene and a camera.
 Scene = struct {
   vertices: Span(Vertex), triangles: Span(Arr(u32, 4)), materials: Span(Material), sky: Arr(f32, 3),
   tree: bvh.Built,             # flagged tested and single-sided
-  opaque: Span(u32),           # opaque triangles in leaf order, 64 a cluster, padded with bvh.none
-  spheres: Span(Arr(f32, 4)),  # each cluster's bounding sphere
-  cards: Span(u32), sides: Sides,
-  textures: Span(Texture),     # slot 0 white, slot 1 a flat normal, then the materials' (§6.3)
+  opaque: Span(u32),           # opaque triangles in leaf order, single-sided first, 64 a cluster, each side padded with bvh.none
+  spheres: Span(Arr(f32, 4)),  # each cluster's: the middle of its corners' box, and the farthest corner's distance
+  cards: Span(u32),            # in leaf order, single-sided first
+  sides: Sides,
+  textures: Span(Texture),     # slot 0 white, slot 1 a flat normal, then each texture the materials read, once (§6.3)
 };
 Vertex = struct { position: Arr(f32, 3), normal: Arr(f32, 3), tangent: Arr(f32, 4), uv: Arr(f32, 2) };
 Material = struct { base_color: Arr(f32, 4), emissive: Arr(f32, 3), metallic: f32, roughness: f32, normal_scale: f32, cutoff: f32, textures: Arr(u32, 4) };
@@ -289,8 +290,6 @@ Sides = struct { clusters: usize, cards: usize };     # how many are single-side
 Texture = struct { format: TextureFormat, width: u32, height: u32, levels: Span(Span(u8)), wrap_s: gltf.Wrap, wrap_t: gltf.Wrap };
 TextureFormat = enum { Bc1Srgb, Bc3Srgb, Bc5 };
 scene (model: gltf.Model, sky: Arr(f32, 3)) Scene
-Constants = struct { vertices: Flow(Vertex), triangles: Flow(Arr(u32, 4)), materials: Flow(Material), sky: Flow(Arr(f32, 3)), tree: bvh.Tree, opaque: Flow(u32), spheres: Flow(Arr(f32, 4)), cards: Flow(u32), sides: Sides };
-constants (scene: Scene) Constants
 Settings = struct { width: usize, height: usize, bounces: usize, exposure: f32 };
 Camera = struct {
   position: Arr(f32, 3), spread: f32, right: Arr(f32, 3), tan_half_width: f32,
@@ -298,7 +297,11 @@ Camera = struct {
   view_projection: Arr(f32, 16),
 };
 camera (eye: Arr(f32, 3), target: Arr(f32, 3), up: Arr(f32, 3), yfov: f32, settings: Settings) Camera
-camera_numbers (camera: Camera) Tensor
+camera_numbers (camera: Camera) Tensor        # dims [32], as graph.param(Camera, 0, []) is
+
+# P2a on.
+Constants = struct { vertices: Flow(Vertex), triangles: Flow(Arr(u32, 4)), materials: Flow(Material), sky: Flow(Arr(f32, 3)), tree: bvh.Tree, opaque: Flow(u32), spheres: Flow(Arr(f32, 4)), cards: Flow(u32), sides: Sides };
+constants (scene: Scene) Constants
 Surface = struct {
   position: Arr(f32, 3), hit: u32, geometric: Arr(f32, 3), roughness: f32,
   normal: Arr(f32, 3), metallic: f32, albedo: Arr(f32, 3), material: u32,
@@ -483,7 +486,7 @@ by_key (keys: Flow(u32), values: Flow(u32)) Sorted     # stable; 0 or 1 pairs ar
 operators () Span(Operator)
 ```
 
-`graph_vulkan.sort` (V4) is an LSD radix sort of four 8-bit digits. Each digit is three kinds of step, passes of 256 invocations a workgroup: a **histogram** by workgroup atomics, its counts digit-major; an exclusive **scan** of them (2⌈log₂₅₆ c⌉ − 1 passes for c counts); a stable **scatter**, ordering each workgroup's pairs by eight one-bit splits, each a workgroup scan, and filling keys and values. Up to 256 pairs take 12 steps; up to 65,536, 20; up to 2^24, 28. The renderer's clusters take 20 steps up to 65,536 clusters, four million opaque triangles; Sponza has about 4,100. Passes, not graph values: the user framed sorting as an operator of several passes; it needs workgroup memory and atomics; it is O(n) with a handful of pipelines, where a bitonic network of graph values was O(n log² n) with 78 kernels for 4096 keys. A host program that runs it gets `graph.cpu`'s error for a custom step.
+`graph_vulkan.sort` (V4) is an LSD radix sort of four 8-bit digits. Each digit is three kinds of step, passes of 256 invocations a workgroup: a **histogram** by workgroup atomics, its counts digit-major; an exclusive **scan** of them (2⌈log₂₅₆ c⌉ − 1 passes for c counts); a stable **scatter**, ordering each workgroup's pairs by eight one-bit splits, each a workgroup scan, and filling keys and values. Up to 256 pairs take 12 steps; up to 65,536, 20; up to 2^24, 28. The renderer's clusters take 20 steps up to 65,536 clusters, four million opaque triangles; Sponza has 3,552. Passes, not graph values: the user framed sorting as an operator of several passes; it needs workgroup memory and atomics; it is O(n) with a handful of pipelines, where a bitonic network of graph values was O(n log² n) with 78 kernels for 4096 keys. A host program that runs it gets `graph.cpu`'s error for a custom step.
 
 ### 3.12 Matrix products and cooperative matrices
 
@@ -557,7 +560,7 @@ frame (it: Scene, settings: Settings) Frame = (
 
 ### 4.1 The camera and camera rays (graph values)
 
-`Camera` is 32 f32 words from eye, target, up and `yfov`. `spread = 2 tan(yfov / 2) / height`. `view_projection` is column-major, reverse Z with an infinite far plane, y flipped for Vulkan: depth is `near / −z_view`, cleared to 0, compared `GREATER`. A ray goes through its pixel's centre, row 0 at the top: direction `normalize(forward + ((x + ½)/W · 2 − 1) · tan_half_width · right − ((y + ½)/H · 2 − 1) · tan_half_height · up)`, origin `position`, `t_min` 0, `t_max` ∞, `x` and `y` from `graph.place`.
+`Camera` is 32 f32 words from eye, target, up and `yfov` (P1). `spread = 2 tan(yfov / 2) / height`. `near` is 0.001: depth is as precise at any near plane, so it only clips. `view_projection` is column-major, reverse Z with an infinite far plane, y flipped for Vulkan: depth is `near / −z_view`, cleared to 0, compared `GREATER`. A ray goes through its pixel's centre, row 0 at the top: direction `normalize(forward + ((x + ½)/W · 2 − 1) · tan_half_width · right − ((y + ½)/H · 2 − 1) · tan_half_height · up)`, origin `position`, `t_min` 0, `t_max` ∞, `x` and `y` from `graph.place`.
 
 ### 4.2 `renderer.hits`: closest hits by rasterization (a pass)
 
@@ -654,6 +657,8 @@ Reads `.glb` (version 2) and `.gltf` with file or base64 `data:` buffers; PNG an
 
 A material without a texture names slot 0, or slot 1 with `normal_scale` 0, so `surfaces` has no case for a missing texture. In the metallic-roughness texture R is roughness and G metallic. **stb_dxt** (v1.12) is built in R4: `stb.BUILD` gains `stb_dxt.h` and `stb_image_resize2.h`; `images` gains `halved`, `mipmapped`, `picked`, `coverage`, `with_coverage`; `bcn/encoders.c` calls stb_dxt's block encoders (`STB_DXT_HIGHQUAL`) behind `volute_bcn__encoded`, in C11 with `-ffp-contract=off`. Every level is encoded down to 1×1. BC7 would bring the first C++ source (§10.18).
 
+**P1, as built.** A slot is a texture of the model and how a material reads it, so materials that read one alike share a slot; white and the flat normal are 1×1 textures made the same way, as base colour and as normals. A card's base colour keeps its first level's coverage at the least texel alpha that its test keeps, `⌈255 · cutoff / base colour alpha⌉`, and a `MASK` of cutoff 0 is opaque. Normals are renormalized at every level, the first too. On this machine Sponza's scene builds in 8.7 s at `-c opt` and 20 s unoptimized: 0.6 s to read the file, 0.5 s for its vertices, triangles, tree and clusters, and 7.6 s for its 71 textures, 80 MB of blocks, about 5 s of which is `images.picked` (§10.34).
+
 ## 7. CI
 
 From C1 the x86_64 Linux job finds GPU tests by tag and runs them on Ubuntu's Mesa under the validation layer:
@@ -727,7 +732,7 @@ H3 adds, after it:
 | `vulkan` | `values_test`, `generated_test` | `fences_test` (R1). `compute_test` and the `picture_*_test`s move to `shader` in S2c and S6 | — |
 | `bvh` | `built_test` (R5): sizes; over seeded and degenerate sets every triangle in one leaf, boxes hold what is under them, at most 4 a leaf, corners and flags kept. `traversed_test` (R5): host walks against brute force on 10,000 rays, with a cut, boxes from inside and out, rays of NaN and ∞ | `traced_test`: 65,536 rays against the host walk, ids at ≥ 99.9%, `t` within 1e−5. `cutout_test`: a quad with a cut hole. `grown_test`: `built_test`'s invariants, equal centroids within the stack, hits at ≥ 99.9% | Sponza build time |
 | `svgf` | on `graph.cpu` at 32×32: noise over an edge loses ≥ 3× deviation in a frame, means kept to 2%, no bleeding; length grows to 32; a moved guide disoccludes; `fresh` discards | through `renderer` | — |
-| `renderer` | `lambert_test`: cosine sampling gives the albedo within 1e−6. `brdf_test`: 9 materials by 4 angles, importance-sampled `∫ f cos` equals a uniform estimate within 1%, pdf integrates to 1, no non-finite weights. `stages_test`: `camera_numbers`' order, the centre ray, tonemap words, PCG values. `scene_test`: a hand-written `Model`, and K = 0 and C = 0. `frame_test`: 2B + 2 pass steps, params, states, outputs; K = 0 and C = 0 | `hits_test`: overlapping triangles and a checkered card, ids at chosen pixels, the hole shows behind, reverse order the same, K = 0, single-sided culled from behind. `surfaces_test`: within 1e−5, a miss gives the sky. `agreement_test`: raster and traversal agree at ≥ 99%. `emissive_test`: exact (2, 3, 4) and 0. `furnace_test`: within 4σ. `cornell_test`: 64×64, 2 bounces, 8 frames, finite, halves within 10%, variance falling below a quarter. `determinism_test`. `trees_test`: CPU and `grown` trees differ at most 0.1% | Sponza at 1080p: PSNR and ms a frame |
+| `renderer` | `lambert_test`: cosine sampling gives the albedo within 1e−6. `brdf_test`: 9 materials by 4 angles, importance-sampled `∫ f cos` equals a uniform estimate within 1%, pdf integrates to 1, no non-finite weights. `stages_test`: a camera's axes, tangents and spread, where its view-projection puts the target, the view's corners and a point twice as far, and `camera_numbers`' order against `reflect.of(Camera)` (P1); the centre ray, tonemap words, PCG values. `scene_test` (P1): BoxTextured (K = 0), `quads.gltf`, and models made in the test: five materials, with clusters and cards of both sides, one a `MASK` of cutoff 0 among the clusters; cards alone (C = 0); nothing; and a card whose BC3 levels keep their coverage at the texel alpha that its base colour factor and cutoff set, whose metallic-roughness holds its picture's green and blue, and whose normals are made a length of 1 at each level. `frame_test`: 2B + 2 pass steps, params, states, outputs; K = 0 and C = 0 | `hits_test`: overlapping triangles and a checkered card, ids at chosen pixels, the hole shows behind, reverse order the same, K = 0, single-sided culled from behind. `surfaces_test`: within 1e−5, a miss gives the sky. `agreement_test`: raster and traversal agree at ≥ 99%. `emissive_test`: exact (2, 3, 4) and 0. `furnace_test`: within 4σ. `cornell_test`: 64×64, 2 bounces, 8 frames, finite, halves within 10%, variance falling below a quarter. `determinism_test`. `trees_test`: CPU and `grown` trees differ at most 0.1% | Sponza's scene: 8.7 s at `-c opt` (P1). Sponza at 1080p: PSNR and ms a frame |
 
 Fixtures are small and vendored with licences; other scenes, the Cornell box included, are `Model` values in Volute, so CI fetches nothing. Sponza is never vendored.
 
@@ -750,7 +755,7 @@ Fixtures are small and vendored with licences; other scenes, the Cornell box inc
 | R4 | `bcn` | `stb.BUILD`; `images` additions; `packages/bcn`, `encoders.c` | `mips_test`, `encoded_test`, `misshapen_test` | built | `graph` | L: 649 |
 | R5 | `bvh` | records, `built`, host walks, brute force | `built_test`, `traversed_test` | built | `graph` | XL: 1,039, of which 471 tests |
 | R6 | `process-arguments` | `std.process.arguments` over two externs; the runtime's `main.c` hands it `argc` and `argv`; Windows' `CommandLineToArgvW` with `shell32`; `volute_test`'s `args` | `std_process/01` | built; four runners | `graph` | S: 134 |
-| P1 | `renderer-scene` | `Scene`, `scene` (mips, coverage, BCn, slots 0 and 1, clusters, sides, the tree and flags), `Settings`, `Camera`, `camera`, `camera_numbers` | `scene_test`; `stages_test`'s camera clauses | Sponza's scene builds locally, timed | R3, R4, R5 | M |
+| P1 | `renderer-scene` | `Scene`, `scene` (mips, coverage, BCn, slots 0 and 1, clusters, sides, the tree and flags), `Settings`, `Camera`, `camera`, `camera_numbers` | `scene_test`; `stages_test`'s camera clauses | built; Sponza's scene builds locally in 8.7 s at `-c opt` | R3, R4, R5 | L: 1,000, of which 483 tests |
 | L1 | `staging-language` | gaps 1 to 5; `volute_error_test` in `bazel/defs.bzl`, which compiles a program when the test runs and passes where the compiler stops with the error it names | `index_of`; `missing-field`; `bytes_of` against `offset_of`; the instance field; the two-way row's `cannot-infer` and the one-way row's `f32 0 bool 1`; errors as `volute_error_test`s | each test fails with `graph`'s compiler and passes with L1's | `graph` | M |
 | C1 | `gpu-checks` | `packages/spirv_check`; tags and the query, AGENTS.md's list replaced; the layer in CI; tests needing ray tracing tagged `rays` and run where the device offers it | `spirv_check_test`; every GPU test under the layer | no list in `ci.yml`; a pipeline made wrong on purpose failed in CI once | `graph` | M |
 | K1 | `vulkan-features` | §3.13's K1 entries; `open` turns on §3.5's features and extensions | `features_test`: a device opens with all of them, a power-of-two subgroup size, f32 NaN, ∞ and −0 kept | graph_vulkan's tests pass on CI's lavapipe under the layer | R1 | M |
@@ -791,7 +796,7 @@ Fixtures are small and vendored with licences; other scenes, the Cornell box inc
 
 **The critical path** to the first picture is L1 → S1a → S1b → S1c → S2a → S2b → S2c → V1 → G1a → G1b → G2 → G3a → P2a → P2b. C1 and K1 go beside L1, green before S2b and S2c; S3, V2, P1 and R6 beside the path, green before P2a and P2b. The first path-traced picture is P3b.
 
-**Waves:** now, from `graph`'s head: D1, L1, C1, K1, P1 and H1 (R1 to R6 are built). After L1: S1a to S2a in turn; S2b after C1; S2c after K1. After S2c: V1 and S4. After V1: G1a, then G1b, G2, G3a; and S3, then V2. After G3a: P3a, G3b, G3c, G4, B1 (with V2, R5) and P2a (with V2, P1), then P2b. Then V3 after G4; P3b after P2b, P3a, B1, V3; F1 after G3b; P4 after P3b and F1. After S4 and G3c: V4, then P5 and B2. S5 after B1, then S6; V5 after V3; H2 and H3 at the top. Some work starts ahead of its base against these interfaces: the BRDF and SVGF against G2's and G3's names, the passes' shader code against S1's.
+**Waves:** now, from `graph`'s head: D1, L1, C1, K1 and H1 (R1 to R6 and P1 are built). After L1: S1a to S2a in turn; S2b after C1; S2c after K1. After S2c: V1 and S4. After V1: G1a, then G1b, G2, G3a; and S3, then V2. After G3a: P3a, G3b, G3c, G4, B1 (with V2, R5) and P2a (with V2, P1), then P2b. Then V3 after G4; P3b after P2b, P3a, B1, V3; F1 after G3b; P4 after P3b and F1. After S4 and G3c: V4, then P5 and B2. S5 after B1, then S6; V5 after V3; H2 and H3 at the top. Some work starts ahead of its base against these interfaces: the BRDF and SVGF against G2's and G3's names, the passes' shader code against S1's.
 
 **If the night runs short**, each boundary is worth reviewing: R1 to R6 and P1; L1 to S2c, compute shaders in Volute; V1 to G3a, graph on `shader`; P2b the first picture, P3b the first path-traced one.
 
@@ -833,6 +838,7 @@ Each states the decision taken if no one answers.
 32. **Facing in acceleration structures.** Vulkan's Ray Traversal chapter makes a ray meet a triangle's front where its ray-space area is negative, which is where the ray travels against `(b − a) × (c − a)`: "clockwise in a left-handed system" is counter-clockwise in glTF's right-handed one. So the default is glTF's and R5's, no instance flips it, and `queries_test` checks a single-sided triangle from both sides.
 33. **R3 and R5 are past 1000 lines** by their tests. Kept whole: the user chose to keep R3 one pull request, and R5 stays whole with it.
 34. **Ray tracing is not required.** In the user's words: "no need to use hardware RT pipelines, we should have a compute shader fallback path." The frame traces with the compute walk (B1), which every device runs; `open` turns on the ray-tracing features and extensions only where the device lists them; queries (S5) and pipelines (S6) are used only there, and their tests are tagged `rays`, which CI runs only where `vulkaninfo` lists the extensions.
+35. **Sponza's scene takes 8.7 s to build** (§6.3), about 5 s of it in `images.picked`, which divides twice for each sample it copies. Accepted: P1 takes `images` as R4 built it; a `picked` that copies a texel at a time, tried outside the tree, picks Sponza's textures in 0.6 s where it takes 5.1 s, which would halve the time.
 
 ## 11. Sources
 

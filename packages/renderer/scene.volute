@@ -1,0 +1,376 @@
+# A model's scene: its vertices and triangles as the model places them,
+# flagged in the tree; the triangles that are not cards in clusters, with
+# spheres around them, and the cards, each in the order of the tree's
+# leaves, single-sided first; and the textures that its materials read. Of
+# BoxTextured, which has no cards, of quads.gltf, which has cards and other
+# triangles and a texture of each kind, and of models made here: triangles
+# of five materials, one a MASK of cutoff 0, cards alone, and nothing.
+
+import {
+  bvh
+  gltf
+  gltf { Model, Placed, Alpha, Wrap }
+  images
+  images { Image }
+  renderer
+  renderer { Scene, Texture, TextureFormat, scene }
+  std.fs { Files }
+  std.list
+  std.math
+  std.span
+  std.text
+}
+
+main () {IO} = (
+  impl _ = Files {
+    read_file (path) = match (span.find(array.span(files), lambda (it: File) => it.path == path)) {
+      Option(File).Some { value } => Result(Span(u8), Text).Ok { value = value.bytes },
+      Option(File).None => Result(Span(u8), Text).Err { error = "no such file" },
+    },
+    write_file (_, _) = Result(unit, Text).Err { error = "nowhere to write" },
+  };
+  print(read("BoxTextured/BoxTextured.gltf"));
+  print(read("quads.gltf"));
+  print(made("150 triangles of each of five materials", scattered(array.span([plain(Alpha.Opaque, false), plain(Alpha.Opaque, true), plain(Alpha.Mask { cutoff = 0.5 }, false), plain(Alpha.Blend, true), plain(Alpha.Mask { cutoff = 0.0 }, false)]), 150)));
+  print(made("cards alone", scattered(array.span([plain(Alpha.Mask { cutoff = 0.5 }, false), plain(Alpha.Blend, true)]), 10)));
+  print(made("nothing", scattered(span.empty(), 0)));
+  # A card of soft dots, whose base colour factor halves their alpha and
+  # whose cutoff is a quarter, so that a texel of alpha 128 or more is kept.
+  # Each level of its texture of 256 texels or more keeps as much as the
+  # picture does, to the 2% that BC3's alpha allows, as the picture's own
+  # level of 16 by 16 does not.
+  textures = scene(textured(), [0.0, 0.0, 0.0]).textures;
+  wanted = images.coverage(dots(), 128);
+  levels = images.mipmapped(dots(), true);
+  span.each(
+    span.build(span.len(levels), lambda (index: usize) => index),
+    lambda (index: usize) => (
+      width = levels[index].width;
+      if (width < 16) () else print(fmt("{}x{}: {} {}\n", width, width, is_near(decoded_coverage(textures[2].levels[index], width), wanted), is_near(images.coverage(levels[index], 128), wanted)))
+    ),
+  );
+  # Its metallic-roughness holds the picture's green and blue, and its normals
+  # are made a length of 1 at each level: (200, 200, 255) is (184, 184), and
+  # the mean of it and (128, 128, 255), (164, 164, 255), is (161, 161).
+  print(fmt("metallic-roughness: {}\nnormals: {}\n", highest(textures[3]), highest(textures[4])))
+);
+
+# The files that the models are in. quads.gltf names its second picture by
+# a URI that writes each space of its name as `%20`.
+File = struct { path: Text, bytes: Span(u8) };
+
+files = [
+  File { path = "BoxTextured/BoxTextured.gltf", bytes = include_bytes("../gltf/models/BoxTextured/BoxTextured.gltf") },
+  File { path = "BoxTextured/BoxTextured0.bin", bytes = include_bytes("../gltf/models/BoxTextured/BoxTextured0.bin") },
+  File { path = "BoxTextured/CesiumLogoFlat.png", bytes = include_bytes("../gltf/models/BoxTextured/CesiumLogoFlat.png") },
+  File { path = "quads.gltf", bytes = include_bytes("../gltf/models/quads.gltf") },
+  File { path = "Cesium Logo Flat.png", bytes = include_bytes("../gltf/models/BoxTextured/CesiumLogoFlat.png") },
+];
+
+read (path: Text) {Files} Text = match (gltf.read(path)) {
+  Result(Model, Text).Ok { value } => made(path, value),
+  Result(Model, Text).Err { error } => fmt("{}: {}\n", path, error),
+};
+
+made (name: Text, model: Model) Text = fmt("{}\n{}", name, described(model, scene(model, [0.5, 0.75, 1.0])));
+
+#
+# Scenes
+#
+described (model: Model, it: Scene) Text = text.join(
+  [
+    fmt("  {} vertices and {} triangles of {} materials, as the model places them: {}\n", span.len(it.vertices), span.len(it.triangles), span.len(it.materials), is_placed(model, it)),
+    fmt("  each flagged in the tree as its material is: {}\n", is_flagged(model, it)),
+    fmt("  {} clusters, {} single-sided, of the triangles that are not cards, in the order of the leaves: {}; spheres around them: {}\n", span.len(it.spheres), it.sides.clusters, is_clustered(model, it), is_held(it)),
+    fmt("  {} cards, {} single-sided, in the order of the leaves: {}\n", span.len(it.cards), it.sides.cards, is_carded(model, it)),
+    lines(span.build(span.len(it.materials), lambda (index: usize) => material(index, it.materials[index]))),
+    lines(span.build(span.len(it.textures), lambda (index: usize) => texture(index, it.textures[index]))),
+  ],
+);
+
+lines (items: Span(Text)) Text = text.join_span(span.map(items, lambda (it: Text) => fmt("  {}\n", it)));
+
+material (index: usize, it: renderer.Material) Text = fmt(
+  "material {}: textures {}, cutoff {}, normals scaled by {}",
+  index,
+  text.joined(span.map(array.span(it.textures), lambda (slot: u32) => fmt("{}", slot)), " "),
+  rounded(it.cutoff),
+  rounded(it.normal_scale),
+);
+
+texture (index: usize, it: Texture) Text = fmt(
+  "texture {}: {} {}x{}, levels of {} bytes, wrapping {} and {}{}",
+  index,
+  match (it.format) {
+    TextureFormat.Bc1Srgb => "BC1 sRGB",
+    TextureFormat.Bc3Srgb => "BC3 sRGB",
+    TextureFormat.Bc5 => "BC5",
+  },
+  it.width,
+  it.height,
+  text.joined(span.map(it.levels, lambda (level: Span(u8)) => fmt("{}", span.len(level))), " "),
+  wrap(it.wrap_s),
+  wrap(it.wrap_t),
+  if (it.width == 1 and it.height == 1) fmt(": {}", hex(it.levels[0])) else "",
+);
+
+wrap (it: Wrap) Text = match (it) {
+  Wrap.Repeat => "repeat",
+  Wrap.Clamp => "clamp",
+  Wrap.Mirror => "mirror",
+};
+
+#
+# What is checked
+#
+# Whether the scene's vertices are each primitive's, one primitive's after
+# another's, and its triangles theirs, with their materials.
+is_placed (model: Model, it: Scene) bool = (
+  ends = span.fold(model.placed, Ends { vertices = 0, triangles = 0, so_far = true }, lambda (ends: Ends, placed: Placed) => after(it, placed, ends));
+  ends.so_far and ends.vertices == span.len(it.vertices) and ends.triangles == span.len(it.triangles)
+);
+
+# How many vertices and triangles the primitives so far have, and whether
+# the scene holds them.
+Ends = struct { vertices: usize, triangles: usize, so_far: bool };
+
+after (it: Scene, placed: Placed, ends: Ends) Ends = (
+  vertices = span.len(placed.positions) / 3;
+  triangles = span.len(placed.indices) / 3;
+  first = u32(ends.vertices);
+  Ends {
+    vertices = ends.vertices + vertices,
+    triangles = ends.triangles + triangles,
+    so_far =
+      ends.so_far and ends.vertices + vertices <= span.len(it.vertices) and ends.triangles + triangles <= span.len(it.triangles) and below(
+        vertices,
+        lambda (index: usize) => (
+          vertex = it.vertices[ends.vertices + index];
+          array.span(vertex.position) == span.subspan(placed.positions, 3 * index, 3) and array.span(vertex.normal) == span.subspan(placed.normals, 3 * index, 3) and array.span(vertex.tangent) == span.subspan(placed.tangents, 4 * index, 4) and array.span(vertex.uv) == span.subspan(placed.uvs, 2 * index, 2)
+        ),
+      ) and below(
+        triangles,
+        lambda (index: usize) => it.triangles[ends.triangles + index] == [first + placed.indices[3 * index], first + placed.indices[3 * index + 1], first + placed.indices[3 * index + 2], u32(placed.material)],
+      ),
+  }
+);
+
+# Whether each triangle of the tree has the flags of its material.
+is_flagged (model: Model, it: Scene) bool =
+  span.len(leaf_order(it)) == span.len(it.triangles) and below(
+    span.len(it.triangles),
+    lambda (index: usize) => it.tree.triangles[12 * index + 7] == flags_of(model, it, it.tree.triangles[12 * index + 3]),
+  );
+
+# Whether `opaque` is the triangles that are not cards in the order of the
+# leaves, single-sided first, each side padded with `bvh.none` to whole
+# clusters of 64, with a sphere for each cluster.
+is_clustered (model: Model, it: Scene) bool = (
+  single_sided = padded(flagged(model, it, bvh.single_sided));
+  it.opaque == span.appended(single_sided, padded(flagged(model, it, 0))) and it.sides.clusters * 64 == span.len(single_sided) and span.len(it.spheres) * 64 == span.len(it.opaque)
+);
+
+# Whether `cards` is the cards in the order of the leaves, single-sided
+# first.
+is_carded (model: Model, it: Scene) bool = (
+  single_sided = flagged(model, it, bvh.tested | bvh.single_sided);
+  it.cards == span.appended(single_sided, flagged(model, it, bvh.tested)) and it.sides.cards == span.len(single_sided)
+);
+
+# Whether the sphere of each cluster holds each corner of its triangles.
+is_held (it: Scene) bool = below(
+  span.len(it.opaque),
+  lambda (at: usize) => (
+    triangle = it.opaque[at];
+    sphere = it.spheres[at / 64];
+    triangle == bvh.none or below(
+      3,
+      lambda (corner: usize) => (
+        position = it.vertices[usize(it.triangles[usize(triangle)][corner])].position;
+        x = position[0] - sphere[0];
+        y = position[1] - sphere[1];
+        z = position[2] - sphere[2];
+        math.sqrtf(x * x + y * y + z * z) <= sphere[3]
+      ),
+    )
+  ),
+);
+
+# The scene's triangles in the order of the leaves, whose materials give
+# them the flags `wanted`.
+flagged (model: Model, it: Scene, wanted: u32) Span(u32) = list.to_span(list.keep(list.of(leaf_order(it)), lambda (triangle: u32) => flags_of(model, it, triangle) == wanted));
+
+# The scene's triangles in the order of the leaves: the id of each triangle
+# of the tree, the fourth of its twelve words.
+leaf_order (it: Scene) Span(u32) = span.build(span.len(it.tree.triangles) / 12, lambda (index: usize) => it.tree.triangles[12 * index + 3]);
+
+# The flags of the scene's `triangle`: tested where its material masks at a
+# cutoff above 0 or blends, and single-sided where it is not double-sided.
+flags_of (model: Model, it: Scene, triangle: u32) u32 = (
+  material = model.materials[usize(it.triangles[usize(triangle)][3])];
+  match (material.alpha) {
+    Alpha.Opaque => 0,
+    Alpha.Mask { cutoff } => if (cutoff > 0.0) bvh.tested else 0,
+    Alpha.Blend => bvh.tested,
+  } | (if (material.double_sided) 0 else bvh.single_sided)
+);
+
+padded (triangles: Span(u32)) Span(u32) = span.build((span.len(triangles) + 63) / 64 * 64, lambda (index: usize) => if (index < span.len(triangles)) triangles[index] else bvh.none);
+
+below (count: usize, wanted: Fn (index: usize) bool) bool = span.all(span.build(count, lambda (index: usize) => index), wanted);
+
+#
+# Models made here
+#
+# `count` triangles of each of `materials`, a primitive of each, at seeded
+# places in the unit cube, each a tenth wide at most.
+scattered (materials: Span(gltf.Material), count: usize) Model = Model {
+  placed = span.build(
+    span.len(materials),
+    lambda (material: usize) => Placed {
+      positions = span.build(
+        9 * count,
+        lambda (index: usize) => random(u32((material * count + index / 9) * 3 + index % 3)) * 0.9 + random(u32(16 * (material * count + count) + index)) * 0.1,
+      ),
+      normals = span.build(9 * count, lambda (index: usize) => if (index % 3 == 2) the(f32, 1.0) else 0.0),
+      tangents = span.build(12 * count, lambda (index: usize) => if (index % 4 == 0 or index % 4 == 3) the(f32, 1.0) else 0.0),
+      uvs = span.build(6 * count, lambda (index: usize) => random(u32(32 * (material * count + count) + index))),
+      indices = span.build(3 * count, lambda (index: usize) => u32(index)),
+      material = material,
+    },
+  ),
+  materials = materials,
+  textures = span.empty(),
+  images = span.empty(),
+  cameras = span.empty(),
+};
+
+# A material of no textures.
+plain (alpha: Alpha, double_sided: bool) gltf.Material = gltf.Material {
+  base_color = [1.0, 1.0, 1.0, 1.0],
+  metallic = 1.0,
+  roughness = 1.0,
+  emissive = [0.0, 0.0, 0.0],
+  normal_scale = 1.0,
+  alpha = alpha,
+  double_sided = double_sided,
+  base_color_texture = Option(usize).None,
+  metallic_roughness_texture = Option(usize).None,
+  normal_texture = Option(usize).None,
+  emissive_texture = Option(usize).None,
+};
+
+# One card: its base colour `dots` at half their alpha, cut at a quarter,
+# its metallic-roughness a texel of red 10, green 200 and blue 50, and its
+# normals a texel of (200, 200, 255) beside one of (128, 128, 255).
+textured () Model = Model {
+  placed = scattered(span.only(plain(Alpha.Opaque, false)), 1).placed,
+  materials = span.only(
+    gltf.Material {
+      base_color = [1.0, 1.0, 1.0, 0.5],
+      metallic = 1.0,
+      roughness = 1.0,
+      emissive = [0.0, 0.0, 0.0],
+      normal_scale = 1.0,
+      alpha = Alpha.Mask { cutoff = 0.25 },
+      double_sided = false,
+      base_color_texture = Option(usize).Some { value = 0 },
+      metallic_roughness_texture = Option(usize).Some { value = 1 },
+      normal_texture = Option(usize).Some { value = 2 },
+      emissive_texture = Option(usize).None,
+    },
+  ),
+  textures = span.build(3, lambda (image: usize) => gltf.Texture { image = image, wrap_s = Wrap.Repeat, wrap_t = Wrap.Repeat }),
+  images = array.span([dots(), Image(u8) { width = 1, height = 1, channels = 4, samples = array.span([the(u8, 10), 200, 50, 255]) }, Image(u8) { width = 2, height = 1, channels = 4, samples = array.span([the(u8, 200), 200, 255, 255, 128, 128, 255, 255]) }]),
+  cameras = span.empty(),
+};
+
+# 128 by 128 texels of green, whose alpha rises to 255 in every other cell
+# of a checker of cells 18.5 texels wide and 14.5 high.
+dots () Image(u8) = Image(u8) {
+  width = 128,
+  height = 128,
+  channels = 4,
+  samples = span.build(
+    65536,
+    lambda (index: usize) =>
+      if (index % 4 == 3)
+        dot_alpha(index / 4 % 128, index / 4 / 128)
+      else if (index % 4 == 1)
+        160
+      else
+        40,
+  ),
+};
+
+dot_alpha (x: usize, y: usize) u8 = (
+  across = math.sin(6.283185307179586 * (f64(x) + 0.5) / 37.0);
+  down = math.sin(6.283185307179586 * (f64(y) + 0.5) / 29.0);
+  u8(255.0 * math.max(0.0, across * down) + 0.5)
+);
+
+# A number in [0, 1) from `seed`, by the PCG hash.
+random (seed: u32) f32 = (
+  state = seed * 747796405 + 2891336453;
+  word = (state >> (state >> 28) + 4 ^ state) * 277803737;
+  f32((word >> 22 ^ word) >> 8) / 16777216.0
+);
+
+#
+# Blocks
+#
+# The highest of each channel in the first BC5 block of each level.
+highest (it: Texture) Text = text.joined(span.map(it.levels, lambda (level: Span(u8)) => fmt("{} {}", level[0], level[8])), ", ");
+
+# The share of the texels of a level of BC3 blocks, `width` texels wide and
+# a whole number of blocks high, whose alpha is 128 or more.
+decoded_coverage (level: Span(u8), width: usize) f32 = (
+  kept = span.fold(
+    span.build(span.len(level), lambda (texel: usize) => alpha_at(level, width, texel)),
+    the(usize, 0),
+    lambda (so_far: usize, alpha: u8) => if (alpha >= 128) so_far + 1 else so_far,
+  );
+  f32(kept) / f32(span.len(level))
+);
+
+# The alpha of `texel`: in the first eight bytes of its block, of two ends
+# and 6 levels between them, or, where the first end is not above the
+# second, of 4 levels, 0 and 255.
+alpha_at (level: Span(u8), width: usize, texel: usize) u8 = (
+  x = texel % width;
+  y = texel / width;
+  block = span.subspan(level, 16 * (y / 4 * (width / 4) + x / 4), 8);
+  first = u64(block[0]);
+  second = u64(block[1]);
+  index = number_at(block, 2, 6) >> u64(3 * (y % 4 * 4 + x % 4)) & 7;
+  u8(
+    if (index == 0)
+      first
+    else if (index == 1)
+      second
+    else if (first > second)
+      ((8 - index) * first + (index - 1) * second) / 7
+    else if (index < 6)
+      ((6 - index) * first + (index - 1) * second) / 5
+    else if (index == 6)
+      0
+    else
+      255,
+  )
+);
+
+# The number that the `count` bytes from `at` write, the lowest first.
+number_at (block: Span(u8), at: usize, count: usize) u64 = if (count == 0) 0 else u64(block[at]) | number_at(block, at + 1, count - 1) << 8;
+
+#
+# Numbers
+#
+# `it` to the nearest thousandth.
+rounded (it: f32) f64 = math.floor(f64(it) * 1000.0 + 0.5) / 1000.0;
+
+# Whether a share is within 2% of `wanted`.
+is_near (share: f32, wanted: f32) bool = share - wanted <= 0.02 and wanted - share <= 0.02;
+
+hex (bytes: Span(u8)) Text = text.joined(span.map(bytes, lambda (byte: u8) => fmt("{}{}", digit(byte >> 4), digit(byte & 15))), " ");
+
+digit (nibble: u8) Text = text.part("0123456789abcdef", usize(nibble), usize(nibble) + 1);

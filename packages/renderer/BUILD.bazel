@@ -1,0 +1,50 @@
+load("//bazel:defs.bzl", "volute_library", "volute_test")
+
+filegroup(
+    name = "sources",
+    srcs = glob(["**/*.volute"]),
+    visibility = ["//tests:__pkg__"],
+)
+
+# The renderer of doc/renderer.md: so far, a model's scene, as the words that
+# its shaders read, and its camera.
+volute_library(
+    name = "renderer",
+    srcs = glob(["src/**/*.volute"]),
+    visibility = ["//visibility:public"],
+    deps = [
+        "//packages/bcn",
+        "//packages/bvh",
+        "//packages/gltf",
+        "//packages/graph",
+        "//packages/images",
+    ],
+)
+
+# A model's scene holds its triangles as it places them, flagged in the tree,
+# in clusters and cards in the order of the tree's leaves, and the textures
+# its materials read, from glTF files and from models made in the test.
+volute_test(
+    name = "scene_test",
+    src = "scene.volute",
+    out = "scene.out",
+    data = ["//packages/gltf:models"],
+    deps = [
+        ":renderer",
+        "//packages/bvh",
+        "//packages/gltf",
+        "//packages/images",
+    ],
+)
+
+# The stages of a frame that the host works out: its camera, and the numbers
+# a frame is given of it.
+volute_test(
+    name = "stages_test",
+    src = "stages.volute",
+    out = "stages.out",
+    deps = [
+        ":renderer",
+        "//packages/graph",
+    ],
+)

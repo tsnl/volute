@@ -1,0 +1,9 @@
+at (1, 2, 3), looking along (0.6, 0.8, 0), right (0.8, -0.6, 0), up (0, 0, 1)
+tangents of half the view across and down 1 and 0.75
+a pixel spans 0.031, twice the tangent over the height: true
+the target at (0, 0), at a depth of near over 5: true
+the view's top right corner at (1, -1), its bottom left at (-1, 1)
+twice as far, half as deep: true
+32 numbers, of the shape 32
+each field where reflect.of(Camera) puts it: true
+position at 0, spread at 3, right at 4, tan_half_width at 7, up at 8, tan_half_height at 11, forward at 12, near at 15, view_projection at 16

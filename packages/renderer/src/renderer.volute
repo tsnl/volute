@@ -1,0 +1,450 @@
+export { Scene, Vertex, Material, Sides, Texture, TextureFormat, scene, Settings, Camera, camera, camera_numbers }
+
+import {
+  bcn
+  bvh
+  gltf
+  gltf { Model, Placed, Alpha, Wrap }
+  graph
+  graph { Tensor }
+  images
+  images { Image }
+  std.list
+  std.math
+  std.option
+  std.reflect
+  std.reflect { Info }
+  std.span
+}
+
+#
+# Public API
+#
+# A model as a frame's shaders read it. A triangle is its three vertices,
+# counter-clockwise seen from its front, and its material. A card is a
+# triangle whose material tests alpha: `tree` flags it `bvh.tested`, and a
+# triangle of a material that is not double-sided `bvh.single_sided`.
+# `opaque` holds the triangles that are not cards, in the order of the
+# tree's leaves, those of single-sided materials first, in clusters of 64:
+# the last cluster of each side is padded with `bvh.none`. `spheres` holds a
+# sphere around each cluster, its centre and then its radius, and `cards`
+# the cards in the order of the leaves, single-sided first. `textures` are
+# white, a flat normal, and then those that the materials read.
+Scene = struct {
+  vertices: Span(Vertex),
+  triangles: Span(Arr(u32, 4)),
+  materials: Span(Material),
+  sky: Arr(f32, 3),
+  tree: bvh.Built,
+  opaque: Span(u32),
+  spheres: Span(Arr(f32, 4)),
+  cards: Span(u32),
+  sides: Sides,
+  textures: Span(Texture),
+};
+
+Vertex = struct { position: Arr(f32, 3), normal: Arr(f32, 3), tangent: Arr(f32, 4), uv: Arr(f32, 2) };
+
+# A material of glTF's metallic-roughness model. A card's cutoff is above 0,
+# and any other's is 0. `textures` are the slots of its base colour,
+# metallic-roughness, normal and emissive textures; in the second, roughness
+# is red and metallic green. Where it has none, a texture is slot 0, and a
+# normal one slot 1, with `normal_scale` 0.
+Material = struct {
+  base_color: Arr(f32, 4),
+  emissive: Arr(f32, 3),
+  metallic: f32,
+  roughness: f32,
+  normal_scale: f32,
+  cutoff: f32,
+  textures: Arr(u32, 4),
+};
+
+# How many of the clusters, and how many of the cards, are of single-sided
+# materials.
+Sides = struct { clusters: usize, cards: usize };
+
+# A texture's mip levels, from `width` by `height` down to 1 by 1, each the
+# blocks of its format.
+Texture = struct {
+  format: TextureFormat,
+  width: u32,
+  height: u32,
+  levels: Span(Span(u8)),
+  wrap_s: Wrap,
+  wrap_t: Wrap,
+};
+
+TextureFormat = enum { Bc1Srgb, Bc3Srgb, Bc5 };
+
+# The scene of `model`, as `gltf` reads one: each vertex with a normal, a
+# tangent and a uv, and each picture of four channels. `sky` is the
+# radiance of what no ray meets. A material that blends is drawn as one
+# masked at 0.5.
+scene (model: Model, sky: Arr(f32, 3)) Scene = (
+  vertex_starts = starts_of(span.map(model.placed, lambda (it: Placed) => span.len(it.positions) / 3));
+  vertices = joined(vertex_starts, lambda (part: usize, index: usize) => vertex_at(model.placed[part], index));
+  triangles = joined(
+    starts_of(span.map(model.placed, lambda (it: Placed) => span.len(it.indices) / 3)),
+    lambda (part: usize, index: usize) => triangle_at(model.placed[part], index, u32(vertex_starts[part])),
+  );
+  material_flags = span.map(model.materials, flags_of);
+  flags = span.map(triangles, lambda (it: Arr(u32, 4)) => material_flags[usize(it[3])]);
+  tree = bvh.built(
+    span.build(3 * span.len(vertices), lambda (index: usize) => vertices[index / 3].position[index % 3]),
+    span.build(3 * span.len(triangles), lambda (index: usize) => triangles[index / 3][index % 3]),
+    flags,
+  );
+  order = leaf_order(tree);
+  single_sided_clusters = clustered(flagged(order, flags, bvh.single_sided));
+  opaque = span.appended(single_sided_clusters, clustered(flagged(order, flags, 0)));
+  single_sided_cards = flagged(order, flags, bvh.tested | bvh.single_sided);
+  reads = span.map(model.materials, read_by);
+  uses = uses_of(reads);
+  Scene {
+    vertices = vertices,
+    triangles = triangles,
+    materials = span.build(span.len(reads), lambda (index: usize) => material_of(model.materials[index], reads[index], uses)),
+    sky = sky,
+    tree = tree,
+    opaque = opaque,
+    spheres = spheres_of(opaque, vertices, triangles),
+    cards = span.appended(single_sided_cards, flagged(order, flags, bvh.tested)),
+    sides = Sides { clusters = span.len(single_sided_clusters) / cluster_size, cards = span.len(single_sided_cards) },
+    textures = span.map(uses, lambda (it: Use) => texture_for(model, it)),
+  }
+);
+
+# What a frame is: its size in pixels, how many times a path bounces, and
+# what its light is multiplied by before it is tonemapped.
+Settings = struct { width: usize, height: usize, bounces: usize, exposure: f32 };
+
+# A camera as a frame's shaders read it. A ray through a pixel's centre
+# leans from `forward` along `right` and `up` by up to the tangents of half
+# the view across and down, and `spread` is the angle a pixel spans.
+# `view_projection` takes a point in the world, column after column, to
+# Vulkan's clip space, whose y runs down: its depth is `near` over its
+# distance along `forward`, reverse Z with no far plane.
+Camera = struct {
+  position: Arr(f32, 3),
+  spread: f32,
+  right: Arr(f32, 3),
+  tan_half_width: f32,
+  up: Arr(f32, 3),
+  tan_half_height: f32,
+  forward: Arr(f32, 3),
+  near: f32,
+  view_projection: Arr(f32, 16),
+};
+
+# The camera at `eye` that looks at `target`, with `up` above it, and sees
+# `yfov` radians from the bottom of a frame of `settings` to its top.
+camera (eye: Arr(f32, 3), target: Arr(f32, 3), up: Arr(f32, 3), yfov: f32, settings: Settings) Camera = (
+  forward = normalized(minus(target, eye));
+  right = normalized(cross(forward, up));
+  upward = cross(right, forward);
+  tan_half_height = math.sinf(yfov * 0.5) / math.cosf(yfov * 0.5);
+  tan_half_width = tan_half_height * f32(settings.width) / f32(settings.height);
+  Camera {
+    position = eye,
+    spread = 2.0 * tan_half_height / f32(settings.height),
+    right = right,
+    tan_half_width = tan_half_width,
+    up = upward,
+    tan_half_height = tan_half_height,
+    forward = forward,
+    near = near,
+    view_projection = view_projection_of(eye, scaled(right, 1.0 / tan_half_width), scaled(upward, -1.0 / tan_half_height), forward),
+  }
+);
+
+# The numbers of `it`, each field's after those of the fields before it, as
+# a frame is given its camera.
+camera_numbers (it: Camera) Tensor = (
+  parts = [array.span(it.position), span.only(it.spread), array.span(it.right), span.only(it.tan_half_width), array.span(it.up), span.only(it.tan_half_height), array.span(it.forward), span.only(it.near), array.span(it.view_projection)];
+  numbers = joined(starts_of(span.map(array.span(parts), lambda (part: Span(f32)) => span.len(part))), lambda (part: usize, index: usize) => parts[part][index]);
+  graph.tensor(numbers, span.only(span.len(numbers)))
+);
+
+#
+# Triangles
+#
+vertex_at (placed: Placed, index: usize) Vertex = Vertex {
+  position = [placed.positions[3 * index], placed.positions[3 * index + 1], placed.positions[3 * index + 2]],
+  normal = [placed.normals[3 * index], placed.normals[3 * index + 1], placed.normals[3 * index + 2]],
+  tangent = [placed.tangents[4 * index], placed.tangents[4 * index + 1], placed.tangents[4 * index + 2], placed.tangents[4 * index + 3]],
+  uv = [placed.uvs[2 * index], placed.uvs[2 * index + 1]],
+};
+
+# Triangle `index` of `placed`, whose first vertex is the scene's `first`.
+triangle_at (placed: Placed, index: usize, first: u32) Arr(u32, 4) = (
+  at = 3 * index;
+  [first + placed.indices[at], first + placed.indices[at + 1], first + placed.indices[at + 2], u32(placed.material)]
+);
+
+# The flags in the tree of a triangle of `material`.
+flags_of (material: gltf.Material) u32 = (if (is_card(material)) bvh.tested else 0) | (if (material.double_sided) 0 else bvh.single_sided);
+
+is_card (material: gltf.Material) bool = cutoff_of(material.alpha) > 0.0;
+
+# The alpha below which a point of a material is not drawn.
+cutoff_of (alpha: Alpha) f32 = match (alpha) {
+  Alpha.Opaque => 0.0,
+  Alpha.Mask { cutoff } => math.max(cutoff, 0.0),
+  Alpha.Blend => 0.5,
+};
+
+# The scene's triangles in the order of the tree's leaves.
+leaf_order (tree: bvh.Built) Span(u32) = (
+  words = reflect.size_of(bvh.Triangle) / 4;
+  id = word_of(bvh.Triangle, "id");
+  span.build(span.len(tree.triangles) / words, lambda (index: usize) => tree.triangles[words * index + id])
+);
+
+# The triangles of `order` whose flags are `wanted`.
+flagged (order: Span(u32), flags: Span(u32), wanted: u32) Span(u32) = list.to_span(list.keep(list.of(order), lambda (triangle: u32) => flags[usize(triangle)] == wanted));
+
+#
+# Clusters
+#
+cluster_size = the(usize, 64);
+
+# `triangles`, and after them `bvh.none` up to a whole number of clusters.
+clustered (triangles: Span(u32)) Span(u32) = span.build(
+  (span.len(triangles) + cluster_size - 1) / cluster_size * cluster_size,
+  lambda (index: usize) => if (index < span.len(triangles)) triangles[index] else bvh.none,
+);
+
+spheres_of (opaque: Span(u32), vertices: Span(Vertex), triangles: Span(Arr(u32, 4))) Span(Arr(f32, 4)) = span.build(
+  span.len(opaque) / cluster_size,
+  lambda (cluster: usize) => sphere_around(corners_of(cluster_at(opaque, cluster), vertices, triangles)),
+);
+
+# The triangles of cluster `index`, without the padding after them.
+cluster_at (opaque: Span(u32), index: usize) Span(u32) = (
+  cluster = span.subspan(opaque, cluster_size * index, cluster_size);
+  span.subspan(cluster, 0, option.unwrap_or(span.position(cluster, lambda (it: u32) => it == bvh.none), cluster_size))
+);
+
+# The corners of the scene's triangles `cluster`, each where it is.
+corners_of (cluster: Span(u32), vertices: Span(Vertex), triangles: Span(Arr(u32, 4))) Span(Vec3) = span.build(
+  3 * span.len(cluster),
+  lambda (corner: usize) => vertices[usize(triangles[usize(cluster[corner / 3])][corner % 3])].position,
+);
+
+# A sphere around `points`, as its centre and its radius: the middle of
+# their box, and how far the farthest is from it.
+sphere_around (points: Span(Vec3)) Arr(f32, 4) = (
+  low = span.fold(points, points[0], lambda (so_far: Vec3, it: Vec3) => [math.min(so_far[0], it[0]), math.min(so_far[1], it[1]), math.min(so_far[2], it[2])]);
+  high = span.fold(points, points[0], lambda (so_far: Vec3, it: Vec3) => [math.max(so_far[0], it[0]), math.max(so_far[1], it[1]), math.max(so_far[2], it[2])]);
+  centre = scaled(plus(low, high), 0.5);
+  farthest = span.fold(points, the(f32, 0.0), lambda (so_far: f32, it: Vec3) => math.max(so_far, dot(minus(it, centre), minus(it, centre))));
+  [centre[0], centre[1], centre[2], math.sqrtf(farthest)]
+);
+
+#
+# Textures
+#
+# What a texture slot holds: white, a flat normal, or a texture of the model
+# as a material reads it.
+derive(Eq)
+Use = enum { White, Flat, Read { texture: usize, role: Role } };
+
+# How a material reads a texture: as its base colour, as the base colour of
+# a card whose alpha test keeps a texel of alpha `cutoff` or more, as its
+# metallic-roughness, as its normals, or as its emission.
+derive(Eq)
+Role = enum { BaseColor, Card { cutoff: u8 }, MetallicRoughness, Normal, Emissive };
+
+# Each texture that the materials read, once, after white and a flat
+# normal.
+uses_of (reads: Span(Arr(Use, 4))) Span(Use) = span.fold(
+  reads,
+  array.span([Use.White, Use.Flat]),
+  lambda (uses: Span(Use), read: Arr(Use, 4)) => span.fold(
+    array.span(read),
+    uses,
+    lambda (so_far: Span(Use), use: Use) => if (span.contains(so_far, use)) so_far else span.appended(so_far, span.only(use)),
+  ),
+);
+
+# What `material` reads as its base colour, metallic-roughness, normals and
+# emission: white for what it has no texture of, and a flat normal for its
+# normals.
+read_by (material: gltf.Material) Arr(Use, 4) = [
+  read_as(material.base_color_texture, if (is_card(material)) Role.Card { cutoff = texel_cutoff(material) } else Role.BaseColor, Use.White),
+  read_as(material.metallic_roughness_texture, Role.MetallicRoughness, Use.White),
+  read_as(material.normal_texture, Role.Normal, Use.Flat),
+  read_as(material.emissive_texture, Role.Emissive, Use.White),
+];
+
+read_as (texture: Option(usize), role: Role, none: Use) Use = match (texture) {
+  Option(usize).Some { value } => Use.Read { texture = value, role = role },
+  Option(usize).None => none,
+};
+
+# The least alpha of a texel that a card's alpha test keeps: that whose
+# alpha times the base colour's is at least the cutoff.
+texel_cutoff (material: gltf.Material) u8 = u8(math.ceilf(255.0 * cutoff_of(material.alpha) / material.base_color[3]));
+
+# `it`, which reads `read` from the slots of `uses`.
+material_of (it: gltf.Material, read: Arr(Use, 4), uses: Span(Use)) Material = Material {
+  base_color = it.base_color,
+  emissive = it.emissive,
+  metallic = it.metallic,
+  roughness = it.roughness,
+  normal_scale = if (option.is_some(it.normal_texture)) it.normal_scale else 0.0,
+  cutoff = cutoff_of(it.alpha),
+  textures = [slot_of(uses, read[0]), slot_of(uses, read[1]), slot_of(uses, read[2]), slot_of(uses, read[3])],
+};
+
+slot_of (uses: Span(Use), use: Use) u32 = u32(option.unwrap(span.position(uses, lambda (it: Use) => it == use)));
+
+texture_for (model: Model, use: Use) Texture = match (use) {
+  Use.White => texture_of(solid(255, 255, 255), Role.BaseColor, Wrap.Repeat, Wrap.Repeat),
+  Use.Flat => texture_of(solid(128, 128, 255), Role.Normal, Wrap.Repeat, Wrap.Repeat),
+  Use.Read { texture, role } => (
+    it = model.textures[texture];
+    texture_of(model.images[it.image], role, it.wrap_s, it.wrap_t)
+  ),
+};
+
+# A picture of one texel.
+solid (red: u8, green: u8, blue: u8) Image(u8) = Image(u8) { width = 1, height = 1, channels = 3, samples = array.span([red, green, blue]) };
+
+# `picture` as `role` reads it.
+texture_of (picture: Image(u8), role: Role, wrap_s: Wrap, wrap_t: Wrap) Texture = (
+  format = format_of(role);
+  Texture {
+    format = format,
+    width = u32(picture.width),
+    height = u32(picture.height),
+    levels = span.map(levels_of(picture, role), lambda (level: Image(u8)) => bcn.encoded(level, blocks_of(format))),
+    wrap_s = wrap_s,
+    wrap_t = wrap_t,
+  }
+);
+
+format_of (role: Role) TextureFormat = match (role) {
+  Role.BaseColor => TextureFormat.Bc1Srgb,
+  Role.Card => TextureFormat.Bc3Srgb,
+  Role.MetallicRoughness => TextureFormat.Bc5,
+  Role.Normal => TextureFormat.Bc5,
+  Role.Emissive => TextureFormat.Bc1Srgb,
+};
+
+blocks_of (format: TextureFormat) bcn.Format = match (format) {
+  TextureFormat.Bc1Srgb => bcn.Format.Bc1,
+  TextureFormat.Bc3Srgb => bcn.Format.Bc3,
+  TextureFormat.Bc5 => bcn.Format.Bc5,
+};
+
+# Whether a format holds colour in sRGB, which is halved in linear light.
+is_srgb (format: TextureFormat) bool = match (format) {
+  TextureFormat.Bc5 => false,
+  _ => true,
+};
+
+# The mip levels of the channels of `picture` that `role` reads: a card's
+# alpha scaled so that its test keeps as much of each level as of the
+# first, and normals made a length of 1 again.
+levels_of (picture: Image(u8), role: Role) Span(Image(u8)) = (
+  levels = images.mipmapped(images.picked(picture, channels_of(role)), is_srgb(format_of(role)));
+  match (role) {
+    Role.Card { cutoff } => (
+      wanted = images.coverage(levels[0], cutoff);
+      span.map(levels, lambda (level: Image(u8)) => images.with_coverage(level, cutoff, wanted))
+    ),
+    Role.Normal => span.map(levels, renormalized),
+    _ => levels,
+  }
+);
+
+# Red, green and blue; those and a card's alpha; or the green and blue of
+# metallic-roughness, as red and green.
+channels_of (role: Role) Span(usize) = match (role) {
+  Role.Card => array.span([the(usize, 0), 1, 2, 3]),
+  Role.MetallicRoughness => array.span([the(usize, 1), 2]),
+  _ => array.span([the(usize, 0), 1, 2]),
+};
+
+# `level` with the normal of each texel, its three samples from -1 at 0 to
+# 1 at 255, made a length of 1.
+renormalized (level: Image(u8)) Image(u8) = (
+  normals = span.build(level.width * level.height, lambda (texel: usize) => normalized(normal_at(level.samples, 3 * texel)));
+  Image(u8) {
+    width = level.width,
+    height = level.height,
+    channels = 3,
+    samples = span.build(3 * span.len(normals), lambda (index: usize) => u8((normals[index / 3][index % 3] + 1.0) * 127.5 + 0.5)),
+  }
+);
+
+normal_at (samples: Span(u8), at: usize) Vec3 = [f32(samples[at]) / 127.5 - 1.0, f32(samples[at + 1]) / 127.5 - 1.0, f32(samples[at + 2]) / 127.5 - 1.0];
+
+#
+# The camera
+#
+# How far in front of the eye the raster's view begins.
+near = the(f32, 0.001);
+
+# The matrix whose rows give a point's clip space x, y, z and w: its
+# distances along `x` and `y` from `eye`, `near`, and its distance along
+# `forward`.
+view_projection_of (eye: Vec3, x: Vec3, y: Vec3, forward: Vec3) Arr(f32, 16) = [x[0], y[0], 0.0, forward[0], x[1], y[1], 0.0, forward[1], x[2], y[2], 0.0, forward[2], -dot(x, eye), -dot(y, eye), near, -dot(forward, eye)];
+
+#
+# Spans
+#
+# Where each part of `counts` starts, one part after another, and after them
+# where the last ends.
+starts_of (counts: Span(usize)) Span(usize) = starts_from(counts, 0, span.alloc(span.len(counts) + 1, 0));
+
+starts_from (counts: Span(usize), index: usize, starts: Span(usize)) Span(usize) = if (index >= span.len(counts)) starts else starts_from(counts, index + 1, span.set(starts, index + 1, starts[index] + counts[index]));
+
+# What `item` gives of each index of each part, one part after another,
+# where `starts` are where the parts start and then where the last ends.
+joined [T: Type] (starts: Span(usize), item: Fn (part: usize, index: usize) T) Span(T) = span.build(
+  starts[span.len(starts) - 1],
+  lambda (at: usize) => (
+    part = part_from(starts, at, 0, span.len(starts) - 1);
+    item(part, at - starts[part])
+  ),
+);
+
+# The last part between `low` and `high` that starts at `at` or before it,
+# which is the part that holds `at`.
+part_from (starts: Span(usize), at: usize, low: usize, high: usize) usize =
+  if (high - low <= 1)
+    low
+  else (
+    middle = (low + high) / 2;
+    if (starts[middle] <= at) part_from(starts, at, middle, high) else part_from(starts, at, low, middle)
+  );
+
+# Where the field `name` of a `T` is, in words from its start.
+word_of (T: Type, name: Text) usize = match (reflect.of(T)) {
+  Info.Struct { fields } => option.unwrap(list.find(fields, lambda (it: reflect.Field) => it.name == name)).offset / 4,
+  _ => trap(),
+};
+
+#
+# Vectors
+#
+Vec3 = Arr(f32, 3);
+
+plus (a: Vec3, b: Vec3) Vec3 = [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+
+minus (a: Vec3, b: Vec3) Vec3 = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+
+scaled (a: Vec3, k: f32) Vec3 = [a[0] * k, a[1] * k, a[2] * k];
+
+dot (a: Vec3, b: Vec3) f32 = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+cross (a: Vec3, b: Vec3) Vec3 = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+
+# `it` at a length of 1, and as it is where it has no length.
+normalized (it: Vec3) Vec3 = (
+  length = math.sqrtf(dot(it, it));
+  if (length > 0.0) scaled(it, 1.0 / length) else it
+);
