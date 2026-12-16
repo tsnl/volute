@@ -284,11 +284,14 @@ is_state (buffer: Buffer) bool = match (buffer.source) {
 
 view_of (state: Lowering, value: Value) With(Lowering, View) = match (map.get(state.views, value)) {
   Option(View).Some { value = view } => With(Lowering, View) { state = state, it = view },
-  Option(View).None => match (made_view(state, value)) {
-    With(Lowering, View) { state = Lowering { buffers, count, steps, views }, it } => With(Lowering, View) {
-      state = Lowering { buffers = buffers, count = count, steps = steps, views = map.put(views, value, it) },
-      it = it,
-    },
+  Option(View).None => viewed_as(made_view(state, value), value),
+};
+
+# `made`, which is the view of `value` from then on.
+viewed_as (made: With(Lowering, View), value: Value) With(Lowering, View) = match (made) {
+  With(Lowering, View) { state = Lowering { buffers, count, steps, views }, it } => With(Lowering, View) {
+    state = Lowering { buffers = buffers, count = count, steps = steps, views = map.put(views, value, it) },
+    it = it,
   },
 };
 
@@ -336,10 +339,10 @@ made_view (state: Lowering, value: Value) With(Lowering, View) = (
 );
 
 # A view of `value` whose numbers are one after another from the start of a
-# buffer.
+# buffer: where its own is not, a copy, once.
 view_from_start (state: Lowering, value: Value) With(Lowering, View) = (
   under = view_of(state, value);
-  if (is_from_start(under.it)) under else copied(under.state, under.it)
+  if (is_from_start(under.it)) under else viewed_as(copied(under.state, under.it), value)
 );
 
 # A buffer of the numbers of `view`, one after another.
