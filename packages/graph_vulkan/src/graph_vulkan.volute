@@ -13,6 +13,10 @@ export {
   Pass,
   pass,
   given_for,
+  Texture,
+  Textures,
+  textures,
+  sampling,
   Compiled,
   compile,
   run,
@@ -26,7 +30,7 @@ import {
   graph.shape { numel }
   graph_vulkan.features
   graph_vulkan.kernels { Given, pushed_words, kernel }
-  shader { Address, Shader, Stage, Subgroups, Format }
+  shader { Address, Shader, Stage, Subgroups, Format, texture_count }
   shader.link { linked }
   shader.schedule { scheduled }
   shader.spirv { written }
@@ -209,6 +213,55 @@ given_for (it: Recording, places: usize, inputs: Span(Bound), filled: Span(Bound
   words = words_of(places, inputs, filled, own);
   if (span.len(words) > pushed_words) Result(Span(u8), Text).Err { error = fmt("a pass is given {} push words, past word {}", span.len(words), pushed_words - 1) } else Result(Span(u8), Text).Ok { value = given(it.table, words) }
 );
+
+# A picture that shaders sample: the bytes of each of its mip levels, the
+# first `width` by `height` texels and each after it half as wide and high,
+# at least 1, laid out as `format` lays texels out. The wraps say what is
+# sampled outside it across and down.
+Texture = struct {
+  format: vulkan.Format,
+  width: u32,
+  height: u32,
+  levels: Span(Span(u8)),
+  wrap_s: vulkan.SamplerAddressMode,
+  wrap_t: vulkan.SamplerAddressMode,
+};
+
+# A scene's textures on the GPU, and the set that is bound to sample them:
+# texture i at element i, and white at each element after them. What the
+# scene owns is here: its images, their views, and a sampler for each pair
+# of wraps.
+Textures = struct {
+  set: vulkan.DescriptorSet,
+  images: Span(vulkan.Image),
+  views: Span(vulkan.ImageView),
+  samplers: Span(vulkan.Sampler),
+};
+
+# `images` on `gpu`, in memory of the device's own, filled from one staging
+# buffer and sampled linearly between texels and levels. An error names a
+# texture that is not what its format and texels make one, or says that
+# there are more than the set holds.
+textures (gpu: Gpu, pipelines: Pipelines, images: Span(Texture)) {IO} Result(Textures, Text) =
+  if (span.len(images) > usize(texture_count))
+    Result(Textures, Text).Err { error = fmt("{} textures, where a set holds {}", span.len(images), texture_count) }
+  else (
+    all = span.appended(images, span.only(white()));
+    result.map(laid_out(all), lambda (laid: Laid) {IO} => textures_of(gpu, pipelines, all, laid))
+  );
+
+# `operator`, recorded where the set of `textures` is bound for its passes
+# and drawings to sample.
+sampling (textures: Textures, operator: Operator) Operator = Operator {
+  name = operator.name,
+  record = lambda (it: Recording, inputs: Span(Bound), filled: Span(Bound)) {IO} => (
+    span.each(
+      array.span([vulkan.pipeline_bind_point_compute, vulkan.pipeline_bind_point_graphics]),
+      lambda (point: vulkan.PipelineBindPoint) {IO} => vulkan.cmd_bind_descriptor_sets(it.commands, point, it.pipelines.layout, 0, vulkan.only(textures.set), vulkan.absent()),
+    );
+    operator.record(it, inputs, filled)
+  ),
+};
 
 # A program with its buffers on a GPU and its steps recorded, and the
 # pipelines, its own among them, that the next program is compiled with. No
@@ -738,11 +791,8 @@ written_whole = vulkan.PipelineColorBlendAttachmentState {
 #
 # What a device allows
 #
-# The bytes of push constants that every pipeline has, and the textures of
-# the set.
+# The bytes of push constants that every pipeline has.
 push_bytes = the(u32, 256);
-
-texture_count = the(u32, 4096);
 
 # What every pipeline's layout and module need of the device.
 layouts_allowed (physical_device: vulkan.PhysicalDevice) Result(unit, Text) = (
@@ -807,3 +857,362 @@ allowed (failures: Span(Option(Text))) Result(unit, Text) = match (span.find(fai
   Option(Option(Text)).Some { value } => Result(unit, Text).Err { error = option.unwrap(value) },
   Option(Option(Text)).None => Result(unit, Text).Ok { value = () },
 };
+
+#
+# Textures
+#
+# What the set holds past the scene's textures.
+white () Texture = Texture {
+  format = vulkan.format_r8g8b8a8_unorm,
+  width = 1,
+  height = 1,
+  levels = span.only(array.span([the(u8, 255), 255, 255, 255])),
+  wrap_s = vulkan.sampler_address_mode_repeat,
+  wrap_t = vulkan.sampler_address_mode_repeat,
+};
+
+# The images of `all`, filled, and the set of them, every element of which is
+# written.
+textures_of (gpu: Gpu, pipelines: Pipelines, all: Span(Texture), laid: Laid) {IO} Textures = (
+  images = span.map(all, lambda (it: Texture) {IO} => image_for(gpu, it));
+  uploaded(gpu, staging_of(gpu, all, laid), all, laid, images);
+  views = span.build(span.len(all), lambda (index: usize) {IO} => view_of(gpu, all[index], images[index]));
+  pairs = wraps_in(all);
+  samplers = span.map(pairs, lambda (it: Wraps) {IO} => sampler_for(gpu, it));
+  sampler_of = span.map(all, lambda (it: Texture) => samplers[option.unwrap(span.position(pairs, lambda (pair: Wraps) => pair == wraps_of(it)))]);
+  set = set_of(gpu, pipelines);
+  vulkan.update_descriptor_sets(
+    gpu.device,
+    vulkan.only(
+      vulkan.WriteDescriptorSet {
+        next = vulkan.absent(),
+        dst_set = set,
+        dst_binding = 0,
+        dst_array_element = 0,
+        descriptor_count = texture_count,
+        descriptor_type = vulkan.descriptor_type_combined_image_sampler,
+        image_info = span.build(
+          usize(texture_count),
+          lambda (element: usize) => (
+            index = math.min(element, span.len(all) - 1);
+            vulkan.DescriptorImageInfo {
+              sampler = Option(vulkan.Sampler).Some { value = sampler_of[index] },
+              image_view = Option(vulkan.ImageView).Some { value = views[index] },
+              image_layout = vulkan.image_layout_general,
+            }
+          ),
+        ),
+        buffer_info = vulkan.absent(),
+        texel_buffer_view = vulkan.absent(),
+      },
+    ),
+    vulkan.absent(),
+  );
+  Textures { set = set, images = images, views = views, samplers = samplers }
+);
+
+# A format that a texture may have: how many texels across and down a block
+# of it is, and how many bytes.
+Block = struct { format: vulkan.Format, side: u32, bytes: u32 };
+
+blocks = [
+  Block { format = vulkan.format_bc1_rgb_unorm_block, side = 4, bytes = 8 },
+  Block { format = vulkan.format_bc1_rgb_srgb_block, side = 4, bytes = 8 },
+  Block { format = vulkan.format_bc1_rgba_unorm_block, side = 4, bytes = 8 },
+  Block { format = vulkan.format_bc1_rgba_srgb_block, side = 4, bytes = 8 },
+  Block { format = vulkan.format_bc3_unorm_block, side = 4, bytes = 16 },
+  Block { format = vulkan.format_bc3_srgb_block, side = 4, bytes = 16 },
+  Block { format = vulkan.format_bc4_unorm_block, side = 4, bytes = 8 },
+  Block { format = vulkan.format_bc5_unorm_block, side = 4, bytes = 16 },
+  Block { format = vulkan.format_r8g8b8a8_unorm, side = 1, bytes = 4 },
+  Block { format = vulkan.format_r8g8b8a8_srgb, side = 1, bytes = 4 },
+];
+
+# Where each level of each texture starts in one staging buffer, and where
+# the last ends.
+Laid = struct { starts: Span(Span(u64)), end: u64 };
+
+# Each texture laid after the one before it, or why one cannot be.
+laid_out (all: Span(Texture)) Result(Laid, Text) = laid_from(Laid { starts = span.empty(), end = 0 }, all, 0);
+
+laid_from (laid: Laid, all: Span(Texture), index: usize) Result(Laid, Text) =
+  if (index >= span.len(all))
+    Result(Laid, Text).Ok { value = laid }
+  else match (unlike_its_texels(all[index])) {
+    Option(Text).Some { value } => Result(Laid, Text).Err { error = fmt("texture {} {}", index, value) },
+    Option(Text).None => laid_from(after(laid, all[index]), all, index + 1),
+  };
+
+# How `texture` differs from what its format and texels make one: its format
+# is not one of `blocks`, it has more levels than its texels or none, or a
+# level has other bytes than its texels take.
+unlike_its_texels (texture: Texture) Option(Text) = match (span.find(array.span(blocks), lambda (it: Block) => it.format == texture.format)) {
+  Option(Block).None => Option(Text).Some { value = fmt("is of format {}, which no texture has", texture.format.raw) },
+  Option(Block).Some { value } =>
+    if (span.len(texture.levels) == 0 or span.len(texture.levels) > usize(levels_in(texture.width, texture.height))) Option(Text).Some {
+      value = fmt(
+        "has {} levels, where {} by {} texels have from 1 to {}",
+        span.len(texture.levels),
+        texture.width,
+        texture.height,
+        levels_in(texture.width, texture.height),
+      ),
+    } else option.map(
+      span.position(span.build(span.len(texture.levels), lambda (level: usize) => level), lambda (level: usize) => span.len(texture.levels[level]) != level_bytes(value, texture, level)),
+      lambda (level: usize) => fmt("has {} bytes at level {}, where its texels take {}", span.len(texture.levels[level]), level, level_bytes(value, texture, level)),
+    ),
+};
+
+after (laid: Laid, texture: Texture) Laid = Laid {
+  starts = span.appended(laid.starts, span.only(span.build(span.len(texture.levels), lambda (level: usize) => laid.end + aligned_before(texture, level)))),
+  end = laid.end + aligned_before(texture, span.len(texture.levels)),
+};
+
+# The bytes that the levels of `texture` before `level` take in staging, each
+# to a multiple of 16, which the bytes of every block divide.
+aligned_before (texture: Texture, level: usize) u64 = if (level == 0) 0 else aligned_before(texture, level - 1) + (u64(span.len(texture.levels[level - 1])) + 15) / 16 * 16;
+
+# How many levels a texture of `width` by `height` texels has at most: one,
+# and one for each halving to 1 by 1; or none, where it has no texels.
+levels_in (width: u32, height: u32) u32 = if (width == 0 or height == 0) 0 else 1 + halvings(math.max(width, height));
+
+halvings (extent: u32) u32 = if (extent <= 1) 0 else 1 + halvings(extent / 2);
+
+level_bytes (block: Block, texture: Texture, level: usize) usize = usize(
+  blocks_along(texture.width, level, block.side) * blocks_along(texture.height, level, block.side) * block.bytes,
+);
+
+blocks_along (extent: u32, level: usize, side: u32) u32 = (along(extent, level) + side - 1) / side;
+
+# How many texels a level has along an axis of `extent` texels at level 0.
+along (extent: u32, level: usize) u32 = math.max(extent >> u32(level), 1);
+
+extent_at (texture: Texture, level: usize) vulkan.Extent3D = vulkan.Extent3D {
+  width = along(texture.width, level),
+  height = along(texture.height, level),
+  depth = 1,
+};
+
+# An image of `texture`'s levels, in memory of the device's own, that is
+# copied to and sampled.
+image_for (gpu: Gpu, texture: Texture) {IO} vulkan.Image = (
+  image = check(
+    vulkan.create_image(
+      gpu.device,
+      vulkan.ImageCreateInfo {
+        flags = vulkan.none(),
+        image_type = vulkan.image_type_2d,
+        format = texture.format,
+        extent = extent_at(texture, 0),
+        mip_levels = u32(span.len(texture.levels)),
+        array_layers = 1,
+        samples = vulkan.sample_count_1,
+        tiling = vulkan.image_tiling_optimal,
+        usage = vulkan.image_usage_sampled | vulkan.image_usage_transfer_dst,
+        sharing_mode = vulkan.sharing_mode_exclusive,
+        queue_family_indices = vulkan.absent(),
+        initial_layout = vulkan.image_layout_undefined,
+      },
+    ),
+  );
+  memory = memory_for(gpu, vulkan.get_image_memory_requirements(gpu.device, image), vulkan.memory_property_device_local);
+  check(vulkan.bind_image_memory(gpu.device, image, memory, 0));
+  image
+);
+
+every_level = vulkan.ImageSubresourceRange {
+  aspect_mask = vulkan.image_aspect_color,
+  base_mip_level = 0,
+  level_count = vulkan.remaining_mip_levels,
+  base_array_layer = 0,
+  layer_count = 1,
+};
+
+view_of (gpu: Gpu, texture: Texture, image: vulkan.Image) {IO} vulkan.ImageView = check(
+  vulkan.create_image_view(
+    gpu.device,
+    vulkan.ImageViewCreateInfo {
+      flags = vulkan.none(),
+      image = image,
+      view_type = vulkan.image_view_type_2d,
+      format = texture.format,
+      components = vulkan.ComponentMapping {
+        r = vulkan.component_swizzle_identity,
+        g = vulkan.component_swizzle_identity,
+        b = vulkan.component_swizzle_identity,
+        a = vulkan.component_swizzle_identity,
+      },
+      subresource_range = every_level,
+    },
+  ),
+);
+
+# A buffer that the host has written each level of `all` into, where `laid`
+# puts it.
+staging_of (gpu: Gpu, all: Span(Texture), laid: Laid) {IO} vulkan.Buffer = (
+  buffer = check(
+    vulkan.create_buffer(
+      gpu.device,
+      vulkan.BufferCreateInfo {
+        flags = vulkan.none(),
+        size = laid.end,
+        usage = vulkan.buffer_usage_transfer_src,
+        sharing_mode = vulkan.sharing_mode_exclusive,
+        queue_family_indices = vulkan.absent(),
+      },
+    ),
+  );
+  memory = memory_for(gpu, vulkan.get_buffer_memory_requirements(gpu.device, buffer), mapped);
+  check(vulkan.bind_buffer_memory(gpu.device, buffer, memory, 0));
+  span.each(
+    span.build(span.len(all), lambda (index: usize) => index),
+    lambda (index: usize) {IO} => span.each(
+      span.build(span.len(all[index].levels), lambda (level: usize) => level),
+      lambda (level: usize) {IO} => check(vulkan.write_memory_u8(gpu.device, memory, laid.starts[index][level], all[index].levels[level])),
+    ),
+  );
+  buffer
+);
+
+# The levels copied from `staging` into `images`, which are then in the
+# general layout, where any stage samples them.
+uploaded (gpu: Gpu, staging: vulkan.Buffer, all: Span(Texture), laid: Laid, images: Span(vulkan.Image)) {IO} unit = (
+  commands = begun(gpu);
+  vulkan.cmd_pipeline_barrier_2(
+    commands,
+    vulkan.DependencyInfo {
+      dependency_flags = vulkan.none(),
+      memory_barriers = vulkan.absent(),
+      buffer_memory_barriers = vulkan.absent(),
+      image_memory_barriers = span.map(
+        images,
+        lambda (image: vulkan.Image) => vulkan.ImageMemoryBarrier2 {
+          src_stage_mask = vulkan.pipeline_stage_2_none,
+          src_access_mask = vulkan.access_2_none,
+          dst_stage_mask = vulkan.pipeline_stage_2_copy,
+          dst_access_mask = vulkan.access_2_transfer_write,
+          old_layout = vulkan.image_layout_undefined,
+          new_layout = vulkan.image_layout_general,
+          src_queue_family_index = vulkan.queue_family_ignored,
+          dst_queue_family_index = vulkan.queue_family_ignored,
+          image = image,
+          subresource_range = every_level,
+        },
+      ),
+    },
+  );
+  span.each(
+    span.build(span.len(all), lambda (index: usize) => index),
+    lambda (index: usize) {IO} => vulkan.cmd_copy_buffer_to_image(
+      commands,
+      staging,
+      images[index],
+      vulkan.image_layout_general,
+      span.build(
+        span.len(all[index].levels),
+        lambda (level: usize) => vulkan.BufferImageCopy {
+          buffer_offset = laid.starts[index][level],
+          buffer_row_length = 0,
+          buffer_image_height = 0,
+          image_subresource = vulkan.ImageSubresourceLayers {
+            aspect_mask = vulkan.image_aspect_color,
+            mip_level = u32(level),
+            base_array_layer = 0,
+            layer_count = 1,
+          },
+          image_offset = vulkan.Offset3D { x = 0, y = 0, z = 0 },
+          image_extent = extent_at(all[index], level),
+        },
+      ),
+    ),
+  );
+  vulkan.cmd_pipeline_barrier_2(
+    commands,
+    vulkan.DependencyInfo {
+      dependency_flags = vulkan.none(),
+      memory_barriers = vulkan.only(
+        vulkan.MemoryBarrier2 {
+          src_stage_mask = vulkan.pipeline_stage_2_copy,
+          src_access_mask = vulkan.access_2_transfer_write,
+          dst_stage_mask = vulkan.pipeline_stage_2_all_commands,
+          dst_access_mask = vulkan.access_2_shader_sampled_read,
+        },
+      ),
+      buffer_memory_barriers = vulkan.absent(),
+      image_memory_barriers = vulkan.absent(),
+    },
+  );
+  check(vulkan.end_command_buffer(commands));
+  check(
+    vulkan.queue_submit(
+      gpu.queue,
+      vulkan.only(
+        vulkan.SubmitInfo {
+          wait_semaphores = vulkan.absent(),
+          wait_dst_stage_mask = vulkan.absent(),
+          command_buffers = vulkan.only(commands),
+          signal_semaphores = vulkan.absent(),
+        },
+      ),
+      Option(vulkan.Fence).None,
+    ),
+  );
+  check(vulkan.queue_wait_idle(gpu.queue))
+);
+
+derive(Eq)
+Wraps = struct { s: vulkan.SamplerAddressMode, t: vulkan.SamplerAddressMode };
+
+wraps_of (texture: Texture) Wraps = Wraps { s = texture.wrap_s, t = texture.wrap_t };
+
+# Each pair of wraps that a texture of `all` has, once.
+wraps_in (all: Span(Texture)) Span(Wraps) = span.fold(
+  all,
+  the(Span(Wraps), span.empty()),
+  lambda (so_far: Span(Wraps), it: Texture) => if (span.contains(so_far, wraps_of(it))) so_far else span.appended(so_far, span.only(wraps_of(it))),
+);
+
+# Linear between texels and between levels, and at any level the image has.
+sampler_for (gpu: Gpu, wraps: Wraps) {IO} vulkan.Sampler = check(
+  vulkan.create_sampler(
+    gpu.device,
+    vulkan.SamplerCreateInfo {
+      flags = vulkan.none(),
+      mag_filter = vulkan.filter_linear,
+      min_filter = vulkan.filter_linear,
+      mipmap_mode = vulkan.sampler_mipmap_mode_linear,
+      address_mode_u = wraps.s,
+      address_mode_v = wraps.t,
+      address_mode_w = wraps.s,
+      mip_lod_bias = 0.0,
+      anisotropy_enable = false,
+      max_anisotropy = 1.0,
+      compare_enable = false,
+      compare_op = vulkan.compare_op_never,
+      min_lod = 0.0,
+      max_lod = vulkan.lod_clamp_none,
+      border_color = vulkan.border_color_float_transparent_black,
+      unnormalized_coordinates = false,
+    },
+  ),
+);
+
+# A set of the layout that every pipeline's has, from a pool of its own.
+set_of (gpu: Gpu, pipelines: Pipelines) {IO} vulkan.DescriptorSet = check(
+  vulkan.allocate_descriptor_sets(
+    gpu.device,
+    vulkan.DescriptorSetAllocateInfo {
+      descriptor_pool = check(
+        vulkan.create_descriptor_pool(
+          gpu.device,
+          vulkan.DescriptorPoolCreateInfo {
+            flags = vulkan.none(),
+            max_sets = 1,
+            pool_sizes = vulkan.only(vulkan.DescriptorPoolSize { type = vulkan.descriptor_type_combined_image_sampler, descriptor_count = texture_count }),
+          },
+        ),
+      ),
+      set_layouts = vulkan.only(pipelines.textures),
+    },
+  ),
+)[0];
