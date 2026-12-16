@@ -7,9 +7,9 @@ filegroup(
 )
 
 # The renderer of doc/renderer.md: so far, a model's scene, as the words that
-# its shaders read, its camera and the camera's rays, and the hits of those
-# rays, which a GPU draws; and random numbers, the BRDF and its sampling, and
-# tonemapping.
+# its shaders read, its camera and the camera's rays, the hits of those rays
+# and the surfaces there, which a GPU works out, and a frame of their albedo;
+# and random numbers, the BRDF and its sampling, and tonemapping.
 volute_library(
     name = "renderer",
     srcs = glob(["src/**/*.volute"]),
@@ -89,6 +89,29 @@ volute_test(
     name = "hits_test",
     src = "hits.volute",
     out = "hits.out",
+    tags = ["manual", "gpu"],
+    deps = [
+        ":renderer",
+        "//packages/bvh",
+        "//packages/gltf",
+        "//packages/graph",
+        "//packages/graph_vulkan",
+        "//packages/images",
+        "//packages/spirv_check",
+    ],
+)
+
+# The surfaces that a frame's rays meet at the hits a GPU draws, each as the
+# host works it out: where it is, its normals, turned toward the ray, leaned
+# into the hemispheres of its front and the view, and bent by a normal map,
+# its material, and its textures sampled at the level that a ray's cone
+# covers, or at the first; and the sky where a ray meets nothing. The
+# albedo frame's words there are the sky's and a white triangle's in 8-bit
+# sRGB. SPIRV-Tools finds every module valid.
+volute_test(
+    name = "surfaces_test",
+    src = "surfaces.volute",
+    out = "surfaces.out",
     tags = ["manual", "gpu"],
     deps = [
         ":renderer",

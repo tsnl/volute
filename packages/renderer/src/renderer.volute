@@ -13,6 +13,9 @@ export {
   constants,
   camera_rays,
   hits,
+  Surface,
+  surfaces,
+  albedo_frame,
   textures,
   operators,
 }
@@ -28,15 +31,17 @@ import {
   graph.shape { numel }
   graph.vec
   graph_vulkan
-  graph_vulkan { Gpu, Pipelines, Textures, Operator, Recording, Bound, given_for }
-  graph_vulkan.kernels { Given, input_of }
+  graph_vulkan { Gpu, Pipelines, Textures, Operator, Recording, Bound, Pass, given_for }
+  graph_vulkan.kernels { Given, buffer_of, input_of }
   graph_vulkan.raster
   graph_vulkan.raster { Draw, Target }
   images
   images { Image }
+  renderer.tonemap
   shader
-  shader { Rep, State, Scope, Shader, Pixel, Shaded, Fragment, Address }
-  shader { field, with, zero, constant, array_of, eq, ge, convert, bitcast, length, as_records }
+  shader { Rep, State, Scope, Shader, Pixel, Shaded, Fragment, Address, Invocation, Subgroups }
+  shader { field, with, zero, constant, array_of, select, eq, ne, gt, ge, le, min, max, abs, sqrt, log, mixed }
+  shader { convert, bitcast, length, store, writable, as_records, sampled_at }
   std.list
   std.math
   std.option
@@ -197,11 +202,15 @@ camera_numbers (it: Camera) Tensor = (
 );
 
 # What a frame's shaders read of a scene, as constants of its graph: a
-# record at each place, its words as `std.reflect` lays it out.
+# record at each place, its words as `std.reflect` lays it out. A texture's
+# size is the base-2 log of how many texels a unit of uv spans in it, were
+# it square.
 Constants = struct {
   vertices: Flow(Vertex),
   triangles: Flow(Arr(u32, 4)),
   materials: Flow(Material),
+  sizes: Flow(f32),
+  sky: Flow(Arr(f32, 3)),
   opaque: Flow(u32),
   cards: Flow(u32),
 };
@@ -210,6 +219,8 @@ constants (it: Scene) Constants = Constants {
   vertices = records(it.vertices),
   triangles = records(it.triangles),
   materials = records(it.materials),
+  sizes = graph.constant(span.map(it.textures, size_of), span.only(span.len(it.textures))),
+  sky = records(span.only(it.sky)),
   opaque = graph.constant(it.opaque, span.only(span.len(it.opaque))),
   cards = graph.constant(it.cards, span.only(span.len(it.cards))),
 };
@@ -243,12 +254,56 @@ hits (scene: Constants, camera: Flow(Camera), order: Flow(u32), settings: Settin
   array.span([settings.height, settings.width]),
 );
 
+# What a ray meets: where, the normal of the triangle and the normal that
+# shades it there, each turned toward where the ray comes from, the
+# material there, and how far along the ray it is. Where the ray meets
+# nothing, `hit` is 0, `emission` is the sky's, and the rest is 0.
+Surface = struct {
+  position: Arr(f32, 3),
+  hit: u32,
+  geometric: Arr(f32, 3),
+  roughness: f32,
+  normal: Arr(f32, 3),
+  metallic: f32,
+  albedo: Arr(f32, 3),
+  material: u32,
+  emission: Arr(f32, 3),
+  t: f32,
+};
+
+# What each of `rays` meets at its hit of `hits`, its textures sampled at
+# the level that a cone around the ray covers there, which widens by
+# `spread` for each unit along it.
+surfaces (scene: Constants, rays: Flow(bvh.Ray), hits: Flow(bvh.Hit), spread: Flow(f32)) Flow(Surface) = (
+  whole = graph.look(hits.node).shape;
+  graph.custom(
+    Surface,
+    Custom { name = surfaces_name },
+    array.span([scene.vertices.node, scene.triangles.node, scene.materials.node, scene.sizes.node, scene.sky.node, rays.node, hits.node, spread.node]),
+    span.subspan(whole, 0, span.len(whole) - 1),
+  )
+);
+
+# A frame of `settings` of the scene from the camera that the frame is
+# given, param 0: what each pixel's ray meets, its albedo and what it
+# gives off, the sky where it meets nothing, as words of 8-bit sRGB.
+albedo_frame (it: Scene, settings: Settings) Flow(u32) = (
+  scene = constants(it);
+  camera = graph.param(Camera, 0, span.empty());
+  rays = camera_rays(camera, settings);
+  met = surfaces(scene, rays, hits(scene, camera, graph.place(span.only(span.len(it.spheres)), 0), settings), graph.field(f32, camera, "spread"));
+  tonemap.srgb_words(vec.of(graph.field(Arr(f32, 3), met, "albedo")) + vec.of(graph.field(Arr(f32, 3), met, "emission")))
+);
+
 # The scene's textures on `gpu`, in the set that its shaders sample.
 textures (gpu: Gpu, pipelines: Pipelines, it: Scene) {IO} Result(Textures, Text) = graph_vulkan.textures(gpu, pipelines, span.map(it.textures, on_gpu));
 
 # How Vulkan works out the operators of a frame of a scene whose clusters
 # and cards are of `sides`, which sample its `textures`.
-operators (sides: Sides, textures: Textures) Span(Operator) = span.only(graph_vulkan.sampling(textures, hits_operator(sides)));
+operators (sides: Sides, textures: Textures) Span(Operator) = span.map(
+  array.span([hits_operator(sides), surfaces_operator]),
+  lambda (it: Operator) => graph_vulkan.sampling(textures, it),
+);
 
 #
 # Triangles
@@ -466,6 +521,10 @@ renormalized (level: Image(u8)) Image(u8) = (
 
 normal_at (samples: Span(u8), at: usize) Vec3 = [f32(samples[at]) / 127.5 - 1.0, f32(samples[at + 1]) / 127.5 - 1.0, f32(samples[at + 2]) / 127.5 - 1.0];
 
+# The base-2 log of how many texels a unit of uv spans in `it`, were it
+# square: half that of its first level's texels.
+size_of (it: Texture) f32 = 0.5 * math.logf(f32(it.width) * f32(it.height)) / math.logf(2.0);
+
 # `it` as graph_vulkan makes a texture of it.
 on_gpu (it: Texture) graph_vulkan.Texture = graph_vulkan.Texture {
   format = match (it.format) {
@@ -634,6 +693,116 @@ kept_on_card (scene: Inputs, drawn: Rep(Drawn)) {Fragment, Scope} Rep(bool) = (
 # glTF keeps a point of `material` at `uv` whose alpha, its base colour's
 # times that of its texture there, is at least its cutoff.
 opaque_at (material: Rep(Material), uv: Rep(Arr(f32, 2))) {s: Sampling, Scope} Rep(bool) = ge(s.sampled(field(material, "textures")[0], uv)[3] * field(material, "base_color")[3], field(material, "cutoff"));
+
+#
+# Surfaces
+#
+surfaces_name = "renderer.surfaces";
+
+# How Vulkan works out surfaces: one invocation a ray, over the hits, the
+# seventh input.
+surfaces_operator = graph_vulkan.pass(
+  surfaces_name,
+  lambda (inputs: Span(Bound), _: Span(Bound)) => Pass { shader = surfaces_stage(), own = span.empty(), places = numel(inputs[6].dims) / bvh.words_in(bvh.Hit) },
+);
+
+# The surface that the ray at the invocation's place meets at its hit, or
+# the sky, stored at the place.
+surfaces_stage () Shader = shader.compute(
+  Given,
+  [the(u32, 64), 1],
+  Subgroups { size = 1 },
+  lambda (state: State, it: Rep(Invocation), given: Rep(Given)) => (
+    place = field(it, "index");
+    first = constant(the(u32, 0));
+    hit = as_records(bvh.Hit, input_of(given, 6))[place];
+    met = surface_at(given, as_records(bvh.Ray, input_of(given, 5))[place], hit, as_records(f32, input_of(given, 7))[first]);
+    missed = with(zero(Surface), "emission", as_records(Arr(f32, 3), input_of(given, 4))[first]);
+    store(state, writable(as_records(Surface, buffer_of(given, 0))), place, select(ne(field(hit, "triangle"), bvh.none), met, missed))
+  ),
+);
+
+# The surface where `ray` meets, at `hit`, the scene of the stage's first
+# four inputs: its vertices, triangles, materials and texture sizes. Where
+# the ray meets a triangle's back, both normals are turned around.
+surface_at (given: Rep(Given), ray: Rep(bvh.Ray), hit: Rep(bvh.Hit), spread: Rep(f32)) Rep(Surface) = (
+  triangle = as_records(Arr(u32, 4), input_of(given, 1))[field(hit, "triangle")];
+  vertices = as_records(Vertex, input_of(given, 0));
+  a = vertices[triangle[0]];
+  b = vertices[triangle[1]];
+  c = vertices[triangle[2]];
+  u = field(hit, "u");
+  v = field(hit, "v");
+  material = as_records(Material, input_of(given, 2))[triangle[3]];
+  direction = field(ray, "direction");
+  across = shader.cross(field(b, "position") - field(a, "position"), field(c, "position") - field(a, "position"));
+  facing = select(gt(shader.dot(across, direction), the(f32, 0.0)), constant(the(f32, -1.0)), constant(the(f32, 1.0)));
+  geometric = shader.normalized(across) * facing;
+  uv = weighted(field(a, "uv"), field(b, "uv"), field(c, "uv"), u, v);
+  span_of_cone = uv_span(field(hit, "t") * spread, abs(shader.dot(geometric, direction)), field(b, "uv") - field(a, "uv"), field(c, "uv") - field(a, "uv"), length(across));
+  slots = field(material, "textures");
+  sizes = as_records(f32, input_of(given, 3));
+  texel = lambda (index: usize) => sampled_at(slots[index], uv, max(constant(the(f32, 0.0)), span_of_cone + sizes[slots[index]]));
+  bent = normal_mapped(texel(2), field(material, "normal_scale"), weighted(field(a, "normal"), field(b, "normal"), field(c, "normal"), u, v), weighted(field(a, "tangent"), field(b, "tangent"), field(c, "tangent"), u, v));
+  position = weighted(field(a, "position"), field(b, "position"), field(c, "position"), u, v);
+  normal = clamped(bent * facing, geometric, -direction);
+  placed = with(with(with(with(with(with(zero(Surface), "position", position), "hit", constant(the(u32, 1))), "geometric", geometric), "normal", normal), "material", triangle[3]), "t", field(hit, "t"));
+  material_at(placed, material, texel(0), texel(1), texel(3))
+);
+
+# What corners `a`, `b` and `c` have, weighed at the point that has
+# barycentrics `u` and `v`.
+weighted [n: usize] (a: Rep(Arr(f32, n)), b: Rep(Arr(f32, n)), c: Rep(Arr(f32, n)), u: Rep(f32), v: Rep(f32)) Rep(Arr(f32, n)) = a + (b - a) * u + (c - a) * v;
+
+# The base-2 log of how far in uv a cone `width` wide spans where it meets a
+# triangle at `cosine`: the triangle's uvs run `along` and `across` from its
+# first corner, and its sides span `area`, twice its own. With a texture's
+# size, it is the level whose texels are as wide (Akenine-Möller et al.
+# 2019); of a cone of no width, it is minus infinity.
+uv_span (width: Rep(f32), cosine: Rep(f32), along: Rep(Arr(f32, 2)), across: Rep(Arr(f32, 2)), area: Rep(f32)) Rep(f32) = log(width / cosine * sqrt(abs(along[0] * across[1] - along[1] * across[0]) / area)) * (1.0 / math.logf(2.0));
+
+# The interpolated `normal`, bent by a texel of a normal map in the frame of
+# the interpolated `tangent`, whose fourth number is the bitangent's sign:
+# glTF's x and y, from -1 at 0 to 1 at 1, scaled by `scale`, and z from them
+# before they are scaled.
+normal_mapped (texel: Rep(Arr(f32, 4)), scale: Rep(f32), normal: Rep(Arr(f32, 3)), tangent: Rep(Arr(f32, 4))) Rep(Arr(f32, 3)) = (
+  x = texel[0] * 2.0 - 1.0;
+  y = texel[1] * 2.0 - 1.0;
+  along = rgb(tangent);
+  shader.normalized(along * (x * scale) + shader.cross(normal, along) * (y * scale * tangent[3]) + normal * sqrt(max(constant(the(f32, 0.0)), 1.0 - x * x - y * y)))
+);
+
+# `normal` where it leans toward the triangle's front, `geometric`, and toward
+# `view`, which the front leans toward; else mixed toward `geometric` as
+# little as it does, as enlighten's `clamp_shading_to_surface`.
+clamped (normal: Rep(Arr(f32, 3)), geometric: Rep(Arr(f32, 3)), view: Rep(Arr(f32, 3))) Rep(Arr(f32, 3)) = (
+  least = the(f32, 1e-05);
+  to_front = shader.dot(normal, geometric);
+  to_view = shader.dot(normal, view);
+  front_to_view = shader.dot(geometric, view);
+  past_front = select(le(to_front, least), (least - to_front) / max(1.0 - to_front, constant(least)), constant(the(f32, 0.0)));
+  past_view = select(gt(front_to_view, least) & le(to_view, least), (least - to_view) / (front_to_view - to_view), constant(the(f32, 0.0)));
+  kept = gt(to_front, least) & (le(front_to_view, least) | gt(to_view, least));
+  select(kept, normal, shader.normalized(mixed(normal, geometric, min(max(past_front, past_view), constant(the(f32, 1.0))))))
+);
+
+# `surface` of `material`, whose base colour, metallic-roughness and
+# emissive textures give `base`, `levels` and `glow` there.
+material_at (surface: Rep(Surface), material: Rep(Material), base: Rep(Arr(f32, 4)), levels: Rep(Arr(f32, 4)), glow: Rep(Arr(f32, 4))) Rep(Surface) = with(
+  with(
+    with(
+      with(surface, "albedo", rgb(field(material, "base_color")) * rgb(base)),
+      "roughness",
+      max(field(material, "roughness") * levels[0], constant(the(f32, 0.04))),
+    ),
+    "metallic",
+    field(material, "metallic") * levels[1],
+  ),
+  "emission",
+  field(material, "emissive") * rgb(glow),
+);
+
+rgb (it: Rep(Arr(f32, 4))) Rep(Arr(f32, 3)) = array_of(3, span.build(3, lambda (at: usize) => it[at]));
 
 #
 # Records

@@ -1,4 +1,4 @@
-export { tonemapped }
+export { tonemapped, srgb_words }
 
 import {
   graph
@@ -11,12 +11,12 @@ import {
 # Public API
 #
 # The word of a picture's pixel of each colour: the colour times `exposure`,
-# through Khronos PBR Neutral and then sRGB's transfer function, each
-# channel to 8 bits in `r | g << 8 | b << 16 | 255 << 24`.
-tonemapped (color: Vec3, exposure: f32) Flow(u32) = (
-  it = neutral(vec.scaled(color, number(exposure)));
-  byte(it.x) | byte(it.y) << word(8) | byte(it.z) << word(16) | word(4278190080)
-);
+# through Khronos PBR Neutral, as `srgb_words` writes it.
+tonemapped (color: Vec3, exposure: f32) Flow(u32) = srgb_words(neutral(vec.scaled(color, number(exposure))));
+
+# Each colour in linear light through sRGB's transfer function, each channel
+# to 8 bits in `r | g << 8 | b << 16 | 255 << 24`.
+srgb_words (color: Vec3) Flow(u32) = byte(color.x) | byte(color.y) << word(8) | byte(color.z) << word(16) | word(4278190080);
 
 #
 # Khronos PBR Neutral
