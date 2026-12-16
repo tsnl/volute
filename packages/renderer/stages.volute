@@ -1,15 +1,21 @@
 # The stages of a frame that the host works out. A camera: its axes and
 # tangents, where its view-projection puts points, and its numbers, each
-# field's where `reflect.of(Camera)` puts it.
+# field's where `reflect.of(Camera)` puts it. Its rays, through the middle
+# of each pixel, row 0 at the top.
 
 import {
+  bvh { Ray }
+  graph
   graph { Tensor, Data }
-  renderer { Settings, Camera, camera, camera_numbers }
+  graph.cpu
+  graph.program
+  renderer { Settings, Camera, camera, camera_numbers, camera_rays }
   std.list
   std.list { List }
   std.math
   std.reflect
   std.reflect { Info, Field }
+  std.result
   std.span
   std.text
 }
@@ -33,8 +39,51 @@ main () {IO} = (
   numbers = camera_numbers(it);
   print(fmt("{} numbers, of the shape {}\n", span.len(floats(numbers)), text.joined(span.map(numbers.dims, lambda (dim: usize) => fmt("{}", dim)), " ")));
   print(fmt("each field where reflect.of(Camera) puts it: {}\n", is_laid_out(it, floats(numbers))));
-  print(fmt("{}\n", text.joined(span.map(list.to_span(camera_fields()), lambda (field: Field) => fmt("{} at {}", field.name, field.offset / 4)), ", ")))
+  print(fmt("{}\n", text.joined(span.map(list.to_span(camera_fields()), lambda (field: Field) => fmt("{} at {}", field.name, field.offset / 4)), ", ")));
+  # The rays of a frame of 5 by 3 pixels, whose view is 2.5 wide and 1.5
+  # high at a distance of 1.
+  small = Settings { width = 5, height = 3, bounces = 2, exposure = 1.0 };
+  seen = camera(eye, [4.0, 6.0, 3.0], [0.0, 0.0, 1.0], 1.2870022, small);
+  rays = rays_of(seen, small);
+  print(fmt("{} rays, each from the eye and from 0 to infinity: {}\n", span.len(rays), span.all(rays, lambda (ray: Ray) => ray.origin == eye and ray.t_min == 0.0 and ray.t_max == infinity)));
+  print(fmt("the middle one along the view: {}\n", is_along(rays[7].direction, seen.forward)));
+  print(fmt("the top left one toward {}\n", shown(rays[0].direction)));
+  print(fmt("each toward the middle of its pixel: {}\n", span.all(span.build(15, lambda (index: usize) => index), lambda (index: usize) => is_along(rays[index].direction, toward(seen, small, index % 5, index / 5)))))
 );
+
+#
+# Rays
+#
+# The rays of a frame of `settings` from `it`, as `graph.cpu` works them out.
+rays_of (it: Camera, settings: Settings) Span(Ray) = (
+  numbers = floats(result.unwrap(cpu.run(program.of(span.only(camera_rays(graph.param(Camera, 0, span.empty()), settings).node)), span.only(camera_numbers(it))))[0]);
+  span.build(
+    span.len(numbers) / 8,
+    lambda (index: usize) => (
+      at = 8 * index;
+      Ray {
+        origin = [numbers[at], numbers[at + 1], numbers[at + 2]],
+        t_min = numbers[at + 3],
+        direction = [numbers[at + 4], numbers[at + 5], numbers[at + 6]],
+        t_max = numbers[at + 7],
+      }
+    ),
+  )
+);
+
+# The way from the eye of `it` through the middle of the pixel `x`, `y` of a
+# frame of `settings`, at a length of 1.
+toward (it: Camera, settings: Settings, x: usize, y: usize) Arr(f32, 3) = (
+  across = ((f32(x) + 0.5) / f32(settings.width) * 2.0 - 1.0) * it.tan_half_width;
+  down = ((f32(y) + 0.5) / f32(settings.height) * 2.0 - 1.0) * it.tan_half_height;
+  way = minus(plus(it.forward, scaled(it.right, across)), scaled(it.up, down));
+  scaled(way, 1.0 / math.sqrtf(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]))
+);
+
+# Whether two ways of a length of 1 are one, each part within a millionth.
+is_along (a: Arr(f32, 3), b: Arr(f32, 3)) bool = span.all(array.span([the(usize, 0), 1, 2]), lambda (axis: usize) => math.max(a[axis] - b[axis], b[axis] - a[axis]) <= 1e-06);
+
+infinity = the(f32, 1.0 / 0.0);
 
 #
 # Where points are drawn

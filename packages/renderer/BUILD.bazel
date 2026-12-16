@@ -41,14 +41,36 @@ volute_test(
     ],
 )
 
-# The stages of a frame that the host works out: its camera, and the numbers
-# a frame is given of it.
+# The stages of a frame that the host works out: its camera, the numbers a
+# frame is given of it, and its rays.
 volute_test(
     name = "stages_test",
     src = "stages.volute",
     out = "stages.out",
     deps = [
         ":renderer",
+        "//packages/bvh",
         "//packages/graph",
+    ],
+)
+
+# The hits of a camera's rays, drawn on a GPU: the nearest of overlapping
+# triangles, a card's holes showing what is behind them, single-sided
+# triangles culled from behind, and scenes without cards and of cards
+# alone, each as the host's walk of the tree finds it. SPIRV-Tools finds
+# every module valid.
+volute_test(
+    name = "hits_test",
+    src = "hits.volute",
+    out = "hits.out",
+    tags = ["manual", "gpu"],
+    deps = [
+        ":renderer",
+        "//packages/bvh",
+        "//packages/gltf",
+        "//packages/graph",
+        "//packages/graph_vulkan",
+        "//packages/images",
+        "//packages/spirv_check",
     ],
 )

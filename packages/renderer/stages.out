@@ -7,3 +7,7 @@ twice as far, half as deep: true
 32 numbers, of the shape 32
 each field where reflect.of(Camera) puts it: true
 position at 0, spread at 3, right at 4, tan_half_width at 7, up at 8, tan_half_height at 11, forward at 12, near at 15, view_projection at 16
+15 rays, each from the eye and from 0 to infinity: true
+the middle one along the view: true
+the top left one toward (-0.133, 0.933, 0.333)
+each toward the middle of its pixel: true
