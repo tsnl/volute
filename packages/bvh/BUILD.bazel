@@ -7,12 +7,18 @@ filegroup(
 )
 
 # A bounding volume hierarchy of triangles: the words a tree is laid out
-# in, a tree built on the host by the surface area heuristic, and walks of
-# it on the host.
+# in, a tree built on the host by the surface area heuristic, walks of it on
+# the host, and the walk of it on a GPU, in a shader of `shader` and as a
+# pass of a program of `graph`.
 volute_library(
     name = "bvh",
     srcs = glob(["src/**/*.volute"]),
     visibility = ["//visibility:public"],
+    deps = [
+        "//packages/graph",
+        "//packages/graph_vulkan",
+        "//packages/shader",
+    ],
 )
 
 # A built tree holds each triangle once, under boxes that hold it.
@@ -37,3 +43,25 @@ volute_test(
     src = "refused.volute",
     deps = [":bvh"],
 )
+
+# The walk on a GPU finds what the host walks find, and cuts holes in
+# tested triangles by the words and the textures it is given. Every module
+# it makes is valid to SPIRV-Tools.
+[
+    volute_test(
+        name = entry + "_test",
+        src = "traced.volute",
+        out = entry + ".out",
+        entry = entry,
+        tags = ["manual", "gpu"],
+        deps = [
+            ":bvh",
+            "//packages/graph",
+            "//packages/graph_vulkan",
+            "//packages/shader",
+            "//packages/spirv_check",
+            "//packages/vulkan",
+        ],
+    )
+    for entry in ["traced", "cutout"]
+]

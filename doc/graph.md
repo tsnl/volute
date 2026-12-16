@@ -301,6 +301,14 @@ is. `raster.drew` draws into a target of each of several formats, each copied
 into the value from an offset of its own, for an operator of a program's own.
 Once drawn, the picture is numbers as any other.
 
+`bvh.walk` is another: `closest(tree, rays, cutout, inputs)` and
+`occluded(...)` are values of a hit, or of 1 or 0, for each ray of `rays`,
+which a pass of each works out by walking the tree, itself values, in a
+compute shader, and `operators(cutout, textures)` gives both passes,
+recorded where the scene's textures are bound for the cutout to sample
+(doc/renderer.md §5.4). `packages/bvh/traced.volute` checks them against
+the walks of the tree on the host.
+
 ## Textures
 
 Textures are not values of a graph: a scene makes its own once, and the

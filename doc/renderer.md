@@ -77,7 +77,7 @@ vulkan ── shader ── graph ──┬── graph_vulkan ──── bvh 
 | `shader` | `vulkan`, for its formats | — |
 | `graph` | `shader` | — |
 | `graph_vulkan` | `graph`, `shader`, `vulkan` | graph's kernels, `raster`, passes, `sort` |
-| `bvh` | `graph`, `shader`, `graph_vulkan`, `vulkan` | the walk; the LBVH's topology and refit |
+| `bvh` | `graph`, `shader`, `graph_vulkan` | the walk; the LBVH's topology and refit |
 | `svgf` | `graph` | — |
 | `renderer` | all of the above, `gltf`, `bcn`, `images` | the hits raster, `surfaces`, the cards' cutout |
 | `spirv_check` | `@spirv_tools` | — |
@@ -241,12 +241,12 @@ closest_here (tree: Built, ray: Ray, cut: Cut) Hit
 occluded_here (tree: Built, ray: Ray, cut: Cut) bool
 brute_closest (positions: Span(f32), corners: Span(u32), flags: Span(u32), ray: Ray, cut: Cut) Hit
 
-# B1: a tree as values, and the queries only a GPU answers.
+# bvh.walk. B1, as built: a tree as values, and the queries only a GPU answers.
 Tree = struct { slots: Flow(Slot), triangles: Flow(Triangle) };
 constant (tree: Built) Tree
 # `cut` has R5's polarity, as Cut and Shading.cut do; it reads the words of the inputs the query is given.
 Cutout = struct { name: Text, cut: Fn (hit: Rep(Hit), inputs: Span(Rep(Address(u32)))) {Sampling, Scope} Rep(bool) };
-plain = Cutout { name = "plain", cut = ... };
+plain = Cutout { name = "plain", cut = ... };     # no hit is cut
 closest (tree: Tree, rays: Flow(Ray), cutout: Cutout, inputs: Span(Value)) Flow(Hit)     # "bvh.closest.<name>"
 occluded (tree: Tree, rays: Flow(Ray), cutout: Cutout, inputs: Span(Value)) Flow(u32)    # "bvh.occluded.<name>"
 operators (cutout: Cutout, textures: graph_vulkan.Textures) Span(graph_vulkan.Operator)
@@ -254,7 +254,9 @@ operators (cutout: Cutout, textures: graph_vulkan.Textures) Span(graph_vulkan.Op
 # B2: an LBVH built on the GPU (§5.3).
 grown (positions: Flow(Arr(f32, 3)), corners: Flow(Arr(u32, 3)), flags: Flow(u32)) Tree
 
-# The tracers of doc/shader.md: the walk (B1), queries (S5), pipelines (S6).
+# bvh.tracers: the tracers of doc/shader.md, the walk (B1, as built), queries (S5), pipelines (S6).
+# How a stage samples: a fragment stage by derivatives, any other at a level of its own.
+Sampling = struct { sampled: Fn (texture: Rep(u32), uv: Rep(Arr(f32, 2))) {Scope} Rep(Arr(f32, 4)) };
 Nodes = struct { slots: Address(Slot), triangles: Address(Triangle) };
 Shading (P: Type) = struct {
   any: bool,
@@ -303,7 +305,7 @@ camera (eye: Arr(f32, 3), target: Arr(f32, 3), up: Arr(f32, 3), yfov: f32, setti
 camera_numbers (camera: Camera) Tensor        # dims [32], as graph.param(Camera, 0, []) is
 
 # P2a on.
-Constants = struct { vertices: Flow(Vertex), triangles: Flow(Arr(u32, 4)), materials: Flow(Material), sky: Flow(Arr(f32, 3)), tree: bvh.Tree, opaque: Flow(u32), spheres: Flow(Arr(f32, 4)), cards: Flow(u32), sides: Sides };
+Constants = struct { vertices: Flow(Vertex), triangles: Flow(Arr(u32, 4)), materials: Flow(Material), sky: Flow(Arr(f32, 3)), tree: walk.Tree, opaque: Flow(u32), spheres: Flow(Arr(f32, 4)), cards: Flow(u32), sides: Sides };
 constants (scene: Scene) Constants
 Surface = struct {
   position: Arr(f32, 3), hit: u32, geometric: Arr(f32, 3), roughness: f32,
@@ -321,7 +323,7 @@ bounced (surface: Flow(Surface), incoming: Incoming, frame: Flow(u32), k: usize)
 tonemapped (color: vec.Vec3, exposure: f32) Flow(u32)
 hits (scene: Constants, camera: Flow(Camera), order: Flow(u32), settings: Settings) Flow(bvh.Hit)
 surfaces (scene: Constants, rays: Flow(bvh.Ray), hits: Flow(bvh.Hit), spread: Flow(f32)) Flow(Surface)
-cards = bvh.Cutout { name = "cards", cut = ... };
+cards = walk.Cutout { name = "cards", cut = ... };
 textures (gpu: graph_vulkan.Gpu, pipelines: graph_vulkan.Pipelines, scene: Scene) {IO} Result(graph_vulkan.Textures, Text)
 operators (textures: graph_vulkan.Textures) Span(graph_vulkan.Operator)
 compiled (gpu: graph_vulkan.Gpu, pipelines: graph_vulkan.Pipelines, scene: Scene, settings: Settings, in_flight: usize) {IO} Result(graph_vulkan.Compiled, Text)
@@ -593,7 +595,7 @@ A miss gives `hit = 0` and the sky as emission. A hit: fetch the corners; `posit
 
 ### 4.4 Tracing a bounce: `bvh.closest` with the cards' cutout (a pass)
 
-`bvh.closest(scene.tree, rays, renderer.cards, [vertices, triangles, materials])`. `renderer.cards` cuts where `!opaque_at(material, uv)` at level 0, reading `triangles[hit.triangle]` and its corners' uvs through its inputs' words and interpolating `(1 − u − v) uv₀ + u uv₁ + v uv₂`. `bvh.operators(renderer.cards, textures)` builds the passes for `bvh.closest.cards` and `bvh.occluded.cards`, the cutout's inputs at push words 5 to 7. Only tested triangles, the cards, are asked.
+`walk.closest(scene.tree, rays, renderer.cards, [vertices, triangles, materials])`, of the module `bvh.walk`. `renderer.cards` cuts where `!opaque_at(material, uv)` at level 0, reading `triangles[hit.triangle]` and its corners' uvs through its inputs' words and interpolating `(1 − u − v) uv₀ + u uv₁ + v uv₂`. `walk.operators(renderer.cards, textures)` builds the passes for `bvh.closest.cards` and `bvh.occluded.cards`, the cutout's inputs at push words 5 to 7. Only tested triangles, the cards, are asked.
 
 ### 4.5 BRDF sampling, roulette and the bounce record (graph values)
 
@@ -628,7 +630,7 @@ The root is node 0; one leaf's worth is node 0 with one empty slot; no triangles
 
 ### 5.2 The CPU builder and the host walks (R5, as built)
 
-Binned SAH (Wald 2007): 16 bins per axis over the middles' box; split cost `1 + (A_L N_L + A_R N_R) / A`, leaf `N`; a leaf at 48 levels or at most 4 triangles where splitting costs no less; coincident middles halved by index. The renderer flags card triangles `tested` and those of single-sided materials `single_sided`. The host walks recurse nearer-first, test with Woop, Benthin and Wald's watertight test (2013), widen box exits and the best hit by 1.0000004 (Ize 2013), keep the highest triangle of hits as near, fail box tests on NaN, and take a `Cut`; `brute_closest` checks them. A `Ray`'s `t_min` must be at least 0: `closest_here`, `occluded_here` and `brute_closest` stop the program, with a message, for one below 0 or NaN, and B1 and B2 require the same.
+Binned SAH (Wald 2007): 16 bins per axis over the middles' box; split cost `1 + (A_L N_L + A_R N_R) / A`, leaf `N`; a leaf at 48 levels or at most 4 triangles where splitting costs no less; coincident middles halved by index. The renderer flags card triangles `tested` and those of single-sided materials `single_sided`. The host walks recurse nearer-first, test with Woop, Benthin and Wald's watertight test (2013), widen box exits and the best hit by 1.0000004 (Ize 2013), keep the highest triangle of hits as near, fail box tests on NaN, and take a `Cut`; `brute_closest` checks them. A `Ray`'s `t_min` must be at least 0: `closest_here`, `occluded_here` and `brute_closest` stop the program, with a message, for one below 0 or NaN, and B1 and B2 require the same: B1's walk, which cannot stop the program, misses such a ray.
 
 ### 5.3 The GPU builder: an LBVH (B2)
 
@@ -636,13 +638,15 @@ Karras 2012: (1) triangle boxes and centroids, graph values; (2) scene bounds by
 
 ### 5.4 Traversal (a pass, B1)
 
-`doc/shader.md`'s walk, one invocation a ray: a 64-entry stack in registers; both slots slab-tested against the inverse direction within `[t_min, best_t]`, exits widened; leaves tested in an inner loop by the watertight test in the host walk's order of operations; a candidate counting where `t_min < t < best_t`, the triangle not `single_sided` or met against its normal, and not `tested` or `cut` not holding; the highest triangle of ties; `t_max ≤ t_min` a miss; a `t_min` below 0 or NaN stops the program, as the host walks do, so no bound is widened for a negative `t_min` and the slab test enters at `max(enter, t_min)` as it is; the hit `(t, u, v, id)`. Occlusion stops at the first hit and writes 1 or 0. Push words: 0 the filled buffer, 1 the rays' count, 2 to 4 slots, triangles, rays, the cutout's inputs from 5.
+`doc/shader.md`'s walk, one invocation a ray: a 64-entry stack in registers; both slots slab-tested against the inverse direction within `[t_min, best_t]`, exits widened; leaves tested in an inner loop by the watertight test in the host walk's order of operations; a candidate counting where `t_min < t < best_t`, the triangle not `single_sided` or met against its normal, and not `tested` or `cut` not holding; the highest triangle of ties; `t_max ≤ t_min` a miss; a `t_min` below 0 or NaN a miss, where the host walks stop the program, so no bound is widened for a negative `t_min` and the slab test enters at `max(enter, t_min)` as it is; the hit `(t, u, v, id)`. Occlusion stops at the first hit and writes 1 or 0. Push words: 0 the filled buffer, 1 the rays' count, 2 to 4 slots, triangles, rays, the cutout's inputs from 5.
 
-The pass is `with_walk` in a compute stage: closest's shading is a `Shading(Hit)` whose `cut` is the cutout's, whose `hit` gives the hit and `missed` a miss; occluded's a `Shading(u32)` with `any`. So the frame's walk and a shader's traced rays are one walk, built once per cutout by `bvh.operators`. One polarity serves the package: `Cut`, `Cutout.cut` and `Shading.cut` are each true where a hit on a tested triangle does not count.
+The pass is `with_walk` in a compute stage: closest's shading is a `Shading(Hit)` whose `cut` is the cutout's, whose `hit` gives the hit and `missed` a miss; occluded's a `Shading(u32)` with `any`. So the frame's walk and a shader's traced rays are one walk, built once per cutout by `walk.operators`. One polarity serves the package: `Cut`, `Cutout.cut` and `Shading.cut` are each true where a hit on a tested triangle does not count.
+
+**As built (B1).** `bvh.tracers` holds the walk and the names the tracers share (`Sampling`, `Nodes`, `Shading`, `Tracer`, `trace`, `with_walk`); `bvh.walk` holds the tree as values and the queries (`Tree`, `constant`, `Cutout`, `plain`, `closest`, `occluded`, `operators`). Neither is in `bvh` itself, whose records both import, and `Sampling` is `bvh.tracers`', not `shader`'s: the tracers are the first to ask for it. The stack is an array of 64 `u32`s that the loop carries, popped by taking each entry from the one below it and pushed by a `select` of each entry, so no entry is indexed at a staged place. The walk ends where the stack is empty, where any hit will do and one counts, or after visiting as many nodes as the tree has slots, so not even a tree whose links lead back up keeps it from ending. A node's leaves are tested where it is visited, the nearer's first, and its inner slots pushed, the nearer on top: another order than the host walks', in which the highest triangle of ties and the widened bounds find the same hits. The pass reads the tree and the rays as records of their buffers' words, by `shader.as_records`; it is a compute stage of 64 invocations a workgroup that asks nothing of subgroups, and `walk.operators` records both passes under `graph_vulkan.sampling`. Each module is about 5,100 words, and 5,600 where the cutout samples. `traced_test` and `cutout_test` (§8.2) print the same on lavapipe and the 5090.
 
 **Tracers.** Queries (S5) and pipelines (S6) trace an acceleration structure of the same triangles as four instances, one per pair of sidedness and testing, each of one geometry, the custom index the group's start in a table of scene indices; only the tested geometry is not `OPAQUE`. Vulkan's default facing already matches glTF and R5's `single_sided`, so no instance flips it (§10.32). The frame uses neither.
 
-**Precision.** A GPU may divide otherwise (2.5 units), so tests compare ids by agreement and `t` to relative 1e−5 where ids agree.
+**Precision.** A GPU may divide otherwise (2.5 units), so tests compare ids by agreement and `t` to relative 1e−5 where ids agree. The shear is a division, so a ray at an edge of two triangles meets the one its rounding puts it in: of `traversed_test`'s rays from seeded places to the box's edges, the 5090 meets the other triangle for 1,434 of 10,000, lavapipe for none, and `traced_test` leaves them out, with the rays it nudges off an axis by a denormal, which a GPU may flush to 0. Its rays through the middles of edges and the corners, where the arithmetic is exact, meet the triangle the host's do on both.
 
 ## 6. JSON, glTF and BCn
 
@@ -751,7 +755,7 @@ H3 adds, after it:
 | `graph_vulkan` | — | `pass_test`: a reversing pass; two programs sharing the cache. `frames_test`: three in flight over 7 frames, a carried counter. `textures_test` (V2): BC1 at each level and past the last, RGBA8 at each texel and past its edges by two pairs of wraps, white past the scene's and past 4095, sampled at a level by a pass; the BC1 by derivatives in a fragment stage at 1, 2, 4 and 8 texels to a pixel, each its level; each texture refused, and sampling by derivatives in compute refused by the writer. `sort_test`: 0, 1, 63, 64, 1000, 65,536 keys with ties. `pooling_test`: 100 chained steps in at most 3 made buffers, and a load past a pooled value's end gives zero. `picture_test`. `products_test`: the general kernel on f32, i32, u32, bf16 equals the host's words. `features_test` | `cooperative_test` bf16 16×16×16 on the 5090 |
 | `graph_vulkan` (gated) | — | `cooperative_test`, in H3's step: f16 products of 1×1×1, 7×9×13, 33×17×40, 64×64×64, batch 3, transposed, within relative 1e−2 and NMSE 5e−4; prints `f16 cooperative: true` | — |
 | `vulkan` | `values_test`, `generated_test` | `fences_test` (R1). Its `compute_test` moved to `shader` as `square_test` in S2c; the `picture_*_test`s move there in S6 | — |
-| `bvh` | `built_test` (R5): sizes; over seeded and degenerate sets every triangle in one leaf, boxes hold what is under them, at most 4 a leaf, corners and flags kept. `traversed_test` (R5): host walks against brute force on 10,000 rays, with a cut, boxes from inside and out, rays of NaN and ∞ | `traced_test`: 65,536 rays against the host walk, ids at ≥ 99.9%, `t` within 1e−5. `cutout_test`: a quad with a cut hole. `grown_test`: `built_test`'s invariants, equal centroids within the stack, hits at ≥ 99.9% | Sponza build time |
+| `bvh` | `built_test` (R5): sizes; over seeded and degenerate sets every triangle in one leaf, boxes hold what is under them, at most 4 a leaf, corners and flags kept. `traversed_test` (R5): host walks against brute force on 10,000 rays, with a cut, boxes from inside and out, rays of NaN and ∞ | `traced_test` (B1): `traversed_test`'s scenes and rays but two (§5.4), 65,536 seeded rays with a cut and without, a tree of no triangles and one of one, and rays whose `t_min` is below 0 or NaN, which miss; closest hits and occlusion in one program, against the host walks: ids at ≥ 99.9%, `t` within 1e−5, `u` and `v` within 1e−3, occlusion the same. `cutout_test` (B1): a quad of two tested triangles, each with a hole by the words of an input, before a wall, and again with the second's texture clear, sampled at level 0; the same untested, and alone. `grown_test`: `built_test`'s invariants, equal centroids within the stack, hits at ≥ 99.9% | Sponza build time |
 | `svgf` | on `graph.cpu` at 32×32: noise over an edge loses ≥ 3× deviation in a frame, means kept to 2%, no bleeding; length grows to 32; a moved guide disoccludes; `fresh` discards | through `renderer` | — |
 | `renderer` | `lambert_test`: cosine sampling gives the albedo within 1e−6. `brdf_test`: 9 materials by 4 angles, importance-sampled `∫ f cos` equals a uniform estimate within 1%, pdf integrates to 1, no non-finite weights. `stages_test`: a camera's axes, tangents and spread, where its view-projection puts the target, the view's corners and a point twice as far, and `camera_numbers`' order against `reflect.of(Camera)` (P1); the centre ray, tonemap words, PCG values. `scene_test` (P1): BoxTextured (K = 0), `quads.gltf`, and models made in the test: five materials, with clusters and cards of both sides, one a `MASK` of cutoff 0 among the clusters; cards alone (C = 0); nothing; and a card whose BC3 levels keep their coverage at the texel alpha that its base colour factor and cutoff set, whose metallic-roughness holds its picture's green and blue, and whose normals are made a length of 1 at each level. `frame_test`: 2B + 2 pass steps, params, states, outputs; K = 0 and C = 0 | `hits_test`: overlapping triangles and a checkered card, ids at chosen pixels, the hole shows behind, reverse order the same, K = 0, single-sided culled from behind. `surfaces_test`: within 1e−5, a miss gives the sky. `agreement_test`: raster and traversal agree at ≥ 99%. `emissive_test`: exact (2, 3, 4) and 0. `furnace_test`: within 4σ. `cornell_test`: 64×64, 2 bounces, 8 frames, finite, halves within 10%, variance falling below a quarter. `determinism_test`. `trees_test`: CPU and `grown` trees differ at most 0.1% | Sponza's scene: 8.7 s at `-c opt` (P1). Sponza at 1080p: PSNR and ms a frame |
 | `spirv_check` | — | `spirv_check_test` (C1): a block of two vec3s that only scalar layout packs is taken; one whose second vec3 overlaps its first, and a compute shader of no size, are refused | — |
@@ -796,7 +800,7 @@ Fixtures are small and vendored with licences; other scenes, the Cornell box inc
 | V2 | `graph-vulkan-textures` | §3.6: `Texture`, `Textures`, `textures`, `sampling`; shader's `sampled_at` in any stage and `sampled` by derivatives, indexes clamped to 4095 and `NonUniform`, and `texture_count` for both packages | `textures_test`: BC1 at each level, bytes by their wraps and white past the set, sampled by a pass; a fragment stage sampling by derivatives at 1 to 8 texels a pixel; the textures refused, and sampling by derivatives in compute refused by the writer | built; the test prints the same on lavapipe and the 5090 | S3, V1 | L: 845 lines added and 18 removed, 314 of them the test |
 | P2a | `renderer-hits` | `constants`; camera rays; `renderer.hits` (§4.2): two pipelines, pulled vertices, four draws, leaf order | `stages_test`'s ray clauses; `hits_test` but its order clause | — | G3a, V2, P1 | L |
 | P2b | `renderer-surfaces` | `renderer.surfaces` (§4.3) with ray cones and normal maps; an albedo frame; the app, one frame at a time | `surfaces_test`; the app in CI's step | **the first picture**: BoxTextured's albedo as a PNG in CI; Sponza's locally | P2a, R6 | M |
-| B1 | `bvh-walk` | `Tree`, `constant`, `Cutout`, `plain`, `closest`, `occluded`, `operators`; `Nodes`, `Shading`, `Tracer`, `trace`, `with_walk`; the walk as a pass made with `with_walk` | `traced_test`, `cutout_test` | — | G3a, V2, R5 | L |
+| B1 | `bvh-walk` | `Tree`, `constant`, `Cutout`, `plain`, `closest`, `occluded`, `operators` in `bvh.walk`; `Sampling`, `Nodes`, `Shading`, `Tracer`, `trace`, `with_walk` in `bvh.tracers`; the walk as a pass made with `with_walk`; `shader.as_records` | `traced_test`, `cutout_test` | built; the tests print the same on lavapipe and the 5090 | G3a, V2, R5 | L: 913 lines added and 5 removed, of which the tests 472 |
 | G4 | `graph-carried` | §3.4 | carried rows | — | G3a | S |
 | V3 | `graph-vulkan-frames` | §3.7's placement, staging, readback; §3.8's flights, `submit`, `outputs`, `run`; states | `frames_test` | three in flight give the host's outputs and state | G4, V1, R1 | L |
 | P3a | `renderer-brdf` | PCG, the BRDF and its sampling (§4.5), tonemapping (§4.7), as graph values | `lambert_test`, `brdf_test`; `stages_test`'s tonemap and PCG clauses | — | G3a | M |

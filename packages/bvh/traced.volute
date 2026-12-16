@@ -1,0 +1,452 @@
+# The walk of `bvh.walk`, run on a GPU as the passes of a program, finds
+# what the host walks find. `traced` walks the scenes and rays of
+# `traversed_test`, a tree of no triangles and one of one triangle, and rays
+# whose `t_min` is below 0 or NaN, which stop the host walks and miss on a
+# GPU. It leaves out two of `traversed_test`'s: rays nudged off the axes by
+# a denormal, which a GPU may flush to 0, and rays from seeded places at the
+# box's edges, where a GPU that divides otherwise than the host, as the 5090
+# does, meets the other triangle of an edge. `cutout` cuts holes in tested
+# triangles by the words of an input and by the alpha of their textures.
+# Every module is valid to SPIRV-Tools.
+
+import {
+  bvh { Ray, Hit, Built, Cut, tested, single_sided, none, built, closest_here, occluded_here }
+  bvh.tracers { Sampling }
+  bvh.walk
+  bvh.walk { Cutout }
+  graph
+  graph { Value, Tensor }
+  graph.program
+  graph_vulkan
+  graph_vulkan { Texture }
+  shader { Rep, Scope, Address, field, lt, bitcast, array_of }
+  spirv_check { spirv_check }
+  std.math
+  std.result
+  std.span
+  std.text
+  vulkan
+}
+
+traced () {IO} = (
+  triangles = seeded(1000);
+  box = boxed(0);
+  one_sided = boxed(single_sided);
+  outside = span.build(10000, from_outside);
+  inside = span.build(10000, from_inside);
+  outward = span.build(26, from_middle_through);
+  inward = span.build(26, from_outside_through);
+  aligned = span.build(750, along_axes);
+  # One leaf beside an empty slot, which links back to the root.
+  face = Scene { positions = box.positions, corners = span.subspan(box.corners, 0, 6), flags = span.subspan(box.flags, 0, 2) };
+  nothing = Scene { positions = span.empty(), corners = span.empty(), flags = span.empty() };
+  one = Scene { positions = array.span([the(f32, 0.0), 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]), corners = array.span([the(u32, 0), 1, 2]), flags = array.span([the(u32, 0)]) };
+  lines = compared_on_gpu(
+    array.span(
+      [
+        Case { what = "seeded triangles", scene = triangles, rays = span.build(65536, seeded_ray), cutting = kept() },
+        Case { what = "seeded triangles, cut where u is below 0.5", scene = triangles, rays = span.build(65536, seeded_ray), cutting = below_half() },
+        Case { what = "a box from outside", scene = box, rays = outside, cutting = kept() },
+        Case { what = "a box from inside", scene = box, rays = inside, cutting = kept() },
+        Case { what = "a single-sided box from outside", scene = one_sided, rays = outside, cutting = kept() },
+        Case { what = "a single-sided box from inside", scene = one_sided, rays = inside, cutting = kept() },
+        Case { what = "a box from its middle through its corners, edges and faces", scene = box, rays = outward, cutting = kept() },
+        Case { what = "a single-sided box from its middle through its corners, edges and faces", scene = one_sided, rays = outward, cutting = kept() },
+        Case { what = "a box from outside through its corners, edges and faces", scene = box, rays = inward, cutting = kept() },
+        Case { what = "a single-sided box from outside through its corners, edges and faces", scene = one_sided, rays = inward, cutting = kept() },
+        Case { what = "a box along its axes, from in it, on it and outside it", scene = box, rays = aligned, cutting = kept() },
+        Case { what = "a single-sided box along its axes, from in it, on it and outside it", scene = one_sided, rays = aligned, cutting = kept() },
+        Case {
+          what = "seeded triangles along the axes through their corners",
+          scene = triangles,
+          rays = span.build(span.len(triangles.corners), lambda (index: usize) => through_corner(triangles, index)),
+          cutting = kept(),
+        },
+        Case { what = "a face of the box by rays of a NaN or an infinity", scene = face, rays = span.build(18, unfinished), cutting = kept() },
+        Case { what = "no triangles", scene = nothing, rays = span.build(1000, seeded_ray), cutting = kept() },
+        Case { what = "one triangle", scene = one, rays = span.build(1000, toward_floor), cutting = kept() },
+        Case { what = "a box from inside, by rays whose t_min is below 0 or NaN", scene = box, rays = span.build(1000, unsound), cutting = kept() },
+      ],
+    ),
+    array.span([kept().cutout, below_half().cutout]),
+    span.empty(),
+  );
+  print(text.join_span(span.map(lines, lambda (line: Text) => fmt("{}\n", line))))
+);
+
+cutout () {IO} = (
+  rays = span.build(4096, through_quad);
+  walled = quad(tested, true);
+  opaque = holed(array.span([the(f32, 0.3), 0.3, 0.04, 0.0, 0.5, 0.2, 0.01, 0.0]));
+  clear = holed(array.span([the(f32, 0.3), 0.3, 0.04, 0.0, 0.5, 0.2, 0.01, 1.0]));
+  lines = compared_on_gpu(
+    array.span(
+      [
+        Case { what = "a quad with a hole in each half, and a wall behind", scene = walled, rays = rays, cutting = opaque },
+        Case { what = "the same quad, not tested", scene = quad(0, true), rays = rays, cutting = opaque },
+        Case { what = "the quad alone, whose holes nothing is behind", scene = quad(tested, false), rays = rays, cutting = opaque },
+        Case { what = "the quad, whose second half's texture is clear", scene = walled, rays = rays, cutting = clear },
+      ],
+    ),
+    span.only(opaque.cutout),
+    array.span([texture(255), texture(0)]),
+  );
+  print(
+    fmt(
+      "{}\n{}; through the holes: {}\n{}; through it: {}\n{}\n{}; through it: {}\n",
+      lines[0],
+      lines[1],
+      walled_hits(walled, rays, opaque),
+      lines[2],
+      walled_hits(quad(0, true), rays, opaque),
+      lines[3],
+      lines[4],
+      walled_hits(walled, rays, clear),
+    ),
+  )
+);
+
+#
+# Hits, compared
+#
+Scene = struct { positions: Span(f32), corners: Span(u32), flags: Span(u32) };
+
+# Rays through a scene, and what cuts a hit on its tested triangles.
+Case = struct { what: Text, scene: Scene, rays: Span(Ray), cutting: Cutting };
+
+# A cut on the host, and the cutout that cuts alike on a GPU, given the
+# words of `inputs`.
+Cutting = struct { here: Cut, cutout: Cutout, inputs: Span(Span(u32)) };
+
+kept () Cutting = Cutting { here = lambda (_: u32, _: f32, _: f32) => false, cutout = walk.plain, inputs = span.empty() };
+
+below_half () Cutting = Cutting {
+  here = lambda (_: u32, u: f32, _: f32) => u < 0.5,
+  cutout = Cutout { name = "below_half", cut = lambda (hit: Rep(Hit), _: Span(Rep(Address(u32)))) => lt(field(hit, "u"), the(f32, 0.5)) },
+  inputs = span.empty(),
+};
+
+# Holes in the triangles, where a hit is within a distance of a centre or
+# its triangle's texture is clear. The four numbers of each triangle are in
+# turn its centre's u and v, the square of the distance, and the texture.
+holed (holes: Span(f32)) Cutting = Cutting {
+  here = lambda (triangle: u32, u: f32, v: f32) => (
+    at = 4 * usize(triangle);
+    in_hole(u, v, holes[at], holes[at + 1], holes[at + 2]) or holes[at + 3] > 0.0
+  ),
+  cutout = Cutout { name = "holes", cut = cut_by_holes },
+  inputs = span.only(span.build(span.len(holes), lambda (index: usize) => if (index % 4 == 3) u32(holes[index]) else math.f32_bits(holes[index]))),
+};
+
+cut_by_holes (hit: Rep(Hit), inputs: Span(Rep(Address(u32)))) {s: Sampling, Scope} Rep(bool) = (
+  words = inputs[0];
+  at = field(hit, "triangle") * 4;
+  u = field(hit, "u") - bitcast(f32, words[at]);
+  v = field(hit, "v") - bitcast(f32, words[at + 1]);
+  alpha = s.sampled(words[at + 3], array_of(2, array.span([field(hit, "u"), field(hit, "v")])))[3];
+  lt(u * u + v * v, bitcast(f32, words[at + 2])) | lt(alpha, the(f32, 0.5))
+);
+
+in_hole (u: f32, v: f32, centre_u: f32, centre_v: f32, squared: f32) bool = (u - centre_u) * (u - centre_u) + (v - centre_v) * (v - centre_v) < squared;
+
+# A texture of one white texel of alpha `alpha`.
+texture (alpha: u8) Texture = Texture {
+  format = vulkan.format_r8g8b8a8_unorm,
+  width = 1,
+  height = 1,
+  levels = span.only(array.span([the(u8, 255), 255, 255, alpha])),
+  wrap_s = vulkan.sampler_address_mode_repeat,
+  wrap_t = vulkan.sampler_address_mode_repeat,
+};
+
+# How many of `rays` hit the wall behind the quad, on the host.
+walled_hits (scene: Scene, rays: Span(Ray), cutting: Cutting) usize = (
+  tree = built(scene.positions, scene.corners, scene.flags);
+  how_many(
+    span.map(
+      rays,
+      lambda (ray: Ray) => (
+        hit = closest_here(tree, ray, cutting.here);
+        hit.triangle != none and hit.triangle >= 2
+      ),
+    ),
+  )
+);
+
+# Whether SPIRV-Tools takes each module of the walks of `cutouts`, and then,
+# for each case, how its rays meet its scene on a GPU against the host: one
+# program of every case's closest hits and occlusion, where `textures` are
+# the scene's.
+compared_on_gpu (cases: Span(Case), cutouts: Span(Cutout), textures: Span(Texture)) {IO} Span(Text) = (
+  gpu = graph_vulkan.open();
+  pipelines = result.unwrap(graph_vulkan.pipelines(gpu));
+  set = result.unwrap(graph_vulkan.textures(gpu, pipelines, textures));
+  trees = span.map(cases, lambda (case: Case) => built(case.scene.positions, case.scene.corners, case.scene.flags));
+  queries = span.build(span.len(cases), lambda (index: usize) => queried(trees[index], cases[index]));
+  compiled = result.unwrap(
+    graph_vulkan.compile(
+      gpu,
+      pipelines,
+      program.of(flat(queries)),
+      flat(span.map(cutouts, lambda (it: Cutout) => walk.operators(it, set))),
+    ),
+  );
+  ran = result.unwrap(graph_vulkan.run(compiled, span.empty()));
+  span.appended(
+    span.only(fmt("the walks' modules: {}", text.joined(span.map(graph_vulkan.modules(compiled.pipelines), checked), ", "))),
+    span.build(span.len(cases), lambda (index: usize) => fmt("{}: {}", cases[index].what, compared(trees[index], cases[index], ran[2 * index], ran[2 * index + 1]))),
+  )
+);
+
+# The closest hits of a case's rays, and whether each is occluded.
+queried (tree: Built, case: Case) Span(Value) = (
+  on_gpu = walk.constant(tree);
+  rays = graph.cast(Ray, graph.constant(span.build(8 * span.len(case.rays), lambda (index: usize) => numbers_of(case.rays[index / 8])[index % 8]), array.span([span.len(case.rays), 8])));
+  inputs = span.map(case.cutting.inputs, lambda (words: Span(u32)) => graph.constant(words, span.only(span.len(words))).node);
+  array.span([walk.closest(on_gpu, rays, case.cutting.cutout, inputs).node, walk.occluded(on_gpu, rays, case.cutting.cutout, inputs).node])
+);
+
+numbers_of (ray: Ray) Arr(f32, 8) = [ray.origin[0], ray.origin[1], ray.origin[2], ray.t_min, ray.direction[0], ray.direction[1], ray.direction[2], ray.t_max];
+
+# How many of a case's rays hit on the host; whether the GPU finds the same
+# triangle for at least 99.9% of them; and where it does, whether it finds
+# `t` within a relative 1e-5 of the host's, `u` and `v` within 1e-3, and the
+# same occlusion. Where a GPU divides otherwise than the host, as the 5090
+# does, a ray's shear differs in its last places, and so do the shares of a
+# small triangle far along the ray.
+compared (tree: Built, case: Case, closest: Tensor, occluded: Tensor) Text = (
+  rays = case.rays;
+  here = span.map(rays, lambda (ray: Ray) => closest_on_host(tree, ray, case.cutting.here));
+  found = hits_of(graph.words_of(closest.data));
+  blocked = graph.words_of(occluded.data);
+  same = span.build(span.len(rays), lambda (index: usize) => found[index].triangle == here[index].triangle);
+  fmt(
+    "{} of {} rays hit; the GPU finds their triangles for 99.9% or more: {}; where it does, their t, u and v: {}, and whether they are occluded: {}",
+    how_many(span.map(here, lambda (hit: Hit) => hit.triangle != none)),
+    span.len(rays),
+    1000 * how_many(same) >= 999 * span.len(same),
+    each_holds(span.len(rays), lambda (index: usize) => !same[index] or is_near(found[index], here[index])),
+    each_holds(span.len(rays), lambda (index: usize) => !same[index] or (blocked[index] == 1) == occluded_on_host(tree, rays[index], case.cutting.here)),
+  )
+);
+
+how_many (holding: Span(bool)) usize = span.fold(holding, 0, lambda (so_far: usize, it: bool) => if (it) so_far + 1 else so_far);
+
+is_near (gpu: Hit, host: Hit) bool = (gpu.t == host.t or magnitude(gpu.t - host.t) <= 1e-05 * magnitude(host.t)) and magnitude(gpu.u - host.u) <= 0.001 and magnitude(gpu.v - host.v) <= 0.001;
+
+# The host walks, where they walk a ray: one whose `t_min` is below 0 or
+# NaN stops them, and misses on a GPU.
+closest_on_host (tree: Built, ray: Ray, cut: Cut) Hit = if (ray.t_min >= 0.0) closest_here(tree, ray, cut) else Hit { t = ray.t_max, u = 0.0, v = 0.0, triangle = none };
+
+occluded_on_host (tree: Built, ray: Ray, cut: Cut) bool = ray.t_min >= 0.0 and occluded_here(tree, ray, cut);
+
+hits_of (words: Span(u32)) Span(Hit) = span.build(
+  span.len(words) / 4,
+  lambda (index: usize) => Hit { t = math.f32_of_bits(words[4 * index]), u = math.f32_of_bits(words[4 * index + 1]), v = math.f32_of_bits(words[4 * index + 2]), triangle = words[4 * index + 3] },
+);
+
+# Whether `holds` holds for each index below `count`.
+each_holds (count: usize, holds: Fn (index: usize) bool) bool = count == 0 or holds(count - 1) and each_holds(count - 1, holds);
+
+checked (module: Span(u32)) Text = match (spirv_check(module)) {
+  Result(unit, Text).Ok => "valid",
+  Result(unit, Text).Err { error } => text.trimmed(error),
+};
+
+flat [T: Type] (parts: Span(Span(T))) Span(T) = span.fold(parts, the(Span(T), span.empty()), span.appended);
+
+#
+# Scenes and rays, as `traversed_test` has them, and more
+#
+# `count` triangles, each a tenth wide at most, at seeded places in the
+# unit cube, flagged by their index: none, tested, single-sided, or both.
+seeded (count: usize) Scene = Scene {
+  positions = span.build(
+    9 * count,
+    lambda (index: usize) => random(u32(index / 9 * 3 + index % 3)) * 0.9 + random(u32(16 * count + index)) * 0.1,
+  ),
+  corners = span.build(3 * count, lambda (index: usize) => u32(index)),
+  flags = span.build(count, lambda (index: usize) => u32(index % 4)),
+};
+
+# The cube of the glTF sample Box, whose corner `i` is at 0.5 along the
+# axes of the bits of `i` and at -0.5 along the others, with each face's
+# corners counter-clockwise seen from outside.
+boxed (flags: u32) Scene = Scene {
+  positions = span.build(24, lambda (index: usize) => f32(index / 3 >> index % 3 & 1) - 0.5),
+  corners = array.span([the(u32, 0), 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5]),
+  flags = span.alloc(12, flags),
+};
+
+# A square from -1 to 1 at z = 0, of two triangles flagged `flags`, and
+# where `walled`, a wall of two at z = 1, twice as wide.
+quad (flags: u32, walled: bool) Scene = Scene {
+  positions = span.build(24, lambda (index: usize) => if (index % 3 == 2) f32(index / 12) else (f32(index / 3 >> index % 3 & 1) * 2.0 - 1.0) * (f32(index / 12) + 1.0)),
+  corners = span.subspan(array.span([the(u32, 0), 1, 2, 3, 2, 1, 4, 5, 6, 7, 6, 5]), 0, if (walled) 12 else 6),
+  flags = span.subspan(array.span([flags, flags, 0, 0]), 0, if (walled) 4 else 2),
+};
+
+# A ray along z from a 64 by 64 grid in the quad, just inside its edges.
+through_quad (index: usize) Ray = Ray {
+  origin = [(f32(index % 64) + 0.5) / 32.0 - 1.0, (f32(index / 64) + 0.5) / 32.0 - 1.0, -1.0],
+  t_min = 0.0,
+  direction = [0.0, 0.0, 1.0],
+  t_max = infinity,
+};
+
+# A ray from a seeded place about the unit cube toward one in it. Some run
+# along an axis, some start after 0, some end, and some are of no length.
+seeded_ray (index: usize) Ray = (
+  seed = u32(8 * index);
+  origin = seeded_point(seed, -0.5, 2.0);
+  t_min = if (index % 3 == 0) random(seed + 6) * 0.5 else 0.0;
+  Ray {
+    origin = origin,
+    t_min = t_min,
+    direction = aimed(index, from_to(origin, seeded_point(seed + 3, 0.0, 1.0))),
+    t_max =
+      if (index % 50 == 0)
+        t_min
+      else if (index % 4 == 0)
+        random(seed + 7) * 1.5
+      else
+        infinity,
+  }
+);
+
+# A ray from a seeded place outside the box toward one about its middle.
+from_outside (index: usize) Ray = (
+  seed = u32(8 * index + 100000);
+  origin = seeded_outside(seed);
+  Ray { origin = origin, t_min = 0.0, direction = aimed(index, from_to(origin, seeded_point(seed + 3, -0.6, 1.2))), t_max = infinity }
+);
+
+# A ray from a seeded place inside the box.
+from_inside (index: usize) Ray = (
+  seed = u32(8 * index + 200000);
+  Ray { origin = seeded_point(seed, -0.4, 0.8), t_min = 0.0, direction = aimed(index, seeded_point(seed + 3, -0.5, 1.0)), t_max = infinity }
+);
+
+# A ray from the box's middle through `toward(index)`.
+from_middle_through (index: usize) Ray = Ray { origin = [0.0, 0.0, 0.0], t_min = 0.0, direction = toward(index), t_max = infinity };
+
+# A ray from twice as far out as `toward(index)`, through it toward the
+# box's middle.
+from_outside_through (index: usize) Ray = (
+  point = toward(index);
+  Ray { origin = [2.0 * point[0], 2.0 * point[1], 2.0 * point[2]], t_min = 0.0, direction = [-point[0], -point[1], -point[2]], t_max = infinity }
+);
+
+# Each of the 27 points whose coordinates are -0.5, 0 or 0.5, by `index` in
+# base 3, but the middle: the box's corners, and the middles of its edges
+# and of its faces, where triangles meet.
+toward (index: usize) Arr(f32, 3) = (
+  point = if (index < 13) index else index + 1;
+  [f32(point % 3) * 0.5 - 0.5, f32(point / 3 % 3) * 0.5 - 0.5, f32(point / 9) * 0.5 - 0.5]
+);
+
+# A ray along an axis, one way or the other, from each of the 125 points
+# whose coordinates are -1, -0.5, 0, 0.5 or 1: in the box, on its faces,
+# edges and corners, and outside it.
+along_axes (index: usize) Ray = (
+  point = index / 6;
+  Ray {
+    origin = [f32(point % 5) * 0.5 - 1.0, f32(point / 5 % 5) * 0.5 - 1.0, f32(point / 25) * 0.5 - 1.0],
+    t_min = 0.0,
+    direction = axial(index),
+    t_max = infinity,
+  }
+);
+
+# A ray along an axis, one way or the other, through the corner `index` of
+# the scene's triangles, from 2 before it.
+through_corner (scene: Scene, index: usize) Ray = (
+  point = corner(scene, index);
+  direction = axial(index);
+  Ray { origin = [point[0] - 2.0 * direction[0], point[1] - 2.0 * direction[1], point[2] - 2.0 * direction[2]], t_min = 0.0, direction = direction, t_max = infinity }
+);
+
+# Along the axis `index % 3`: forward where `index % 6` is below 3, and else
+# back.
+axial (index: usize) Arr(f32, 3) = along(if (index % 6 < 3) [1.0, 1.0, 1.0] else [-1.0, -1.0, -1.0], index % 3);
+
+# A ray toward the box's face at z = -0.5, with a NaN, an infinity or a
+# negative infinity for one of the six coordinates of its origin and
+# direction.
+unfinished (index: usize) Ray = (
+  which = index % 6;
+  value =
+    if (index < 6)
+      the(f32, 0.0 / 0.0)
+    else if (index < 12)
+      infinity
+    else
+      -infinity;
+  Ray {
+    origin = [if (which == 0) value else 0.25, if (which == 1) value else 0.25, if (which == 2) value else -1.0],
+    t_min = 0.0,
+    direction = [if (which == 3) value else 0.0, if (which == 4) value else 0.0, if (which == 5) value else 1.0],
+    t_max = infinity,
+  }
+);
+
+# A ray from a seeded place above the floor z = 0 toward one on it, about
+# the triangle from 0 to 1 along x and y.
+toward_floor (index: usize) Ray = (
+  seed = u32(8 * index + 400000);
+  origin = [random(seed) * 2.0 - 0.5, random(seed + 1) * 2.0 - 0.5, random(seed + 2) + 1.0];
+  Ray { origin = origin, t_min = 0.0, direction = from_to(origin, [random(seed + 3) * 1.5 - 0.25, random(seed + 4) * 1.5 - 0.25, 0.0]), t_max = infinity }
+);
+
+# A ray from inside the box whose `t_min` is below 0, or for every other
+# ray, NaN.
+unsound (index: usize) Ray = (
+  ray = from_inside(index);
+  Ray { origin = ray.origin, t_min = if (index % 2 == 0) -random(u32(index)) - 0.001 else 0.0 / 0.0, direction = ray.direction, t_max = ray.t_max }
+);
+
+corner (scene: Scene, index: usize) Arr(f32, 3) = (
+  at = 3 * usize(scene.corners[index]);
+  [scene.positions[at], scene.positions[at + 1], scene.positions[at + 2]]
+);
+
+# A seeded place on the cube of side 3 about the box.
+seeded_outside (seed: u32) Arr(f32, 3) = (
+  start = seeded_point(seed, -1.0, 2.0);
+  out = 1.5 / magnitude(start[longest_axis(start)]);
+  [start[0] * out, start[1] * out, start[2] * out]
+);
+
+# A seeded point of the cube from `low` to `low + width` on each axis.
+seeded_point (seed: u32, low: f32, width: f32) Arr(f32, 3) = [low + random(seed) * width, low + random(seed + 1) * width, low + random(seed + 2) * width];
+
+from_to (a: Arr(f32, 3), b: Arr(f32, 3)) Arr(f32, 3) = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+
+# `direction`, or for every tenth ray, its part along the axis it runs most
+# along.
+aimed (index: usize, direction: Arr(f32, 3)) Arr(f32, 3) = if (index % 10 != 0) direction else along(direction, longest_axis(direction));
+
+along (direction: Arr(f32, 3), axis: usize) Arr(f32, 3) = [if (axis == 0) direction[0] else 0.0, if (axis == 1) direction[1] else 0.0, if (axis == 2) direction[2] else 0.0];
+
+longest_axis (direction: Arr(f32, 3)) usize = (
+  x = magnitude(direction[0]);
+  y = magnitude(direction[1]);
+  z = magnitude(direction[2]);
+  if (x >= y and x >= z)
+    0
+  else if (y >= z)
+    1
+  else
+    2
+);
+
+magnitude (x: f32) f32 = if (x < 0.0) -x else x;
+
+infinity = the(f32, 1.0 / 0.0);
+
+# A number in [0, 1) from `seed`, by the PCG hash.
+random (seed: u32) f32 = (
+  state = seed * 747796405 + 2891336453;
+  word = (state >> (state >> 28) + 4 ^ state) * 277803737;
+  f32((word >> 22 ^ word) >> 8) / 16777216.0
+);
