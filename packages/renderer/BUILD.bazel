@@ -8,8 +8,9 @@ filegroup(
 
 # The renderer of doc/renderer.md: so far, a model's scene, as the words that
 # its shaders read, its camera and the camera's rays, the hits of those rays
-# and the surfaces there, which a GPU works out, and a frame of their albedo;
-# and random numbers, the BRDF and its sampling, and tonemapping.
+# and the surfaces there, which a GPU works out, a frame of their albedo, and
+# frames of paths traced from them; and random numbers, the BRDF and its
+# sampling, and tonemapping.
 volute_library(
     name = "renderer",
     srcs = glob(["src/**/*.volute"]),
@@ -89,6 +90,20 @@ volute_test(
     deps = [
         ":renderer",
         "//packages/bvh",
+        "//packages/graph",
+    ],
+)
+
+# The program of a frame: its passes, two for each bounce and two more, its
+# kernels, params, states and outputs, of a scene of no cards and of one of
+# no clusters.
+volute_test(
+    name = "frame_test",
+    src = "frame.volute",
+    out = "frame.out",
+    deps = [
+        ":renderer",
+        "//packages/gltf",
         "//packages/graph",
     ],
 )

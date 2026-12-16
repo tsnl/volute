@@ -2,7 +2,7 @@
 # values, and for each ray of a value the nearest hit that counts, or
 # whether any hit counts, which only a GPU works out.
 
-export { constant, Cutout, plain, closest, occluded, operators }
+export { Tree, constant, Cutout, plain, closest, occluded, operators }
 
 import {
   bvh { Slot, Triangle, Ray, Hit, Built, words_in }

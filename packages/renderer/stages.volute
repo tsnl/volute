@@ -4,7 +4,11 @@
 # of each pixel, row 0 at the top. Random numbers: the PCG hashes of words,
 # the seeds of a frame's pixels and two dimensions that they draw, as a
 # reference in Python gives them. Tonemapping: the words of a picture's
-# pixels of colours, as the reference gives them, a NaN black.
+# pixels of colours, as the reference gives them, a NaN black. A bounce: at
+# a hit, the light that the surface gives off gathered, and the throughput
+# and the next ray as the BRDF's sample makes them, from just above the
+# surface; at a miss, the sky gathered and the path ended; and from the
+# third bounce, roulette.
 
 import {
   bvh { Ray }
@@ -13,7 +17,9 @@ import {
   graph.cpu
   graph.program
   graph.vec
-  renderer { Settings, Camera, camera, camera_numbers, camera_rays }
+  graph.vec { Vec3 }
+  renderer { Settings, Camera, Surface, Incoming, camera, camera_numbers, records, camera_rays, bounced }
+  renderer.brdf { Patch, sampled }
   renderer.random { pcg, seeds, uniform }
   renderer.tonemap { tonemapped }
   std.list
@@ -65,8 +71,93 @@ main () {IO} = (
   pictured = pixels_of(colors, 1.0);
   print(fmt("tonemapped: {}\n", text.joined(span.map(pictured, rgb_shown), ", ")));
   print(fmt("exposed 4 times as long: {}\n", rgb_shown(pixels_of(span.only([the(f32, 0.1), 0.2, 0.3]), 4.0)[0])));
-  print(fmt("each opaque: {}\n", span.all(pictured, lambda (it: u32) => it >> 24 == 255)))
+  print(fmt("each opaque: {}\n", span.all(pictured, lambda (it: u32) => it >> 24 == 255)));
+  first = bounce_of(array.span([lit, missed]), 0);
+  print(fmt("a bounce at a hit: what the surface gives off, gathered: {}\n", part_of(first.paths, 0, 11) == [the(f32, 2.0), 4.0, 9.0]));
+  print(fmt("  the throughput times the BRDF's weight, toward its sample from just above the surface: {}\n", is_drawn(first, 0)));
+  print(fmt("at a miss: the sky gathered, and the path ended: {}\n", part_of(first.paths, 1, 11) == [the(f32, 1.125), 1.5, 3.0] and part_of(first.paths, 1, 8) == [the(f32, 0.0), 0.0, 0.0] and first.paths[14 + 7] == 0.0));
+  third = bounce_of(span.alloc(1024, lit), 2);
+  print(fmt("the third bounce: a path goes on where its number is below its chance, its throughput's greatest part from 0.05 to 0.95, divided by it: {}\n", span.all(span.build(1024, lambda (place: usize) => place), lambda (place: usize) => is_rouletted(third, place))))
 );
+
+#
+# Bounces
+#
+# A surface that gives off light, its normal leaning, so far from the
+# origin that a path leaves it 2e-6 of its greatest coordinate above it; and
+# a miss, which gives off the sky.
+lit = Surface {
+  position = [100.0, -2.0, 0.5],
+  hit = 1,
+  geometric = [0.0, 0.0, 1.0],
+  roughness = 0.5,
+  normal = [0.0, 0.6, 0.8],
+  metallic = 0.25,
+  albedo = [0.5, 0.25, 1.0],
+  material = 0,
+  emission = [2.0, 3.0, 4.0],
+  t = 3.0,
+};
+
+missed = Surface {
+  position = [0.0, 0.0, 0.0],
+  hit = 0,
+  geometric = [0.0, 0.0, 0.0],
+  roughness = 0.0,
+  normal = [0.0, 0.0, 0.0],
+  metallic = 0.0,
+  albedo = [0.0, 0.0, 0.0],
+  material = 0,
+  emission = [0.25, 0.5, 1.0],
+  t = 0.0,
+};
+
+# Bounce `k` of frame 7 of the paths that meet each of `surfaces`, toward
+# -z and a little along y, with a throughput of (0.5, 1, 2) and (1, 1, 1)
+# gathered: their records, and the BRDF's sample there and the fourth
+# number that each draws, as `graph.cpu` works them out.
+Bounced = struct { paths: Span(f32), weights: Span(f32), directions: Span(f32), fourth: Span(f32) };
+
+bounce_of (surfaces: Span(Surface), k: usize) Bounced = (
+  count = span.len(surfaces);
+  surface = graph.reshape(records(surfaces), array.span([the(usize, 1), count]));
+  incoming = Incoming { direction = numbers(0.0, 0.6, -0.8), throughput = numbers(0.5, 1.0, 2.0), radiance = numbers(1.0, 1.0, 1.0) };
+  seed = seeds(graph.number(the(u32, 7)), 1, count);
+  part = lambda (name: Text) => vec.of(graph.field(Arr(f32, 3), surface, name));
+  patch = Patch { normal = part("normal"), geometric = part("geometric"), albedo = part("albedo"), metallic = graph.field(f32, surface, "metallic"), roughness = graph.field(f32, surface, "roughness") };
+  sample = sampled(patch, -incoming.direction, [uniform(seed, k, 0), uniform(seed, k, 1), uniform(seed, k, 2)]);
+  ran = span.map(
+    result.unwrap(cpu.run(program.of(array.span([bounced(surface, incoming, graph.number(the(u32, 7)), k).node, vec.packed(sample.weight).node, vec.packed(sample.direction).node, uniform(seed, k, 3).node])), span.empty())),
+    floats,
+  );
+  Bounced { paths = ran[0], weights = ran[1], directions = ran[2], fourth = ran[3] }
+);
+
+# Whether the path at `place` goes on with the throughput that came in
+# times the BRDF's weight, toward its direction, from 2e-6 of the surface's
+# greatest coordinate above it.
+is_drawn (it: Bounced, place: usize) bool = (
+  above = math.max(the(f32, 100.0) * 2e-06, 0.0001);
+  part_of(it.paths, place, 0) == [the(f32, 100.0), -2.0, 0.5 + above] and part_of(it.paths, place, 4) == three(it.directions, 3 * place) and it.paths[14 * place + 3] == 0.0 and it.paths[14 * place + 7] == infinity and part_of(it.paths, place, 8) == times([0.5, 1.0, 2.0], three(it.weights, 3 * place))
+);
+
+# Whether the path at `place` goes on where the fourth number it draws is
+# below its chance, and else ends.
+is_rouletted (it: Bounced, place: usize) bool = (
+  carried = times([0.5, 1.0, 2.0], three(it.weights, 3 * place));
+  chance = math.max(math.min(math.max(carried[0], math.max(carried[1], carried[2])), 0.95), 0.05);
+  kept = if (it.fourth[place] < chance) scaled(carried, 1.0 / chance) else [0.0, 0.0, 0.0];
+  part_of(it.paths, place, 8) == kept and it.paths[14 * place + 7] == (if (math.max(kept[0], math.max(kept[1], kept[2])) > 0.0) infinity else 0.0)
+);
+
+# The three numbers from `offset` of the record of the path at `place`.
+part_of (paths: Span(f32), place: usize, offset: usize) Arr(f32, 3) = three(paths, 14 * place + offset);
+
+three (numbers: Span(f32), start: usize) Arr(f32, 3) = [numbers[start], numbers[start + 1], numbers[start + 2]];
+
+numbers (x: f32, y: f32, z: f32) Vec3 = Vec3 { x = graph.number(x), y = graph.number(y), z = graph.number(z) };
+
+times (a: Arr(f32, 3), b: Arr(f32, 3)) Arr(f32, 3) = [a[0] * b[0], a[1] * b[1], a[2] * b[2]];
 
 #
 # Random numbers and pixels
