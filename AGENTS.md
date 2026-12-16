@@ -157,7 +157,8 @@ library (the prelude and `std`), and the packages listed in its `deps`:
     in a compute shader by `bvh.tracers.with_walk`, and as a pass of a program of `graph` by `bvh.walk`, whose cutouts
     cut hits on tested triangles.
 -   `packages/svgf` (`//packages/svgf`, test `filtered_test`) — spatiotemporal variance-guided filtering of a frame's
-    illumination as values of `graph`: the history reprojected and mixed in, its variance, and five à-trous levels.
+    illumination as values of `graph`: the history reprojected and mixed in, the mean of up to 32 frames, its
+    variance, and five à-trous levels.
 -   `packages/json` (`//packages/json`) — pure Volute JSON parser, reading JSON as RFC 8259 writes it into a `Json`
     tree.
 -   `packages/gltf` (`//packages/gltf`, sample models under `models/`) — reads a glTF or GLB file, over `json` and
@@ -171,10 +172,11 @@ library (the prelude and `std`), and the packages listed in its `deps`:
     hits drawn on Vulkan by `graph_vulkan.raster`, the opaque triangles and then the cards, whose pixels below their
     cutoff are not drawn, the surfaces there, worked out by a pass that samples textures at the level a ray's cone
     covers and bends normals by normal maps, a frame of their albedo, and frames of paths traced from them, each
-    bounce a kernel of `graph` and the walk of the tree with the cards' cutout; random numbers by PCG hashes
+    bounce a kernel of `graph` and the walk of the tree with the cards' cutout, filtered by `svgf` with the history
+    and the camera that each frame carries to the next; random numbers by PCG hashes
     (`renderer.random`), the BRDF and its sampling (`renderer.brdf`) and tonemapping (`renderer.tonemap`), as
-    values of `graph`; and the app `frames` (`app/frames.volute`), which path traces frames of a glTF scene, two in
-    flight, into PNGs.
+    values of `graph`; and the app `frames` (`app/frames.volute`), which path traces and filters frames of a glTF
+    scene, two in flight, into PNGs.
 -   `packages/vulkan` (`//packages/vulkan`, docs in `doc/vulkan.md`) — Vulkan C API bindings generated from Khronos
     `vk.xml` by a Volute program (`generate.volute`, driven by `generate.py` via `//packages/vulkan:generate`), C
     bridge (`bridge.c`, `bridge.h`, generated `commands.c` over `@volk` and `@vulkan_headers`), driverless registry
@@ -241,7 +243,7 @@ library (the prelude and `std`), and the packages listed in its `deps`:
 -   `doc/shader.md` — design of `shader`, typed per-thread code staged as values and compiled to SPIR-V when a program
     runs (its compute, vertex and fragment stages built, the rest planned).
 -   `doc/renderer.md` — design of the renderer on `graph` and `shader`, and the stack of pull requests that builds it
-    (a scene, its camera, hits and surfaces, random numbers, the BRDF, tonemapping and the first picture built, the
+    (a scene, its camera, hits and surfaces, random numbers, the BRDF, tonemapping, paths and their filter built, the
     rest planned).
 -   `README.md`, `.editorconfig`, `.vscode/`, `.zed/`, `.agents/`, `.claude/` — overview, editor defaults, and
     repository agent skills (`CLAUDE.md` is a symlink to `AGENTS.md`).

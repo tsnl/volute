@@ -108,7 +108,7 @@ first = graph.field(f32, pair, "first");
 for each axis. `of` takes the three numbers at each place of a
 `Flow(Arr(f32, 3))` as one, `packed` gives them back so, and `parts` gives
 the values to `pack` them with others. `dot`, `cross`, `length`,
-`normalized`, `scaled`, and `+`, `-`, `*` and unary `-`, each of the
+`normalized`, `scaled`, and `+`, `-`, `*`, `/` and unary `-`, each of the
 components, are functions of numbers, so a stage of vectors is one step.
 
 A function of numbers works on the kinds that shader's table gives it:
@@ -416,8 +416,10 @@ before them, and after them each surface's albedo as words of 8-bit sRGB.
 `renderer.frame` sets them and the walk of the tree with the cards' cutout
 between graph values too: after the first surfaces, each bounce is one
 kernel of `renderer.bounced`, whose rays the walk and `surfaces` read, and
-the light the paths gather is tonemapped into words of a picture, which
-`packages/renderer/app/frames.volute` writes as PNGs, two frames in flight.
+the light the paths gather is filtered by `svgf` with the history and the
+camera that the frame before carried, and tonemapped into words of a
+picture, which `packages/renderer/app/frames.volute` writes as PNGs, two
+frames in flight.
 
 ## Textures
 
