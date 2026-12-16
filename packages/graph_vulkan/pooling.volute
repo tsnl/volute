@@ -1,0 +1,123 @@
+# A buffer that a step fills lends its memory, once its last reader has run,
+# to one that a later step fills: a chain of made values, and a program that
+# carries a state, take less memory and give what the host does, and a load
+# past the end of a value in memory lent to it gives zero.
+
+import {
+  graph
+  graph { Flow, Custom, Tensor }
+  graph.cpu
+  graph.program
+  graph.program { Program }
+  graph.shape { numel }
+  graph_vulkan
+  graph_vulkan { Compiled, Given, Bound, Pass, Pipelines }
+  shader
+  shader { State, Rep, Invocation, Subgroups, Shader, field, store, writable }
+  spirv_check { spirv_check }
+  std.result
+  std.span
+  std.text
+}
+
+main () {IO} = (
+  gpu = graph_vulkan.open();
+  square = array.span([the(usize, 1), 8, 8]);
+  x = graph.param(f32, 0, square);
+  given = span.only(graph.tensor(span.build(64, lambda (index: usize) => f32(index)), square));
+  # Each step reads the value before it, transposed, so that one filling the
+  # memory it reads would mix them.
+  chain = program.of(span.only(chained(x, 100).node));
+  first = result.unwrap(graph_vulkan.compile(gpu, result.unwrap(graph_vulkan.pipelines(gpu)), chain, span.empty()));
+  print(fmt("a chain of 100: {}; as on the host: {}\n", taken(chain), result.unwrap(graph_vulkan.run(first, given)) == result.unwrap(cpu.run(chain, given))));
+  # A state that each run raises by what it is given and by 1 ten times, in
+  # made values, the fifth of which is wanted, as the next is.
+  held = graph.state(f32, 0, square);
+  next = chained(held + x, 10);
+  carrying = program.carrying(array.span([chained(held + x, 5).node, next.node]), span.only(graph.carry(held, next)));
+  second = result.unwrap(graph_vulkan.compile(gpu, first.pipelines, carrying, span.empty()));
+  print(fmt("a state: {}; 5 frames as on the host: {}\n", taken(carrying), in_flight(second, given, 5) == on_host(carrying, given, program.initial(carrying), 5)));
+  # The eight numbers of `again` take the memory of the 64 of `wide`, whose
+  # reader has run, and a pass reading past their end finds zeros there.
+  wide = chained(x, 1);
+  again = graph.max_keepdim(graph.max_keepdim(wide, 1) + 1.0, 0);
+  past = program.of(span.only(graph.custom(f32, Custom { name = "past" }, span.only(again.node), graph.look(again.node).shape).node));
+  third = result.unwrap(graph_vulkan.compile(gpu, second.pipelines, past, span.only(beyond)));
+  print(fmt("lenders {}; past the end: {}\n", text.joined(span.map(graph_vulkan.lenders(past), lambda (it: usize) => fmt("{}", it)), " "), shown(result.unwrap(graph_vulkan.run(third, given))[0])));
+  checked(third.pipelines)
+);
+
+# `x` transposed and raised by 1, `count` times, each a value made by a step
+# of its own: a fold along its first axis, which is of one place.
+chained (x: Flow(f32), count: usize) Flow(f32) = if (count == 0) x else chained(graph.max_keepdim(graph.t(x) + 1.0, 0), count - 1);
+
+# The words that the buffers of `lowered` take, each in memory of its own,
+# and pooled.
+taken (lowered: Program) Text = (
+  lenders = graph_vulkan.lenders(lowered);
+  fmt("{} words, {} pooled", words_of(lowered, lambda (_: usize) => true), words_of(lowered, lambda (index: usize) => lenders[index] == index))
+);
+
+words_of (lowered: Program, kept: Fn (index: usize) bool) usize = span.fold(
+  span.build(span.len(lowered.buffers), lambda (index: usize) => index),
+  the(usize, 0),
+  lambda (sum: usize, index: usize) => if (kept(index)) sum + lowered.buffers[index].count else sum,
+);
+
+# What `count` frames give on the GPU, two in flight, each given `given`:
+# a frame is read back once the one after it is submitted.
+in_flight (compiled: Compiled, given: Span(Tensor), count: usize) {IO} Span(Span(Tensor)) = (
+  frames = graph_vulkan.frames(compiled, 2);
+  result.unwrap(graph_vulkan.submit(frames, 0, given));
+  span.build(
+    count,
+    lambda (frame: usize) {IO} => (
+      if (frame + 1 < count) result.unwrap(graph_vulkan.submit(frames, frame + 1, given)) else ();
+      graph_vulkan.outputs(frames, frame)
+    ),
+  )
+);
+
+# What `count` runs give on the host, each given `given` and the state that
+# the run before it left.
+on_host (lowered: Program, given: Span(Tensor), state: Span(Tensor), count: usize) Span(Span(Tensor)) =
+  if (count == 0)
+    span.empty()
+  else (
+    ran = result.unwrap(cpu.run_after(lowered, given, state));
+    span.appended(span.only(ran.outputs), on_host(lowered, given, ran.state, count - 1))
+  );
+
+# How a GPU reads past the end of a value: one pass over its places, each
+# reading the word as many places on as the value has, whose count is push
+# word 3.
+beyond = graph_vulkan.pass(
+  "past",
+  lambda (inputs: Span(Bound), filled: Span(Bound)) => Pass { shader = read_past(), own = span.only(u32(numel(inputs[0].dims))), places = numel(filled[0].dims) },
+);
+
+# Each place's word of the buffer of push word 2, push word 3 places on,
+# into that of word 0. It asks nothing of subgroups.
+read_past () Shader = shader.compute(
+  Given,
+  [the(u32, 64), 1],
+  Subgroups { size = 1 },
+  lambda (state: State, it: Rep(Invocation), given: Rep(Given)) => (
+    place = field(it, "index");
+    words = field(given, "words");
+    table = field(given, "table");
+    store(state, writable(table[words[0]]), place, table[words[2]][place + words[3]])
+  ),
+);
+
+shown (it: Tensor) Text = text.joined(span.map(graph.numbers(it.data), lambda (number: f32) => fmt("{}", number)), " ");
+
+# What SPIRV-Tools finds wrong with each module that `pipelines` has made,
+# and nothing where it finds every one valid.
+checked (pipelines: Pipelines) {IO} unit = span.each(
+  graph_vulkan.modules(pipelines),
+  lambda (words: Span(u32)) {IO} => match (spirv_check(words)) {
+    Result(unit, Text).Ok => (),
+    Result(unit, Text).Err { error } => print(fmt("{}\n", error)),
+  },
+);
