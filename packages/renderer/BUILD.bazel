@@ -7,7 +7,8 @@ filegroup(
 )
 
 # The renderer of doc/renderer.md: so far, a model's scene, as the words that
-# its shaders read, and its camera.
+# its shaders read, its camera and the camera's rays, and the hits of those
+# rays, which a GPU draws.
 volute_library(
     name = "renderer",
     srcs = glob(["src/**/*.volute"]),
@@ -17,7 +18,10 @@ volute_library(
         "//packages/bvh",
         "//packages/gltf",
         "//packages/graph",
+        "//packages/graph_vulkan",
         "//packages/images",
+        "//packages/shader",
+        "//packages/vulkan",
     ],
 )
 

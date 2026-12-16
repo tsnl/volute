@@ -1,4 +1,22 @@
-export { Scene, Vertex, Material, Sides, Texture, TextureFormat, scene, Settings, Camera, camera, camera_numbers }
+export {
+  Scene,
+  Vertex,
+  Material,
+  Sides,
+  Texture,
+  TextureFormat,
+  scene,
+  Settings,
+  Camera,
+  camera,
+  camera_numbers,
+  Constants,
+  constants,
+  camera_rays,
+  hits,
+  textures,
+  operators,
+}
 
 import {
   bcn
@@ -6,15 +24,27 @@ import {
   gltf
   gltf { Model, Placed, Alpha, Wrap }
   graph
-  graph { Tensor }
+  graph { Flow, Custom, Tensor }
+  graph.shape { numel }
+  graph.vec
+  graph_vulkan
+  graph_vulkan { Gpu, Pipelines, Textures, Operator, Recording, Bound, given_for }
+  graph_vulkan.kernels { Given, input_of }
+  graph_vulkan.raster
+  graph_vulkan.raster { Draw, Target }
   images
   images { Image }
+  shader
+  shader { Rep, State, Scope, Shader, Pixel, Shaded, Fragment, Address }
+  shader { field, with, zero, constant, array_of, eq, ge, convert, bitcast, length, unpacked, sampled }
   std.list
   std.math
   std.option
   std.reflect
   std.reflect { Info }
+  std.result
   std.span
+  vulkan
 }
 
 #
@@ -166,6 +196,60 @@ camera_numbers (it: Camera) Tensor = (
   graph.tensor(numbers, span.only(span.len(numbers)))
 );
 
+# What a frame's shaders read of a scene, as constants of its graph: a
+# record at each place, its words as `std.reflect` lays it out.
+Constants = struct {
+  vertices: Flow(Vertex),
+  triangles: Flow(Arr(u32, 4)),
+  materials: Flow(Material),
+  opaque: Flow(u32),
+  cards: Flow(u32),
+};
+
+constants (it: Scene) Constants = Constants {
+  vertices = records(it.vertices),
+  triangles = records(it.triangles),
+  materials = records(it.materials),
+  opaque = graph.constant(it.opaque, span.only(span.len(it.opaque))),
+  cards = graph.constant(it.cards, span.only(span.len(it.cards))),
+};
+
+# The ray from `camera` through the middle of each pixel of a frame of
+# `settings`, row 0 at the top, which meets what is from 0 to infinity along
+# it.
+camera_rays (camera: Flow(Camera), settings: Settings) Flow(bvh.Ray) = (
+  pixels = array.span([settings.height, settings.width]);
+  across = leaning(graph.place(pixels, 1), settings.width) * graph.field(f32, camera, "tan_half_width");
+  down = leaning(graph.place(pixels, 0), settings.height) * graph.field(f32, camera, "tan_half_height");
+  direction = vec.normalized(axis_of(camera, "forward") + vec.scaled(axis_of(camera, "right"), across) - vec.scaled(axis_of(camera, "up"), down));
+  graph.pack(
+    bvh.Ray,
+    span.appended(
+      span.appended(vec.parts(axis_of(camera, "position")), span.only(graph.number(the(f32, 0.0)).node)),
+      span.appended(vec.parts(direction), span.only(graph.number(infinity).node)),
+    ),
+  )
+);
+
+# The nearest hit of each camera ray of a frame of `settings`, found by
+# drawing the scene's triangles, the nearest kept at each pixel: the opaque
+# triangles a cluster at a time, the clusters in `order`, and then the
+# cards, whose pixels below their cutoff are not drawn. A pixel where none
+# is drawn is a miss at infinity.
+hits (scene: Constants, camera: Flow(Camera), order: Flow(u32), settings: Settings) Flow(bvh.Hit) = graph.custom(
+  bvh.Hit,
+  Custom { name = hits_name },
+  array.span([scene.vertices.node, scene.triangles.node, scene.materials.node, camera.node, scene.opaque.node, order.node, scene.cards.node]),
+  array.span([settings.height, settings.width]),
+);
+
+# The scene's textures on `gpu`, in the set that its shaders sample.
+textures (gpu: Gpu, pipelines: Pipelines, it: Scene) {IO} Result(Textures, Text) = graph_vulkan.textures(gpu, pipelines, span.map(it.textures, on_gpu));
+
+# How Vulkan works out the operators of a frame of a scene whose clusters
+# and cards are of `sides`, which sample its `textures`.
+operators (sides: Sides, textures: Textures) Span(Operator) = span.only(graph_vulkan.sampling(textures, hits_operator(sides)));
+
 #
 # Triangles
 #
@@ -196,7 +280,7 @@ cutoff_of (alpha: Alpha) f32 = match (alpha) {
 
 # The scene's triangles in the order of the tree's leaves.
 leaf_order (tree: bvh.Built) Span(u32) = (
-  words = reflect.size_of(bvh.Triangle) / 4;
+  words = words_in(bvh.Triangle);
   id = word_of(bvh.Triangle, "id");
   span.build(span.len(tree.triangles) / words, lambda (index: usize) => tree.triangles[words * index + id])
 );
@@ -382,6 +466,26 @@ renormalized (level: Image(u8)) Image(u8) = (
 
 normal_at (samples: Span(u8), at: usize) Vec3 = [f32(samples[at]) / 127.5 - 1.0, f32(samples[at + 1]) / 127.5 - 1.0, f32(samples[at + 2]) / 127.5 - 1.0];
 
+# `it` as graph_vulkan makes a texture of it.
+on_gpu (it: Texture) graph_vulkan.Texture = graph_vulkan.Texture {
+  format = match (it.format) {
+    TextureFormat.Bc1Srgb => vulkan.format_bc1_rgb_srgb_block,
+    TextureFormat.Bc3Srgb => vulkan.format_bc3_srgb_block,
+    TextureFormat.Bc5 => vulkan.format_bc5_unorm_block,
+  },
+  width = it.width,
+  height = it.height,
+  levels = it.levels,
+  wrap_s = address_mode_of(it.wrap_s),
+  wrap_t = address_mode_of(it.wrap_t),
+};
+
+address_mode_of (wrap: Wrap) vulkan.SamplerAddressMode = match (wrap) {
+  Wrap.Repeat => vulkan.sampler_address_mode_repeat,
+  Wrap.Clamp => vulkan.sampler_address_mode_clamp_to_edge,
+  Wrap.Mirror => vulkan.sampler_address_mode_mirrored_repeat,
+};
+
 #
 # The camera
 #
@@ -392,6 +496,162 @@ near = the(f32, 0.001);
 # distances along `x` and `y` from `eye`, `near`, and its distance along
 # `forward`.
 view_projection_of (eye: Vec3, x: Vec3, y: Vec3, forward: Vec3) Arr(f32, 16) = [x[0], y[0], 0.0, forward[0], x[1], y[1], 0.0, forward[1], x[2], y[2], 0.0, forward[2], -dot(x, eye), -dot(y, eye), near, -dot(forward, eye)];
+
+# The middle of each pixel at `place` along an axis of `extent` pixels, from
+# -1 at its start to 1 at its end.
+leaning (place: Flow(u32), extent: usize) Flow(f32) = (graph.convert(f32, place) + 0.5) / f32(extent) * 2.0 - 1.0;
+
+# The field `name` of `camera`, a point or a direction.
+axis_of (camera: Flow(Camera), name: Text) vec.Vec3 = vec.of(graph.field(Arr(f32, 3), camera, name));
+
+infinity = the(f32, 1.0 / 0.0);
+
+#
+# Hits
+#
+hits_name = "renderer.hits";
+
+# How Vulkan draws hits: an opaque pipeline and a card pipeline, each in a
+# draw of the single-sided triangles, their backs culled, and one of the
+# others, into a target of a `bvh.Hit` at each pixel cleared to a miss. The
+# clusters are as many as `order`, its sixth input, has places, and the cards
+# as many as the seventh.
+hits_operator (sides: Sides) Operator = Operator {
+  name = hits_name,
+  record = lambda (it: Recording, inputs: Span(Bound), filled: Span(Bound)) {IO} => result.then(
+    result.all(array.span([stages_of(false), stages_of(true)])),
+    lambda (pipelines: Span(Span(Shader))) {IO} => result.then(
+      given_for(it, numel(filled[0].dims) / 4, inputs, filled, span.empty()),
+      lambda (pushed: Span(u8)) {IO} => raster.rendered(
+        it,
+        span.only(Target { format = shader.rgba32_uint, offset = 0 }),
+        [math.f32_bits(infinity), 0, 0, bvh.none],
+        span.appended(
+          sided(pipelines[0], 3 * cluster_size, sides.clusters, numel(inputs[5].dims)),
+          sided(pipelines[1], 3, sides.cards, numel(inputs[6].dims)),
+        ),
+        pushed,
+        filled[0],
+        vulkan.Extent2D { width = u32(filled[0].dims[1]), height = u32(filled[0].dims[0]) },
+      ),
+    ),
+  ),
+};
+
+# The draws of `count` groups of `corners` vertices by `stages`: the first
+# `single_sided` with their backs culled, and then the others.
+sided (stages: Span(Shader), corners: usize, single_sided: usize, count: usize) Span(Draw) = array.span(
+  [
+    Draw { stages = stages, culled = vulkan.cull_mode_back, first = 0, count = corners * single_sided },
+    Draw { stages = stages, culled = vulkan.cull_mode_none, first = corners * single_sided, count = corners * (count - single_sided) },
+  ],
+);
+
+# The words of the inputs of hits, in the order it is given them.
+Inputs = struct {
+  vertices: Rep(Address(u32)),
+  triangles: Rep(Address(u32)),
+  materials: Rep(Address(u32)),
+  camera: Rep(Address(u32)),
+  opaque: Rep(Address(u32)),
+  order: Rep(Address(u32)),
+  cards: Rep(Address(u32)),
+};
+
+inputs_of (given: Rep(Given)) Inputs = Inputs {
+  vertices = input_of(given, 0),
+  triangles = input_of(given, 1),
+  materials = input_of(given, 2),
+  camera = input_of(given, 3),
+  opaque = input_of(given, 4),
+  order = input_of(given, 5),
+  cards = input_of(given, 6),
+};
+
+# What a pixel of a triangle is given: the triangle, its weights of the
+# triangle's second and third corners, where it is from the eye, and where
+# it samples its base colour.
+Drawn = struct { triangle: u32, bary: Arr(f32, 2), seen: Arr(f32, 3), uv: Arr(f32, 2) };
+
+# The vertex and fragment stage of the pipeline of the opaque triangles, or
+# of the `cards`.
+stages_of (cards: bool) Result(Span(Shader), Text) = result.map(
+  shader.fragment(
+    Given,
+    Drawn,
+    span.only(shader.rgba32_uint),
+    true,
+    lambda (state: State, drawn: Rep(Drawn), _: Rep(Pixel), given: Rep(Given)) => hit_at(state, drawn, if (cards) kept_on_card(inputs_of(given), drawn) else constant(true)),
+  ),
+  lambda (fragment: Shader) => array.span([shader.vertex(Given, Drawn, lambda (it: Rep(shader.Vertex), given: Rep(Given)) => placed(inputs_of(given), field(it, "index"), cards)), fragment]),
+);
+
+# Where the vertex `index` of the opaque triangles' draws, or the cards', is
+# placed, and what it gives its pixels. Each 192 vertices of the opaque
+# draws are the triangles of the cluster that `order` names at their rank. A
+# padding triangle, `bvh.none`, reads vertex 0 at each corner, as every
+# access past a buffer reads zero, and so covers nothing.
+placed (scene: Inputs, index: Rep(u32), cards: bool) shader.Placed(Drawn) = (
+  corners = u32(3 * cluster_size);
+  triangle = if (cards) scene.cards[index / 3] else scene.opaque[scene.order[index / corners] * u32(cluster_size) + index % corners / 3];
+  corner = index % 3;
+  vertex = the(Rep(Vertex), unpacked(scene.vertices, scene.triangles[triangle * 4 + corner] * u32(words_in(Vertex))));
+  camera = the(Rep(Camera), unpacked(scene.camera, constant(the(u32, 0))));
+  position = field(vertex, "position");
+  bary = array_of(2, array.span([convert(f32, eq(corner, the(u32, 1))), convert(f32, eq(corner, the(u32, 2)))]));
+  shader.Placed(Drawn) {
+    position = projected(field(camera, "view_projection"), position),
+    varyings = with(with(with(with(zero(Drawn), "triangle", triangle), "bary", bary), "seen", position - field(camera, "position")), "uv", field(vertex, "uv")),
+  }
+);
+
+# Where the matrix `m`, column after column, puts the point `p`.
+projected (m: Rep(Arr(f32, 16)), p: Rep(Arr(f32, 3))) Rep(Arr(f32, 4)) = column(m, 0) * p[0] + column(m, 1) * p[1] + column(m, 2) * p[2] + column(m, 3);
+
+column (m: Rep(Arr(f32, 16)), index: usize) Rep(Arr(f32, 4)) = array_of(4, span.build(4, lambda (row: usize) => m[4 * index + row]));
+
+# A pixel of a triangle as the hit of the camera ray through it, drawn where
+# `kept`: how far it is from the eye, its weights of the triangle's second
+# and third corners, and the triangle.
+hit_at (state: State, drawn: Rep(Drawn), kept: Rep(bool)) Shaded = (
+  bary = field(drawn, "bary");
+  Shaded {
+    state = state,
+    kept = kept,
+    outputs = span.only(array_of(4, array.span([bitcast(u32, length(field(drawn, "seen"))), bitcast(u32, bary[0]), bitcast(u32, bary[1]), field(drawn, "triangle")])).node),
+    depth = Option(Rep(f32)).None,
+  }
+);
+
+# Whether a pixel of a card is drawn, its base colour sampled at the level
+# that how far its uv runs from a pixel to the next gives.
+kept_on_card (scene: Inputs, drawn: Rep(Drawn)) {Fragment, Scope} Rep(bool) = (
+  material = the(Rep(Material), unpacked(scene.materials, scene.triangles[field(drawn, "triangle") * 4 + 3] * u32(words_in(Material))));
+  opaque_at(material, sampled(field(material, "textures")[0], field(drawn, "uv")))
+);
+
+# glTF keeps a point of `material` whose alpha, its base colour's times that
+# of `texel`, its texture's there, is at least its cutoff.
+opaque_at (material: Rep(Material), texel: Rep(Arr(f32, 4))) Rep(bool) = ge(texel[3] * field(material, "base_color")[3], field(material, "cutoff"));
+
+#
+# Records
+#
+# `items` as a constant of a `T` at each place, the words of each as
+# `std.reflect` lays it out.
+records [T: Type] (items: Span(T)) Flow(T) = (
+  words = words_in(T);
+  bytes = span.map(items, lambda (it: T) => reflect.bytes_of(it));
+  graph.cast(
+    T,
+    graph.constant(span.build(words * span.len(items), lambda (index: usize) => word_at(bytes[index / words], index % words)), array.span([span.len(items), words])),
+  )
+);
+
+words_in (T: Type) usize = reflect.size_of(T) / 4;
+
+# The word `index` of `bytes`, its lowest byte first.
+word_at (bytes: Span(u8), index: usize) u32 = u32(bytes[4 * index]) | u32(bytes[4 * index + 1]) << 8 | u32(bytes[4 * index + 2]) << 16 | u32(bytes[4 * index + 3]) << 24;
 
 #
 # Spans
