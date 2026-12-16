@@ -1,11 +1,12 @@
-export { Program, Buffer, Source, View, Step, Folding, of, starts, outputs_from, word_at, gathered, shown }
+export { Program, Buffer, Source, View, Step, Folding, of, starts, outputs_from, word_at, shown }
 
 import {
-  graph { Value, Node, Op, Folder, Custom, Kind, Data, Tensor, look, fold_of, length, kind_of }
+  graph { Value, Node, Op, Folder, Custom, Kind, Data, Tensor, look, fold_of, length, kind_of, words_of, data_of, shader_kind }
   graph.shape
   graph.shape { numel, strides, swapped, stretched_at }
   shader
   shader.functions { result_kind }
+  shader.nodes
   std.list
   std.list { List }
   std.map
@@ -29,20 +30,22 @@ Buffer = struct { words: usize, kind: Kind, source: Source };
 
 Source = enum { Param { slot: usize }, Const { values: Data }, Made };
 
-# Numbers of a buffer as a grid of the shape `dims`: the one at an index is
-# at `offset`, and `pitch` of each axis times the index along it. An axis of
-# pitch 0 repeats one number. A value that only places numbers otherwise is a
-# view of the buffer they are in, and copies nothing unless it gives another
-# shape to numbers that are not one after another.
+# Numbers of a buffer as a grid of the shape `dims`, taken as numbers of
+# `kind`: the one at an index is at `offset`, and `pitch` of each axis times
+# the index along it. An axis of pitch 0 repeats one number. A value that
+# only places numbers otherwise is a view of the buffer they are in, and
+# copies nothing unless it gives another shape to numbers that are not one
+# after another.
 derive(Eq)
-View = struct { buffer: usize, offset: usize, dims: Span(usize), pitch: Span(usize) };
+View = struct { buffer: usize, kind: Kind, offset: usize, dims: Span(usize), pitch: Span(usize) };
 
 Step = enum {
   # `element` at each place of `grid`, into `buffer`: a function of numbers
   # and all that it is of are one step, a value of `shader` whose input
-  # `slot` is the number that the view `loads[slot]` has at the place. Where
-  # `fold` says, each place is `element` at each place along its axis,
-  # folded into one.
+  # `slot` is the number that the view `loads[slot]` has at the place, and
+  # whose place along an axis is where the place is along it. Where `fold`
+  # says, each place is `element` at each place along its axis, folded into
+  # one.
   Kernel { buffer: usize, grid: Span(usize), loads: Span(View), element: shader.Value, fold: Option(Folding) },
   # What an operator of the program's own makes of whole buffers.
   Custom { buffer: usize, dims: Span(usize), op: Custom, inputs: Span(View) },
@@ -71,29 +74,30 @@ of (outputs: Span(Value)) Program = (
   }
 );
 
-# The numbers of each buffer before any step: those of a param, which
+# The words of each buffer before any step: those of a param, which
 # `params` has, and of a constant, and none yet of one that a step fills. An
 # error where `params` has no tensor of the kind and size of a param.
-starts (program: Program, params: Span(Tensor)) Result(Span(Data), Text) = result.all(
+starts (program: Program, params: Span(Tensor)) Result(Span(Span(u32)), Text) = result.all(
   span.map(
     program.buffers,
-    lambda (buffer: Buffer) Result(Data, Text) => match (buffer.source) {
+    lambda (buffer: Buffer) Result(Span(u32), Text) => match (buffer.source) {
       Source.Param { slot } =>
         if (slot < span.len(params) and length(params[slot].data) == buffer.words and kind_of(params[slot].data) == buffer.kind)
-          Result(Data, Text).Ok { value = params[slot].data }
-        else Result(Data, Text).Err {
+          Result(Span(u32), Text).Ok { value = words_of(params[slot].data) }
+        else Result(Span(u32), Text).Err {
           error = "a program is given a tensor of the kind and size of each of its params",
         },
-      Source.Const { values } => Result(Data, Text).Ok { value = values },
-      Source.Made => Result(Data, Text).Ok { value = Data.F32 { values = span.empty() } },
+      Source.Const { values } => Result(Span(u32), Text).Ok { value = words_of(values) },
+      Source.Made => Result(Span(u32), Text).Ok { value = span.empty() },
     },
   ),
 );
 
-# What the program gives, once `filled` has the numbers of each buffer.
-outputs_from [E: Type] (program: Program, filled: Fn (buffer: usize) {E} Data) {E} Span(Tensor) = span.map(
+# What the program gives, once `filled` has the words of each buffer: each
+# output as numbers of its view's kind.
+outputs_from [E: Type] (program: Program, filled: Fn (buffer: usize) {E} Span(u32)) {E} Span(Tensor) = span.map(
   program.outputs,
-  lambda (view: View) {E} => Tensor { dims = view.dims, data = gathered(filled(view.buffer), view) },
+  lambda (view: View) {E} => Tensor { dims = view.dims, data = data_of(view.kind, gathered(filled(view.buffer), view)) },
 );
 
 # Where in its buffer `view` has the number at the place `index` of a grid of
@@ -129,34 +133,29 @@ word_from (
 # buffer.
 is_from_start (view: View) bool = view.offset == 0 and is_dense(view);
 
-# The numbers that `view` has of `data`, one after another.
-gathered (data: Data, view: View) Data = match (data) {
-  Data.F32 { values } => Data.F32 { values = gathered_of(values, view) },
-  Data.I32 { values } => Data.I32 { values = gathered_of(values, view) },
-  Data.U32 { values } => Data.U32 { values = gathered_of(values, view) },
-};
-
-gathered_of [T: Type] (values: Span(T), view: View) Span(T) =
+# The words that `view` has of `words`, one after another.
+gathered (words: Span(u32), view: View) Span(u32) =
   if (is_dense(view))
-    span.subspan(values, view.offset, numel(view.dims))
+    span.subspan(words, view.offset, numel(view.dims))
   else (
     steps = strides(view.dims);
-    span.build(numel(view.dims), lambda (index: usize) => values[word_at(view, view.dims, steps, index)])
+    span.build(numel(view.dims), lambda (index: usize) => words[word_at(view, view.dims, steps, index)])
   );
 
-# The view of a value that places the numbers of `under` otherwise. A
-# reshape is of a dense view.
-view_after (op: Op, under: View, dims: Span(usize)) View = View {
+# The view of `it`, a value that places the numbers of `under` otherwise,
+# or takes them as numbers of another kind. A reshape is of a dense view.
+view_after (it: Node, under: View) View = View {
   buffer = under.buffer,
-  offset = match (op) {
+  kind = it.kind,
+  offset = match (it.op) {
     Op.Slice { axis, start } => under.offset + start * under.pitch[axis],
     _ => under.offset,
   },
-  dims = dims,
-  pitch = match (op) {
-    Op.Reshape => strides(dims),
+  dims = it.shape,
+  pitch = match (it.op) {
+    Op.Reshape => strides(it.shape),
     Op.Transpose { first, second } => swapped(under.pitch, first, second),
-    Op.Broadcast => stretched_pitch(under, dims),
+    Op.Broadcast => stretched_pitch(under, it.shape),
     _ => under.pitch,
   },
 };
@@ -226,6 +225,7 @@ made_view (state: Lowering, value: Value) With(Lowering, View) = (
     Op.Param { slot } => added(state, it.shape, it.kind, Source.Param { slot = slot }),
     Op.Const { values } => added(state, it.shape, it.kind, Source.Const { values = values }),
     Op.Fill => kernel(computed(fusing(state), value), it, Option(Folding).None),
+    Op.Place => kernel(computed(fusing(state), value), it, Option(Folding).None),
     Op.Map => kernel(computed(fusing(state), value), it, Option(Folding).None),
     Op.Reduce { f, axis } => kernel(
       element_of(fusing(state), it.inputs[0]),
@@ -243,8 +243,8 @@ made_view (state: Lowering, value: Value) With(Lowering, View) = (
     ),
     _ => (
       under = view_of(state, it.inputs[0]);
-      ready = if (it.op != Op.Reshape or is_dense(under.it)) under else copied(under.state, under.it, it.kind);
-      With(Lowering, View) { state = ready.state, it = view_after(it.op, ready.it, it.shape) }
+      ready = if (it.op != Op.Reshape or is_dense(under.it)) under else copied(under.state, under.it);
+      With(Lowering, View) { state = ready.state, it = view_after(it, ready.it) }
     ),
   }
 );
@@ -253,19 +253,19 @@ made_view (state: Lowering, value: Value) With(Lowering, View) = (
 # buffer.
 view_from_start (state: Lowering, value: Value) With(Lowering, View) = (
   under = view_of(state, value);
-  if (is_from_start(under.it)) under else copied(under.state, under.it, look(value).kind)
+  if (is_from_start(under.it)) under else copied(under.state, under.it)
 );
 
 # A buffer of the numbers of `view`, one after another.
-copied (state: Lowering, view: View, kind: Kind) With(Lowering, View) = made_by(
+copied (state: Lowering, view: View) With(Lowering, View) = made_by(
   state,
   view.dims,
-  kind,
+  view.kind,
   lambda (buffer: usize) Step => Step.Kernel {
     buffer = buffer,
     grid = view.dims,
     loads = span.only(view),
-    element = input_of(0, kind),
+    element = input_of(0, view.kind),
     fold = Option(Folding).None,
   },
 );
@@ -280,7 +280,7 @@ added (state: Lowering, dims: Span(usize), kind: Kind, source: Source) With(Lowe
       views = views,
       uses = uses,
     },
-    it = View { buffer = count, offset = 0, dims = dims, pitch = strides(dims) },
+    it = View { buffer = count, kind = kind, offset = 0, dims = dims, pitch = strides(dims) },
   },
 };
 
@@ -317,26 +317,32 @@ element_of (fusing: Fusing, value: Value) With(Fusing, shader.Value) = match (lo
 
 # `value` worked out at each place of a kernel, made through `shader`'s
 # constructors, which fold what is known and find a value made twice to be
-# one: a fill is a constant, and a function of numbers is worked out there,
-# with what it is of. Any other value is loaded from its view.
+# one: a fill is a constant, a place is where the place is, and a function
+# of numbers is worked out there, with what it is of. Any other value is
+# loaded from its view.
 computed (fusing: Fusing, value: Value) With(Fusing, shader.Value) = (
   it = look(value);
   match (it.op) {
-    Op.Fill { value = number } => With(Fusing, shader.Value) { state = fusing, it = shader.constant(number).node },
+    Op.Fill { bits } => With(Fusing, shader.Value) { state = fusing, it = shader.node(shader.Op.Constant { bits = u64(bits) }, span.empty(), number_ty(it.kind)) },
+    Op.Place { axis } => With(Fusing, shader.Value) { state = fusing, it = shader.node(shader.Op.Place { axis = u32(axis) }, span.empty(), number_ty(Kind.U32)) },
     Op.Map { f } => (
       operands = threaded(fusing, it.inputs, element_of);
-      With(Fusing, shader.Value) { state = operands.state, it = applied_as_f32(f, operands.it) }
+      With(Fusing, shader.Value) { state = operands.state, it = applied_as(f, operands.it, it.kind) }
     ),
     _ => loaded(fusing.state, fusing.loads, value),
   }
 );
 
-# `f` of `operands`, as the `f32` that a function of numbers of graph gives:
-# 1 where a comparison holds and 0 where it does not.
-applied_as_f32 (f: shader.Function, operands: Span(shader.Value)) shader.Value = (
-  made = shader.applied(f, operands, shader.Ty.Scalar { kind = result_kind(f, shader.Kind.F32) });
-  if (shader.look(made).ty == shader.ty_of(f32)) made else shader.applied(shader.Function.Convert { to = shader.Kind.F32 }, span.only(made), shader.ty_of(f32))
+# `f` of `operands`, as the number of `kind` that graph's function gives: a
+# comparison's `bool` is the `u32` 1 or 0, and a choice's condition holds
+# where it is not 0.
+applied_as (f: shader.Function, operands: Span(shader.Value), kind: Kind) shader.Value = (
+  inputs = if (f == shader.Function.Select) span.set(operands, 2, converted(operands[2], shader.Kind.Bool)) else operands;
+  converted(shader.applied(f, inputs, shader.Ty.Scalar { kind = result_kind(f, nodes.kind_of(shader.look(inputs[0]).ty)) }), shader_kind(kind))
 );
+
+# `it` as the nearest number of `kind`: itself where it is of `kind`.
+converted (it: shader.Value, kind: shader.Kind) shader.Value = shader.applied(shader.Function.Convert { to = kind }, span.only(it), shader.Ty.Scalar { kind = kind });
 
 # The state and the loads come apart, so that nothing else holds the state
 # while a view is added to it.
@@ -351,15 +357,9 @@ loaded (state: Lowering, loads: Span(View), value: Value) With(Fusing, shader.Va
 );
 
 # The number of `kind` that a kernel loads from its view `slot`.
-input_of (slot: usize, kind: Kind) shader.Value = shader.node(
-  shader.Op.Input { slot = u32(slot) },
-  span.empty(),
-  match (kind) {
-    Kind.F32 => shader.ty_of(f32),
-    Kind.I32 => shader.ty_of(i32),
-    Kind.U32 => shader.ty_of(u32),
-  },
-);
+input_of (slot: usize, kind: Kind) shader.Value = shader.node(shader.Op.Input { slot = u32(slot) }, span.empty(), number_ty(kind));
+
+number_ty (kind: Kind) shader.Ty = shader.Ty.Scalar { kind = shader_kind(kind) };
 
 #
 # As text

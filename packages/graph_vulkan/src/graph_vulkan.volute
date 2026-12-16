@@ -19,7 +19,8 @@ export {
 }
 
 import {
-  graph { Tensor, Data, Kind }
+  graph
+  graph { Tensor }
   graph.program { Program, Buffer, Source, View, Step, starts, outputs_from }
   graph.shape { numel }
   graph_vulkan.features
@@ -227,11 +228,11 @@ compile (gpu: Gpu, pipelines: Pipelines, program: Program, operators: Span(Opera
 # place.
 run (compiled: Compiled, params: Span(Tensor)) {IO} Result(Span(Tensor), Text) = result.map(
   starts(compiled.program, params),
-  lambda (start: Span(Data)) {IO} => (
+  lambda (start: Span(Span(u32))) {IO} => (
     span.build(
       span.len(compiled.held),
       lambda (index: usize) {IO} => match (compiled.program.buffers[index].source) {
-        Source.Param => data_written(compiled.gpu, compiled.held[index], start[index]),
+        Source.Param => written_words(compiled.gpu, compiled.held[index], start[index]),
         _ => (),
       },
     );
@@ -344,7 +345,7 @@ held_for (gpu: Gpu, program: Program, index: usize) {IO} Held = (
   # is in memory of the device's own, which a step reads and fills fastest.
   held = held_of(gpu, words_in(program.buffers[index]), if (is_mapped(program, index)) mapped else vulkan.memory_property_device_local);
   match (program.buffers[index].source) {
-    Source.Const { values } => data_written(gpu, held, values),
+    Source.Const { values } => written_words(gpu, held, graph.words_of(values)),
     _ => (),
   };
   held
@@ -411,21 +412,9 @@ memory_type_from (
   else
     memory_type_from(memory, allowed, wanted, index + 1);
 
-data_written (gpu: Gpu, held: Held, data: Data) {IO} unit = match (data) {
-  Data.F32 { values } => check(vulkan.write_memory_f32(gpu.device, held.memory, 0, values)),
-  Data.U32 { values } => check(vulkan.write_memory_u32(gpu.device, held.memory, 0, values)),
-  Data.I32 { values } => check(
-    vulkan.write_memory_u32(gpu.device, held.memory, 0, span.map(values, lambda (it: i32) => u32(it))),
-  ),
-};
+written_words (gpu: Gpu, held: Held, words: Span(u32)) {IO} unit = check(vulkan.write_memory_u32(gpu.device, held.memory, 0, words));
 
-read (gpu: Gpu, held: Held, of: Buffer) {IO} Data = match (of.kind) {
-  Kind.F32 => Data.F32 { values = check(vulkan.read_memory_f32(gpu.device, held.memory, 0, of.words)) },
-  Kind.U32 => Data.U32 { values = check(vulkan.read_memory_u32(gpu.device, held.memory, 0, of.words)) },
-  Kind.I32 => Data.I32 {
-    values = span.map(check(vulkan.read_memory_u32(gpu.device, held.memory, 0, of.words)), lambda (it: u32) => i32(it)),
-  },
-};
+read (gpu: Gpu, held: Held, of: Buffer) {IO} Span(u32) = check(vulkan.read_memory_u32(gpu.device, held.memory, 0, of.words));
 
 #
 # Steps
