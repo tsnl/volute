@@ -20,8 +20,9 @@ cc_library(
     ],
     includes = ["."],
     linkopts = ["-lm"] + select({
-        "//bazel:linux_x86_64": ["-lpthread"],
-        "//bazel:linux_aarch64": ["-lpthread"],
+        "@platforms//os:linux": ["-lpthread"],
+        # For CommandLineToArgvW.
+        "@platforms//os:windows": ["-lshell32"],
         "//conditions:default": [],
     }),
     visibility = ["//visibility:public"],

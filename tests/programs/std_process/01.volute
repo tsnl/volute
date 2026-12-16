@@ -1,0 +1,13 @@
+# The program's own name, then each argument that its test gives it.
+
+import {
+  std.process
+  std.span
+  std.text
+}
+
+main () {IO} = (
+  arguments = process.arguments();
+  print(fmt("{}\n", text.contains(arguments[0], "01_program")));
+  span.each(span.subspan(arguments, 1, span.len(arguments) - 1), lambda (argument: Text) => print(fmt("[{}]\n", argument)))
+);

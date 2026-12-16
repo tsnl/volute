@@ -68,24 +68,28 @@ DATA = {
     "included_bytes/01": ["included_bytes/bytes.bin"],
 }
 
+# What a program is given after its own name.
+ARGS = {
+    "std_process/01": [
+        "one",
+        "'two words'",
+        "ünïcødé",
+    ],
+}
+
 # A program prints exactly its .out file and leaks nothing, or, without one,
 # fails.
 [
     volute_test(
-        name = src.removesuffix(".volute"),
-        src = src,
+        name = name,
+        src = name + ".volute",
         out = (glob(
-            [src.removesuffix(".volute") + ".out"],
+            [name + ".out"],
             allow_empty = True,
         ) or [None])[0],
-        data = DATA.get(
-            src.removesuffix(".volute"),
-            [],
-        ),
-        deps = DEPS.get(
-            src.removesuffix(".volute"),
-            [],
-        ),
+        args = ARGS.get(name, []),
+        data = DATA.get(name, []),
+        deps = DEPS.get(name, []),
     )
-    for src in glob(["*/*.volute"])
+    for name in [src.removesuffix(".volute") for src in glob(["*/*.volute"])]
 ]

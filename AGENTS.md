@@ -91,8 +91,8 @@ Bundled as data of `//src/volute`:
     `Option`, `Result`, `Ordering`, `IO`, `print`, `panic`, `trust`), `scalars.volute` (scalar operator `impl`s via
     `intrinsic`), `arc.volute`, `array.volute`, `span.volute`, `text.volute` (UTF-8 strings and `fmt`),
     `cont.volute`, and `task.volute`.
--   `std/` — `option`, `result`, `math`, `ascii`, `span`, `text`, `list`, `map`, `hash`, `reflect` and `fs`, each
-    imported by name (`import { std.list }`) and listed in `doc/language.md`.
+-   `std/` — `option`, `result`, `math`, `ascii`, `span`, `text`, `list`, `map`, `hash`, `reflect`, `fs` and
+    `process`, each imported by name (`import { std.list }`) and listed in `doc/language.md`.
 
 ### Native Runtime (`src/volute/runtime/`, targets `//src/volute/runtime`, `//src/volute/runtime:main`)
 
@@ -104,7 +104,9 @@ Single C11 runtime linked into every Volute executable and `volute_cc_library`:
     unwind when a continuation is dropped unresumed.
 -   `fcontext_x86_64_sysv.S`, `fcontext_x86_64_win.S`, `fcontext_aarch64_aapcs.S`, `fcontext_aarch64_win.S` —
     context-switch assembly for all 5 supported platforms.
--   `main.c` — executable entry shim (`//src/volute/runtime:main`) that calls `volute_main` and checks for leaks.
+-   `main.c` — executable entry shim (`//src/volute/runtime:main`) that hands the runtime `argc` and `argv` for
+    `std.process` (on Windows the runtime reads the UTF-16 command line instead), calls `volute_run`, and checks for
+    leaks.
 
 ### Packages (`packages/`)
 
@@ -151,8 +153,8 @@ library (the prelude and `std`), and the packages listed in its `deps`:
     emitted `.ll` with the hermetic clang toolchain (`-mllvm -optimize-regalloc`).
 -   `bazel/BUILD.bazel` — `//bazel:check`, `//bazel:format`, and the 5 platform `config_setting` targets.
 -   `bazel/lint.py` — workspace linter/formatter wrapper invoking `uv`, `ruff`, `basedpyright`, and `volute.formatter`.
--   `bazel/run_program.py` — test harness behind `volute_test` checking stdout, empty stderr, and exit code against
-    a `.out` file (or `--fails`).
+-   `bazel/run_program.py` — test harness behind `volute_test` that runs a program with the test's `args` and checks
+    stdout, empty stderr, and exit code against a `.out` file (or `--fails`).
 -   `MODULE.bazel`, `.bazelrc`, `.bazelversion`, `tools/bazel` (`bazel.bat`) — hermetic Bazel module configuration
     and NixOS/Windows shims.
 -   `third_party/` — Bazel `BUILD` overlays for `@vulkan_headers`, `@volk` and `@stb`.

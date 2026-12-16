@@ -13,6 +13,7 @@
 #if defined(_WIN32)
 #include <locale.h>
 #include <windows.h>
+#include <shellapi.h>
 #else
 #include <langinfo.h>
 #include <pthread.h>
@@ -364,3 +365,46 @@ void volute_runtime__write_file(VoluteUnitOrText *out, const VoluteSpan *path, c
     out->err.tag = VOLUTE_ERR;
     volute_write_errno(&out->err.error);
 }
+
+/*
+ * The command line
+ */
+
+static int volute_argument_count;
+
+size_t volute_runtime__argument_count(void) {
+    return (size_t)volute_argument_count;
+}
+
+#if defined(_WIN32)
+static wchar_t **volute_arguments;
+
+/* What `main` is handed is in the ANSI code page, which may not have every
+   character of an argument. */
+void volute_set_arguments(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
+    volute_arguments = CommandLineToArgvW(GetCommandLineW(), &volute_argument_count);
+    if (!volute_arguments) abort();
+}
+
+void volute_runtime__argument(VoluteSpan *out, size_t index) {
+    const wchar_t *argument = volute_arguments[index];
+    int units = (int)wcslen(argument);
+    int length = WideCharToMultiByte(CP_UTF8, 0, argument, units, NULL, 0, NULL, NULL);
+    char *bytes = volute_alloc_span(out, (size_t)length, 1, "Span(u8)");
+    if (bytes) WideCharToMultiByte(CP_UTF8, 0, argument, units, bytes, length, NULL, NULL);
+}
+#else
+static char **volute_arguments;
+
+void volute_set_arguments(int argc, char **argv) {
+    volute_argument_count = argc;
+    volute_arguments = argv;
+}
+
+void volute_runtime__argument(VoluteSpan *out, size_t index) {
+    const char *argument = volute_arguments[index];
+    volute_write_text_span(out, argument, strlen(argument));
+}
+#endif

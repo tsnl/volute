@@ -821,6 +821,8 @@ a nullable `VoluteHostRef` in results.
 `volute_cc_library` in `//bazel:defs.bzl` builds a program as a library for a
 C program that has a `main` of its own. Its header, `<name>_volute.h`,
 declares the entry as `volute_main`, and a program links one such library.
+That `main` hands the runtime its command line for `std.process` with
+`volute_set_arguments(argc, argv)`; until it does, `arguments()` is empty.
 
 An entry that gives an aggregate writes it through a pointer to
 `volute_main_result`, storage of the size and alignment the result has, and
@@ -906,6 +908,7 @@ uses of it:
 | `std.map`, `std.hash` | `Map(K, V)`, a map from keys to values that is added to in place where nothing else holds it: `empty`, `put`, `get`, `has` and `len`. A key has an `Eq` and a `Hash`, which `u64`, `usize`, `u32`, `i64`, `i32` and `Text` have, and `hash.mix` makes one for a value of several parts, and `hash.of_bytes` one for a span of bytes |
 | `std.reflect` | What a type is made of, below |
 | `std.fs` | Files, below |
+| `std.process` | `arguments()`, which needs `{IO}`: the command line the program was started with, its own name first, each as UTF-8 |
 
 A module that imports `std.span` has it as `span`, with everything the
 prelude's `span` has, and `std.text` likewise as `text`. A function that these
@@ -1091,10 +1094,13 @@ A single native C11 runtime lives under `src/volute/runtime/`:
   and handles for a host function to return (`volute_alloc_span`,
   `volute_host_ref`), the layout of an enum for one to read or write
   (`VOLUTE_OPTION`, `VOLUTE_RESULT`), standard input as a text, a file read
-  and written whole for `std.fs`, `VoluteHostRef` release, `snprintf`-backed number formatting, `strtod`-backed
-  number reading, UTF-8 text concatenation and stdout output.
+  and written whole for `std.fs`, the command line for `std.process`,
+  `VoluteHostRef` release, `snprintf`-backed number formatting,
+  `strtod`-backed number reading, UTF-8 text concatenation and stdout output.
 - `main.c` is the `main()` of an executable, which a library for C has none
-  of.
+  of. It hands the runtime `argc` and `argv`. On Windows the runtime reads the
+  UTF-16 command line instead, with `CommandLineToArgvW`, so that an argument
+  that the ANSI code page cannot hold still reaches the program as UTF-8.
 - `volute_fiber.h` and `volute_fiber.c` provide tasks and continuations: a pool
   of guard-paged stacks, the queue that runs resumed tasks in constant stack,
   and cancellation, which unwinds a suspended task's stack with
@@ -1103,5 +1109,5 @@ A single native C11 runtime lives under `src/volute/runtime/`:
   AArch64 under the System V / AAPCS64 and Windows ABIs.
 
 CI runs every Bazel test, and the programs again optimized, on x86-64 Linux,
-aarch64 Linux and aarch64 macOS, and cross-compiles the runtime for the Windows
-targets, where no program has run yet.
+aarch64 Linux, aarch64 macOS and x86-64 Windows, and cross-compiles the runtime
+for aarch64 Windows, where no program has run yet.
