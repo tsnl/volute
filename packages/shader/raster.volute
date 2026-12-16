@@ -6,7 +6,7 @@
 
 import {
   graph
-  graph { Custom, Data }
+  graph { Custom }
   graph.program
   graph_vulkan
   graph_vulkan { Operator, Recording, Bound }
@@ -43,7 +43,7 @@ main () {IO} = (
       graph.tensor(array.span([the(u32, 0), 1, 2, 3, 4, 5]), array.span([the(usize, 6)])),
     ],
   );
-  filled = words_of(result.unwrap(graph_vulkan.run(compiled, given))[0].data);
+  filled = graph.words_of(result.unwrap(graph_vulkan.run(compiled, given))[0].data);
   print(fmt("{}\n", map_of(filled)));
   span.each(array.span([[the(usize, 1), 1], [4, 0], [4, 5]]), lambda (it: Arr(usize, 2)) {IO} => print(fmt("{}\n", shown(filled, it[0], it[1]))))
 );
@@ -200,11 +200,6 @@ checked (module: Span(u32)) Text = match (spirv_check(module)) {
 # of its place among them.
 varyings_of (stage: Stage) Text = match (stage) {
   Stage.Vertex { varyings } => text.joined(span.map(varyings, lambda (it: usize) => fmt("{}", it)), " "),
-  _ => trap(),
-};
-
-words_of (data: Data) Span(u32) = match (data) {
-  Data.U32 { values } => values,
   _ => trap(),
 };
 
