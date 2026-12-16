@@ -161,7 +161,9 @@ library (the prelude and `std`), and the packages listed in its `deps`:
     far a model's scene, the words its shaders read (vertices, triangles, materials, the `bvh` tree, clusters and
     cards, and textures in BCn with their mip levels, over `gltf`, `images` and `bcn`), its camera and the camera's
     rays as values of `graph`, and their nearest hits drawn on Vulkan by `graph_vulkan.raster`, the opaque
-    triangles and then the cards, whose pixels below their cutoff are not drawn.
+    triangles and then the cards, whose pixels below their cutoff are not drawn; and random numbers by PCG hashes
+    (`renderer.random`), the BRDF and its sampling (`renderer.brdf`) and tonemapping (`renderer.tonemap`), as values
+    of `graph`.
 -   `packages/vulkan` (`//packages/vulkan`, docs in `doc/vulkan.md`) — Vulkan C API bindings generated from Khronos
     `vk.xml` by a Volute program (`generate.volute`, driven by `generate.py` via `//packages/vulkan:generate`), C
     bridge (`bridge.c`, `bridge.h`, generated `commands.c` over `@volk` and `@vulkan_headers`), driverless registry
@@ -227,7 +229,7 @@ library (the prelude and `std`), and the packages listed in its `deps`:
 -   `doc/shader.md` — design of `shader`, typed per-thread code staged as values and compiled to SPIR-V when a program
     runs (its compute, vertex and fragment stages built, the rest planned).
 -   `doc/renderer.md` — design of the renderer on `graph` and `shader`, and the stack of pull requests that builds it
-    (a scene and a camera built, the rest planned).
+    (a scene, a camera and its hits, random numbers, the BRDF and tonemapping built, the rest planned).
 -   `README.md`, `.editorconfig`, `.vscode/`, `.zed/`, `.agents/`, `.claude/` — overview, editor defaults, and
     repository agent skills (`CLAUDE.md` is a symlink to `AGENTS.md`).
 

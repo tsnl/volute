@@ -183,8 +183,11 @@ step works the product out once and stores both numbers of each `Pair`:
 are a `Tensor` for each param, in order, and gives a `Tensor` for each value
 that was wanted. It orders a step's element once with `shader.ordered`, and
 works it out at each place with `shader.evaluated`, each of its numbers
-once. A buffer is words: each is read as the kind of the view that loads
-it, and an output is given as numbers of its view's kind, bit for bit. It
+once: about a fifth of a microsecond for each, optimized or not, so a test
+that runs much graph code on the host keeps its places few, as
+`packages/renderer/lambert.volute` does. A buffer is words: each is read as
+the kind of the view that loads it, and an output is given as numbers of its
+view's kind, bit for bit. It
 gives an error where the params are not of the kinds and sizes of the
 program's, or a step has no form on the host. `graph.tensor` makes a tensor
 of numbers in a shape, `graph.numbers` gives back the `f32`s of one, and
