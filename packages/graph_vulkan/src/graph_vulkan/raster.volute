@@ -1,13 +1,13 @@
-export { Drawing, drawn, operator, Target, drew }
+export { Drawing, drawn, operator, Target, drew, Draw, rendered }
 
 import {
   graph
   graph { Flow, Custom }
   graph.shape { numel }
-  graph_vulkan { Gpu, Pipelines, Operator, Recording, Bound, Use, bind, given_for, image_of, view_of, nobody, handed, region_at }
+  graph_vulkan { Pipelines, Operator, Recording, Bound, Use, bind, given_for, image_of, view_of, nobody, handed, region_at, depth_format }
   graph_vulkan.kernels { Given, input_of }
   shader
-  shader { Rep, State, Scope, Shader, Vertex, Placed, Pixel, Shaded, Fragment, Format, field, unpacked }
+  shader { Rep, State, Scope, Shader, Stage, Vertex, Placed, Pixel, Shaded, Fragment, Format, field, unpacked }
   std.reflect
   std.result
   std.span
@@ -78,19 +78,105 @@ drew [C: Type, V: Type] (
       Given,
       V,
       span.map(targets, lambda (target: Target) => target.format),
+      false,
       lambda (state: State, varyings: Rep(V), pixel: Rep(Pixel), _: Rep(Given)) => how.shaded(state, varyings, pixel),
     ),
     lambda (fragment: Shader) {IO} => result.then(
       given_for(it, count, inputs, span.only(filled), span.empty()),
-      lambda (pushed: Span(u8)) {IO} => result.map(
-        bind(it.gpu, it.pipelines, it.commands, array.span([vertex_of(how), fragment]), pushed),
-        lambda (pipelines: Pipelines) {IO} => (
-          recorded(it.gpu, it.commands, targets, filled, extent, count);
-          Recording { gpu = it.gpu, commands = it.commands, pipelines = pipelines, table = it.table }
-        ),
+      lambda (pushed: Span(u8)) {IO} => rendered(
+        it,
+        targets,
+        [0, 0, 0, 0],
+        span.only(Draw { stages = array.span([vertex_of(how), fragment]), culled = vulkan.cull_mode_none, first = 0, count = count }),
+        pushed,
+        filled,
+        extent,
       ),
     ),
   )
+);
+
+# `count` corners from the `first`, three to a triangle, drawn by the
+# pipeline of `stages`, a vertex and a fragment stage, with the faces
+# `culled` left out.
+Draw = struct { stages: Span(Shader), culled: vulkan.CullModeFlags, first: usize, count: usize };
+
+# `draws`, one after another, into an image for each of `targets`, each
+# cleared to the words `cleared`, and where their fragment stages are
+# tested, a depth cleared to 0, all `extent` in size; then each image copied
+# into `filled`. Each is given `pushed` as push constants, and its pipeline
+# is made once among the recording's. A draw of no corners is left out. An
+# error where an output of a draw is not what its target stores, or where the
+# device cannot draw it.
+rendered (
+  it: Recording,
+  targets: Span(Target),
+  cleared: Arr(u32, 4),
+  draws: Span(Draw),
+  pushed: Span(u8),
+  filled: Bound,
+  extent: vulkan.Extent2D,
+) {IO} Result(Recording, Text) = (
+  whole = vulkan.Rect2D { offset = vulkan.Offset2D { x = 0, y = 0 }, extent = extent };
+  image_extent = vulkan.Extent3D { width = extent.width, height = extent.height, depth = 1 };
+  images = span.map(
+    targets,
+    lambda (target: Target) {IO} => image_of(it.gpu, format_of(target), image_extent, 1, vulkan.image_usage_color_attachment | vulkan.image_usage_transfer_src),
+  );
+  handed(it.commands, images, vulkan.image_aspect_color, vulkan.image_layout_undefined, nobody, painter);
+  depths = if (is_tested(draws[0].stages)) span.only(image_of(it.gpu, depth_format, image_extent, 1, vulkan.image_usage_depth_stencil_attachment)) else span.empty();
+  handed(it.commands, depths, vulkan.image_aspect_depth, vulkan.image_layout_undefined, nobody, tester);
+  vulkan.cmd_begin_rendering(
+    it.commands,
+    vulkan.RenderingInfo {
+      flags = vulkan.none(),
+      render_area = whole,
+      layer_count = 1,
+      view_mask = 0,
+      color_attachments = span.build(
+        span.len(targets),
+        lambda (index: usize) {IO} => attachment_of(
+          view_of(it.gpu, images[index], format_of(targets[index])),
+          vulkan.ClearValue.Color { color = vulkan.ClearColorValue.Uint32 { uint_32 = cleared } },
+        ),
+      ),
+      depth_attachment = span.map(
+        depths,
+        lambda (depth: vulkan.Image) {IO} => attachment_of(
+          view_of(it.gpu, depth, depth_format),
+          vulkan.ClearValue.DepthStencil { depth_stencil = vulkan.ClearDepthStencilValue { depth = 0.0, stencil = 0 } },
+        ),
+      ),
+      stencil_attachment = vulkan.absent(),
+    },
+  );
+  vulkan.cmd_set_viewport(
+    it.commands,
+    0,
+    vulkan.only(
+      vulkan.Viewport {
+        x = 0.0,
+        y = 0.0,
+        width = f32(extent.width),
+        height = f32(extent.height),
+        min_depth = 0.0,
+        max_depth = 1.0,
+      },
+    ),
+  );
+  vulkan.cmd_set_scissor(it.commands, 0, vulkan.only(whole));
+  drawn = span.fold(
+    draws,
+    Result(Pipelines, Text).Ok { value = it.pipelines },
+    lambda (so_far: Result(Pipelines, Text), draw: Draw) {IO} => result.then(so_far, lambda (pipelines: Pipelines) {IO} => drawn_by(it, pipelines, draw, pushed)),
+  );
+  vulkan.cmd_end_rendering(it.commands);
+  handed(it.commands, images, vulkan.image_aspect_color, vulkan.image_layout_general, painter, copier);
+  span.each(
+    span.build(span.len(targets), lambda (index: usize) => index),
+    lambda (index: usize) {IO} => vulkan.cmd_copy_image_to_buffer(it.commands, images[index], vulkan.image_layout_general, filled.buffer, vulkan.only(region_at(targets[index].offset, 0, image_extent))),
+  );
+  result.map(drawn, lambda (pipelines: Pipelines) => Recording { gpu = it.gpu, commands = it.commands, pipelines = pipelines, table = it.table })
 );
 
 #
@@ -105,58 +191,33 @@ vertex_of [C: Type, V: Type] (how: Drawing(C, V)) Shader = shader.vertex(
 );
 
 #
-# The two passes
+# The draws
 #
-# Into an image for each target, of `extent`, `count` corners drawn by the
-# pipeline bound, three to a triangle, each image then copied into `filled`.
-recorded (gpu: Gpu, commands: vulkan.CommandBuffer, targets: Span(Target), filled: Bound, extent: vulkan.Extent2D, count: usize) {IO} unit = (
-  whole = vulkan.Rect2D { offset = vulkan.Offset2D { x = 0, y = 0 }, extent = extent };
-  image_extent = vulkan.Extent3D { width = extent.width, height = extent.height, depth = 1 };
-  images = span.map(
-    targets,
-    lambda (target: Target) {IO} => image_of(gpu, format_of(target), image_extent, 1, vulkan.image_usage_color_attachment | vulkan.image_usage_transfer_src),
-  );
-  handed(commands, images, vulkan.image_layout_undefined, nobody, painter);
-  vulkan.cmd_begin_rendering(
-    commands,
-    vulkan.RenderingInfo {
-      flags = vulkan.none(),
-      render_area = whole,
-      layer_count = 1,
-      view_mask = 0,
-      color_attachments = span.build(span.len(targets), lambda (index: usize) {IO} => attachment_of(view_of(gpu, images[index], format_of(targets[index])))),
-      depth_attachment = vulkan.absent(),
-      stencil_attachment = vulkan.absent(),
-    },
-  );
-  vulkan.cmd_set_viewport(
-    commands,
-    0,
-    vulkan.only(
-      vulkan.Viewport {
-        x = 0.0,
-        y = 0.0,
-        width = f32(extent.width),
-        height = f32(extent.height),
-        min_depth = 0.0,
-        max_depth = 1.0,
-      },
+# `draw` recorded where its pipeline is bound, unless it has no corners;
+# and the cache with its pipeline.
+drawn_by (it: Recording, pipelines: Pipelines, draw: Draw, pushed: Span(u8)) {IO} Result(Pipelines, Text) =
+  if (draw.count == 0)
+    Result(Pipelines, Text).Ok { value = pipelines }
+  else result.map(
+    bind(it.gpu, pipelines, it.commands, draw.stages, pushed),
+    lambda (bound: Pipelines) {IO} => (
+      vulkan.cmd_set_cull_mode(it.commands, draw.culled);
+      vulkan.cmd_draw(it.commands, u32(draw.count), 1, u32(draw.first), 0);
+      bound
     ),
   );
-  vulkan.cmd_set_scissor(commands, 0, vulkan.only(whole));
-  vulkan.cmd_draw(commands, u32(count), 1, 0, 0);
-  vulkan.cmd_end_rendering(commands);
-  handed(commands, images, vulkan.image_layout_general, painter, copier);
-  span.each(
-    span.build(span.len(targets), lambda (index: usize) => index),
-    lambda (index: usize) {IO} => vulkan.cmd_copy_image_to_buffer(commands, images[index], vulkan.image_layout_general, filled.buffer, vulkan.only(region_at(targets[index].offset, 0, image_extent))),
-  )
-);
+
+# Whether the pixels of `stages`, a vertex and a fragment stage, are tested
+# against a depth.
+is_tested (stages: Span(Shader)) bool = match (stages[1].stage) {
+  Stage.Fragment { tested } => tested,
+  _ => false,
+};
 
 format_of (target: Target) vulkan.Format = vulkan.Format { raw = target.format.raw };
 
-# A target cleared to zero, then drawn into and kept.
-attachment_of (view: vulkan.ImageView) vulkan.RenderingAttachmentInfo = vulkan.RenderingAttachmentInfo {
+# An image cleared to `clear`, then drawn into and kept.
+attachment_of (view: vulkan.ImageView, clear: vulkan.ClearValue) vulkan.RenderingAttachmentInfo = vulkan.RenderingAttachmentInfo {
   image_view = Option(vulkan.ImageView).Some { value = view },
   image_layout = vulkan.image_layout_general,
   resolve_mode = vulkan.none(),
@@ -164,13 +225,19 @@ attachment_of (view: vulkan.ImageView) vulkan.RenderingAttachmentInfo = vulkan.R
   resolve_image_layout = vulkan.image_layout_undefined,
   load_op = vulkan.attachment_load_op_clear,
   store_op = vulkan.attachment_store_op_store,
-  clear_value = vulkan.ClearValue.Color { color = vulkan.ClearColorValue.Float32 { float_32 = [the(f32, 0.0), 0.0, 0.0, 0.0] } },
+  clear_value = clear,
 };
 
-# What draws into the images, and what copies them to the buffer.
+# What draws into the images, what tests a depth and draws into it, and
+# what copies the images to the buffer.
 painter = Use {
   stage = vulkan.pipeline_stage_2_color_attachment_output,
   access = vulkan.access_2_color_attachment_write,
+};
+
+tester = Use {
+  stage = vulkan.pipeline_stage_2_early_fragment_tests | vulkan.pipeline_stage_2_late_fragment_tests,
+  access = vulkan.access_2_depth_stencil_attachment_read | vulkan.access_2_depth_stencil_attachment_write,
 };
 
 copier = Use { stage = vulkan.pipeline_stage_2_copy, access = vulkan.access_2_transfer_read };

@@ -26,6 +26,7 @@ export {
   nobody,
   handed,
   region_at,
+  depth_format,
 }
 
 import {
@@ -385,7 +386,7 @@ view_of (gpu: Gpu, image: vulkan.Image, format: vulkan.Format) {IO} vulkan.Image
         b = vulkan.component_swizzle_identity,
         a = vulkan.component_swizzle_identity,
       },
-      subresource_range = every_level,
+      subresource_range = every_level(aspect_of(format)),
     },
   ),
 );
@@ -395,9 +396,9 @@ Use = struct { stage: vulkan.PipelineStageFlags2, access: vulkan.AccessFlags2 };
 
 nobody = Use { stage = vulkan.pipeline_stage_2_none, access = vulkan.access_2_none };
 
-# The images go from one use to the next, which waits for the one before,
-# and are in the general layout from then on.
-handed (commands: vulkan.CommandBuffer, images: Span(vulkan.Image), old_layout: vulkan.ImageLayout, before: Use, next: Use) {IO} = vulkan.cmd_pipeline_barrier_2(
+# The images, of `aspect`, go from one use to the next, which waits for the
+# one before, and are in the general layout from then on.
+handed (commands: vulkan.CommandBuffer, images: Span(vulkan.Image), aspect: vulkan.ImageAspectFlags, old_layout: vulkan.ImageLayout, before: Use, next: Use) {IO} = vulkan.cmd_pipeline_barrier_2(
   commands,
   vulkan.DependencyInfo {
     dependency_flags = vulkan.none(),
@@ -415,19 +416,22 @@ handed (commands: vulkan.CommandBuffer, images: Span(vulkan.Image), old_layout: 
         src_queue_family_index = vulkan.queue_family_ignored,
         dst_queue_family_index = vulkan.queue_family_ignored,
         image = image,
-        subresource_range = every_level,
+        subresource_range = every_level(aspect),
       },
     ),
   },
 );
 
-every_level = vulkan.ImageSubresourceRange {
-  aspect_mask = vulkan.image_aspect_color,
+every_level (aspect: vulkan.ImageAspectFlags) vulkan.ImageSubresourceRange = vulkan.ImageSubresourceRange {
+  aspect_mask = aspect,
   base_mip_level = 0,
   level_count = vulkan.remaining_mip_levels,
   base_array_layer = 0,
   layer_count = 1,
 };
+
+# What of an image of `format` is drawn: its depth or its colours.
+aspect_of (format: vulkan.Format) vulkan.ImageAspectFlags = if (format == depth_format) vulkan.image_aspect_depth else vulkan.image_aspect_color;
 
 # The texels of the level `level` of an image, `extent` in size, where a
 # copy finds them in a buffer: from `offset` on, a row after another.
@@ -751,7 +755,7 @@ pipeline_for (gpu: Gpu, pipelines: Pipelines, stages: Span(Shader)) {IO} Result(
 
 made (gpu: Gpu, pipelines: Pipelines, stages: Span(Shader), modules: Span(Span(u32))) {IO} Found = (
   pipeline = match (stages[span.len(stages) - 1].stage) {
-    Stage.Fragment { formats } => drawing_pipeline(gpu, pipelines.layout, modules, formats),
+    Stage.Fragment { formats, tested } => drawing_pipeline(gpu, pipelines.layout, modules, formats, tested),
     _ => compute_pipeline(gpu, pipelines.layout, modules[0]),
   };
   Found {
@@ -789,10 +793,11 @@ compute_pipeline (gpu: Gpu, layout: vulkan.PipelineLayout, words: Span(u32)) {IO
 )[0];
 
 # A pipeline that draws triangles into targets of `formats` with the vertex
-# and the fragment stage of `modules`. Its vertex stage reads its corners
-# itself, so it has no vertex input; the viewport and scissor are given as
-# it draws.
-drawing_pipeline (gpu: Gpu, layout: vulkan.PipelineLayout, modules: Span(Span(u32)), formats: Span(Format)) {IO} vulkan.Pipeline = check(
+# and the fragment stage of `modules`, and where `tested`, into a depth of
+# `depth_format`, keeping the greater. Its vertex stage reads its corners
+# itself, so it has no vertex input; the viewport, scissor and the faces
+# culled are given as it draws.
+drawing_pipeline (gpu: Gpu, layout: vulkan.PipelineLayout, modules: Span(Span(u32)), formats: Span(Format), tested: bool) {IO} vulkan.Pipeline = check(
   vulkan.create_graphics_pipelines(
     gpu.device,
     Option(vulkan.PipelineCache).None,
@@ -803,7 +808,7 @@ drawing_pipeline (gpu: Gpu, layout: vulkan.PipelineLayout, modules: Span(Span(u3
             it = vulkan.PipelineRenderingCreateInfo {
               view_mask = 0,
               color_attachment_formats = span.map(formats, lambda (format: Format) => vulkan.Format { raw = format.raw }),
-              depth_attachment_format = vulkan.format_undefined,
+              depth_attachment_format = if (tested) depth_format else vulkan.format_undefined,
               stencil_attachment_format = vulkan.format_undefined,
             },
           },
@@ -860,7 +865,7 @@ drawing_pipeline (gpu: Gpu, layout: vulkan.PipelineLayout, modules: Span(Span(u3
             alpha_to_one_enable = false,
           },
         ),
-        depth_stencil_state = vulkan.absent(),
+        depth_stencil_state = if (tested) vulkan.only(nearer_kept) else vulkan.absent(),
         color_blend_state = vulkan.only(
           vulkan.PipelineColorBlendStateCreateInfo {
             flags = vulkan.none(),
@@ -874,7 +879,7 @@ drawing_pipeline (gpu: Gpu, layout: vulkan.PipelineLayout, modules: Span(Span(u3
         dynamic_state = vulkan.only(
           vulkan.PipelineDynamicStateCreateInfo {
             flags = vulkan.none(),
-            dynamic_states = array.span([vulkan.dynamic_state_viewport, vulkan.dynamic_state_scissor]),
+            dynamic_states = array.span([vulkan.dynamic_state_viewport, vulkan.dynamic_state_scissor, vulkan.dynamic_state_cull_mode]),
           },
         ),
         layout = Option(vulkan.PipelineLayout).Some { value = layout },
@@ -884,6 +889,34 @@ drawing_pipeline (gpu: Gpu, layout: vulkan.PipelineLayout, modules: Span(Span(u3
     ),
   ),
 )[0];
+
+# The depth that a drawing whose pixels are tested is drawn into.
+depth_format = vulkan.format_d32_sfloat;
+
+# A pixel kept where it is nearer than the depth there, the greater nearer,
+# whose depth is then drawn there.
+nearer_kept = vulkan.PipelineDepthStencilStateCreateInfo {
+  flags = vulkan.none(),
+  depth_test_enable = true,
+  depth_write_enable = true,
+  depth_compare_op = vulkan.compare_op_greater,
+  depth_bounds_test_enable = false,
+  stencil_test_enable = false,
+  front = no_stencil,
+  back = no_stencil,
+  min_depth_bounds = 0.0,
+  max_depth_bounds = 1.0,
+};
+
+no_stencil = vulkan.StencilOpState {
+  fail_op = vulkan.stencil_op_keep,
+  pass_op = vulkan.stencil_op_keep,
+  depth_fail_op = vulkan.stencil_op_keep,
+  compare_op = vulkan.compare_op_always,
+  compare_mask = 0,
+  write_mask = 0,
+  reference = 0,
+};
 
 # A target written as the fragment stage gives it, not blended.
 written_whole = vulkan.PipelineColorBlendAttachmentState {
@@ -1123,7 +1156,7 @@ staging_of (gpu: Gpu, all: Span(Texture), laid: Laid) {IO} Held = (
 # general layout, where any stage samples them.
 uploaded (gpu: Gpu, staging: Held, all: Span(Texture), laid: Laid, images: Span(vulkan.Image)) {IO} unit = (
   commands = begun(gpu);
-  handed(commands, images, vulkan.image_layout_undefined, nobody, uploader);
+  handed(commands, images, vulkan.image_aspect_color, vulkan.image_layout_undefined, nobody, uploader);
   span.each(
     span.build(span.len(all), lambda (index: usize) => index),
     lambda (index: usize) {IO} => vulkan.cmd_copy_buffer_to_image(
@@ -1134,7 +1167,7 @@ uploaded (gpu: Gpu, staging: Held, all: Span(Texture), laid: Laid, images: Span(
       span.build(span.len(all[index].levels), lambda (level: usize) => region_at(laid.starts[index][level], u32(level), extent_at(all[index], level))),
     ),
   );
-  handed(commands, images, vulkan.image_layout_general, uploader, sampled_anywhere);
+  handed(commands, images, vulkan.image_aspect_color, vulkan.image_layout_general, uploader, sampled_anywhere);
   check(vulkan.end_command_buffer(commands));
   submitted(gpu, commands)
 );
