@@ -154,6 +154,8 @@ library (the prelude and `std`), and the packages listed in its `deps`:
     host by binned SAH, laid out as the records a shader reads, and walked for the closest hit or any hit: on the host,
     in a compute shader by `bvh.tracers.with_walk`, and as a pass of a program of `graph` by `bvh.walk`, whose cutouts
     cut hits on tested triangles.
+-   `packages/svgf` (`//packages/svgf`, test `filtered_test`) — spatiotemporal variance-guided filtering of a frame's
+    illumination as values of `graph`: the history reprojected and mixed in, its variance, and five à-trous levels.
 -   `packages/json` (`//packages/json`) — pure Volute JSON parser, reading JSON as RFC 8259 writes it into a `Json`
     tree.
 -   `packages/gltf` (`//packages/gltf`, sample models under `models/`) — reads a glTF or GLB file, over `json` and
