@@ -1,15 +1,19 @@
 # doc/shader.md's compute kernels: a fused map, a fold as a loop, a store
-# through a device address, and sums in a loop that holds a branch.
-# `written` checks each module with SPIRV-Tools, `ran` runs them on the
-# device through graph_vulkan, and `squared` runs the kernel that `vulkan`'s
-# compute app had in GLSL.
+# through a device address, sums in a loop that holds a branch, and a
+# workgroup's sum, a prefix scan, counts by atomics and what a subgroup's
+# invocations see of each other. `written` checks each module with
+# SPIRV-Tools and says which ask for a subgroup size, `ran` runs the first
+# kernels on the device through graph_vulkan, `squared` runs the kernel that
+# `vulkan`'s compute app had in GLSL, and `workgroups` runs those of
+# workgroups and subgroups, in subgroups of the device's size.
 
 import {
   graph_vulkan
   graph_vulkan { Gpu, Pipelines }
   shader
-  shader { State, Rep, Invocation, Address, Writable, Subgroups, Compute, Scope, Shader, Next }
-  shader { field, with, zero, constant, nothing, after, branch, loop, store, read, writable, lt, bitcast }
+  shader { State, After, Rep, Invocation, Address, Writable, Workgroup, Reading, Updating, Subgroups, Compute, Scope, Shader, Stage, Next }
+  shader { field, with, zero, constant, nothing, after, branch, loop, store, read, writable, lt, eq, bitcast }
+  shader { shared, put, get, added_to, synced, subgroup_sum, subgroup_scan, broadcast, ballot, invocations, subgroup_size }
   shader.schedule
   shader.spirv
   spirv_check { spirv_check }
@@ -25,11 +29,15 @@ written () {IO} = span.each(
   kernels(device),
   lambda (it: Named) => print(
     fmt(
-      "{}: {}\n",
+      "{}: {}{}\n",
       it.name,
       match (result.then(module_of(it.shader), spirv_check)) {
         Result(unit, Text).Ok => "valid",
         Result(unit, Text).Err { error } => text.trimmed(error),
+      },
+      match (it.shader.stage) {
+        Stage.Compute { subgroups = Option(Subgroups).Some { value } } => fmt(", in subgroups of {}", value.size),
+        _ => "",
       },
     ),
   ),
@@ -39,8 +47,8 @@ Named = struct { name: Text, shader: Shader };
 
 # max(a x + b, 0) on a grid of 4 rows of 3, `a` one number a row, `b` one in
 # all and `x` one a place; the sums of 5 rows of 3; particles moved; places
-# picked; the table's functions; sums in a loop that holds a branch; and
-# squares.
+# picked; the table's functions; sums in a loop that holds a branch;
+# squares; and the kernels of workgroups of 256.
 kernels (device: Subgroups) Span(Named) = (
   each = View { offset = 0, pitch = array.span([the(u32, 3), 1]) };
   array.span(
@@ -60,6 +68,11 @@ kernels (device: Subgroups) Span(Named) = (
       Named { name = "functions", shader = shader.compute(Checking, [1, 1], device, functions) },
       Named { name = "summed", shader = shader.compute(Summing, [64, 1], device, summed) },
       Named { name = "square", shader = shader.compute(Squaring, [64, 1], device, square) },
+      Named { name = "workgroup sum", shader = shader.compute(Summing, [256, 1], device, workgroup_sum) },
+      Named { name = "scanned", shader = shader.compute(Scanning, [256, 1], device, scanned) },
+      Named { name = "added back", shader = shader.compute(Adding, [256, 1], device, added_back) },
+      Named { name = "counted", shader = shader.compute(Counting, [256, 1], device, counted) },
+      Named { name = "voted", shader = shader.compute(Voting, [256, 1], device, voted) },
     ],
   )
 );
@@ -296,6 +309,125 @@ square (state: State, it: Rep(Invocation), given: Rep(Squaring)) {Compute, Scope
   store(state, field(given, "target"), index, number * number)
 );
 
+#
+# Kernels of workgroups and subgroups
+#
+# The sum of each workgroup's numbers, which its first invocation in turn
+# stores.
+workgroup_sum (state: State, it: Rep(Invocation), given: Rep(Summing)) {Compute, Scope} State = (
+  total = rounds(state, it, field(given, "numbers")[field(it, "index")], invocations());
+  branch(
+    total.state,
+    eq(in_turn(it), the(u32, 0)),
+    lambda (first: State) => after(store(first, field(given, "sums"), field(it, "group_index"), total.value), nothing()),
+    lambda (other: State) => after(other, nothing()),
+  ).state
+);
+
+# The sum of the `x`s of the first `alive` invocations in turn: each subgroup
+# sums its own, and puts its sum where the next round takes it.
+rounds (state: State, it: Rep(Invocation), x: Rep(f32), alive: u32) {Compute, Scope} After(f32) = (
+  sum = subgroup_sum(x);
+  if (alive <= subgroup_size())
+    after(state, sum)
+  else (
+    slots = shared(state, f32, alive / subgroup_size());
+    written = branch(
+      slots.state,
+      eq(field(it, "lane"), the(u32, 0)),
+      lambda (first: State) => put(first, slots.value, field(it, "subgroup"), sum),
+      lambda (other: State) => after(other, slots.value),
+    );
+    seen = synced(written.state, written.value, Reading);
+    theirs = get(seen.state, seen.value, in_turn(it));
+    rounds(theirs.state, it, theirs.value, alive / subgroup_size())
+  )
+);
+
+Scanning = struct { numbers: Address(u32), scans: Writable(u32), totals: Writable(u32) };
+
+# The sums of each workgroup's numbers up to each, by a subgroup scan and the
+# totals of the subgroups before; and the workgroup's total, which its last
+# invocation in turn stores.
+scanned (state: State, it: Rep(Invocation), given: Rep(Scanning)) {Compute, Scope} State = (
+  place = field(it, "group_index") * invocations() + in_turn(it);
+  own = subgroup_scan(field(given, "numbers")[place]);
+  totals = shared(state, u32, invocations() / subgroup_size());
+  written = branch(
+    totals.state,
+    eq(field(it, "lane"), subgroup_size() - 1),
+    lambda (last: State) => put(last, totals.value, field(it, "subgroup"), own),
+    lambda (other: State) => after(other, totals.value),
+  );
+  seen = synced(written.state, written.value, Reading);
+  before = preceding(seen.state, seen.value, field(it, "subgroup"), 0);
+  scan = own + before.value;
+  branch(
+    store(before.state, field(given, "scans"), place, scan),
+    eq(in_turn(it), invocations() - 1),
+    lambda (last: State) => after(store(last, field(given, "totals"), field(it, "group_index"), scan), nothing()),
+    lambda (other: State) => after(other, nothing()),
+  ).state
+);
+
+# The sum of the totals of the subgroups before `subgroup`, from the one at
+# `index` on: a get of each.
+preceding (state: State, totals: Rep(Workgroup(u32, Reading)), subgroup: Rep(u32), index: u32) {Compute} After(u32) =
+  if (index >= invocations() / subgroup_size())
+    after(state, constant(the(u32, 0)))
+  else (
+    total = get(state, totals, constant(index));
+    rest = preceding(total.state, totals, subgroup, index + 1);
+    after(rest.state, rest.value + shader.select(lt(index, subgroup), total.value, constant(the(u32, 0))))
+  );
+
+Adding = struct { scans: Writable(u32), totals: Address(u32) };
+
+# Each scan with the totals of the workgroups before its own added: the
+# first's are past the end of the totals, where a load gives zero.
+added_back (state: State, it: Rep(Invocation), given: Rep(Adding)) {Compute, Scope} State = (
+  place = field(it, "index");
+  scan = read(state, field(given, "scans"), place);
+  store(scan.state, field(given, "scans"), place, scan.value + field(given, "totals")[field(it, "group_index") - 1])
+);
+
+Counting = struct { numbers: Address(u32), counts: Writable(u32) };
+
+# How many of the numbers have each low byte: a workgroup counts its own by
+# atomics in workgroup memory, then adds its counts to the dispatch's by
+# atomics in the buffer.
+counted (state: State, it: Rep(Invocation), given: Rep(Counting)) {Compute, Scope} State = (
+  byte = field(it, "local_index");
+  counts = shared(state, u32, 256);
+  zeroed = put(counts.state, counts.value, byte, constant(the(u32, 0)));
+  counting = synced(zeroed.state, zeroed.value, Updating);
+  added = added_to(counting.state, counting.value, field(given, "numbers")[field(it, "index")] % 256, constant(the(u32, 1)));
+  seen = synced(added.state, counting.value, Reading);
+  mine = get(seen.state, seen.value, byte);
+  added_to(mine.state, field(given, "counts"), byte, mine.value).state
+);
+
+Voting = struct { numbers: Address(u32), votes: Writable(u32) };
+
+# For each number, the last of its subgroup's numbers, and where among them
+# the odd ones are.
+voted (state: State, it: Rep(Invocation), given: Rep(Voting)) {Compute, Scope} State = (
+  place = field(it, "group_index") * invocations() + in_turn(it);
+  x = field(given, "numbers")[place];
+  last = store(state, field(given, "votes"), place * 2, broadcast(x, subgroup_size() - 1));
+  store(last, field(given, "votes"), place * 2 + 1, ballot(eq(x % 2, the(u32, 1)))[0])
+);
+
+# An array of a million numbers, more than a workgroup has.
+hoarded (state: State, it: Rep(Invocation), _: Rep(Counting)) {Compute, Scope} State = (
+  made = shared(state, u32, 1048576);
+  put(made.state, made.value, field(it, "local_index"), constant(the(u32, 1))).state
+);
+
+# Where an invocation is in its workgroup, as its subgroup and lane say:
+# subgroups take places in turn.
+in_turn (it: Rep(Invocation)) {Subgroups} Rep(u32) = field(it, "subgroup") * subgroup_size() + field(it, "lane");
+
 bits_of (x: Rep(i32)) Rep(u32) = bitcast(u32, x);
 
 input (given: Rep(Given), i: usize) Rep(Address(u32)) = field(given, "table")[field(given, "words")[2 + i]];
@@ -382,7 +514,7 @@ squares (gpu: Gpu, values: Span(f32)) Span(f32) = trust(
       gpu,
       result.unwrap(graph_vulkan.pipelines(gpu)),
       kernels(device)[6].shader,
-      flat(array.span([address_words(gpu, source, u32(count)), address_words(gpu, target, u32(count))])),
+      addresses(gpu, array.span([source, target])),
       u32((count + 63) / 64),
       array.span([source, target]),
     );
@@ -424,7 +556,7 @@ Read = struct { pipelines: Pipelines, words: Span(u32) };
 # `inputs`: each a slot of the table, the filled one after them.
 run_given (gpu: Gpu, pipelines: Pipelines, kernel: Shader, inputs: Span(Span(u32)), count: usize) {IO} Read = (
   buffers = span.appended(span.map(inputs, lambda (words: Span(u32)) => filled_buffer(gpu, words)), span.only(filled_buffer(gpu, span.alloc(count, the(u32, 0)))));
-  table = filled_buffer(gpu, flat(span.map(buffers, lambda (it: Buffer) => address_words(gpu, it, it.words))));
+  table = filled_buffer(gpu, addresses(gpu, buffers));
   slots = span.build(
     60,
     lambda (index: usize) =>
@@ -500,6 +632,9 @@ particle_text (words: Span(u32)) Text = fmt("{} {}", numbers(span.subspan(words,
 
 particle_words (index: usize) Span(u32) = array.span([math.f32_bits(f32(index)), math.f32_bits(1.0), math.f32_bits(-1.0), math.f32_bits(0.25), u32(index)]);
 
+# Each buffer as an `Address` of its words.
+addresses (gpu: Gpu, buffers: Span(Buffer)) {IO} Span(u32) = flat(span.map(buffers, lambda (it: Buffer) {IO} => address_words(gpu, it, it.words)));
+
 # An `Address` of `count` records, as the host lays it out: the address, low
 # word first, the count, and padding.
 address_words (gpu: Gpu, buffer: Buffer, count: u32) {IO} Span(u32) = (
@@ -512,12 +647,25 @@ flat (parts: Span(Span(u32))) Span(u32) = span.fold(parts, the(Span(u32), span.e
 # What a run gives back: the pipelines, and the buffers it reached.
 Ran = struct { pipelines: Pipelines, held: Span(Buffer) };
 
-# The kernel run in `groups` workgroups along x, given `pushed` as its push
-# constants, and waited for. It reaches buffers by their addresses, which the
-# bindings cannot see, so it is given the buffers to hold until it is done.
-run (gpu: Gpu, pipelines: Pipelines, kernel: Shader, pushed: Span(u32), groups: u32, held: Span(Buffer)) {IO} Ran = (
+# A kernel run in `groups` workgroups along x, given `pushed` as its push
+# constants.
+Dispatch = struct { kernel: Shader, pushed: Span(u32), groups: u32 };
+
+run (gpu: Gpu, pipelines: Pipelines, kernel: Shader, pushed: Span(u32), groups: u32, held: Span(Buffer)) {IO} Ran = run_all(gpu, pipelines, span.only(Dispatch { kernel = kernel, pushed = pushed, groups = groups }), held);
+
+# The dispatches run in turn, each after what those before it wrote, and
+# waited for. They reach buffers by their addresses, which the bindings
+# cannot see, so they are given the buffers to hold until they are done.
+run_all (gpu: Gpu, pipelines: Pipelines, dispatches: Span(Dispatch), held: Span(Buffer)) {IO} Ran = (
   commands = begun(gpu);
-  dispatched = result.unwrap(graph_vulkan.dispatch(gpu, pipelines, commands, kernel, bytes_of(pushed), [groups, 1, 1]));
+  dispatched = span.fold(
+    dispatches,
+    pipelines,
+    lambda (so_far: Pipelines, it: Dispatch) {IO} => (
+      written_through(commands);
+      result.unwrap(graph_vulkan.dispatch(gpu, so_far, commands, it.kernel, bytes_of(it.pushed), [it.groups, 1, 1]))
+    ),
+  );
   check(vulkan.end_command_buffer(commands));
   check(
     vulkan.queue_submit(
@@ -552,7 +700,123 @@ begun (gpu: Gpu) {IO} vulkan.CommandBuffer = (
   commands
 );
 
+# What the dispatches before wrote is there for the next to read and write.
+written_through (commands: vulkan.CommandBuffer) {IO} unit = vulkan.cmd_pipeline_barrier_2(
+  commands,
+  vulkan.DependencyInfo {
+    dependency_flags = vulkan.none(),
+    memory_barriers = vulkan.only(
+      vulkan.MemoryBarrier2 {
+        src_stage_mask = vulkan.pipeline_stage_2_compute_shader,
+        src_access_mask = vulkan.access_2_shader_write,
+        dst_stage_mask = vulkan.pipeline_stage_2_compute_shader,
+        dst_access_mask = vulkan.access_2_shader_read | vulkan.access_2_shader_write,
+      },
+    ),
+    buffer_memory_barriers = vulkan.absent(),
+    image_memory_barriers = vulkan.absent(),
+  },
+);
+
 bytes_of (words: Span(u32)) Span(u8) = span.build(4 * span.len(words), lambda (index: usize) => u8(words[index / 4] >> u32(8 * (index % 4)) & 255));
+
+#
+# Running the kernels of workgroups and subgroups
+#
+# 65,536 numbers of 0 to 255 summed in two dispatches, scanned in three,
+# counted by atomics, and seen across subgroups, each against what the host
+# works out; and workgroup memory past the device's, and subgroups of a size
+# it does not have, refused. The kernels are built for the device's
+# subgroups, and what they print does not depend on their size.
+workgroups () {IO} = (
+  gpu = graph_vulkan.open();
+  sized = Subgroups { size = vulkan.get_physical_device_subgroup_properties(gpu.physical_device).subgroup_size };
+  built = kernels(sized);
+  bytes = span.build(65536, lambda (index: usize) => u32(index) * 2654435761 >> 24);
+  sums = run_sums(gpu, result.unwrap(graph_vulkan.pipelines(gpu)), built[7].shader, bytes);
+  total = math.f32_of_bits(sums.words[0]);
+  print(fmt("summed: {}, as the host sums: {}\n", total, total == f32(span.fold(bytes, the(u32, 0), lambda (so_far: u32, it: u32) => so_far + it))));
+  scans = run_scans(gpu, sums.pipelines, built, bytes);
+  print(fmt("scanned: {} {} {} {}, as the host scans: {}\n", scans.words[0], scans.words[255], scans.words[256], scans.words[65535], scans.words == host_scanned(bytes)));
+  counts = run_each(gpu, scans.pipelines, built[10].shader, bytes, 256);
+  print(fmt("counted: {} of 0, {} of 255, as the host counts: {}\n", counts.words[0], counts.words[255], counts.words == host_counted(bytes)));
+  votes = run_each(gpu, counts.pipelines, built[11].shader, bytes, 131072);
+  print(fmt("voted: as the host works out: {}\n", votes.words == host_voted(bytes, sized.size)));
+  hoarding = refusal(gpu, votes.pipelines, shader.compute(Counting, [256, 1], sized, hoarded), 0, [1, 1, 1]);
+  print(fmt("refused: {}, past the device's {}\n", text.before(hoarding, ", past"), text.after(hoarding, " of the ")));
+  print(fmt("refused: {}\n", refusal(gpu, votes.pipelines, shader.compute(Summing, [256, 1], Subgroups { size = 128 }, workgroup_sum), 0, [1, 1, 1])));
+  made = graph_vulkan.modules(votes.pipelines);
+  print(fmt("every module passes spirv_check: {}\n", span.all(made, lambda (words: Span(u32)) => result.is_ok(spirv_check(words)))))
+);
+
+# The numbers summed by workgroups, and their sums by one workgroup.
+run_sums (gpu: Gpu, pipelines: Pipelines, kernel: Shader, numbers: Span(u32)) {IO} Read = (
+  inputs = filled_buffer(gpu, span.map(numbers, lambda (it: u32) => math.f32_bits(f32(it))));
+  sums = filled_buffer(gpu, span.alloc(256, the(u32, 0)));
+  total = filled_buffer(gpu, span.only(the(u32, 0)));
+  ran = run_all(
+    gpu,
+    pipelines,
+    array.span(
+      [
+        Dispatch { kernel = kernel, pushed = addresses(gpu, array.span([inputs, sums])), groups = 256 },
+        Dispatch { kernel = kernel, pushed = addresses(gpu, array.span([sums, total])), groups = 1 },
+      ],
+    ),
+    array.span([inputs, sums, total]),
+  );
+  read_back(gpu, ran, 2, 1)
+);
+
+# The numbers scanned by workgroups, the workgroups' totals by one, and the
+# totals before each workgroup added back.
+run_scans (gpu: Gpu, pipelines: Pipelines, built: Span(Named), numbers: Span(u32)) {IO} Read = (
+  inputs = filled_buffer(gpu, numbers);
+  scans = filled_buffer(gpu, span.alloc(65536, the(u32, 0)));
+  totals = filled_buffer(gpu, span.alloc(256, the(u32, 0)));
+  before = filled_buffer(gpu, span.alloc(256, the(u32, 0)));
+  total = filled_buffer(gpu, span.only(the(u32, 0)));
+  ran = run_all(
+    gpu,
+    pipelines,
+    array.span(
+      [
+        Dispatch { kernel = built[8].shader, pushed = addresses(gpu, array.span([inputs, scans, totals])), groups = 256 },
+        Dispatch { kernel = built[8].shader, pushed = addresses(gpu, array.span([totals, before, total])), groups = 1 },
+        Dispatch { kernel = built[9].shader, pushed = addresses(gpu, array.span([scans, before])), groups = 256 },
+      ],
+    ),
+    array.span([inputs, scans, totals, before, total]),
+  );
+  read_back(gpu, ran, 1, 65536)
+);
+
+# What `kernel` fills, of `count` words, from the numbers, in a workgroup
+# for each 256 of them.
+run_each (gpu: Gpu, pipelines: Pipelines, kernel: Shader, numbers: Span(u32), count: usize) {IO} Read = (
+  inputs = filled_buffer(gpu, numbers);
+  filled = filled_buffer(gpu, span.alloc(count, the(u32, 0)));
+  read_back(gpu, run(gpu, pipelines, kernel, addresses(gpu, array.span([inputs, filled])), u32(span.len(numbers) / 256), array.span([inputs, filled])), 1, count)
+);
+
+# The sums of the numbers up to each.
+host_scanned (numbers: Span(u32)) Span(u32) = span.fold(
+  span.build(span.len(numbers), lambda (index: usize) => index),
+  numbers,
+  lambda (sums: Span(u32), index: usize) => if (index == 0) sums else span.set(sums, index, sums[index - 1] + sums[index]),
+);
+
+host_counted (numbers: Span(u32)) Span(u32) = span.fold(numbers, span.alloc(256, the(u32, 0)), lambda (counts: Span(u32), it: u32) => span.set(counts, usize(it % 256), counts[usize(it % 256)] + 1));
+
+# For each number, the last of those of its subgroup, of `size`, and the
+# bits of its subgroup's odd numbers among its first 32.
+host_voted (numbers: Span(u32), size: u32) Span(u32) = span.build(
+  2 * span.len(numbers),
+  lambda (word: usize) => (
+    first = word / 2 - word / 2 % usize(size);
+    if (word % 2 == 0) numbers[first + usize(size) - 1] else span.fold(span.build(usize(math.min(size, 32)), lambda (lane: usize) => lane), the(u32, 0), lambda (so_far: u32, lane: usize) => so_far | (numbers[first + lane] & 1) << u32(lane))
+  ),
+);
 
 #
 # Buffers the host writes and reads, by device address

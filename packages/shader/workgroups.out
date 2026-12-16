@@ -1,0 +1,7 @@
+summed: 8355789, as the host sums: true
+scanned: 0 32547 32602 8355789, as the host scans: true
+counted: 257 of 0, 256 of 255, as the host counts: true
+voted: as the host works out: true
+refused: 4194304 bytes of workgroup memory, past the device's maxComputeSharedMemorySize
+refused: subgroups of 128, which a compute stage of the device cannot ask for
+every module passes spirv_check: true

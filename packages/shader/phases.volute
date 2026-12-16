@@ -1,0 +1,153 @@
+# Workgroup memory as the host builds it: what is used out of its phase,
+# though Volute's types let it through, is refused when the stage is
+# scheduled, and one of two arrays as one value when it is written. A loop's
+# body is walked twice, so a round that puts after the last one's gets is
+# refused.
+
+import {
+  shader
+  shader { State, Rep, Invocation, Workgroup, Writing, Reading, Updating, Subgroups, Compute, Scope, Next }
+  shader { field, constant, nothing, after, branch, loop, lt, eq }
+  shader { shared, put, get, added_to, synced, phased }
+  shader.schedule
+  shader.spirv
+  std.result
+}
+
+main () {IO} = (
+  print(built("a get after a put, through a handle from before the barrier", stale_get));
+  print(built("a put after a get, through a handle from before the barrier", stale_put));
+  print(built("a put after an atomic", stale_atomic));
+  print(built("arms that put and get", arms));
+  print(built("a loop's body that gets, then puts in its next round", unsynced_rounds));
+  print(built("a loop's body that ends with a barrier", synced_rounds));
+  print(built("a loop that carries an array", carried));
+  print(built("a loop that steps to another array", swapped));
+  print(built("two arrays given their phases at one barrier", paired));
+  print(built("a phase at a state that is not a barrier's", unsynced));
+  print(built("a branch that gives one of two arrays", chosen))
+);
+
+device = Subgroups { size = 8 };
+
+built (title: Text, body: Fn (State, Rep(Invocation), Rep(u32)) {Compute, Scope} State) Text = (
+  kernel = shader.compute(u32, [the(u32, 64), 1], device, body);
+  match (result.then(schedule.scheduled(kernel), spirv.written)) {
+    Result(Span(u32), Text).Ok => fmt("{}: built\n", title),
+    Result(Span(u32), Text).Err { error } => fmt("{}: {}\n", title, error),
+  }
+);
+
+place (it: Rep(Invocation)) Rep(u32) = field(it, "local_index");
+
+one () Rep(u32) = constant(the(u32, 1));
+
+#
+# Out of phase
+#
+stale_get (state: State, it: Rep(Invocation), _: Rep(u32)) {Compute, Scope} State = (
+  made = shared(state, u32, 64);
+  reading = synced(made.state, made.value, Reading);
+  writing = synced(reading.state, reading.value, Writing);
+  wrote = put(writing.state, writing.value, place(it), one());
+  get(wrote.state, reading.value, place(it)).state
+);
+
+stale_put (state: State, it: Rep(Invocation), _: Rep(u32)) {Compute, Scope} State = (
+  made = shared(state, u32, 64);
+  reading = synced(made.state, made.value, Reading);
+  got = get(reading.state, reading.value, place(it));
+  put(got.state, made.value, place(it), got.value).state
+);
+
+stale_atomic (state: State, it: Rep(Invocation), _: Rep(u32)) {Compute, Scope} State = (
+  made = shared(state, u32, 64);
+  updating = synced(made.state, made.value, Updating);
+  added = added_to(updating.state, updating.value, place(it), one());
+  put(added.state, made.value, place(it), added.value).state
+);
+
+# Some invocations put while others get.
+arms (state: State, it: Rep(Invocation), _: Rep(u32)) {Compute, Scope} State = (
+  made = shared(state, u32, 64);
+  reading = synced(made.state, made.value, Reading);
+  branch(
+    reading.state,
+    lt(place(it), constant(the(u32, 32))),
+    lambda (low: State) => after(put(low, made.value, place(it), one()).state, nothing()),
+    lambda (high: State) => after(get(high, reading.value, place(it)).state, nothing()),
+  ).state
+);
+
+#
+# Loops
+#
+unsynced_rounds (state: State, it: Rep(Invocation), _: Rep(u32)) {Compute, Scope} State = rounds(state, it, false);
+
+synced_rounds (state: State, it: Rep(Invocation), _: Rep(u32)) {Compute, Scope} State = rounds(state, it, true);
+
+# Four rounds that each put, then get after a barrier, and with `ended` a
+# barrier before the next round puts.
+rounds (state: State, it: Rep(Invocation), ended: bool) {Compute, Scope} State = (
+  made = shared(state, u32, 64);
+  loop(
+    made.state,
+    constant(the(u32, 0)),
+    lambda (top: State, round: Rep(u32)) => (
+      wrote = put(top, made.value, place(it), round);
+      reading = synced(wrote.state, wrote.value, Reading);
+      got = get(reading.state, reading.value, place(it));
+      Next(u32) { state = if (ended) synced(got.state, reading.value, Writing).state else got.state, next = round + got.value, again = lt(round, constant(the(u32, 4))) }
+    ),
+  ).state
+);
+
+carried (state: State, it: Rep(Invocation), _: Rep(u32)) {Compute, Scope} State = stepped(state, it, false);
+
+swapped (state: State, it: Rep(Invocation), _: Rep(u32)) {Compute, Scope} State = stepped(state, it, true);
+
+# A loop whose rounds each put to the array it carries, and with `other` give
+# the next round another.
+stepped (state: State, it: Rep(Invocation), other: bool) {Compute, Scope} State = (
+  made = shared(state, u32, 64);
+  second = shared(made.state, u32, 64);
+  loop(
+    second.state,
+    made.value,
+    lambda (top: State, array: Rep(Workgroup(u32, Writing))) => (
+      wrote = put(top, array, place(it), one());
+      Next(Workgroup(u32, Writing)) { state = wrote.state, next = if (other) second.value else wrote.value, again = eq(place(it), constant(the(u32, 0))) }
+    ),
+  ).state
+);
+
+#
+# Phases and choices
+#
+paired (state: State, it: Rep(Invocation), _: Rep(u32)) {Compute, Scope} State = (
+  a = shared(state, u32, 64);
+  b = shared(a.state, u32, 64);
+  wrote_a = put(b.state, a.value, place(it), one());
+  wrote_b = put(wrote_a.state, b.value, place(it), one());
+  reading_a = synced(wrote_b.state, wrote_a.value, Reading);
+  got_a = get(reading_a.state, reading_a.value, place(it));
+  get(got_a.state, phased(reading_a.state, wrote_b.value, Reading), place(it)).state
+);
+
+unsynced (state: State, it: Rep(Invocation), _: Rep(u32)) {Compute, Scope} State = (
+  made = shared(state, u32, 64);
+  wrote = put(made.state, made.value, place(it), one());
+  get(wrote.state, phased(wrote.state, wrote.value, Reading), place(it)).state
+);
+
+chosen (state: State, it: Rep(Invocation), _: Rep(u32)) {Compute, Scope} State = (
+  a = shared(state, u32, 64);
+  b = shared(a.state, u32, 64);
+  picked = branch(
+    b.state,
+    lt(place(it), constant(the(u32, 32))),
+    lambda (low: State) => after(low, a.value),
+    lambda (high: State) => after(high, b.value),
+  );
+  put(picked.state, picked.value, place(it), one()).state
+);

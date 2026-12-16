@@ -86,11 +86,14 @@ volute_test(
 )
 
 # doc/shader.md's compute kernels: `written_test` checks each module with
-# SPIRV-Tools, `compute_test` runs them on the device through graph_vulkan,
-# and `square_test` squares numbers as `vulkan`'s GLSL kernel did.
+# SPIRV-Tools and says which ask for a subgroup size, `compute_test` runs the
+# first on the device through graph_vulkan, `square_test` squares numbers as
+# `vulkan`'s GLSL kernel did, and `workgroups_test` runs those of workgroups
+# and subgroups, in subgroups of the device's size.
 KERNELS = {
     "ran": "compute_test",
     "squared": "square_test",
+    "workgroups": "workgroups_test",
     "written": "written_test",
 }
 
@@ -133,6 +136,32 @@ volute_test(
         "//packages/spirv_check",
         "//packages/vulkan",
     ],
+)
+
+# Workgroup memory used out of its phases, though the types let it through,
+# refused when the host schedules the stage, and one of two arrays as one
+# value when it writes it.
+volute_test(
+    name = "phases_test",
+    src = "phases.volute",
+    out = "phases.out",
+    deps = [":shader"],
+)
+
+# A get from a workgroup array before a barrier, and a put to one being
+# read, stop the compiler.
+volute_error_test(
+    name = "get_before_barrier_test",
+    src = "get_before_barrier.volute",
+    error = "type-mismatch",
+    deps = [":shader"],
+)
+
+volute_error_test(
+    name = "put_while_reading_test",
+    src = "put_while_reading.volute",
+    error = "type-mismatch",
+    deps = [":shader"],
 )
 
 # Only a fragment stage has derivatives: `ddx` in a compute stage finds no
