@@ -1054,34 +1054,21 @@ view_of (gpu: Gpu, texture: Texture, image: vulkan.Image) {IO} vulkan.ImageView 
 
 # A buffer that the host has written each level of `all` into, where `laid`
 # puts it.
-staging_of (gpu: Gpu, all: Span(Texture), laid: Laid) {IO} vulkan.Buffer = (
-  buffer = check(
-    vulkan.create_buffer(
-      gpu.device,
-      vulkan.BufferCreateInfo {
-        flags = vulkan.none(),
-        size = laid.end,
-        usage = vulkan.buffer_usage_transfer_src,
-        sharing_mode = vulkan.sharing_mode_exclusive,
-        queue_family_indices = vulkan.absent(),
-      },
-    ),
-  );
-  memory = memory_for(gpu, vulkan.get_buffer_memory_requirements(gpu.device, buffer), mapped);
-  check(vulkan.bind_buffer_memory(gpu.device, buffer, memory, 0));
+staging_of (gpu: Gpu, all: Span(Texture), laid: Laid) {IO} Held = (
+  staging = held_of(gpu, usize(laid.end / 4), mapped);
   span.each(
     span.build(span.len(all), lambda (index: usize) => index),
     lambda (index: usize) {IO} => span.each(
       span.build(span.len(all[index].levels), lambda (level: usize) => level),
-      lambda (level: usize) {IO} => check(vulkan.write_memory_u8(gpu.device, memory, laid.starts[index][level], all[index].levels[level])),
+      lambda (level: usize) {IO} => check(vulkan.write_memory_u8(gpu.device, staging.memory, laid.starts[index][level], all[index].levels[level])),
     ),
   );
-  buffer
+  staging
 );
 
 # The levels copied from `staging` into `images`, which are then in the
 # general layout, where any stage samples them.
-uploaded (gpu: Gpu, staging: vulkan.Buffer, all: Span(Texture), laid: Laid, images: Span(vulkan.Image)) {IO} unit = (
+uploaded (gpu: Gpu, staging: Held, all: Span(Texture), laid: Laid, images: Span(vulkan.Image)) {IO} unit = (
   commands = begun(gpu);
   vulkan.cmd_pipeline_barrier_2(
     commands,
@@ -1110,7 +1097,7 @@ uploaded (gpu: Gpu, staging: vulkan.Buffer, all: Span(Texture), laid: Laid, imag
     span.build(span.len(all), lambda (index: usize) => index),
     lambda (index: usize) {IO} => vulkan.cmd_copy_buffer_to_image(
       commands,
-      staging,
+      staging.buffer,
       images[index],
       vulkan.image_layout_general,
       span.build(
