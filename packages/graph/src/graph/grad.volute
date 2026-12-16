@@ -84,9 +84,10 @@ added (slopes: Map(Value, Value), to: Value, slope: Value) Map(Value, Value) = m
 # The slope of each value that `it` is made of, from the slope of `it`. A
 # function giving integers passes none back; a pack gives each part the
 # slope of its number, and a slice of a pack's numbers passes its slope to
-# the parts that made them; any other slice, a view as another kind and an
-# operator of a program's own end the program; and a value made of no other
-# is never walked back from.
+# the parts that made them; any other slice, a gather, until a scatter that
+# adds exists, a view as another kind and an operator of a program's own end
+# the program; and a value made of no other, such as a place, is never
+# walked back from.
 passed_back (it: Node, value: Value, slope: Value) Span(Value) = match (it.op) {
   Op.Map { f } => if (it.kind == Kind.F32) slopes(f, it.inputs, value, slope) else span.empty(),
   Op.Reduce { f, axis } => span.only(fold_of(f).slope(it.inputs[0], value, slope, axis)),

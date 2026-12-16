@@ -16,9 +16,9 @@ import {
 #
 # The shaders of a program's kernels, built with `shader` from their steps: a
 # step's element, a value of `shader`, is worked out of the numbers its
-# views have at the place and of where the place is, a fold is a loop, a
-# view is arithmetic on where the place is, and every buffer is found in the
-# program's table by a slot that a push word holds.
+# views have at the place, or where a gather says, and of where the place
+# is, a fold is a loop, a view is arithmetic on where the place is, and every
+# buffer is found in the program's table by a slot that a push word holds.
 #
 # What every step is given as its push constants: the table of the
 # program's buffers, and its push words. Word 0 is the slot of the buffer it
@@ -36,9 +36,10 @@ pushed_words = the(usize, 60);
 input_of (given: Rep(Given), index: usize) Rep(Address(u32)) = buffer_of(given, 2 + index);
 
 # The shader of a kernel: `element` at each place of `grid`, of the words
-# that `loads` have there, and where `fold` says, at each place along its axis
-# folded into one, stored at the place in the buffer that the step fills;
-# where it stores several numbers, the place's are one after another there.
+# that `loads` have there or where it says, and where `fold` says, at each
+# place along its axis folded into one, stored at the place in the buffer
+# that the step fills; where it stores several numbers, the place's are one
+# after another there.
 # Shapes, offsets and pitches are constants of the shader, so steps that
 # differ only in their buffers have one shader. A place past the grid's last
 # stores nothing, as no store past the end of a buffer does.
@@ -50,6 +51,7 @@ kernel (grid: Span(usize), loads: Span(View), element: Value, fold: Option(Foldi
     place = field(it, "index");
     at = where_in(place, grid);
     filled = writable(buffer_of(given, 0));
+    read = lambda (input: usize, where: Span(Rep(u32))) Rep(u32) => input_of(given, input)[word_of(loads[input], where)];
     match (fold) {
       Option(Folding).Some { value } => (
         word = folded(
@@ -57,13 +59,13 @@ kernel (grid: Span(usize), loads: Span(View), element: Value, fold: Option(Foldi
           value,
           lambda (along: Rep(u32)) => (
             moved = span.set(at, value.axis, along);
-            rep(substituted(span.only(element), loaded(given, loads, moved), moved)[0])
+            rep(substituted(span.only(element), read, moved)[0])
           ),
         );
         store(word.state, filled, place, word.value)
       ),
       Option(Folding).None => (
-        words = mapped(element, loaded(given, loads, at), at);
+        words = span.map(substituted(stored(element), read, at), lambda (made: Value) Rep(u32) => rep(as_bits(made, ty_of(u32))));
         count = u32(span.len(words));
         span.fold(
           span.build(span.len(words), lambda (index: usize) => index),
@@ -93,12 +95,6 @@ where_in (place: Rep(u32), grid: Span(usize)) Span(Rep(u32)) = (
   )
 );
 
-# The word that each load has where `at` is, from the buffer of its input.
-loaded (given: Rep(Given), loads: Span(View), at: Span(Rep(u32))) Span(Rep(u32)) = span.build(
-  span.len(loads),
-  lambda (input: usize) Rep(u32) => input_of(given, input)[word_of(loads[input], at)],
-);
-
 # The buffer whose slot is push word `word`.
 buffer_of (given: Rep(Given), word: usize) Rep(Address(u32)) = field(given, "table")[field(given, "words")[word]];
 
@@ -114,21 +110,6 @@ word_of (view: View, at: Span(Rep(u32))) Rep(u32) = span.fold(
 #
 # What is stored
 #
-# The words that a step of no fold stores where `at` is, one after another:
-# a load alone is its word, and anything else the bits of a number worked
-# out.
-mapped (element: Value, words: Span(Rep(u32)), at: Span(Rep(u32))) Span(Rep(u32)) = (
-  parts = stored(element);
-  made = substituted(parts, words, at);
-  span.build(
-    span.len(parts),
-    lambda (index: usize) Rep(u32) => match (look(parts[index]).op) {
-      Op.Input { slot } => words[usize(slot)],
-      _ => rep(as_bits(made[index], ty_of(u32))),
-    },
-  )
-);
-
 # What a fold carries from one place along its axis to the next.
 Folded = struct { along: u32, so_far: f32 };
 
@@ -156,25 +137,38 @@ folded (state: State, fold: Folding, element: Fn (along: Rep(u32)) Rep(f32)) Aft
   )
 );
 
-# `roots` with each input the number whose bits are the word that its load
-# has, and its place along each axis where `at` is along it: each node made
-# again once, after those it is made of.
-substituted (roots: Span(Value), words: Span(Rep(u32)), at: Span(Rep(u32))) Span(Value) = (
+# The word that the input `input` reads where `at` says along each axis of
+# its view.
+Read = Fn (input: usize, at: Span(Rep(u32))) Rep(u32);
+
+# `roots` with each input the number whose bits are the word that `read`
+# gives of it where `at` is, or where its own inputs say, and its place along
+# each axis where `at` is along it: each node made again once, after those
+# it is made of.
+substituted (roots: Span(Value), read: Read, at: Span(Rep(u32))) Span(Value) = (
   order = ordered(roots);
   made = span.fold(
     span.build(span.len(order.nodes), lambda (index: usize) => index),
     span.alloc(span.len(order.nodes), roots[0]),
-    lambda (made: Span(Value), index: usize) => span.set(made, index, made_again(order.nodes[index], span.map(order.inputs[index], lambda (input: usize) => made[input]), words, at)),
+    lambda (made: Span(Value), index: usize) => span.set(made, index, made_again(order.nodes[index], span.map(order.inputs[index], lambda (input: usize) => made[input]), read, at)),
   );
   span.map(order.roots, lambda (root: usize) => made[root])
 );
 
-made_again (it: Node, inputs: Span(Value), words: Span(Rep(u32)), at: Span(Rep(u32))) Value = match (it.op) {
-  Op.Input { slot } => as_bits(words[usize(slot)].node, it.ty),
+made_again (it: Node, inputs: Span(Value), read: Read, at: Span(Rep(u32))) Value = match (it.op) {
+  Op.Input { slot } => as_bits(read(usize(slot), if (span.len(inputs) == 0) at else span.map(inputs, lambda (input: Value) Rep(u32) => rep(input))).node, it.ty),
   Op.Place { axis } => at[usize(axis)].node,
   _ => node(it.op, inputs, it.ty),
 };
 
 # The number of `ty` whose bits are those of `it`: `it` itself where it is
-# of `ty`.
-as_bits (it: Value, ty: Ty) Value = if (look(it).ty == ty) it else applied(Function.Bitcast { to = kind_of(ty) }, span.only(it), ty);
+# of `ty`, and what it was bitcast from where that is.
+as_bits (it: Value, ty: Ty) Value = (
+  whole = look(it);
+  if (whole.ty == ty)
+    it
+  else if (whole.op == Op.Apply { f = Function.Bitcast { to = kind_of(whole.ty) } } and look(whole.inputs[0]).ty == ty)
+    whole.inputs[0]
+  else
+    applied(Function.Bitcast { to = kind_of(ty) }, span.only(it), ty)
+);

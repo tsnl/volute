@@ -284,8 +284,9 @@ ordered (roots: Span(Value)) Order = (
 
 # What the values of `order` are, worked out on the host, each node once and
 # after what it is made of: a constant and a function as the table says, and
-# any other node as `given` says, such as an input.
-evaluated [E: Type] (order: Order, given: Fn (node: Node) {E} Known) {E} Span(Known) = (
+# any other node as `given` says of it and what its inputs are, such as an
+# input.
+evaluated [E: Type] (order: Order, given: Fn (node: Node, inputs: Span(Known)) {E} Known) {E} Span(Known) = (
   known = known_from(order, given, 0, span.alloc(span.len(order.nodes), Known.Number { kind = Kind.Bool, bits = 0 }));
   span.map(order.roots, lambda (at: usize) => known[at])
 );
@@ -513,7 +514,7 @@ ordering (so_far: Ordering, value: Value) Ordering =
   );
 
 # `known`, with the nodes of `order` from `at` on worked out.
-known_from [E: Type] (order: Order, given: Fn (node: Node) {E} Known, at: usize, known: Span(Known)) {E} Span(Known) =
+known_from [E: Type] (order: Order, given: Fn (node: Node, inputs: Span(Known)) {E} Known, at: usize, known: Span(Known)) {E} Span(Known) =
   if (at >= span.len(order.nodes))
     known
   else (
@@ -521,7 +522,7 @@ known_from [E: Type] (order: Order, given: Fn (node: Node) {E} Known, at: usize,
     known_from(order, given, at + 1, span.set(known, at, worked))
   );
 
-worked_at [E: Type] (it: Node, inputs: Span(Known), given: Fn (node: Node) {E} Known) {E} Known = match (it.op) {
+worked_at [E: Type] (it: Node, inputs: Span(Known), given: Fn (node: Node, inputs: Span(Known)) {E} Known) {E} Known = match (it.op) {
   Op.Constant { bits } => Known.Number { kind = kind_of(it.ty), bits = bits },
   Op.Apply { f } => worked_out(f, inputs),
   Op.Part { index } => parts_of(inputs[0])[index],
@@ -530,7 +531,7 @@ worked_at [E: Type] (it: Node, inputs: Span(Known), given: Fn (node: Node) {E} K
   Op.Composite => Known.Parts { parts = inputs },
   Op.Element => parts_of(inputs[0])[usize(bits_of(inputs[1]))],
   Op.Replaced => Known.Parts { parts = span.set(parts_of(inputs[0]), usize(bits_of(inputs[1])), inputs[2]) },
-  _ => given(it),
+  _ => given(it, inputs),
 };
 
 #

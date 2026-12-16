@@ -243,7 +243,7 @@ worked (f: Function, kind: Kind, words: Span(u64)) Known = worked_from(f, span.m
 
 worked_from (f: Function, inputs: Span(Known)) Known = shader.evaluated(
   shader.ordered(span.only(applied(f, inputs))),
-  lambda (it: Node) => match (it.op) {
+  lambda (it: Node, _: Span(Known)) => match (it.op) {
     Op.Input { slot } => inputs[usize(slot)],
     _ => trap(),
   },

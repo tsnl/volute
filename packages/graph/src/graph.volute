@@ -25,6 +25,8 @@ export {
   reshape,
   t,
   slice,
+  gather,
+  shifted,
   exp,
   log,
   sqrt,
@@ -54,8 +56,10 @@ export {
   softmax,
   sum_keepdim,
   max_keepdim,
+  min_keepdim,
   sum,
   max,
+  min,
   sum_all,
   mean_all,
   matmul,
@@ -133,10 +137,10 @@ carry [T: Type] (state: Flow(T), next: Flow(T)) Carry = (
 constant [T: Type] (values: Span(T), dims: Span(usize)) {Element(T)} Flow(T) = flow(node(Op.Const { values = tensor(values, dims).data }, span.empty(), dims, kind(T)));
 
 # `value` at the one place of a grid of no axes.
-number [T: Type] (value: T) {e: Element(T)} Flow(T) = flow(node(Op.Fill { bits = e.bits(value) }, span.empty(), span.empty(), kind(T)));
+number [T: Type] (value: T) {e: Element(T)} Flow(T) = flow(filled(e.bits(value), kind(T)));
 
 # Where each place of a grid of the shape `dims` is along `axis`.
-place (dims: Span(usize), axis: usize) Flow(u32) = if (axis >= span.len(dims)) trap() else flow(node(Op.Place { axis = axis }, span.empty(), dims, Kind.U32));
+place (dims: Span(usize), axis: usize) Flow(u32) = if (axis >= span.len(dims)) trap() else flow(place_of(dims, axis));
 
 # What `op` makes of `inputs`: `T`s in the shape `dims`.
 custom (T: Type, op: Custom, inputs: Span(Value), dims: Span(usize)) Flow(T) = flow(node(Op.Custom { op = op }, inputs, grid(T, dims), kind(T)));
@@ -159,6 +163,27 @@ field [T: Type] (F: Type, it: Flow(T), name: Text) Flow(F) = match (reflect.of(T
   ),
   _ => trap(),
 };
+
+# The numbers of `data` where `at` says, at each place of `at` stretched to
+# each other: the first of `at` is where along the first axis of the grid of
+# `data`, and so on. Each is read as an `i32` and clamped into its axis, so
+# that a place past either end reads the nearest; from an axis of no places,
+# every number is 0.
+gather [T: Type] (data: Flow(T), at: Span(Flow(u32))) Flow(T) = if (span.len(at) != span.len(shape(data))) trap() else flow(gathered(data.node, span.map(at, lambda (it: Flow(u32)) => it.node)));
+
+# `image` read `rows` rows down and `columns` columns right of each place,
+# clamped into it: a gather at a fixed offset along the last two axes of its
+# grid.
+shifted [T: Type] (image: Flow(T), rows: i32, columns: i32) Flow(T) = (
+  dims = shape(image);
+  axes = span.len(dims);
+  if (axes < 2)
+    trap()
+  else (
+    by = span.appended(span.alloc(axes - 2, the(i32, 0)), array.span([rows, columns]));
+    flow(gathered(image.node, span.build(axes, lambda (axis: usize) => if (by[axis] == 0) place_of(dims, axis) else place_of(dims, axis) + filled(u32(by[axis]), Kind.U32))))
+  )
+);
 
 # The same numbers in another shape, of as many.
 reshape [T: Type] (it: Flow(T), dims: Span(usize)) Flow(T) = flow(reshaped(it.node, grid(T, dims)));
@@ -255,10 +280,14 @@ sum_keepdim [T: Type] (it: Flow(T), axis: usize) Flow(T) = flow(folded(Folder.Su
 
 max_keepdim [T: Type] (it: Flow(T), axis: usize) Flow(T) = flow(folded(Folder.Max, it.node, grid_axis(it, axis)));
 
+min_keepdim [T: Type] (it: Flow(T), axis: usize) Flow(T) = flow(folded(Folder.Min, it.node, grid_axis(it, axis)));
+
 # The sum along `axis`, without the axis.
 sum [T: Type] (it: Flow(T), axis: usize) Flow(T) = reshape(sum_keepdim(it, axis), without_axis(shape(it), axis));
 
 max [T: Type] (it: Flow(T), axis: usize) Flow(T) = reshape(max_keepdim(it, axis), without_axis(shape(it), axis));
+
+min [T: Type] (it: Flow(T), axis: usize) Flow(T) = reshape(min_keepdim(it, axis), without_axis(shape(it), axis));
 
 # The sum of every number, as one number.
 sum_all [T: Type] (it: Flow(T)) Flow(f32) = flow(reshaped(folded(Folder.Sum, reshaped(it.node, span.only(numel(look(it.node).shape))), 0), span.empty()));
@@ -492,6 +521,9 @@ Op = enum {
   Place { axis: usize },
   # A function of numbers, of each place of inputs of one shape.
   Map { f: Function },
+  # The numbers of the first input where the others say, a place in it along
+  # each of its axes.
+  Gather,
   # Every number along `axis` folded into one.
   Reduce { f: Folder, axis: usize },
   # The numbers of the inputs, one of each at each place, as the last axis.
@@ -590,25 +622,61 @@ pushed (op: Op, dims: Span(usize), done: Map(Value, Value), it: Value) Pushed = 
   whole = look(it);
   match (whole.op) {
     Op.Fill => Pushed { done = done, it = node(whole.op, span.empty(), dims, whole.kind) },
-    Op.Map => match (map.get(done, it)) {
-      Option(Value).Some { value } => Pushed { done = done, it = value },
-      Option(Value).None => match (span.fold(
-        whole.inputs,
-        Pushing { done = done, inputs = list.empty(Value) },
-        lambda (so_far: Pushing, input: Value) => match (so_far) {
-          Pushing { done = before, inputs } => (
-            one = pushed(op, dims, before, input);
-            Pushing { done = one.done, inputs = list.cons(one.it, inputs) }
-          ),
-        },
-      )) {
-        Pushing { done = after, inputs } => (
-          made = node(whole.op, list.to_span(list.reversed(inputs)), dims, whole.kind);
-          Pushed { done = map.put(after, it, made), it = made }
+    Op.Place { axis } => Pushed { done = done, it = placed(op, it, axis, dims) },
+    Op.Map => remade(op, dims, done, it, 0),
+    # A gather's data stays where it is: what is placed otherwise is where
+    # the gather reads it.
+    Op.Gather => remade(op, dims, done, it, 1),
+    _ => Pushed { done = done, it = node(op, span.only(it), dims, whole.kind) },
+  }
+);
+
+# `it` made again of its inputs from `first` on placed so, and of those
+# before as they are: once, by what it was.
+remade (op: Op, dims: Span(usize), done: Map(Value, Value), it: Value, first: usize) Pushed = match (map.get(done, it)) {
+  Option(Value).Some { value } => Pushed { done = done, it = value },
+  Option(Value).None => (
+    whole = look(it);
+    match (span.fold(
+      span.subspan(whole.inputs, first, span.len(whole.inputs) - first),
+      Pushing { done = done, inputs = list.reversed(list.of(span.subspan(whole.inputs, 0, first))) },
+      lambda (so_far: Pushing, input: Value) => match (so_far) {
+        Pushing { done = before, inputs } => (
+          one = pushed(op, dims, before, input);
+          Pushing { done = one.done, inputs = list.cons(one.it, inputs) }
         ),
       },
-    },
-    _ => Pushed { done = done, it = node(op, span.only(it), dims, whole.kind) },
+    )) {
+      Pushing { done = after, inputs } => (
+        made = node(whole.op, list.to_span(list.reversed(inputs)), dims, whole.kind);
+        Pushed { done = map.put(after, it, made), it = made }
+      ),
+    }
+  ),
+};
+
+# Where each place is along `axis` of the grid of `it`, placed otherwise by
+# `op` in the shape `dims`: where it is along an axis of the new grid, a
+# slice's start more, and 0 along an axis of extent 1. A reshape keeps it
+# where the axes up to `axis` are as they were, and is a view of it
+# elsewhere.
+placed (op: Op, it: Value, axis: usize, dims: Span(usize)) Value = (
+  was = look(it).shape;
+  if (was[axis] == 1)
+    node(Op.Fill { bits = 0 }, span.empty(), dims, Kind.U32)
+  else match (op) {
+    Op.Slice { axis = along, start } => if (along == axis and start > 0) place_of(dims, axis) + filled(u32(start), Kind.U32) else place_of(dims, axis),
+    Op.Transpose { first, second } => place_of(
+      dims,
+      if (axis == first)
+        second
+      else if (axis == second)
+        first
+      else
+        axis,
+    ),
+    Op.Broadcast => place_of(dims, axis + span.len(dims) - span.len(was)),
+    _ => if (axis < span.len(dims) and span.subspan(dims, 0, axis + 1) == span.subspan(was, 0, axis + 1)) place_of(dims, axis) else node(op, span.only(it), dims, Kind.U32),
   }
 );
 
@@ -635,8 +703,46 @@ as_kind (it: Value, kind: Kind) Value = (
     Op.Fill => node(whole.op, span.empty(), whole.shape, kind),
     Op.Map => mapped(Function.Bitcast { to = shader_kind(kind) }, it),
     Op.Place => mapped(Function.Bitcast { to = shader_kind(kind) }, it),
+    Op.Gather => node(Op.Gather, span.set(whole.inputs, 0, as_kind(whole.inputs[0], kind)), whole.shape, kind),
     _ => node(Op.Cast, span.only(it), whole.shape, kind),
   }
+);
+
+# The number of `kind` whose bits are `bits`, at the one place of a grid of no
+# axes.
+filled (bits: u32, kind: Kind) Value = node(Op.Fill { bits = bits }, span.empty(), span.empty(), kind);
+
+# Where each place of a grid of the shape `dims` is along `axis`.
+place_of (dims: Span(usize), axis: usize) Value = node(Op.Place { axis = axis }, span.empty(), dims, Kind.U32);
+
+# `data`, whose grid has an axis for each value of `at`, at the places `at`
+# says, stretched to each other, each read as an `i32` and clamped into its
+# axis; and along the axes of the numbers of each place, where the place is.
+# From an axis of no places, every number is 0, found here.
+gathered (data: Value, at: Span(Value)) Value = (
+  whole = look(data);
+  axes = span.len(at);
+  inside = span.subspan(whole.shape, axes, span.len(whole.shape) - axes);
+  grid = shape_of_all(at);
+  dims = span.appended(grid, inside);
+  if (span.any(at, lambda (it: Value) => look(it).kind != Kind.U32))
+    trap()
+  else if (span.contains(span.subspan(whole.shape, 0, axes), 0))
+    node(Op.Fill { bits = 0 }, span.empty(), dims, whole.kind)
+  else (
+    ones = span.alloc(span.len(inside), the(usize, 1));
+    places = span.build(axes, lambda (axis: usize) => stretched(reshaped(clamped(at[axis], whole.shape[axis]), span.appended(look(at[axis]).shape, ones)), dims));
+    own = span.build(span.len(inside), lambda (axis: usize) => place_of(dims, span.len(grid) + axis));
+    node(Op.Gather, span.appended(span.only(data), span.appended(places, own)), dims, whole.kind)
+  )
+);
+
+# Each number of `at`, read as an `i32`, clamped into an axis of `extent`
+# places.
+clamped (at: Value, extent: usize) Value = mapped_with(
+  Function.Min,
+  mapped(Function.Bitcast { to = shader.Kind.U32 }, mapped_with(Function.Max, mapped(Function.Bitcast { to = shader.Kind.I32 }, at), filled(0, Kind.I32))),
+  filled(u32(extent - 1), Kind.U32),
 );
 
 # `value` at every place of the shape of `it`.
@@ -680,6 +786,7 @@ key (op: Op) u64 = match (op) {
   Op.Cast => 12,
   Op.Pack => 13,
   Op.State { slot } => hash.mix(14, u64(slot)),
+  Op.Gather => 15,
   Op.Custom { op } => hash.mix(10, hash.of_bytes(op.name.bytes)),
 };
 
@@ -693,7 +800,7 @@ data_hash (values: Data) u64 = match (values) {
 # Functions of numbers
 #
 derive(Eq)
-Folder = enum { Sum, Max };
+Folder = enum { Sum, Max, Min };
 
 # How much each input of `f`, a function of `shader`'s table, changes what
 # it gives, `out`, of `f32`s, whose slope is `adjoint`: a value of the graph
@@ -738,19 +845,18 @@ fold_of (f: Folder) Fold = match (f) {
     step = Function.Add,
     slope = lambda (input: Value, _: Value, adjoint: Value, _: usize) => stretched(adjoint, look(input).shape),
   },
-  # The slope of a greatest number goes to it, shared among those that tie.
-  Folder.Max => Fold {
-    name = "max",
-    start = math.f32_of_bits(4286578688),
-    step = Function.Max,
-    slope = lambda (input: Value, out: Value, adjoint: Value, axis: usize) => (
-      dims = look(input).shape;
-      greatest = mapped(Function.Convert { to = shader.Kind.F32 }, mapped_with(Function.Eq, input, stretched(out, dims)));
-      share = greatest / stretched(folded(Folder.Sum, greatest, axis), dims);
-      stretched(adjoint, dims) * share
-    ),
-  },
+  Folder.Max => Fold { name = "max", start = math.f32_of_bits(4286578688), step = Function.Max, slope = shared },
+  Folder.Min => Fold { name = "min", start = math.f32_of_bits(2139095040), step = Function.Min, slope = shared },
 };
+
+# The slope of a greatest or a least number goes to it, shared among those
+# that tie.
+shared (input: Value, out: Value, adjoint: Value, axis: usize) Value = (
+  dims = look(input).shape;
+  taken = mapped(Function.Convert { to = shader.Kind.F32 }, mapped_with(Function.Eq, input, stretched(out, dims)));
+  share = taken / stretched(folded(Folder.Sum, taken, axis), dims);
+  stretched(adjoint, dims) * share
+);
 
 # The slopes of a choice's `yes` and `no`: all of `adjoint` to `yes` where
 # `condition` is not 0, and to `no` elsewhere.
