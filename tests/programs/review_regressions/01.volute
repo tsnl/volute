@@ -79,11 +79,11 @@ main () {IO} = (
   expect(text.len(program.shown(lowered)) > 0);
   in_x = span.only(graph.tensor(span.only(the(f32, 1.0)), span.empty()));
   expect(item(d, in_x) == 1073741824.0 and item(grad(d, sx), in_x) == 1073741824.0);
-  # 4. A greatest number of what is no number is none, and a sum of no
-  # numbers is 0.
+  # 4. A greatest number passes over what is no number, as `max` of the
+  # greatest so far and a NaN gives the first, and a sum of no numbers is 0.
   nan = the(f32, 0.0) / 0.0;
   nan_max = item(graph.sum_all(graph.max_keepdim(graph.constant(array.span([the(f32, 1.0), nan, 2.0]), span.only(the(usize, 3))), 0)), span.empty());
-  expect(nan_max != nan_max);
+  expect(nan_max == 2.0);
   expect(item(graph.sum_all(graph.constant(the(Span(f32), span.empty()), array.span([the(usize, 0), 3]))), span.empty()) == 0.0);
   # 5. Nested `task.run` inside helper + forced unwind drops caller's live `Guard`.
   task.run(task.start(outer_work, task.default_stack_size));

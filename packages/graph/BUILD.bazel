@@ -1,4 +1,4 @@
-load("//bazel:defs.bzl", "volute_binary", "volute_library")
+load("//bazel:defs.bzl", "volute_binary", "volute_library", "volute_test")
 
 filegroup(
     name = "sources",
@@ -12,6 +12,7 @@ volute_library(
     name = "graph",
     srcs = glob(["src/**/*.volute"]),
     visibility = ["//visibility:public"],
+    deps = ["//packages/shader"],
 )
 
 # `bazelisk run //packages/graph:demo` differentiates a small network and
@@ -19,5 +20,14 @@ volute_library(
 volute_binary(
     name = "demo",
     src = "app/demo.volute",
+    deps = [":graph"],
+)
+
+# A map's and a fold's programs as text, their elements as `shader` writes
+# them: what is known folded, and what is made twice made once.
+volute_test(
+    name = "elements_test",
+    src = "elements.volute",
+    out = "elements.out",
     deps = [":graph"],
 )

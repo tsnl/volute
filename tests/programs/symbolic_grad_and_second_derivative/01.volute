@@ -21,8 +21,9 @@ main () {IO} = (
   d2f = grad(graph.sum_all(df), x);
   at = graph.tensor(array.span([the(f32, -2.0), 0.5, 3.0]), three);
   print(fmt("{} / {} / {}\n", shown(f, at), shown(df, at), shown(d2f, at)));
-  # The slope that `sum_all` passes back is 1 at each place: a number in the
-  # step that uses it, with no buffer or step of its own.
+  # The slope that `sum_all` passes back is 1 at each place: a number with no
+  # buffer or step of its own, which the step that multiplies x by it folds
+  # away.
   print(fmt("{}\n", program.shown(program.of(span.only(grad(graph.sum_all(x * x), x).node)))));
   # The slope of a greatest number is shared among those that tie.
   m = graph.param(f32, 0, array.span([the(usize, 4)]));
