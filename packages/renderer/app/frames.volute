@@ -1,0 +1,159 @@
+# The renderer's app: a frame of a glTF scene, drawn on a GPU from the
+# file's first camera, or from one that frames the scene, written as a PNG.
+# So far a frame is what each pixel's ray meets: its albedo, and what it
+# gives off, which is the sky's where it meets nothing.
+#
+#   frames SCENE PICTURE [WIDTH HEIGHT]
+#
+# A picture is 256 by 256 where no size is given.
+
+import {
+  gltf
+  gltf { Model }
+  graph
+  graph.program
+  graph_vulkan
+  images
+  images { Image }
+  renderer
+  renderer { Scene, Settings, Camera }
+  std.fs { Files, on_disk }
+  std.math
+  std.option
+  std.process
+  std.span
+  std.text
+}
+
+main () {IO} = (
+  given = process.arguments();
+  if (span.len(given) != 3 and span.len(given) != 5) stopped("usage: frames SCENE PICTURE [WIDTH HEIGHT]") else on_disk(lambda () => drawn(given[1], given[2], settings_of(span.subspan(given, 3, span.len(given) - 3))))
+);
+
+# The frame of the scene in the file at `path`, written to `picture`.
+drawn (path: Text, picture: Text, settings: Settings) {IO, Files} = (
+  model = or_stopped(gltf.read(path));
+  it = renderer.scene(model, sky);
+  gpu = graph_vulkan.open();
+  pipelines = or_stopped(graph_vulkan.pipelines(gpu));
+  operators = renderer.operators(it.sides, or_stopped(renderer.textures(gpu, pipelines, it)));
+  compiled = or_stopped(graph_vulkan.compile(gpu, pipelines, program.of(span.only(renderer.albedo_frame(it, settings).node)), operators));
+  words = graph.words_of(or_stopped(graph_vulkan.run(compiled, span.only(renderer.camera_numbers(camera_of(model, it, settings)))))[0].data);
+  or_stopped(
+    images.write(
+      picture,
+      Image(u8) { width = settings.width, height = settings.height, channels = 4, samples = span.build(4 * span.len(words), lambda (at: usize) => u8(words[at / 4] >> u32(8 * (at % 4)) & 255)) },
+      images.Format.Png,
+    ),
+  )
+);
+
+# What is seen where nothing is met.
+sky = [the(f32, 0.35), 0.45, 0.6];
+
+# A frame `size` pixels wide and high, or 256 by 256.
+settings_of (size: Span(Text)) Settings = Settings {
+  width = if (span.len(size) == 0) 256 else number_of(size[0]),
+  height = if (span.len(size) == 0) 256 else number_of(size[1]),
+  bounces = 0,
+  exposure = 1.0,
+};
+
+number_of (it: Text) usize = usize(option.unwrap(text.parse_int(it)));
+
+#
+# Cameras
+#
+# The model's first camera, or one that frames the scene.
+camera_of (model: Model, it: Scene, settings: Settings) Camera = if (span.len(model.cameras) > 0) from_file(model.cameras[0], settings) else framing(it, settings);
+
+# A camera of glTF, which looks along its -z with its y up.
+from_file (it: gltf.Camera, settings: Settings) Camera = (
+  world = it.world;
+  eye = [world[12], world[13], world[14]];
+  renderer.camera(eye, [eye[0] - world[8], eye[1] - world[9], eye[2] - world[10]], [world[4], world[5], world[6]], it.yfov, settings)
+);
+
+# A camera that looks at the middle of the box around the scene's vertices
+# from above it, to its front and right, as near as it can be and see all
+# of the sphere around the box.
+framing (it: Scene, settings: Settings) Camera = (
+  positions = span.map(it.vertices, lambda (vertex: renderer.Vertex) => vertex.position);
+  low = span.fold(positions, [infinity, infinity, infinity], lambda (so_far: Vec3, at: Vec3) => each_axis(lambda (axis: usize) => math.min(so_far[axis], at[axis])));
+  high = span.fold(positions, [-infinity, -infinity, -infinity], lambda (so_far: Vec3, at: Vec3) => each_axis(lambda (axis: usize) => math.max(so_far[axis], at[axis])));
+  middle = each_axis(lambda (axis: usize) => (low[axis] + high[axis]) * 0.5);
+  radius = 0.5 * math.sqrtf(squared(high[0] - low[0]) + squared(high[1] - low[1]) + squared(high[2] - low[2]));
+  tan_half = math.sinf(yfov * 0.5) / math.cosf(yfov * 0.5) * math.min(1.0, f32(settings.width) / f32(settings.height));
+  distance = radius * math.sqrtf(1.0 + squared(tan_half)) / tan_half;
+  renderer.camera(each_axis(lambda (axis: usize) => middle[axis] + away[axis] * distance), middle, [0.0, 1.0, 0.0], yfov, settings)
+);
+
+# How much a framing camera sees from the bottom of a frame to its top.
+yfov = the(f32, 0.7);
+
+# The way from the middle of the scene to a framing camera, of length 1.
+away = [the(f32, 0.5), 0.4, 0.7681146];
+
+Vec3 = Arr(f32, 3);
+
+each_axis (along: Fn (axis: usize) f32) Vec3 = [along(0), along(1), along(2)];
+
+squared [T: Type] (x: T) {Mul(T, T, T)} T = x * x;
+
+infinity = the(f32, 1.0 / 0.0);
+
+#
+# The app's test
+#
+# The app, run with the test's arguments, which draw BoxTextured at 64 by 64,
+# and then what its picture shows at chosen pixels, each the nearest of the
+# sky and the colours of the logo on the box's faces.
+checked () {IO} = (
+  main();
+  picture = or_stopped(on_disk(lambda () => images.read(process.arguments()[2])));
+  print(fmt("{} by {}\n", picture.width, picture.height));
+  span.each(array.span(chosen), lambda (it: Chosen) {IO} => print(fmt("{}: {}\n", it.what, nearest(picture, it).name)))
+);
+
+Chosen = struct { what: Text, x: usize, y: usize };
+
+chosen = [
+  Chosen { what = "a corner", x = 0, y = 0 },
+  Chosen { what = "the front's top left", x = 8, y = 21 },
+  Chosen { what = "the front's middle", x = 20, y = 28 },
+  Chosen { what = "the front's bottom", x = 22, y = 50 },
+];
+
+# A colour in 8-bit sRGB.
+Named = struct { name: Text, colour: Arr(i32, 3) };
+
+named = [
+  Named { name = "the sky", colour = [160, 179, 203] },
+  Named { name = "the logo's grey", colour = [220, 220, 220] },
+  Named { name = "the logo's blue", colour = [108, 173, 223] },
+  Named { name = "the logo's green", colour = [90, 134, 41] },
+];
+
+nearest (picture: Image(u8), pixel: Chosen) Named = (
+  at = picture.channels * (picture.width * pixel.y + pixel.x);
+  distance = lambda (it: Named) => span.fold(
+    span.build(3, lambda (channel: usize) => channel),
+    the(i32, 0),
+    lambda (so_far: i32, channel: usize) => so_far + squared(i32(picture.samples[at + channel]) - it.colour[channel]),
+  );
+  span.fold(array.span(named), named[0], lambda (so_far: Named, it: Named) => if (distance(it) < distance(so_far)) it else so_far)
+);
+
+#
+# Stopping
+#
+or_stopped [T: Type] (it: Result(T, Text)) {IO} T = match (it) {
+  Result(T, Text).Ok { value } => value,
+  Result(T, Text).Err { error } => stopped(error),
+};
+
+# The program stopped, saying why.
+stopped (why: Text) {IO} never = (
+  print(fmt("frames: {}\n", why));
+  trap()
+);
