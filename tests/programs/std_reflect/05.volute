@@ -1,0 +1,11 @@
+# Only a number or `bool`, or an array or a struct of them, has bytes that
+# `reflect.bytes_of` gives: a `Text` holds a span.
+
+import {
+  std.reflect
+  std.span
+}
+
+Named = struct { name: Text, id: u32 };
+
+main () {IO} = print(fmt("{}\n", span.len(reflect.bytes_of(Named { name = "first", id = 1 }))));

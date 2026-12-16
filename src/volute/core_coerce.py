@@ -35,7 +35,6 @@ from .core_demand import (
     Binder,
     LetBinder,
     contains_function,
-    context_leaves,
     is_never,
     run_eval,
 )
@@ -174,84 +173,94 @@ class Coercer:
         ctx: Context,
         loc: Loc,
     ) -> Term:
-        """Match two function types, inferring open context metas `?E` and
-        wrapping `term` when `actual` needs fewer or differently ordered
-        implicits than `expected` provides."""
+        """Match two function types, wrapping `term` when `actual` needs
+        fewer or differently ordered implicits than `expected` provides.
+        Where `expected`'s implicits end in an open context meta `?E`, the
+        wrapping waits until the call has said all it says of them."""
+        wraps = self.unify_function_non_context(actual, expected, loc)
+        _, exp_ctx = self.contexts(actual, expected, loc)
+        open_meta = find_open_context_meta(exp_ctx, self.search.accums)
+        if open_meta is None:
+            return self.coerce_function(wraps(term), actual, expected, ctx, loc)
+        coercion_meta = Meta("$coerce", expected)
+        self.search.accums[open_meta].coercions.append(
+            PendingCoercion(coercion_meta, wraps(term), actual, expected, ctx, loc)
+        )
+        return MetaTerm(coercion_meta)
+
+    def unprovided(self, coercion: PendingCoercion, open_meta: Meta) -> list[Value]:
+        """The implicits that `coercion`'s function needs and that the known
+        implicits it is given do not provide: what `open_meta` stands for.
+        A known implicit provides one as it is, or else by inferring what
+        it does not yet say. Two that one known implicit would provide by
+        inferring split the implicits two ways."""
+        loc = coercion.loc
+        act_ctx, exp_ctx = self.contexts(coercion.actual, coercion.expected, loc)
+        known = context_leaves_without_meta(exp_ctx, open_meta)
+        needed = context_leaves_without_meta(act_ctx, open_meta)
+        givers = [self.giver(known, leaf, loc) for leaf in needed]
+        inferred = [
+            (giver[0], leaf)
+            for leaf, giver in zip(needed, givers, strict=True)
+            if giver is not None and giver[1]
+        ]
+        for index, leaf in inferred:
+            for other_index, other in inferred:
+                if other_index == index and unify(other, leaf) is not Verdict.EQUAL:
+                    raise UserError(
+                        loc,
+                        "cannot-infer",
+                        f"nothing here says whether {describe(known[index])} is"
+                        f" {describe(leaf)} or {describe(other)}",
+                    )
+        return [
+            leaf for leaf, giver in zip(needed, givers, strict=True) if giver is None
+        ]
+
+    def giver(
+        self, known: list[Value], needed: Value, loc: Loc
+    ) -> tuple[int, bool] | None:
+        """The index of the known implicit that provides `needed`, and
+        whether it does so only by inferring: one that provides it as it is
+        comes first."""
+        fits = [
+            (index, inferred)
+            for index, leaf in enumerate(known)
+            if (inferred := self.inferring(leaf, needed, loc)) is not None
+        ]
+        return min(fits, key=lambda fit: fit[1], default=None)
+
+    def inferring(self, given: Value, needed: Value, loc: Loc) -> bool | None:
+        """Whether `given`, or an instance it holds, provides `needed` only
+        by inferring an unknown; nothing where it does not provide it."""
+        given = force(given)
+        if isinstance(given, MetaValue) and given.meta in self.search.accums:
+            return None
+        offers = (
+            [made for _, _, made in self.search.offered(given, None, loc)]
+            if isinstance(given, DataValue)
+            else [given]
+        )
+        for offer in offers:
+            mark = self.search.mark()
+            fits = self.search.unify(offer, needed, loc) is Verdict.EQUAL
+            inferred = self.search.mark() != mark
+            self.search.undo(mark)
+            if fits:
+                return inferred
+        return None
+
+    def contexts(
+        self, actual: PiValue, expected: PiValue, loc: Loc
+    ) -> tuple[Value, Value]:
+        """The implicits of two function types whose other parameters are
+        the same."""
         act_regular, act_impl = split_params(actual.node.params)
         exp_regular, exp_impl = split_params(expected.node.params)
-        if (
-            len(act_regular) != len(exp_regular)
-            or actual.node.has_round_pack != expected.node.has_round_pack
-        ):
-            raise UserError(
-                loc,
-                "type-mismatch",
-                f"expected {describe(expected)}, found {describe(actual)}",
-            )
-        wraps = self.unify_function_non_context(actual, expected, loc)
-        env_act, env_exp = actual.env, expected.env
-        for ap, ep in zip(act_regular, exp_regular, strict=True):
-            pt = run_eval(
-                lambda ap=ap, env_act=env_act: evaluate(ap.type, env_act), loc
-            )
-            var = NVar(Name(ap.name.text), pending=not is_type_former(pt))
-            env_act = bind(env_act, ap.name, var)
-            env_exp = bind(env_exp, ep.name, var)
-        act_ctx = (
-            run_eval(lambda: evaluate(act_impl.type, env_act), loc)
-            if act_impl is not None
-            else UNIT
+        _, env_act, env_exp = self.open_paired_params(
+            act_regular, actual.env, exp_regular, expected.env, loc, "$c"
         )
-        exp_ctx = (
-            run_eval(lambda: evaluate(exp_impl.type, env_exp), loc)
-            if exp_impl is not None
-            else UNIT
-        )
-        open_meta = find_open_context_meta(exp_ctx, self.search.accums)
-        if open_meta is not None:
-            accum = self.search.accums[open_meta]
-            known_exp = context_leaves_without_meta(exp_ctx, open_meta)
-            for act_leaf in context_leaves(act_ctx):
-                if isinstance(act_leaf, MetaValue) and act_leaf.meta is open_meta:
-                    continue
-                # Check if `known_exp` alone already provides `act_leaf`.
-                if self.known_context_provides(known_exp, act_leaf, loc):
-                    continue
-                if not any(
-                    unify(act_leaf, existing) is Verdict.EQUAL
-                    for existing in accum.items
-                ):
-                    accum.items.append(act_leaf)
-            coercion_meta = Meta("$coerce", expected)
-            accum.coercions.append(
-                PendingCoercion(coercion_meta, wraps(term), actual, expected, ctx, loc)
-            )
-            return MetaTerm(coercion_meta)
-        return self.coerce_function(wraps(term), actual, expected, ctx, loc)
-
-    def known_context_provides(
-        self, known_exp: list[Value], needed: Value, loc: Loc
-    ) -> bool:
-        for leaf in known_exp:
-            forced_leaf = force(leaf)
-            if (
-                isinstance(forced_leaf, MetaValue)
-                and forced_leaf.meta in self.search.accums
-            ):
-                continue
-            mark = self.search.mark()
-            if self.search.unify(forced_leaf, needed, loc) is Verdict.EQUAL:
-                self.search.undo(mark)
-                return True
-            self.search.undo(mark)
-            if isinstance(forced_leaf, DataValue):
-                for _, _, made in self.search.offered(forced_leaf, None, loc):
-                    mark = self.search.mark()
-                    if self.search.unify(made, needed, loc) is Verdict.EQUAL:
-                        self.search.undo(mark)
-                        return True
-                    self.search.undo(mark)
-        return False
+        return implicits(act_impl, env_act, loc), implicits(exp_impl, env_exp, loc)
 
     def unify_function_non_context(
         self, actual: PiValue, expected: PiValue, loc: Loc
@@ -312,16 +321,8 @@ class Coercer:
         regular_params, env_act, env_exp = self.open_paired_params(
             act_regular, actual.env, exp_regular, expected.env, loc, "$c"
         )
-        act_ctx = (
-            run_eval(lambda: evaluate(act_impl.type, env_act), loc)
-            if act_impl is not None
-            else UNIT
-        )
-        exp_ctx = (
-            run_eval(lambda: evaluate(exp_impl.type, env_exp), loc)
-            if exp_impl is not None
-            else UNIT
-        )
+        act_ctx = implicits(act_impl, env_act, loc)
+        exp_ctx = implicits(exp_impl, env_exp, loc)
         mark = self.search.mark()
         if self.search.unify(act_ctx, exp_ctx, loc) is Verdict.EQUAL:
             return term
@@ -513,6 +514,13 @@ def compose(wraps: list[Wrap]) -> Wrap:
         return term
 
     return wrap
+
+
+def implicits(impl: Param | None, env: Env, loc: Loc) -> Value:
+    """The type of what a function's curly pack takes: `Pure` where it has none."""
+    if impl is None:
+        return UNIT
+    return run_eval(lambda: evaluate(impl.type, env), loc)
 
 
 def bind_wrapper_context(ctx: Context, ctx_type: Value) -> tuple[Param, NVar, Context]:

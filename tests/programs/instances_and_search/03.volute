@@ -1,0 +1,27 @@
+# A local instance may hold what only the running program makes, though it
+# is made of what is known while compiling; and a function that takes one
+# may install another, made of the one it takes.
+
+import {
+  std.span
+}
+
+Node = struct { op: u32, inputs: Span(Value) };
+
+Value = struct { held: Arc(Node) };
+
+node (op: u32, inputs: Span(Value)) Value = Value { held = arc.new(Node { op = op, inputs = inputs }) };
+
+Scope = struct { here: Value };
+
+depth () {s: Scope} usize = span.len(arc.get(s.here.held).inputs);
+
+nested () {outer: Scope} usize = (
+  impl _ = Scope { here = node(2, span.only(outer.here)) };
+  depth()
+);
+
+main () {IO} = (
+  impl _ = Scope { here = node(1, span.empty()) };
+  print(fmt("{} {}\n", depth(), nested()))
+);

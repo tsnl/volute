@@ -1,0 +1,19 @@
+# Nothing says what `P` is but the inner action's implicits, which split two
+# ways: `Named(P)` could be `Named(f32)` or `Named(bool)`, `E` the other.
+
+Named (P: Type) = struct { name: Fn () u32, of: Phantom(P) };
+
+named (P: Type) {n: Named(P)} u32 = n.name();
+
+installed [P: Type, A: Type, E: Type] (index: u32, action: Fn () {E | Named(P)} A) {E} A = (
+  impl _ = Named(P) { name () = index, of = phantom };
+  action()
+);
+
+main () {IO} = (
+  both = installed(
+    the(u32, 0),
+    lambda () {Named(f32)} => installed(the(u32, 1), lambda () {Named(f32), Named(bool)} => fmt("f32 {} bool {}", named(f32), named(bool))),
+  );
+  print(fmt("{}\n", both))
+);

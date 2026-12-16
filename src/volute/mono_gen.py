@@ -627,7 +627,7 @@ class Body:
         try:
             return compute()
         except core.StaticTrap as error:
-            raise UserError(loc, "not-comptime", error.message) from None
+            raise UserError(loc, error.id, error.message) from None
         except core.SameFailed as error:
             raise UserError(
                 error.node.loc, "type-mismatch", same_failed(error.node, error.env)
@@ -1081,7 +1081,12 @@ class Body:
         env: core.Env,
     ) -> Residual:
         """An operator, intrinsic or extern applied. What can be worked out
-        from known operands is; a trap is left for the program to meet."""
+        from known operands is, and what is asked of a type must be; a trap
+        is left for the program to meet."""
+        if isinstance(primitive, core.Supplied) and (
+            primitive.name in core_nbe.TYPE_QUESTIONS
+        ):
+            return self.asked_of_type(primitive, before, arguments, env)
         signature = core_nbe.force(core_nbe.primitive_type(primitive))
         assert isinstance(signature, core.PiValue)
         _, passed, raw, result, _ = self.arguments(
@@ -1107,6 +1112,23 @@ class Body:
                 return Call(extern.name, passed, type_)
             case core.TypeFormer(name=name):
                 raise InternalError(f"{name} is a type, not a function")
+
+    def asked_of_type(
+        self,
+        question: core.Supplied,
+        before: tuple[core.Value, ...],
+        arguments: tuple[core.Term, ...],
+        env: core.Env,
+    ) -> core.Value:
+        """What is asked of a type, which only the compiler answers: what
+        is asked must be known while compiling."""
+        asked = (*before, *(core_nbe.evaluate(argument, env) for argument in arguments))
+        answer = core_nbe.apply_primitive(question, asked)
+        if isinstance(answer, core.NApp):
+            raise core.StaticTrap(
+                "what is asked of a type here must be known while compiling"
+            )
+        return answer
 
     def intrinsic(self, name: str, operands: tuple[Expr, ...], type_: Type) -> Expr:
         """An intrinsic on run-time operands. Scalar operator intrinsics lower

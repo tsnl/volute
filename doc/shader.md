@@ -7,7 +7,7 @@
 
 The same values serve `graph`: a step of a `graph` program is a per-place value of `shader`, and the renderer's passes are steps of a graph program. `doc/renderer.md` is the renderer built on both. Its §9 is the one stack of pull requests for both documents; the ids here (L1, S1a, G1b and the rest) are its rows.
 
-Nothing here is built. *Checked* means the code compiled and ran in a sketch ([Sketches](#sketches)), with the `graph` branch's compiler plus L1's patch (`index_of`, the `std.reflect` exports, the `core_search.fill` fix). Where a later decision changed a sketch's code, this document says so, and that code is not checked.
+Of this, only L1 is built: the language gaps 1 to 5 ([Language gaps](#language-gaps)) and `volute_error_test`. *Checked* means the code compiled and ran in a sketch ([Sketches](#sketches)), with the `graph` branch's compiler plus a first patch for L1 (`index_of`, the `std.reflect` exports, the `core_search.fill` fix). Where a later decision changed a sketch's code, this document says so, and that code is not checked.
 
 Staged code is written with combinators over today's `lambda (...) => ...`: a region is a lambda that `branch` or `loop` calls. A staged `if`, a loop form and shorter lambdas come later, in a language design of their own ([gap 7](#language-gaps)).
 
@@ -81,7 +81,7 @@ field [T: Type] (it: Rep(T), name: Text) Rep(FieldOf(T, name)) = rep(part_value(
 with [T: Type] (it: Rep(T), name: Text, value: Rep(FieldOf(T, name))) Rep(T) = ...;
 ```
 
-Mistakes are caught while compiling (checked): a wrong name gives `Sums has no field named inputs`, which L1 reports as `missing-field`; a field of the wrong type, `no instance of Compare(Rep(f32), Rep(u32))`. Beside them: `part(it, index)`; `x[i]` by a host `usize` or a `Rep(u32)`, checked as a buffer's is; `array_of`, `replaced`, `joined` (as GLSL's `vec4(position, 1.0)`), `single`, `zero(T)`, and `select(condition, yes, no)`, which works out both.
+Mistakes are caught while compiling (checked): a wrong name gives `missing-field`, `Sums has no field inputs` (L1's test `std_reflect/04`); a field of the wrong type, `no instance of Compare(Rep(f32), Rep(u32))`. Beside them: `part(it, index)`; `x[i]` by a host `usize` or a `Rep(u32)`, checked as a buffer's is; `array_of`, `replaced`, `joined` (as GLSL's `vec4(position, 1.0)`), `single`, `zero(T)`, and `select(condition, yes, no)`, which works out both.
 
 Code also asks `T`: the number's name in `reflect.of(T)` (`Info.Number { name }`) picks a product's tiles, since `reflect.kind_of` tells a number from an array or a struct but not `f16` from `bf16`; `reflect.size_of(P)` checks that push constants fit 256 bytes; and a tile's shape is in its type, so a misfit product is a type error (checked: `expected Rep(Tile(f32, 8, 8, Accumulated)), found Rep(Tile(f32, 8, 16, Accumulated))`).
 
@@ -139,12 +139,12 @@ A shader's state is a chain from its entry through every effect, and the schedul
 A derivative, a sample at the derivatives' level, a subgroup operation and a tile's multiply-add are pure but depend on which invocations run them, so each takes the state its region starts from, through the implicit `Scope`:
 
 ```volute
-Scope = struct { here: Fn () State };
+Scope = struct { here: State };
 
-ddx (x: Rep(f32)) {Derivatives, s: Scope} Rep(f32) = rep(node(Op.Derivative { axis = 0 }, array.span([x.node, s.here().node]), ty_of(f32)));
+ddx (x: Rep(f32)) {Derivatives, s: Scope} Rep(f32) = rep(node(Op.Derivative { axis = 0 }, array.span([x.node, s.here.node]), ty_of(f32)));
 ```
 
-`branch`, `loop` and each stage install a `Scope`. The scheduler works such an operation out in the region whose start it takes, before any branch or loop that uses it (checked: the workgroup sum's subgroup sums come before the branch that puts them). A load from an `Address` takes no state: nothing in the dispatch writes that buffer, so it is placed in each region that uses it.
+`branch`, `loop` and each stage install a `Scope` of the state their region starts from, which a region inside another makes from the `Scope` it is given (L1's test `instances_and_search/03`; the sketches held a function, `here: Fn () State`, until L1 made that work, [gap 4](#language-gaps)). The scheduler works such an operation out in the region whose start it takes, before any branch or loop that uses it (checked: the workgroup sum's subgroup sums come before the branch that puts them). A load from an `Address` takes no state: nothing in the dispatch writes that buffer, so it is placed in each region that uses it.
 
 ### Workgroup memory
 
@@ -201,7 +201,7 @@ Vertex = struct { index: u32, instance: u32 };
 Pixel = struct { position: Arr(f32, 4), primitive: u32, front: bool, sample: u32 };
 ```
 
-- **Push constants** `R` or `P`: a struct the host sends as `bytes_of(it)`, laid out by `std.reflect` on both sides; every step of a graph program is given `Given`.
+- **Push constants** `R` or `P`: a struct the host sends as `reflect.bytes_of(it)`, laid out by `std.reflect` on both sides; every step of a graph program is given `Given`.
 - **`Invocation`**, in compute. A workgroup is 2-D; a dispatch has three dimensions, its z a batch, which H3's products use. Past 65535 workgroups along x, graph's kernels take a 2-D grid of workgroups, as graph_vulkan does now. `index` counts x, then y.
 - **`Vertex`**: Vulkan's `VertexIndex`, which for a draw without indices starts at the draw's `firstVertex`, and `InstanceIndex`. The shader pulls its own attributes, so a pipeline has no vertex input state.
 - **A fragment's** state, its `V`, and a `Pixel`; a field never read is not declared, and reading `sample` makes the shader run per sample.
@@ -282,7 +282,7 @@ Each function is given the payload `sent`, so a ray cone or a random state trave
 
   A trace of kind `k` passes SBT offset `k`, stride 0 and miss index `k`, and `TerminateOnFirstHit` where its shading has `any`. Every instance has SBT offset 0. The table is the ray generation shader, the misses in kind order, then a hit group per kind. Only ray generation traces, so `maxPipelineRayRecursionDepth` is 1, and a path's bounces are a `loop`. Checked: two kinds; kind 0's any-hit is 12 nodes, its miss 1.
 
-`P` comes from the `Shading(P)` argument, never from an action's implicits, until L1 reports a row that splits two ways ([gap 5](#language-gaps)).
+`P` comes from the `Shading(P)` argument, never from an action's implicits: L1 reports a row that splits two ways only where the action writes its implicits ([gap 5](#language-gaps)).
 
 ## Specialization when the host runs
 
@@ -664,11 +664,11 @@ The hits raster, `surfaces`, the walk, the sort and the LBVH's passes are custom
 
 ## Language gaps
 
-1. **`std.reflect` does not export `part_of`, `count_of`, `part_name`, `offset_of` or `kind_of`.** Export them. L1.
-2. **Nothing finds a field's place by name while compiling.** An intrinsic `type_index_of`, folded in `core_nbe` as `type_part` is, exported as `reflect.index_of`; a missing name is `missing-field`, the kind carried by `StaticTrap`. L1.
-3. **Nothing gives a plain value's bytes.** `bytes_of [T] (it: T) Span(u8)`, for push constants. L1.
-4. **An instance field reducing to a primitive call with known arguments fails** (`span_empty cannot run while compiling`). `core_search.fill` catches `StaticTrap` beside `Incomplete`. L1. A local instance of a class built from the one its pack takes still fails (`a binding's value depends on itself`), so `Scope` holds a function, `here: Fn () State`.
-5. **An implicit row split two ways is chosen silently** (a sketch printed `f32 1 bool 1` for `f32 0 bool 1`). Report `cannot-infer`. L1, before any tracer.
+1. **`std.reflect` did not export `part_of`, `count_of`, `part_name`, `offset_of` or `kind_of`.** L1 exports them.
+2. **Nothing found a field's place by name while compiling.** L1 adds the intrinsic `type_index_of`, folded in `core_nbe` as `type_part` is and exported as `reflect.index_of`; a name or a part that a type lacks is `missing-field`, the kind that `StaticTrap` carries.
+3. **Nothing gave a plain value's bytes.** L1 adds `reflect.bytes_of [T] (it: T) Span(u8)`, for push constants: a number or `bool`, or an array or a struct of them, padding zero.
+4. **An instance field reducing to a primitive call with known arguments failed** (`span_empty cannot run while compiling`). In L1, `core_search.fill` catches `StaticTrap` beside `Incomplete`. A local instance of a class built from the one its pack takes failed too (`a binding's value depends on itself`): a binding whose value fails is now worked out again where it is next asked for, so `Scope` holds the state itself.
+5. **An implicit row split two ways was chosen silently** (a sketch printed `f32 1 bool 1` for `f32 0 bool 1`). L1 splits an action's row once its call has said all it says, and reports `cannot-infer` where the action writes its implicits and nothing else says how they split; an argument of type `P` does (`f32 0 bool 1`), and a closed row that cannot hold them is a `type-mismatch`. An action that writes none still takes them in the order its body uses them: the first `Named` it asks for is the one its own call installs (`f32 1 bool 0`, and `bool 1 f32 0` with the uses swapped). Later: report that too.
 6. **`<` and `==` give a `bool`.** Later: comparison classes with an output type.
 7. **`if` takes a `bool`, and Volute has no `while`.** A staged `if` is an overload of `if`; a staged loop is new syntax. Both wait, with `|x|` lambdas and `Fn |T: Type| T`, for a language design once staging works (doc/renderer.md §10.29). Its questions, from the user's notes: `||` as an empty parameter list, when `|` is bit-or and the separator of an implicit row (`{E | IO}`); where square and curly packs go in the short form; whether parameter types may be left out where the expected `Fn` type is known. Its work: the grammar in `tree-sitter-volute`, the elaborator, the formatter, a migration, and once the parser lands on `main`, `bazelisk run //editors/zed:pin_grammar` and a pull request with the new `rev`.
 8. **No `f16` or `bf16`.** The `halves` branch, ported onto the `core_*` stage layout (H1); shaders also need VK_KHR_shader_bfloat16 and the writer's `BFloat16KHR` (H2, H3).
@@ -697,7 +697,7 @@ The rows of doc/renderer.md §9 that build `shader`, interleaved with the render
 - S5, S6: ray queries and ray-tracing pipelines;
 - H1 to H3: `f16` and `bf16`, then cooperative matrices.
 
-After S6, no GLSL and no SPIR-V file is left in the repository or its documents. Later: the staged syntax, comparison classes, source locations, must-use, instance goals per copy, `size_of` while compiling, intersection and callable stages, SPIR-V functions, a two-level walk, storage images, quantized attributes, `DebugPrintf`, an on-disk `VkPipelineCache`.
+After S6, no GLSL and no SPIR-V file is left in the repository or its documents. Later: the staged syntax, comparison classes, source locations, must-use, instance goals per copy, `size_of` while compiling, rows split by use reported, intersection and callable stages, SPIR-V functions, a two-level walk, storage images, quantized attributes, `DebugPrintf`, an on-disk `VkPipelineCache`.
 
 ## Questions
 
@@ -741,4 +741,4 @@ The sketches are scratch on the machine this was written on, under `/tmp/claude-
 | `b_walk`, `vec_ops`, `hk_*`, `spv/*.spvasm` | `no instance of Named(type_part(T, index))`; vector operators; `expected _(f32), found f32`; `VUID-StandaloneSpirv-None-10684` and the `VariablePointers` error |
 | `p_chain1`, `p_chain2`, `scope_probe*` | gap 14; gap 4's two failures |
 
-The sketches that are meant to fail (the `e_*` errors, `tiles_wrong`, `staged_bad`, `caps_named`, `b_walk`, `hk_host`, nested `scope_probe`, the lambda form of `p_chain`) fail as listed; gaps 14 and 15 stay open after L1.
+The sketches that are meant to fail (the `e_*` errors, `tiles_wrong`, `staged_bad`, `caps_named`, `b_walk`, `hk_host`, nested `scope_probe`, the lambda form of `p_chain`) fail as listed with the patched compiler. With L1's, every `scope_probe` runs; gaps 14 and 15 stay open.

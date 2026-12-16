@@ -1,0 +1,22 @@
+# `std.reflect` answers what a type is made of, a part at a time, and finds
+# a field by its name while compiling: a type can name the type of a field.
+
+import {
+  std.reflect
+}
+
+Vertex = struct { position: Arr(f32, 3), color: Arr(u8, 4), id: u16 };
+
+FieldOf (T: Type, name: Text) Type = reflect.part_of(T, reflect.index_of(T, name));
+
+# The type of its `id` field, which `index_of` finds.
+id_of (it: Vertex) FieldOf(Vertex, "id") = it.id;
+
+main () {IO} = (
+  print(fmt("{} {} {}\n", reflect.index_of(Vertex, "position"), reflect.index_of(Vertex, "color"), reflect.index_of(Vertex, "id")));
+  print(fmt("{} {} {} {}\n", reflect.kind_of(u16), reflect.kind_of(Arr(f32, 3)), reflect.kind_of(Vertex), reflect.kind_of(Option(u32))));
+  print(fmt("{} {}\n", reflect.count_of(Vertex), reflect.count_of(Arr(f32, 3))));
+  print(fmt("{} at {}\n", Text { bytes = reflect.part_name(Vertex, 1) }, reflect.offset_of(Vertex, 1)));
+  print(fmt("{}\n", reflect.size_of(reflect.part_of(Vertex, 2))));
+  print(fmt("{}\n", id_of(Vertex { position = [0.0, 1.0, 2.0], color = [255, 0, 0, 255], id = 7 })))
+);

@@ -953,7 +953,35 @@ stride = reflect.size_of(Corner);
 ```
 
 The compiler says all of it. `of` is an ordinary function over a few
-intrinsics, and is compiled once for each type it is asked about.
+intrinsics, and is compiled once for each type it is asked about. The module
+exports them too, to ask of a type a part at a time:
+
+| Function | What it gives |
+| --- | --- |
+| `size_of(T)` | How many bytes a `T` takes |
+| `kind_of(T)` | 0 for a number or `bool`, 1 for an array, 2 for a struct, 3 for any other type |
+| `count_of(T)` | How many elements an array has, or fields a struct |
+| `part_of(T, index)` | The type of an array's elements, or of a struct's field at `index` |
+| `part_name(T, index)` | The name of a struct's field at `index`, a `Span(u8)` of UTF-8 |
+| `offset_of(T, index)` | How many bytes into a struct its field at `index` is |
+| `index_of(T, name)` | The index of a struct's field named `name` |
+
+What each is asked must be known while compiling. All but `size_of` and
+`offset_of` are worked out then too, so a type may be made of them, and a part
+or a name that a type lacks is a `missing-field` error:
+
+```volute
+FieldOf (T: Type, name: Text) Type = reflect.part_of(T, reflect.index_of(T, name));
+
+# A corner's `color`, an `Arr(f32, 3)`.
+color_of (corner: Corner) FieldOf(Corner, "color") = corner.color;
+```
+
+`reflect.bytes_of(it)` is a new `Span(u8)` of the bytes that `it` is in
+memory, as many as `size_of` says, for a host to hand a device as they are:
+each field is where `offset_of` says, and the padding is zero. `it` is a number
+or `bool`, or an array or a struct of them; any other value, which may hold a
+pointer, is an `invalid-conversion` error.
 
 ### Files: `std.fs`
 
@@ -1073,7 +1101,10 @@ module for each part of that work (`<stage>_*.py`):
   externs and to functions that never `await` need none.
 - `src/volute/cli.py` — `volute compile` writes the program's syntax tree
   (`.ast`), `.ll`, `_ffi.c`, and `.h`.
-- `bazel/defs.bzl` — `volute_library`, `volute_binary` and `volute_test`. Bazel
+- `bazel/defs.bzl` — `volute_library`, `volute_binary`, `volute_test`, and
+  `volute_error_test`, which compiles a program when the test runs and passes
+  where the compiler stops with the error it names, such as `missing-field`:
+  a program that a `volute_test` runs must compile, or the build fails. Bazel
   runs `volute compile` with its own Python, compiles the `.ll` with
   the C toolchain's clang and its flags (`-c opt` gives `-O2`), and links it
   with `_ffi.c`, the runtime (`//src/volute/runtime`) and the C libraries in

@@ -7,6 +7,7 @@ from .source import Loc
 
 __all__ = [
     "CompilerError",
+    "DiagnosticId",
     "InternalError",
     "UserError",
 ]

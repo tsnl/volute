@@ -1,5 +1,5 @@
 load("@rules_cc//cc:defs.bzl", "cc_library")
-load("//bazel:defs.bzl", "volute_test")
+load("//bazel:defs.bzl", "volute_error_test", "volute_test")
 
 filegroup(
     name = "sources",
@@ -77,6 +77,15 @@ ARGS = {
     ],
 }
 
+# A program that must not compile, by the error that the compiler stops it with.
+ERRORS = {
+    "effects/05": "cannot-infer",
+    "effects/06": "type-mismatch",
+    "std_reflect/04": "missing-field",
+    "std_reflect/05": "invalid-conversion",
+    "std_reflect/06": "missing-field",
+}
+
 # A program prints exactly its .out file and leaks nothing, or, without one,
 # fails.
 [
@@ -92,4 +101,16 @@ ARGS = {
         deps = DEPS.get(name, []),
     )
     for name in [src.removesuffix(".volute") for src in glob(["*/*.volute"])]
+    if name not in ERRORS
+]
+
+[
+    volute_error_test(
+        name = name,
+        src = name + ".volute",
+        error = error,
+        data = DATA.get(name, []),
+        deps = DEPS.get(name, []),
+    )
+    for name, error in ERRORS.items()
 ]

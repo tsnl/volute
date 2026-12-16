@@ -152,12 +152,15 @@ library (the prelude and `std`), and the packages listed in its `deps`:
 ### Bazel Build System & Tooling (`bazel/`, `third_party/`, `tools/`, `typings/`)
 
 -   `bazel/defs.bzl` — Starlark rules `volute_library` (`VoluteInfo` provider), `volute_binary`,
-    `volute_cc_library` (exposes `<name>_volute.h` to C callers), and `volute_test`; runs `volutec` and compiles the
-    emitted `.ll` with the hermetic clang toolchain (`-mllvm -optimize-regalloc`).
+    `volute_cc_library` (exposes `<name>_volute.h` to C callers), `volute_test`, and `volute_error_test` (compiles a
+    program when the test runs and passes where `volutec` stops with the diagnostic code it names); runs `volutec`
+    and compiles the emitted `.ll` with the hermetic clang toolchain (`-mllvm -optimize-regalloc`).
 -   `bazel/BUILD.bazel` — `//bazel:check`, `//bazel:format`, and the 5 platform `config_setting` targets.
 -   `bazel/lint.py` — workspace linter/formatter wrapper invoking `uv`, `ruff`, `basedpyright`, and `volute.formatter`.
 -   `bazel/run_program.py` — test harness behind `volute_test` that runs a program with the test's `args` and checks
     stdout, empty stderr, and exit code against a `.out` file (or `--fails`).
+-   `bazel/compile_error.py` — test harness behind `volute_error_test` that runs `volutec` in-process on the
+    command line the rule wrote and checks that it stops with `error[CODE]`.
 -   `MODULE.bazel`, `.bazelrc`, `.bazelversion`, `tools/bazel` (`bazel.bat`) — hermetic Bazel module configuration
     and NixOS/Windows shims.
 -   `third_party/` — Bazel `BUILD` overlays for `@vulkan_headers`, `@volk` and `@stb`.
@@ -173,7 +176,8 @@ library (the prelude and `std`), and the packages listed in its `deps`:
 -   `tests/test_backend.py` — end-to-end elaboration, specialization, ANF, LLVM IR, and ABI tests (4-way sharded).
 -   `tests/helpers.py`, `tests/fuzz.py` (`//tests:fuzz`) — shared test helpers and random program fuzzer.
 -   `tests/programs/` — end-to-end native `volute_test` programs covering language features, Perceus/TRMC, fibers,
-    packages, and C FFI (`counter.c`, `enum_abi.c`, `guard.c`, `host_ref.c`, `narrow_ints.c`).
+    packages, and C FFI (`counter.c`, `enum_abi.c`, `guard.c`, `host_ref.c`, `narrow_ints.c`), and the
+    `volute_error_test` programs listed in its `ERRORS`, each with the diagnostic code it must fail to compile with.
 -   `tests/c/` — C-to-Volute interop test (`caller.c` calling `volute_cc_library` target `quotient`).
 -   `examples/` — runnable tutorial programs (`hello_world`, `fibonacci`, `arrays_records`, `generics`, `shapes`,
     `traits`), each with a golden `.out` `volute_test`.

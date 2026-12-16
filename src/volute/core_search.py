@@ -25,6 +25,7 @@ from .core import (
     PrimValue,
     Project,
     Split,
+    StaticTrap,
     Term,
     Thunk,
     Value,
@@ -126,6 +127,15 @@ class ContextAccum:
     coercions: list[PendingCoercion] = field(default_factory=list)
     lookups: list[PendingLookup] = field(default_factory=list)
     finalized: bool = False
+
+    def include(self, item: Value) -> bool:
+        """Add `item` unless it is there already; whether it was added."""
+        added = not any(
+            unify(item, existing) is Verdict.EQUAL for existing in self.items
+        )
+        if added:
+            self.items.append(item)
+        return added
 
 
 @dataclass(frozen=True)
@@ -289,12 +299,7 @@ class InstanceSearcher:
             meta.assign(solution, meta_term)
             self.trail.append(meta)
         for accum, lookup in opens:
-            added = not any(
-                unify(lookup.needed, existing) is Verdict.EQUAL
-                for existing in accum.items
-            )
-            if added:
-                accum.items.append(lookup.needed)
+            added = accum.include(lookup.needed)
             accum.lookups.append(lookup)
             self.open_trail.append((accum, added, lookup))
         return term
@@ -371,12 +376,7 @@ class InstanceSearcher:
         """Accumulate `needed` into an open `?E` and return a placeholder term
         that `finalize_accums` resolves once `?E` is finalized."""
         needed = force(needed)
-        added = not any(
-            unify(needed, existing) is Verdict.EQUAL
-            for existing in open_ctx.accum.items
-        )
-        if added:
-            open_ctx.accum.items.append(needed)
+        added = open_ctx.accum.include(needed)
         meta = Meta(f"$open_{len(open_ctx.accum.lookups)}", needed)
         lookup = PendingLookup(
             meta,
@@ -427,8 +427,9 @@ class InstanceSearcher:
         def value() -> Value:
             try:
                 return evaluate(term, ctx.env)
-            except Incomplete:
-                # An instance that is found inside its own definition.
+            except Incomplete, StaticTrap:
+                # An instance that is found inside its own definition, or
+                # that only the running program can make.
                 return NVar(Name(meta.text))
 
         meta.assign(run_eval(value, loc), term)
@@ -457,24 +458,7 @@ class InstanceSearcher:
             return [lambda: Lit(None, "unit")]
         if is_and(forced_goal):
             assert isinstance(forced_goal, PrimValue)
-            left_fits = self.instances_for(
-                forced_goal.arguments[0], ctx, loc, depth + 1, accept
-            )
-            if len(left_fits) != 1:
-                return []
-            right_fits = self.instances_for(
-                forced_goal.arguments[1], ctx, loc, depth + 1, accept
-            )
-            if len(right_fits) != 1:
-                return []
-            return [
-                lambda lf=left_fits[0], rf=right_fits[0], g=forced_goal: Join(
-                    quote(g.arguments[0]),
-                    quote(g.arguments[1]),
-                    lf(),
-                    rf(),
-                )
-            ]
+            return self.row_instances(forced_goal, ctx, loc, depth, accept)
         if is_io(forced_goal) or isinstance(forced_goal, NVar):
             for local in ctx.instances():
                 owner_term = local.term or Var(local.name)
@@ -533,6 +517,32 @@ class InstanceSearcher:
                 )
             ]
         return []
+
+    def row_instances(
+        self,
+        row: PrimValue,
+        ctx: Context,
+        loc: Loc,
+        depth: int,
+        accept: Callable[[], bool],
+    ) -> list[Callable[[], Term]]:
+        """The instance of a row `A | B`: one of `A`, then one of `B` given
+        what finding that one inferred, so that the two never infer one
+        unknown apart."""
+        left, right = row.arguments
+        mark = self.mark()
+        left_fits = self.instances_for(left, ctx, loc, depth + 1, accept)
+        if len(left_fits) != 1:
+            return []
+        left_term = left_fits[0]()
+        right_fits = self.instances_for(right, ctx, loc, depth + 1, accept)
+        if len(right_fits) != 1:
+            self.undo(mark)
+            return []
+        joined = Join(quote(left), quote(right), left_term, right_fits[0]())
+        snapshot = self.snapshot(mark)
+        self.undo(mark)
+        return [lambda: self.replay_snapshot(joined, snapshot)]
 
     def offered(
         self, type_: Value, binding: ast.Binding | None, loc: Loc
