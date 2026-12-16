@@ -122,6 +122,8 @@ library (the prelude and `std`), and the packages listed in its `deps`:
     makes their mip levels over `stb_image_resize2` (`codecs.c`, `@stb`).
 -   `packages/bcn` (`//packages/bcn`) — encodes pictures as BC1, BC3, BC4 and BC5 blocks over `stb_dxt`
     (`encoders.c`, `@stb`).
+-   `packages/bvh` (`//packages/bvh`) — a tree of triangles built on the host by binned SAH, laid out as the records
+    a shader reads, and walked on the host for the closest hit or any hit.
 -   `packages/json` (`//packages/json`) — pure Volute JSON parser, reading JSON as RFC 8259 writes it into a `Json`
     tree.
 -   `packages/gltf` (`//packages/gltf`, sample models under `models/`) — reads a glTF or GLB file, over `json` and

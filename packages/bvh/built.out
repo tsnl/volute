@@ -1,0 +1,8 @@
+bytes of a slot, a triangle, a ray and a hit: 32 48 32 16
+seeded: 1000 triangles, 908 leaves, 907 nodes; in one leaf each: true; boxes hold what is under them: true; at most 4 a leaf: true; corners and flags as given: true
+a box: 12 triangles, 6 leaves, 5 nodes; in one leaf each: true; boxes hold what is under them: true; at most 4 a leaf: true; corners and flags as given: true
+one place: 9 triangles, 3 leaves, 2 nodes; in one leaf each: true; boxes hold what is under them: true; at most 4 a leaf: true; corners and flags as given: true
+nearly one place: 9 triangles, 3 leaves, 2 nodes; in one leaf each: true; boxes hold what is under them: true; at most 4 a leaf: true; corners and flags as given: true
+one triangle: 1 triangles, 1 leaves, 1 nodes; in one leaf each: true; boxes hold what is under them: true; at most 4 a leaf: true; corners and flags as given: true
+none: 0 triangles, 0 leaves, 1 nodes; in one leaf each: true; boxes hold what is under them: true; at most 4 a leaf: true; corners and flags as given: true
+rays through a tree of none miss: true

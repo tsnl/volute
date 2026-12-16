@@ -1,0 +1,551 @@
+export { Slot, Triangle, Ray, Hit, tested, single_sided, none, Built, built, closest_here, occluded_here, brute_closest, Cut }
+
+import {
+  std.math
+  std.reflect
+  std.span
+  std.span { set }
+}
+
+#
+# Public API
+#
+# A tree is these records, each as the words of its fields in order, which a
+# shader reads as they are. A node is two slots, one for each child, and the
+# root is node 0. A slot of `count` 0 is the node `link`, whose slots are
+# `2 link` and `2 link + 1`; one of `count` above 0 is a leaf of `count`
+# triangles from `link` on. An empty slot's box has `low` above `high`, and
+# no ray meets it.
+Slot = struct { low: Vec3, link: u32, high: Vec3, count: u32 };
+
+# A triangle's corners in the order the scene gives them, and its index in
+# the scene.
+Triangle = struct { a: Vec3, id: u32, b: Vec3, flags: u32, c: Vec3, unused: u32 };
+
+# A ray meets what is more than `t_min` and less than `t_max` along it. Its
+# `t_min` must be at least 0: a walk stops the program, with a message, for
+# one that is below 0 or NaN.
+Ray = struct { origin: Vec3, t_min: f32, direction: Vec3, t_max: f32 };
+
+# A hit at a + u (b - a) + v (c - a) of the scene's triangle `triangle`, `t`
+# along the ray; or a miss, of the triangle `none`, at `t_max`.
+derive(Eq)
+Hit = struct { t: f32, u: f32, v: f32, triangle: u32 };
+
+# A flag: a hit on the triangle counts only where the cut keeps it.
+tested = the(u32, 1);
+
+# A flag: a ray meets the triangle only against its normal, (b - a) × (c - a).
+single_sided = the(u32, 2);
+
+none = the(u32, 4294967295);
+
+# A tree built on the host, as the words of its slots and of its triangles,
+# which are in the order of the leaves.
+Built = struct { slots: Span(u32), triangles: Span(u32) };
+
+# A tree by binned SAH over triangles given by corner indices into
+# `positions`, 3 floats a vertex, each with its flags.
+built (positions: Span(f32), corners: Span(u32), flags: Span(u32)) Built = (
+  count = span.len(corners) / 3;
+  boxes = span.build(count, lambda (index: usize) => triangle_box(scene_triangle(positions, corners, flags, index)));
+  order = span.build(count, lambda (index: usize) => u32(index));
+  whole = ranged(boxes, order, 0, count, 0);
+  grown = rooted(boxes, Growth { order = order, slots = span.alloc(2 * words_in(Slot) * math.max(count, 1), 0), nodes = 1 }, whole);
+  Built {
+    slots = span.subspan(grown.slots, 0, 2 * words_in(Slot) * grown.nodes),
+    triangles = triangle_words_from(positions, corners, flags, grown.order, 0, span.alloc(words_in(Triangle) * count, 0)),
+  }
+);
+
+# The nearest hit, and whether anything is hit, walking a built tree on the
+# host. Of hits as near, the nearest is that of the highest triangle, so
+# that which is found does not hang on the order triangles are tested in.
+closest_here (tree: Built, ray: Ray, cut: Cut) Hit = walked(Walk { tree = tree, aim = aimed(ray), cut = cut, any = false });
+
+occluded_here (tree: Built, ray: Ray, cut: Cut) bool = walked(Walk { tree = tree, aim = aimed(ray), cut = cut, any = true }).triangle != none;
+
+# The nearest hit by testing every triangle: what the walks are checked
+# against.
+brute_closest (positions: Span(f32), corners: Span(u32), flags: Span(u32), ray: Ray, cut: Cut) Hit = nearest_in_scene(
+  positions,
+  corners,
+  flags,
+  aimed(ray),
+  cut,
+  0,
+  unmet(ray),
+);
+
+# Whether a hit at `u` and `v` on the scene's triangle `triangle`, which is
+# flagged tested, does not count.
+Cut = Fn (triangle: u32, u: f32, v: f32) bool;
+
+#
+# Walks
+#
+# What a walk is given: the tree, its ray made ready, what cuts a hit on a
+# tested triangle, and whether any hit that counts will do.
+Walk = struct { tree: Built, aim: Aim, cut: Cut, any: bool };
+
+# A ray of no length meets nothing.
+walked (walk: Walk) Hit = (
+  missed = unmet(walk.aim.ray);
+  if (walk.aim.ray.t_max <= walk.aim.ray.t_min) missed else nearest_in_node(walk, 0, missed)
+);
+
+# `best`, or a nearer hit under the node `node`: under its slot whose box
+# the ray enters first, and then under the other.
+nearest_in_node (walk: Walk, node: usize, best: Hit) Hit = (
+  first = slot_at(walk.tree.slots, 2 * node);
+  second = slot_at(walk.tree.slots, 2 * node + 1);
+  through_first = passage_through(walk.aim, first);
+  through_second = passage_through(walk.aim, second);
+  if (through_second.enter < through_first.enter) nearest_in_slot(walk, first, through_first, nearest_in_slot(walk, second, through_second, best)) else nearest_in_slot(walk, second, through_second, nearest_in_slot(walk, first, through_first, best))
+);
+
+# `best`, or a nearer hit under `slot`, where the ray is in its box before
+# `best`. Where it leaves the box, and where it meets `best`, are put later
+# by `widened`, so that rounding does not lead the walk past a box that
+# holds a hit as near. The test fails on a NaN, so that not even a ray of a
+# NaN enters an empty slot, which links back to the root.
+nearest_in_slot (walk: Walk, slot: Slot, passage: Passage, best: Hit) Hit =
+  if (is_done(walk, best) or !(passage.enter <= math.min(passage.leave, best.t) * widened))
+    best
+  else if (slot.count == 0)
+    nearest_in_node(walk, usize(slot.link), best)
+  else
+    nearest_in_leaf(walk, usize(slot.link), usize(slot.link + slot.count), best);
+
+nearest_in_leaf (walk: Walk, at: usize, end: usize, best: Hit) Hit = if (at >= end or is_done(walk, best)) best else nearest_in_leaf(walk, at + 1, end, nearer(walk.aim, walk.cut, triangle_at(walk.tree.triangles, at), best));
+
+is_done (walk: Walk, best: Hit) bool = walk.any and best.triangle != none;
+
+# 1 + 2γ₃, where γ₃ is 3u / (1 - 3u) and u is 2⁻²⁴, an f32's unit roundoff:
+# the most that rounding moves where a ray leaves a box (Ize 2013).
+widened = the(f32, 1.0000004);
+
+nearest_in_scene (
+  positions: Span(f32),
+  corners: Span(u32),
+  flags: Span(u32),
+  aim: Aim,
+  cut: Cut,
+  index: usize,
+  best: Hit,
+) Hit = if (index >= span.len(corners) / 3) best else nearest_in_scene(positions, corners, flags, aim, cut, index + 1, nearer(aim, cut, scene_triangle(positions, corners, flags, index), best));
+
+unmet (ray: Ray) Hit = Hit { t = ray.t_max, u = 0.0, v = 0.0, triangle = none };
+
+#
+# Where a ray meets triangles and boxes
+#
+# A ray made ready for a walk: for boxes, the inverse of its direction; for
+# triangles, its axes, the one it runs most along last and the other two in
+# the order that keeps a triangle's winding, and the shear that turns it to
+# run along that axis.
+Aim = struct { ray: Ray, inverse: Vec3, x: usize, y: usize, z: usize, shear: Vec3 };
+
+aimed (given: Ray) Aim = (
+  ray = checked(given);
+  d = ray.direction;
+  z = longest_axis(d);
+  x = if (d[z] < 0.0) (z + 2) % 3 else (z + 1) % 3;
+  y = if (d[z] < 0.0) (z + 1) % 3 else (z + 2) % 3;
+  Aim {
+    ray = ray,
+    inverse = [1.0 / d[0], 1.0 / d[1], 1.0 / d[2]],
+    x = x,
+    y = y,
+    z = z,
+    shear = [d[x] / d[z], d[y] / d[z], 1.0 / d[z]],
+  }
+);
+
+# The ray, or the end of the program where its `t_min` is below 0 or NaN.
+checked (ray: Ray) Ray =
+  if (ray.t_min >= 0.0)
+    ray
+  else trust(
+    lambda () {IO} => (
+      print(fmt("bvh: a ray's t_min must be at least 0, not {}\n", ray.t_min));
+      trap()
+    ),
+  );
+
+longest_axis (d: Vec3) usize = (
+  x = magnitude(d[0]);
+  y = magnitude(d[1]);
+  z = magnitude(d[2]);
+  if (x > y and x > z)
+    0
+  else if (y > z)
+    1
+  else
+    2
+);
+
+# `best`, or the hit of the ray on `triangle` where it is nearer and counts,
+# by Woop, Benthin and Wald's watertight test. Sheared so that the ray runs
+# along z, each corner's share of the hit is the signed area that the
+# other two make about the ray. Two triangles that share an edge work its
+# area out alike, so no ray passes between them. The shares are positive
+# where the ray meets the triangle against its normal.
+nearer (aim: Aim, cut: Cut, triangle: Triangle, best: Hit) Hit = (
+  a = sheared(aim, triangle.a);
+  b = sheared(aim, triangle.b);
+  c = sheared(aim, triangle.c);
+  at_a = c[0] * b[1] - c[1] * b[0];
+  at_b = a[0] * c[1] - a[1] * c[0];
+  at_c = b[0] * a[1] - b[1] * a[0];
+  determinant = at_a + at_b + at_c;
+  if (is_mixed(at_a, at_b, at_c) or determinant == 0.0 or (triangle.flags & single_sided != 0 and determinant < 0.0))
+    best
+  else (
+    inverse = 1.0 / determinant;
+    hit = Hit { t = (at_a * a[2] + at_b * b[2] + at_c * c[2]) * inverse, u = at_b * inverse, v = at_c * inverse, triangle = triangle.id };
+    if (hit.t > aim.ray.t_min and is_before(hit, best) and (triangle.flags & tested == 0 or !cut(hit.triangle, hit.u, hit.v))) hit else best
+  )
+);
+
+# Whether `hit` is nearer than `best`, or as near and of a higher triangle.
+# No hit at `t_max` is before a miss, whose triangle `none` is above all.
+is_before (hit: Hit, best: Hit) bool = hit.t < best.t or hit.t == best.t and hit.triangle > best.triangle;
+
+# `corner` from the ray's origin, sheared along the ray's axes.
+sheared (aim: Aim, corner: Vec3) Vec3 = (
+  x = corner[aim.x] - aim.ray.origin[aim.x];
+  y = corner[aim.y] - aim.ray.origin[aim.y];
+  z = corner[aim.z] - aim.ray.origin[aim.z];
+  [x - aim.shear[0] * z, y - aim.shear[1] * z, aim.shear[2] * z]
+);
+
+# Whether some shares are below 0 and some above, so that the ray passes
+# beside the triangle.
+is_mixed (a: f32, b: f32, c: f32) bool = (a < 0.0 or b < 0.0 or c < 0.0) and (a > 0.0 or b > 0.0 or c > 0.0);
+
+# Where a ray is in a box: from `enter` to `leave` along it, and nowhere
+# where `enter` is past `leave`.
+Passage = struct { enter: f32, leave: f32 };
+
+# Where the ray is in `slot`'s box, from `t_min` on.
+passage_through (aim: Aim, slot: Slot) Passage = (
+  x = passage_across(aim, slot, 0);
+  y = passage_across(aim, slot, 1);
+  z = passage_across(aim, slot, 2);
+  Passage { enter = math.max(math.max(math.max(x.enter, y.enter), z.enter), aim.ray.t_min), leave = math.min(math.min(x.leave, y.leave), z.leave) }
+);
+
+# Where the ray is between the two faces of `slot`'s box across `axis`. A
+# ray that runs along them, or so nearly that the inverse of its direction
+# is infinite, is between them everywhere if its origin is, and else
+# nowhere, so that no slab of a finite ray is 0 times infinity.
+passage_across (aim: Aim, slot: Slot, axis: usize) Passage = (
+  origin = aim.ray.origin[axis];
+  inverse = aim.inverse[axis];
+  if (magnitude(inverse) < infinity) (
+    backward = inverse < 0.0;
+    near = if (backward) slot.high[axis] else slot.low[axis];
+    far = if (backward) slot.low[axis] else slot.high[axis];
+    Passage { enter = (near - origin) * inverse, leave = (far - origin) * inverse }
+  ) else if (slot.low[axis] <= origin and origin <= slot.high[axis])
+    Passage { enter = -infinity, leave = infinity }
+  else
+    Passage { enter = infinity, leave = -infinity }
+);
+
+#
+# Binned SAH
+#
+# What a build has made so far: the scene's triangles in the order of the
+# leaves, the words of the slots, and how many nodes they hold.
+Growth = struct { order: Span(u32), slots: Span(u32), nodes: usize };
+
+# The triangles of the order from `first` on, `count` of them, `depth`
+# nodes below the root, with the box of their boxes and the box of their
+# boxes' middles.
+Range = struct { first: usize, count: usize, depth: usize, box: Box, middles: Box };
+
+ranged (boxes: Span(Box), order: Span(u32), first: usize, count: usize, depth: usize) Range = Range {
+  first = first,
+  count = count,
+  depth = depth,
+  box = box_from(boxes, order, first, first + count, empty),
+  middles = middles_from(boxes, order, first, first + count, empty),
+};
+
+# Node 0: the scene's triangles in two halves, or all of them in one leaf
+# beside an empty slot.
+rooted (boxes: Span(Box), grown: Growth, whole: Range) Growth = match (chosen(boxes, grown.order, whole)) {
+  Choice.Leaf => with_slot(with_slot(grown, 0, leaf(whole)), 1, Slot { low = empty.low, link = 0, high = empty.high, count = 0 }),
+  choice => halved(boxes, grown, 0, whole, choice),
+};
+
+# `grown` with `range` under the slot `at`: as a leaf, or as a node of its
+# own, in two halves.
+placed (boxes: Span(Box), grown: Growth, at: usize, range: Range) Growth = match (chosen(boxes, grown.order, range)) {
+  Choice.Leaf => with_slot(grown, at, leaf(range)),
+  choice => match (grown) {
+    Growth { order, slots, nodes } => halved(
+      boxes,
+      Growth { order = order, slots = slot_written(slots, at, Slot { low = range.box.low, link = u32(nodes), high = range.box.high, count = 0 }), nodes = nodes + 1 },
+      nodes,
+      range,
+      choice,
+    ),
+  },
+};
+
+leaf (range: Range) Slot = Slot { low = range.box.low, link = u32(range.first), high = range.box.high, count = u32(range.count) };
+
+with_slot (grown: Growth, at: usize, slot: Slot) Growth = match (grown) {
+  Growth { order, slots, nodes } => Growth { order = order, slots = slot_written(slots, at, slot), nodes = nodes },
+};
+
+# `grown` with the node `node` made of the two halves that `choice` parts
+# `range` into.
+halved (boxes: Span(Box), grown: Growth, node: usize, range: Range, choice: Choice) Growth = match (grown) {
+  Growth { order, slots, nodes } => match (parted(boxes, order, range, choice)) {
+    Parted { order = parted_order, middle } => (
+      first = ranged(boxes, parted_order, range.first, middle - range.first, range.depth + 1);
+      second = ranged(boxes, parted_order, middle, range.first + range.count - middle, range.depth + 1);
+      placed(boxes, placed(boxes, Growth { order = parted_order, slots = slots, nodes = nodes }, 2 * node, first), 2 * node + 1, second)
+    ),
+  },
+};
+
+# How the triangles of a range are placed: in one leaf, or in two halves,
+# parted by index or by the bins of an axis that their boxes' middles fall
+# in.
+Choice = enum { Leaf, Halved, Binned { axis: usize, bin: usize } };
+
+# A range is a leaf where it is 48 nodes deep, or where it has at most 4
+# triangles and either its middles are one point or it costs no more as a
+# leaf. Else it is halved by index where its middles are one point, and by
+# its cheapest split where they are not. A leaf costs a test of each
+# triangle, and a split a step and the tests of each half times its area
+# over the range's.
+chosen (boxes: Span(Box), order: Span(u32), range: Range) Choice =
+  if (range.depth >= 48 or (range.count <= 4 and !is_spread(range.middles)))
+    Choice.Leaf
+  else if (!is_spread(range.middles))
+    Choice.Halved
+  else (
+    best = cheapest(binned(boxes, order, range), 0, Split { cost = infinity, axis = 0, bin = 0 });
+    area = half_area(range.box);
+    if (range.count <= 4 and f32(range.count) * area <= area + best.cost) Choice.Leaf else Choice.Binned { axis = best.axis, bin = best.bin }
+  );
+
+# The order with the triangles of the first half of a range before those of
+# the second, and where the second starts.
+Parted = struct { order: Span(u32), middle: usize };
+
+parted (boxes: Span(Box), order: Span(u32), range: Range, choice: Choice) Parted = match (choice) {
+  Choice.Binned { axis, bin } => parted_from(boxes, order, range.middles, axis, bin, range.first, range.first + range.count),
+  _ => Parted { order = order, middle = range.first + range.count / 2 },
+};
+
+parted_from (
+  boxes: Span(Box),
+  order: Span(u32),
+  middles: Box,
+  axis: usize,
+  bin: usize,
+  at: usize,
+  end: usize,
+) Parted =
+  if (at >= end)
+    Parted { order = order, middle = at }
+  else if (bin_of(boxes[usize(order[at])], axis, middles) < bin)
+    parted_from(boxes, order, middles, axis, bin, at + 1, end)
+  else (
+    here = order[at];
+    last = order[end - 1];
+    parted_from(boxes, order:set(at, last):set(end - 1, here), middles, axis, bin, at, end - 1)
+  );
+
+#
+# Bins
+#
+# The triangles whose boxes' middles fall in a bin: the box of their boxes,
+# and how many they are.
+Bin = struct { box: Box, count: usize };
+
+empty_bin = Bin { box = empty, count = 0 };
+
+bins_on_axis = the(usize, 16);
+
+# The bins of `range`, `bins_on_axis` along each axis of the box of its
+# middles, the axes one after another.
+binned (boxes: Span(Box), order: Span(u32), range: Range) Span(Bin) = binned_from(
+  boxes,
+  order,
+  range,
+  range.first,
+  span.alloc(3 * bins_on_axis, empty_bin),
+);
+
+binned_from (boxes: Span(Box), order: Span(u32), range: Range, at: usize, bins: Span(Bin)) Span(Bin) =
+  if (at >= range.first + range.count)
+    bins
+  else (
+    box = boxes[usize(order[at])];
+    binned_from(boxes, order, range, at + 1, into_bin(into_bin(into_bin(bins, box, 0, range.middles), box, 1, range.middles), box, 2, range.middles))
+  );
+
+into_bin (bins: Span(Bin), box: Box, axis: usize, middles: Box) Span(Bin) = (
+  at = axis * bins_on_axis + bin_of(box, axis, middles);
+  span.set(bins, at, joined(bins[at], Bin { box = box, count = 1 }))
+);
+
+# The bin along `axis` of `middles` that the middle of `box` falls in.
+bin_of (box: Box, axis: usize, middles: Box) usize = (
+  extent = middles.high[axis] - middles.low[axis];
+  if (extent <= 0.0) 0 else math.min(bins_on_axis - 1, usize((middle(box, axis) - middles.low[axis]) / extent * f32(bins_on_axis)))
+);
+
+joined (a: Bin, b: Bin) Bin = Bin { box = merged(a.box, b.box), count = a.count + b.count };
+
+# Where to part a range: before the bin `bin` of `axis`. What that costs
+# is the areas of the halves times their counts.
+Split = struct { cost: f32, axis: usize, bin: usize };
+
+# `best`, or a cheaper split on an axis from `axis` on.
+cheapest (bins: Span(Bin), axis: usize, best: Split) Split =
+  if (axis >= 3)
+    best
+  else (
+    first = axis * bins_on_axis;
+    after = joined_after(bins, first, bins_on_axis - 1, empty_bin, span.alloc(bins_on_axis, empty_bin));
+    cheapest(bins, axis + 1, swept(bins, axis, 1, bins[first], after, best))
+  );
+
+# For each bin of the axis whose bins start at `first`, that bin and those
+# after it, joined.
+joined_after (bins: Span(Bin), first: usize, bin: usize, so_far: Bin, joins: Span(Bin)) Span(Bin) = (
+  here = joined(bins[first + bin], so_far);
+  with_here = span.set(joins, bin, here);
+  if (bin == 0) with_here else joined_after(bins, first, bin - 1, here, with_here)
+);
+
+# `best`, or a cheaper split of `axis` before a bin from `bin` on that
+# leaves triangles in both halves, where `before` is the bins before it
+# joined.
+swept (bins: Span(Bin), axis: usize, bin: usize, before: Bin, after: Span(Bin), best: Split) Split =
+  if (bin >= bins_on_axis)
+    best
+  else (
+    rest = after[bin];
+    cost = half_area(before.box) * f32(before.count) + half_area(rest.box) * f32(rest.count);
+    better = if (before.count > 0 and rest.count > 0 and cost < best.cost) Split { cost = cost, axis = axis, bin = bin } else best;
+    swept(bins, axis, bin + 1, joined(before, bins[axis * bins_on_axis + bin]), after, better)
+  );
+
+#
+# Boxes
+#
+Vec3 = Arr(f32, 3);
+
+# A box from `low` to `high`, which holds nothing where `low` is above
+# `high`.
+Box = struct { low: Vec3, high: Vec3 };
+
+empty = Box { low = [infinity, infinity, infinity], high = [-infinity, -infinity, -infinity] };
+
+infinity = the(f32, 1.0 / 0.0);
+
+triangle_box (triangle: Triangle) Box = with_point(with_point(Box { low = triangle.a, high = triangle.a }, triangle.b), triangle.c);
+
+box_from (boxes: Span(Box), order: Span(u32), at: usize, end: usize, so_far: Box) Box = if (at >= end) so_far else box_from(boxes, order, at + 1, end, merged(so_far, boxes[usize(order[at])]));
+
+middles_from (boxes: Span(Box), order: Span(u32), at: usize, end: usize, so_far: Box) Box =
+  if (at >= end)
+    so_far
+  else (
+    box = boxes[usize(order[at])];
+    middles_from(boxes, order, at + 1, end, with_point(so_far, [middle(box, 0), middle(box, 1), middle(box, 2)]))
+  );
+
+merged (a: Box, b: Box) Box = Box { low = lesser(a.low, b.low), high = greater(a.high, b.high) };
+
+with_point (box: Box, point: Vec3) Box = Box { low = lesser(box.low, point), high = greater(box.high, point) };
+
+lesser (a: Vec3, b: Vec3) Vec3 = [math.min(a[0], b[0]), math.min(a[1], b[1]), math.min(a[2], b[2])];
+
+greater (a: Vec3, b: Vec3) Vec3 = [math.max(a[0], b[0]), math.max(a[1], b[1]), math.max(a[2], b[2])];
+
+middle (box: Box, axis: usize) f32 = (box.low[axis] + box.high[axis]) * 0.5;
+
+# Whether the box is wider than a point along some axis.
+is_spread (box: Box) bool = box.high[0] > box.low[0] or box.high[1] > box.low[1] or box.high[2] > box.low[2];
+
+half_area (box: Box) f32 = (
+  x = box.high[0] - box.low[0];
+  y = box.high[1] - box.low[1];
+  z = box.high[2] - box.low[2];
+  x * y + y * z + z * x
+);
+
+magnitude (x: f32) f32 = if (x < 0.0) -x else x;
+
+#
+# Scenes and words
+#
+# The scene's triangle `index`, as the build and the brute force read it.
+scene_triangle (positions: Span(f32), corners: Span(u32), flags: Span(u32), index: usize) Triangle = Triangle {
+  a = vertex(positions, corners, 3 * index),
+  id = u32(index),
+  b = vertex(positions, corners, 3 * index + 1),
+  flags = flags[index],
+  c = vertex(positions, corners, 3 * index + 2),
+  unused = 0,
+};
+
+vertex (positions: Span(f32), corners: Span(u32), corner: usize) Vec3 = (
+  at = 3 * usize(corners[corner]);
+  [positions[at], positions[at + 1], positions[at + 2]]
+);
+
+# The words of the scene's triangles in `order`, from `at` on.
+triangle_words_from (
+  positions: Span(f32),
+  corners: Span(u32),
+  flags: Span(u32),
+  order: Span(u32),
+  at: usize,
+  words: Span(u32),
+) Span(u32) = if (at >= span.len(order)) words else triangle_words_from(positions, corners, flags, order, at + 1, triangle_written(words, at, scene_triangle(positions, corners, flags, usize(order[at]))));
+
+# How many words a record of the layout is.
+words_in (T: Type) usize = reflect.size_of(T) / 4;
+
+slot_at (words: Span(u32), index: usize) Slot = (
+  at = words_in(Slot) * index;
+  Slot { low = floats_at(words, at), link = words[at + 3], high = floats_at(words, at + 4), count = words[at + 7] }
+);
+
+triangle_at (words: Span(u32), index: usize) Triangle = (
+  at = words_in(Triangle) * index;
+  Triangle {
+    a = floats_at(words, at),
+    id = words[at + 3],
+    b = floats_at(words, at + 4),
+    flags = words[at + 7],
+    c = floats_at(words, at + 8),
+    unused = words[at + 11],
+  }
+);
+
+floats_at (words: Span(u32), at: usize) Vec3 = [math.f32_of_bits(words[at]), math.f32_of_bits(words[at + 1]), math.f32_of_bits(words[at + 2])];
+
+slot_written (words: Span(u32), index: usize, slot: Slot) Span(u32) = (
+  at = words_in(Slot) * index;
+  words:floats_written(at, slot.low):set(at + 3, slot.link):floats_written(at + 4, slot.high):set(at + 7, slot.count)
+);
+
+triangle_written (words: Span(u32), index: usize, triangle: Triangle) Span(u32) = (
+  at = words_in(Triangle) * index;
+  words:floats_written(at, triangle.a):set(at + 3, triangle.id):floats_written(at + 4, triangle.b):set(at + 7, triangle.flags):floats_written(at + 8, triangle.c):set(at + 11, triangle.unused)
+);
+
+floats_written (words: Span(u32), at: usize, floats: Vec3) Span(u32) = words:set(at, math.f32_bits(floats[0])):set(at + 1, math.f32_bits(floats[1])):set(at + 2, math.f32_bits(floats[2]));

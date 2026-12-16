@@ -1,0 +1,39 @@
+load("//bazel:defs.bzl", "volute_library", "volute_test")
+
+filegroup(
+    name = "sources",
+    srcs = glob(["**/*.volute"]),
+    visibility = ["//tests:__pkg__"],
+)
+
+# A bounding volume hierarchy of triangles: the words a tree is laid out
+# in, a tree built on the host by the surface area heuristic, and walks of
+# it on the host.
+volute_library(
+    name = "bvh",
+    srcs = glob(["src/**/*.volute"]),
+    visibility = ["//visibility:public"],
+)
+
+# A built tree holds each triangle once, under boxes that hold it.
+volute_test(
+    name = "built_test",
+    src = "built.volute",
+    out = "built.out",
+    deps = [":bvh"],
+)
+
+# The walks find what testing every triangle finds.
+volute_test(
+    name = "traversed_test",
+    src = "traversed.volute",
+    out = "traversed.out",
+    deps = [":bvh"],
+)
+
+# A ray whose t_min is below 0 stops the program.
+volute_test(
+    name = "refused_test",
+    src = "refused.volute",
+    deps = [":bvh"],
+)

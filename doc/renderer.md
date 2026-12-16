@@ -226,7 +226,7 @@ run (compiled: Compiled, params: Span(Tensor)) {IO} Result(Span(Tensor), Text)
 # bvh. R5, as built:
 Slot = struct { low: Vec3, link: u32, high: Vec3, count: u32 };
 Triangle = struct { a: Vec3, id: u32, b: Vec3, flags: u32, c: Vec3, unused: u32 };
-Ray = struct { origin: Vec3, t_min: f32, direction: Vec3, t_max: f32 };
+Ray = struct { origin: Vec3, t_min: f32, direction: Vec3, t_max: f32 }; # t_min at least 0
 Hit = struct { t: f32, u: f32, v: f32, triangle: u32 };
 tested = the(u32, 1);          # a hit counts only where the cut does not hold
 single_sided = the(u32, 2);    # met only against (b - a) × (c - a)
@@ -614,7 +614,7 @@ The root is node 0; one leaf's worth is node 0 with one empty slot; no triangles
 
 ### 5.2 The CPU builder and the host walks (R5, as built)
 
-Binned SAH (Wald 2007): 16 bins per axis over the middles' box; split cost `1 + (A_L N_L + A_R N_R) / A`, leaf `N`; a leaf at 48 levels or at most 4 triangles where splitting costs no less; coincident middles halved by index. The renderer flags card triangles `tested` and those of single-sided materials `single_sided`. The host walks recurse nearer-first, test with Woop, Benthin and Wald's watertight test (2013), widen box exits and the best hit by 1.0000004 (Ize 2013), keep the highest triangle of hits as near, fail box tests on NaN, and take a `Cut`; `brute_closest` checks them.
+Binned SAH (Wald 2007): 16 bins per axis over the middles' box; split cost `1 + (A_L N_L + A_R N_R) / A`, leaf `N`; a leaf at 48 levels or at most 4 triangles where splitting costs no less; coincident middles halved by index. The renderer flags card triangles `tested` and those of single-sided materials `single_sided`. The host walks recurse nearer-first, test with Woop, Benthin and Wald's watertight test (2013), widen box exits and the best hit by 1.0000004 (Ize 2013), keep the highest triangle of hits as near, fail box tests on NaN, and take a `Cut`; `brute_closest` checks them. A `Ray`'s `t_min` must be at least 0: `closest_here`, `occluded_here` and `brute_closest` stop the program, with a message, for one below 0 or NaN, and B1 and B2 require the same.
 
 ### 5.3 The GPU builder: an LBVH (B2)
 
@@ -622,7 +622,7 @@ Karras 2012: (1) triangle boxes and centroids, graph values; (2) scene bounds by
 
 ### 5.4 Traversal (a pass, B1)
 
-`doc/shader.md`'s walk, one invocation a ray: a 64-entry stack in registers; both slots slab-tested against the inverse direction within `[t_min, best_t]`, exits widened; leaves tested in an inner loop by the watertight test in the host walk's order of operations; a candidate counting where `t_min < t < best_t`, the triangle not `single_sided` or met against its normal, and not `tested` or `cut` not holding; the highest triangle of ties; `t_max ≤ t_min` a miss; the hit `(t, u, v, id)`. Occlusion stops at the first hit and writes 1 or 0. Push words: 0 the filled buffer, 1 the rays' count, 2 to 4 slots, triangles, rays, the cutout's inputs from 5.
+`doc/shader.md`'s walk, one invocation a ray: a 64-entry stack in registers; both slots slab-tested against the inverse direction within `[t_min, best_t]`, exits widened; leaves tested in an inner loop by the watertight test in the host walk's order of operations; a candidate counting where `t_min < t < best_t`, the triangle not `single_sided` or met against its normal, and not `tested` or `cut` not holding; the highest triangle of ties; `t_max ≤ t_min` a miss; a `t_min` below 0 or NaN stops the program, as the host walks do, so no bound is widened for a negative `t_min` and the slab test enters at `max(enter, t_min)` as it is; the hit `(t, u, v, id)`. Occlusion stops at the first hit and writes 1 or 0. Push words: 0 the filled buffer, 1 the rays' count, 2 to 4 slots, triangles, rays, the cutout's inputs from 5.
 
 The pass is `with_walk` in a compute stage: closest's shading is a `Shading(Hit)` whose `cut` is the cutout's, whose `hit` gives the hit and `missed` a miss; occluded's a `Shading(u32)` with `any`. So the frame's walk and a shader's traced rays are one walk, built once per cutout by `bvh.operators`. One polarity serves the package: `Cut`, `Cutout.cut` and `Shading.cut` are each true where a hit on a tested triangle does not count.
 

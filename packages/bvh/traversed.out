@@ -1,0 +1,16 @@
+seeded triangles: 3360 of 10000 rays hit; the walks find the same: true; each hit is where t, u and v say: true; every hit counts: true
+seeded triangles, cut where u is below 0.5: 2356 of 10000 rays hit; the walks find the same: true; each hit is where t, u and v say: true; every hit counts: true
+a box from outside: 8215 of 10000 rays hit; the walks find the same: true; each hit is where t, u and v say: true; every hit counts: true
+a box from inside: 10000 of 10000 rays hit; the walks find the same: true; each hit is where t, u and v say: true; every hit counts: true
+a single-sided box from outside: 8215 of 10000 rays hit; the walks find the same: true; each hit is where t, u and v say: true; every hit counts: true
+a single-sided box from inside: 0 of 10000 rays hit; the walks find the same: true; each hit is where t, u and v say: true; every hit counts: true
+a box at its corners and edges from outside: 9265 of 10000 rays hit; the walks find the same: true; each hit is where t, u and v say: true; every hit counts: true
+a box from its middle through its corners, edges and faces: 26 of 26 rays hit; the walks find the same: true; each hit is where t, u and v say: true; every hit counts: true
+a single-sided box from its middle through its corners, edges and faces: 0 of 26 rays hit; the walks find the same: true; each hit is where t, u and v say: true; every hit counts: true
+a box from outside through its corners, edges and faces: 26 of 26 rays hit; the walks find the same: true; each hit is where t, u and v say: true; every hit counts: true
+a single-sided box from outside through its corners, edges and faces: 26 of 26 rays hit; the walks find the same: true; each hit is where t, u and v say: true; every hit counts: true
+a box along its axes, from in it, on it and outside it: 162 of 750 rays hit; the walks find the same: true; each hit is where t, u and v say: true; every hit counts: true
+a single-sided box along its axes, from in it, on it and outside it: 54 of 750 rays hit; the walks find the same: true; each hit is where t, u and v say: true; every hit counts: true
+seeded triangles along the axes through their corners: 2602 of 3000 rays hit; the walks find the same: true; each hit is where t, u and v say: true; every hit counts: true
+a box nearly along its axes, from in it, on it and outside it: 144 of 750 rays hit; the walks find the same: true; each hit is where t, u and v say: true; every hit counts: true
+a face of the box by rays of a NaN or an infinity: 0 of 18 rays hit; the walks find the same: true; each hit is where t, u and v say: true; every hit counts: true
