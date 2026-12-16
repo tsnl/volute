@@ -84,12 +84,13 @@ volute_test(
 )
 
 # A queue that runs frame after frame, each with a fence, holds no more after
-# the last. It runs where there is a Vulkan driver: name it to run it.
+# the last. A test tagged `gpu` needs a Vulkan driver, which
+# `bazelisk test //...` does not ask for: AGENTS.md finds them by the tag.
 volute_test(
     name = "fences_test",
     src = "fences.volute",
     out = "fences.out",
-    tags = ["manual"],
+    tags = ["manual", "gpu"],
     deps = [":vulkan"],
 )
 
@@ -100,14 +101,12 @@ volute_binary(
     deps = [":vulkan"],
 )
 
-# Runs where there is a Vulkan driver, which `bazelisk test //...` does not
-# ask for: name the test to run it.
 volute_test(
     name = "compute_test",
     src = "app/compute.volute",
     out = "app/compute.out",
     data = ["app/shaders/square.spv"],
-    tags = ["manual"],
+    tags = ["manual", "gpu"],
     deps = [":vulkan"],
 )
 
@@ -138,6 +137,8 @@ PICTURES = {
     for entry in PICTURES
 ]
 
+# A test tagged `rays` needs a driver that traces rays, which CI asks
+# vulkaninfo for before it runs one.
 [
     volute_test(
         name = "picture_%s_test" % entry,
@@ -145,7 +146,7 @@ PICTURES = {
         out = out,
         data = PICTURE_SHADERS,
         entry = entry,
-        tags = ["manual"],
+        tags = ["manual", "gpu"] + (["rays"] if entry == "traced" else []),
         deps = [":vulkan"],
     )
     for entry, out in PICTURES.items()

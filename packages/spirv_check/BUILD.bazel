@@ -1,0 +1,41 @@
+load("@rules_cc//cc:defs.bzl", "cc_library")
+load("//bazel:defs.bzl", "volute_library", "volute_test")
+
+filegroup(
+    name = "sources",
+    srcs = glob(["**/*.volute"]),
+    visibility = ["//tests:__pkg__"],
+)
+
+# A test that uses it is tagged `gpu`, and it is `manual` as such a test is,
+# so that `bazelisk test //...` does not build SPIRV-Tools: only the runner
+# of the tests tagged `gpu` does.
+volute_library(
+    name = "spirv_check",
+    testonly = True,
+    srcs = glob(["src/**/*.volute"]),
+    tags = ["manual"],
+    visibility = ["//visibility:public"],
+    deps = [":validator"],
+)
+
+# The extern of spirv_check.volute, over SPIRV-Tools.
+cc_library(
+    name = "validator",
+    testonly = True,
+    srcs = ["validator.c"],
+    copts = ["-std=c11"],
+    tags = ["manual"],
+    deps = [
+        "//src/volute/runtime",
+        "@spirv_tools",
+    ],
+)
+
+volute_test(
+    name = "spirv_check_test",
+    src = "checked.volute",
+    out = "checked.out",
+    tags = ["manual", "gpu"],
+    deps = [":spirv_check"],
+)

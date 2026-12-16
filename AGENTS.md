@@ -3,8 +3,9 @@
 Building and testing need only `bazelisk` (which fetches the Bazel version in `.bazelversion`) and `uv` (which
 installs `ruff` and `basedpyright` from `uv.lock`). Bazel downloads a hermetic LLVM/clang toolchain (`@llvm`,
 including C headers and runtimes for every target), Python 3.14, pinned pip dependencies from `uv.lock`, Vulkan
-headers + `volk`, `stb_image`, and the `tree-sitter` CLI. Run `uv sync` if you want `.venv` populated for an editor.
-On NixOS, `tools/bazel` and `.bazelrc` point Bazel at the system `bash`.
+headers + `volk`, `stb_image`, the `tree-sitter` CLI, and SPIRV-Tools for the GPU tests. Run `uv sync` if you want
+`.venv` populated for an editor. On NixOS, `tools/bazel` and `.bazelrc` point Bazel at the system `bash` and
+`python3`.
 
 Common commands:
 
@@ -27,15 +28,21 @@ Common commands:
     -   Zed snippets (`editors/zed/snippets/volute.json`): `bazelisk run //editors/zed:write_snippets`
     -   Zed grammar pin (only after a parser PR lands on `main`; see [Changing the Parser](#changing-the-parser)):
         `bazelisk run //editors/zed:pin_grammar`
--   **Manual Vulkan driver tests** (need a system Vulkan driver or Mesa lavapipe):
-    `bazelisk test //packages/vulkan:compute_test //packages/vulkan:fences_test //packages/vulkan:picture_copied_test //packages/vulkan:picture_drawn_test`
-    (and `//packages/vulkan:picture_traced_test` where `VK_KHR_ray_tracing_pipeline` is available), and
-    `bazelisk test //packages/graph_vulkan:numbers_test //packages/graph_vulkan:picture_test`.
+-   **GPU tests** (tagged `manual` and `gpu`; they need a system Vulkan driver or Mesa lavapipe, or build
+    SPIRV-Tools):
+    `bazelisk test $(bazelisk query 'attr(tags, "\bgpu\b", tests(//...)) except attr(tags, "\brays\b", tests(//...))')`.
+    Those also tagged `rays` need a device that lists `VK_KHR_ray_tracing_pipeline`:
+    `bazelisk test $(bazelisk query 'attr(tags, "\brays\b", tests(//...))')`. Under the validation layer, as CI runs
+    them, add `--test_env=VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation --test_env=VK_LAYER_VALIDATE_SYNC=1`, and
+    for a layer newer than CI's 1.3.275 to count what shaders read and write,
+    `--test_env=VK_LAYER_SYNCVAL_SHADER_ACCESSES_HEURISTIC=1`. On NixOS a test finds the loader and the layer with
+    `--test_env=LD_LIBRARY_PATH=<vulkan-loader>/lib --test_env=XDG_DATA_DIRS`.
 -   **Generate fuzz tests:** `bazelisk run //tests:fuzz -- tests/programs/fuzz SEED ROUNDS`
 
 CI (`.github/workflows/ci.yml`) runs `//bazel:check`, `bazelisk test //...`, optimized program tests, and
-`hello_world` on x86-64 Linux, aarch64 Linux, aarch64 macOS, and x86-64 Windows; Linux also runs the Vulkan tests
-on Mesa lavapipe and cross-compiles for the remaining platforms including aarch64 Windows.
+`hello_world` on x86-64 Linux, aarch64 Linux, aarch64 macOS, and x86-64 Windows; x86-64 Linux also runs the GPU tests
+on Mesa lavapipe under the validation layer, those tagged `rays` only where lavapipe lists
+`VK_KHR_ray_tracing_pipeline`, and cross-compiles for the remaining platforms including aarch64 Windows.
 
 ## Repository Inventory
 
@@ -117,7 +124,7 @@ library (the prelude and `std`), and the packages listed in its `deps`:
 -   `packages/graph` (`//packages/graph`, demo `//packages/graph:demo`, docs in `doc/graph.md`) — values that a
     program works out when it runs, as a graph: lowered to a program by `graph.program`, run on the host by
     `graph.cpu`, with slopes in `graph.grad` and shapes in `graph.shape`.
--   `packages/graph_vulkan` (`//packages/graph_vulkan`, manual tests `numbers_test` and `picture_test`) — a program
+-   `packages/graph_vulkan` (`//packages/graph_vulkan`, GPU tests `numbers_test` and `picture_test`) — a program
     of `graph` run on Vulkan, its kernels written as SPIR-V by `graph_vulkan.spirv`, and triangles drawn by the
     operator of `graph_vulkan.raster`.
 -   `packages/images` (`//packages/images`) — reads and writes pictures over `stb_image` and `stb_image_write`, and
@@ -139,6 +146,8 @@ library (the prelude and `std`), and the packages listed in its `deps`:
     bridge (`bridge.c`, `bridge.h`, generated `commands.c` over `@volk` and `@vulkan_headers`), driverless registry
     test (`values_test`), driver test of what a fence holds (`fences_test`), and GPU apps (`compute`,
     `picture_copied`, `picture_drawn`, `picture_traced` with SPIR-V shaders under `app/shaders/`).
+-   `packages/spirv_check` (`//packages/spirv_check`, for tests, GPU test `spirv_check_test`) — checks a SPIR-V
+    module with SPIRV-Tools' validator, for Vulkan 1.3 with scalar block layout (`validator.c`, `@spirv_tools`).
 
 ### Tree-sitter Grammar (`tree-sitter-volute/`)
 

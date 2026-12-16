@@ -31,6 +31,10 @@ pip.parse(
 )
 use_repo(pip, "pip")
 
+# SPIRV-Tools, whose validator packages/spirv_check runs. Only tests tagged
+# `gpu` use it, so that only CI's runner of them builds it.
+bazel_dep(name = "spirv_tools", version = "2026.3")
+
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
 # The Vulkan headers, and volk, which finds the system's Vulkan when a program
