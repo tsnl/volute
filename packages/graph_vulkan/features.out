@@ -1,0 +1,5 @@
+the smallest and largest subgroup sizes are powers of two: true
+the subgroup size is between them: true
+a compute shader may ask for a subgroup size: true
+f32 NaN, infinity and negative zero are kept: true
+a device that lists no extension offers no optional group: true

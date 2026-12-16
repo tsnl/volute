@@ -124,9 +124,9 @@ library (the prelude and `std`), and the packages listed in its `deps`:
 -   `packages/graph` (`//packages/graph`, demo `//packages/graph:demo`, docs in `doc/graph.md`) — values that a
     program works out when it runs, as a graph: lowered to a program by `graph.program`, run on the host by
     `graph.cpu`, with slopes in `graph.grad` and shapes in `graph.shape`.
--   `packages/graph_vulkan` (`//packages/graph_vulkan`, GPU tests `numbers_test` and `picture_test`) — a program
-    of `graph` run on Vulkan, its kernels written as SPIR-V by `graph_vulkan.spirv`, and triangles drawn by the
-    operator of `graph_vulkan.raster`.
+-   `packages/graph_vulkan` (`//packages/graph_vulkan`, GPU tests `features_test`, `numbers_test` and `picture_test`) — a program
+    of `graph` run on Vulkan, its kernels written as SPIR-V by `graph_vulkan.spirv`, the features and extensions a
+    device is opened with by `graph_vulkan.features`, and triangles drawn by the operator of `graph_vulkan.raster`.
 -   `packages/images` (`//packages/images`) — reads and writes pictures over `stb_image` and `stb_image_write`, and
     makes their mip levels over `stb_image_resize2` (`codecs.c`, `@stb`).
 -   `packages/bcn` (`//packages/bcn`) — encodes pictures as BC1, BC3, BC4 and BC5 blocks over `stb_dxt`

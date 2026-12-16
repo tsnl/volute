@@ -781,6 +781,10 @@ export {
   physical_device_type_discrete_gpu,
   physical_device_type_virtual_gpu,
   physical_device_type_cpu,
+  ShaderFloatControlsIndependence,
+  shader_float_controls_independence_32_only,
+  shader_float_controls_independence_all,
+  shader_float_controls_independence_none,
   ComponentTypeKHR,
   component_type_float16_khr,
   component_type_float32_khr,
@@ -1331,8 +1335,11 @@ export {
   PhysicalDeviceVulkanMemoryModelFeatures,
   PhysicalDeviceAccelerationStructureFeaturesKHR,
   PhysicalDeviceRayTracingPipelineFeaturesKHR,
+  PhysicalDeviceRayQueryFeaturesKHR,
   PhysicalDeviceScalarBlockLayoutFeatures,
   PhysicalDeviceBufferDeviceAddressFeatures,
+  PhysicalDeviceShaderDemoteToHelperInvocationFeatures,
+  PhysicalDeviceSubgroupSizeControlFeatures,
   PhysicalDeviceSynchronization2Features,
   PhysicalDeviceUnifiedImageLayoutsFeaturesKHR,
   PhysicalDeviceDynamicRenderingFeatures,
@@ -1348,7 +1355,9 @@ export {
   PipelineLayoutCreateInfo,
   SpecializationMapEntry,
   SpecializationInfo,
+  PipelineShaderStageRequiredSubgroupSizeCreateInfo,
   PipelineShaderStageCreateInfo,
+  PipelineShaderStageCreateInfoNext,
   ComputePipelineCreateInfo,
   DescriptorPoolSize,
   DescriptorPoolCreateInfo,
@@ -1435,8 +1444,10 @@ export {
   ExtensionProperties,
   PhysicalDeviceFeatures2,
   PhysicalDeviceSubgroupProperties,
+  PhysicalDeviceFloatControlsProperties,
   PhysicalDeviceAccelerationStructurePropertiesKHR,
   PhysicalDeviceRayTracingPipelinePropertiesKHR,
+  PhysicalDeviceSubgroupSizeControlProperties,
   PhysicalDeviceProperties2,
   AccelerationStructureBuildSizesInfoKHR,
   CooperativeMatrixPropertiesKHR,
@@ -1475,8 +1486,11 @@ export {
   get_physical_device_vulkan_memory_model_features,
   get_physical_device_acceleration_structure_features_khr,
   get_physical_device_ray_tracing_pipeline_features_khr,
+  get_physical_device_ray_query_features_khr,
   get_physical_device_scalar_block_layout_features,
   get_physical_device_buffer_device_address_features,
+  get_physical_device_shader_demote_to_helper_invocation_features,
+  get_physical_device_subgroup_size_control_features,
   get_physical_device_synchronization_2_features,
   get_physical_device_unified_image_layouts_features_khr,
   get_physical_device_dynamic_rendering_features,
@@ -1484,8 +1498,10 @@ export {
   get_physical_device_shader_bfloat_16_features_khr,
   get_physical_device_properties_2,
   get_physical_device_subgroup_properties,
+  get_physical_device_float_controls_properties,
   get_physical_device_acceleration_structure_properties_khr,
   get_physical_device_ray_tracing_pipeline_properties_khr,
+  get_physical_device_subgroup_size_control_properties,
   device_wait_idle,
   create_image,
   get_image_memory_requirements,
@@ -3131,6 +3147,15 @@ physical_device_type_virtual_gpu = PhysicalDeviceType { raw = 3 };
 physical_device_type_cpu = PhysicalDeviceType { raw = 4 };
 
 derive(Eq)
+ShaderFloatControlsIndependence = struct { raw: i32 };
+
+shader_float_controls_independence_32_only = ShaderFloatControlsIndependence { raw = 0 };
+
+shader_float_controls_independence_all = ShaderFloatControlsIndependence { raw = 1 };
+
+shader_float_controls_independence_none = ShaderFloatControlsIndependence { raw = 2 };
+
+derive(Eq)
 ComponentTypeKHR = struct { raw: i32 };
 
 component_type_float16_khr = ComponentTypeKHR { raw = 0 };
@@ -4354,6 +4379,10 @@ PhysicalDeviceRayTracingPipelineFeaturesKHR = struct {
   ray_traversal_primitive_culling: bool,
 };
 
+PhysicalDeviceRayQueryFeaturesKHR = struct {
+  ray_query: bool,
+};
+
 PhysicalDeviceScalarBlockLayoutFeatures = struct {
   scalar_block_layout: bool,
 };
@@ -4362,6 +4391,15 @@ PhysicalDeviceBufferDeviceAddressFeatures = struct {
   buffer_device_address: bool,
   buffer_device_address_capture_replay: bool,
   buffer_device_address_multi_device: bool,
+};
+
+PhysicalDeviceShaderDemoteToHelperInvocationFeatures = struct {
+  shader_demote_to_helper_invocation: bool,
+};
+
+PhysicalDeviceSubgroupSizeControlFeatures = struct {
+  subgroup_size_control: bool,
+  compute_full_subgroups: bool,
 };
 
 PhysicalDeviceSynchronization2Features = struct {
@@ -4395,8 +4433,11 @@ DeviceCreateInfoNext = enum {
   PhysicalDeviceVulkanMemoryModelFeatures { it: PhysicalDeviceVulkanMemoryModelFeatures },
   PhysicalDeviceAccelerationStructureFeaturesKHR { it: PhysicalDeviceAccelerationStructureFeaturesKHR },
   PhysicalDeviceRayTracingPipelineFeaturesKHR { it: PhysicalDeviceRayTracingPipelineFeaturesKHR },
+  PhysicalDeviceRayQueryFeaturesKHR { it: PhysicalDeviceRayQueryFeaturesKHR },
   PhysicalDeviceScalarBlockLayoutFeatures { it: PhysicalDeviceScalarBlockLayoutFeatures },
   PhysicalDeviceBufferDeviceAddressFeatures { it: PhysicalDeviceBufferDeviceAddressFeatures },
+  PhysicalDeviceShaderDemoteToHelperInvocationFeatures { it: PhysicalDeviceShaderDemoteToHelperInvocationFeatures },
+  PhysicalDeviceSubgroupSizeControlFeatures { it: PhysicalDeviceSubgroupSizeControlFeatures },
   PhysicalDeviceSynchronization2Features { it: PhysicalDeviceSynchronization2Features },
   PhysicalDeviceUnifiedImageLayoutsFeaturesKHR { it: PhysicalDeviceUnifiedImageLayoutsFeaturesKHR },
   PhysicalDeviceDynamicRenderingFeatures { it: PhysicalDeviceDynamicRenderingFeatures },
@@ -4461,7 +4502,16 @@ SpecializationInfo = struct {
   data: Span(u8),
 };
 
+PipelineShaderStageRequiredSubgroupSizeCreateInfo = struct {
+  required_subgroup_size: u32,
+};
+
+PipelineShaderStageCreateInfoNext = enum {
+  PipelineShaderStageRequiredSubgroupSizeCreateInfo { it: PipelineShaderStageRequiredSubgroupSizeCreateInfo },
+};
+
 PipelineShaderStageCreateInfo = struct {
+  next: Span(PipelineShaderStageCreateInfoNext),
   flags: PipelineShaderStageCreateFlags,
   stage: ShaderStageFlags,
   module: Option(ShaderModule),
@@ -5212,6 +5262,26 @@ PhysicalDeviceSubgroupProperties = struct {
   quad_operations_in_all_stages: bool,
 };
 
+PhysicalDeviceFloatControlsProperties = struct {
+  denorm_behavior_independence: ShaderFloatControlsIndependence,
+  rounding_mode_independence: ShaderFloatControlsIndependence,
+  shader_signed_zero_inf_nan_preserve_float_16: bool,
+  shader_signed_zero_inf_nan_preserve_float_32: bool,
+  shader_signed_zero_inf_nan_preserve_float_64: bool,
+  shader_denorm_preserve_float_16: bool,
+  shader_denorm_preserve_float_32: bool,
+  shader_denorm_preserve_float_64: bool,
+  shader_denorm_flush_to_zero_float_16: bool,
+  shader_denorm_flush_to_zero_float_32: bool,
+  shader_denorm_flush_to_zero_float_64: bool,
+  shader_rounding_mode_rte_float_16: bool,
+  shader_rounding_mode_rte_float_32: bool,
+  shader_rounding_mode_rte_float_64: bool,
+  shader_rounding_mode_rtz_float_16: bool,
+  shader_rounding_mode_rtz_float_32: bool,
+  shader_rounding_mode_rtz_float_64: bool,
+};
+
 PhysicalDeviceAccelerationStructurePropertiesKHR = struct {
   max_geometry_count: u64,
   max_instance_count: u64,
@@ -5232,6 +5302,13 @@ PhysicalDeviceRayTracingPipelinePropertiesKHR = struct {
   max_ray_dispatch_invocation_count: u32,
   shader_group_handle_alignment: u32,
   max_ray_hit_attribute_size: u32,
+};
+
+PhysicalDeviceSubgroupSizeControlProperties = struct {
+  min_subgroup_size: u32,
+  max_subgroup_size: u32,
+  max_compute_workgroup_subgroups: u32,
+  required_subgroup_size_stages: ShaderStageFlags,
 };
 
 PhysicalDeviceProperties2 = struct {
@@ -5329,9 +5406,15 @@ get_physical_device_acceleration_structure_features_khr = extern Fn (physical_de
 
 get_physical_device_ray_tracing_pipeline_features_khr = extern Fn (physical_device: PhysicalDevice) PhysicalDeviceRayTracingPipelineFeaturesKHR from "volute_vk__get_physical_device_ray_tracing_pipeline_features_khr";
 
+get_physical_device_ray_query_features_khr = extern Fn (physical_device: PhysicalDevice) PhysicalDeviceRayQueryFeaturesKHR from "volute_vk__get_physical_device_ray_query_features_khr";
+
 get_physical_device_scalar_block_layout_features = extern Fn (physical_device: PhysicalDevice) PhysicalDeviceScalarBlockLayoutFeatures from "volute_vk__get_physical_device_scalar_block_layout_features";
 
 get_physical_device_buffer_device_address_features = extern Fn (physical_device: PhysicalDevice) PhysicalDeviceBufferDeviceAddressFeatures from "volute_vk__get_physical_device_buffer_device_address_features";
+
+get_physical_device_shader_demote_to_helper_invocation_features = extern Fn (physical_device: PhysicalDevice) PhysicalDeviceShaderDemoteToHelperInvocationFeatures from "volute_vk__get_physical_device_shader_demote_to_helper_invocation_features";
+
+get_physical_device_subgroup_size_control_features = extern Fn (physical_device: PhysicalDevice) PhysicalDeviceSubgroupSizeControlFeatures from "volute_vk__get_physical_device_subgroup_size_control_features";
 
 get_physical_device_synchronization_2_features = extern Fn (physical_device: PhysicalDevice) PhysicalDeviceSynchronization2Features from "volute_vk__get_physical_device_synchronization_2_features";
 
@@ -5347,9 +5430,13 @@ get_physical_device_properties_2 = extern Fn (physical_device: PhysicalDevice) P
 
 get_physical_device_subgroup_properties = extern Fn (physical_device: PhysicalDevice) PhysicalDeviceSubgroupProperties from "volute_vk__get_physical_device_subgroup_properties";
 
+get_physical_device_float_controls_properties = extern Fn (physical_device: PhysicalDevice) PhysicalDeviceFloatControlsProperties from "volute_vk__get_physical_device_float_controls_properties";
+
 get_physical_device_acceleration_structure_properties_khr = extern Fn (physical_device: PhysicalDevice) PhysicalDeviceAccelerationStructurePropertiesKHR from "volute_vk__get_physical_device_acceleration_structure_properties_khr";
 
 get_physical_device_ray_tracing_pipeline_properties_khr = extern Fn (physical_device: PhysicalDevice) PhysicalDeviceRayTracingPipelinePropertiesKHR from "volute_vk__get_physical_device_ray_tracing_pipeline_properties_khr";
+
+get_physical_device_subgroup_size_control_properties = extern Fn (physical_device: PhysicalDevice) PhysicalDeviceSubgroupSizeControlProperties from "volute_vk__get_physical_device_subgroup_size_control_properties";
 
 device_wait_idle = extern Fn (device: Device) {IO} Result(unit, VkResult) from "volute_vk__device_wait_idle";
 

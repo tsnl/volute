@@ -484,6 +484,21 @@ static void from_PhysicalDeviceRayTracingPipelineFeaturesKHR(PhysicalDeviceRayTr
 }
 
 typedef struct {
+    uint8_t ray_query;
+} PhysicalDeviceRayQueryFeaturesKHR;
+
+static void to_PhysicalDeviceRayQueryFeaturesKHR(Call *call, VkPhysicalDeviceRayQueryFeaturesKHR *out, const PhysicalDeviceRayQueryFeaturesKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
+    out->rayQuery = given->ray_query ? VK_TRUE : VK_FALSE;
+}
+
+static void from_PhysicalDeviceRayQueryFeaturesKHR(PhysicalDeviceRayQueryFeaturesKHR *out, const VkPhysicalDeviceRayQueryFeaturesKHR *given) {
+    memset(out, 0, sizeof *out);
+    out->ray_query = given->rayQuery != 0;
+}
+
+typedef struct {
     uint8_t scalar_block_layout;
 } PhysicalDeviceScalarBlockLayoutFeatures;
 
@@ -517,6 +532,39 @@ static void from_PhysicalDeviceBufferDeviceAddressFeatures(PhysicalDeviceBufferD
     out->buffer_device_address = given->bufferDeviceAddress != 0;
     out->buffer_device_address_capture_replay = given->bufferDeviceAddressCaptureReplay != 0;
     out->buffer_device_address_multi_device = given->bufferDeviceAddressMultiDevice != 0;
+}
+
+typedef struct {
+    uint8_t shader_demote_to_helper_invocation;
+} PhysicalDeviceShaderDemoteToHelperInvocationFeatures;
+
+static void to_PhysicalDeviceShaderDemoteToHelperInvocationFeatures(Call *call, VkPhysicalDeviceShaderDemoteToHelperInvocationFeatures *out, const PhysicalDeviceShaderDemoteToHelperInvocationFeatures *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DEMOTE_TO_HELPER_INVOCATION_FEATURES;
+    out->shaderDemoteToHelperInvocation = given->shader_demote_to_helper_invocation ? VK_TRUE : VK_FALSE;
+}
+
+static void from_PhysicalDeviceShaderDemoteToHelperInvocationFeatures(PhysicalDeviceShaderDemoteToHelperInvocationFeatures *out, const VkPhysicalDeviceShaderDemoteToHelperInvocationFeatures *given) {
+    memset(out, 0, sizeof *out);
+    out->shader_demote_to_helper_invocation = given->shaderDemoteToHelperInvocation != 0;
+}
+
+typedef struct {
+    uint8_t subgroup_size_control;
+    uint8_t compute_full_subgroups;
+} PhysicalDeviceSubgroupSizeControlFeatures;
+
+static void to_PhysicalDeviceSubgroupSizeControlFeatures(Call *call, VkPhysicalDeviceSubgroupSizeControlFeatures *out, const PhysicalDeviceSubgroupSizeControlFeatures *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES;
+    out->subgroupSizeControl = given->subgroup_size_control ? VK_TRUE : VK_FALSE;
+    out->computeFullSubgroups = given->compute_full_subgroups ? VK_TRUE : VK_FALSE;
+}
+
+static void from_PhysicalDeviceSubgroupSizeControlFeatures(PhysicalDeviceSubgroupSizeControlFeatures *out, const VkPhysicalDeviceSubgroupSizeControlFeatures *given) {
+    memset(out, 0, sizeof *out);
+    out->subgroup_size_control = given->subgroupSizeControl != 0;
+    out->compute_full_subgroups = given->computeFullSubgroups != 0;
 }
 
 typedef struct {
@@ -634,12 +682,24 @@ typedef union {
     } physical_device_ray_tracing_pipeline_features_khr;
     struct {
         uint32_t tag;
+        PhysicalDeviceRayQueryFeaturesKHR it;
+    } physical_device_ray_query_features_khr;
+    struct {
+        uint32_t tag;
         PhysicalDeviceScalarBlockLayoutFeatures it;
     } physical_device_scalar_block_layout_features;
     struct {
         uint32_t tag;
         PhysicalDeviceBufferDeviceAddressFeatures it;
     } physical_device_buffer_device_address_features;
+    struct {
+        uint32_t tag;
+        PhysicalDeviceShaderDemoteToHelperInvocationFeatures it;
+    } physical_device_shader_demote_to_helper_invocation_features;
+    struct {
+        uint32_t tag;
+        PhysicalDeviceSubgroupSizeControlFeatures it;
+    } physical_device_subgroup_size_control_features;
     struct {
         uint32_t tag;
         PhysicalDeviceSynchronization2Features it;
@@ -703,42 +763,60 @@ static void chain_DeviceCreateInfo(Call *call, const void **next, const VoluteSp
             break;
         }
         case 6: {
+            VkPhysicalDeviceRayQueryFeaturesKHR *one = call_allocate(call, 1, sizeof *one);
+            to_PhysicalDeviceRayQueryFeaturesKHR(call, one, &link->physical_device_ray_query_features_khr.it);
+            next = chained_at(next, one);
+            break;
+        }
+        case 7: {
             VkPhysicalDeviceScalarBlockLayoutFeatures *one = call_allocate(call, 1, sizeof *one);
             to_PhysicalDeviceScalarBlockLayoutFeatures(call, one, &link->physical_device_scalar_block_layout_features.it);
             next = chained_at(next, one);
             break;
         }
-        case 7: {
+        case 8: {
             VkPhysicalDeviceBufferDeviceAddressFeatures *one = call_allocate(call, 1, sizeof *one);
             to_PhysicalDeviceBufferDeviceAddressFeatures(call, one, &link->physical_device_buffer_device_address_features.it);
             next = chained_at(next, one);
             break;
         }
-        case 8: {
+        case 9: {
+            VkPhysicalDeviceShaderDemoteToHelperInvocationFeatures *one = call_allocate(call, 1, sizeof *one);
+            to_PhysicalDeviceShaderDemoteToHelperInvocationFeatures(call, one, &link->physical_device_shader_demote_to_helper_invocation_features.it);
+            next = chained_at(next, one);
+            break;
+        }
+        case 10: {
+            VkPhysicalDeviceSubgroupSizeControlFeatures *one = call_allocate(call, 1, sizeof *one);
+            to_PhysicalDeviceSubgroupSizeControlFeatures(call, one, &link->physical_device_subgroup_size_control_features.it);
+            next = chained_at(next, one);
+            break;
+        }
+        case 11: {
             VkPhysicalDeviceSynchronization2Features *one = call_allocate(call, 1, sizeof *one);
             to_PhysicalDeviceSynchronization2Features(call, one, &link->physical_device_synchronization_2_features.it);
             next = chained_at(next, one);
             break;
         }
-        case 9: {
+        case 12: {
             VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR *one = call_allocate(call, 1, sizeof *one);
             to_PhysicalDeviceUnifiedImageLayoutsFeaturesKHR(call, one, &link->physical_device_unified_image_layouts_features_khr.it);
             next = chained_at(next, one);
             break;
         }
-        case 10: {
+        case 13: {
             VkPhysicalDeviceDynamicRenderingFeatures *one = call_allocate(call, 1, sizeof *one);
             to_PhysicalDeviceDynamicRenderingFeatures(call, one, &link->physical_device_dynamic_rendering_features.it);
             next = chained_at(next, one);
             break;
         }
-        case 11: {
+        case 14: {
             VkPhysicalDeviceCooperativeMatrixFeaturesKHR *one = call_allocate(call, 1, sizeof *one);
             to_PhysicalDeviceCooperativeMatrixFeaturesKHR(call, one, &link->physical_device_cooperative_matrix_features_khr.it);
             next = chained_at(next, one);
             break;
         }
-        case 12: {
+        case 15: {
             VkPhysicalDeviceShaderBfloat16FeaturesKHR *one = call_allocate(call, 1, sizeof *one);
             to_PhysicalDeviceShaderBfloat16FeaturesKHR(call, one, &link->physical_device_shader_bfloat_16_features_khr.it);
             next = chained_at(next, one);
@@ -924,6 +1002,37 @@ static void to_SpecializationInfo(Call *call, VkSpecializationInfo *out, const S
 }
 
 typedef struct {
+    uint32_t required_subgroup_size;
+} PipelineShaderStageRequiredSubgroupSizeCreateInfo;
+
+static void to_PipelineShaderStageRequiredSubgroupSizeCreateInfo(Call *call, VkPipelineShaderStageRequiredSubgroupSizeCreateInfo *out, const PipelineShaderStageRequiredSubgroupSizeCreateInfo *given) {
+    memset(out, 0, sizeof *out);
+    out->sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO;
+    out->requiredSubgroupSize = given->required_subgroup_size;
+}
+
+typedef union {
+    struct {
+        PipelineShaderStageRequiredSubgroupSizeCreateInfo it;
+    } pipeline_shader_stage_required_subgroup_size_create_info;
+} PipelineShaderStageCreateInfoNext;
+
+static void chain_PipelineShaderStageCreateInfo(Call *call, const void **next, const VoluteSpan *links) {
+    for (size_t i = 0; i < links->len; ++i) {
+        const PipelineShaderStageCreateInfoNext *link = (const PipelineShaderStageCreateInfoNext *)links->data + i;
+        switch (0) {
+        case 0: {
+            VkPipelineShaderStageRequiredSubgroupSizeCreateInfo *one = call_allocate(call, 1, sizeof *one);
+            to_PipelineShaderStageRequiredSubgroupSizeCreateInfo(call, one, &link->pipeline_shader_stage_required_subgroup_size_create_info.it);
+            next = chained_at(next, one);
+            break;
+        }
+        }
+    }
+}
+
+typedef struct {
+    VoluteSpan next;
     uint32_t flags;
     uint32_t stage;
     const VoluteHostRef * module;
@@ -934,6 +1043,7 @@ typedef struct {
 static void to_PipelineShaderStageCreateInfo(Call *call, VkPipelineShaderStageCreateInfo *out, const PipelineShaderStageCreateInfo *given) {
     memset(out, 0, sizeof *out);
     out->sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    chain_PipelineShaderStageCreateInfo(call, &out->pNext, &given->next);
     out->flags = (VkPipelineShaderStageCreateFlags)given->flags;
     out->stage = (VkShaderStageFlagBits)given->stage;
     out->module = given->module ? HANDLE(VkShaderModule, note(call, given->module->value)) : VK_NULL_HANDLE;
@@ -2826,6 +2936,47 @@ static void from_PhysicalDeviceSubgroupProperties(PhysicalDeviceSubgroupProperti
 }
 
 typedef struct {
+    int32_t denorm_behavior_independence;
+    int32_t rounding_mode_independence;
+    uint8_t shader_signed_zero_inf_nan_preserve_float_16;
+    uint8_t shader_signed_zero_inf_nan_preserve_float_32;
+    uint8_t shader_signed_zero_inf_nan_preserve_float_64;
+    uint8_t shader_denorm_preserve_float_16;
+    uint8_t shader_denorm_preserve_float_32;
+    uint8_t shader_denorm_preserve_float_64;
+    uint8_t shader_denorm_flush_to_zero_float_16;
+    uint8_t shader_denorm_flush_to_zero_float_32;
+    uint8_t shader_denorm_flush_to_zero_float_64;
+    uint8_t shader_rounding_mode_rte_float_16;
+    uint8_t shader_rounding_mode_rte_float_32;
+    uint8_t shader_rounding_mode_rte_float_64;
+    uint8_t shader_rounding_mode_rtz_float_16;
+    uint8_t shader_rounding_mode_rtz_float_32;
+    uint8_t shader_rounding_mode_rtz_float_64;
+} PhysicalDeviceFloatControlsProperties;
+
+static void from_PhysicalDeviceFloatControlsProperties(PhysicalDeviceFloatControlsProperties *out, const VkPhysicalDeviceFloatControlsProperties *given) {
+    memset(out, 0, sizeof *out);
+    out->denorm_behavior_independence = (int32_t)given->denormBehaviorIndependence;
+    out->rounding_mode_independence = (int32_t)given->roundingModeIndependence;
+    out->shader_signed_zero_inf_nan_preserve_float_16 = given->shaderSignedZeroInfNanPreserveFloat16 != 0;
+    out->shader_signed_zero_inf_nan_preserve_float_32 = given->shaderSignedZeroInfNanPreserveFloat32 != 0;
+    out->shader_signed_zero_inf_nan_preserve_float_64 = given->shaderSignedZeroInfNanPreserveFloat64 != 0;
+    out->shader_denorm_preserve_float_16 = given->shaderDenormPreserveFloat16 != 0;
+    out->shader_denorm_preserve_float_32 = given->shaderDenormPreserveFloat32 != 0;
+    out->shader_denorm_preserve_float_64 = given->shaderDenormPreserveFloat64 != 0;
+    out->shader_denorm_flush_to_zero_float_16 = given->shaderDenormFlushToZeroFloat16 != 0;
+    out->shader_denorm_flush_to_zero_float_32 = given->shaderDenormFlushToZeroFloat32 != 0;
+    out->shader_denorm_flush_to_zero_float_64 = given->shaderDenormFlushToZeroFloat64 != 0;
+    out->shader_rounding_mode_rte_float_16 = given->shaderRoundingModeRTEFloat16 != 0;
+    out->shader_rounding_mode_rte_float_32 = given->shaderRoundingModeRTEFloat32 != 0;
+    out->shader_rounding_mode_rte_float_64 = given->shaderRoundingModeRTEFloat64 != 0;
+    out->shader_rounding_mode_rtz_float_16 = given->shaderRoundingModeRTZFloat16 != 0;
+    out->shader_rounding_mode_rtz_float_32 = given->shaderRoundingModeRTZFloat32 != 0;
+    out->shader_rounding_mode_rtz_float_64 = given->shaderRoundingModeRTZFloat64 != 0;
+}
+
+typedef struct {
     uint64_t max_geometry_count;
     uint64_t max_instance_count;
     uint64_t max_primitive_count;
@@ -2869,6 +3020,21 @@ static void from_PhysicalDeviceRayTracingPipelinePropertiesKHR(PhysicalDeviceRay
     out->max_ray_dispatch_invocation_count = given->maxRayDispatchInvocationCount;
     out->shader_group_handle_alignment = given->shaderGroupHandleAlignment;
     out->max_ray_hit_attribute_size = given->maxRayHitAttributeSize;
+}
+
+typedef struct {
+    uint32_t min_subgroup_size;
+    uint32_t max_subgroup_size;
+    uint32_t max_compute_workgroup_subgroups;
+    uint32_t required_subgroup_size_stages;
+} PhysicalDeviceSubgroupSizeControlProperties;
+
+static void from_PhysicalDeviceSubgroupSizeControlProperties(PhysicalDeviceSubgroupSizeControlProperties *out, const VkPhysicalDeviceSubgroupSizeControlProperties *given) {
+    memset(out, 0, sizeof *out);
+    out->min_subgroup_size = given->minSubgroupSize;
+    out->max_subgroup_size = given->maxSubgroupSize;
+    out->max_compute_workgroup_subgroups = given->maxComputeWorkgroupSubgroups;
+    out->required_subgroup_size_stages = (uint32_t)given->requiredSubgroupSizeStages;
 }
 
 typedef struct {
@@ -3753,6 +3919,23 @@ void volute_vk__get_physical_device_ray_tracing_pipeline_features_khr(PhysicalDe
     call_end(call);
 }
 
+void volute_vk__get_physical_device_ray_query_features_khr(PhysicalDeviceRayQueryFeaturesKHR *out, void *physical_device) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkPhysicalDevice vk_physicalDevice = {0};
+    vk_physicalDevice = HANDLE(VkPhysicalDevice, note(call, physical_device));
+    VkPhysicalDeviceFeatures2 made;
+    memset(&made, 0, sizeof made);
+    made.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    VkPhysicalDeviceRayQueryFeaturesKHR link;
+    memset(&link, 0, sizeof link);
+    link.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
+    made.pNext = &link;
+    vkGetPhysicalDeviceFeatures2(vk_physicalDevice, &made);
+    from_PhysicalDeviceRayQueryFeaturesKHR(out, &link);
+    call_end(call);
+}
+
 void volute_vk__get_physical_device_scalar_block_layout_features(PhysicalDeviceScalarBlockLayoutFeatures *out, void *physical_device) {
     Call frame = {0};
     Call *call = &frame;
@@ -3784,6 +3967,40 @@ void volute_vk__get_physical_device_buffer_device_address_features(PhysicalDevic
     made.pNext = &link;
     vkGetPhysicalDeviceFeatures2(vk_physicalDevice, &made);
     from_PhysicalDeviceBufferDeviceAddressFeatures(out, &link);
+    call_end(call);
+}
+
+void volute_vk__get_physical_device_shader_demote_to_helper_invocation_features(PhysicalDeviceShaderDemoteToHelperInvocationFeatures *out, void *physical_device) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkPhysicalDevice vk_physicalDevice = {0};
+    vk_physicalDevice = HANDLE(VkPhysicalDevice, note(call, physical_device));
+    VkPhysicalDeviceFeatures2 made;
+    memset(&made, 0, sizeof made);
+    made.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    VkPhysicalDeviceShaderDemoteToHelperInvocationFeatures link;
+    memset(&link, 0, sizeof link);
+    link.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DEMOTE_TO_HELPER_INVOCATION_FEATURES;
+    made.pNext = &link;
+    vkGetPhysicalDeviceFeatures2(vk_physicalDevice, &made);
+    from_PhysicalDeviceShaderDemoteToHelperInvocationFeatures(out, &link);
+    call_end(call);
+}
+
+void volute_vk__get_physical_device_subgroup_size_control_features(PhysicalDeviceSubgroupSizeControlFeatures *out, void *physical_device) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkPhysicalDevice vk_physicalDevice = {0};
+    vk_physicalDevice = HANDLE(VkPhysicalDevice, note(call, physical_device));
+    VkPhysicalDeviceFeatures2 made;
+    memset(&made, 0, sizeof made);
+    made.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    VkPhysicalDeviceSubgroupSizeControlFeatures link;
+    memset(&link, 0, sizeof link);
+    link.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES;
+    made.pNext = &link;
+    vkGetPhysicalDeviceFeatures2(vk_physicalDevice, &made);
+    from_PhysicalDeviceSubgroupSizeControlFeatures(out, &link);
     call_end(call);
 }
 
@@ -3902,6 +4119,23 @@ void volute_vk__get_physical_device_subgroup_properties(PhysicalDeviceSubgroupPr
     call_end(call);
 }
 
+void volute_vk__get_physical_device_float_controls_properties(PhysicalDeviceFloatControlsProperties *out, void *physical_device) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkPhysicalDevice vk_physicalDevice = {0};
+    vk_physicalDevice = HANDLE(VkPhysicalDevice, note(call, physical_device));
+    VkPhysicalDeviceProperties2 made;
+    memset(&made, 0, sizeof made);
+    made.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    VkPhysicalDeviceFloatControlsProperties link;
+    memset(&link, 0, sizeof link);
+    link.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FLOAT_CONTROLS_PROPERTIES;
+    made.pNext = &link;
+    vkGetPhysicalDeviceProperties2(vk_physicalDevice, &made);
+    from_PhysicalDeviceFloatControlsProperties(out, &link);
+    call_end(call);
+}
+
 void volute_vk__get_physical_device_acceleration_structure_properties_khr(PhysicalDeviceAccelerationStructurePropertiesKHR *out, void *physical_device) {
     Call frame = {0};
     Call *call = &frame;
@@ -3933,6 +4167,23 @@ void volute_vk__get_physical_device_ray_tracing_pipeline_properties_khr(Physical
     made.pNext = &link;
     vkGetPhysicalDeviceProperties2(vk_physicalDevice, &made);
     from_PhysicalDeviceRayTracingPipelinePropertiesKHR(out, &link);
+    call_end(call);
+}
+
+void volute_vk__get_physical_device_subgroup_size_control_properties(PhysicalDeviceSubgroupSizeControlProperties *out, void *physical_device) {
+    Call frame = {0};
+    Call *call = &frame;
+    VkPhysicalDevice vk_physicalDevice = {0};
+    vk_physicalDevice = HANDLE(VkPhysicalDevice, note(call, physical_device));
+    VkPhysicalDeviceProperties2 made;
+    memset(&made, 0, sizeof made);
+    made.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    VkPhysicalDeviceSubgroupSizeControlProperties link;
+    memset(&link, 0, sizeof link);
+    link.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES;
+    made.pNext = &link;
+    vkGetPhysicalDeviceProperties2(vk_physicalDevice, &made);
+    from_PhysicalDeviceSubgroupSizeControlProperties(out, &link);
     call_end(call);
 }
 

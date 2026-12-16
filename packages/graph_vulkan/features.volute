@@ -1,0 +1,26 @@
+# A device opens with every feature that `graph_vulkan` requires and keeps
+# what it needs of subgroup sizes and f32 NaN, infinity and negative zero,
+# which the shaders' `SignedZeroInfNanPreserve` needs. A device that lists no
+# extension offers no optional group.
+
+import {
+  graph_vulkan
+  graph_vulkan.features
+  std.span
+  vulkan
+  vulkan { check }
+}
+
+main () {IO} = (
+  gpu = graph_vulkan.open();
+  sizes = vulkan.get_physical_device_subgroup_size_control_properties(gpu.physical_device);
+  unlisted = span.subspan(check(vulkan.enumerate_device_extension_properties(gpu.physical_device, "")), 0, 0);
+  size = vulkan.get_physical_device_subgroup_properties(gpu.physical_device).subgroup_size;
+  print(fmt("the smallest and largest subgroup sizes are powers of two: {}\n", is_power_of_two(sizes.min_subgroup_size) and is_power_of_two(sizes.max_subgroup_size)));
+  print(fmt("the subgroup size is between them: {}\n", sizes.min_subgroup_size <= size and size <= sizes.max_subgroup_size));
+  print(fmt("a compute shader may ask for a subgroup size: {}\n", vulkan.has(sizes.required_subgroup_size_stages, vulkan.shader_stage_compute)));
+  print(fmt("f32 NaN, infinity and negative zero are kept: {}\n", vulkan.get_physical_device_float_controls_properties(gpu.physical_device).shader_signed_zero_inf_nan_preserve_float_32));
+  print(fmt("a device that lists no extension offers no optional group: {}\n", !span.any(features.optional_groups(gpu.physical_device, unlisted), lambda (group: features.Group) => group.offered)))
+);
+
+is_power_of_two (number: u32) bool = number != 0 and (number & (number - 1)) == 0;
