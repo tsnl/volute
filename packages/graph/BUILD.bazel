@@ -31,3 +31,20 @@ volute_test(
     out = "elements.out",
     deps = [":graph"],
 )
+
+# Each function of numbers of each kind gives on the host what Volute's
+# operators do, and what shader's table defines where a GPU does not.
+volute_test(
+    name = "numbers_test",
+    src = "numbers.volute",
+    out = "numbers.out",
+    deps = [":graph"],
+)
+
+# The slope of each function of numbers is what nudging each number gives.
+volute_test(
+    name = "slopes_test",
+    src = "slopes.volute",
+    out = "slopes.out",
+    deps = [":graph"],
+)

@@ -1,0 +1,54 @@
+# The slope of each function of numbers is what nudging each number gives,
+# and a value of integers passes no slope back.
+
+import {
+  graph
+  graph { Flow, Tensor }
+  graph.cpu
+  graph.grad { grad, grads }
+  graph.program
+  std.result
+  std.span
+  std.text
+}
+
+main () {IO} = (
+  three = array.span([the(usize, 3)]);
+  x = graph.param(f32, 0, three);
+  y = graph.param(f32, 1, three);
+  at = array.span([graph.tensor(array.span([the(f32, 0.5), 1.5, -2.5]), three), graph.tensor(array.span([the(f32, 2.0), 1.25, 0.75]), three)]);
+  print(fmt("select: {}\n", nudged_alike(graph.sum_all(graph.select(graph.lt(x, y), x * y, y * y)), x, y, at)));
+  print(fmt("a product: {}\n", nudged_alike(graph.sum_all(graph.matmul(graph.reshape(x, array.span([the(usize, 1), 3])), graph.reshape(y, array.span([the(usize, 3), 1])))), x, y, at)));
+  print(fmt("min and max: {}\n", nudged_alike(graph.sum_all(graph.minimum(x, y) * graph.maximum(x * x, y)), x, y, at)));
+  print(fmt("abs: {}\n", nudged_alike(graph.sum_all(graph.abs(x - y) * y), x, y, at)));
+  print(fmt("pow: {}\n", nudged_alike(graph.sum_all(graph.pow(y, x)), x, y, at)));
+  print(fmt("sin and cos: {}\n", nudged_alike(graph.sum_all(graph.sin(x * y) + graph.cos(x + y)), x, y, at)));
+  # A number made an integer and back has no slope.
+  rounded = graph.convert(f32, graph.convert(i32, x * y));
+  print(fmt("through integers: {}\n", text.joined(span.map(worked(grad(graph.sum_all(rounded + x), x), at), lambda (number: f32) => fmt("{}", number)), " ")))
+);
+
+# Whether the slopes of `loss` by `x` and `y` at `at` are what nudging each
+# number of them gives.
+nudged_alike (loss: Flow(f32), x: Flow(f32), y: Flow(f32), at: Span(Tensor)) bool = (
+  slopes = grads(loss, array.span([x, y]));
+  span.all(
+    span.build(6, lambda (index: usize) => index),
+    lambda (index: usize) => (
+      slot = index / 3;
+      place = index % 3;
+      up = worked(loss, nudged(at, slot, place, 0.001))[0];
+      down = worked(loss, nudged(at, slot, place, -0.001))[0];
+      off = worked(slopes[slot], at)[place] - (up - down) / 0.002;
+      off < 0.01 and off > -0.01
+    ),
+  )
+);
+
+# `at`, with the number at `place` of the tensor at `slot` moved by `by`.
+nudged (at: Span(Tensor), slot: usize, place: usize, by: f32) Span(Tensor) = (
+  numbers = graph.numbers(at[slot].data);
+  span.set(at, slot, graph.tensor(span.set(numbers, place, numbers[place] + by), at[slot].dims))
+);
+
+worked (it: Flow(f32), at: Span(Tensor)) Span(f32) = graph.numbers(result.unwrap(cpu.run(program.of(span.only(it.node)), at))[0].data);

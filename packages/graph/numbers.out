@@ -1,0 +1,27 @@
+add true true true
+sub true true true
+mul true true true
+div true true true
+rem true true
+neg true true true
+min true true true
+max true true true
+abs true true true
+floor sqrt exp log true true true true
+sin cos tanh pow true true true true
+lt true true true
+le true true true
+gt true true true
+ge true true true
+eq true true true
+ne true true true
+and or xor not shl shr true true true true true true
+-8 >> 33 and 1 << 33: -4 2
+to i32 and u32: 2 -2 2147483647 -2147483648 2147483647 0 0 2147483647 / 2 0 3000000000 0 4294967295 0 0 4294967295
+convert true true true true
+bitcast true true
+leading zeros: 32 31 30 16 0 0
+select true true true
+gt_mask: true
+places: 0 1 2 3 4 5 3 3
+fields: 1.5 2 7 9 0.75 0.875 1069547520 1048576000 1056964608 7 1073741824 1040187392 1061158912 9
