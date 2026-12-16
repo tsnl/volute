@@ -8,7 +8,7 @@ filegroup(
 
 # The renderer of doc/renderer.md: so far, a model's scene, as the words that
 # its shaders read, its camera and the camera's rays, and the hits of those
-# rays, which a GPU draws.
+# rays, which a GPU draws; and random numbers and tonemapping.
 volute_library(
     name = "renderer",
     srcs = glob(["src/**/*.volute"]),
@@ -42,7 +42,7 @@ volute_test(
 )
 
 # The stages of a frame that the host works out: its camera, the numbers a
-# frame is given of it, and its rays.
+# frame is given of it, and its rays; random numbers and tonemapping.
 volute_test(
     name = "stages_test",
     src = "stages.volute",
