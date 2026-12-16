@@ -354,7 +354,7 @@ key (op: Op) u64 = match (op) {
   Op.Read => 18,
   Op.Store => 19,
   Op.Pushed => 20,
-  Op.Derivative { axis } => tagged(21, u64(axis)),
+  Op.Derivative { axis } => tagged(22, u64(axis)),
 };
 
 # An op's tag, stirred before what it holds is mixed in: `hash.mix(1, 4)`
