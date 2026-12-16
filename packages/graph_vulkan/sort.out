@@ -1,0 +1,24 @@
+%0 = param 0 of 1
+%1 = param 1 of 1
+
+%0 = param 0 of 3
+%1 = param 1 of 3
+%2 = made of 3
+%3 = made of 3
+%4 = made of 3
+%5 = made of 3
+%6 = made of 257
+%2, %3, %4, %5, %6 <- graph_vulkan.sort(%0, %1)
+sorted 0: 0 tied, 0 digits, as the host sorts them
+sorted 1: 0 tied, 4 digits, as the host sorts them
+sorted 2: 0 tied, 5 digits, as the host sorts them
+sorted 63: 42 tied, 80 digits, as the host sorts them
+sorted 64: 0 tied, 234 digits, as the host sorts them
+sorted 255: 170 tied, 299 digits, as the host sorts them
+sorted 256: 0 tied, 658 digits, as the host sorts them
+sorted 257: 157 tied, 339 digits, as the host sorts them
+sorted 1000: 748 tied, 16 digits, as the host sorts them
+sorted 300: 299 tied, 4 digits, as the host sorts them
+sorted 65536: 32768 tied, 1024 digits, as the host sorts them
+sorted 65537: 35537 tied, 1024 digits, as the host sorts them
+5 pipelines

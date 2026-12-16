@@ -1,0 +1,136 @@
+# Pairs of keys and their places sorted by key on a GPU as the host sorts
+# them: none, one and two; numbers of pairs about a workgroup's 256 and
+# 256 workgroups' 65,536, where the scan gains a level; keys that tie, keys
+# that use every digit of each byte, and keys that are all the last digit;
+# five pipelines for them all, each module of which SPIRV-Tools finds valid.
+
+import {
+  graph
+  graph.program
+  graph.program { Program }
+  graph_vulkan
+  graph_vulkan { Gpu, Pipelines }
+  graph_vulkan.sort
+  spirv_check { spirv_check }
+  std.result
+  std.span
+}
+
+main () {IO} = (
+  gpu = graph_vulkan.open();
+  print(fmt("{}\n\n{}\n", program.shown(sorting(1)), program.shown(sorting(3))));
+  sorted = span.fold(
+    array.span(
+      [
+        the(Span(u32), span.empty()),
+        span.only(the(u32, 7)),
+        array.span([the(u32, 5), 3]),
+        hashed(63, 21),
+        hashed(64, 64),
+        hashed(255, 85),
+        hashed(256, 256),
+        hashed(257, 100),
+        span.map(hashed(1000, 1000), lambda (key: u32) => key & 50529027),
+        span.alloc(300, the(u32, 4294967295)),
+        hashed(65536, 32768),
+        hashed(65537, 30000),
+      ],
+    ),
+    result.unwrap(graph_vulkan.pipelines(gpu)),
+    lambda (pipelines: Pipelines, keys: Span(u32)) {IO} => compared(gpu, pipelines, keys),
+  );
+  print(fmt("{} pipelines\n", span.len(graph_vulkan.modules(sorted))));
+  checked(sorted)
+);
+
+# A program of `count` keys, param 0, and their values, param 1, sorted.
+sorting (count: usize) Program = (
+  sorted = sort.by_key(graph.param(u32, 0, span.only(count)), graph.param(u32, 1, span.only(count)));
+  program.of(array.span([sorted.keys.node, sorted.values.node]))
+);
+
+# `keys`, each with its place, sorted on the GPU and on the host: how many
+# keys tie with the one before them, how many digits of their bytes are in
+# use, and whether the GPU's pairs are the host's.
+compared (gpu: Gpu, pipelines: Pipelines, keys: Span(u32)) {IO} Pipelines = (
+  count = span.len(keys);
+  places = span.build(count, lambda (index: usize) => u32(index));
+  compiled = result.unwrap(graph_vulkan.compile(gpu, pipelines, sorting(count), sort.operators()));
+  there = result.unwrap(graph_vulkan.run(compiled, array.span([graph.tensor(keys, span.only(count)), graph.tensor(places, span.only(count))])));
+  here = host_sorted(span.build(count, lambda (index: usize) => Pair { key = keys[index], value = places[index] }));
+  print(
+    fmt(
+      "sorted {}: {} tied, {} digits, {}\n",
+      count,
+      count - distinct(here),
+      digits_in(keys),
+      if (graph.words_of(there[0].data) == span.map(here, lambda (it: Pair) => it.key) and graph.words_of(there[1].data) == span.map(here, lambda (it: Pair) => it.value)) "as the host sorts them" else "not as the host sorts them",
+    ),
+  );
+  compiled.pipelines
+);
+
+# `count` keys, of which the key of the place `i` is a hash of `i % kinds`.
+hashed (count: usize, kinds: usize) Span(u32) = span.build(count, lambda (index: usize) => hash(u32(index % kinds)));
+
+# Bits that change about half of the others where one of `x` changes.
+hash (x: u32) u32 = (
+  a = (x ^ (x >> 16)) * 2146121005;
+  b = (a ^ (a >> 15)) * 2221713035;
+  b ^ (b >> 16)
+);
+
+#
+# On the host
+#
+Pair = struct { key: u32, value: u32 };
+
+# `pairs` in order of their keys, those of equal keys in the order given: a
+# merge sort.
+host_sorted (pairs: Span(Pair)) Span(Pair) =
+  if (span.len(pairs) <= 1)
+    pairs
+  else (
+    half = span.len(pairs) / 2;
+    merged(host_sorted(span.subspan(pairs, 0, half)), host_sorted(span.subspan(pairs, half, span.len(pairs) - half)))
+  );
+
+# The pairs of `a` and `b`, each in order, in order: of equal keys, `a`'s
+# first.
+merged (a: Span(Pair), b: Span(Pair)) Span(Pair) = merged_from(a, b, 0, 0, span.alloc(span.len(a) + span.len(b), a[0]));
+
+merged_from (a: Span(Pair), b: Span(Pair), i: usize, j: usize, so_far: Span(Pair)) Span(Pair) =
+  if (i + j == span.len(so_far))
+    so_far
+  else if (j == span.len(b) or (i < span.len(a) and a[i].key <= b[j].key))
+    merged_from(a, b, i + 1, j, span.set(so_far, i + j, a[i]))
+  else
+    merged_from(a, b, i, j + 1, span.set(so_far, i + j, b[j]));
+
+# How many keys of sorted pairs are not the key before them.
+distinct (sorted: Span(Pair)) usize = span.fold(
+  span.build(span.len(sorted), lambda (index: usize) => index),
+  0,
+  lambda (so_far: usize, index: usize) => if (index == 0 or sorted[index].key != sorted[index - 1].key) so_far + 1 else so_far,
+);
+
+# How many of the 256 digits of each of the four bytes some key has there.
+digits_in (keys: Span(u32)) usize = span.fold(
+  span.fold(
+    keys,
+    span.alloc(1024, false),
+    lambda (seen: Span(bool), key: u32) => span.fold(array.span([the(u32, 0), 1, 2, 3]), seen, lambda (so_far: Span(bool), byte: u32) => span.set(so_far, usize(256 * byte + (key >> (8 * byte) & 255)), true)),
+  ),
+  0,
+  lambda (so_far: usize, it: bool) => if (it) so_far + 1 else so_far,
+);
+
+# What SPIRV-Tools finds wrong with each module that `pipelines` has made,
+# and nothing where it finds every one valid.
+checked (pipelines: Pipelines) {IO} unit = span.each(
+  graph_vulkan.modules(pipelines),
+  lambda (words: Span(u32)) {IO} => match (spirv_check(words)) {
+    Result(unit, Text).Ok => (),
+    Result(unit, Text).Err { error } => print(fmt("{}\n", error)),
+  },
+);

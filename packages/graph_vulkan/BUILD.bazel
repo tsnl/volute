@@ -110,6 +110,20 @@ volute_test(
     ],
 )
 
+# Pairs sorted by key on the GPU as the host sorts them, in passes of
+# workgroups of 256, which subgroups of 8 fill exactly on lavapipe.
+volute_test(
+    name = "sort_test",
+    src = "sort.volute",
+    out = "sort.out",
+    tags = ["manual", "gpu"],
+    deps = [
+        ":graph_vulkan",
+        "//packages/graph",
+        "//packages/spirv_check",
+    ],
+)
+
 # A pass of a program's own, built with `shader`, between kernels, and two
 # programs that share its pipeline.
 volute_test(
