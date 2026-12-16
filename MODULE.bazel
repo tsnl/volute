@@ -53,8 +53,9 @@ http_archive(
     url = "https://github.com/zeux/volk/archive/refs/tags/{}.tar.gz".format(VULKAN_SDK),
 )
 
-# stb_image and stb_image_write, which read and write pictures for
-# packages/images.
+# stb_image, stb_image_write and stb_image_resize2, which read, write and
+# halve pictures for packages/images, and stb_dxt, which compresses them to
+# blocks for packages/bcn.
 STB_COMMIT = "f1c79c02822848a9bed4315b12c8c8f3761e1296"
 
 http_archive(

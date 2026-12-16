@@ -1,0 +1,26 @@
+export { Format, encoded, block_bytes }
+
+import {
+  images { Image }
+}
+
+#
+# Public API
+#
+# A format of blocks of 4 by 4 texels that stb_dxt writes: Bc1 of colour,
+# Bc4 of one channel, Bc5 of two, each in a Bc4 block, and Bc3 of colour and
+# alpha, a Bc4 block of alpha before a Bc1 block of colour.
+Format = enum { Bc1, Bc3, Bc4, Bc5 };
+
+# The blocks of `image`, from its top left, a row of blocks after another. Its
+# last row and column stand for those past its edge, out to whole blocks. Bc1
+# reads the first three channels of a texel, Bc3 the first four, Bc4 the first
+# and Bc5 the first two.
+encoded = extern Fn (image: Image(u8), format: Format) Span(u8) from "volute_bcn__encoded";
+
+block_bytes (format: Format) usize = match (format) {
+  Format.Bc1 => 8,
+  Format.Bc3 => 16,
+  Format.Bc4 => 8,
+  Format.Bc5 => 16,
+};

@@ -1,0 +1,16 @@
+5x3 2x1 1x1
+16x4 8x2 4x1 2x1 1x1
+1x1
+188
+25
+255 0 0 64
+64 191 0 64
+75 64
+0 0 255 0 255 0 255 0
+7 7 7 9 9 9
+true
+true
+128x128: true true
+64x64: true true
+32x32: true false
+16x16: true false

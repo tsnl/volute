@@ -1,8 +1,10 @@
-export { Image, Format, read, write, decode, decode_as, decode_linear, encode, encode_hdr }
+export { Image, Format, read, write, decode, decode_as, decode_linear, encode, encode_hdr, halved, mipmapped, picked, coverage, with_coverage }
 
 import {
   std.fs { Files }
+  std.math
   std.result
+  std.span
 }
 
 #
@@ -44,3 +46,95 @@ encode = extern Fn (image: Image(u8), format: Format) Span(u8) from "volute_imag
 
 # The bytes of a Radiance HDR file that holds `image`, without its alpha.
 encode_hdr = extern Fn (image: Image(f32)) Span(u8) from "volute_images__encode_hdr";
+
+# The next mip level of `image`: half its width and half its height, each at
+# least 1, where a texel is the mean of those it covers. Where `srgb`, colour
+# is averaged in linear light and weighed by alpha, which is averaged as it
+# is. Otherwise every channel is averaged as it is, and alone.
+halved = extern Fn (image: Image(u8), srgb: bool) Image(u8) from "volute_images__halved";
+
+# `image` and each level below it, as `halved` makes them, down to 1 by 1.
+mipmapped (image: Image(u8), srgb: bool) Span(Image(u8)) = if (image.width == 1 and image.height == 1) span.only(image) else span.appended(span.only(image), mipmapped(halved(image, srgb), srgb));
+
+# The channels of `image` that `channels` name, in their order: `[1, 2]` makes
+# green and blue the first and the second.
+picked (image: Image(u8), channels: Span(usize)) Image(u8) = Image(u8) {
+  width = image.width,
+  height = image.height,
+  channels = span.len(channels),
+  samples = picked_from(span.alloc(image.width * image.height * span.len(channels), 0), image.samples, image.channels, channels, 0),
+};
+
+# The share of the texels of `image` that an alpha test at `cutoff` keeps:
+# those whose alpha, the last of 2 or 4 channels, is at least `cutoff`.
+coverage (image: Image(u8), cutoff: u8) f32 = share_kept(alpha_counts(image), cutoff, 1.0);
+
+# `image` with its alpha scaled, by between a quarter and 4, until its
+# `coverage` is as near `wanted` as it comes, and as it is where its coverage
+# is `wanted`. A mip level so keeps the coverage of the first, and an
+# alpha-tested texture stays as solid far away as near (Castaño 2010).
+with_coverage (image: Image(u8), cutoff: u8, wanted: f32) Image(u8) = with_alpha_scaled(
+  image,
+  scale_between(alpha_counts(image), cutoff, wanted, 0.25, 4.0, 12),
+);
+
+#
+# Picked channels
+#
+# `picked` filled from `texel` on, a texel of `samples` every `step` samples.
+picked_from (picked: Span(u8), samples: Span(u8), step: usize, channels: Span(usize), texel: usize) Span(u8) = if (texel * span.len(channels) >= span.len(picked)) picked else picked_from(texel_picked(picked, samples, step, channels, texel, 0), samples, step, channels, texel + 1);
+
+texel_picked (picked: Span(u8), samples: Span(u8), step: usize, channels: Span(usize), texel: usize, channel: usize) Span(u8) = if (channel >= span.len(channels)) picked else texel_picked(span.set(picked, texel * span.len(channels) + channel, samples[texel * step + channels[channel]]), samples, step, channels, texel, channel + 1);
+
+#
+# Alpha coverage
+#
+# How many texels have each alpha, from 0 to 255.
+alpha_counts (image: Image(u8)) Span(usize) = counted_from(span.alloc(256, 0), image.samples, alpha_channel(image), image.channels);
+
+alpha_channel (image: Image(u8)) usize = if (image.channels % 2 == 0) image.channels - 1 else trap();
+
+counted_from (counts: Span(usize), samples: Span(u8), at: usize, step: usize) Span(usize) =
+  if (at >= span.len(samples))
+    counts
+  else (
+    alpha = usize(samples[at]);
+    counted_from(span.set(counts, alpha, counts[alpha] + 1), samples, at + step, step)
+  );
+
+# The share of texels that an alpha test at `cutoff` keeps once their alpha
+# is scaled by `scale`.
+share_kept (counts: Span(usize), cutoff: u8, scale: f32) f32 = (
+  texels = span.fold(counts, 0, lambda (so_far: usize, count: usize) => so_far + count);
+  f32(kept_from(counts, cutoff, scale, 0, 0)) / f32(texels)
+);
+
+kept_from (counts: Span(usize), cutoff: u8, scale: f32, alpha: usize, kept: usize) usize = if (alpha >= span.len(counts)) kept else kept_from(counts, cutoff, scale, alpha + 1, if (scaled(u8(alpha), scale) >= cutoff) kept + counts[alpha] else kept);
+
+# The scale between `low` and `high` at which the share kept is nearest
+# `wanted`, as halving their ratio `steps` times finds it.
+scale_between (counts: Span(usize), cutoff: u8, wanted: f32, low: f32, high: f32, steps: u32) f32 =
+  if (steps == 0)
+    (if (wanted - share_kept(counts, cutoff, low) < share_kept(counts, cutoff, high) - wanted) low else high)
+  else (
+    middle = math.sqrtf(low * high);
+    kept = share_kept(counts, cutoff, middle);
+    if (kept == wanted)
+      middle
+    else if (kept < wanted)
+      scale_between(counts, cutoff, wanted, middle, high, steps - 1)
+    else
+      scale_between(counts, cutoff, wanted, low, middle, steps - 1)
+  );
+
+with_alpha_scaled (image: Image(u8), scale: f32) Image(u8) = Image(u8) {
+  width = image.width,
+  height = image.height,
+  channels = image.channels,
+  samples = alphas_scaled_from(image.samples, alpha_channel(image), image.channels, scale),
+};
+
+alphas_scaled_from (samples: Span(u8), at: usize, step: usize, scale: f32) Span(u8) = if (at >= span.len(samples)) samples else alphas_scaled_from(span.set(samples, at, scaled(samples[at], scale)), at + step, step, scale);
+
+# Rounded, and 255 at most.
+scaled (alpha: u8, scale: f32) u8 = u8(f32(alpha) * scale + 0.5);

@@ -1,0 +1,55 @@
+load("@rules_cc//cc:defs.bzl", "cc_library")
+load("//bazel:defs.bzl", "volute_library", "volute_test")
+
+filegroup(
+    name = "sources",
+    srcs = glob(["**/*.volute"]),
+    visibility = ["//tests:__pkg__"],
+)
+
+volute_library(
+    name = "bcn",
+    srcs = glob(["src/**/*.volute"]),
+    visibility = ["//visibility:public"],
+    deps = [
+        ":encoders",
+        "//packages/images",
+    ],
+)
+
+# The extern of bcn.volute, over stb_dxt, whose functions are this file's
+# own. A multiply and an add are not fused, so that every machine writes the
+# same blocks.
+cc_library(
+    name = "encoders",
+    srcs = ["encoders.c"],
+    copts = [
+        "-std=c11",
+        "-ffp-contract=off",
+    ],
+    deps = [
+        "//src/volute/runtime",
+        "@stb",
+    ],
+)
+
+# Blocks of known bytes, a picture made whole blocks, and pictures that come
+# back near what they were.
+volute_test(
+    name = "encoded_test",
+    src = "encoded.volute",
+    out = "encoded.out",
+    deps = [
+        ":bcn",
+        "//packages/images",
+    ],
+)
+
+volute_test(
+    name = "misshapen_test",
+    src = "misshapen.volute",
+    deps = [
+        ":bcn",
+        "//packages/images",
+    ],
+)
