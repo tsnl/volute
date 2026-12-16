@@ -221,10 +221,13 @@ Textures = struct { set: vulkan.DescriptorSet, images: Span(vulkan.Image), views
 textures (gpu: Gpu, pipelines: Pipelines, images: Span(Texture)) {IO} Result(Textures, Text)
 # `operator`, recorded where the set of `textures` is bound for its passes and drawings (V2).
 sampling (textures: Textures, operator: Operator) Operator
-compile (gpu: Gpu, pipelines: Pipelines, program: Program, operators: Span(Operator), in_flight: usize) {IO} Result(Compiled, Text)
-submit (compiled: Compiled, frame: usize, params: Span(Tensor)) {IO} Result(unit, Text)
-outputs (compiled: Compiled, frame: usize) {IO} Span(Tensor)
-run (compiled: Compiled, params: Span(Tensor)) {IO} Result(Span(Tensor), Text)
+compile (gpu: Gpu, pipelines: Pipelines, program: Program, operators: Span(Operator)) {IO} Result(Compiled, Text)
+# What the host touches of each frame in flight, apart from what `Compiled` makes once (V3).
+Frames = struct { compiled: Compiled, flights: Span(Flight) };
+frames (compiled: Compiled, in_flight: usize) {IO} Frames
+submit (frames: Frames, frame: usize, params: Span(Tensor)) {IO} Result(unit, Text)
+outputs (frames: Frames, frame: usize) {IO} Span(Tensor)
+run (compiled: Compiled, params: Span(Tensor)) {IO} Result(Span(Tensor), Text)   # a frame of one flight
 ```
 
 ```volute
@@ -328,7 +331,7 @@ Incoming = struct { direction: vec.Vec3, throughput: vec.Vec3, radiance: vec.Vec
 bounced (surface: Flow(Surface), incoming: Incoming, frame: Flow(u32), k: usize) Flow(Bounce)
 surfaces (scene: Constants, rays: Flow(bvh.Ray), hits: Flow(bvh.Hit), spread: Flow(f32)) Flow(Surface)
 cards = walk.Cutout { name = "cards", cut = ... };
-compiled (gpu: graph_vulkan.Gpu, pipelines: graph_vulkan.Pipelines, scene: Scene, settings: Settings, in_flight: usize) {IO} Result(graph_vulkan.Compiled, Text)
+compiled (gpu: graph_vulkan.Gpu, pipelines: graph_vulkan.Pipelines, scene: Scene, settings: Settings) {IO} Result(graph_vulkan.Compiled, Text)
 ```
 
 ```volute
@@ -346,7 +349,7 @@ tonemapped (color: vec.Vec3, exposure: f32) Flow(u32)
 
 `sampled` reads a `Patch`, not a `Flow(Surface)`: `renderer`, whose paths call it, imports `renderer.brdf`, which so cannot name `renderer.Surface`. P3b makes a `Patch` of a surface's fields.
 
-`packages/renderer/app/frames.volute` runs as `frames SCENE COUNT [WIDTH HEIGHT]`, reads its arguments with `std.process.arguments`, and renders `frame_000.png` and on, two in flight, from the file's first camera or one framing the scene.
+`packages/renderer/app/frames.volute` runs as `frames SCENE COUNT [WIDTH HEIGHT]`, reads its arguments with `std.process.arguments`, and renders `frame_000.png` and on, two in flight (`graph_vulkan.frames(compiled, 2)`), from the file's first camera or one framing the scene.
 
 ## 3. What `graph` and `graph_vulkan` gain
 
@@ -418,7 +421,7 @@ A camera is `graph.param(Camera, 0, [])`, stretched to every pixel by views of p
 
 **Carried** (G4): `graph.state(T, slot, dims)` is what the run before gave that slot's carry, zeros at first. `program.carrying(outputs, carried)` takes `Carry { state, next }` pairs; each `next` is a whole buffer, and a state and next of different shape or kind end the program. On the host `cpu.run_after` gives `Ran { outputs, state }`; on Vulkan each state is a buffer zeroed at compile, and the body's end copies each next into it. The host never writes state. The renderer carries the SVGF history (`state(svgf.History, 0, [H, W])`) and the camera before (`state(Camera, 1, [])`). History is unused where the frame number is 0, which the host sets at a cut.
 
-**As built (G4).** `of(outputs)` is `carrying(outputs, [])`, and `cpu.run(program, params)` is a first run, `run_after` from `initial`, so neither changed for its callers. A run reads each state as it began, on both back ends: an output that views a state's buffer is first copied to one of its own, and so is a next that is not a whole buffer or is a state's, so two states may swap. `initial` gives each slot's zeros as one axis; `Ran.state` has each carried slot's next and the rest as given. `program.shown` writes a carry as `%0 <- %2 for the next run`. Until V3, `graph_vulkan.run` refuses a program with a state.
+**As built (G4).** `of(outputs)` is `carrying(outputs, [])`, and `cpu.run(program, params)` is a first run, `run_after` from `initial`, so neither changed for its callers. A run reads each state as it began, on both back ends: an output that views a state's buffer is first copied to one of its own, and so is a next that is not a whole buffer or is a state's, so two states may swap. `initial` gives each slot's zeros as one axis; `Ran.state` has each carried slot's next and the rest as given. `program.shown` writes a carry as `%0 <- %2 for the next run`. Until V3, `graph_vulkan.run` refused a program with a state.
 
 ### 3.5 Buffers by address, and the push words
 
@@ -458,7 +461,7 @@ Textures are not graph values. `graph_vulkan.textures` (V2) makes a scene's at l
 
 ### 3.7 Memory
 
-V3 moves what the GPU reads each frame to device-local memory, keeping host-visible memory for staging and readback; today params, constants and outputs are host-visible (e2e925f9c). `memory_for` takes flags in order of preference.
+V3 moved what the GPU reads each frame to device-local memory, keeping host-visible memory for staging and readback; before it, params, constants, outputs and the table were host-visible (e2e925f9c). `memory_for` takes flags in order of preference.
 
 | Buffer | Memory | Written | How many |
 | --- | --- | --- | --- |
@@ -469,13 +472,17 @@ V3 moves what the GPU reads each frame to device-local memory, keeping host-visi
 | params' staging | host-visible, coherent | the host | per flight |
 | readback | host-visible, coherent, cached where offered | each download | per flight |
 
+**As built (V3).** Every buffer of the program and the table is device-local. A constant and the table are each copied from a staging buffer of their own, dropped once the setup is done. A flight's staging is a buffer for each param's buffer, and its readback one for each buffer that an output views, whole, so nothing is laid out at offsets; each is its own allocation. Made buffers are not pooled until V5.
+
 **Pooling** (V5): steps run in order with a barrier after each, so a made buffer whose last reader has run lends its memory to a later one of at most its size; outputs and carried nexts never lend. `compile` notes last readers and gives out memory first-fit. Each value keeps its slot, its entry holding the shared address and its own count. At 1080p a bounce makes about 380 MB, so four bounces hold some 1.5 GB without pooling.
 
 ### 3.8 Frames in flight
 
 Made once: the layouts and pipelines (`Pipelines`); the textures, samplers and set (the scene); every buffer and the table (`Compiled`); operators' images; **the body**, one command buffer of every step and the state copies, recorded once with `SIMULTANEOUS_USE`. In each flight (frame `f` uses `f % in_flight`): params' staging, readback, an **upload** command buffer (barrier, staging → params), a **download** one (barrier, outputs → readback, barrier to host), and a fence made signalled.
 
-`compile` makes the buffers and table, submits a setup that copies constants and the table and zeroes states, records the body (operators make their pipelines through the cache), and makes the flights. `submit(compiled, frame, params)` waits for and resets its flight's fence, checks and writes the params, and submits `[upload, body, download]`. `outputs` waits and reads; read a frame's outputs before frame + `in_flight` is submitted. `run` is frame 0.
+`compile` makes the buffers and table, submits a setup that copies constants and the table and zeroes states, and records the body (operators make their pipelines through the cache); `frames(compiled, in_flight)` makes the flights. `submit(frames, frame, params)` checks the params, waits for and resets its flight's fence, writes the params, and submits `[upload, body, download]`. `outputs` waits and reads; read a frame's outputs before frame + `in_flight` is submitted. `run(compiled, params)` is frame 0 of frames of one flight.
+
+**As built (V3).** The plan had `compile` take `in_flight` and `Compiled` hold the flights; `Frames` holds them instead, beside the `Compiled` that it runs, so what is made once and what each flight has are two values, and `compile` and `run` kept their signatures and every caller. The params are checked before the fence is waited for, so a frame given wrong params is not run and its flight runs the next. The setup submits without a fence and waits for the queue. `run` makes its flight each time it is called, and a program's states carry from one `run` to the next, as from one frame to the next. `frames_test` runs eight frames three in flight, carrying a count, a sum of the params and two `u32` states that swap, a param and three states read back, and a refused frame, against `graph.cpu.run_after`, on lavapipe and the 5090 under the layer with its synchronization checks.
 
 **Where this departs from the brief**, which lists params, history, command buffers and descriptor sets as per-frame: history is made once, since each frame reads what the one before wrote; param buffers are made once, each flight staging into them in queue order; one table and the scene's one set; one body. These hold because every command buffer begins with a barrier from all before it (§3.9): flights overlap host and GPU, not two frames' GPU work. If frames ever overlap on the GPU, each flight gains its made and param buffers, a table and a body; states stay one, a semaphore ordering them.
 
@@ -485,7 +492,7 @@ Made once: the layouts and pipelines (`Pipelines`); the textures, samplers and s
 
 ### 3.9 Recording and synchronization
 
-Every command buffer begins with a full barrier, from all commands and writes to all commands, reads and writes. The body: that barrier; for each step a kernel (bind, push `Given`, 2-D dispatch) or the operator's record, then a full barrier; then each carried next copied into its state. Copies of no bytes and steps of no places are left out everywhere. The barrier after every step is kept: correct, in one place, and frames are serial anyway; finer barriers change no interface. An operator records its own barriers between passes with `written_through`.
+Every command buffer begins with a full barrier, from all commands and writes to all commands, reads and writes. The body: that barrier; for each step a kernel (bind, push `Given`, 2-D dispatch) or the operator's record, then a full barrier; then each carried next copied into its state. Copies of no bytes and steps of no places are left out everywhere. The barrier after every step is kept: correct, in one place, and frames are serial anyway; finer barriers change no interface. An operator records its own barriers between passes with `written_through`. As built (V3), `begun` records the first barrier, also in the setup and in the textures' upload, and every buffer has a word at least, so no copy is of no bytes.
 
 ### 3.10 Operators and passes
 
@@ -777,7 +784,7 @@ H3 adds, after it:
 | `images`, `bcn` | `mips_test`: sizes, sRGB halving, coverage kept. `encoded_test`: exact solid, two-colour and alpha blocks; a picture not of whole blocks made whole; decodes within bounds. `misshapen_test`: a picture with fewer channels than its format reads ends the program (no `out`) | — | — |
 | `shader` | each function against Volute's operators where Volute defines them, and the defined cases against `doc/shader.md`'s values; `Ty`; folding and sharing as text; `mixed`, `unpacked`; schedules as text; the chain's and phase walk's errors. `volute_error_test`s: a wrong field, a mixed comparison, `ddx` in compute, a `Writable` without the state, a get before a barrier, a misfit tile | `compute_test`: `sums`, a loop holding a branch, a load outside gives 0, a store outside is dropped; `square_test`. `raster_test`: a demote, an output of the wrong kind refused, the four-target G-buffer. `workgroups_test`, passes recorded by hand: sum and scan in subgroups of 8, a scan of 65,536 numbers in three dispatches. `queries_test`: the walk's hits at ≥ 99.9%, a single-sided triangle met from its front only, a fragment's shadow ray. The `picture_*` tests | subgroups of 32 on the 5090 |
 | `graph` | typed functions against Volute's operators where defined, exact; defined cases against the stated values (division by 0, `MIN / −1`, shifts past 31, saturating and NaN conversions, `leading_zeros(0)`, NaN through `min` and `max`); `select` with ∞ and NaN arms; mixed structs by `field`; one kernel with shared values and several stores, by `program.shown`; a field of a map lowers to no buffer; `gather` clamped at both edges and from an empty axis; `shifted`; `place`; a fold over an empty axis; a carried counter and a moving average; `vec`; products of every kind; slopes of `select`, a product, `min`, `max`, `abs`, `pow`, `sin`, `cos`; `grad` through a `gather` traps | `numbers_test`: every function and kind against the host by §8.1, past the 2-D line | — |
-| `graph_vulkan` | — | `pass_test`: a reversing pass; two programs sharing the cache. `frames_test`: three in flight over 7 frames, a carried counter. `textures_test` (V2): BC1 at each level and past the last, RGBA8 at each texel and past its edges by two pairs of wraps, white past the scene's and past 4095, sampled at a level by a pass; the BC1 by derivatives in a fragment stage at 1, 2, 4 and 8 texels to a pixel, each its level; each texture refused, and sampling by derivatives in compute refused by the writer. `sort_test`: 0, 1, 63, 64, 1000, 65,536 keys with ties. `pooling_test`: 100 chained steps in at most 3 made buffers, and a load past a pooled value's end gives zero. `picture_test`. `products_test`: the general kernel on f32, i32, u32, bf16 equals the host's words. `features_test` | `cooperative_test` bf16 16×16×16 on the 5090 |
+| `graph_vulkan` | — | `pass_test`: a reversing pass; two programs sharing the cache. `frames_test` (V3): three in flight over 8 frames, a carried counter, sum and two swapping `u32` states, a refused frame, against the host. `textures_test` (V2): BC1 at each level and past the last, RGBA8 at each texel and past its edges by two pairs of wraps, white past the scene's and past 4095, sampled at a level by a pass; the BC1 by derivatives in a fragment stage at 1, 2, 4 and 8 texels to a pixel, each its level; each texture refused, and sampling by derivatives in compute refused by the writer. `sort_test`: 0, 1, 63, 64, 1000, 65,536 keys with ties. `pooling_test`: 100 chained steps in at most 3 made buffers, and a load past a pooled value's end gives zero. `picture_test`. `products_test`: the general kernel on f32, i32, u32, bf16 equals the host's words. `features_test` | `cooperative_test` bf16 16×16×16 on the 5090 |
 | `graph_vulkan` (gated) | — | `cooperative_test`, in H3's step: f16 products of 1×1×1, 7×9×13, 33×17×40, 64×64×64, batch 3, transposed, within relative 1e−2 and NMSE 5e−4; prints `f16 cooperative: true` | — |
 | `vulkan` | `values_test`, `generated_test` | `fences_test` (R1). Its `compute_test` moved to `shader` as `square_test` in S2c; the `picture_*_test`s move there in S6 | — |
 | `bvh` | `built_test` (R5): sizes; over seeded and degenerate sets every triangle in one leaf, boxes hold what is under them, at most 4 a leaf, corners and flags kept. `traversed_test` (R5): host walks against brute force on 10,000 rays, with a cut, boxes from inside and out, rays of NaN and ∞ | `traced_test` (B1): `traversed_test`'s scenes and rays but two (§5.4), 65,536 seeded rays with a cut and without, a tree of no triangles and one of one, and rays whose `t_min` is below 0 or NaN, which miss; closest hits and occlusion in one program, against the host walks: ids at ≥ 99.9%, `t` within 1e−5, `u` and `v` within 1e−3, occlusion the same. `cutout_test` (B1): a quad of two tested triangles, each with a hole by the words of an input, before a wall, and again with the second's texture clear, sampled at level 0; the same untested, and alone. `grown_test`: `built_test`'s invariants, equal centroids within the stack, hits at ≥ 99.9% | Sponza build time |
@@ -827,7 +834,7 @@ Fixtures are small and vendored with licences; other scenes, the Cornell box inc
 | P2b | `renderer-surfaces` | `renderer.surfaces` (§4.3) with ray cones and normal maps; an albedo frame; the app, one frame at a time | `surfaces_test`; the app in CI's step | **the first picture**: BoxTextured's albedo as a PNG in CI; Sponza's locally | P2a, R6 | M |
 | B1 | `bvh-walk` | `Tree`, `constant`, `Cutout`, `plain`, `closest`, `occluded`, `operators` in `bvh.walk`; `Sampling`, `Nodes`, `Shading`, `Tracer`, `trace`, `with_walk` in `bvh.tracers`; the walk as a pass made with `with_walk`; `shader.as_records` | `traced_test`, `cutout_test` | built; the tests print the same on lavapipe and the 5090 | G3a, V2, R5 | L: 913 lines added and 5 removed, of which the tests 472 |
 | G4 | `graph-carried` | §3.4: `state`, `carry`, `carrying`, `initial`, `Ran`, `run_after`; `of` and `cpu.run` kept | `carried_test`: a counter, a moving average, two states that swap, a first run, states refused | built | G3a | M: 230 lines added and 34 removed, 84 of them the test; its code alone 180, S |
-| V3 | `graph-vulkan-frames` | §3.7's placement, staging, readback; §3.8's flights, `submit`, `outputs`, `run`; states | `frames_test` | three in flight give the host's outputs and state | G4, V1, R1 | L |
+| V3 | `graph-vulkan-frames` | §3.7's placement, staging, readback; §3.8's flights as `Frames`, `frames`, `submit`, `outputs`, `run` a frame of one flight; states zeroed and carried; `compile` kept | `frames_test`; graph_vulkan's other tests unchanged | built; three in flight give the host's outputs and state on lavapipe and the 5090 | G4, V1, R1 | M: 353 lines added and 119 removed, 122 of them the test |
 | P3a | `renderer-brdf` | PCG, the BRDF and its sampling (§4.5), tonemapping (§4.7), as graph values in `renderer.random`, `renderer.brdf` and `renderer.tonemap`; `sampled` reads a `Patch` (§2) | `lambert_test`, `brdf_test`; `stages_test`'s tonemap and PCG clauses | built; `brdf_test` checks `graph.cpu`'s samples bit for bit against the BRDF's formulas on the host, which its statistics use | G3a | L: 721 lines added and 5 removed, of which the tests 459 |
 | P3b | `renderer-paths` | `Bounce`, roulette, radiance; the cards' cutout (§4.4); the paths; two frames in flight | `frame_test`, `emissive_test`, `furnace_test`, `cornell_test` but SVGF, `determinism_test`, `agreement_test` | **the first path-traced picture** | P2b, P3a, B1, V3 | L |
 | G3b | `graph-gathers` | clamped `gather`, `shifted`; `Folder.Min`; slopes of `place`, `gather`, `min` | gather and min rows; `grad` through a `gather` traps | — | G3a | M |

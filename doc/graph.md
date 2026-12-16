@@ -279,18 +279,37 @@ lists them: a device without them opens all the same.
 layout for every pipeline, of the texture set and 256 bytes of push constants,
 and the pipeline of each compute stage, or vertex and fragment stage, of
 `shader` made so far, kept under its stages and made once (doc/shader.md). `graph_vulkan.compile(gpu, pipelines, program, operators)`
-makes a buffer on the GPU for each of the program's, each with a device
-address, and a *table* that holds, at each buffer's slot (its place among the
+makes what is made once to run a program: a buffer on the GPU for each of
+the program's, in memory of the device's own, each with a device address,
+and a *table* that holds, at each buffer's slot (its place among the
 program's buffers), the buffer's address and its count of words, as a
-`shader.Address(u32)` is laid out. It records every step into one command
-buffer, with a barrier after each step, and the `Compiled` program holds the
-table, which no command names, and hands its pipelines on to the next program
-compiled. `graph_vulkan.run(compiled, params)` writes the params, runs the
-command buffer and reads back what was wanted. `compile` gives an error where
-the program has an operator of its own that none of `operators` is named for,
-and `run`, as `graph.cpu.run` does, where the params are not of the kinds and
-sizes of the program's, and for a program with a state, which it does not
-carry yet. A failure of Vulkan itself ends the program.
+`shader.Address(u32)` is laid out. It copies the constants and the table into
+their buffers, each from a buffer that the host writes, and zeroes each
+state's. It records every step once into one command buffer, the *body*, with
+a barrier after each step, and after the last a copy of each next into its
+state. The `Compiled` program holds the table, which no command names, and
+hands its pipelines on to the next program compiled. `compile` gives an error
+where the program has an operator of its own that none of `operators` is
+named for. A failure of Vulkan itself ends the program.
+
+A compiled program runs a frame after another. `graph_vulkan.frames(compiled,
+in_flight)` is what the host touches of each frame in flight, `in_flight` of
+them at a time, frame `f` in flight `f % in_flight`: a buffer that the host
+writes each param to, one that each buffer an output views is read back
+into, the commands that copy them, and a fence.
+`graph_vulkan.submit(frames, frame, params)` waits until the frame
+`in_flight` before it is done, writes the params and runs the frame: its
+upload, the body and its download. `graph_vulkan.outputs(frames, frame)`
+waits until the frame is done and reads back what was wanted, which must be
+before the frame `in_flight` after it is submitted. Every command buffer
+begins with a barrier after all that the queue ran before it, so frames run
+one after another on the GPU, while the host makes the next ready and reads
+back the last, and each reads the states that the one before left.
+`submit` gives an error, as `graph.cpu.run` does, where the params are not of
+the kinds and sizes of the program's: such a frame is not run, and its flight
+runs the next. `graph_vulkan.run(compiled, params)` is a frame of one flight,
+submitted and read back. `packages/graph_vulkan/frames.volute` runs frames
+three in flight, carrying states, against `graph.cpu.run_after`.
 
 Every step is given the same push constants, a `graph_vulkan.Given`: the
 table's address and count, then 60 words. Word 0 is the slot of the buffer
