@@ -40,6 +40,13 @@ y = graph.tanh(graph.matmul(x, w) + 0.5);
 A shape that does not fit, such as two grids that do not stretch to each
 other, ends the program where the value is made.
 
+A function of numbers is one of `shader`'s table (doc/shader.md), which
+says how the host and a GPU work it out, alike. `max`, of which `relu` and
+`max_keepdim` are made, is `std.math`'s: of two equal numbers, or of two
+where either is NaN, the first. So `relu` of NaN is NaN, and the greatest
+number along an axis passes over a NaN, as the greatest so far is the
+first.
+
 A value used twice is one value, worked out once. Each holds a hash of how it
 is made and of the values it is made of, which a program is lowered by: `x =
 a + b; x * x` and `(a + b) * (a + b)` are the same graph.
@@ -76,25 +83,34 @@ that fill them in order.
   program's own and they are not one after another from the start of its
   buffer: it is then first copied to a buffer of its own.
 - A function of numbers that one value alone uses is worked out in the step of
-  that value. A step is so a tree of functions of numbers, each a number
-  loaded from a view at its leaves.
+  that value. A step's *element*, what it works out at a place, is so a value
+  of `shader`, made through shader's constructors as the program is lowered:
+  its inputs are the numbers that the step loads from views, a function of
+  numbers that are the same everywhere is worked out, `x * 1` is `x`, and a
+  number made twice is made once.
 - A fold takes what it folds into its own step. The product of matrices is a
   product of stretched views, summed along one axis: one step.
 
 `graph.program.shown(program)` writes a program as text, a line for each
-buffer and each step. For `graph.matmul(a, b)`, where `a` is param 0, of
-shape [2, 3], and `b` is param 1, of shape [3, 2]:
+buffer and each step, the views a step loads in the order of its inputs, and
+under it its element as `shader.shown` writes it. For `graph.matmul(a, b)`,
+where `a` is param 0, of shape [2, 3], and `b` is param 1, of shape [3, 2]:
 
 ```
 %0 = param 0 of 6
 %1 = param 1 of 6
 %2 = made of 4
-%2 <- sum of 3 along 1 of mul(%0+0[3, 1, 0], %1+0[0, 2, 1]) over [2, 1, 2]
+%2 <- sum of 3 along 1 over [2, 1, 2] from %0+0[3, 1, 0], %1+0[0, 2, 1]
+  %0 = input 0: f32
+  %1 = input 1: f32
+  %2 = mul(%0, %1)
 ```
 
 `graph.cpu.run(program, params)` runs a program on the host, where `params`
 are a `Tensor` for each param, in order, and gives a `Tensor` for each value
-that was wanted. It gives an error where the params are not of the kinds and
+that was wanted. It orders a step's element once with `shader.ordered`, and
+works it out at each place with `shader.evaluated`, each of its numbers
+once. It gives an error where the params are not of the kinds and
 sizes of the program's, or a step has no form on the host. `graph.tensor`
 makes a tensor of numbers in a shape, and `graph.numbers` gives back the
 `f32`s of one. For `y` above:
@@ -111,7 +127,8 @@ worked = graph.numbers(result.unwrap(cpu.run(lowered, given))[0].data);
 with each number of `x`, and `grads(loss, xs)` the same for each of `xs`, in
 one walk back. A slope is a value of the same graph: it is lowered and run as
 any other, with the values it is worked out with, and has a slope of its own.
-A function of numbers says its slope where it is written, and so does a fold.
+`graph.slopes` says the slope of each function of numbers that graph makes,
+and `graph.fold_of` that of each fold.
 A value made by `slice` or `field`, or by an operator of a program's own,
 passes no slope back: `grad` ends the program where a slope reaches one on
 its way back to `x`. The walk back goes only through values made of `x`, so a
@@ -153,9 +170,9 @@ numbers. A step of no places records nothing, and one given more than 60 words
 is an error.
 
 The shader of a kernel is a compute stage that `graph_vulkan.kernels` builds
-with `shader` (doc/shader.md): the step's `Expr` is read as a value of the
-shader, a fold is a loop in it, and a view is arithmetic on where the place
-is. Every shape, and every place a view starts at, is a constant of the
+with `shader` (doc/shader.md): the step's element is made again with each
+input the number its view has at the place, a fold is a loop in it, and a
+view is arithmetic on where the place is. Every shape, and every place a view starts at, is a constant of the
 shader, which finds its buffers in the table by the slots of its push words,
 so steps that differ only in their buffers have one shader, and one pipeline.
 Each kernel is recorded as a pass of its own shader, and `shader.spirv`
