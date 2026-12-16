@@ -1,10 +1,7 @@
 19.125 / 12 0.75 27 / -12 3 18
 %0 = param 0 of 3
 %1 = made of 3
-%2 = made of 3
 %1 <- over [3] from %0
-  %0 = input 0: f32
-%2 <- over [3] from %1
   %0 = input 0: f32
   %1 = add(%0, %0)
 0 0.5 0.5 0

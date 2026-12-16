@@ -513,16 +513,13 @@ Held = struct { buffer: vulkan.Buffer, memory: vulkan.DeviceMemory };
 held_for (gpu: Gpu, program: Program, index: usize) {IO} Held = (
   # The host need not flush what it writes to a buffer it maps. Any other
   # is in memory of the device's own, which a step reads and fills fastest.
-  held = held_of(gpu, words_in(program.buffers[index]), if (is_mapped(program, index)) mapped else vulkan.memory_property_device_local);
+  held = held_of(gpu, program.buffers[index].count, if (is_mapped(program, index)) mapped else vulkan.memory_property_device_local);
   match (program.buffers[index].source) {
     Source.Const { values } => written_words(gpu, held, graph.words_of(values)),
     _ => (),
   };
   held
 );
-
-# A buffer has a word at least: Vulkan has none of no size.
-words_in (of: Buffer) usize = math.max(of.words, 1);
 
 mapped = vulkan.memory_property_host_visible | vulkan.memory_property_host_coherent;
 
@@ -552,7 +549,7 @@ table_of (gpu: Gpu, program: Program, held: Span(Held)) {IO} Held = (
   entries = flat(
     span.build(
       span.len(held),
-      lambda (slot: usize) {IO} => reflect.bytes_of(Address(u32) { raw = address_of(gpu, held[slot]), count = u32(words_in(program.buffers[slot])), of = phantom }),
+      lambda (slot: usize) {IO} => reflect.bytes_of(Address(u32) { raw = address_of(gpu, held[slot]), count = u32(program.buffers[slot].count), of = phantom }),
     ),
   );
   table = held_of(gpu, span.len(entries) / 4, mapped);
@@ -584,7 +581,7 @@ memory_type_from (
 
 written_words (gpu: Gpu, held: Held, words: Span(u32)) {IO} unit = check(vulkan.write_memory_u32(gpu.device, held.memory, 0, words));
 
-read (gpu: Gpu, held: Held, of: Buffer) {IO} Span(u32) = check(vulkan.read_memory_u32(gpu.device, held.memory, 0, of.words));
+read (gpu: Gpu, held: Held, of: Buffer) {IO} Span(u32) = check(vulkan.read_memory_u32(gpu.device, held.memory, 0, of.count));
 
 #
 # Steps

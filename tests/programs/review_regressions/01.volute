@@ -70,12 +70,12 @@ main () {IO} = (
   b32 = Box(Fn (x: i32) i32) { value (x) = x + 1 };
   b64 = Box(Fn (x: i64) i64) { value (x) = x + 10000000000 };
   expect(b32.value(41) == 42 and b64.value(5) == 10000000005);
-  # 3. A 30-deep diamond in `graph`: a step for each depth, in its program,
-  # its slope, and what both come to.
+  # 3. A 30-deep diamond in `graph`: one step, which works each depth out
+  # once, in its program, its slope, and what both come to.
   sx = graph.param(f32, 0, span.empty());
   d = diamond(sx, 30);
   lowered = program.of(span.only(d.node));
-  expect(span.len(lowered.steps) == 30 and span.len(lowered.buffers) == 31);
+  expect(span.len(lowered.steps) == 1 and span.len(lowered.buffers) == 2);
   expect(text.len(program.shown(lowered)) > 0);
   in_x = span.only(graph.tensor(span.only(the(f32, 1.0)), span.empty()));
   expect(item(d, in_x) == 1073741824.0 and item(grad(d, sx), in_x) == 1073741824.0);
