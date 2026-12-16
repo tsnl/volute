@@ -5,17 +5,18 @@ export {
   pipelines,
   modules,
   dispatch,
+  bind,
   Given,
   Operator,
   Recording,
   Bound,
   Pass,
   pass,
+  given_for,
   Compiled,
   compile,
   run,
   memory_for,
-  shader_stage,
 }
 
 import {
@@ -25,7 +26,8 @@ import {
   graph.shape { numel }
   graph_vulkan.features
   graph_vulkan.kernels { Given, pushed_words, kernel }
-  shader { Address, Shader, Stage, Subgroups }
+  shader { Address, Shader, Stage, Subgroups, Format }
+  shader.link { linked }
   shader.schedule { scheduled }
   shader.spirv { written }
   std.list
@@ -85,14 +87,14 @@ open () {IO} Gpu = open_from(
   0,
 );
 
-# The pipelines that shaders of `shader` run in, each made once and kept: a
-# cache that a program passes along, with the words of each module. Every
-# pipeline has one layout: the texture set's, and 256 bytes of push
-# constants.
+# The pipelines that shaders of `shader` run in, each made once and kept
+# under its stages: a cache that a program passes along, with the words of
+# each module. Every pipeline has one layout: the texture set's, and 256
+# bytes of push constants.
 Pipelines = struct {
   layout: vulkan.PipelineLayout,
   textures: vulkan.DescriptorSetLayout,
-  made: Map(Shader, vulkan.Pipeline),
+  made: Map(Span(Shader), vulkan.Pipeline),
   modules: List(Span(u32)),
 };
 
@@ -147,13 +149,26 @@ dispatch (
   pushed: Span(u8),
   groups: Arr(u32, 3),
 ) {IO} Result(Pipelines, Text) = result.then(
-  dispatch_allowed(gpu.physical_device, pushed, groups),
+  groups_allowed(gpu.physical_device, groups),
   lambda (_: unit) {IO} => result.map(
-    pipeline_for(gpu, pipelines, it),
-    lambda (found: Found) {IO} => (
-      vulkan.cmd_bind_pipeline(commands, vulkan.pipeline_bind_point_compute, found.pipeline);
-      if (span.len(pushed) > 0) vulkan.cmd_push_constants(commands, found.pipelines.layout, vulkan.shader_stage_all, 0, pushed) else ();
+    bind(gpu, pipelines, commands, span.only(it), pushed),
+    lambda (bound: Pipelines) {IO} => (
       vulkan.cmd_dispatch(commands, groups[0], groups[1], groups[2]);
+      bound
+    ),
+  ),
+);
+
+# The pipeline of a compute stage, or of a vertex and a fragment stage, bound
+# in `commands` and given `pushed` as push constants; and the cache with it,
+# which makes it on a miss. An error names what the device cannot run of it.
+bind (gpu: Gpu, pipelines: Pipelines, commands: vulkan.CommandBuffer, stages: Span(Shader), pushed: Span(u8)) {IO} Result(Pipelines, Text) = result.then(
+  allowed(span.only(past("bytes of push constants", u32(span.len(pushed)), "pipeline layout", push_bytes))),
+  lambda (_: unit) {IO} => result.map(
+    pipeline_for(gpu, pipelines, stages),
+    lambda (found: Found) {IO} => (
+      vulkan.cmd_bind_pipeline(commands, bind_point_of(stages[span.len(stages) - 1].stage), found.pipeline);
+      if (span.len(pushed) > 0) vulkan.cmd_push_constants(commands, found.pipelines.layout, vulkan.shader_stage_all, 0, pushed) else ();
       found.pipelines
     ),
   ),
@@ -185,6 +200,15 @@ pass (name: Text, built: Fn (inputs: Span(Bound), filled: Span(Bound)) Pass) Ope
   name = name,
   record = lambda (it: Recording, inputs: Span(Bound), filled: Span(Bound)) {IO} => dispatched(it, built(inputs, filled), inputs, filled),
 };
+
+# The push constants of a step over `places` that reads `inputs`, fills
+# `filled` and has its own numbers `own`: the bytes of a `Given` of the
+# recording's table and the step's words, with zeros after them. An error
+# where it has more words than `Given` holds.
+given_for (it: Recording, places: usize, inputs: Span(Bound), filled: Span(Bound), own: Span(u32)) Result(Span(u8), Text) = (
+  words = words_of(places, inputs, filled, own);
+  if (span.len(words) > pushed_words) Result(Span(u8), Text).Err { error = fmt("a pass is given {} push words, past word {}", span.len(words), pushed_words - 1) } else Result(Span(u8), Text).Ok { value = given(it.table, words) }
+);
 
 # A program with its buffers on a GPU and its steps recorded, and the
 # pipelines, its own among them, that the next program is compiled with. No
@@ -364,7 +388,7 @@ held_of (gpu: Gpu, words: usize, wanted: vulkan.MemoryPropertyFlags) {IO} Held =
       vulkan.BufferCreateInfo {
         flags = vulkan.none(),
         size = 4 * u64(words),
-        usage = vulkan.buffer_usage_shader_device_address | vulkan.buffer_usage_transfer_src | vulkan.buffer_usage_transfer_dst | vulkan.buffer_usage_vertex_buffer | vulkan.buffer_usage_index_buffer,
+        usage = vulkan.buffer_usage_shader_device_address | vulkan.buffer_usage_transfer_src | vulkan.buffer_usage_transfer_dst,
         sharing_mode = vulkan.sharing_mode_exclusive,
         queue_family_indices = vulkan.absent(),
       },
@@ -501,16 +525,15 @@ written_through (commands: vulkan.CommandBuffer) {IO} unit = vulkan.cmd_pipeline
 # among the recording's. Nothing is recorded where it has no places. An error
 # where it has more words than `Given` holds, or where the device cannot run
 # it.
-dispatched (it: Recording, pass: Pass, inputs: Span(Bound), filled: Span(Bound)) {IO} Result(Recording, Text) = (
-  words = words_of(pass.places, inputs, filled, pass.own);
-  if (span.len(words) > pushed_words)
-    Result(Recording, Text).Err { error = fmt("a pass is given {} push words, past word {}", span.len(words), pushed_words - 1) }
-  else if (pass.places == 0)
-    Result(Recording, Text).Ok { value = it }
-  else result.map(
-    dispatch(it.gpu, it.pipelines, it.commands, pass.shader, given(it.table, words), groups_of(pass.places, per_group(pass.shader.stage))),
-    lambda (pipelines: Pipelines) => Recording { gpu = it.gpu, commands = it.commands, pipelines = pipelines, table = it.table },
-  )
+dispatched (it: Recording, pass: Pass, inputs: Span(Bound), filled: Span(Bound)) {IO} Result(Recording, Text) = result.then(
+  given_for(it, pass.places, inputs, filled, pass.own),
+  lambda (pushed: Span(u8)) {IO} =>
+    if (pass.places == 0)
+      Result(Recording, Text).Ok { value = it }
+    else result.map(
+      dispatch(it.gpu, it.pipelines, it.commands, pass.shader, pushed, groups_of(pass.places, per_group(pass.shader.stage))),
+      lambda (pipelines: Pipelines) => Recording { gpu = it.gpu, commands = it.commands, pipelines = pipelines, table = it.table },
+    ),
 );
 
 # The push words of a step over `places` that reads `inputs`, fills
@@ -545,6 +568,7 @@ groups_per_row = the(u32, 65535);
 
 per_group (stage: Stage) u32 = match (stage) {
   Stage.Compute { size } => size[0] * size[1],
+  _ => trap(),
 };
 
 #
@@ -553,22 +577,38 @@ per_group (stage: Stage) u32 = match (stage) {
 # A pipeline that the cache has, and the cache.
 Found = struct { pipelines: Pipelines, pipeline: vulkan.Pipeline };
 
-# The pipeline of `it`, from the cache, or made and kept there.
-pipeline_for (gpu: Gpu, pipelines: Pipelines, it: Shader) {IO} Result(Found, Text) = match (map.get(pipelines.made, it)) {
+# The pipeline of `stages`, from the cache, or made of their modules, which
+# are linked, scheduled and written, and kept there.
+pipeline_for (gpu: Gpu, pipelines: Pipelines, stages: Span(Shader)) {IO} Result(Found, Text) = match (map.get(pipelines.made, stages)) {
   Option(vulkan.Pipeline).Some { value } => Result(Found, Text).Ok { value = Found { pipelines = pipelines, pipeline = value } },
   Option(vulkan.Pipeline).None => result.map(
-    result.then(stage_allowed(gpu.physical_device, it.stage), lambda (_: unit) => result.then(scheduled(it), written)),
-    lambda (words: Span(u32)) {IO} => made(gpu, pipelines, it, words),
+    result.then(stages_allowed(gpu.physical_device, stages), lambda (_: unit) => result.all(span.map(linked(stages), lambda (it: Shader) => result.then(scheduled(it), written)))),
+    lambda (modules: Span(Span(u32))) {IO} => made(gpu, pipelines, stages, modules),
   ),
 };
 
-made (gpu: Gpu, pipelines: Pipelines, it: Shader, words: Span(u32)) {IO} Found = (
-  pipeline = compute_pipeline(gpu, pipelines.layout, words);
+made (gpu: Gpu, pipelines: Pipelines, stages: Span(Shader), modules: Span(Span(u32))) {IO} Found = (
+  pipeline = match (stages[span.len(stages) - 1].stage) {
+    Stage.Fragment { formats } => drawing_pipeline(gpu, pipelines.layout, modules, formats),
+    _ => compute_pipeline(gpu, pipelines.layout, modules[0]),
+  };
   Found {
-    pipelines = Pipelines { layout = pipelines.layout, textures = pipelines.textures, made = map.put(pipelines.made, it, pipeline), modules = list.cons(words, pipelines.modules) },
+    pipelines = Pipelines {
+      layout = pipelines.layout,
+      textures = pipelines.textures,
+      made = map.put(pipelines.made, stages, pipeline),
+      modules = span.fold(modules, pipelines.modules, lambda (so_far: List(Span(u32)), words: Span(u32)) => list.cons(words, so_far)),
+    },
     pipeline = pipeline,
   }
 );
+
+# Where a pipeline whose last stage is `last` is bound: one that ends in a
+# fragment stage draws.
+bind_point_of (last: Stage) vulkan.PipelineBindPoint = match (last) {
+  Stage.Fragment => vulkan.pipeline_bind_point_graphics,
+  _ => vulkan.pipeline_bind_point_compute,
+};
 
 compute_pipeline (gpu: Gpu, layout: vulkan.PipelineLayout, words: Span(u32)) {IO} vulkan.Pipeline = check(
   vulkan.create_compute_pipelines(
@@ -585,6 +625,115 @@ compute_pipeline (gpu: Gpu, layout: vulkan.PipelineLayout, words: Span(u32)) {IO
     ),
   ),
 )[0];
+
+# A pipeline that draws triangles into targets of `formats` with the vertex
+# and the fragment stage of `modules`. Its vertex stage reads its corners
+# itself, so it has no vertex input; the viewport and scissor are given as
+# it draws.
+drawing_pipeline (gpu: Gpu, layout: vulkan.PipelineLayout, modules: Span(Span(u32)), formats: Span(Format)) {IO} vulkan.Pipeline = check(
+  vulkan.create_graphics_pipelines(
+    gpu.device,
+    Option(vulkan.PipelineCache).None,
+    vulkan.only(
+      vulkan.GraphicsPipelineCreateInfo {
+        next = vulkan.only(
+          vulkan.GraphicsPipelineCreateInfoNext.PipelineRenderingCreateInfo {
+            it = vulkan.PipelineRenderingCreateInfo {
+              view_mask = 0,
+              color_attachment_formats = span.map(formats, lambda (format: Format) => vulkan.Format { raw = format.raw }),
+              depth_attachment_format = vulkan.format_undefined,
+              stencil_attachment_format = vulkan.format_undefined,
+            },
+          },
+        ),
+        flags = vulkan.none(),
+        stage_count = 2,
+        stages = array.span([shader_stage(gpu, vulkan.shader_stage_vertex, modules[0]), shader_stage(gpu, vulkan.shader_stage_fragment, modules[1])]),
+        vertex_input_state = vulkan.only(
+          vulkan.PipelineVertexInputStateCreateInfo {
+            flags = vulkan.none(),
+            vertex_binding_descriptions = vulkan.absent(),
+            vertex_attribute_descriptions = vulkan.absent(),
+          },
+        ),
+        input_assembly_state = vulkan.only(
+          vulkan.PipelineInputAssemblyStateCreateInfo {
+            flags = vulkan.none(),
+            topology = vulkan.primitive_topology_triangle_list,
+            primitive_restart_enable = false,
+          },
+        ),
+        tessellation_state = vulkan.absent(),
+        viewport_state = vulkan.only(
+          vulkan.PipelineViewportStateCreateInfo {
+            flags = vulkan.none(),
+            viewport_count = 1,
+            viewports = vulkan.absent(),
+            scissor_count = 1,
+            scissors = vulkan.absent(),
+          },
+        ),
+        rasterization_state = vulkan.only(
+          vulkan.PipelineRasterizationStateCreateInfo {
+            flags = vulkan.none(),
+            depth_clamp_enable = false,
+            rasterizer_discard_enable = false,
+            polygon_mode = vulkan.polygon_mode_fill,
+            cull_mode = vulkan.cull_mode_none,
+            front_face = vulkan.front_face_counter_clockwise,
+            depth_bias_enable = false,
+            depth_bias_constant_factor = 0.0,
+            depth_bias_clamp = 0.0,
+            depth_bias_slope_factor = 0.0,
+            line_width = 1.0,
+          },
+        ),
+        multisample_state = vulkan.only(
+          vulkan.PipelineMultisampleStateCreateInfo {
+            flags = vulkan.none(),
+            rasterization_samples = vulkan.sample_count_1,
+            sample_shading_enable = false,
+            min_sample_shading = 0.0,
+            alpha_to_coverage_enable = false,
+            alpha_to_one_enable = false,
+          },
+        ),
+        depth_stencil_state = vulkan.absent(),
+        color_blend_state = vulkan.only(
+          vulkan.PipelineColorBlendStateCreateInfo {
+            flags = vulkan.none(),
+            logic_op_enable = false,
+            logic_op = vulkan.logic_op_copy,
+            attachment_count = u32(span.len(formats)),
+            attachments = span.map(formats, lambda (_: Format) => written_whole),
+            blend_constants = [the(f32, 0.0), 0.0, 0.0, 0.0],
+          },
+        ),
+        dynamic_state = vulkan.only(
+          vulkan.PipelineDynamicStateCreateInfo {
+            flags = vulkan.none(),
+            dynamic_states = array.span([vulkan.dynamic_state_viewport, vulkan.dynamic_state_scissor]),
+          },
+        ),
+        layout = Option(vulkan.PipelineLayout).Some { value = layout },
+        base_pipeline_handle = Option(vulkan.Pipeline).None,
+        base_pipeline_index = -1,
+      },
+    ),
+  ),
+)[0];
+
+# A target written as the fragment stage gives it, not blended.
+written_whole = vulkan.PipelineColorBlendAttachmentState {
+  blend_enable = false,
+  src_color_blend_factor = vulkan.blend_factor_one,
+  dst_color_blend_factor = vulkan.blend_factor_zero,
+  color_blend_op = vulkan.blend_op_add,
+  src_alpha_blend_factor = vulkan.blend_factor_one,
+  dst_alpha_blend_factor = vulkan.blend_factor_zero,
+  alpha_blend_op = vulkan.blend_op_add,
+  color_write_mask = vulkan.color_component_r | vulkan.color_component_g | vulkan.color_component_b | vulkan.color_component_a,
+};
 
 #
 # What a device allows
@@ -616,31 +765,31 @@ layouts_allowed (physical_device: vulkan.PhysicalDevice) Result(unit, Text) = (
 # What the writer's `SignedZeroInfNanPreserve` asks of the device.
 floats_kept (physical_device: vulkan.PhysicalDevice) Option(Text) = if (vulkan.get_physical_device_float_controls_properties(physical_device).shader_signed_zero_inf_nan_preserve_float_32) Option(Text).None else Option(Text).Some { value = "the device does not keep the signed zeros, infinities and NaN of f32 (shaderSignedZeroInfNanPreserveFloat32)" };
 
-# What a stage's pipeline needs of the device: a workgroup no larger than it
-# allows.
-stage_allowed (physical_device: vulkan.PhysicalDevice, stage: Stage) Result(unit, Text) = match (stage) {
-  Stage.Compute { size } => (
-    limits = vulkan.get_physical_device_properties(physical_device).limits;
-    allowed(
-      array.span(
-        [
-          past("invocations across a workgroup", size[0], "maxComputeWorkGroupSize[0]", limits.max_compute_work_group_size[0]),
-          past("invocations down a workgroup", size[1], "maxComputeWorkGroupSize[1]", limits.max_compute_work_group_size[1]),
-          past("invocations in a workgroup", size[0] * size[1], "maxComputeWorkGroupInvocations", limits.max_compute_work_group_invocations),
-        ],
-      ),
-    )
+# What a pipeline's stages need of the device: a workgroup no larger than it
+# allows, and no more targets than it draws into at once.
+stages_allowed (physical_device: vulkan.PhysicalDevice, stages: Span(Shader)) Result(unit, Text) = (
+  limits = vulkan.get_physical_device_properties(physical_device).limits;
+  allowed(flat(span.map(stages, lambda (it: Shader) => stage_limits(limits, it.stage))))
+);
+
+stage_limits (limits: vulkan.PhysicalDeviceLimits, stage: Stage) Span(Option(Text)) = match (stage) {
+  Stage.Compute { size } => array.span(
+    [
+      past("invocations across a workgroup", size[0], "maxComputeWorkGroupSize[0]", limits.max_compute_work_group_size[0]),
+      past("invocations down a workgroup", size[1], "maxComputeWorkGroupSize[1]", limits.max_compute_work_group_size[1]),
+      past("invocations in a workgroup", size[0] * size[1], "maxComputeWorkGroupInvocations", limits.max_compute_work_group_invocations),
+    ],
   ),
+  Stage.Vertex => span.empty(),
+  Stage.Fragment { formats } => span.only(past("targets", u32(span.len(formats)), "maxColorAttachments", limits.max_color_attachments)),
 };
 
-# What a dispatch needs: push constants that the layout has, and no more
-# workgroups than the device allows.
-dispatch_allowed (physical_device: vulkan.PhysicalDevice, pushed: Span(u8), groups: Arr(u32, 3)) Result(unit, Text) = (
+# No more workgroups than the device allows.
+groups_allowed (physical_device: vulkan.PhysicalDevice, groups: Arr(u32, 3)) Result(unit, Text) = (
   limits = vulkan.get_physical_device_properties(physical_device).limits;
   allowed(
     array.span(
       [
-        past("bytes of push constants", u32(span.len(pushed)), "pipeline layout", push_bytes),
         past("workgroups along x", groups[0], "maxComputeWorkGroupCount[0]", limits.max_compute_work_group_count[0]),
         past("workgroups along y", groups[1], "maxComputeWorkGroupCount[1]", limits.max_compute_work_group_count[1]),
         past("workgroups along z", groups[2], "maxComputeWorkGroupCount[2]", limits.max_compute_work_group_count[2]),

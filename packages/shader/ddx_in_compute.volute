@@ -1,0 +1,19 @@
+# `ddx` in a compute stage, which has no derivatives: only a fragment shader
+# is given an instance of `Derivatives`, so this does not compile.
+
+import {
+  shader
+  shader { State, Rep, Invocation, Subgroups, Writable, field, ddx, store }
+}
+
+Given = struct { out: Writable(f32), x: f32 };
+
+main () = (
+  _ = shader.compute(
+    Given,
+    [1, 1],
+    Subgroups { size = 8 },
+    lambda (state: State, it: Rep(Invocation), given: Rep(Given)) => store(state, field(given, "out"), field(it, "index"), ddx(field(given, "x"))),
+  );
+  ()
+);

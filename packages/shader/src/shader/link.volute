@@ -1,0 +1,79 @@
+# What each stage of a pipeline takes from the others.
+
+export { linked }
+
+import {
+  shader { Value, Op, Ty, Stage, Shader, look }
+  shader.nodes { leaves_of, leaves_before }
+  std.map
+  std.map { Map }
+  std.option
+  std.span
+}
+
+#
+# Public API
+#
+# The stages of a pipeline, each knowing what it takes from the others. A
+# vertex and a fragment stage know the leaves of the varyings that the
+# fragment stage reads, in order: the vertex stage writes those alone, each
+# at the location of its place among them. A compute stage is its pipeline.
+linked (stages: Span(Shader)) Span(Shader) = match (stages[0].stage) {
+  Stage.Vertex => (
+    varyings = read_by(stages[1], span.len(leaves_of(look(stages[0].results[1]).ty)));
+    span.map(stages, lambda (it: Shader) => Shader { stage = with_varyings(it.stage, varyings), results = it.results })
+  ),
+  _ => stages,
+};
+
+#
+# What a fragment stage reads
+#
+# The leaves below `count` of the varyings that `fragment` reads, in order.
+read_by (fragment: Shader, count: usize) Span(usize) = (
+  read = span.fold(fragment.results, Reading { seen = map.empty(), read = map.empty() }, reading).read;
+  span.fold(
+    span.build(count, lambda (leaf: usize) => leaf),
+    the(Span(usize), span.empty()),
+    lambda (so_far: Span(usize), leaf: usize) => if (map.has(read, leaf)) span.appended(so_far, span.only(leaf)) else so_far,
+  )
+);
+
+# The values walked so far, and the leaves of the varyings read.
+Reading = struct { seen: Map(Value, bool), read: Map(usize, bool) };
+
+# The varyings, or a part of them, read where anything but a part of it
+# uses it.
+reading (so_far: Reading, value: Value) Reading = match (leaves_in(value)) {
+  Option(Leaves).Some { value = leaves } => Reading {
+    seen = so_far.seen,
+    read = span.fold(span.build(leaves.count, lambda (index: usize) => leaves.first + index), so_far.read, lambda (read: Map(usize, bool), leaf: usize) => map.put(read, leaf, true)),
+  },
+  Option(Leaves).None => if (map.has(so_far.seen, value)) so_far else span.fold(look(value).inputs, Reading { seen = map.put(so_far.seen, value, true), read = so_far.read }, reading),
+};
+
+# The leaves of the varyings from `first` on that a value is.
+Leaves = struct { first: usize, count: usize };
+
+# The varyings are the fragment stage's input 0. A number of a vector is in
+# its vector's leaf.
+leaves_in (value: Value) Option(Leaves) = match (look(value).op) {
+  Op.Input { slot = 0 } => Option(Leaves).Some { value = Leaves { first = 0, count = span.len(leaves_of(look(value).ty)) } },
+  Op.Part { index } => (
+    whole = look(value).inputs[0];
+    option.map(
+      leaves_in(whole),
+      lambda (around: Leaves) => match (look(whole).ty) {
+        Ty.Vector => around,
+        _ => Leaves { first = around.first + leaves_before(look(whole).ty, index), count = span.len(leaves_of(look(value).ty)) },
+      },
+    )
+  ),
+  _ => Option(Leaves).None,
+};
+
+# A vertex or a fragment stage, knowing `varyings`.
+with_varyings (stage: Stage, varyings: Span(usize)) Stage = match (stage) {
+  Stage.Fragment { formats } => Stage.Fragment { formats = formats, varyings = varyings },
+  _ => Stage.Vertex { varyings = varyings },
+};

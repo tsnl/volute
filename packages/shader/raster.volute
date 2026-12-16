@@ -1,0 +1,243 @@
+# The vertex and fragment stages on a device: a G-buffer of four targets of
+# three formats, drawn through `graph_vulkan.raster`, where a pixel that is
+# not kept is demoted. Before it, a fragment stage whose output its target
+# cannot store, refused; the varyings that link finds read; and derivatives
+# in a compute stage, refused by the writer.
+
+import {
+  graph
+  graph { Custom }
+  graph.program
+  graph_vulkan
+  graph_vulkan { Operator, Recording, Bound }
+  graph_vulkan.raster
+  graph_vulkan.raster { Drawing, Target }
+  shader
+  shader { Rep, State, Vertex, Pixel, Placed, Shaded, Fragment, Scope, Stage, Shader, Invocation, Subgroups, Derivatives, Writable }
+  shader { field, with, zero, constant, array_of, joined, single, lt, select, abs, normalized, bitcast, ddx, ddy, store }
+  shader.link
+  shader.schedule
+  shader.spirv
+  spirv_check { spirv_check }
+  std.math
+  std.result
+  std.span
+  std.text
+  vulkan
+}
+
+main () {IO} = (
+  print(fmt("{}\n", why_not(shader.fragment(unit, f32, span.only(shader.rg32_uint), wrong))));
+  print(fmt("varyings {}\n", varyings_of(linked()[0].stage)));
+  print(fmt("{}\n", why_not(result.then(schedule.scheduled(forged()), spirv.written))));
+  corners = graph.param(f32, 0, array.span([the(usize, 6), 8]));
+  order = graph.param(u32, 1, array.span([the(usize, 6)]));
+  drawn = graph.custom(u32, Custom { name = "surfaces" }, array.span([graph.cast(Corner, corners).node, order.node]), span.only(words));
+  gpu = graph_vulkan.open();
+  pipelines = result.unwrap(graph_vulkan.pipelines(gpu));
+  compiled = result.unwrap(graph_vulkan.compile(gpu, pipelines, program.of(span.only(drawn.node)), span.only(operator)));
+  span.each(graph_vulkan.modules(compiled.pipelines), lambda (it: Span(u32)) {IO} => print(fmt("{}\n", checked(it))));
+  given = array.span(
+    [
+      graph.tensor(corner_words(), array.span([the(usize, 6), 8])),
+      graph.tensor(array.span([the(u32, 0), 1, 2, 3, 4, 5]), array.span([the(usize, 6)])),
+    ],
+  );
+  filled = graph.words_of(result.unwrap(graph_vulkan.run(compiled, given))[0].data);
+  print(fmt("{}\n", map_of(filled)));
+  span.each(array.span([[the(usize, 1), 1], [4, 0], [4, 5]]), lambda (it: Arr(usize, 2)) {IO} => print(fmt("{}\n", shown(filled, it[0], it[1]))))
+);
+
+#
+# The G-buffer
+#
+# A corner where it is, its normal and its uv.
+Corner = struct { position: Arr(f32, 3), normal: Arr(f32, 3), uv: Arr(f32, 2) };
+
+# What a pixel is given: where it is, its normal and its uv, and the bits of
+# the x of its triangle's first corner, the same at every pixel of it. Link
+# writes no `unread`.
+Surface = struct { position: Arr(f32, 3), unread: f32, normal: Arr(f32, 3), uv: Arr(f32, 2), first: u32 };
+
+# Two triangles of 8 by 8 pixels, from the top left and the bottom right,
+# whose corners are at whole and half pixels, which every GPU's grid of
+# places in a pixel has, and whose edges pass through no pixel's middle: the
+# first with its depth rising along x, and wound the other way to the
+# second.
+corner_numbers = [
+  [the(f32, -1.0), -1.0, 0.25, 0.0, 0.6, 0.8, 0.0, 0.0],
+  [0.875, -1.0, 0.75, 0.0, 0.6, 0.8, 1.0, 0.0],
+  [-1.0, 0.875, 0.25, 0.0, 0.6, 0.8, 0.0, 1.0],
+  [1.0, -0.875, 0.5, 0.6, 0.0, -0.8, 1.0, 0.0],
+  [-0.875, 1.0, 0.5, 0.6, 0.0, -0.8, 0.0, 1.0],
+  [1.0, 1.0, 0.5, 0.6, 0.0, -0.8, 1.0, 1.0],
+];
+
+corner_words () Span(f32) = span.fold(array.span(corner_numbers), the(Span(f32), span.empty()), lambda (so_far: Span(f32), it: Arr(f32, 8)) => span.appended(so_far, array.span(it)));
+
+# Each target, one after another in the words filled: 64 texels of 16
+# bytes, of 4, of 16 and of 8, 704 words in all.
+targets = [
+  Target { format = shader.rgba32f, offset = 0 },
+  Target { format = shader.rg16_snorm, offset = 1024 },
+  Target { format = shader.rgba32f, offset = 1280 },
+  Target { format = shader.rg32_uint, offset = 2304 },
+];
+
+words = the(usize, 704);
+
+surfaces = Drawing(Corner, Surface) { name = "surfaces", placed = placed, shaded = shaded };
+
+# How Vulkan draws the G-buffer.
+operator = Operator {
+  name = "surfaces",
+  record = lambda (it: Recording, inputs: Span(Bound), filled: Span(Bound)) {IO} => raster.drew(
+    it,
+    surfaces,
+    array.span(targets),
+    inputs,
+    filled[0],
+    vulkan.Extent2D { width = 8, height = 8 },
+  ),
+};
+
+# The G-buffer's stages, linked: their push constants are none.
+linked () Span(Shader) = link.linked(
+  array.span(
+    [
+      shader.vertex(unit, Surface, lambda (_: Rep(Vertex), _: Rep(unit)) => placed(zero(Corner))),
+      result.unwrap(
+        shader.fragment(
+          unit,
+          Surface,
+          span.map(array.span(targets), lambda (it: Target) => it.format),
+          lambda (state: State, surface: Rep(Surface), pixel: Rep(Pixel), _: Rep(unit)) => shaded(state, surface, pixel),
+        ),
+      ),
+    ],
+  ),
+);
+
+placed (corner: Rep(Corner)) Placed(Surface) = (
+  position = field(corner, "position");
+  Placed(Surface) {
+    position = joined(position, single(constant(the(f32, 1.0)))),
+    varyings = with(with(with(with(zero(Surface), "position", position), "normal", field(corner, "normal")), "uv", field(corner, "uv")), "first", bitcast(u32, position[0])),
+  }
+);
+
+# What the G-buffer holds of a pixel: where it is, and whether its triangle
+# faces the viewer; its normal, folded onto the octahedron; its uv, and how
+# its depth changes along x and along y; its triangle, and the bits its
+# first corner gave. A pixel whose u is 0.65 or more is not kept.
+shaded (state: State, surface: Rep(Surface), pixel: Rep(Pixel)) {Fragment, Scope} Shaded = (
+  at = field(pixel, "position");
+  uv = field(surface, "uv");
+  depth = field(surface, "position")[2];
+  Shaded {
+    state = state,
+    kept = lt(uv[0], 0.65),
+    outputs = array.span(
+      [
+        array_of(4, array.span([at[0], at[1], at[2], select(field(pixel, "front"), constant(the(f32, 1.0)), constant(the(f32, 0.0)))])).node,
+        octahedral(normalized(field(surface, "normal"))).node,
+        joined(uv, array_of(2, array.span([ddx(depth), ddy(depth)]))).node,
+        array_of(2, array.span([field(pixel, "primitive"), field(surface, "first")])).node,
+      ],
+    ),
+    depth = Option(Rep(f32)).Some { value = depth },
+  }
+);
+
+# A unit vector as two numbers in [-1, 1]: where it meets the octahedron,
+# the lower half folded over.
+octahedral (n: Rep(Arr(f32, 3))) Rep(Arr(f32, 2)) = (
+  p = n * (1.0 / (abs(n[0]) + abs(n[1]) + abs(n[2])));
+  folded = array_of(2, array.span([(1.0 - abs(p[1])) * signed(p[0]), (1.0 - abs(p[0])) * signed(p[1])]));
+  select(lt(p[2], 0.0), folded, array_of(2, array.span([p[0], p[1]])))
+);
+
+# 1 at 0 and above, -1 below: never 0, so a normal on an axis folds too.
+signed (x: Rep(f32)) Rep(f32) = select(lt(x, 0.0), constant(the(f32, -1.0)), constant(the(f32, 1.0)));
+
+#
+# What is refused
+#
+# A fragment stage that gives where its pixel is, four `f32`s, to a target
+# of two `u32`s.
+wrong (state: State, _: Rep(f32), pixel: Rep(Pixel), _: Rep(unit)) Shaded = Shaded {
+  state = state,
+  kept = constant(true),
+  outputs = span.only(field(pixel, "position").node),
+  depth = Option(Rep(f32)).None,
+};
+
+# A compute stage that takes a derivative through `Derivatives` of its own.
+forged () Shader = shader.compute(
+  Writable(f32),
+  [1, 1],
+  Subgroups { size = 8 },
+  lambda (state: State, _: Rep(Invocation), out: Rep(Writable(f32))) => (
+    impl _ = Derivatives {};
+    store(state, out, constant(the(u32, 0)), ddx(constant(the(f32, 1.0))))
+  ),
+);
+
+#
+# What is printed
+#
+why_not [T: Type] (made: Result(T, Text)) Text = match (made) {
+  Result(T, Text).Ok => "made all the same",
+  Result(T, Text).Err { error } => error,
+};
+
+checked (module: Span(u32)) Text = match (spirv_check(module)) {
+  Result(unit, Text).Ok => "valid",
+  Result(unit, Text).Err { error } => text.trimmed(error),
+};
+
+# The leaves of `Surface` that the vertex stage writes, each at the location
+# of its place among them.
+varyings_of (stage: Stage) Text = match (stage) {
+  Stage.Vertex { varyings } => text.joined(span.map(varyings, lambda (it: usize) => fmt("{}", it)), " "),
+  _ => trap(),
+};
+
+# The triangle of each pixel drawn and kept, and a `.` for each other, a
+# row of pixels to a line.
+map_of (filled: Span(u32)) Text = text.joined(
+  span.build(
+    8,
+    lambda (y: usize) => text.join_span(span.build(8, lambda (x: usize) => if (texel(filled, 0, 8 * y + x, 4)[0] == 0) "." else fmt("{}", texel(filled, 3, 8 * y + x, 2)[0]))),
+  ),
+  "\n",
+);
+
+# What each target holds at the pixel `x`, `y`.
+shown (filled: Span(u32), x: usize, y: usize) Text = (
+  place = 8 * y + x;
+  where = span.map(texel(filled, 0, place, 4), math.f32_of_bits);
+  normal = texel(filled, 1, place, 1)[0];
+  surface = span.map(texel(filled, 2, place, 4), math.f32_of_bits);
+  ids = texel(filled, 3, place, 2);
+  fmt(
+    "at {} {}: {}, {}; normal {}; uv {}, slope {}; triangle {}, first corner's x {}",
+    x,
+    y,
+    numbers(span.subspan(where, 0, 3)),
+    if (where[3] == 1.0) "front" else "back",
+    numbers(array.span([snorm(normal & 65535), snorm(normal >> 16)])),
+    numbers(span.subspan(surface, 0, 2)),
+    numbers(span.subspan(surface, 2, 2)),
+    ids[0],
+    numbers(span.only(math.f32_of_bits(ids[1]))),
+  )
+);
+
+# The `count` words of the target `index` at the pixel `place`.
+texel (filled: Span(u32), index: usize, place: usize, count: usize) Span(u32) = span.subspan(filled, usize(targets[index].offset) / 4 + count * place, count);
+
+# The number in [-1, 1] that 16 bits of a signed normalized format hold.
+snorm (bits: u32) f32 = f32(i32(bits) - (if (bits >= 32768) 65536 else 0)) / 32767.0;
+
+numbers (values: Span(f32)) Text = text.joined(span.map(values, lambda (it: f32) => fmt("{}", math.floor(f64(it) * 1000.0 + 0.5) / 1000.0)), " ");

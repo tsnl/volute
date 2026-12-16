@@ -4,7 +4,7 @@ export { written }
 
 import {
   shader { Kind, Ty, Function, Op, Value, Node, Stage, look, carried_of }
-  shader.nodes { kind_of }
+  shader.nodes { kind_of, leaves_of, leaves_before }
   shader.schedule { Step, Scheduled }
   std.list
   std.list { List }
@@ -23,15 +23,13 @@ import {
 # the Vulkan memory model, float additions, subtractions and multiplications
 # are never contracted and keep signed zeros, infinities and NaN, and the
 # capabilities are those its types and instructions need.
-written (it: Scheduled) Result(Span(u32), Text) = match (it.stage) {
-  Stage.Compute { size } => (
-    done = finished(span.fold(it.steps, started(size), step_written));
-    match (done.module.failure) {
-      Option(Text).Some { value } => Result(Span(u32), Text).Err { error = value },
-      Option(Text).None => Result(Span(u32), Text).Ok { value = compute_module(done, size) },
-    }
-  ),
-};
+written (it: Scheduled) Result(Span(u32), Text) = (
+  done = finished(ended(span.fold(it.steps, started(it.stage), step_written), it));
+  match (done.module.failure) {
+    Option(Text).Some { value } => Result(Span(u32), Text).Err { error = value },
+    Option(Text).None => Result(Span(u32), Text).Ok { value = module_of(done, it) },
+  }
+);
 
 #
 # A module
@@ -54,15 +52,15 @@ first_free = the(u32, 6);
 # and NaN.
 always_capable = [the(u32, 1), 5345, 5347, 4466];
 
-compute_module (done: Writer, size: Arr(u32, 2)) Span(u32) = flat(
+module_of (done: Writer, it: Scheduled) Span(u32) = flat(
   array.span(
     [
       array.span([the(u32, 119734787), 67072, 0, done.module.next, 0]),
       flat(span.map(list.to_span(list.reversed(done.module.capabilities)), lambda (it: u32) => ins(17, [it]))),
       ins_span(11, span.appended(span.only(glsl), string("GLSL.std.450"))),
       ins(14, [the(u32, 5348), 3]),
-      ins_span(15, flat(array.span([array.span([the(u32, 5), entry_point]), string("main"), list.to_span(list.reversed(done.module.interface))]))),
-      ins(16, [entry_point, 17, size[0], size[1], 1]),
+      ins_span(15, flat(array.span([array.span([model_of(it.stage), entry_point]), string("main"), list.to_span(list.reversed(done.module.interface))]))),
+      modes_of(it),
       ins(16, [entry_point, 4461, 32]),
       words_of(done.module.annotations),
       ins(19, [void]),
@@ -76,9 +74,26 @@ compute_module (done: Writer, size: Arr(u32, 2)) Span(u32) = flat(
   ),
 );
 
+# The execution model of a stage.
+model_of (stage: Stage) u32 = match (stage) {
+  Stage.Compute => 5,
+  Stage.Vertex => 0,
+  Stage.Fragment => 4,
+};
+
+# How a stage runs, besides keeping signed zeros, infinities and NaN: a
+# compute stage in workgroups of its size; a fragment stage with its origin
+# at the top left, as Vulkan's is, replacing its pixel's depth where it
+# gives one.
+modes_of (it: Scheduled) Span(u32) = match (it.stage) {
+  Stage.Compute { size } => ins(16, [entry_point, 17, size[0], size[1], 1]),
+  Stage.Vertex => span.empty(),
+  Stage.Fragment => span.appended(ins(16, [entry_point, 7]), if (sets_depth(it.results)) ins(16, [entry_point, 12]) else span.empty()),
+};
+
 # What the writer has made so far. A module's lists are kept last word
 # first until it is done.
-Writer = struct { module: Module, size: Arr(u32, 2), body: List(u32), block: u32, seen: Map(Value, Written) };
+Writer = struct { module: Module, stage: Stage, body: List(u32), block: u32, seen: Map(Value, Written) };
 
 # What is declared once for the whole module: each declaration by a key that
 # names it, the capabilities, the entry point's interface, decorations, and
@@ -95,9 +110,10 @@ Module = struct {
 };
 
 # What a value is to the writer: its leaves' ids, in the order `leaves_of`
-# gives its type's; or the invocation or the push constants from the leaf
-# `first` on, whose parts are read where they are used.
-Written = enum { Leaves { ids: Span(u32) }, Invocation, Pushed { first: usize } };
+# gives its type's; or what the stage is given, read where its parts are
+# used: its built-ins a field at a time, and what the op `of` gives, the push
+# constants or the varyings, a leaf at a time from the leaf `first` on.
+Written = enum { Leaves { ids: Span(u32) }, BuiltIns, Given { of: Op, first: usize } };
 
 Made = struct { writer: Writer, id: u32 };
 
@@ -105,7 +121,7 @@ Many = struct { writer: Writer, ids: Span(u32) };
 
 Wrote = struct { writer: Writer, written: Written };
 
-started (size: Arr(u32, 2)) Writer = Writer {
+started (stage: Stage) Writer = Writer {
   module = Module {
     next = first_free,
     declared = map.empty(),
@@ -116,7 +132,7 @@ started (size: Arr(u32, 2)) Writer = Writer {
     variables = list.empty(u32),
     failure = Option(Text).None,
   },
-  size = size,
+  stage = stage,
   body = list.empty(u32),
   block = entry_label,
   seen = map.empty(),
@@ -124,11 +140,11 @@ started (size: Arr(u32, 2)) Writer = Writer {
 
 finished (writer: Writer) Writer = stmt(stmt(writer, 253, span.empty()), 56, span.empty());
 
-with_module (writer: Writer, module: Module) Writer = Writer { module = module, size = writer.size, body = writer.body, block = writer.block, seen = writer.seen };
+with_module (writer: Writer, module: Module) Writer = Writer { module = module, stage = writer.stage, body = writer.body, block = writer.block, seen = writer.seen };
 
-with_body (writer: Writer, body: List(u32), block: u32) Writer = Writer { module = writer.module, size = writer.size, body = body, block = block, seen = writer.seen };
+with_body (writer: Writer, body: List(u32), block: u32) Writer = Writer { module = writer.module, stage = writer.stage, body = body, block = block, seen = writer.seen };
 
-scoped (writer: Writer, seen: Map(Value, Written)) Writer = Writer { module = writer.module, size = writer.size, body = writer.body, block = writer.block, seen = seen };
+scoped (writer: Writer, seen: Map(Value, Written)) Writer = Writer { module = writer.module, stage = writer.stage, body = writer.body, block = writer.block, seen = seen };
 
 remembered (wrote: Wrote, value: Value) Writer = scoped(wrote.writer, map.put(wrote.writer.seen, value, wrote.written));
 
@@ -312,9 +328,8 @@ known (writer: Writer, value: Value) Written = match (look(value).ty) {
 
 # A value of the node `it`, made of the values its inputs are.
 value_written (writer: Writer, it: Node, inputs: Span(Written)) Wrote = match (it.op) {
-  # A compute stage's one input is its invocation.
-  Op.Input => Wrote { writer = writer, written = Written.Invocation },
-  Op.Pushed => Wrote { writer = push_declared(writer, it.ty), written = Written.Pushed { first = 0 } },
+  Op.Input => Wrote { writer = writer, written = input_of(writer.stage, it.op) },
+  Op.Pushed => Wrote { writer = push_declared(writer, it.ty), written = Written.Given { of = it.op, first = 0 } },
   Op.Constant { bits } => leaf(constant_of(writer, it.ty, bits)),
   Op.Apply { f } => if (f == Function.Select) leaves(selected(writer, it, inputs)) else leaf(applied(singles(writer, it, inputs), f, it)),
   Op.Part { index } => part_written(writer, it, index, inputs[0]),
@@ -326,6 +341,7 @@ value_written (writer: Writer, it: Node, inputs: Span(Written)) Wrote = match (i
   Op.Load => leaves(loaded(writer, it, inputs, 0)),
   Op.Read => leaves(loaded(writer, it, inputs, 1)),
   Op.Store => no_leaves(stored(writer, it, inputs)),
+  Op.Derivative { axis } => leaf(derived(writer, it, inputs, axis)),
   _ => no_leaves(writer),
 };
 
@@ -334,11 +350,6 @@ leaf (made: Made) Wrote = Wrote { writer = made.writer, written = Written.Leaves
 leaves (many: Many) Wrote = Wrote { writer = many.writer, written = Written.Leaves { ids = many.ids } };
 
 no_leaves (writer: Writer) Wrote = Wrote { writer = writer, written = Written.Leaves { ids = span.empty() } };
-
-# The numbers and vectors that a value of `ty` is made of, in order: what
-# the writer keeps it as. A part with no layout is one, which the writer
-# reports where it declares its type.
-leaves_of (ty: Ty) Span(Ty) = span.map(placed_of(ty, 0), lambda (it: Placed) => it.ty);
 
 # The leaves of the input `index` of `it`, read where they are not yet.
 input_ids (writer: Writer, it: Node, inputs: Span(Written), index: usize) Many = ids_of(writer, inputs[index], look(it.inputs[index]).ty);
@@ -355,8 +366,8 @@ singles (writer: Writer, it: Node, inputs: Span(Written)) Many = made_each(
 
 ids_of (writer: Writer, written: Written, ty: Ty) Many = match (written) {
   Written.Leaves { ids } => Many { writer = writer, ids = ids },
-  Written.Invocation => made_each(writer, 7, invocation_field),
-  Written.Pushed { first } => made_per_leaf(writer, ty, lambda (so_far: Writer, index: usize, leaf: Ty) => push_loaded(so_far, first + index, leaf)),
+  Written.BuiltIns => made_per_leaf(writer, ty, lambda (so_far: Writer, index: usize, _: Ty) => built_in_field(so_far, index)),
+  Written.Given { of, first } => made_per_leaf(writer, ty, lambda (so_far: Writer, index: usize, leaf: Ty) => given_leaf(so_far, of, first + index, leaf)),
 };
 
 value_ids (writer: Writer, value: Value) Many = ids_of(writer, known(writer, value), look(value).ty);
@@ -364,14 +375,22 @@ value_ids (writer: Writer, value: Value) Many = ids_of(writer, known(writer, val
 #
 # Parts
 #
+# A number of a vector is taken from the vector's leaf, however the vector
+# is had.
 part_written (writer: Writer, it: Node, index: usize, whole: Written) Wrote = (
   whole_ty = look(it.inputs[0]).ty;
-  match (whole) {
-    Written.Invocation => leaf(invocation_field(writer, index)),
-    Written.Pushed { first } => if (is_leaf(it.ty)) leaf(push_loaded(writer, first + leaves_before(whole_ty, index), it.ty)) else Wrote { writer = writer, written = Written.Pushed { first = first + leaves_before(whole_ty, index) } },
-    Written.Leaves { ids } => match (whole_ty) {
-      Ty.Vector => leaf(op_of(writer, 81, it.ty, array.span([ids[0], u32(index)]))),
-      _ => Wrote { writer = writer, written = Written.Leaves { ids = span.subspan(ids, leaves_before(whole_ty, index), span.len(leaves_of(it.ty))) } },
+  match (whole_ty) {
+    Ty.Vector => (
+      vector = ids_of(writer, whole, whole_ty);
+      leaf(op_of(vector.writer, 81, it.ty, array.span([vector.ids[0], u32(index)])))
+    ),
+    _ => match (whole) {
+      Written.BuiltIns => leaf(built_in_field(writer, index)),
+      Written.Given { of, first } => (
+        at = first + leaves_before(whole_ty, index);
+        if (is_leaf(it.ty)) leaf(given_leaf(writer, of, at, it.ty)) else Wrote { writer = writer, written = Written.Given { of = of, first = at } }
+      ),
+      Written.Leaves { ids } => Wrote { writer = writer, written = Written.Leaves { ids = span.subspan(ids, leaves_before(whole_ty, index), span.len(leaves_of(it.ty))) } },
     },
   }
 );
@@ -471,13 +490,6 @@ is_leaf (ty: Ty) bool = match (ty) {
   _ => false,
 };
 
-# How many leaves come before the part `index` of `whole`.
-leaves_before (whole: Ty, index: usize) usize = match (whole) {
-  Ty.Struct { parts } => span.fold(span.subspan(parts, 0, index), 0, lambda (so_far: usize, part: Ty) => so_far + span.len(leaves_of(part))),
-  Ty.Array { element } => index * span.len(leaves_of(element[0])),
-  _ => trap(),
-};
-
 # `yes` where the condition holds and `no` where it does not, a leaf at a time.
 selected (writer: Writer, it: Node, inputs: Span(Written)) Many = (
   yes = input_ids(writer, it, inputs, 0);
@@ -485,6 +497,16 @@ selected (writer: Writer, it: Node, inputs: Span(Written)) Many = (
   condition = input_ids(no.writer, it, inputs, 2);
   made_per_leaf(condition.writer, it.ty, lambda (so_far: Writer, index: usize, leaf: Ty) => op_of(so_far, 169, leaf, array.span([condition.ids[0], yes.ids[index], no.ids[index]])))
 );
+
+# How much a number changes from a pixel to the next along `axis`: only a
+# fragment stage has derivatives, whatever code installs.
+derived (writer: Writer, it: Node, inputs: Span(Written), axis: u32) Made = match (writer.stage) {
+  Stage.Fragment => (
+    x = input_ids(writer, it, inputs, 0);
+    op_of(x.writer, 207 + axis, it.ty, span.only(x.ids[0]))
+  ),
+  _ => Made { writer = failed(writer, "only a fragment stage has derivatives"), id = 0 },
+};
 
 #
 # Functions of numbers, doc/shader.md's table
@@ -757,8 +779,30 @@ is_bool (ty: Ty) bool = match (ty) {
 };
 
 #
-# What a compute stage is given
+# What a stage is given
 #
+# An input of a stage, which `input` makes: a fragment stage's input 0 is
+# its varyings, and any other input of a stage its built-ins, a compute
+# stage's invocation, a vertex stage's vertex or a fragment stage's pixel.
+input_of (stage: Stage, input: Op) Written = match (stage) {
+  Stage.Fragment => if (input == Op.Input { slot = 0 }) Written.Given { of = input, first = 0 } else Written.BuiltIns,
+  _ => Written.BuiltIns,
+};
+
+# The field `index` of the stage's built-ins.
+built_in_field (writer: Writer, index: usize) Made = match (writer.stage) {
+  Stage.Compute { size } => invocation_field(writer, index, size[0]),
+  Stage.Vertex => vertex_field(writer, index),
+  Stage.Fragment => pixel_field(writer, index),
+};
+
+# The leaf `index` of what the op `of` gives: the push constants, or the
+# varyings.
+given_leaf (writer: Writer, of: Op, index: usize, ty: Ty) Made = match (of) {
+  Op.Pushed => push_loaded(writer, index, ty),
+  _ => varying_read(writer, index, ty),
+};
+
 # The push constants: a block of the leaves of their type, each where
 # `std.reflect` puts it.
 push_declared (writer: Writer, ty: Ty) Writer = declaration(writer, "pushed", lambda (it: Writer, variable: u32) => push_block(it, variable, placed_of(ty, 0))).writer;
@@ -788,9 +832,9 @@ push_loaded (writer: Writer, index: usize, ty: Ty) Made = (
   op_of(reached.writer, 61, ty, array.span([reached.id]))
 );
 
-# A field of `Invocation`, from the built-ins.
-invocation_field (writer: Writer, index: usize) Made = match (index) {
-  0 => flat_index(writer),
+# A field of `Invocation`, from the built-ins, in workgroups `width` across.
+invocation_field (writer: Writer, index: usize, width: u32) Made = match (index) {
+  0 => flat_index(writer, width),
   1 => (
     global = built_in(writer, 28, uint3);
     op_of(global.writer, 79, Ty.Vector { kind = Kind.U32, count = 2 }, array.span([global.id, global.id, 0, 1]))
@@ -807,13 +851,13 @@ uint = Ty.Scalar { kind = Kind.U32 };
 uint3 = Ty.Vector { kind = Kind.U32, count = 3 };
 
 # The invocation's number: along x, then y, over the whole dispatch.
-flat_index (writer: Writer) Made = (
+flat_index (writer: Writer, width: u32) Made = (
   global = built_in(writer, 28, uint3);
   groups = built_in(global.writer, 24, uint3);
   x = op_of(groups.writer, 81, uint, array.span([global.id, 0]));
   y = op_of(x.writer, 81, uint, array.span([global.id, 1]));
   across = op_of(y.writer, 81, uint, array.span([groups.id, 0]));
-  size = constant_of(across.writer, uint, u64(writer.size[0]));
+  size = constant_of(across.writer, uint, u64(width));
   row = op_of(size.writer, 132, uint, array.span([across.id, size.id]));
   before = op_of(row.writer, 132, uint, array.span([y.id, row.id]));
   op_of(before.writer, 128, uint, array.span([x.id, before.id]))
@@ -834,18 +878,125 @@ group_index (writer: Writer) Made = (
   op_of(rows.writer, 128, uint, array.span([x.id, rows.id]))
 );
 
+# A field of `Vertex`.
+vertex_field (writer: Writer, index: usize) Made = built_in(writer, if (index == 0) 42 else 43, uint);
+
+# A field of `Pixel`: where it is; the primitive it is of, which a fragment
+# stage has with the capability of geometry shaders; and whether that faces
+# the viewer.
+pixel_field (writer: Writer, index: usize) Made = match (index) {
+  0 => built_in(writer, 15, Ty.Vector { kind = Kind.F32, count = 4 }),
+  1 => built_in(capable(writer, 2), 7, uint),
+  _ => built_in(writer, 17, boolean),
+};
+
 # The value of the built-in `number`, of the type `ty`.
 built_in (writer: Writer, number: u32, ty: Ty) Made = (
-  variable = declaration(
-    writer,
-    fmt("built-in {}", number),
-    lambda (it: Writer, id: u32) => (
-      pointer = pointer_to(it, 1, ty);
-      interfaced(annotated(global(pointer.writer, ins(59, [pointer.id, id, 1])), ins(71, [id, 11, number])), id)
-    ),
-  );
+  variable = interface_variable(writer, fmt("built-in {}", number), 1, ty, as_built_in(number));
   op_of(variable.writer, 61, ty, array.span([variable.id]))
 );
+
+# The leaf `leaf` of the varyings, of the type `ty`, from the location of
+# its place among those that link found read.
+varying_read (writer: Writer, leaf: usize, ty: Ty) Made = match (span.position(varyings_of(writer.stage), lambda (it: usize) => it == leaf)) {
+  Option(usize).None => Made { writer = failed(writer, "a varying is read that link did not find"), id = 0 },
+  Option(usize).Some { value } => (
+    variable = varying(writer, 1, value, ty);
+    op_of(variable.writer, 61, ty, array.span([variable.id]))
+  ),
+};
+
+varyings_of (stage: Stage) Span(usize) = match (stage) {
+  Stage.Fragment { varyings } => varyings,
+  _ => span.empty(),
+};
+
+# The variable of the varying at `location`: a vertex stage's output, of the
+# storage class 3, or a fragment stage's input, 1.
+varying (writer: Writer, storage: u32, location: usize, ty: Ty) Made = if (is_bool(ty)) Made { writer = failed(writer, "a bool crosses between stages: make it a u32"), id = 0 } else interface_variable(writer, fmt("varying {}", location), storage, ty, at_location(location));
+
+# A variable of the entry point's interface, which `key` names, of the
+# storage class `storage` and the leaf type `ty`, with the decorations that
+# `decorated` gives of its id. A fragment stage's input of integers is flat:
+# its triangle's first corner's.
+interface_variable (writer: Writer, key: Text, storage: u32, ty: Ty, decorated: Fn (u32) Span(u32)) Made = declaration(
+  writer,
+  key,
+  lambda (it: Writer, id: u32) => (
+    pointer = pointer_to(it, storage, ty);
+    flat = match (it.stage) {
+      Stage.Fragment => if (storage == 1 and kind_of(ty) != Kind.F32 and !is_bool(ty)) ins(71, [id, 14]) else span.empty(),
+      _ => the(Span(u32), span.empty()),
+    };
+    interfaced(annotated(global(pointer.writer, ins(59, [pointer.id, id, storage])), span.appended(decorated(id), flat)), id)
+  ),
+);
+
+# The decoration of a variable that is the built-in `number`, or that is at
+# `location`.
+as_built_in (number: u32) Fn (u32) Span(u32) = lambda (id: u32) => ins(71, [id, 11, number]);
+
+at_location (location: usize) Fn (u32) Span(u32) = lambda (id: u32) => ins(71, [id, 30, u32(location)]);
+
+#
+# What a stage gives
+#
+# What a stage does once its steps are done: a vertex stage places its
+# corner and writes the varyings that link found read; a fragment stage
+# stores each output in its target and the depth it gives, and then demotes
+# its pixel where it is not kept.
+ended (writer: Writer, it: Scheduled) Writer = match (it.stage) {
+  Stage.Compute => writer,
+  Stage.Vertex { varyings } => varyings_written(output_written(writer, it.results[0], "built-in 0", as_built_in(0)), it.results[1], varyings),
+  Stage.Fragment => (
+    outputs = span.subspan(it.results, 3, span.len(it.results) - 3);
+    targets = span.fold(
+      span.build(span.len(outputs), lambda (index: usize) => index),
+      writer,
+      lambda (so_far: Writer, index: usize) => output_written(so_far, outputs[index], fmt("output {}", index), at_location(index)),
+    );
+    demoted(if (sets_depth(it.results)) output_written(targets, it.results[2], "built-in 22", as_built_in(22)) else targets, it.results[1])
+  ),
+};
+
+# Where a fragment stage gives a depth, its third result is a number.
+sets_depth (results: Span(Value)) bool = look(results[2]).ty != Ty.Empty;
+
+# `value`, a leaf, stored in the output variable that `key` names.
+output_written (writer: Writer, value: Value, key: Text, decorated: Fn (u32) Span(u32)) Writer = (
+  ids = value_ids(writer, value);
+  variable = interface_variable(ids.writer, key, 3, look(value).ty, decorated);
+  stmt(variable.writer, 62, array.span([variable.id, ids.ids[0]]))
+);
+
+# The leaves `varyings` of `value`, each stored at the location of its place
+# among them.
+varyings_written (writer: Writer, value: Value, varyings: Span(usize)) Writer = (
+  ids = value_ids(writer, value);
+  types = leaves_of(look(value).ty);
+  span.fold(
+    span.build(span.len(varyings), lambda (location: usize) => location),
+    ids.writer,
+    lambda (so_far: Writer, location: usize) => (
+      variable = varying(so_far, 3, location, types[varyings[location]]);
+      stmt(variable.writer, 62, array.span([variable.id, ids.ids[varyings[location]]]))
+    ),
+  )
+);
+
+# Where `kept` does not hold, the pixel's invocation is demoted to a helper:
+# it writes no target, and derivatives around it stay right. A pixel always
+# kept is never demoted.
+demoted (writer: Writer, kept: Value) Writer =
+  if (look(kept).op == Op.Constant { bits = 1 })
+    writer
+  else (
+    condition = value_ids(writer, kept);
+    demote = fresh(capable(condition.writer, 5379));
+    merge = fresh(demote.writer);
+    opened = labelled(stmt(stmt(merge.writer, 247, array.span([merge.id, 0])), 250, array.span([condition.ids[0], merge.id, demote.id])), demote.id);
+    labelled(stmt(stmt(opened, 5380, span.empty()), 249, array.span([merge.id])), merge.id)
+  );
 
 #
 # Branches and loops

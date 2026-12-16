@@ -1,4 +1,4 @@
-export { Given, pushed_words, kernel }
+export { Given, pushed_words, input_of, kernel }
 
 import {
   graph { fold_of }
@@ -30,6 +30,10 @@ Given = struct { table: Address(Address(u32)), words: Arr(u32, pushed_words) };
 # `Given` holds an address of 16 bytes and as many words as fit after it in
 # the 256 bytes of push constants that every GPU has.
 pushed_words = the(usize, 60);
+
+# The buffer of the step's input `index`, whose slot is its push word
+# `2 + index`.
+input_of (given: Rep(Given), index: usize) Rep(Address(u32)) = buffer_of(given, 2 + index);
 
 # The shader of a kernel: `element` at each place of `grid`, of the words
 # that `loads` have there, and where `fold` says, at each place along its axis
@@ -77,11 +81,10 @@ where_in (place: Rep(u32), grid: Span(usize)) Span(Rep(u32)) = (
   )
 );
 
-# The word that each load has where `at` is, from the buffer whose slot is
-# push word 2 on.
+# The word that each load has where `at` is, from the buffer of its input.
 loaded (given: Rep(Given), loads: Span(View), at: Span(Rep(u32))) Span(Rep(u32)) = span.build(
   span.len(loads),
-  lambda (input: usize) Rep(u32) => buffer_of(given, 2 + input)[word_of(loads[input], at)],
+  lambda (input: usize) Rep(u32) => input_of(given, input)[word_of(loads[input], at)],
 );
 
 # The buffer whose slot is push word `word`.

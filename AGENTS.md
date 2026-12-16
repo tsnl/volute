@@ -132,14 +132,15 @@ library (the prelude and `std`), and the packages listed in its `deps`:
     buffers reached by address through a table, every step given the same push constants (`Given`), its kernels built
     with `shader` by `graph_vulkan.kernels`, operators of one pass of a `shader` compute stage made by
     `graph_vulkan.pass`, the features and extensions a device is opened with by `graph_vulkan.features`, triangles drawn
-    by the operator of `graph_vulkan.raster`, and the shaders of `shader` dispatched through `Pipelines`, which makes
-    each one's pipeline once.
+    by the operator of `graph_vulkan.raster` with a vertex and a fragment stage of `shader`, and the shaders of
+    `shader` dispatched and drawn through `Pipelines`, which makes each pipeline once.
 -   `packages/shader` (`//packages/shader`, docs in `doc/shader.md`) — shaders as values: the graph of what a GPU
     program works out, built by the host as it runs: its nodes in `shader.nodes`, the table of functions of numbers
-    in `shader.functions`, a region for each value in `shader.schedule`, and a scheduled compute stage written as
-    SPIR-V by `shader.spirv` (manual GPU tests `written_test`, which checks doc/shader.md's kernels with
-    `spirv_check`, `compute_test`, which runs them through `graph_vulkan`, and `square_test`, which squares
-    numbers as `vulkan`'s GLSL kernel did).
+    in `shader.functions`, the varyings that a vertex stage gives a fragment stage in `shader.link`, a region for
+    each value in `shader.schedule`, and a scheduled compute, vertex or fragment stage written as SPIR-V by
+    `shader.spirv` (manual GPU tests `written_test`, which checks doc/shader.md's kernels with `spirv_check`,
+    `compute_test`, which runs them through `graph_vulkan`, `square_test`, which squares numbers as `vulkan`'s GLSL
+    kernel did, and `raster_test`, which draws a G-buffer of four targets through `graph_vulkan.raster`).
 -   `packages/images` (`//packages/images`) — reads and writes pictures over `stb_image` and `stb_image_write`, and
     makes their mip levels over `stb_image_resize2` (`codecs.c`, `@stb`).
 -   `packages/bcn` (`//packages/bcn`) — encodes pictures as BC1, BC3, BC4 and BC5 blocks over `stb_dxt`
@@ -216,7 +217,8 @@ library (the prelude and `std`), and the packages listed in its `deps`:
 -   `doc/language.md` — full reference for Volute's syntax, type system, memory model, and toolchain.
 -   `doc/vulkan.md` — Vulkan package design and usage guide.
 -   `doc/graph.md` — `graph` and `graph_vulkan` package design and usage guide.
--   `doc/shader.md` — design of `shader`, typed per-thread code staged as values and compiled to SPIR-V when a program runs (planned).
+-   `doc/shader.md` — design of `shader`, typed per-thread code staged as values and compiled to SPIR-V when a program
+    runs (its compute, vertex and fragment stages built, the rest planned).
 -   `doc/renderer.md` — design of the renderer on `graph` and `shader`, and the stack of pull requests that builds it
     (a scene and a camera built, the rest planned).
 -   `README.md`, `.editorconfig`, `.vscode/`, `.zed/`, `.agents/`, `.claude/` — overview, editor defaults, and
