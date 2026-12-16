@@ -320,6 +320,14 @@ _TARGET_LLVM_FLAGS = {
     # assembler refuses: LLVM merges them where a `tailcc` callee has popped
     # its arguments, and the caller moves its stack pointer back after it.
     "x86_64-w64-windows-gnu": ["-mllvm", "-enable-tail-merge=false"],
+} | {
+    # The register allocator that splits no value's live range. LLVM's greedy
+    # one may put a reload between a call and the stack adjustment after it,
+    # where a `tailcc` callee has popped its stack arguments; AArch64 then
+    # reads the slot from a stack pointer that many bytes too high. x86 counts
+    # that pop, and AArch64 does not (llvm/llvm-project#247777).
+    triple.format(cpu = "aarch64"): ["-mllvm", "-regalloc=basic"]
+    for triple in _TRIPLES.values()
 }
 
 # What a program is: the file that begins it, the function it runs, and what
