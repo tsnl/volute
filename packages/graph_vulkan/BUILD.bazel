@@ -110,6 +110,21 @@ volute_test(
     ],
 )
 
+# Made values lend their memory once their last reader has run: a chain and
+# a program with a state take less and give what the host does.
+volute_test(
+    name = "pooling_test",
+    src = "pooling.volute",
+    out = "pooling.out",
+    tags = ["manual", "gpu"],
+    deps = [
+        ":graph_vulkan",
+        "//packages/graph",
+        "//packages/shader",
+        "//packages/spirv_check",
+    ],
+)
+
 # Pairs sorted by key on the GPU as the host sorts them, in passes of
 # workgroups of 256, which subgroups of 8 fill exactly on lavapipe.
 volute_test(
