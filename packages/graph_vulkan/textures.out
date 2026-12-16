@@ -1,0 +1,27 @@
+valid
+valid
+valid
+level 0 of BC1: 255 0 0 255
+level 1 of BC1: 0 255 0 255
+level 2 of BC1: 0 0 255 255
+level 3 of BC1: 255 255 0 255
+BC1 past its last level: 255 255 0 255
+the first texel: 10 20 30 40
+the second texel: 50 60 70 80
+the third texel: 90 100 110 120
+the fourth texel: 130 140 150 160
+repeated past the corner: 10 20 30 40
+clamped across and mirrored down: 130 140 150 160
+past the scene's textures: 255 255 255 255
+the last of the set: 255 255 255 255
+past the set: 255 255 255 255
+the greatest index: 255 255 255 255
+1 texel to a pixel: level 0
+2 texels to a pixel: level 1
+4 texels to a pixel: level 2
+8 texels to a pixel: level 3
+4097 textures, where a set holds 4096
+texture 0 has 15 bytes at level 0, where its texels take 16
+texture 0 has 3 levels, where 2 by 2 texels have from 1 to 2
+texture 0 is of format 100, which no texture has
+only a fragment stage has derivatives

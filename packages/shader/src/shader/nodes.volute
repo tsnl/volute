@@ -115,6 +115,12 @@ Op = enum {
   # How much the first input changes from a pixel to the next along `axis`,
   # of the state its region starts from, which the pixels around run too.
   Derivative { axis: u32 },
+  # A texel of the texture of the scene's set that the first input names, at
+  # the place that the second gives: at the level that the third gives, as a
+  # load of what nothing in the dispatch writes; or at the level that the
+  # place's derivatives give, of the state its region starts from.
+  SampleAtLevel,
+  SampleByDerivatives,
 };
 
 # How a value is laid out, which the writer declares. An array of two to
@@ -355,6 +361,8 @@ key (op: Op) u64 = match (op) {
   Op.Store => 19,
   Op.Pushed => 20,
   Op.Derivative { axis } => tagged(22, u64(axis)),
+  Op.SampleAtLevel => 23,
+  Op.SampleByDerivatives => 24,
 };
 
 # An op's tag, stirred before what it holds is mixed in: `hash.mix(1, 4)`
@@ -551,6 +559,8 @@ op_text (it: Node) Text = match (it.op) {
   Op.Store => "store",
   Op.Pushed => fmt("pushed: {}", shown_ty(it.ty)),
   Op.Derivative { axis } => fmt("derivative {}", axis),
+  Op.SampleAtLevel => "sample at level",
+  Op.SampleByDerivatives => "sample by derivatives",
 };
 
 # `-0` for the `f32` below zero that the runtime writes as `0`.

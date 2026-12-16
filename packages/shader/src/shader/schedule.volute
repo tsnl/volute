@@ -33,11 +33,12 @@ Scheduled = struct { stage: Stage, steps: Span(Step), results: Span(Value) };
 # Each value in the region that needs it, after what it is made of. What a
 # loop's body needs that does not depend on where it starts is worked out
 # before the loop, and what both arms of a branch need before the branch,
-# but a load, and what is made of one, only where it is used. A value that
-# takes the state its region starts from, as a derivative does, is worked
-# out in that region, before any branch or loop that uses it. Effects follow
-# the chain of states from the stage's entry: a state that two effects take,
-# and an effect in a region that takes a state from outside it, are errors.
+# but a load or a sample at a level, and what is made of one, only where it
+# is used. A value that takes the state its region starts from, as a
+# derivative or a sample by derivatives does, is worked out in that region,
+# before any branch or loop that uses it. Effects follow the chain of states
+# from the stage's entry: a state that two effects take, and an effect in a
+# region that takes a state from outside it, are errors.
 scheduled (shader: Shader) Result(Scheduled, Text) = (
   done = region(shader.results, span.only(entry_of(shader.stage).node), map.empty());
   match (done.failure) {
@@ -236,11 +237,12 @@ is_free (sort: Sorted, value: Value) bool = option.unwrap_or(map.get(sort.free, 
 is_pinned (value: Value, seen: Map(Value, bool)) bool = is_movable(look(value).op) and span.any(look(value).inputs, lambda (input: Value) => look(input).ty == Ty.State and map.has(seen, input));
 
 # Whether a value may be worked out in a region other than the one that
-# needs it: arithmetic may, but not a load, an effect, the start of a
-# region, a branch or a loop.
+# needs it: arithmetic may, but not a load, a sample at a level, an effect,
+# the start of a region, a branch or a loop.
 is_movable (op: Op) bool =
   !is_start(op) and match (op) {
     Op.Load => false,
+    Op.SampleAtLevel => false,
     Op.Read => false,
     Op.Store => false,
     Op.StateOf => false,
