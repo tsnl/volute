@@ -45,6 +45,7 @@ export {
   select,
   convert,
   bitcast,
+  pack,
   square,
   sigmoid,
   softmax,
@@ -60,6 +61,8 @@ export {
   transposed,
   like,
   folded,
+  packed,
+  word,
   tensor,
   numbers,
   length,
@@ -207,6 +210,15 @@ convert [T: Type] (U: Type, it: Flow(T)) Flow(U) = flow(retyped(Function.Convert
 
 # The bits of each number, as a number of `U`'s kind.
 bitcast [T: Type] (U: Type, it: Flow(T)) Flow(U) = flow(retyped(Function.Bitcast { to = shader_kind(kind(U)) }, fitted(U, it.node)));
+
+# A `T` at each place, whose numbers are `parts` in order, each stretched to
+# the grid of all: they are worked out in one step, which stores them
+# together. The program ends where they are not as many as a `T` has, or one
+# is not of the kind of its number.
+pack (T: Type, parts: Span(Value)) Flow(T) = (
+  dims = span.fold(parts, the(Span(usize), span.empty()), lambda (so_far: Span(usize), part: Value) => broadcast(so_far, look(part).shape));
+  if (span.map(parts, lambda (part: Value) => look(part).kind) != word_kinds(reflect.of(T))) trap() else flow(node(Op.Pack, span.map(parts, lambda (part: Value) => stretched(part, dims)), grid(T, dims), kind(T)))
+);
 
 square [T: Type] (it: Flow(T)) Flow(T) = it * it;
 
@@ -380,6 +392,17 @@ kind_in (info: Info) Kind = match (info) {
   Info.Other => trap(),
 };
 
+# The kind of each number of what `info` lays out, in order.
+word_kinds (info: Info) Span(Kind) = match (info) {
+  Info.Number => span.only(kind_in(info)),
+  Info.Array { element, count } => (
+    one = word_kinds(arc.get(element));
+    span.build(count * span.len(one), lambda (index: usize) => one[index % span.len(one)])
+  ),
+  Info.Struct { fields } => list.fold(fields, the(Span(Kind), span.empty()), lambda (so_far: Span(Kind), it: reflect.Field) => span.appended(so_far, word_kinds(it.info))),
+  Info.Other => trap(),
+};
+
 # The axis that the numbers of one `T` are: none for a number.
 inner (T: Type) Span(usize) = inner_in(reflect.of(T));
 
@@ -449,6 +472,8 @@ Op = enum {
   Map { f: Function },
   # Every number along `axis` folded into one.
   Reduce { f: Folder, axis: usize },
+  # The numbers of the inputs, one of each at each place, as the last axis.
+  Pack,
   # The same numbers, placed otherwise, as views of what they place.
   Reshape,
   Transpose { first: usize, second: usize },
@@ -562,6 +587,19 @@ pushed (op: Op, dims: Span(usize), done: Map(Value, Value), it: Value) Pushed = 
   }
 );
 
+# The values `parts`, of one grid and kind, as the last axis of one.
+packed (parts: Span(Value)) Value = (
+  first = look(parts[0]);
+  node(Op.Pack, parts, span.appended(first.shape, span.only(span.len(parts))), first.kind)
+);
+
+# The number at `index` of the last axis of each place of `it`.
+word (it: Value, index: usize) Value = (
+  dims = look(it).shape;
+  last = span.len(dims) - 1;
+  reshaped(sliced(it, last, index, 1), span.subspan(dims, 0, last))
+);
+
 # The numbers of `it` taken bit for bit as numbers of `kind`: for numbers
 # worked out, each one's bits.
 as_kind (it: Value, kind: Kind) Value = (
@@ -615,6 +653,7 @@ key (op: Op) u64 = match (op) {
   Op.Broadcast => 8,
   Op.Slice { axis, start } => hash.mix(hash.mix(9, u64(axis)), u64(start)),
   Op.Cast => 12,
+  Op.Pack => 13,
   Op.Custom { op } => hash.mix(10, hash.of_bytes(op.name.bytes)),
 };
 

@@ -2,7 +2,7 @@ export { Given, pushed_words, input_of, kernel }
 
 import {
   graph { fold_of }
-  graph.program { View, Folding }
+  graph.program { View, Folding, stored }
   graph.shape { strides }
   shader
   shader { Function, Value, Node, Op, Ty, State, After, Next, Rep, Invocation, Address, Subgroups, Shader }
@@ -37,7 +37,8 @@ input_of (given: Rep(Given), index: usize) Rep(Address(u32)) = buffer_of(given, 
 
 # The shader of a kernel: `element` at each place of `grid`, of the words
 # that `loads` have there, and where `fold` says, at each place along its axis
-# folded into one, stored at the place in the buffer that the step fills.
+# folded into one, stored at the place in the buffer that the step fills;
+# where it stores several numbers, the place's are one after another there.
 # Shapes, offsets and pitches are constants of the shader, so steps that
 # differ only in their buffers have one shader. A place past the grid's last
 # stores nothing, as no store past the end of a buffer does.
@@ -48,18 +49,29 @@ kernel (grid: Span(usize), loads: Span(View), element: Value, fold: Option(Foldi
   lambda (state: State, it: Rep(Invocation), given: Rep(Given)) => (
     place = field(it, "index");
     at = where_in(place, grid);
-    word = match (fold) {
-      Option(Folding).Some { value } => folded(
-        state,
-        value,
-        lambda (along: Rep(u32)) => (
-          moved = span.set(at, value.axis, along);
-          rep(substituted(element, loaded(given, loads, moved), moved))
-        ),
+    filled = writable(buffer_of(given, 0));
+    match (fold) {
+      Option(Folding).Some { value } => (
+        word = folded(
+          state,
+          value,
+          lambda (along: Rep(u32)) => (
+            moved = span.set(at, value.axis, along);
+            rep(substituted(span.only(element), loaded(given, loads, moved), moved)[0])
+          ),
+        );
+        store(word.state, filled, place, word.value)
       ),
-      Option(Folding).None => after(state, mapped(element, loaded(given, loads, at), at)),
-    };
-    store(word.state, writable(buffer_of(given, 0)), place, word.value)
+      Option(Folding).None => (
+        words = mapped(element, loaded(given, loads, at), at);
+        count = u32(span.len(words));
+        span.fold(
+          span.build(span.len(words), lambda (index: usize) => index),
+          state,
+          lambda (so_far: State, index: usize) => store(so_far, filled, place * count + u32(index), words[index]),
+        )
+      ),
+    }
   ),
 );
 
@@ -102,12 +114,20 @@ word_of (view: View, at: Span(Rep(u32))) Rep(u32) = span.fold(
 #
 # What is stored
 #
-# The word that a step of no fold stores where `at` is: a load alone is a
-# copy, and anything else the bits of a number worked out.
-mapped (element: Value, words: Span(Rep(u32)), at: Span(Rep(u32))) Rep(u32) = match (look(element).op) {
-  Op.Input { slot } => words[usize(slot)],
-  _ => rep(as_bits(substituted(element, words, at), ty_of(u32))),
-};
+# The words that a step of no fold stores where `at` is, one after another:
+# a load alone is its word, and anything else the bits of a number worked
+# out.
+mapped (element: Value, words: Span(Rep(u32)), at: Span(Rep(u32))) Span(Rep(u32)) = (
+  parts = stored(element);
+  made = substituted(parts, words, at);
+  span.build(
+    span.len(parts),
+    lambda (index: usize) Rep(u32) => match (look(parts[index]).op) {
+      Op.Input { slot } => words[usize(slot)],
+      _ => rep(as_bits(made[index], ty_of(u32))),
+    },
+  )
+);
 
 # What a fold carries from one place along its axis to the next.
 Folded = struct { along: u32, so_far: f32 };
@@ -136,17 +156,17 @@ folded (state: State, fold: Folding, element: Fn (along: Rep(u32)) Rep(f32)) Aft
   )
 );
 
-# `element` with each input the number whose bits are the word that its
-# load has, and its place along each axis where `at` is along it: each node
-# made again, after those it is made of.
-substituted (element: Value, words: Span(Rep(u32)), at: Span(Rep(u32))) Value = (
-  order = ordered(span.only(element));
+# `roots` with each input the number whose bits are the word that its load
+# has, and its place along each axis where `at` is along it: each node made
+# again once, after those it is made of.
+substituted (roots: Span(Value), words: Span(Rep(u32)), at: Span(Rep(u32))) Span(Value) = (
+  order = ordered(roots);
   made = span.fold(
     span.build(span.len(order.nodes), lambda (index: usize) => index),
-    span.alloc(span.len(order.nodes), element),
+    span.alloc(span.len(order.nodes), roots[0]),
     lambda (made: Span(Value), index: usize) => span.set(made, index, made_again(order.nodes[index], span.map(order.inputs[index], lambda (input: usize) => made[input]), words, at)),
   );
-  made[order.roots[0]]
+  span.map(order.roots, lambda (root: usize) => made[root])
 );
 
 made_again (it: Node, inputs: Span(Value), words: Span(Rep(u32)), at: Span(Rep(u32))) Value = match (it.op) {

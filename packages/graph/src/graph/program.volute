@@ -1,4 +1,4 @@
-export { Program, Buffer, Source, View, Step, Folding, of, starts, outputs_from, word_at, shown }
+export { Program, Buffer, Source, View, Step, Folding, of, starts, outputs_from, word_at, stored, shown }
 
 import {
   graph { Value, Node, Op, Folder, Custom, Kind, Data, Tensor, look, fold_of, length, kind_of, words_of, data_of, shader_kind }
@@ -24,9 +24,9 @@ import {
 # What a graph is lowered to: buffers of numbers, and the steps that fill
 # them, each from buffers that steps before it filled. A value has a buffer
 # where it is given, or where something reads it as one: it is wanted, a
-# fold, handed to an operator of the program's own, an operand of a product
-# of matrices, or viewed in a shape that no pitch says. Any other value is
-# worked out in each step that uses it, once in each.
+# fold or a pack, handed to an operator of the program's own, an operand of
+# a product of matrices, or viewed in a shape that no pitch says. Any other
+# value is worked out in each step that uses it, once in each.
 Program = struct { buffers: Span(Buffer), steps: Span(Step), outputs: Span(View) };
 
 # `count` numbers, each four bytes, and what fills them. A buffer of a value
@@ -48,9 +48,10 @@ Step = enum {
   # `element` at each place of `grid`, into `buffer`: a function of numbers
   # and all that it is of are one step, a value of `shader` whose input
   # `slot` is the number that the view `loads[slot]` has at the place, and
-  # whose place along an axis is where the place is along it. Where `fold`
-  # says, each place is `element` at each place along its axis, folded into
-  # one.
+  # whose place along an axis is where the place is along it. A pack's is a
+  # composite of its numbers, which the step stores one after another. Where
+  # `fold` says, each place is `element` at each place along its axis,
+  # folded into one.
   Kernel { buffer: usize, grid: Span(usize), loads: Span(View), element: shader.Value, fold: Option(Folding) },
   # What an operator of the program's own makes of whole buffers.
   Custom { buffer: usize, dims: Span(usize), op: Custom, inputs: Span(View) },
@@ -102,6 +103,13 @@ outputs_from [E: Type] (program: Program, filled: Fn (buffer: usize) {E} Span(u3
 # Where in its buffer `view` has the number at the place `index` of a grid of
 # the shape `dims`, which passes over `steps` numbers along each axis.
 word_at (view: View, dims: Span(usize), steps: Span(usize), index: usize) usize = word_from(view, dims, steps, index, 0, view.offset);
+
+# The numbers that a step's element stores at a place, one after another:
+# a pack's, or the element.
+stored (element: shader.Value) Span(shader.Value) = match (shader.look(element).op) {
+  shader.Op.Composite => shader.look(element).inputs,
+  _ => span.only(element),
+};
 
 # A program as text, a line for each buffer and each step, and under a
 # kernel's, its element as `shader.shown` writes it.
@@ -231,13 +239,18 @@ made_view (state: Lowering, value: Value) With(Lowering, View) = (
   match (it.op) {
     Op.Param { slot } => added(state, it.shape, it.kind, Source.Param { slot = slot }),
     Op.Const { values } => added(state, it.shape, it.kind, Source.Const { values = values }),
-    Op.Fill => kernel(element_of(fusing(state), value), it, Option(Folding).None),
-    Op.Place => kernel(element_of(fusing(state), value), it, Option(Folding).None),
-    Op.Map => kernel(element_of(fusing(state), value), it, Option(Folding).None),
+    Op.Fill => kernel(element_of(fusing(state), value), it.shape, it, Option(Folding).None),
+    Op.Place => kernel(element_of(fusing(state), value), it.shape, it, Option(Folding).None),
+    Op.Map => kernel(element_of(fusing(state), value), it.shape, it, Option(Folding).None),
     Op.Reduce { f, axis } => kernel(
       element_of(fusing(state), it.inputs[0]),
+      it.shape,
       it,
       Option(Folding).Some { value = Folding { f = f, axis = axis, extent = look(it.inputs[0]).shape[axis] } },
+    ),
+    Op.Pack => (
+      parts = threaded(fusing(state), it.inputs, element_of);
+      kernel(With(Fusing, shader.Value) { state = parts.state, it = composite_of(parts.it) }, look(it.inputs[0]).shape, it, Option(Folding).None)
     ),
     Op.Custom { op } => (
       inputs = threaded(state, it.inputs, view_from_start);
@@ -307,12 +320,13 @@ Fusing = struct { state: Lowering, loads: Span(View), made: Map(Value, shader.Va
 
 fusing (state: Lowering) Fusing = Fusing { state = state, loads = span.empty(), made = map.empty() };
 
-# The step that works out `element` at each place of `it`.
-kernel (element: With(Fusing, shader.Value), it: Node, fold: Option(Folding)) With(Lowering, View) = made_by(
+# The step that works out `element` at each place of `grid`, into a buffer
+# of `it`.
+kernel (element: With(Fusing, shader.Value), grid: Span(usize), it: Node, fold: Option(Folding)) With(Lowering, View) = made_by(
   element.state.state,
   it.shape,
   it.kind,
-  lambda (buffer: usize) Step => Step.Kernel { buffer = buffer, grid = it.shape, loads = element.state.loads, element = element.it, fold = fold },
+  lambda (buffer: usize) Step => Step.Kernel { buffer = buffer, grid = grid, loads = element.state.loads, element = element.it, fold = fold },
 );
 
 # `value` as a number at each place of a kernel, made through `shader`'s
@@ -346,6 +360,17 @@ noted (value: Value, made: With(Fusing, shader.Value)) With(Fusing, shader.Value
     it = made.it,
   },
 };
+
+# The numbers of a pack as one value, of a word each.
+composite_of (parts: Span(shader.Value)) shader.Value = shader.node(
+  shader.Op.Composite,
+  parts,
+  shader.Ty.Struct {
+    parts = span.map(parts, lambda (part: shader.Value) => shader.look(part).ty),
+    offsets = span.build(span.len(parts), lambda (index: usize) => 4 * index),
+    size = 4 * span.len(parts),
+  },
+);
 
 # `f` of `operands`, as the number of `kind` that graph's function gives: a
 # comparison's `bool` is the `u32` 1 or 0, and a choice's condition holds
