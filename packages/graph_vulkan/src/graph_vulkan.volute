@@ -23,8 +23,8 @@ import {
   graph.program { Program, Buffer, Source, View, Step, starts, outputs_from }
   graph.shape { numel }
   graph_vulkan.features
-  graph_vulkan.spirv
-  shader { Address, Shader, Stage }
+  graph_vulkan.kernels { Given, pushed_words, kernel }
+  shader { Address, Shader, Stage, Subgroups }
   shader.schedule { scheduled }
   shader.spirv { written }
   std.list
@@ -147,7 +147,15 @@ dispatch (
   groups: Arr(u32, 3),
 ) {IO} Result(Pipelines, Text) = result.then(
   dispatch_allowed(gpu.physical_device, pushed, groups),
-  lambda (_: unit) {IO} => result.map(pipeline_for(gpu, pipelines, it), lambda (found: Found) {IO} => ran_in(commands, found, pushed, groups)),
+  lambda (_: unit) {IO} => result.map(
+    pipeline_for(gpu, pipelines, it),
+    lambda (found: Found) {IO} => (
+      vulkan.cmd_bind_pipeline(commands, vulkan.pipeline_bind_point_compute, found.pipeline);
+      if (span.len(pushed) > 0) vulkan.cmd_push_constants(commands, found.pipelines.layout, vulkan.shader_stage_all, 0, pushed) else ();
+      vulkan.cmd_dispatch(commands, groups[0], groups[1], groups[2]);
+      found.pipelines
+    ),
+  ),
 );
 
 # How Vulkan works out an operator that a program brings: `record` is given
@@ -167,13 +175,6 @@ Recording = struct { gpu: Gpu, commands: vulkan.CommandBuffer, pipelines: Pipeli
 # A buffer of the program, at its slot in the table, with the shape of the
 # numbers in it.
 Bound = struct { buffer: vulkan.Buffer, slot: u32, dims: Span(usize) };
-
-# What every step is given as its push constants: the table of the
-# program's buffers, and its push words. Word 0 is the slot of the buffer it
-# fills, word 1 its number of places, and the words from 2 on the slots of
-# the buffers it reads, in order, then those of the other buffers it fills,
-# and then its own numbers.
-Given = struct { table: Address(Address(u32)), words: Arr(u32, pushed_words) };
 
 # A compute shader run once at each of `places`, given its own numbers `own`.
 Pass = struct { shader: Shader, own: Span(u32), places: usize };
@@ -455,15 +456,15 @@ begun (gpu: Gpu) {IO} vulkan.CommandBuffer = (
   commands
 );
 
-# A step's commands, and after them a barrier. A kernel is given its push
-# words as a pass is, over the places of its grid.
+# A step's commands, and after them a barrier. A kernel is a pass of its own
+# shader over the places of its grid.
 recorded (it: Recording, held: Span(Held), operators: Span(Operator), step: Step) {IO} Result(Recording, Text) = result.map(
   match (step) {
-    Step.Kernel { buffer, grid, loads, expr, fold } => given_to(
+    Step.Kernel { buffer, grid, loads, expr, fold } => dispatched(
       it,
-      numel(grid),
-      words_of(numel(grid), span.map(loads, lambda (view: View) => bound(held, view.buffer, view.dims)), span.only(bound(held, buffer, grid)), span.empty()),
-      lambda (pushed: Span(u8)) {IO} => kernel_dispatched(it, spirv.kernel(grid, loads, expr, fold), pushed, groups_of(numel(grid), spirv.places_per_group)),
+      Pass { shader = kernel(grid, loads, expr, fold, subgroups_of(it.gpu)), own = span.empty(), places = numel(grid) },
+      span.map(loads, lambda (view: View) => bound(held, view.buffer, view.dims)),
+      span.only(bound(held, buffer, grid)),
     ),
     Step.Custom { buffer, dims, op, inputs } => match (span.find(operators, lambda (each: Operator) => each.name == op.name)) {
       Option(Operator).Some { value } => value.record(
@@ -481,6 +482,9 @@ recorded (it: Recording, held: Span(Held), operators: Span(Operator), step: Step
 );
 
 bound (held: Span(Held), slot: usize, dims: Span(usize)) Bound = Bound { buffer = held[slot].buffer, slot = u32(slot), dims = dims };
+
+# The subgroups that `gpu` runs a stage in, which a kernel is built for.
+subgroups_of (gpu: Gpu) Subgroups = Subgroups { size = vulkan.get_physical_device_subgroup_properties(gpu.physical_device).subgroup_size };
 
 # What a step wrote is there for the next step to read, and for the host
 # once all are done.
@@ -508,34 +512,17 @@ written_through (commands: vulkan.CommandBuffer) {IO} unit = vulkan.cmd_pipeline
 # among the recording's. Nothing is recorded where it has no places. An error
 # where it has more words than `Given` holds, or where the device cannot run
 # it.
-dispatched (it: Recording, pass: Pass, inputs: Span(Bound), filled: Span(Bound)) {IO} Result(Recording, Text) = given_to(
-  it,
-  pass.places,
-  words_of(pass.places, inputs, filled, pass.own),
-  lambda (pushed: Span(u8)) {IO} => dispatch(it.gpu, it.pipelines, it.commands, pass.shader, pushed, groups_of(pass.places, per_group(pass.shader.stage))),
-);
-
-# `Given` holds an address of 16 bytes and as many words as fit after it in
-# the 256 bytes of push constants that every GPU has.
-pushed_words = the(usize, 60);
-
-# A step given `words` after the table, which `record` records given the
-# bytes of its `Given`. Nothing is recorded where it has no places, and an
-# error is where it has more words than `Given` holds.
-given_to (
-  it: Recording,
-  places: usize,
-  words: Span(u32),
-  record: Fn (pushed: Span(u8)) {IO} Result(Pipelines, Text),
-) {IO} Result(Recording, Text) =
+dispatched (it: Recording, pass: Pass, inputs: Span(Bound), filled: Span(Bound)) {IO} Result(Recording, Text) = (
+  words = words_of(pass.places, inputs, filled, pass.own);
   if (span.len(words) > pushed_words)
     Result(Recording, Text).Err { error = fmt("a pass is given {} push words, past word {}", span.len(words), pushed_words - 1) }
-  else if (places == 0)
+  else if (pass.places == 0)
     Result(Recording, Text).Ok { value = it }
   else result.map(
-    record(given(it.table, words)),
+    dispatch(it.gpu, it.pipelines, it.commands, pass.shader, given(it.table, words), groups_of(pass.places, per_group(pass.shader.stage))),
     lambda (pipelines: Pipelines) => Recording { gpu = it.gpu, commands = it.commands, pipelines = pipelines, table = it.table },
-  );
+  )
+);
 
 # The push words of a step over `places` that reads `inputs`, fills
 # `filled` and has its own numbers `own`.
@@ -558,30 +545,17 @@ given (table: Address(Address(u32)), words: Span(u32)) Span(u8) = span.appended(
 flat [T: Type] (parts: Span(Span(T))) Span(T) = span.fold(parts, the(Span(T), span.empty()), span.appended);
 
 # The workgroups of a dispatch over `places`, `per_group` to a workgroup: as
-# many rows as it takes, of `spirv.groups_per_row` workgroups at most.
+# many rows as it takes, of `groups_per_row` workgroups at most.
 groups_of (places: usize, per_group: u32) Arr(u32, 3) = (
   groups = u32((places + usize(per_group) - 1) / usize(per_group));
-  [math.min(groups, spirv.groups_per_row), (groups + spirv.groups_per_row - 1) / spirv.groups_per_row, 1]
+  [math.min(groups, groups_per_row), (groups + groups_per_row - 1) / groups_per_row, 1]
 );
+
+# As many workgroups as every GPU runs along an axis.
+groups_per_row = the(u32, 65535);
 
 per_group (stage: Stage) u32 = match (stage) {
   Stage.Compute { size } => size[0] * size[1],
-};
-
-# A graph kernel's dispatch, until G1a builds kernels with `shader` and
-# records each as a pass: its pipeline, of the words that
-# `graph_vulkan.spirv` writes, is made for its step alone with the one
-# layout, and its words are listed among the modules.
-kernel_dispatched (it: Recording, words: Span(u32), pushed: Span(u8), groups: Arr(u32, 3)) {IO} Result(Pipelines, Text) = Result(Pipelines, Text).Ok {
-  value = ran_in(
-    it.commands,
-    Found {
-      pipelines = Pipelines { layout = it.pipelines.layout, textures = it.pipelines.textures, made = it.pipelines.made, modules = list.cons(words, it.pipelines.modules) },
-      pipeline = compute_pipeline(it.gpu, it.pipelines.layout, words),
-    },
-    pushed,
-    groups,
-  ),
 };
 
 #
@@ -622,15 +596,6 @@ compute_pipeline (gpu: Gpu, layout: vulkan.PipelineLayout, words: Span(u32)) {IO
     ),
   ),
 )[0];
-
-# `found`'s pipeline run in `groups` workgroups, given `pushed` as its push
-# constants, recorded into `commands`; and the cache.
-ran_in (commands: vulkan.CommandBuffer, found: Found, pushed: Span(u8), groups: Arr(u32, 3)) {IO} Pipelines = (
-  vulkan.cmd_bind_pipeline(commands, vulkan.pipeline_bind_point_compute, found.pipeline);
-  if (span.len(pushed) > 0) vulkan.cmd_push_constants(commands, found.pipelines.layout, vulkan.shader_stage_all, 0, pushed) else ();
-  vulkan.cmd_dispatch(commands, groups[0], groups[1], groups[2]);
-  found.pipelines
-);
 
 #
 # What a device allows

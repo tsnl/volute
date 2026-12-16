@@ -1,5 +1,6 @@
 # A pass of a program's own, built with `shader`, between kernels, and two
-# programs that share its pipeline.
+# programs that share its pipeline and their kernels', every module of which
+# SPIRV-Tools finds valid.
 
 import {
   graph
@@ -8,9 +9,10 @@ import {
   graph.shape
   graph.shape { numel }
   graph_vulkan
-  graph_vulkan { Given, Bound, Pass, Operator }
+  graph_vulkan { Given, Bound, Pass, Operator, Pipelines }
   shader
   shader { State, Rep, Invocation, Subgroups, Shader, field, store, writable }
+  spirv_check { spirv_check }
   std.result
   std.span
   std.text
@@ -24,9 +26,9 @@ main () {IO} = (
   raised = program.of(span.only((reversed(graph.param(f32, 0, two_by_three)) * 2.0 + 1.0).node));
   first = result.unwrap(graph_vulkan.compile(gpu, result.unwrap(graph_vulkan.pipelines(gpu)), raised, span.only(reversal)));
   print(fmt("{}\n", ran(first, given)));
-  # A kernel before them moves their buffers to other slots, and the pass
-  # keeps its pipeline. Until G1a builds kernels with `shader`, each kernel
-  # makes one of its own: two more are made.
+  # A kernel before them moves their buffers to other slots, and the pass and
+  # the kernel after it keep their pipelines: one more is made, the first
+  # kernel's.
   second = result.unwrap(
     graph_vulkan.compile(
       gpu,
@@ -49,7 +51,8 @@ main () {IO} = (
   print(fmt("{}\n", ran(empty, span.only(graph.tensor(the(Span(f32), span.empty()), none)))));
   # A pass given all 60 words is made, and one given more is an error.
   print(fmt("{}\n", why_not(graph_vulkan.compile(gpu, empty.pipelines, raised, span.only(reversing(56))))));
-  print(fmt("{}\n", why_not(graph_vulkan.compile(gpu, empty.pipelines, raised, span.only(reversing(57))))))
+  print(fmt("{}\n", why_not(graph_vulkan.compile(gpu, empty.pipelines, raised, span.only(reversing(57))))));
+  checked(empty.pipelines)
 );
 
 # Each row of `it` reversed: a value that only a pass makes.
@@ -100,4 +103,14 @@ ran (compiled: graph_vulkan.Compiled, given: Span(Tensor)) {IO} Text = (
     text.join_span(span.map(graph.numbers(made.data), lambda (number: f32) => fmt(" {}", number))),
     span.len(graph_vulkan.modules(compiled.pipelines)),
   )
+);
+
+# What SPIRV-Tools finds wrong with each module that `pipelines` has made,
+# and nothing where it finds every one valid.
+checked (pipelines: Pipelines) {IO} unit = span.each(
+  graph_vulkan.modules(pipelines),
+  lambda (words: Span(u32)) {IO} => match (spirv_check(words)) {
+    Result(unit, Text).Ok => (),
+    Result(unit, Text).Err { error } => print(fmt("{}\n", error)),
+  },
 );

@@ -1,0 +1,153 @@
+export { Given, pushed_words, kernel }
+
+import {
+  graph { Function, fold_of }
+  graph.program { View, Expr, Folding }
+  graph.shape { strides }
+  shader
+  shader { State, After, Next, Rep, Invocation, Address, Subgroups, Shader }
+  shader { field, with, zero, constant, after, loop, store, writable, lt, bitcast }
+  std.span
+}
+
+#
+# Public API
+#
+# The shaders of a program's kernels, built with `shader` from their steps: a
+# step's `Expr` is read as a value of the shader, a fold is a loop, a view is
+# arithmetic on where the place is, and every buffer is found in the
+# program's table by a slot that a push word holds.
+#
+# What every step is given as its push constants: the table of the
+# program's buffers, and its push words. Word 0 is the slot of the buffer it
+# fills, word 1 its number of places, and the words from 2 on the slots of
+# the buffers it reads, in order, then those of the other buffers it fills,
+# and then its own numbers.
+Given = struct { table: Address(Address(u32)), words: Arr(u32, pushed_words) };
+
+# `Given` holds an address of 16 bytes and as many words as fit after it in
+# the 256 bytes of push constants that every GPU has.
+pushed_words = the(usize, 60);
+
+# The shader of a kernel: `expr` at each place of `grid`, of the words that
+# `loads` have there, and where `fold` says, at each place along its axis
+# folded into one, stored at the place in the buffer that the step fills.
+# Shapes, offsets and pitches are constants of the shader, so steps that
+# differ only in their buffers have one shader. A place past the grid's last
+# stores nothing, as no store past the end of a buffer does.
+kernel (grid: Span(usize), loads: Span(View), expr: Expr, fold: Option(Folding), device: Subgroups) Shader = shader.compute(
+  Given,
+  [the(u32, 64), 1],
+  device,
+  lambda (state: State, it: Rep(Invocation), given: Rep(Given)) => (
+    place = field(it, "index");
+    at = where_in(place, grid);
+    word = match (fold) {
+      Option(Folding).Some { value } => folded(
+        state,
+        value,
+        lambda (along: Rep(u32)) => element_of(expr, loaded(given, loads, span.set(at, value.axis, along))),
+      ),
+      Option(Folding).None => after(state, mapped(expr, loaded(given, loads, at))),
+    };
+    store(word.state, writable(buffer_of(given, 0)), place, word.value)
+  ),
+);
+
+#
+# Where a place is
+#
+# Where `place` is along each axis of `grid`: 0 along an axis of extent 1.
+where_in (place: Rep(u32), grid: Span(usize)) Span(Rep(u32)) = (
+  steps = strides(grid);
+  span.build(
+    span.len(grid),
+    lambda (axis: usize) Rep(u32) =>
+      if (grid[axis] <= 1)
+        constant(the(u32, 0))
+      else if (axis == 0)
+        place / u32(steps[0])
+      else
+        place / u32(steps[axis]) % u32(grid[axis]),
+  )
+);
+
+# The word that each load has where `at` is, from the buffer whose slot is
+# push word 2 on.
+loaded (given: Rep(Given), loads: Span(View), at: Span(Rep(u32))) Span(Rep(u32)) = span.build(
+  span.len(loads),
+  lambda (input: usize) Rep(u32) => buffer_of(given, 2 + input)[word_of(loads[input], at)],
+);
+
+# The buffer whose slot is push word `word`.
+buffer_of (given: Rep(Given), word: usize) Rep(Address(u32)) = field(given, "table")[field(given, "words")[word]];
+
+# Where `view` has its number at `at`: where it starts, and its pitch along
+# each axis times where `at` is along it. An axis where `at` is 0, or of
+# pitch 0, folds away as the shader is built.
+word_of (view: View, at: Span(Rep(u32))) Rep(u32) = span.fold(
+  span.build(span.len(at), lambda (axis: usize) Rep(u32) => at[axis] * u32(view.pitch[axis])),
+  constant(u32(view.offset)),
+  lambda (so_far: Rep(u32), it: Rep(u32)) Rep(u32) => so_far + it,
+);
+
+#
+# What is stored
+#
+# The word that a step of no fold stores: a load alone is a copy, of numbers
+# of any kind, and anything else an `f32` worked out.
+mapped (expr: Expr, words: Span(Rep(u32))) Rep(u32) = match (expr) {
+  Expr.Load { input } => words[input],
+  _ => bitcast(u32, element_of(expr, words)),
+};
+
+# What a fold carries from one place along its axis to the next.
+Folded = struct { along: u32, so_far: f32 };
+
+# The word of `element` at each place along `fold`'s axis, folded into one
+# from the fold's start: a loop, or the start alone where the axis has no
+# places, since a loop's body runs at least once.
+folded (state: State, fold: Folding, element: Fn (along: Rep(u32)) Rep(f32)) After(u32) = (
+  by = fold_of(fold.f);
+  if (fold.extent == 0)
+    after(state, bitcast(u32, constant(by.start)))
+  else (
+    looped = loop(
+      state,
+      with(zero(Folded), "so_far", constant(by.start)),
+      lambda (inside: State, it: Rep(Folded)) => (
+        along = field(it, "along");
+        Next(Folded) {
+          state = inside,
+          next = with(with(it, "along", along + 1), "so_far", applied_to(by.step, array.span([field(it, "so_far"), element(along)]))),
+          again = lt(along + 1, u32(fold.extent)),
+        }
+      ),
+    );
+    after(looped.state, bitcast(u32, field(looped.value, "so_far")))
+  )
+);
+
+# `expr` as an `f32` of the shader, of the words that its loads have.
+element_of (expr: Expr, words: Span(Rep(u32))) Rep(f32) = match (expr) {
+  Expr.Load { input } => bitcast(f32, words[input]),
+  Expr.Number { value } => constant(value),
+  Expr.Apply { f, operands } => applied_to(f, span.map(operands, lambda (operand: Expr) => element_of(operand, words))),
+};
+
+# graph's function `f` of `x`: a comparison gives 1 where it holds and 0
+# where it does not.
+applied_to (f: Function, x: Span(Rep(f32))) Rep(f32) = match (f) {
+  Function.Add => x[0] + x[1],
+  Function.Sub => x[0] - x[1],
+  Function.Mul => x[0] * x[1],
+  Function.Div => x[0] / x[1],
+  Function.Max => shader.max(x[0], x[1]),
+  Function.Gt => shader.convert(f32, shader.gt(x[0], x[1])),
+  Function.Eq => shader.convert(f32, shader.eq(x[0], x[1])),
+  Function.Neg => -x[0],
+  Function.Exp => shader.exp(x[0]),
+  Function.Log => shader.log(x[0]),
+  Function.Sqrt => shader.sqrt(x[0]),
+  Function.Tanh => shader.tanh(x[0]),
+};
