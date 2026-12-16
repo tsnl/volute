@@ -129,17 +129,16 @@ library (the prelude and `std`), and the packages listed in its `deps`:
     over the table of functions of `shader.functions`, and states that a run carries to the next; run on the host by
     `graph.cpu` through `shader.evaluated`, with slopes in `graph.grad`, shapes in `graph.shape`, and vectors of flows
     in `graph.vec`.
--   `packages/graph_vulkan` (`//packages/graph_vulkan`, GPU tests `features_test`, `frames_test`, `numbers_test`,
-    `pass_test`, `picture_test` and `textures_test`, which check every module they make with `spirv_check`) — a program
-    of `graph` run on Vulkan a frame after another, several in flight, its steps recorded once and each flight with
-    what the host writes and reads back: its buffers reached by address through a table, every step given the same
-    push constants (`Given`),
-    its kernels built with `shader` by `graph_vulkan.kernels`, operators of one pass of a `shader` compute stage made by
-    `graph_vulkan.pass`, the features and extensions a device is opened with by `graph_vulkan.features`, triangles drawn
-    by the operator of `graph_vulkan.raster` with a vertex and a fragment stage of `shader`, in draws that cull faces
-    and test a depth, the shaders of `shader` dispatched and drawn through `Pipelines`, which makes each pipeline
-    once, and a scene's textures made by `graph_vulkan.textures` in one set of 4096, which `graph_vulkan.sampling`
-    binds for an operator to sample.
+-   `packages/graph_vulkan` (`//packages/graph_vulkan`, GPU tests `customs_test`, `features_test`, `frames_test`,
+    `numbers_test`, `pass_test`, `picture_test` and `textures_test`, which check every module they make with
+    `spirv_check`) — a program of `graph` run on Vulkan a frame after another, several in flight, its steps recorded
+    once and each flight with what the host writes and reads back: its buffers reached by address through a table,
+    every step given the same push constants (`Given`), its kernels built with `shader` by `graph_vulkan.kernels`,
+    operators of one pass of a `shader` compute stage made by `graph_vulkan.pass`, the features and extensions a device
+    is opened with by `graph_vulkan.features`, triangles drawn by the operator of `graph_vulkan.raster` with a vertex
+    and a fragment stage of `shader`, in draws that cull faces and test a depth, the shaders of `shader` dispatched and
+    drawn through `Pipelines`, which makes each pipeline once, and a scene's textures made by `graph_vulkan.textures`
+    in one set of 4096, which `graph_vulkan.sampling` binds for an operator to sample.
 -   `packages/shader` (`//packages/shader`, docs in `doc/shader.md`) — shaders as values: the graph of what a GPU
     program works out, built by the host as it runs: its nodes in `shader.nodes`, the table of functions of numbers
     in `shader.functions`, the varyings that a vertex stage gives a fragment stage in `shader.link`, a region for

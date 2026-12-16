@@ -1,0 +1,77 @@
+# An operator of a program's own that makes two values in one step: the
+# first half of its input and the second, each into a buffer of its own,
+# which a later step reads as any other.
+
+import {
+  graph
+  graph { Flow, Custom, Shaped, Kind, Tensor }
+  graph.cpu
+  graph.program
+  graph.shape { numel }
+  graph_vulkan
+  graph_vulkan { Given, Bound, Pass, Pipelines }
+  shader
+  shader { State, Rep, Invocation, Subgroups, Shader, field, store, writable }
+  spirv_check { spirv_check }
+  std.result
+  std.span
+  std.text
+}
+
+main () {IO} = (
+  gpu = graph_vulkan.open();
+  numbers = graph.param(f32, 0, array.span([the(usize, 6)]));
+  three = Shaped { kind = Kind.F32, shape = array.span([the(usize, 3)]) };
+  halves = graph.customs(Custom { name = "halves" }, span.only(numbers.node), array.span([three, three]));
+  first = the(Flow(f32), graph.flow(halves[0]));
+  second = the(Flow(f32), graph.flow(halves[1]));
+  lowered = program.of(array.span([(first * 10.0 + second).node, second.node]));
+  print(fmt("{}\n", program.shown(lowered)));
+  given = span.only(graph.tensor(array.span([the(f32, 1.0), 2.0, 3.0, 4.0, 5.0, 6.0]), array.span([the(usize, 6)])));
+  compiled = result.unwrap(graph_vulkan.compile(gpu, result.unwrap(graph_vulkan.pipelines(gpu)), lowered, span.only(halving)));
+  print(fmt("{}\n", text.joined(span.map(result.unwrap(graph_vulkan.run(compiled, given)), shown), " / ")));
+  print(
+    fmt(
+      "{}\n",
+      match (cpu.run(lowered, given)) {
+        Result(Span(Tensor), Text).Ok => "the host ran an operator of a program's own",
+        Result(Span(Tensor), Text).Err { error } => error,
+      },
+    ),
+  );
+  checked(compiled.pipelines)
+);
+
+# How a GPU halves its input: one pass over the places of each half, whose
+# own number is how long a half is.
+halving = graph_vulkan.pass(
+  "halves",
+  lambda (_: Span(Bound), filled: Span(Bound)) => Pass { shader = halved(), own = span.only(u32(numel(filled[0].dims))), places = numel(filled[0].dims) },
+);
+
+# Each place's word of the buffer of push word 2 into that of word 0, and the
+# word a half further on into that of word 3, the second buffer filled; the
+# half is push word 4. It asks nothing of subgroups.
+halved () Shader = shader.compute(
+  Given,
+  [the(u32, 64), 1],
+  Subgroups { size = 1 },
+  lambda (state: State, it: Rep(Invocation), given: Rep(Given)) => (
+    place = field(it, "index");
+    words = field(given, "words");
+    table = field(given, "table");
+    store(store(state, writable(table[words[0]]), place, table[words[2]][place]), writable(table[words[3]]), place, table[words[2]][place + words[4]])
+  ),
+);
+
+shown (it: Tensor) Text = text.joined(span.map(graph.numbers(it.data), lambda (number: f32) => fmt("{}", number)), " ");
+
+# What SPIRV-Tools finds wrong with each module that `pipelines` has made,
+# and nothing where it finds every one valid.
+checked (pipelines: Pipelines) {IO} unit = span.each(
+  graph_vulkan.modules(pipelines),
+  lambda (words: Span(u32)) {IO} => match (spirv_check(words)) {
+    Result(unit, Text).Ok => (),
+    Result(unit, Text).Err { error } => print(fmt("{}\n", error)),
+  },
+);

@@ -56,7 +56,7 @@ run_after (program: Program, params: Span(Tensor), state: Span(Tensor)) Result(R
 #
 # The words of the buffers after `step`.
 after (filled: Span(Span(u32)), step: Step) Result(Span(Span(u32)), Text) = match (step) {
-  Step.Kernel { buffer, grid, loads, element, fold } => Result(Span(Span(u32)), Text).Ok { value = span.set(filled, buffer, worked(filled, grid, loads, element, fold)) },
+  Step.Kernel { filled = buffer, grid, loads, element, fold } => Result(Span(Span(u32)), Text).Ok { value = span.set(filled, buffer, worked(filled, grid, loads, element, fold)) },
   Step.Custom { op } => Result(Span(Span(u32)), Text).Err { error = fmt("{} has no form on the host", op.name) },
 };
 

@@ -1,7 +1,7 @@
 export { Program, Buffer, Source, Carried, View, Step, Folding, of, carrying, starts, start_of, initial, outputs_from, word_at, stored, shown }
 
 import {
-  graph { Value, Node, Op, Folder, Custom, Kind, Data, Tensor, Carry, look, fold_of, length, kind_of, words_of, data_of, shader_kind }
+  graph { Value, Node, Op, Folder, Custom, Shaped, Kind, Data, Tensor, Carry, look, fold_of, length, kind_of, words_of, data_of, shader_kind }
   graph.shape
   graph.shape { numel, strides, swapped, stretched_at }
   shader
@@ -51,7 +51,7 @@ derive(Eq)
 View = struct { buffer: usize, kind: Kind, offset: usize, dims: Span(usize), pitch: Span(usize) };
 
 Step = enum {
-  # `element` at each place of `grid`, into `buffer`: a function of numbers
+  # `element` at each place of `grid`, into `filled`: a function of numbers
   # and all that it is of are one step, a value of `shader` whose input
   # `slot` is the number that the view `loads[slot]` has at the place, or,
   # for a gather, where its inputs say along each axis of the view, and
@@ -59,9 +59,10 @@ Step = enum {
   # composite of its numbers, which the step stores one after another. Where
   # `fold` says, each place is `element` at each place along its axis,
   # folded into one.
-  Kernel { buffer: usize, grid: Span(usize), loads: Span(View), element: shader.Value, fold: Option(Folding) },
-  # What an operator of the program's own makes of whole buffers.
-  Custom { buffer: usize, dims: Span(usize), op: Custom, inputs: Span(View) },
+  Kernel { filled: usize, grid: Span(usize), loads: Span(View), element: shader.Value, fold: Option(Folding) },
+  # What an operator of the program's own makes of whole buffers: each of
+  # `filled`, the whole of a buffer.
+  Custom { filled: Span(View), op: Custom, inputs: Span(View) },
 };
 
 # `extent` places along `axis`, folded into one by `f`.
@@ -311,14 +312,20 @@ made_view (state: Lowering, value: Value) With(Lowering, View) = (
       parts = threaded(fusing(state), it.inputs, element_of);
       kernel(With(Fusing, shader.Value) { state = parts.state, it = composite_of(parts.it) }, look(it.inputs[0]).shape, it, Option(Folding).None)
     ),
-    Op.Custom { op } => (
+    # The buffers of an operator's values are one after another, and its
+    # step is viewed as the first.
+    Op.Custom { op, made } => (
       inputs = threaded(state, it.inputs, view_from_start);
-      made_by(
-        inputs.state,
-        it.shape,
-        it.kind,
-        lambda (buffer: usize) Step => Step.Custom { buffer = buffer, dims = it.shape, op = op, inputs = inputs.it },
-      )
+      match (threaded(inputs.state, made, lambda (so_far: Lowering, one: Shaped) => added(so_far, one.shape, one.kind, Source.Made))) {
+        With(Lowering, Span(View)) { state = after, it = filled } => With(Lowering, View) {
+          state = stepped(after, Step.Custom { filled = filled, op = op, inputs = inputs.it }),
+          it = filled[0],
+        },
+      }
+    ),
+    Op.Output { index } => (
+      first = view_of(state, it.inputs[0]);
+      With(Lowering, View) { state = first.state, it = View { buffer = first.it.buffer + index, kind = it.kind, offset = 0, dims = it.shape, pitch = strides(it.shape) } }
     ),
     _ => (
       under = view_of(state, it.inputs[0]);
@@ -341,7 +348,7 @@ copied (state: Lowering, view: View) With(Lowering, View) = made_by(
   view.dims,
   view.kind,
   lambda (buffer: usize) Step => Step.Kernel {
-    buffer = buffer,
+    filled = buffer,
     grid = view.dims,
     loads = span.only(view),
     element = input_of(0, view.kind, span.empty()),
@@ -364,10 +371,12 @@ added (state: Lowering, dims: Span(usize), kind: Kind, source: Source) With(Lowe
 
 # A buffer for numbers of the shape `dims`, and the step that fills it.
 made_by (state: Lowering, dims: Span(usize), kind: Kind, step: Fn (buffer: usize) Step) With(Lowering, View) = match (added(state, dims, kind, Source.Made)) {
-  With(Lowering, View) { state = Lowering { buffers, count, steps, views }, it } => With(Lowering, View) {
-    state = Lowering { buffers = buffers, count = count, steps = list.cons(step(it.buffer), steps), views = views },
-    it = it,
-  },
+  With(Lowering, View) { state = after, it } => With(Lowering, View) { state = stepped(after, step(it.buffer)), it = it },
+};
+
+# `state`, with `step` after its steps.
+stepped (state: Lowering, step: Step) Lowering = match (state) {
+  Lowering { buffers, count, steps, views } => Lowering { buffers = buffers, count = count, steps = list.cons(step, steps), views = views },
 };
 
 #
@@ -385,7 +394,7 @@ kernel (element: With(Fusing, shader.Value), grid: Span(usize), it: Node, fold: 
   element.state.state,
   it.shape,
   it.kind,
-  lambda (buffer: usize) Step => Step.Kernel { buffer = buffer, grid = grid, loads = element.state.loads, element = element.it, fold = fold },
+  lambda (buffer: usize) Step => Step.Kernel { filled = buffer, grid = grid, loads = element.state.loads, element = element.it, fold = fold },
 );
 
 # `value` as a number at each place of a kernel, made through `shader`'s
@@ -484,9 +493,9 @@ shown_buffer (index: usize, buffer: Buffer) Text = fmt(
 );
 
 shown_step (step: Step) Text = match (step) {
-  Step.Kernel { buffer, grid, loads, element, fold } => fmt(
+  Step.Kernel { filled, grid, loads, element, fold } => fmt(
     "%{} <- {}over {}{}\n  {}",
-    buffer,
+    filled,
     match (fold) {
       Option(Folding).Some { value } => fmt("{} of {} along {} ", fold_of(value.f).name, value.extent, value.axis),
       Option(Folding).None => "",
@@ -495,9 +504,9 @@ shown_step (step: Step) Text = match (step) {
     if (span.len(loads) == 0) "" else fmt(" from {}", text.joined(span.map(loads, shown_view), ", ")),
     text.joined(text.lines(shader.shown(span.only(element))), "\n  "),
   ),
-  Step.Custom { buffer, op, inputs } => fmt(
-    "%{} <- {}({})",
-    buffer,
+  Step.Custom { filled, op, inputs } => fmt(
+    "{} <- {}({})",
+    text.joined(span.map(filled, shown_view), ", "),
     op.name,
     text.joined(span.map(inputs, shown_view), ", "),
   ),
