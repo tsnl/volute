@@ -1,0 +1,333 @@
+export { Sorted, by_key, operators }
+
+import {
+  graph
+  graph { Flow, Custom, Shaped, Kind }
+  graph.shape { numel }
+  graph_vulkan { Operator, Recording, Bound, Pass, dispatched, written_through, subgroups_of }
+  graph_vulkan.kernels { Given, buffer_of, input_of }
+  shader
+  shader { State, Rep, Invocation, Workgroup, Reading, Updating, Subgroups, Compute, Scope, Shader, Next }
+  shader { field, with, zero, constant, after, nothing, branch, loop, store, read, writable, lt, eq, ne }
+  shader { shared, put, get, added_to, synced, subgroup_scan, invocations, subgroup_size }
+  std.result
+  std.span
+}
+
+#
+# Public API
+#
+# Pairs of a key and a value put in order of their keys, on a GPU alone: a
+# radix sort by each byte of the keys, a digit, from the lowest. Each digit
+# takes passes of `shader`: how many of each workgroup's pairs have each
+# digit, a scan of those counts, and the pairs moved where the scan says,
+# those of a workgroup put in order among themselves by a split on each bit
+# of the digit.
+#
+# The keys in order, and the value of each.
+Sorted = struct { keys: Flow(u32), values: Flow(u32) };
+
+# The pairs of `keys` and `values` at each place, in order of their keys,
+# those of equal keys in the order of their places: one step, which also
+# fills the pairs between digits and the counts of each digit, values that
+# nothing else reads. `values` has the shape of `keys`, and 0 or 1 pairs
+# are themselves.
+by_key (keys: Flow(u32), values: Flow(u32)) Sorted = (
+  shape = graph.look(keys.node).shape;
+  pairs = numel(shape);
+  if (graph.look(values.node).shape != shape)
+    trap()
+  else if (pairs <= 1)
+    Sorted { keys = keys, values = values }
+  else (
+    made = graph.customs(
+      Custom { name = name },
+      array.span([keys.node, values.node]),
+      span.appended(span.alloc(4, Shaped { kind = Kind.U32, shape = shape }), span.only(Shaped { kind = Kind.U32, shape = span.only(sum(levels_of(pairs))) })),
+    );
+    Sorted { keys = graph.flow(made[0]), values = graph.flow(made[1]) }
+  )
+);
+
+# How Vulkan sorts.
+operators () Span(Operator) = span.only(Operator { name = name, record = recorded });
+
+#
+# Passes
+#
+name = "graph_vulkan.sort";
+
+# A pass, and the buffers it reads and fills.
+Run = struct { pass: Pass, inputs: Span(Bound), filled: Span(Bound) };
+
+# Each pass of the sort of `inputs` into `filled`, with a barrier between
+# one and the next.
+recorded (it: Recording, inputs: Span(Bound), filled: Span(Bound)) {IO} Result(Recording, Text) = (
+  runs = runs_of(subgroups_of(it.gpu), inputs, filled);
+  span.fold(
+    span.subspan(runs, 1, span.len(runs) - 1),
+    dispatched(it, runs[0].pass, runs[0].inputs, runs[0].filled),
+    lambda (so_far: Result(Recording, Text), run: Run) {IO} => result.then(
+      so_far,
+      lambda (done: Recording) {IO} => (
+        written_through(done.commands);
+        dispatched(done, run.pass, run.inputs, run.filled)
+      ),
+    ),
+  )
+);
+
+# The passes of each digit, from the lowest: how many of each workgroup's
+# pairs have each digit, a scan of each level of those counts but the last,
+# and the pairs moved to where the scans say, from where the digit before
+# moved them.
+runs_of (device: Subgroups, inputs: Span(Bound), filled: Span(Bound)) Span(Run) = (
+  pairs = numel(inputs[0].dims);
+  levels = levels_of(pairs);
+  starts = span.build(span.len(levels) - 1, lambda (level: usize) => u32(sum(span.subspan(levels, 0, level))));
+  groups = u32(workgroups_of(pairs));
+  counts = filled[4];
+  counting = histogram(device);
+  scanning = scan(device);
+  scans = span.build(span.len(starts), lambda (level: usize) => Run { pass = Pass { shader = scanning, own = span.only(starts[level]), places = levels[level] }, inputs = span.empty(), filled = span.only(counts) });
+  moving = scatter(device, span.len(starts));
+  flat(
+    span.build(
+      4,
+      lambda (digit: usize) => (
+        source = if (digit == 0) inputs else between(filled, digit - 1);
+        shift = u32(8 * digit);
+        flat(
+          array.span(
+            [
+              span.only(Run { pass = Pass { shader = counting, own = array.span([shift, groups]), places = pairs }, inputs = span.only(source[0]), filled = span.only(counts) }),
+              scans,
+              span.only(
+                Run {
+                  pass = Pass { shader = moving, own = span.appended(array.span([shift, groups]), starts), places = pairs },
+                  inputs = array.span([source[0], source[1], counts]),
+                  filled = between(filled, digit),
+                },
+              ),
+            ],
+          ),
+        )
+      ),
+    ),
+  )
+);
+
+# Where the pairs are after the digit `digit`: in the keys and values filled
+# after each odd digit, and so after the last, and in their scratch after
+# each even one.
+between (filled: Span(Bound), digit: usize) Span(Bound) = span.subspan(filled, if (digit % 2 == 1) 0 else 2, 2);
+
+# How many counts each level of the scan has: one for each digit of each
+# workgroup's pairs, digit-major, and then one for each workgroup of the
+# level before, down to one.
+levels_of (pairs: usize) Span(usize) = levels_from(usize(width) * workgroups_of(pairs));
+
+levels_from (count: usize) Span(usize) = span.appended(span.only(count), if (count == 1) span.empty() else levels_from(workgroups_of(count)));
+
+# The workgroups that `places` take, one place to each invocation.
+workgroups_of (places: usize) usize = (places + usize(width) - 1) / usize(width);
+
+# How many invocations a workgroup of each pass has: as many as a byte has
+# digits.
+width = the(u32, 256);
+
+sum (counts: Span(usize)) usize = span.fold(counts, 0, lambda (so_far: usize, it: usize) => so_far + it);
+
+flat [T: Type] (parts: Span(Span(T))) Span(T) = span.fold(parts, the(Span(T), span.empty()), span.appended);
+
+#
+# Shaders
+#
+# How many of each workgroup's pairs have each digit: that of the workgroup
+# `g` at `digit * workgroups + g` of the counts of push word 0, by atomics
+# in workgroup memory. Word 1 is the number of pairs, 2 the keys', 3 the
+# shift of the digit and 4 the number of workgroups.
+histogram (device: Subgroups) Shader = shader.compute(
+  Given,
+  [width, 1],
+  device,
+  lambda (state: State, it: Rep(Invocation), given: Rep(Given)) => (
+    words = field(given, "words");
+    place = field(it, "index");
+    digit = field(it, "local_index");
+    group = field(it, "group_index");
+    made = shared(state, u32, width);
+    zeroed = put(made.state, made.value, digit, constant(the(u32, 0)));
+    counting = synced(zeroed.state, zeroed.value, Updating);
+    added = added_to(
+      counting.state,
+      counting.value,
+      digit_of(input_of(given, 0)[place], words[3]),
+      shader.select(lt(place, words[1]), constant(the(u32, 1)), constant(the(u32, 0))),
+    );
+    seen = synced(added.state, counting.value, Reading);
+    count = get(seen.state, seen.value, digit);
+    only_where(count.state, lt(group, words[4]), lambda (inside: State) => store(inside, writable(buffer_of(given, 0)), digit * words[4] + group, count.value))
+  ),
+);
+
+# Each count of a level of the counts of push word 0, which starts at word
+# 2 and has as many as word 1 says, in place of the sum of those before it
+# in its workgroup's; and the sum of all of them, after the level.
+scan (device: Subgroups) Shader = shader.compute(
+  Given,
+  [width, 1],
+  device,
+  lambda (state: State, it: Rep(Invocation), given: Rep(Given)) => (
+    words = field(given, "words");
+    counts = writable(buffer_of(given, 0));
+    group = field(it, "group_index");
+    place = group * width + in_turn(it);
+    inside = lt(place, words[1]);
+    count = read(state, counts, words[2] + place);
+    sums = scanned(count.state, it, shader.select(inside, count.value, constant(the(u32, 0))));
+    only_where(
+      only_where(sums.state, inside, lambda (stored: State) => store(stored, counts, words[2] + place, sums.before)),
+      eq(in_turn(it), width - 1) & lt(group * width, words[1]),
+      lambda (last: State) => store(last, counts, words[2] + words[1] + group, sums.total),
+    )
+  ),
+);
+
+# Each pair, of the keys of push word 2 and the values of word 3, moved to
+# the keys of word 0 and the values of word 5 by the digit that word 6
+# shifts its key by: after the pairs of lower digits, and of its digit in
+# the workgroups before its own, which the scans of the counts of word 4 at
+# `levels` levels say, from those that the words from 8 on start; and after
+# those of its digit in its workgroup before it. Word 1 is the number of
+# pairs and 7 of workgroups.
+scatter (device: Subgroups, levels: usize) Shader = shader.compute(
+  Given,
+  [width, 1],
+  device,
+  lambda (state: State, it: Rep(Invocation), given: Rep(Given)) => (
+    words = field(given, "words");
+    turn = in_turn(it);
+    group = field(it, "group_index");
+    place = group * width + turn;
+    # A place past the pairs has the last digit, and comes after them.
+    digit = shader.select(lt(place, words[1]), digit_of(input_of(given, 0)[place], words[6]), constant(width - 1));
+    sorted = ordered(state, it, (digit << 8) | turn, 8);
+    mine = sorted.word >> 8;
+    before = get(sorted.state, sorted.words, turn - 1);
+    starts = shared(before.state, u32, width);
+    started = branch(
+      starts.state,
+      eq(turn, 0) | ne(before.value >> 8, mine),
+      lambda (first: State) => put(first, starts.value, mine, turn),
+      lambda (other: State) => after(other, starts.value),
+    );
+    seen = synced(started.state, started.value, Reading);
+    start = get(seen.state, seen.value, mine);
+    source = group * width + (sorted.word & 255);
+    to = earlier(given, mine * words[7] + group, levels) + turn - start.value;
+    only_where(
+      start.state,
+      lt(source, words[1]),
+      lambda (inside: State) => store(store(inside, writable(buffer_of(given, 0)), to, input_of(given, 0)[source]), writable(buffer_of(given, 5)), to, input_of(given, 1)[source]),
+    )
+  ),
+);
+
+# The pairs before those of the digit and workgroup at `at` of the counts:
+# the sum of each level's scan at the place there of the workgroup that `at`
+# is in at the level before.
+earlier (given: Rep(Given), at: Rep(u32), levels: usize) Rep(u32) = span.fold(
+  span.build(levels, lambda (level: usize) => level),
+  constant(the(u32, 0)),
+  lambda (so_far: Rep(u32), level: usize) => so_far + input_of(given, 2)[field(given, "words")[8 + level] + (at >> u32(8 * level))],
+);
+
+# The words of a workgroup in order, and the state after: the invocation's
+# word, and all of them, being read.
+Ordered = struct { state: State, word: Rep(u32), words: Rep(Workgroup(u32, Reading)) };
+
+# The workgroup's words in order of their bits from `bit` to 15, those of
+# equal bits in turn: a split on each bit, from the lowest.
+ordered (state: State, it: Rep(Invocation), word: Rep(u32), bit: u32) {Compute, Scope} Ordered = (
+  done = split(state, it, word, bit);
+  if (bit == 15) done else ordered(done.state, it, done.word, bit + 1)
+);
+
+# The workgroup's words with the bit `bit` after those without it, each in
+# turn: a word without it goes after those without it before it, and one
+# with it after all those without it and those with it before it.
+split (state: State, it: Rep(Invocation), word: Rep(u32), bit: u32) {Compute, Scope} Ordered = (
+  one = (word >> bit) & 1;
+  zeros = scanned(state, it, the(u32, 1) - one);
+  turn = in_turn(it);
+  moved = shared(zeros.state, u32, width);
+  there = put(moved.state, moved.value, shader.select(eq(one, 1), zeros.total + turn - zeros.before, zeros.before), word);
+  seen = synced(there.state, there.value, Reading);
+  mine = get(seen.state, seen.value, turn);
+  Ordered { state = mine.state, word = mine.value, words = seen.value }
+);
+
+# What a scan of the workgroup gives an invocation: the sum of the numbers
+# of those before it in turn, and of all of them.
+Scanned = struct { state: State, before: Rep(u32), total: Rep(u32) };
+
+# The sums of `x` over the workgroup: a subgroup scan, and the totals of the
+# subgroups, which the last lane of each puts in workgroup memory.
+scanned (state: State, it: Rep(Invocation), x: Rep(u32)) {Compute, Scope} Scanned = (
+  own = subgroup_scan(x);
+  subgroups = invocations() / subgroup_size();
+  totals = shared(state, u32, subgroups);
+  written = branch(
+    totals.state,
+    eq(field(it, "lane"), subgroup_size() - 1),
+    lambda (last: State) => put(last, totals.value, field(it, "subgroup"), own),
+    lambda (other: State) => after(other, totals.value),
+  );
+  seen = synced(written.state, written.value, Reading);
+  sums = summed(seen.state, seen.value, field(it, "subgroup"), subgroups);
+  Scanned { state = sums.state, before = sums.before + own - x, total = sums.total }
+);
+
+# How far a loop over the totals of the subgroups is.
+Summing = struct { index: u32, before: u32, total: u32 };
+
+# The sums of the `count` totals of the subgroups: of those before
+# `subgroup`, and of all. A loop that gets one a step: a get of each, in
+# each of a scatter's eight scans, made a chain of effects that the host's
+# walks of it overran their stack with in subgroups of 8.
+summed (state: State, totals: Rep(Workgroup(u32, Reading)), subgroup: Rep(u32), count: u32) Scanned = (
+  sums = loop(
+    state,
+    zero(Summing),
+    lambda (inside: State, so_far: Rep(Summing)) => (
+      index = field(so_far, "index");
+      total = get(inside, totals, index);
+      Next(Summing) {
+        state = total.state,
+        next = with(
+          with(with(so_far, "index", index + 1), "before", field(so_far, "before") + shader.select(lt(index, subgroup), total.value, constant(the(u32, 0)))),
+          "total",
+          field(so_far, "total") + total.value,
+        ),
+        again = lt(index + 1, count),
+      }
+    ),
+  );
+  Scanned { state = sums.state, before = field(sums.value, "before"), total = field(sums.value, "total") }
+);
+
+# The digit of `key` that `shift` shifts down to its lowest byte.
+digit_of (key: Rep(u32), shift: Rep(u32)) Rep(u32) = (key >> shift) & 255;
+
+# Where an invocation is in its workgroup, as its subgroup and lane say:
+# subgroups take places in turn.
+in_turn (it: Rep(Invocation)) {Subgroups} Rep(u32) = field(it, "subgroup") * subgroup_size() + field(it, "lane");
+
+# What `effect` does where `condition` holds, and nothing where it does not.
+only_where (state: State, condition: Rep(bool), effect: Fn (State) State) State = branch(
+  state,
+  condition,
+  lambda (yes: State) => after(effect(yes), nothing()),
+  lambda (no: State) => after(no, nothing()),
+).state;
