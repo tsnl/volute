@@ -1,0 +1,75 @@
+# A program carries what a run works out to the run after it: a counter of
+# runs, and a moving average of what each run is given. Each state is zeros
+# before the first run, and what a run gives is what its states were when it
+# began.
+
+import {
+  graph
+  graph { Tensor }
+  graph.cpu
+  graph.cpu { Ran }
+  graph.program
+  graph.program { Program }
+  graph.shape
+  std.result
+  std.span
+  std.text
+}
+
+main () {IO} = (
+  # Each run gives the count it was given, and the next run one more.
+  count = graph.state(f32, 0, span.empty());
+  counter = program.carrying(span.only(count.node), span.only(graph.carry(count, count + 1.0)));
+  print(fmt("{}\n", program.shown(counter)));
+  print(fmt("{}\n", runs(counter, span.alloc(5, the(Span(Tensor), span.empty())), program.initial(counter))));
+  # Each run halves the average, and adds half of what it is given.
+  three = array.span([the(usize, 3)]);
+  sample = graph.param(f32, 0, three);
+  average = graph.state(f32, 0, three);
+  moved = average * 0.5 + sample * 0.5;
+  moving = program.carrying(span.only(moved.node), span.only(graph.carry(average, moved)));
+  print(fmt("{}\n", program.shown(moving)));
+  samples = span.alloc(4, span.only(graph.tensor(array.span([the(f32, 2.0), 4.0, 8.0]), three)));
+  print(fmt("{}\n", runs(moving, samples, program.initial(moving))));
+  # Two states that swap: each is given what the other was when the run
+  # began, so neither next is the other's buffer, which takes its own next.
+  first = graph.state(f32, 0, span.empty());
+  second = graph.state(f32, 1, span.empty());
+  swapping = program.carrying(array.span([first.node, second.node]), array.span([graph.carry(first, second), graph.carry(second, first)]));
+  print(fmt("{}\n", program.shown(swapping)));
+  print(fmt("{}\n", runs(swapping, span.alloc(3, the(Span(Tensor), span.empty())), array.span([number(1.0), number(2.0)]))));
+  # A first run is a run after the initial state.
+  print(fmt("{}\n", shown(result.unwrap(cpu.run(moving, samples[0]))[0])));
+  # A state is given as a param is: a tensor of its kind and size.
+  print(fmt("{}\n", why_not(cpu.run_after(counter, span.empty(), span.empty()))));
+  print(fmt("{}\n", why_not(cpu.run_after(counter, span.empty(), span.only(graph.tensor(array.span([the(u32, 1)]), span.empty()))))))
+);
+
+# What each run of `lowered` gives first, given each of `params` in turn and
+# the state that the run before it left, and the state after the last.
+runs (lowered: Program, params: Span(Span(Tensor)), state: Span(Tensor)) Text = (
+  ran = span.fold(
+    params,
+    Runs { state = state, shown = "" },
+    lambda (so_far: Runs, given: Span(Tensor)) => (
+      it = result.unwrap(cpu.run_after(lowered, given, so_far.state));
+      Runs { state = it.state, shown = fmt("{}{}; ", so_far.shown, shown(it.outputs[0])) }
+    ),
+  );
+  fmt("{}then {}", ran.shown, text.joined(span.map(ran.state, shown), ", "))
+);
+
+Runs = struct { state: Span(Tensor), shown: Text };
+
+number (it: f32) Tensor = graph.tensor(span.only(it), span.empty());
+
+shown (it: Tensor) Text = fmt(
+  "{}:{}",
+  shape.shown(it.dims),
+  text.join_span(span.map(graph.numbers(it.data), lambda (number: f32) => fmt(" {}", number))),
+);
+
+why_not (made: Result(Ran, Text)) Text = match (made) {
+  Result(Ran, Text).Ok => "ran all the same",
+  Result(Ran, Text).Err { error } => error,
+};
