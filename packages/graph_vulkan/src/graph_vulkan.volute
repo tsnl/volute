@@ -310,7 +310,7 @@ compile (gpu: Gpu, pipelines: Pipelines, program: Program, operators: Span(Opera
 # What the program gives for `params`, each the tensor of the param of its
 # place.
 run (compiled: Compiled, params: Span(Tensor)) {IO} Result(Span(Tensor), Text) = result.map(
-  starts(compiled.program, params),
+  starts(compiled.program, params, span.empty()),
   lambda (start: Span(Span(u32))) {IO} => (
     span.build(
       span.len(compiled.held),
