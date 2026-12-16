@@ -1,8 +1,8 @@
-export { run }
+export { Ran, run, run_after }
 
 import {
-  graph { Tensor, fold_of }
-  graph.program { Program, View, Step, Folding, starts, outputs_from, word_at, stored }
+  graph { Tensor, fold_of, data_of }
+  graph.program { Program, Source, Carried, View, Step, Folding, starts, initial, outputs_from, word_at, stored }
   graph.shape { numel, strides }
   shader { Function, Known, Kind, Value, Node, Op, Order, ordered, evaluated }
   shader.functions { worked_out, bits_of }
@@ -15,16 +15,40 @@ import {
 #
 # Public API
 #
-# What `program` gives, worked out on the host: `params` are what it is
-# given, each the tensor of the param of its place. An error where it has an
+# What the first run of `program` gives, worked out on the host: `params`
+# are what it is given, each the tensor of the param of its place. An error
+# where they are not of the kinds and sizes of its params, or it has an
 # operator of its own, which is for a GPU alone.
-run (program: Program, params: Span(Tensor)) Result(Span(Tensor), Text) = result.map(
+run (program: Program, params: Span(Tensor)) Result(Span(Tensor), Text) = result.map(run_after(program, params, initial(program)), lambda (it: Ran) => it.outputs);
+
+# What a run gives: its outputs, and the state that the next run is given.
+Ran = struct { outputs: Span(Tensor), state: Span(Tensor) };
+
+# The run of `program` after the one that gave `state`, a tensor for each
+# state, which `graph.program.initial` is before the first: each carried
+# slot takes its next, and the others stay as they are. An error also where
+# the state is not of the kinds and sizes of the program's.
+run_after (program: Program, params: Span(Tensor), state: Span(Tensor)) Result(Ran, Text) = result.map(
   span.fold(
     program.steps,
-    starts(program, params),
+    starts(program, params, state),
     lambda (so_far: Result(Span(Span(u32)), Text), step: Step) => result.then(so_far, lambda (filled: Span(Span(u32))) => after(filled, step)),
   ),
-  lambda (filled: Span(Span(u32))) => outputs_from(program, lambda (buffer: usize) => filled[buffer]),
+  lambda (filled: Span(Span(u32))) => Ran {
+    outputs = outputs_from(program, lambda (buffer: usize) => filled[buffer]),
+    state = span.fold(
+      program.carried,
+      state,
+      lambda (so_far: Span(Tensor), it: Carried) => (
+        held = program.buffers[it.state];
+        slot = match (held.source) {
+          Source.State { slot } => slot,
+          _ => trap(),
+        };
+        span.set(so_far, slot, Tensor { dims = so_far[slot].dims, data = data_of(held.kind, filled[it.next]) })
+      ),
+    ),
+  },
 );
 
 #

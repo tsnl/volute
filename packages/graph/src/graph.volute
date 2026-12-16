@@ -13,6 +13,9 @@ export {
   Element,
   flow,
   param,
+  state,
+  Carry,
+  carry,
   constant,
   number,
   place,
@@ -107,6 +110,24 @@ flow [T: Type] (value: Value) Flow(T) = Flow(T) { node = value, of = phantom };
 
 # A value that is given when the program runs, the `slot`th of them.
 param (T: Type, slot: usize, dims: Span(usize)) Flow(T) = flow(node(Op.Param { slot = slot }, span.empty(), grid(T, dims), kind(T)));
+
+# What the run before gave as the `slot`th state, and zeros before the first
+# run.
+state (T: Type, slot: usize, dims: Span(usize)) Flow(T) = flow(node(Op.State { slot = slot }, span.empty(), grid(T, dims), kind(T)));
+
+# A state, and what the next run is given as it.
+Carry = struct { state: Value, next: Value };
+
+# `next` as what the next run is given as `state`, which `graph.state` made:
+# the program ends where it did not, or `next` is of another shape or kind.
+carry [T: Type] (state: Flow(T), next: Flow(T)) Carry = (
+  held = look(state.node);
+  given = look(next.node);
+  match (held.op) {
+    Op.State => if (held.shape != given.shape or held.kind != given.kind) trap() else Carry { state = state.node, next = next.node },
+    _ => trap(),
+  }
+);
 
 # The numbers `values`, in the shape `dims`.
 constant [T: Type] (values: Span(T), dims: Span(usize)) {Element(T)} Flow(T) = flow(node(Op.Const { values = tensor(values, dims).data }, span.empty(), dims, kind(T)));
@@ -464,6 +485,7 @@ derive(Eq)
 Op = enum {
   Param { slot: usize },
   Const { values: Data },
+  State { slot: usize },
   # One number, of the node's kind, at every place.
   Fill { bits: u32 },
   # Where each place is along `axis`.
@@ -657,6 +679,7 @@ key (op: Op) u64 = match (op) {
   Op.Slice { axis, start } => hash.mix(hash.mix(9, u64(axis)), u64(start)),
   Op.Cast => 12,
   Op.Pack => 13,
+  Op.State { slot } => hash.mix(14, u64(slot)),
   Op.Custom { op } => hash.mix(10, hash.of_bytes(op.name.bytes)),
 };
 

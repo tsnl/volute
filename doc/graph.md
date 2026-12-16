@@ -13,6 +13,7 @@ triangles in the middle of a program.
 - [Values](#values)
 - [What a value holds](#what-a-value-holds)
 - [Programs](#programs)
+- [What a run carries to the next](#what-a-run-carries-to-the-next)
 - [Slopes](#slopes)
 - [On a GPU](#on-a-gpu)
 - [Operators of a program's own](#operators-of-a-programs-own)
@@ -181,7 +182,7 @@ step works the product out once and stores both numbers of each `Pair`:
 
 `graph.cpu.run(program, params)` runs a program on the host, where `params`
 are a `Tensor` for each param, in order, and gives a `Tensor` for each value
-that was wanted. It orders a step's element once with `shader.ordered`, and
+that was wanted, as a first run does. It orders a step's element once with `shader.ordered`, and
 works it out at each place with `shader.evaluated`, each of its numbers
 once: about a fifth of a microsecond for each, optimized or not, so a test
 that runs much graph code on the host keeps its places few, as
@@ -198,6 +199,51 @@ lowered = program.of(span.only(y.node));
 given = span.only(graph.tensor(array.span([the(f32, 1.0), 2.0, 3.0, 4.0, 5.0, 6.0]), array.span([the(usize, 2), 3])));
 worked = graph.numbers(result.unwrap(cpu.run(lowered, given))[0].data);
 ```
+
+## What a run carries to the next
+
+A program may be run again and again, given new params each time, and carry
+what one run works out to the next. `graph.state(T, slot, dims)` is a value
+that a run is given as the `slot`th state: what the run before gave it, and
+zeros before the first run. `graph.carry(state, next)` says that the next
+run is given `next` as `state`; the program ends where `next` is not of the
+state's shape and kind, or `state` is no value that `graph.state` made.
+`graph.program.carrying(nodes, carried)` lowers the values that are wanted
+and the next of each carry; `of(nodes)` carries nothing.
+
+```volute
+count = graph.state(f32, 0, span.empty());
+counter = program.carrying(span.only(count.node), span.only(graph.carry(count, count + 1.0)));
+```
+
+A state has a buffer, as a param does, and each next a whole buffer of its
+own, which the state's takes once the steps are done, so a run reads each
+state as it was when the run began. A next that is not a whole buffer, or is
+a state's, as where two states swap, and an output that is a view of a
+state's buffer, are first copied to a buffer of their own. `program.shown`
+writes each carry after the steps:
+
+```
+%0 = state 0 of 1
+%1 = made of 1
+%2 = made of 1
+%1 <- over [] from %0
+  %0 = input 0: f32
+%2 <- over [] from %0
+  %0 = input 0: f32
+  %1 = f32 1
+  %2 = add(%0, %1)
+%0 <- %2 for the next run
+```
+
+`graph.cpu.run_after(program, params, state)` is a run after the one that
+gave `state`, a `Tensor` for each state in order of their slots. It gives a
+`graph.cpu.Ran`: its `outputs`, and the `state` that the next run is given,
+each carried slot's next in its place and the rest as they were. It gives an
+error also where the state is not of the kinds and sizes of the program's.
+`graph.program.initial(program)` is the state before the first run: zeros
+for each slot, as one axis, which `cpu.run` is given. A state passes no
+slope back, as a param does not.
 
 ## Slopes
 
@@ -243,7 +289,8 @@ compiled. `graph_vulkan.run(compiled, params)` writes the params, runs the
 command buffer and reads back what was wanted. `compile` gives an error where
 the program has an operator of its own that none of `operators` is named for,
 and `run`, as `graph.cpu.run` does, where the params are not of the kinds and
-sizes of the program's. A failure of Vulkan itself ends the program.
+sizes of the program's, and for a program with a state, which it does not
+carry yet. A failure of Vulkan itself ends the program.
 
 Every step is given the same push constants, a `graph_vulkan.Given`: the
 table's address and count, then 60 words. Word 0 is the slot of the buffer

@@ -1,7 +1,7 @@
-export { Program, Buffer, Source, View, Step, Folding, of, starts, outputs_from, word_at, stored, shown }
+export { Program, Buffer, Source, Carried, View, Step, Folding, of, carrying, starts, initial, outputs_from, word_at, stored, shown }
 
 import {
-  graph { Value, Node, Op, Folder, Custom, Kind, Data, Tensor, look, fold_of, length, kind_of, words_of, data_of, shader_kind }
+  graph { Value, Node, Op, Folder, Custom, Kind, Data, Tensor, Carry, look, fold_of, length, kind_of, words_of, data_of, shader_kind }
   graph.shape
   graph.shape { numel, strides, swapped, stretched_at }
   shader
@@ -26,14 +26,20 @@ import {
 # where it is given, or where something reads it as one: it is wanted, a
 # fold or a pack, handed to an operator of the program's own, an operand of
 # a product of matrices, or viewed in a shape that no pitch says. Any other
-# value is worked out in each step that uses it, once in each.
-Program = struct { buffers: Span(Buffer), steps: Span(Step), outputs: Span(View) };
+# value is worked out in each step that uses it, once in each. Once the
+# steps are done, the buffer of each state takes the words of its next, for
+# the next run.
+Program = struct { buffers: Span(Buffer), steps: Span(Step), outputs: Span(View), carried: Span(Carried) };
 
 # `count` numbers, each four bytes, and what fills them. A buffer of a value
 # of no places has one number, which nothing reads.
 Buffer = struct { count: usize, kind: Kind, source: Source };
 
-Source = enum { Param { slot: usize }, Const { values: Data }, Made };
+Source = enum { Param { slot: usize }, Const { values: Data }, State { slot: usize }, Made };
+
+# The buffer of a state, and that of what the next run is given as it, which
+# is no state's and is whole: as many words as the state's, from its start.
+Carried = struct { state: usize, next: usize };
 
 # Numbers of a buffer as a grid of the shape `dims`, taken as numbers of
 # `kind`: the one at an index is at `offset`, and `pitch` of each axis times
@@ -61,36 +67,66 @@ Step = enum {
 Folding = struct { f: Folder, axis: usize, extent: usize };
 
 # The program that works out `outputs`.
-of (outputs: Span(Value)) Program = (
-  done = threaded(
+of (outputs: Span(Value)) Program = carrying(outputs, span.empty());
+
+# The program that works out `outputs`, and the next of each of `carried`. A
+# run gives each output as its states were when it began.
+carrying (outputs: Span(Value), carried: Span(Carry)) Program = (
+  wanted = threaded(
     Lowering { buffers = list.empty(Buffer), count = 0, steps = list.empty(Step), views = the(Map(Value, View), map.empty()) },
     outputs,
-    view_of,
+    output_of,
   );
+  carries = threaded(wanted.state, carried, carried_of);
   Program {
-    buffers = list.to_span(list.reversed(done.state.buffers)),
-    steps = list.to_span(list.reversed(done.state.steps)),
-    outputs = done.it,
+    buffers = list.to_span(list.reversed(carries.state.buffers)),
+    steps = list.to_span(list.reversed(carries.state.steps)),
+    outputs = wanted.it,
+    carried = carries.it,
   }
 );
 
-# The words of each buffer before any step: those of a param, which
-# `params` has, and of a constant, and none yet of one that a step fills. An
-# error where `params` has no tensor of the kind and size of a param.
-starts (program: Program, params: Span(Tensor)) Result(Span(Span(u32)), Text) = result.all(
+# The words of each buffer before any step: those of a param, the tensor of
+# its slot in `params`, of a state, the one of its slot in `state`, and of a
+# constant, and none yet of one that a step fills.
+starts (program: Program, params: Span(Tensor), state: Span(Tensor)) Result(Span(Span(u32)), Text) = result.all(
   span.map(
     program.buffers,
     lambda (buffer: Buffer) Result(Span(u32), Text) => match (buffer.source) {
-      Source.Param { slot } =>
-        if (slot < span.len(params) and math.max(length(params[slot].data), 1) == buffer.count and kind_of(params[slot].data) == buffer.kind)
-          Result(Span(u32), Text).Ok { value = words_of(params[slot].data) }
-        else Result(Span(u32), Text).Err {
-          error = "a program is given a tensor of the kind and size of each of its params",
-        },
+      Source.Param { slot } => given_words(params, slot, buffer, "params"),
+      Source.State { slot } => given_words(state, slot, buffer, "states"),
       Source.Const { values } => Result(Span(u32), Text).Ok { value = words_of(values) },
       Source.Made => Result(Span(u32), Text).Ok { value = span.empty() },
     },
   ),
+);
+
+# The words of the `slot`th of `tensors`, which `buffer` starts with: an
+# error where there is no such tensor of its kind and size.
+given_words (tensors: Span(Tensor), slot: usize, buffer: Buffer, what: Text) Result(Span(u32), Text) =
+  if (slot < span.len(tensors) and math.max(length(tensors[slot].data), 1) == buffer.count and kind_of(tensors[slot].data) == buffer.kind)
+    Result(Span(u32), Text).Ok { value = words_of(tensors[slot].data) }
+  else Result(Span(u32), Text).Err {
+    error = fmt("a program is given a tensor of the kind and size of each of its {}", what),
+  };
+
+# The state of the first run: zeros for the state of each slot, as one axis.
+initial (program: Program) Span(Tensor) = (
+  states = span.fold(
+    program.buffers,
+    the(Map(usize, Buffer), map.empty()),
+    lambda (so_far: Map(usize, Buffer), buffer: Buffer) => match (buffer.source) {
+      Source.State { slot } => map.put(so_far, slot, buffer),
+      _ => so_far,
+    },
+  );
+  span.build(
+    map.len(states),
+    lambda (slot: usize) => (
+      buffer = option.unwrap(map.get(states, slot));
+      Tensor { dims = span.only(buffer.count), data = data_of(buffer.kind, span.alloc(buffer.count, the(u32, 0))) }
+    ),
+  )
 );
 
 # What the program gives, once `filled` has the words of each buffer: each
@@ -111,12 +147,15 @@ stored (element: shader.Value) Span(shader.Value) = match (shader.look(element).
   _ => span.only(element),
 };
 
-# A program as text, a line for each buffer and each step, and under a
-# kernel's, its element as `shader.shown` writes it.
+# A program as text, a line for each buffer, each step and each carry, and
+# under a kernel's, its element as `shader.shown` writes it.
 shown (program: Program) Text = text.joined(
   span.appended(
-    span.build(span.len(program.buffers), lambda (index: usize) => shown_buffer(index, program.buffers[index])),
-    span.map(program.steps, shown_step),
+    span.appended(
+      span.build(span.len(program.buffers), lambda (index: usize) => shown_buffer(index, program.buffers[index])),
+      span.map(program.steps, shown_step),
+    ),
+    span.map(program.carried, lambda (it: Carried) => fmt("%{} <- %{} for the next run", it.state, it.next)),
   ),
   "\n",
 );
@@ -224,6 +263,30 @@ threaded_from [S: Type, T: Type, U: Type] (
     threaded_from(one.state, items, f, index + 1, list.cons(one.it, made))
   );
 
+# The view of an output: one of a state's buffer is copied, as the state
+# takes its next once the steps are done.
+output_of (state: Lowering, value: Value) With(Lowering, View) = (
+  under = view_of(state, value);
+  if (is_state(buffer_at(under.state, under.it.buffer))) copied(under.state, under.it) else under
+);
+
+# The buffers of a state and of its next, which is copied to a whole buffer
+# of its own where it is not one, or is a state's.
+carried_of (state: Lowering, carry: Carry) With(Lowering, Carried) = (
+  under = view_of(state, carry.next);
+  buffer = buffer_at(under.state, under.it.buffer);
+  next = if (is_from_start(under.it) and math.max(numel(under.it.dims), 1) == buffer.count and !is_state(buffer)) under else copied(under.state, under.it);
+  held = view_of(next.state, carry.state);
+  With(Lowering, Carried) { state = held.state, it = Carried { state = held.it.buffer, next = next.it.buffer } }
+);
+
+buffer_at (state: Lowering, index: usize) Buffer = list.at(state.buffers, state.count - 1 - index);
+
+is_state (buffer: Buffer) bool = match (buffer.source) {
+  Source.State => true,
+  _ => false,
+};
+
 view_of (state: Lowering, value: Value) With(Lowering, View) = match (map.get(state.views, value)) {
   Option(View).Some { value = view } => With(Lowering, View) { state = state, it = view },
   Option(View).None => match (made_view(state, value)) {
@@ -239,6 +302,7 @@ made_view (state: Lowering, value: Value) With(Lowering, View) = (
   match (it.op) {
     Op.Param { slot } => added(state, it.shape, it.kind, Source.Param { slot = slot }),
     Op.Const { values } => added(state, it.shape, it.kind, Source.Const { values = values }),
+    Op.State { slot } => added(state, it.shape, it.kind, Source.State { slot = slot }),
     Op.Fill => kernel(element_of(fusing(state), value), it.shape, it, Option(Folding).None),
     Op.Place => kernel(element_of(fusing(state), value), it.shape, it, Option(Folding).None),
     Op.Map => kernel(element_of(fusing(state), value), it.shape, it, Option(Folding).None),
@@ -411,6 +475,7 @@ shown_buffer (index: usize, buffer: Buffer) Text = fmt(
   match (buffer.source) {
     Source.Param { slot } => fmt("param {}", slot),
     Source.Const => "const",
+    Source.State { slot } => fmt("state {}", slot),
     Source.Made => "made",
   },
   buffer.count,

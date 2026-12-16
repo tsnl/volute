@@ -23,6 +23,15 @@ volute_binary(
     deps = [":graph"],
 )
 
+# A run carries its states to the next: a counter, a moving average, and two
+# states that swap, each run giving what its states were when it began.
+volute_test(
+    name = "carried_test",
+    src = "carried.volute",
+    out = "carried.out",
+    deps = [":graph"],
+)
+
 # A map's and a fold's programs as text, their elements as `shader` writes
 # them: what is known folded, and what is made twice made once.
 volute_test(
