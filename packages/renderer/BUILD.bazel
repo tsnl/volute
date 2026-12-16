@@ -8,7 +8,8 @@ filegroup(
 
 # The renderer of doc/renderer.md: so far, a model's scene, as the words that
 # its shaders read, its camera and the camera's rays, and the hits of those
-# rays, which a GPU draws; and random numbers and tonemapping.
+# rays, which a GPU draws; and random numbers, the BRDF and its sampling, and
+# tonemapping.
 volute_library(
     name = "renderer",
     srcs = glob(["src/**/*.volute"]),
@@ -50,6 +51,31 @@ volute_test(
     deps = [
         ":renderer",
         "//packages/bvh",
+        "//packages/graph",
+    ],
+)
+
+# Directions drawn by their cosine are above their normals, distributed by
+# their cosine, and weigh Lambert's albedo.
+volute_test(
+    name = "lambert_test",
+    src = "lambert.volute",
+    out = "lambert.out",
+    deps = [
+        ":renderer",
+        "//packages/graph",
+    ],
+)
+
+# The BRDF's samples, which `graph.cpu` draws as its formulas do on the
+# host, estimate what it reflects as a grid of directions does, and its pdf
+# covers the sphere once.
+volute_test(
+    name = "brdf_test",
+    src = "brdf.volute",
+    out = "brdf.out",
+    deps = [
+        ":renderer",
         "//packages/graph",
     ],
 )
