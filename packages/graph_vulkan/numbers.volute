@@ -1,5 +1,6 @@
 # A GPU works out what the host does: the same program, run through Vulkan
-# and on the host, gives the same numbers.
+# and on the host, gives the same numbers, and SPIRV-Tools finds every
+# module of its pipelines valid.
 
 import {
   graph
@@ -10,7 +11,8 @@ import {
   graph.program { Program }
   graph.shape
   graph_vulkan
-  graph_vulkan { Gpu }
+  graph_vulkan { Gpu, Pipelines }
+  spirv_check { spirv_check }
   std.result
   std.span
   std.text
@@ -64,8 +66,10 @@ main () {IO} = (
   print(fmt("{}\n", agree(gpu, program.of(span.only((graph.param(f32, 0, long) * 2.0 + 1.0).node)), places, 0.0)))
 );
 
-on_gpu (gpu: Gpu, lowered: Program, params: Span(Tensor)) {IO} Span(Tensor) = result.unwrap(
-  graph_vulkan.run(result.unwrap(graph_vulkan.compile(gpu, result.unwrap(graph_vulkan.pipelines(gpu)), lowered, span.empty())), params),
+on_gpu (gpu: Gpu, lowered: Program, params: Span(Tensor)) {IO} Span(Tensor) = (
+  compiled = result.unwrap(graph_vulkan.compile(gpu, result.unwrap(graph_vulkan.pipelines(gpu)), lowered, span.empty()));
+  checked(compiled.pipelines);
+  result.unwrap(graph_vulkan.run(compiled, params))
 );
 
 # Whether what the GPU gives is no further than `most` from what the host
@@ -90,5 +94,15 @@ shown (it: Tensor) Text = fmt(
     Data.F32 { values } => text.join_span(span.map(values, lambda (number: f32) => fmt(" {}", number))),
     Data.I32 { values } => text.join_span(span.map(values, lambda (number: i32) => fmt(" {}", number))),
     Data.U32 { values } => text.join_span(span.map(values, lambda (number: u32) => fmt(" {}", number))),
+  },
+);
+
+# What SPIRV-Tools finds wrong with each module that `pipelines` has made,
+# and nothing where it finds every one valid.
+checked (pipelines: Pipelines) {IO} unit = span.each(
+  graph_vulkan.modules(pipelines),
+  lambda (words: Span(u32)) {IO} => match (spirv_check(words)) {
+    Result(unit, Text).Ok => (),
+    Result(unit, Text).Err { error } => print(fmt("{}\n", error)),
   },
 );

@@ -1,5 +1,6 @@
 # Triangles are drawn in the middle of a program: an operator that only a GPU
-# has, between steps that any program has.
+# has, between steps that any program has. SPIRV-Tools finds every module of
+# its kernels' pipelines valid.
 
 import {
   graph
@@ -7,7 +8,9 @@ import {
   graph.cpu
   graph.program
   graph_vulkan
+  graph_vulkan { Pipelines }
   graph_vulkan.raster
+  spirv_check { spirv_check }
   std.result
   std.span
   std.text
@@ -45,7 +48,9 @@ main () {IO} = (
   );
   gpu = graph_vulkan.open();
   pipelines = result.unwrap(graph_vulkan.pipelines(gpu));
-  made = result.unwrap(graph_vulkan.run(result.unwrap(graph_vulkan.compile(gpu, pipelines, lowered, span.only(raster.operator(how)))), given));
+  compiled = result.unwrap(graph_vulkan.compile(gpu, pipelines, lowered, span.only(raster.operator(how))));
+  checked(compiled.pipelines);
+  made = result.unwrap(graph_vulkan.run(compiled, given));
   print(fmt("{}\n{}\n", rows(graph.numbers(made[0].data)), graph.numbers(made[1].data)[0]));
   # The host has no form for the operator, and neither has a GPU that is not
   # given one: each says so.
@@ -67,3 +72,13 @@ why_not [T: Type] (made: Result(T, Text)) Text = match (made) {
   Result(T, Text).Ok => "made all the same",
   Result(T, Text).Err { error } => error,
 };
+
+# What SPIRV-Tools finds wrong with each module that `pipelines` has made,
+# and nothing where it finds every one valid.
+checked (pipelines: Pipelines) {IO} unit = span.each(
+  graph_vulkan.modules(pipelines),
+  lambda (words: Span(u32)) {IO} => match (spirv_check(words)) {
+    Result(unit, Text).Ok => (),
+    Result(unit, Text).Err { error } => print(fmt("{}\n", error)),
+  },
+);

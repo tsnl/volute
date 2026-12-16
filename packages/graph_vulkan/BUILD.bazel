@@ -21,7 +21,8 @@ volute_library(
 
 # A GPU works out what the host does. A test tagged `gpu` needs a Vulkan
 # driver, which `bazelisk test //...` does not ask for: AGENTS.md finds them
-# by the tag.
+# by the tag. Each test that makes pipelines checks every module of them with
+# SPIRV-Tools.
 volute_test(
     name = "numbers_test",
     src = "numbers.volute",
@@ -30,6 +31,7 @@ volute_test(
     deps = [
         ":graph_vulkan",
         "//packages/graph",
+        "//packages/spirv_check",
     ],
 )
 
@@ -61,6 +63,7 @@ volute_test(
     deps = [
         ":graph_vulkan",
         "//packages/graph",
+        "//packages/spirv_check",
         "//packages/vulkan",
     ],
 )
@@ -76,5 +79,6 @@ volute_test(
         ":graph_vulkan",
         "//packages/graph",
         "//packages/shader",
+        "//packages/spirv_check",
     ],
 )
