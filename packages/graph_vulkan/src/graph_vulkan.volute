@@ -753,17 +753,17 @@ queued (gpu: Gpu, commands: Span(vulkan.CommandBuffer), fence: Option(vulkan.Fen
 # shader over the places of its grid.
 recorded (it: Recording, held: Span(Held), operators: Span(Operator), step: Step) {IO} Result(Recording, Text) = result.map(
   match (step) {
-    Step.Kernel { buffer, grid, loads, element, fold } => dispatched(
+    Step.Kernel { filled, grid, loads, element, fold } => dispatched(
       it,
       Pass { shader = kernel(grid, loads, element, fold, subgroups_of(it.gpu)), own = span.empty(), places = numel(grid) },
       span.map(loads, lambda (view: View) => bound(held, view.buffer, view.dims)),
-      span.only(bound(held, buffer, grid)),
+      span.only(bound(held, filled, grid)),
     ),
-    Step.Custom { buffer, dims, op, inputs } => match (span.find(operators, lambda (each: Operator) => each.name == op.name)) {
+    Step.Custom { filled, op, inputs } => match (span.find(operators, lambda (each: Operator) => each.name == op.name)) {
       Option(Operator).Some { value } => value.record(
         it,
         span.map(inputs, lambda (view: View) => bound(held, view.buffer, view.dims)),
-        span.only(bound(held, buffer, dims)),
+        span.map(filled, lambda (view: View) => bound(held, view.buffer, view.dims)),
       ),
       Option(Operator).None => Result(Recording, Text).Err { error = fmt("{} has no form on Vulkan among the operators given", op.name) },
     },

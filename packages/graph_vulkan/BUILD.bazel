@@ -95,6 +95,21 @@ volute_test(
     ],
 )
 
+# An operator of a program's own that makes two values in one step, each in a
+# buffer of its own.
+volute_test(
+    name = "customs_test",
+    src = "customs.volute",
+    out = "customs.out",
+    tags = ["manual", "gpu"],
+    deps = [
+        ":graph_vulkan",
+        "//packages/graph",
+        "//packages/shader",
+        "//packages/spirv_check",
+    ],
+)
+
 # A pass of a program's own, built with `shader`, between kernels, and two
 # programs that share its pipeline.
 volute_test(

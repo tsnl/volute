@@ -7,6 +7,7 @@ export {
   slopes,
   fold_of,
   Custom,
+  Shaped,
   Kind,
   Data,
   Tensor,
@@ -20,6 +21,7 @@ export {
   number,
   place,
   custom,
+  customs,
   cast,
   field,
   reshape,
@@ -143,7 +145,15 @@ number [T: Type] (value: T) {e: Element(T)} Flow(T) = flow(filled(e.bits(value),
 place (dims: Span(usize), axis: usize) Flow(u32) = if (axis >= span.len(dims)) trap() else flow(place_of(dims, axis));
 
 # What `op` makes of `inputs`: `T`s in the shape `dims`.
-custom (T: Type, op: Custom, inputs: Span(Value), dims: Span(usize)) Flow(T) = flow(node(Op.Custom { op = op }, inputs, grid(T, dims), kind(T)));
+custom (T: Type, op: Custom, inputs: Span(Value), dims: Span(usize)) Flow(T) = flow(customs(op, inputs, span.only(Shaped { kind = kind(T), shape = grid(T, dims) }))[0]);
+
+# What `op` makes of `inputs`: a value of the kind and shape of each of
+# `made`, all of them filled by one step. One that nothing else reads is the
+# operator's scratch.
+customs (op: Custom, inputs: Span(Value), made: Span(Shaped)) Span(Value) = (
+  step = node(Op.Custom { op = op, made = made }, inputs, span.empty(), Kind.U32);
+  span.build(span.len(made), lambda (index: usize) => node(Op.Output { index = index }, span.only(step), made[index].shape, made[index].kind))
+);
 
 # The shape of the grid, without the axis that the numbers of one `T` are.
 shape [T: Type] (it: Flow(T)) Span(usize) = span.subspan(look(it.node).shape, 0, span.len(look(it.node).shape) - span.len(inner(T)));
@@ -535,7 +545,10 @@ Op = enum {
   Slice { axis: usize, start: usize },
   # The same numbers, taken bit for bit as numbers of the node's kind.
   Cast,
-  Custom { op: Custom },
+  # What an operator of a program's own makes of the inputs: a value of each
+  # of `made`, which an `Output` of it is.
+  Custom { op: Custom, made: Span(Shaped) },
+  Output { index: usize },
 };
 
 # What folds the numbers along an axis into one, from `start` on, and how
@@ -551,6 +564,10 @@ Fold = struct {
 # is given to `graph_vulkan` under the same name.
 derive(Eq)
 Custom = struct { name: Text };
+
+# The kind and the shape of the numbers of a value.
+derive(Eq)
+Shaped = struct { kind: Kind, shape: Span(usize) };
 
 node (op: Op, inputs: Span(Value), dims: Span(usize), of: Kind) Value = Value {
   held = arc.new(
@@ -787,7 +804,8 @@ key (op: Op) u64 = match (op) {
   Op.Pack => 13,
   Op.State { slot } => hash.mix(14, u64(slot)),
   Op.Gather => 15,
-  Op.Custom { op } => hash.mix(10, hash.of_bytes(op.name.bytes)),
+  Op.Custom { op, made } => hash.mix(hash.mix(10, hash.of_bytes(op.name.bytes)), u64(span.len(made))),
+  Op.Output { index } => hash.mix(16, u64(index)),
 };
 
 data_hash (values: Data) u64 = match (values) {
