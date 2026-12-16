@@ -624,18 +624,28 @@ class BackendTests(unittest.TestCase):
             "(x = the(i8, 128); ())": "literal-out-of-range",
             "show(1e999)": "literal-out-of-range",
             "(f = the(f32, 1e39); ())": "literal-out-of-range",
+            "(f = the(f16, 65520.0); ())": "literal-out-of-range",
+            "(f = the(bf16, 3.4e38); ())": "literal-out-of-range",
             "(x = the(u32, 5); show(-x))": "missing-implementation",
             # Explicit mismatched operand types still fail against the expected type.
             "(x = the(i32, i64(1) + 2); ())": "type-mismatch",
             "(x = the(u8, 1 + i32(2)); ())": "type-mismatch",
             "(y = the(f32, f64(1.0) / 3.0); ())": "type-mismatch",
+            "(y = the(f16, f32(1.0)); ())": "type-mismatch",
+            "(y = the(bf16, f16(1.0)); ())": "type-mismatch",
         }
         for body, id_ in failures.items():
             with self.subTest(body=body), self.assertRaises(UserError) as raised:
                 compile_text(main_program(body))
             self.assertEqual(raised.exception.id, id_)
-        # The extremes themselves are numbers.
-        compile_text(main_program("(a = the(u8, 255); b = the(i8, -128); ())"))
+        # The extremes themselves are numbers: each float literal rounds to the
+        # greatest of its type.
+        compile_text(
+            main_program(
+                "(a = the(u8, 255); b = the(i8, -128); c = the(f16, 65519.0);"
+                " d = the(bf16, 3.39e38); ())"
+            )
+        )
 
     def test_modules(self) -> None:
         files = {

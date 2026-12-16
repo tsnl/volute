@@ -1,0 +1,9 @@
+# An integer becomes the float nearest it, rounded once, while compiling as
+# when the program runs: 2^54 + 2^30 + 1 is just past a tie of `f32`, but a tie
+# once rounded to an `f64`.
+main () {IO} = (
+  show(f64(f32(i64(0) + 18014399583223809)));
+  show(f64(f32(the(i64, 18014399583223809))))
+);
+
+show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));

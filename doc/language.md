@@ -637,7 +637,7 @@ thread that resumes them.
 | --- | --- |
 | Signed integers | `i8`, `i16`, `i32`, `i64` |
 | Unsigned integers | `u8`, `u16`, `u32`, `u64`, `usize` (64-bit) |
-| Floating-point | `f32`, `f64` |
+| Floating-point | `f16`, `bf16`, `f32`, `f64` |
 | Other | `bool`, `unit`, `never`, `IO`, `Type` |
 
 Literals default to `i32` and `f64` unless standing where a type is expected—a
@@ -645,7 +645,10 @@ return expression, an argument, a field, the other operand of a binary
 operator, or inside a unary or binary expression that stands in such a place
 (`the(f32, 1.0 / 3.0)` makes both literals `f32`). The type a call must have
 counts too: in `Option(Arc(i64)).Some { value = arc.new(10) }` the `10` is an
-`i64`. A leading sign is part of the literal, so `-128` fits `i8`.
+`i64`. A leading sign is part of the literal, so `-128` fits `i8`. A float
+literal is the double its digits are, rounded once to the nearest number of
+its type (ties to even), and one that rounds to an infinity is an error:
+`the(f16, 65519.0)` is 65504, and `the(f16, 65520.0)` is an error.
 
 Integer `+`, `-`, and `*` wrap modulo bit width. `/` and `%` round toward zero
 and trap on a zero divisor or `MIN / -1`. Shift counts (`<<`, `>>`) are taken
@@ -653,6 +656,20 @@ modulo the type's width. Unary `-` applies to signed integers and floats; `~` to
 integers; `!` to `bool`. Apply a number type to convert explicitly
 (`i64(n)`): float-to-int truncates toward zero and saturates; narrowing
 integers drop high bits.
+
+`f32` and `f64` are IEEE binary32 and binary64, `f16` is IEEE binary16 (11
+bits of precision, up to 65504), and `bf16` is bfloat16 (8 bits of precision,
+with the exponent of an `f32`); the four have the same arithmetic and
+comparisons. Each operation on a float is rounded once to its type, ties to
+even, overflowing to an infinity and keeping subnormals; on a machine with no
+arithmetic of `f16` or `bf16`, LLVM computes in `f32` and rounds each result,
+which gives the same number. A conversion between floats rounds once, `f16` to
+`bf16` too. An integer becomes a `bf16` through `f32`: it is rounded to an
+`f32`, and that to a `bf16`, as x86-64 converts it. An operation on known
+numbers, worked out while compiling, gives the number that the running program
+gives. `Display` writes 5 significant digits of an `f16` and 4 of a `bf16`,
+enough to read back the same number; an `f32` gets 7 and an `f64` 15.
+`std.reflect` names them `f16` and `bf16`, each 2 bytes.
 
 ### Arrays and spans
 
@@ -758,6 +775,10 @@ sqrt = extern Fn (x: f32) f32 from "sqrtf";
 An extern has no square pack and may require at most `{IO}`; the compiler trusts
 its type: `print` requires `{IO}`, and `sqrt` is promised to be pure. Either
 runs only in the program, never while compiling.
+
+A number passes to C as the C type of its width and kind: `i32` as `int32_t`,
+`f32` as `float`, `f16` as `_Float16` and `bf16` as `__bf16`, which clang has
+on every target.
 
 Aggregate parameters are passed to C as `const` pointers (`const VoluteSpan *`
 for `Span(T)`/`Text`, and for a struct a pointer to a C struct of the same

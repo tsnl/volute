@@ -104,7 +104,9 @@ def statements(body: Iterable[Stmt]) -> Iterable[Stmt]:
 #
 
 
-type ValType = Literal["i1", "i8", "i16", "i32", "i64", "f32", "f64", "ptr"]
+type ValType = Literal[
+    "i1", "i8", "i16", "i32", "i64", "f16", "bf16", "f32", "f64", "ptr"
+]
 # A view is a pointer to a value of the local's layout, held elsewhere and
 # not owned by the local.
 type Storage = Literal["scalar", "slot", "view"]

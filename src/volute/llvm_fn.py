@@ -1,13 +1,14 @@
 """LLVM IR function-body emitter (`anf.Function` statements and locals)."""
 
+import math
 from dataclasses import dataclass, field
 
 from llvmlite import ir
 
 from . import anf, vocab
 from .llvm_abi import (
+    BF16,
     F32,
-    F64,
     I1,
     I8,
     I32,
@@ -210,10 +211,7 @@ class FunctionEmitter:
                         )
                 case anf.Convert(d, s):
                     self._store_local(
-                        d,
-                        self._emit_convert(
-                            primitive(loc[s]), primitive(loc[d]), self._val(s)
-                        ),
+                        d, self._emit_convert(loc[s], loc[d], self._val(s))
                     )
                 case anf.LoadTag(d, s):
                     null_tag = loc[s].layout.nullable_null_tag
@@ -970,27 +968,50 @@ class FunctionEmitter:
         return b.srem(aw, safe_b)
 
     def _emit_convert(
-        self, src: vocab.PrimitiveType, dst: vocab.PrimitiveType, val: ir.Value
+        self, source: anf.LocalDecl, target: anf.LocalDecl, val: ir.Value
     ) -> ir.Value:
+        src, dst = primitive(source), primitive(target)
         if src == dst:
             return val
-        b = self.b
         if src in vocab.FLOATS and dst in vocab.FLOATS:
-            return b.fpext(val, F64) if dst == "f64" else b.fptrunc(val, F32)
+            return self._emit_float_convert(source, target, val)
+        b = self.b
+        _, src_size = local_scalar(source)
+        dst_ty, dst_size = local_scalar(target)
         if src in vocab.FLOATS:
-            dst_w = int_width(dst)
-            sat_fn = self.rt.fptoint_sat_fn(dst in vocab.SIGNED, dst_w, val.type)
+            sat_fn = self.rt.fptoint_sat_fn(
+                dst in vocab.SIGNED, source.layout.scalar, target.layout.scalar
+            )
             return b.call(sat_fn, [val])
         if dst in vocab.FLOATS:
-            dst_ty = F32 if dst == "f32" else F64
             return (
                 b.sitofp(val, dst_ty) if src in vocab.SIGNED else b.uitofp(val, dst_ty)
             )
-        src_w = int_width(src)
-        dst_w = int_width(dst)
-        dst_ty = ir.IntType(dst_w)
-        if dst_w < src_w:
+        if dst_size < src_size:
             return b.trunc(val, dst_ty)
-        if dst_w > src_w:
+        if dst_size > src_size:
             return b.sext(val, dst_ty) if src in vocab.SIGNED else b.zext(val, dst_ty)
         return val
+
+    def _emit_float_convert(
+        self, source: anf.LocalDecl, target: anf.LocalDecl, val: ir.Value
+    ) -> ir.Value:
+        converted = self._emit_float_resize(source, target, val)
+        if primitive(target) != "bf16":
+            return converted
+        # Optimizing for AArch64, LLVM rounds to a `bfloat` by adding to its
+        # bits, and looks for a NaN first only in a `float` that may signal, so
+        # a quiet NaN whose payload is nearly full carries into a zero.
+        is_nan = self.b.fcmp_unordered("uno", val, val)
+        return self.b.select(is_nan, ir.Constant(BF16, math.nan), converted)
+
+    def _emit_float_resize(
+        self, source: anf.LocalDecl, target: anf.LocalDecl, val: ir.Value
+    ) -> ir.Value:
+        b = self.b
+        _, src_size = local_scalar(source)
+        dst_ty, dst_size = local_scalar(target)
+        if dst_size == src_size:
+            # LLVM converts between `half` and `bfloat` only through a wider type.
+            return b.fptrunc(b.fpext(val, F32), dst_ty)
+        return b.fpext(val, dst_ty) if dst_size > src_size else b.fptrunc(val, dst_ty)

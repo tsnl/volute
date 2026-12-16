@@ -1,6 +1,7 @@
 """LLVM primitive types, target data layouts, C ABI tables, and pure IR helpers."""
 
 import re
+import struct
 from collections.abc import Callable, Mapping, Sequence
 
 from llvmlite import ir
@@ -10,10 +11,10 @@ from .excepts import InternalError, UserError
 from .source import Loc
 
 __all__ = [
+    "BF16",
     "C_SCALAR_TYPES",
     "DATA_LAYOUTS",
     "F32",
-    "F64",
     "HANDLE_RELEASE",
     "HOST_REF_HEADER",
     "HOST_REF_SIZE",
@@ -73,12 +74,24 @@ __all__ = [
 #
 
 
+class BFloatType(ir.Type):
+    """LLVM's `bfloat`, which llvmlite does not have."""
+
+    def _to_string(self) -> str:
+        return "bfloat"
+
+    def format_constant(self, value: float) -> str:
+        return f"0x{struct.pack('>d', value).hex()}"
+
+
 I1 = ir.IntType(1)
 I8 = ir.IntType(8)
 I16 = ir.IntType(16)
 I32 = ir.IntType(32)
 I64 = ir.IntType(64)
 I128 = ir.IntType(128)
+F16 = ir.HalfType()
+BF16 = BFloatType()
 F32 = ir.FloatType()
 F64 = ir.DoubleType()
 VOID = ir.VoidType()
@@ -91,6 +104,8 @@ SCALAR_LAYOUT: Mapping[anf.ValType, tuple[ir.Type, int]] = {
     "i16": (I16, 2),
     "i32": (I32, 4),
     "i64": (I64, 8),
+    "f16": (F16, 2),
+    "bf16": (BF16, 2),
     "f32": (F32, 4),
     "f64": (F64, 8),
     "ptr": (PTR, anf.PTR_SIZE),
@@ -103,6 +118,8 @@ C_SCALAR_TYPES: Mapping[anf.ValType | None, str] = {
     "i16": "uint16_t",
     "i32": "uint32_t",
     "i64": "uint64_t",
+    "f16": "_Float16",
+    "bf16": "__bf16",
     "f32": "float",
     "f64": "double",
     "ptr": "void *",
@@ -119,6 +136,8 @@ C_PRIM_TYPES: Mapping[vocab.PrimitiveType, str] = {
     "i64": "int64_t",
     "u64": "uint64_t",
     "usize": "size_t",
+    "f16": "_Float16",
+    "bf16": "__bf16",
     "f32": "float",
     "f64": "double",
 }
@@ -343,7 +362,10 @@ def stack_padding(params: list[ir.Type], config: vocab.BuildConfig) -> list[ir.T
     """
     if config.arch != "aarch64":
         return []
-    floats = sum(isinstance(param, ir.FloatType | ir.DoubleType) for param in params)
+    floats = sum(
+        isinstance(param, ir.HalfType | BFloatType | ir.FloatType | ir.DoubleType)
+        for param in params
+    )
     if floats > 8:
         return [ir.ArrayType(I64, 9), I128]
     return [I128] if argument_words(params) - floats > 8 else []
@@ -687,7 +709,7 @@ def scalar_constant(value: int | float | bool, vt: anf.ValType | None) -> ir.Val
     match vt:
         case "i1":
             return ir.Constant(ty, 1 if value else 0)
-        case "f32" | "f64":
+        case "f16" | "bf16" | "f32" | "f64":
             return ir.Constant(ty, float(value))
         case "ptr":
             assert int(value) == 0

@@ -100,8 +100,7 @@ bool volute_text_lt(const VoluteSpan *a, const VoluteSpan *b);
 void volute_text_join(VoluteSpan *out, const VoluteSpan *parts, size_t count);
 void volute_format_i64(VoluteSpan *out, int64_t value);
 void volute_format_u64(VoluteSpan *out, uint64_t value);
-void volute_format_f32(VoluteSpan *out, float value);
-void volute_format_f64(VoluteSpan *out, double value);
+void volute_format_float(VoluteSpan *out, double value, int32_t digits);
 
 /* The f64 nearest the number that `decimal` writes, rounded correctly, behind
    `std.text.parse_f64`, which has checked that it writes one. */

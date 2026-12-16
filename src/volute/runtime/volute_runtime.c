@@ -221,7 +221,7 @@ static char *volute_dot_as_locale_point(const VoluteSpan *decimal) {
     return written;
 }
 
-static void volute_format_float(VoluteSpan *out, double value, int precision) {
+void volute_format_float(VoluteSpan *out, double value, int32_t digits) {
     if (isnan(value)) {
         volute_write_text_span(out, "NaN", 3);
         return;
@@ -239,17 +239,9 @@ static void volute_format_float(VoluteSpan *out, double value, int precision) {
         return;
     }
     char buf[64];
-    int n = snprintf(buf, sizeof buf, "%.*g", precision, value);
+    int n = snprintf(buf, sizeof buf, "%.*g", (int)digits, value);
     if (n < 0 || (size_t)n >= sizeof buf) abort();
     volute_write_text_span(out, buf, volute_locale_point_as_dot(buf, (size_t)n));
-}
-
-void volute_format_f32(VoluteSpan *out, float value) {
-    volute_format_float(out, (double)value, 7);
-}
-
-void volute_format_f64(VoluteSpan *out, double value) {
-    volute_format_float(out, value, 15);
 }
 
 /* On Windows, gdtoa's strtod, which MinGW links into the program, so that no

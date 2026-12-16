@@ -1,0 +1,27 @@
+# `f16` and `bf16` go to C and come back as `_Float16` and `__bf16`, in
+# registers, on the stack past the eighth, and in a struct.
+
+Sample = struct { level: f16, weight: bf16, mark: i8 };
+
+half = extern Fn (x: f16) f16 from "host_half";
+
+twice = extern Fn (x: bf16) bf16 from "host_twice";
+
+widened = extern Fn (h: f16, b: bf16) f32 from "host_widened";
+
+mixed = extern Fn (count: i32, h: f16, d: f64, b: bf16) bf16 from "host_mixed";
+
+sum_of_ten = extern Fn (a: f16, b: f16, c: f16, d: f16, e: f16, f: f16, g: f16, h: f16, i: f16, j: f16) f16 from "host_sum_of_ten";
+
+last_of_ten = extern Fn (a: bf16, b: bf16, c: bf16, d: bf16, e: bf16, f: bf16, g: bf16, h: bf16, i: bf16, j: bf16) bf16 from "host_last_of_ten";
+
+scaled = extern Fn (sample: Sample) Sample from "host_scaled";
+
+main () {IO} = (
+  print(fmt("{} {} {}\n", half(3.0), half(1.7881393432617188e-07), half(-65504.0)));
+  print(fmt("{} {} {}\n", twice(0.1), twice(3.39e+38), twice(-9.183549615799121e-41)));
+  print(fmt("{} {}\n", widened(0.1, 0.1), mixed(3, 1.5, 0.25, 256.0)));
+  print(fmt("{} {}\n", sum_of_ten(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0), last_of_ten(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0)));
+  sample = scaled(Sample { level = 1.5, weight = 3.0, mark = 7 });
+  print(fmt("{} {} {}\n", sample.level, sample.weight, sample.mark))
+);

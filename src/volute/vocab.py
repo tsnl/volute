@@ -2,10 +2,10 @@
 
 import math
 import platform
-import struct
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Literal
 
 __all__ = [
@@ -28,11 +28,11 @@ __all__ = [
     "UnaryOperator",
     "binary_result",
     "build_config",
-    "float_fits",
     "host_arch",
     "host_os",
     "limits",
     "literal_fits",
+    "round_float",
     "unary_result",
 ]
 
@@ -52,6 +52,8 @@ type PrimitiveType = Literal[
     "u32",
     "u64",
     "usize",
+    "f16",
+    "bf16",
     "f32",
     "f64",
     "bool",
@@ -103,6 +105,14 @@ INT_BITS: Mapping[PrimitiveType, int] = {
     "usize": 64,
 }
 
+# The bits of precision of each float type, and its greatest exponent.
+FLOAT_FORMATS: Mapping[PrimitiveType, tuple[int, int]] = {
+    "f16": (11, 15),
+    "bf16": (8, 127),
+    "f32": (24, 127),
+    "f64": (53, 1023),
+}
+
 # Maximum element count of a fixed array; keeps compile-time `array.fill`
 # materialization and LLVM aggregate layouts bounded before ANF layout.
 MAX_ARRAY_LENGTH = 1 << 20
@@ -110,7 +120,7 @@ MAX_ARRAY_LENGTH = 1 << 20
 SIGNED: tuple[PrimitiveType, ...] = ("i8", "i16", "i32", "i64")
 UNSIGNED: tuple[PrimitiveType, ...] = ("u8", "u16", "u32", "u64", "usize")
 INTEGERS: tuple[PrimitiveType, ...] = SIGNED + UNSIGNED
-FLOATS: tuple[PrimitiveType, ...] = ("f32", "f64")
+FLOATS: tuple[PrimitiveType, ...] = tuple(FLOAT_FORMATS)
 NUMBERS: tuple[PrimitiveType, ...] = INTEGERS + FLOATS
 
 UNARY_OPERATORS: tuple[UnaryOperator, ...] = ("-", "!", "~")
@@ -232,16 +242,19 @@ def limits(name: PrimitiveType) -> tuple[int, int]:
     return -(1 << (bits - 1)), (1 << (bits - 1)) - 1
 
 
-def float_fits(value: float, name: PrimitiveType) -> bool:
-    if name == "f64":
-        return math.isfinite(value)
-    if name != "f32":
-        return False
-    try:
-        rounded = struct.unpack("<f", struct.pack("<f", value))[0]
-    except OverflowError:
-        return False
-    return math.isfinite(rounded)
+def round_float(value: int | float, name: PrimitiveType) -> float:
+    """The `name` nearest `value`, ties to even, as the machine rounds: to a
+    subnormal or a zero below the least normal number, and to an infinity
+    past the greatest."""
+    if value == 0 or not math.isfinite(value):
+        return float(value)
+    precision, emax = FLOAT_FORMATS[name]
+    exponent = math.frexp(value)[1] if isinstance(value, float) else value.bit_length()
+    quantum = max(exponent, 2 - emax) - precision
+    units = round(Fraction(value) / Fraction(2) ** quantum)
+    if units.bit_length() + quantum > emax + 1:
+        return math.copysign(math.inf, value)
+    return math.copysign(math.ldexp(abs(units), quantum), value)
 
 
 #

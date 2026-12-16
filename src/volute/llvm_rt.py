@@ -9,7 +9,6 @@ from llvmlite import ir
 from . import anf
 from .llvm_abi import (
     DATA_LAYOUTS,
-    F32,
     I8,
     I32,
     I64,
@@ -154,15 +153,13 @@ class Runtime:
         return self.declare_external(name, ret, list(params), nounwind=nounwind)
 
     def fptoint_sat_fn(
-        self, signed: bool, dst_width: int, src_ty: ir.Type
+        self, signed: bool, src: anf.ValType | None, dst: anf.ValType | None
     ) -> ir.Function:
+        """LLVM's saturating conversion from the float `src` to the integer
+        `dst`, whose names are the scalars' own."""
         kind = "fptosi" if signed else "fptoui"
-        src_name = "f32" if src_ty == F32 else "f64"
-        return self.declare_external(
-            f"llvm.{kind}.sat.i{dst_width}.{src_name}",
-            ir.IntType(dst_width),
-            [src_ty],
-        )
+        result, operand = llvm_scalar(dst), llvm_scalar(src)
+        return self.declare_external(f"llvm.{kind}.sat.{dst}.{src}", result, [operand])
 
     def personality_symbol(self) -> str:
         return (

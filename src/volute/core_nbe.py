@@ -105,7 +105,6 @@ __all__ = [
     "primitive_type",
     "project",
     "quote",
-    "round_float",
     "scalar_name",
     "split_params",
     "unify",
@@ -1540,7 +1539,9 @@ def fold_binary(
         case _:
             pass
     if operand in vocab.FLOATS:
-        return Lit(round_float(float_arithmetic(operator, a, b), operand), operand)
+        return Lit(
+            vocab.round_float(float_arithmetic(operator, a, b), operand), operand
+        )
     assert isinstance(a, int) and isinstance(b, int)
     return Lit(
         wrap_integer(integer_arithmetic(operator, a, b, operand), operand), operand
@@ -1623,22 +1624,13 @@ def wrap_integer(value: int, type_: vocab.PrimitiveType) -> int:
     return value
 
 
-def round_float(value: float, type_: vocab.PrimitiveType) -> float:
-    if type_ == "f64":
-        return value
-    try:
-        return struct.unpack("<f", struct.pack("<f", value))[0]
-    except OverflowError:
-        return math.copysign(math.inf, value)
-
-
 def convert_number(
     value: int | float, source: vocab.PrimitiveType, target: vocab.PrimitiveType
 ) -> int | float:
     """As the machine converts: an integer keeps its low bits, and a float
     becomes the nearest integer toward zero that fits."""
     if target in vocab.FLOATS:
-        return round_float(float(value), target)
+        return vocab.round_float(value, target)
     if source in vocab.FLOATS:
         low, high = vocab.limits(target)
         if math.isnan(value):

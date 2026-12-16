@@ -290,6 +290,36 @@ impl _ = Eq(usize) { eq = builtin_eq };
 
 impl _ = Ord(usize) { lt = builtin_lt };
 
+# f16
+impl _ = Add(f16, f16, f16) { add = builtin_add };
+
+impl _ = Sub(f16, f16, f16) { sub = builtin_sub };
+
+impl _ = Mul(f16, f16, f16) { mul = builtin_mul };
+
+impl _ = Div(f16, f16, f16) { div = builtin_div };
+
+impl _ = Neg(f16, f16) { neg = builtin_neg };
+
+impl _ = Eq(f16) { eq = builtin_eq };
+
+impl _ = Ord(f16) { lt = builtin_lt };
+
+# bf16
+impl _ = Add(bf16, bf16, bf16) { add = builtin_add };
+
+impl _ = Sub(bf16, bf16, bf16) { sub = builtin_sub };
+
+impl _ = Mul(bf16, bf16, bf16) { mul = builtin_mul };
+
+impl _ = Div(bf16, bf16, bf16) { div = builtin_div };
+
+impl _ = Neg(bf16, bf16) { neg = builtin_neg };
+
+impl _ = Eq(bf16) { eq = builtin_eq };
+
+impl _ = Ord(bf16) { lt = builtin_lt };
+
 # f32
 impl _ = Add(f32, f32, f32) { add = builtin_add };
 

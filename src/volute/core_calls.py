@@ -3,7 +3,7 @@
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from . import ast
+from . import ast, vocab
 from .core import (
     IO,
     TYPE,
@@ -506,8 +506,11 @@ class CallElaborator:
             )
         if source == target:
             return operand, target_type
-        convert = Prim(convert_primitive(source, target))
-        return App(convert, (operand,), expr.loc), target_type
+        if source in vocab.INTEGERS and target == "bf16":
+            # As x86-64 converts it: rounded to an `f32`, and that to a `bf16`.
+            operand = converted(operand, source, "f32", expr.loc)
+            source = "f32"
+        return converted(operand, source, target, expr.loc), target_type
 
     def apply_function(
         self,
@@ -793,6 +796,15 @@ def deferral(argument: ast.ExprNode, param_type: Value) -> int | None:
     ):
         return 1
     return None
+
+
+def converted(
+    operand: Term,
+    source: vocab.PrimitiveType,
+    target: vocab.PrimitiveType,
+    loc: Loc,
+) -> Term:
+    return App(Prim(convert_primitive(source, target)), (operand,), loc)
 
 
 def check_used_params(

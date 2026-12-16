@@ -53,7 +53,8 @@ Python 3.14 compiler arranged flat under `src/volute/` with stage-prefixed modul
 -   **CLI, shared vocabulary, and tooling:**
     -   `cli.py` — `volutec` entry point (`compile` and `format` subcommands), flat pipeline driver, and large-stack
         thread wrapper for deep compile-time recursion.
-    -   `vocab.py` — primitive scalar types, operators, numeric limits, and target OS/arch/ABI `BuildConfig`.
+    -   `vocab.py` — primitive scalar types, operators, numeric limits, float formats and rounding, and target
+        OS/arch/ABI `BuildConfig`.
     -   `source.py` — source span representation (`Loc`) and file reader.
     -   `excepts.py` — structured `UserError` diagnostics (codes, spans, messages) and `InternalError`.
     -   `formatter.py` — canonical Volute source formatter (depends only on `cst`).
@@ -185,8 +186,9 @@ library (the prelude and `std`), and the packages listed in its `deps`:
 -   `tests/test_backend.py` — end-to-end elaboration, specialization, ANF, LLVM IR, and ABI tests (4-way sharded).
 -   `tests/helpers.py`, `tests/fuzz.py` (`//tests:fuzz`) — shared test helpers and random program fuzzer.
 -   `tests/programs/` — end-to-end native `volute_test` programs covering language features, Perceus/TRMC, fibers,
-    packages, and C FFI (`counter.c`, `enum_abi.c`, `guard.c`, `host_ref.c`, `narrow_ints.c`), and the
-    `volute_error_test` programs listed in its `ERRORS`, each with the diagnostic code it must fail to compile with.
+    packages, and C FFI (`counter.c`, `enum_abi.c`, `guard.c`, `half_floats.c`, `host_ref.c`, `narrow_ints.c`), and
+    the `volute_error_test` programs listed in its `ERRORS`, each with the diagnostic code it must fail to compile
+    with.
 -   `tests/c/` — C-to-Volute interop test (`caller.c` calling `volute_cc_library` target `quotient`).
 -   `examples/` — runnable tutorial programs (`hello_world`, `fibonacci`, `arrays_records`, `generics`, `shapes`,
     `traits`), each with a golden `.out` `volute_test`.
