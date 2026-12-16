@@ -24,9 +24,9 @@ main () {IO} = (
   raised = program.of(span.only((reversed(graph.param(f32, 0, two_by_three)) * 2.0 + 1.0).node));
   first = result.unwrap(graph_vulkan.compile(gpu, result.unwrap(graph_vulkan.pipelines(gpu)), raised, span.only(reversal)));
   print(fmt("{}\n", ran(first, given)));
-  # A kernel before them moves their buffers to other slots, and the pass
-  # keeps its pipeline. Until G1a builds kernels with `shader`, each kernel
-  # makes one of its own: two more are made.
+  # A kernel before them moves their buffers to other slots, and the pass and
+  # the kernel after it keep their pipelines: one more is made, the first
+  # kernel's.
   second = result.unwrap(
     graph_vulkan.compile(
       gpu,
