@@ -31,21 +31,31 @@ y = graph.tanh(graph.matmul(x, w) + 0.5);
 
 | What | Values |
 | --- | --- |
-| Arithmetic of numbers in the same place, the two grids stretched to each other | `+`, `-`, `*`, `/`, unary `-`, `gt_mask` |
-| A function of each number | `exp`, `log`, `sqrt`, `tanh`, `relu`, `sigmoid`, `square` |
+| Arithmetic of numbers in the same place, the two grids stretched to each other | `+`, `-`, `*`, `/`, unary `-`; of integers `%`, `&`, `\|`, `^`, `<<`, `>>`, `~` |
+| A comparison, giving a `u32` 1 or 0, and a choice by one | `lt`, `le`, `gt`, `ge`, `eq`, `ne`, `gt_mask`, `select` |
+| A function of each number | `exp`, `log`, `sqrt`, `tanh`, `sin`, `cos`, `pow`, `floor`, `abs`, `minimum`, `maximum`, `relu`, `sigmoid`, `square`, `leading_zeros` |
+| Each number as one of another kind | `convert`, the nearest, and `bitcast`, the same bits |
+| One number, and where each place is | `number`, `place` |
 | A fold along an axis | `sum_keepdim`, `max_keepdim`, `sum`, `max`, `sum_all`, `mean_all`, `softmax` |
 | The same numbers, placed otherwise | `reshape`, `t`, `slice`, `cast`, `field` |
 | The product of matrices | `matmul` |
 
-A shape that does not fit, such as two grids that do not stretch to each
-other, ends the program where the value is made.
+`graph.number(x)` is the number `x` at the one place of a grid of no axes,
+which stretches to any, and `graph.place(dims, axis)` is where each place of
+a grid of the shape `dims` is along `axis`, as `u32`s. `select(c, yes, no)`
+is `yes` where `c` is not 0. A shape that does not fit, such as two grids
+that do not stretch to each other, or numbers of two kinds, ends the program
+where the value is made.
 
 A function of numbers is one of `shader`'s table (doc/shader.md), which
-says how the host and a GPU work it out, alike. `max`, of which `relu` and
-`max_keepdim` are made, is `std.math`'s: of two equal numbers, or of two
-where either is NaN, the first. So `relu` of NaN is NaN, and the greatest
-number along an axis passes over a NaN, as the greatest so far is the
-first.
+says how the host and a GPU work it out, alike, and defines once what a GPU
+leaves undefined: an integer divided by 0, and its remainder, are 0, the
+least `i32` divided by -1 is itself, a shift is by the count's lowest five
+bits, and a float converted to an integer is cut toward 0 and saturated,
+NaN to 0. `max`, of which `relu` and `max_keepdim` are made, and `min` are
+`std.math`'s: of two equal numbers, or of two where either is NaN, the
+first. So `relu` of NaN is NaN, and the greatest number along an axis
+passes over a NaN, as the greatest so far is the first.
 
 A value used twice is one value, worked out once. Each holds a hash of how it
 is made and of the values it is made of, which a program is lowered by: `x =
@@ -53,10 +63,13 @@ a + b; x * x` and `(a + b) * (a + b)` are the same graph.
 
 ## What a value holds
 
-`T` is any type made of `f32`s, `i32`s or `u32`s alone: a number, an array of
+`T` is any type made of `f32`s, `i32`s and `u32`s: a number, an array of
 them, or a struct of them, which `std.reflect` lays out as C does. The numbers
-of one `T` are the last axis of the grid. `cast` gives the same numbers as
-another such type, and `field` a view of one field of each:
+of one `T` are the last axis of the grid, and a struct of numbers of several
+kinds is the words of `u32`s. `cast` gives the same numbers as another such
+type, and `field` a view of one field of each, as numbers of the field's
+kind. Where the kind changes, the bits are taken as they are, by a view of
+the same words:
 
 ```volute
 Corner = struct { position: Arr(f32, 2), color: Arr(f32, 3) };
@@ -66,9 +79,10 @@ corners = graph.cast(Corner, corner_numbers);
 colors = graph.field(Arr(f32, 3), corners, "color");
 ```
 
-Arithmetic is of `f32`s. Numbers of the other kinds are moved: given, viewed
-otherwise, and handed to an operator, as the order that triangles join their
-corners in is.
+A function of numbers works on the kinds that shader's table gives it:
+arithmetic, comparisons and choices on all three, bits and `%` on integers,
+and the functions of floats on `f32`s. A fold, and a host `f32` beside a
+flow, as in `x + 0.5`, are of `f32`s; `number` gives a number of any kind.
 
 ## Programs
 
@@ -85,9 +99,11 @@ that fill them in order.
 - A function of numbers that one value alone uses is worked out in the step of
   that value. A step's *element*, what it works out at a place, is so a value
   of `shader`, made through shader's constructors as the program is lowered:
-  its inputs are the numbers that the step loads from views, a function of
-  numbers that are the same everywhere is worked out, `x * 1` is `x`, and a
-  number made twice is made once.
+  its inputs are the numbers that the step loads from views, each of its
+  view's kind, and its places where the place is along an axis; a function
+  of numbers that are the same everywhere is worked out, `x * 1` is `x`, and
+  a number made twice is made once. A comparison is the `u32` of its `bool`,
+  as `u32(lt(a, b))`.
 - A fold takes what it folds into its own step. The product of matrices is a
   product of stretched views, summed along one axis: one step.
 
@@ -110,10 +126,12 @@ where `a` is param 0, of shape [2, 3], and `b` is param 1, of shape [3, 2]:
 are a `Tensor` for each param, in order, and gives a `Tensor` for each value
 that was wanted. It orders a step's element once with `shader.ordered`, and
 works it out at each place with `shader.evaluated`, each of its numbers
-once. It gives an error where the params are not of the kinds and
-sizes of the program's, or a step has no form on the host. `graph.tensor`
-makes a tensor of numbers in a shape, and `graph.numbers` gives back the
-`f32`s of one. For `y` above:
+once. A buffer is words: each is read as the kind of the view that loads
+it, and an output is given as numbers of its view's kind, bit for bit. It
+gives an error where the params are not of the kinds and sizes of the
+program's, or a step has no form on the host. `graph.tensor` makes a tensor
+of numbers in a shape, `graph.numbers` gives back the `f32`s of one, and
+`graph.words_of` the bits of its numbers, of any kind. For `y` above:
 
 ```volute
 lowered = program.of(span.only(y.node));
@@ -128,12 +146,14 @@ with each number of `x`, and `grads(loss, xs)` the same for each of `xs`, in
 one walk back. A slope is a value of the same graph: it is lowered and run as
 any other, with the values it is worked out with, and has a slope of its own.
 `graph.slopes` says the slope of each function of numbers that graph makes,
-and `graph.fold_of` that of each fold.
-A value made by `slice` or `field`, or by an operator of a program's own,
-passes no slope back: `grad` ends the program where a slope reaches one on
-its way back to `x`. The walk back goes only through values made of `x`, so a
-loss that slices its data, or takes a field of it, still has a slope for each
-weight.
+and `graph.fold_of` that of each fold: `min`, `max` and `select` pass all of
+it to the number they take, and a floor, a comparison, a function of
+integers or giving them, and a conversion from integers pass none.
+A value made by `slice` or `field`, by `cast` to another kind, or by an
+operator of a program's own, passes no slope back: `grad` ends the program
+where a slope reaches one on its way back to `x`. The walk back goes only
+through values made of `x`, so a loss that slices its data, or takes a field
+of it, still has a slope for each weight.
 
 ## On a GPU
 
@@ -171,8 +191,9 @@ is an error.
 
 The shader of a kernel is a compute stage that `graph_vulkan.kernels` builds
 with `shader` (doc/shader.md): the step's element is made again with each
-input the number its view has at the place, a fold is a loop in it, and a
-view is arithmetic on where the place is. Every shape, and every place a view starts at, is a constant of the
+input the number of its kind whose bits its view has at the place, and each
+place where the invocation's place is, a fold is a loop in it, and a view
+is arithmetic on where the place is. Every shape, and every place a view starts at, is a constant of the
 shader, which finds its buffers in the table by the slots of its push words,
 so steps that differ only in their buffers have one shader, and one pipeline.
 Each kernel is recorded as a pass of its own shader, and `shader.spirv`

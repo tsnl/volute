@@ -1,11 +1,12 @@
 export { run }
 
 import {
-  graph { Tensor, Data, fold_of, numbers }
-  graph.program { Program, View, Step, Folding, starts, outputs_from, word_at, gathered }
+  graph { Tensor, fold_of }
+  graph.program { Program, View, Step, Folding, starts, outputs_from, word_at }
   graph.shape { numel, strides }
-  shader { Function, Known, Kind, Value, Node, Op, Order, look, ordered, evaluated }
+  shader { Function, Known, Kind, Value, Node, Op, Order, ordered, evaluated }
   shader.functions { worked_out, bits_of }
+  shader.nodes { kind_of }
   std.math
   std.result
   std.span
@@ -21,80 +22,78 @@ run (program: Program, params: Span(Tensor)) Result(Span(Tensor), Text) = result
   span.fold(
     program.steps,
     starts(program, params),
-    lambda (so_far: Result(Span(Data), Text), step: Step) => result.then(so_far, lambda (filled: Span(Data)) => after(filled, step)),
+    lambda (so_far: Result(Span(Span(u32)), Text), step: Step) => result.then(so_far, lambda (filled: Span(Span(u32))) => after(filled, step)),
   ),
-  lambda (filled: Span(Data)) => outputs_from(program, lambda (buffer: usize) => filled[buffer]),
+  lambda (filled: Span(Span(u32))) => outputs_from(program, lambda (buffer: usize) => filled[buffer]),
 );
 
 #
 # Steps
 #
-# The buffers after `step`.
-after (filled: Span(Data), step: Step) Result(Span(Data), Text) = match (step) {
-  Step.Kernel { buffer, grid, loads, element, fold } => Result(Span(Data), Text).Ok { value = span.set(filled, buffer, kernel(filled, grid, loads, element, fold)) },
-  Step.Custom { op } => Result(Span(Data), Text).Err { error = fmt("{} has no form on the host", op.name) },
-};
-
-# What a kernel fills its buffer with. One whose element is a load alone,
-# folded by nothing, copies its numbers, of whatever kind.
-kernel (filled: Span(Data), grid: Span(usize), loads: Span(View), element: Value, fold: Option(Folding)) Data = match (look(element).op) {
-  Op.Input { slot } => match (fold) {
-    Option(Folding).None => gathered(filled[loads[usize(slot)].buffer], loads[usize(slot)]),
-    Option(Folding).Some => worked(filled, grid, loads, element, fold),
-  },
-  _ => worked(filled, grid, loads, element, fold),
+# The words of the buffers after `step`.
+after (filled: Span(Span(u32)), step: Step) Result(Span(Span(u32)), Text) = match (step) {
+  Step.Kernel { buffer, grid, loads, element, fold } => Result(Span(Span(u32)), Text).Ok { value = span.set(filled, buffer, worked(filled, grid, loads, element, fold)) },
+  Step.Custom { op } => Result(Span(Span(u32)), Text).Err { error = fmt("{} has no form on the host", op.name) },
 };
 
 # `element` at each place of `grid`, folded where `fold` says: its nodes
 # ordered once, and worked out at each place in that order, each once.
-worked (filled: Span(Data), grid: Span(usize), loads: Span(View), element: Value, fold: Option(Folding)) Data = (
+worked (filled: Span(Span(u32)), grid: Span(usize), loads: Span(View), element: Value, fold: Option(Folding)) Span(u32) = (
   steps = strides(grid);
-  number = folded_where(ordered(span.only(element)), span.map(loads, lambda (view: View) => numbers(filled[view.buffer])), loads, fold);
-  Data.F32 {
-    values = span.build(
-      numel(grid),
-      lambda (index: usize) => number(span.map(loads, lambda (view: View) => word_at(view, grid, steps, index)), 0),
-    ),
-  }
+  number = folded_where(ordered(span.only(element)), span.map(loads, lambda (view: View) => filled[view.buffer]), loads, grid, fold);
+  span.build(
+    numel(grid),
+    lambda (index: usize) => number(index, span.map(loads, lambda (view: View) => word_at(view, grid, steps, index)), 0),
+  )
 );
 
-# A number from the word that each load reads at the place, `along` places
-# along a fold from it.
-Place = Fn (words: Span(usize), along: usize) f32;
+# A word at the place `index` of a grid, from the word that each load reads
+# there, `along` places along a fold from it.
+At = Fn (index: usize, words: Span(usize), along: usize) u32;
 
-# What `order` works out at a place, its input `slot` the number of
-# `sources[slot]` there. A load moves by its own of `pitches` for each place
-# along.
-evaluated_at (order: Order, sources: Span(Span(f32)), pitches: Span(usize)) Place = lambda (words: Span(usize), along: usize) f32 => f32_of(
-  evaluated(
-    order,
-    lambda (it: Node) Known => match (it.op) {
-      Op.Input { slot } => f32_known(sources[usize(slot)][words[usize(slot)] + along * pitches[usize(slot)]]),
-      _ => trap(),
-    },
-  )[0],
+# What `order` works out at a place of `grid`: its input `slot` is the
+# number whose bits are the word of `sources[slot]` there, and its place
+# along an axis where the place is along it. Along `folded`, the place moves
+# one at a time, and a load by its own of `pitches`.
+evaluated_at (order: Order, sources: Span(Span(u32)), grid: Span(usize), folded: usize, pitches: Span(usize)) At = (
+  steps = strides(grid);
+  lambda (index: usize, words: Span(usize), along: usize) u32 => u32(
+    bits_of(
+      evaluated(
+        order,
+        lambda (it: Node) Known => match (it.op) {
+          Op.Input { slot } => Known.Number { kind = kind_of(it.ty), bits = u64(sources[usize(slot)][words[usize(slot)] + along * pitches[usize(slot)]]) },
+          Op.Place { axis } => Known.Number {
+            kind = Kind.U32,
+            bits = u64(if (usize(axis) == folded) along else index / steps[usize(axis)] % grid[usize(axis)]),
+          },
+          _ => trap(),
+        },
+      )[0],
+    ),
+  )
 );
 
 # `order`'s value, or where `fold` says, its value at each place along its
-# axis folded into one.
-folded_where (order: Order, sources: Span(Span(f32)), loads: Span(View), fold: Option(Folding)) Place = match (fold) {
-  Option(Folding).None => evaluated_at(order, sources, span.alloc(span.len(loads), the(usize, 0))),
+# axis folded into one. Where nothing is folded, the place does not move,
+# and the axis it would move along is none of the grid's.
+folded_where (order: Order, sources: Span(Span(u32)), loads: Span(View), grid: Span(usize), fold: Option(Folding)) At = match (fold) {
+  Option(Folding).None => evaluated_at(order, sources, grid, span.len(grid), span.alloc(span.len(loads), the(usize, 0))),
   Option(Folding).Some { value = folding } => (
     by = fold_of(folding.f);
-    number = evaluated_at(order, sources, span.map(loads, lambda (view: View) => view.pitch[folding.axis]));
-    lambda (words: Span(usize), _: usize) f32 => folded_from(by.step, number, words, folding.extent, 0, by.start)
+    number = evaluated_at(order, sources, grid, folding.axis, span.map(loads, lambda (view: View) => view.pitch[folding.axis]));
+    lambda (index: usize, words: Span(usize), _: usize) u32 => folded_from(by.step, number, index, words, folding.extent, 0, math.f32_bits(by.start))
   ),
 };
 
 folded_from (
   step: Function,
-  number: Place,
+  number: At,
+  index: usize,
   words: Span(usize),
   extent: usize,
   along: usize,
-  so_far: f32,
-) f32 = if (along >= extent) so_far else folded_from(step, number, words, extent, along + 1, f32_of(worked_out(step, array.span([f32_known(so_far), f32_known(number(words, along))]))));
+  so_far: u32,
+) u32 = if (along >= extent) so_far else folded_from(step, number, index, words, extent, along + 1, u32(bits_of(worked_out(step, array.span([f32_known(so_far), f32_known(number(index, words, along))])))));
 
-f32_known (x: f32) Known = Known.Number { kind = Kind.F32, bits = u64(math.f32_bits(x)) };
-
-f32_of (it: Known) f32 = math.f32_of_bits(u32(bits_of(it)));
+f32_known (bits: u32) Known = Known.Number { kind = Kind.F32, bits = u64(bits) };

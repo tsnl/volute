@@ -331,11 +331,11 @@ compiled (gpu: graph_vulkan.Gpu, pipelines: graph_vulkan.Pipelines, scene: Scene
 
 ### 3.1 Numbers of every kind
 
-**Functions** are `shader`'s table, with any number of operands and a result kind that follows from them; GPU-undefined results are defined once (`doc/shader.md`). graph's `Function` is that table from G1b; G2 gives the front end §2's functions. A comparison gives a `u32` 1 or 0. `Select` holds `yes, no, condition`, so its slopes are the first two.
+**Functions** are `shader`'s table, with any number of operands and a result kind that follows from them; GPU-undefined results are defined once (`doc/shader.md`). graph's `Function` is that table from G1b; G2 gave the front end §2's functions, on flows of `f32`, `i32` and `u32`. A comparison gives a `u32` 1 or 0, `u32(lt(a, b))` in an element, and a choice's condition is `bool(c)` there, which shader's constructors fold back to the comparison. `Select` holds `yes, no, condition`, so its slopes are the first two.
 
 **Exact float arithmetic.** The writer decorates `OpFAdd`, `OpFSub` and `OpFMul` `NoContraction` and declares `SignedZeroInfNanPreserve` for f32, so +, − and × agree with the host bit for bit, NaN, infinities and −0 included, except at denormals, which neither lavapipe nor the 5090 preserves and either may flush. Division, roots and transcendentals keep Vulkan's precision (§8.1).
 
-**On the host**, `graph.cpu` orders a step's element once with `shader.ordered` and works its nodes out at each place with `shader.evaluated`, one number per node, so a shared node is worked out once, as on a GPU.
+**On the host**, `graph.cpu` orders a step's element once with `shader.ordered` and works its nodes out at each place with `shader.evaluated`, one number per node, so a shared node is worked out once, as on a GPU. A buffer there is its words, each read as the kind of the view that loads it (G2).
 
 **`f16` and `bf16`** are the language's types from H1, lowered to LLVM `half` and `bfloat`; H2 makes them kinds.
 - `Data` gains `F16` and `BF16`; buffers of them have 2-byte elements, loaded and stored as 16-bit integers (`storageBuffer16BitAccess`, `shaderInt16`).
@@ -344,7 +344,7 @@ compiled (gpu: graph_vulkan.Gpu, pipelines: graph_vulkan.Pipelines, scene: Scene
 - `matmul` of 16-bit operands widens them to f32 before it multiplies: `convert(T, sum(convert(F32, a) · convert(F32, b)))`. Each product is exact, the sum is f32's, and the conversion back is the one rounding (§3.12).
 - A struct may not mix 2- and 4-byte numbers; the program ends where such a flow is made.
 
-**The front end** gains §2's functions and `% & | ^ << >> ~` on integer flows (G2); `Op.Fill` becomes `Fill { bits: u32 }`.
+**The front end** gains §2's functions and `% & | ^ << >> ~` on integer flows (G2, built); `Op.Fill` becomes `Fill { bits: u32 }`, of the node's kind, and `place` is an `Op.Place { axis }`, which a step's element holds as shader's leaf of the same name. A fold stays of `f32`s.
 
 **Slopes.** Every function keeps `slopes`, one per operand; "none" is `span.empty()`, and an integer operand or result passes none.
 
@@ -357,7 +357,7 @@ compiled (gpu: graph_vulkan.Gpu, pipelines: graph_vulkan.Pipelines, scene: Scene
 | `Abs` | `select(x ≥ 0, adjoint, −adjoint)` |
 | `Select` | `select(c, adjoint, 0)` to `yes`, `select(c, 0, adjoint)` to `no` |
 | `Floor`, comparisons, `Rem`, bits, `LeadingZeros`, `Bitcast`, integer `Convert` | none |
-| `Convert` between floats | the slope converted back |
+| `Convert` between floats | the slope converted back (H2; G2 has one float kind) |
 
 ### 3.2 Kernels: worked out once, storing records, reading anywhere
 
@@ -387,7 +387,7 @@ A fold stays its step's property; `Folder` gains `Min`; a fold works on every ki
 
 ### 3.3 Structs of several kinds
 
-A struct of 4-byte numbers of several kinds (`Hit`, `Slot`, `Triangle`, `Material`, `Surface`, `History`) is a flow of `U32` words. `field` gives a view of the field's kind, `cast` between types of one size a view of another; neither copies. On the host, an output viewed as another kind is reinterpreted bit for bit; params and outputs of such structs are `Data.U32` words.
+A struct of 4-byte numbers of several kinds (`Hit`, `Slot`, `Triangle`, `Material`, `Surface`, `History`) is a flow of `U32` words. `field` gives a view of the field's kind, `cast` between types of one size a view of another; neither copies. On the host, an output viewed as another kind is reinterpreted bit for bit; params and outputs of such structs are `Data.U32` words. G2 built it: a view of another kind is an `Op.Cast`, and a `View` holds its kind, which a step's input takes. A field's slice is still copied where its numbers are not one after another, until G3a's rule.
 
 ### 3.4 Values given per run, and carried
 
@@ -755,7 +755,7 @@ Fixtures are small and vendored with licences; other scenes, the Cornell box inc
 
 **Done**, for every pull request: CI green on all four runners and in the lavapipe step under the layer; `//bazel:check` and `//bazel:format` change nothing; the documents it touches say what is true (`doc/graph.md`, `doc/vulkan.md`, `doc/shader.md`, this one, AGENTS.md); new Vulkan code run by hand on the 5090 and this lavapipe under validation with no message; nothing on stderr; each new package has its `sources` filegroup listed in `tests/BUILD.bazel`'s `DATA`.
 
-**Sizes** are lines changed without generated files, documents and fixtures: S < 200, M 200–500, L 500–1000, XL above. A row planned here that grows past 1000 lines splits along its scope into two. R1 to R6 were built before this plan; R3 and R5 pass 1000 by their tests (R3's code is 970 lines, R5's 567) and stay whole, each one package that reviews whole, unless the user asks (§10.33).
+**Sizes** are lines changed without generated files, documents and fixtures: S < 200, M 200–500, L 500–1000, XL above. A row planned here that grows past 1000 lines splits along its scope into two. R1 to R6 were built before this plan; R3 and R5 pass 1000 by their tests (R3's code is 970 lines, R5's 567) and stay whole, each one package that reviews whole, unless the user asks (§10.33). G2 passes it by its tests too, §8.2's rows of each function of each kind on the host and the GPU (its code is 599 lines), and stays whole unless the user asks.
 
 **Builds from** names the rows whose code a pull request needs. Each is built in its own worktree from those rows, against this document's interfaces, and rebased into place once the row below is green.
 
@@ -782,7 +782,7 @@ Fixtures are small and vendored with licences; other scenes, the Cornell box inc
 | G1a | `graph-vulkan-on-shader` | `graph_vulkan.kernels`, which holds `Given`, builds kernels with `shader` from the step's `Expr` read as an `f32` of the shader, for the device's subgroups: maps, folds as loops, views as word arithmetic, slots from push words; each kernel recorded as a pass of its own `Shader`, its pipeline through the cache; `spirv.volute` and V1's `kernel_dispatched` go, the 65535 workgroups to a row moving into graph_vulkan | graph_vulkan's tests unchanged but `pass_test`'s count of pipelines, 4 to 3, as its kernels share theirs; `numbers_test`, `picture_test` and `pass_test` check every module with `spirv_check` | built; one SPIR-V writer; the tests print the same on lavapipe and the 5090 | V1 | L: 234 lines added and 521 removed, of which `spirv.volute` 452 and the tests 72 |
 | G1b | `graph-elements` | `Step.Kernel.element` a shader value made through shader's constructors as a program is lowered: inputs of the step's loads, fills as constants, a comparison as `f32(gt(a, b))`; `Function` shader's, slopes graph's own (`graph.slopes`); `graph.cpu` through `ordered`, `evaluated` and `worked_out`; graph_vulkan's `substituted` makes an element again over its loads, and reading `Expr` goes; `program.shown` writes an element as `shader.shown` does; shader's host `min` and `max` of floats `std.math`'s, as its writer's are | graph's suite on both back ends; a map's and a fold's programs as text (`elements_test`); `cpu_ops_views_broadcast_and_batched_matmul/01` and `symbolic_grad_and_second_derivative/01` expect shader's text, `mul(1, %0)` folded; `functions_test` checks `min` and `max` against `std.math` for every pair; `review_regressions/01`'s greatest number passes over a NaN | built; no other expected output changes but `functions_test`'s `min` and `max` of NaN; graph_vulkan's tests print the same on lavapipe and the 5090 | G1a | M: 242 lines added and 235 removed, of which the tests 64 |
 | S3 | `shader-raster` | vertex and fragment stages: `Vertex`, `Pixel`, state, outputs by format, depth, demote; link with varyings; `Drawing(C, V)` with vertices pulled, its pipeline through the cache; `corner.vert`, `pixel.frag`, their `.spv` and BUILD comment go | `picture_test` the same; `raster_test`; `ddx` in compute as a `volute_error_test` | graph_vulkan has no GLSL and no `.spv` | V1 | L |
-| G2 | `graph-numbers` | §3.1 for F32, I32, U32: functions and operators, `Fill { bits }`, `place`, `number`, slopes; §3.3 | `graph`'s typed rows; `numbers_test` extended | old tests unchanged | G1b | L |
+| G2 | `graph-numbers` | §3.1 for F32, I32, U32: shader's functions and the operators on flows of each kind, a comparison a `u32` 1 or 0, `select`, `convert`, `bitcast`; `Fill { bits }`, `place` (shader's `Op.Place` leaf), `number`; slopes; buffers on the host as words; shader's constructors fold a `bool`'s conversions; §3.3: a struct of several kinds is `U32` words, `field` and `cast` of another kind an `Op.Cast` view, `View.kind`; folds stay `f32` | `numbers_test`: each function of each kind against Volute's operators and the defined cases, `select`, places, a struct's fields; `slopes_test`: each new slope against nudging; graph_vulkan's `numbers_test`: every function of each kind against the host by §8.1, places past 65,535 workgroups and along a fold, a struct's fields | built; old tests' outputs unchanged, `elements_test`'s `f32(gt(a, b))` included; graph_vulkan's tests print the same on lavapipe and the 5090 | G1b | XL: 981 lines added and 203 removed, of which the tests 585; its code alone 599, L |
 | G3a | `graph-buffers` | §3.2's buffer rule without `uses`; views pushed into maps; `pack`, several stores, their slopes; values of no places, `Buffer.count`; `graph.vec` | kernel, pack and no-places rows; `vec`; `cpu_ops…/01` expects its shared value worked out in one step | a BRDF-like program of 40 values lowers to one kernel | G2 | L |
 | V2 | `graph-vulkan-textures` | §3.6; sampling at a level and by derivatives, indexes clamped and `NonUniform` | `textures_test`; a fragment shader sampling by derivatives | — | S3, V1 | M |
 | P2a | `renderer-hits` | `constants`; camera rays; `renderer.hits` (§4.2): two pipelines, pulled vertices, four draws, leaf order | `stages_test`'s ray clauses; `hits_test` but its order clause | — | G3a, V2, P1 | L |

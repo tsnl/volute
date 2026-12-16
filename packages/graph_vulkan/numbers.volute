@@ -4,7 +4,7 @@
 
 import {
   graph
-  graph { Data, Tensor }
+  graph { Flow, Value, Data, Tensor }
   graph.cpu
   graph.grad { grads }
   graph.program
@@ -13,6 +13,7 @@ import {
   graph_vulkan
   graph_vulkan { Gpu, Pipelines }
   spirv_check { spirv_check }
+  std.math
   std.result
   std.span
   std.text
@@ -63,8 +64,195 @@ main () {IO} = (
   # runs along one axis.
   long = array.span([the(usize, 4500000)]);
   places = span.only(graph.tensor(span.build(long[0], lambda (index: usize) => f32(index)), long));
-  print(fmt("{}\n", agree(gpu, program.of(span.only((graph.param(f32, 0, long) * 2.0 + 1.0).node)), places, 0.0)))
+  print(fmt("{}\n", agree(gpu, program.of(span.only((graph.param(f32, 0, long) * 2.0 + 1.0).node)), places, 0.0)));
+  # Where each place is, past that line, and integers worked out of it; and
+  # places along a fold.
+  at = graph.place(long, 0);
+  grid = array.span([the(usize, 300), 7]);
+  hashed = program.of(
+    array.span(
+      [
+        (at * graph.number(the(u32, 2654435761)) ^ at >> graph.number(the(u32, 3))).node,
+        graph.sum(graph.convert(f32, graph.place(grid, 0) * graph.place(grid, 1)), 1).node,
+      ],
+    ),
+  );
+  print(fmt("places: {}\n", alike(gpu, hashed, span.empty(), exactly)));
+  # A struct of numbers of several kinds is words, and a field of it a view
+  # of them as numbers of its own kind.
+  hits = graph.param(Hit, 0, array.span([the(usize, 3)]));
+  words = span.only(
+    graph.tensor(
+      span.build(12, lambda (index: usize) => if (index % 4 == 3) u32(index) else math.f32_bits(f32(index) * 0.5)),
+      array.span([the(usize, 3), 4]),
+    ),
+  );
+  fields = program.of(
+    array.span(
+      [
+        (graph.field(f32, hits, "u") * graph.field(f32, hits, "v") + graph.field(f32, hits, "t")).node,
+        (graph.field(u32, hits, "triangle") + graph.number(the(u32, 1))).node,
+      ],
+    ),
+  );
+  print(fmt("fields: {}\n", alike(gpu, fields, words, exactly)));
+  # Every function of each kind, as the host works it out: exactly, though
+  # what is no number may have other bits; a quotient within 3 units in the
+  # last place, a root within 5, and the rest within a thousandth.
+  count = array.span([the(usize, 4096)]);
+  fa = graph.param(f32, 0, count);
+  fb = graph.param(f32, 1, count);
+  ia = graph.param(i32, 2, count);
+  ib = graph.param(i32, 3, count);
+  ua = graph.param(u32, 4, count);
+  ub = graph.param(u32, 5, count);
+  fc = graph.param(f32, 6, count);
+  fd = graph.param(f32, 7, count);
+  numbers = array.span(
+    [
+      graph.tensor(span.build(count[0], lambda (index: usize) => float_at(index, 0)), count),
+      graph.tensor(span.build(count[0], lambda (index: usize) => float_at(index, 1)), count),
+      graph.tensor(span.build(count[0], lambda (index: usize) => i32(word_at(index, 2))), count),
+      graph.tensor(span.build(count[0], lambda (index: usize) => i32(word_at(index, 3))), count),
+      graph.tensor(span.build(count[0], lambda (index: usize) => word_at(index, 4)), count),
+      graph.tensor(span.build(count[0], lambda (index: usize) => word_at(index, 5)), count),
+      graph.tensor(span.build(count[0], lambda (index: usize) => finite_at(index, 6)), count),
+      graph.tensor(span.build(count[0], lambda (index: usize) => finite_at(index, 7)), count),
+    ],
+  );
+  odd = ua & graph.number(the(u32, 1));
+  floats = span.appended(
+    of_every_kind(fa, fb, odd),
+    array.span([graph.floor(fa).node, graph.convert(i32, fa).node, graph.convert(u32, fa).node, graph.bitcast(u32, fa).node, graph.bitcast(f32, ua).node]),
+  );
+  signed = span.appended(of_integers(ia, ib, odd), array.span([graph.convert(f32, ia).node, graph.convert(u32, ia).node]));
+  unsigned = span.appended(of_integers(ua, ub, odd), array.span([graph.leading_zeros(ua).node, graph.convert(f32, ua).node, graph.convert(i32, ua).node]));
+  print(
+    fmt(
+      "exactly: {} {} {}\n",
+      alike(gpu, program.of(floats), numbers, exactly),
+      alike(gpu, program.of(signed), numbers, exactly),
+      alike(gpu, program.of(unsigned), numbers, exactly),
+    ),
+  );
+  # Of numbers that are finite, as Vulkan's precision is stated for them.
+  roots = program.of(span.only(graph.sqrt(graph.abs(fc)).node));
+  transcendental = program.of(
+    array.span(
+      [
+        graph.exp(fc / 16.0).node,
+        graph.log(graph.abs(fc) + 0.5).node,
+        graph.sin(fc / 32.0).node,
+        graph.cos(fc / 32.0).node,
+        graph.tanh(fc).node,
+        graph.pow(graph.abs(fc) + 0.5, fd / 16.0).node,
+      ],
+    ),
+  );
+  print(
+    fmt(
+      "nearly: {} {} {}\n",
+      alike(gpu, program.of(span.only((fc / fd).node)), numbers, lambda (there: f32, here: f32) => within_units(there, here, 3)),
+      alike(gpu, roots, numbers, lambda (there: f32, here: f32) => within_units(there, here, 5)),
+      alike(gpu, transcendental, numbers, within_a_thousandth),
+    ),
+  )
 );
+
+Hit = struct { t: f32, u: f32, v: f32, triangle: u32 };
+
+# The functions of `a` and `b` that numbers of every kind have, and a choice
+# between them by `odd`.
+of_every_kind [T: Type] (a: Flow(T), b: Flow(T), odd: Flow(u32)) Span(Value) = array.span(
+  [
+    (a + b).node,
+    (a - b).node,
+    (a * b).node,
+    (-a).node,
+    graph.minimum(a, b).node,
+    graph.maximum(a, b).node,
+    graph.abs(a).node,
+    graph.select(odd, a, b).node,
+    graph.lt(a, b).node,
+    graph.le(a, b).node,
+    graph.gt(a, b).node,
+    graph.ge(a, b).node,
+    graph.eq(a, b).node,
+    graph.ne(a, b).node,
+  ],
+);
+
+# Those, and the functions that integers have besides.
+of_integers [T: Type] (a: Flow(T), b: Flow(T), odd: Flow(u32)) Span(Value) = span.appended(
+  of_every_kind(a, b, odd),
+  array.span([(a / b).node, (a % b).node, (a & b).node, (a | b).node, (a ^ b).node, (~a).node, (a << b).node, (a >> b).node]),
+);
+
+# Numbers of each kind that functions are defined at the ends of, then
+# others of every sign and size, out of a hash of `index` and `seed`.
+float_at (index: usize, seed: u32) f32 = (
+  special = array.span(
+    [
+      the(f32, 0.0),
+      -0.0,
+      math.f32_of_bits(2139095040),
+      math.f32_of_bits(4286578688),
+      math.f32_of_bits(2143289344),
+      3000000000.0,
+      -3000000000.0,
+      5000000000.0,
+      2.5,
+      -2.5,
+      1.0,
+      -1.0,
+    ],
+  );
+  if (index < span.len(special)) special[(index + usize(seed) * 5) % span.len(special)] else finite_at(index, seed)
+);
+
+# A number from -100 to 100, of a thousandth's steps, none 0.
+finite_at (index: usize, seed: u32) f32 = f32(hashed(u32(index) * 8 + seed) % 200000) / 1000.0 - 100.0005;
+
+word_at (index: usize, seed: u32) u32 = (
+  special = array.span([the(u32, 0), 1, 4294967295, 2147483648, 2147483647, 31, 32, 33, 4294967263, 7, 4294967289]);
+  if (index < span.len(special)) special[(index + usize(seed) * 3) % span.len(special)] else hashed(u32(index) * 8 + seed)
+);
+
+# The hash of PCG (Jarzynski and Olano 2020).
+hashed (it: u32) u32 = (
+  state = it * 747796405 + 2891336453;
+  word = (state >> (state >> 28) + 4 ^ state) * 277803737;
+  word >> 22 ^ word
+);
+
+# Whether what the GPU gives is what the host does, for each output: its
+# floats where `near` says, and its integers exactly.
+alike (gpu: Gpu, lowered: Program, params: Span(Tensor), near: Fn (there: f32, here: f32) bool) {IO} bool = (
+  there = on_gpu(gpu, lowered, params);
+  here = result.unwrap(cpu.run(lowered, params));
+  span.len(there) == span.len(here) and span.all(
+    span.build(span.len(here), lambda (index: usize) => index),
+    lambda (index: usize) => match (here[index].data) {
+      Data.F32 { values } => (
+        made = graph.numbers(there[index].data);
+        span.all(span.build(span.len(values), lambda (place: usize) => near(made[place], values[place])), lambda (holds: bool) => holds)
+      ),
+      _ => there[index] == here[index],
+    },
+  )
+);
+
+exactly (there: f32, here: f32) bool = math.f32_bits(there) == math.f32_bits(here) or there != there and here != here;
+
+# Whether two floats are `units` or fewer apart in their last place.
+within_units (there: f32, here: f32, units: u32) bool =
+  exactly(there, here) or (there < 0.0) == (here < 0.0) and (
+    a = math.f32_bits(there);
+    b = math.f32_bits(here);
+    (if (a < b) b - a else a - b) <= units
+  );
+
+within_a_thousandth (there: f32, here: f32) bool = exactly(there, here) or math.max(there - here, here - there) <= 0.001 * math.max(1.0, math.max(here, -here));
 
 on_gpu (gpu: Gpu, lowered: Program, params: Span(Tensor)) {IO} Span(Tensor) = (
   compiled = result.unwrap(graph_vulkan.compile(gpu, result.unwrap(graph_vulkan.pipelines(gpu)), lowered, span.empty()));

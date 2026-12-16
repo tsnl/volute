@@ -63,6 +63,9 @@ Op = enum {
   # The `slot`th value that the stage is given: a stage's own input takes
   # its entry.
   Input { slot: u32 },
+  # Where the place that a step of `graph` works out is along `axis` of its
+  # grid: a leaf of the step's element, which the step's builder gives.
+  Place { axis: u32 },
   # The push constants, which every stage of a pipeline is given.
   Pushed,
   # A number, as the bits of its kind.
@@ -152,12 +155,18 @@ kind_of (ty: Ty) Kind = match (ty) {
 };
 
 # `f` of `inputs`, giving a value of `ty`. Only what is exact folds: a
-# function of constants, by the table; `x * 1`, `1 * x` and `x / 1`; and of
-# integers, `x + 0`, `0 + x` and `x * 0`. `x + 0.0` is not `x` at `-0.0`, nor
-# `x * 0.0` zero at infinity.
+# function of constants, by the table; `x * 1`, `1 * x` and `x / 1`; of
+# integers, `x + 0`, `0 + x` and `x * 0`; a conversion to the type it is of,
+# which is itself; and a conversion of a `bool`'s, 1 or 0, which is one of
+# the `bool`. `x + 0.0` is not `x` at `-0.0`, nor `x * 0.0` zero at
+# infinity.
 applied (f: Function, inputs: Span(Value), ty: Ty) Value =
-  if (span.all(inputs, is_constant))
+  if (is_conversion(f) and look(inputs[0]).ty == ty)
+    inputs[0]
+  else if (span.all(inputs, is_constant))
     constant_of(worked_out(f, span.map(inputs, known_of)), ty)
+  else if (is_conversion(f) and is_of_bool(inputs[0]))
+    applied(f, look(inputs[0]).inputs, ty)
   else if ((f == Function.Mul or f == Function.Div) and is_one(inputs[1]))
     inputs[0]
   else if (f == Function.Mul and is_one(inputs[0]))
@@ -302,6 +311,7 @@ made_alike (a: Node, b: Node) bool = a.op == b.op and a.ty == b.ty and span.map(
 
 key (op: Op) u64 = match (op) {
   Op.Input { slot } => tagged(1, u64(slot)),
+  Op.Place { axis } => tagged(21, u64(axis)),
   Op.Constant { bits } => tagged(2, bits),
   Op.Apply { f } => tagged(3, hash.of_bytes(name_of(f).bytes)),
   Op.Part { index } => tagged(4, u64(index)),
@@ -382,6 +392,17 @@ is_one (value: Value) bool = match (look(value).op) {
 
 is_zero (value: Value) bool = match (look(value).op) {
   Op.Constant { bits } => bits == 0,
+  _ => false,
+};
+
+is_conversion (f: Function) bool = match (f) {
+  Function.Convert => true,
+  _ => false,
+};
+
+# A number converted from a `bool`.
+is_of_bool (value: Value) bool = match (look(value).op) {
+  Op.Apply { f = Function.Convert } => look(look(value).inputs[0]).ty == Ty.Scalar { kind = Kind.Bool },
   _ => false,
 };
 
@@ -483,6 +504,7 @@ worked_at [E: Type] (it: Node, inputs: Span(Known), given: Fn (node: Node) {E} K
 #
 op_text (it: Node) Text = match (it.op) {
   Op.Input { slot } => fmt("input {}: {}", slot, shown_ty(it.ty)),
+  Op.Place { axis } => fmt("place {}", axis),
   Op.Constant { bits } => shown_known(Known.Number { kind = kind_of(it.ty), bits = bits }),
   Op.Apply { f } => name_of(f),
   Op.Part { index } => fmt("part {}", index),

@@ -1,0 +1,284 @@
+# Each function of numbers of each kind, worked out by a program on the
+# host, gives what Volute's own operators do where Volute defines it, and
+# the values that shader's table defines where a GPU does not; a choice keeps an
+# infinity and what is no number; a place is where it is; and a struct of
+# numbers of several kinds is words, each field of its own kind.
+
+import {
+  graph
+  graph { Flow, Element, Data, Tensor }
+  graph.cpu
+  graph.program
+  std.math
+  std.result
+  std.span
+  std.text
+}
+
+main () {IO} = (
+  infinity = math.f32_of_bits(2139095040);
+  nan = math.f32_of_bits(2143289344);
+  fa = array.span([the(f32, 1.5), -2.25, 0.0, -0.0, 3e+38, -7.0, infinity, nan, 0.001, 2.0, 0.75]);
+  fb = array.span([the(f32, 2.0), 0.5, -0.0, 0.0, 10.0, -7.0, 1.0, 2.0, 1000.0, -infinity, nan]);
+  ia = array.span([the(i32, 7), -7, 0, 2147483647, -2147483648, 13, -1, 100, -2147483648, -8]);
+  ib = array.span([the(i32, 2), 3, -5, 1, -1, 0, 31, -3, 2, 33]);
+  ua = array.span([the(u32, 7), 4294967295, 0, 2147483648, 13, 1, 100, 3000000000]);
+  ub = array.span([the(u32, 2), 3, 5, 1, 0, 31, 33, 4294967295]);
+  print(
+    fmt(
+      "add {} {} {}\n",
+      agrees(lambda (x: Flow(f32), y: Flow(f32)) => x + y, lambda (x: f32, y: f32) => x + y, fa, fb),
+      agrees(lambda (x: Flow(i32), y: Flow(i32)) => x + y, lambda (x: i32, y: i32) => x + y, ia, ib),
+      agrees(lambda (x: Flow(u32), y: Flow(u32)) => x + y, lambda (x: u32, y: u32) => x + y, ua, ub),
+    ),
+  );
+  print(
+    fmt(
+      "sub {} {} {}\n",
+      agrees(lambda (x: Flow(f32), y: Flow(f32)) => x - y, lambda (x: f32, y: f32) => x - y, fa, fb),
+      agrees(lambda (x: Flow(i32), y: Flow(i32)) => x - y, lambda (x: i32, y: i32) => x - y, ia, ib),
+      agrees(lambda (x: Flow(u32), y: Flow(u32)) => x - y, lambda (x: u32, y: u32) => x - y, ua, ub),
+    ),
+  );
+  print(
+    fmt(
+      "mul {} {} {}\n",
+      agrees(lambda (x: Flow(f32), y: Flow(f32)) => x * y, lambda (x: f32, y: f32) => x * y, fa, fb),
+      agrees(lambda (x: Flow(i32), y: Flow(i32)) => x * y, lambda (x: i32, y: i32) => x * y, ia, ib),
+      agrees(lambda (x: Flow(u32), y: Flow(u32)) => x * y, lambda (x: u32, y: u32) => x * y, ua, ub),
+    ),
+  );
+  # An integer divided by 0 is 0, and so is what is left; the least i32
+  # divided by -1 is itself, and leaves 0.
+  print(
+    fmt(
+      "div {} {} {}\n",
+      agrees(lambda (x: Flow(f32), y: Flow(f32)) => x / y, lambda (x: f32, y: f32) => x / y, fa, fb),
+      agrees(
+        lambda (x: Flow(i32), y: Flow(i32)) => x / y,
+        lambda (x: i32, y: i32) =>
+          if (y == 0)
+            0
+          else if (x == -2147483648 and y == -1)
+            x
+          else
+            x / y,
+        ia,
+        ib,
+      ),
+      agrees(lambda (x: Flow(u32), y: Flow(u32)) => x / y, lambda (x: u32, y: u32) => if (y == 0) 0 else x / y, ua, ub),
+    ),
+  );
+  print(
+    fmt(
+      "rem {} {}\n",
+      agrees(
+        lambda (x: Flow(i32), y: Flow(i32)) => x % y,
+        lambda (x: i32, y: i32) => if (y == 0 or x == -2147483648 and y == -1) 0 else x % y,
+        ia,
+        ib,
+      ),
+      agrees(lambda (x: Flow(u32), y: Flow(u32)) => x % y, lambda (x: u32, y: u32) => if (y == 0) 0 else x % y, ua, ub),
+    ),
+  );
+  print(
+    fmt(
+      "neg {} {} {}\n",
+      agrees(lambda (x: Flow(f32), _: Flow(f32)) => -x, lambda (x: f32, _: f32) => -x, fa, fb),
+      agrees(lambda (x: Flow(i32), _: Flow(i32)) => -x, lambda (x: i32, _: i32) => 0 - x, ia, ib),
+      agrees(lambda (x: Flow(u32), _: Flow(u32)) => -x, lambda (x: u32, _: u32) => 0 - x, ua, ub),
+    ),
+  );
+  # The lesser and the greater of two are `std.math`'s: the first where
+  # either is NaN.
+  print(
+    fmt(
+      "min {} {} {}\n",
+      agrees(lambda (x: Flow(f32), y: Flow(f32)) => graph.minimum(x, y), lambda (x: f32, y: f32) => math.min(x, y), fa, fb),
+      agrees(lambda (x: Flow(i32), y: Flow(i32)) => graph.minimum(x, y), lambda (x: i32, y: i32) => math.min(x, y), ia, ib),
+      agrees(lambda (x: Flow(u32), y: Flow(u32)) => graph.minimum(x, y), lambda (x: u32, y: u32) => math.min(x, y), ua, ub),
+    ),
+  );
+  print(
+    fmt(
+      "max {} {} {}\n",
+      agrees(lambda (x: Flow(f32), y: Flow(f32)) => graph.maximum(x, y), lambda (x: f32, y: f32) => math.max(x, y), fa, fb),
+      agrees(lambda (x: Flow(i32), y: Flow(i32)) => graph.maximum(x, y), lambda (x: i32, y: i32) => math.max(x, y), ia, ib),
+      agrees(lambda (x: Flow(u32), y: Flow(u32)) => graph.maximum(x, y), lambda (x: u32, y: u32) => math.max(x, y), ua, ub),
+    ),
+  );
+  print(
+    fmt(
+      "abs {} {} {}\n",
+      agrees(lambda (x: Flow(f32), _: Flow(f32)) => graph.abs(x), lambda (x: f32, _: f32) => if (x < 0.0 or math.f32_bits(x) == 2147483648) -x else x, fa, fb),
+      agrees(lambda (x: Flow(i32), _: Flow(i32)) => graph.abs(x), lambda (x: i32, _: i32) => if (x < 0) 0 - x else x, ia, ib),
+      agrees(lambda (x: Flow(u32), _: Flow(u32)) => graph.abs(x), lambda (x: u32, _: u32) => x, ua, ub),
+    ),
+  );
+  print(
+    fmt(
+      "floor sqrt exp log {} {} {} {}\n",
+      agrees(lambda (x: Flow(f32), _: Flow(f32)) => graph.floor(x), lambda (x: f32, _: f32) => math.floorf(x), fa, fb),
+      agrees(lambda (x: Flow(f32), _: Flow(f32)) => graph.sqrt(x), lambda (x: f32, _: f32) => math.sqrtf(x), fa, fb),
+      agrees(lambda (x: Flow(f32), _: Flow(f32)) => graph.exp(x), lambda (x: f32, _: f32) => math.expf(x), fa, fb),
+      agrees(lambda (x: Flow(f32), _: Flow(f32)) => graph.log(x), lambda (x: f32, _: f32) => math.logf(x), fa, fb),
+    ),
+  );
+  print(
+    fmt(
+      "sin cos tanh pow {} {} {} {}\n",
+      agrees(lambda (x: Flow(f32), _: Flow(f32)) => graph.sin(x), lambda (x: f32, _: f32) => math.sinf(x), fa, fb),
+      agrees(lambda (x: Flow(f32), _: Flow(f32)) => graph.cos(x), lambda (x: f32, _: f32) => math.cosf(x), fa, fb),
+      agrees(lambda (x: Flow(f32), _: Flow(f32)) => graph.tanh(x), lambda (x: f32, _: f32) => math.tanhf(x), fa, fb),
+      agrees(lambda (x: Flow(f32), y: Flow(f32)) => graph.pow(x, y), lambda (x: f32, y: f32) => math.powf(x, y), fa, fb),
+    ),
+  );
+  print(
+    fmt(
+      "lt {} {} {}\n",
+      agrees(lambda (x: Flow(f32), y: Flow(f32)) => graph.lt(x, y), lambda (x: f32, y: f32) => truth(x < y), fa, fb),
+      agrees(lambda (x: Flow(i32), y: Flow(i32)) => graph.lt(x, y), lambda (x: i32, y: i32) => truth(x < y), ia, ib),
+      agrees(lambda (x: Flow(u32), y: Flow(u32)) => graph.lt(x, y), lambda (x: u32, y: u32) => truth(x < y), ua, ub),
+    ),
+  );
+  print(
+    fmt(
+      "le {} {} {}\n",
+      agrees(lambda (x: Flow(f32), y: Flow(f32)) => graph.le(x, y), lambda (x: f32, y: f32) => truth(x <= y), fa, fb),
+      agrees(lambda (x: Flow(i32), y: Flow(i32)) => graph.le(x, y), lambda (x: i32, y: i32) => truth(x <= y), ia, ib),
+      agrees(lambda (x: Flow(u32), y: Flow(u32)) => graph.le(x, y), lambda (x: u32, y: u32) => truth(x <= y), ua, ub),
+    ),
+  );
+  print(
+    fmt(
+      "gt {} {} {}\n",
+      agrees(lambda (x: Flow(f32), y: Flow(f32)) => graph.gt(x, y), lambda (x: f32, y: f32) => truth(x > y), fa, fb),
+      agrees(lambda (x: Flow(i32), y: Flow(i32)) => graph.gt(x, y), lambda (x: i32, y: i32) => truth(x > y), ia, ib),
+      agrees(lambda (x: Flow(u32), y: Flow(u32)) => graph.gt(x, y), lambda (x: u32, y: u32) => truth(x > y), ua, ub),
+    ),
+  );
+  print(
+    fmt(
+      "ge {} {} {}\n",
+      agrees(lambda (x: Flow(f32), y: Flow(f32)) => graph.ge(x, y), lambda (x: f32, y: f32) => truth(x >= y), fa, fb),
+      agrees(lambda (x: Flow(i32), y: Flow(i32)) => graph.ge(x, y), lambda (x: i32, y: i32) => truth(x >= y), ia, ib),
+      agrees(lambda (x: Flow(u32), y: Flow(u32)) => graph.ge(x, y), lambda (x: u32, y: u32) => truth(x >= y), ua, ub),
+    ),
+  );
+  print(
+    fmt(
+      "eq {} {} {}\n",
+      agrees(lambda (x: Flow(f32), y: Flow(f32)) => graph.eq(x, y), lambda (x: f32, y: f32) => truth(x == y), fa, fb),
+      agrees(lambda (x: Flow(i32), y: Flow(i32)) => graph.eq(x, y), lambda (x: i32, y: i32) => truth(x == y), ia, ib),
+      agrees(lambda (x: Flow(u32), y: Flow(u32)) => graph.eq(x, y), lambda (x: u32, y: u32) => truth(x == y), ua, ub),
+    ),
+  );
+  print(
+    fmt(
+      "ne {} {} {}\n",
+      agrees(lambda (x: Flow(f32), y: Flow(f32)) => graph.ne(x, y), lambda (x: f32, y: f32) => truth(x != y), fa, fb),
+      agrees(lambda (x: Flow(i32), y: Flow(i32)) => graph.ne(x, y), lambda (x: i32, y: i32) => truth(x != y), ia, ib),
+      agrees(lambda (x: Flow(u32), y: Flow(u32)) => graph.ne(x, y), lambda (x: u32, y: u32) => truth(x != y), ua, ub),
+    ),
+  );
+  # A shift is by the count's lowest five bits.
+  print(
+    fmt(
+      "and or xor not shl shr {} {} {} {} {} {}\n",
+      agrees(lambda (x: Flow(i32), y: Flow(i32)) => x & y, lambda (x: i32, y: i32) => x & y, ia, ib) and agrees(lambda (x: Flow(u32), y: Flow(u32)) => x & y, lambda (x: u32, y: u32) => x & y, ua, ub),
+      agrees(lambda (x: Flow(i32), y: Flow(i32)) => x | y, lambda (x: i32, y: i32) => x | y, ia, ib) and agrees(lambda (x: Flow(u32), y: Flow(u32)) => x | y, lambda (x: u32, y: u32) => x | y, ua, ub),
+      agrees(lambda (x: Flow(i32), y: Flow(i32)) => x ^ y, lambda (x: i32, y: i32) => x ^ y, ia, ib) and agrees(lambda (x: Flow(u32), y: Flow(u32)) => x ^ y, lambda (x: u32, y: u32) => x ^ y, ua, ub),
+      agrees(lambda (x: Flow(i32), _: Flow(i32)) => ~x, lambda (x: i32, _: i32) => ~x, ia, ib) and agrees(lambda (x: Flow(u32), _: Flow(u32)) => ~x, lambda (x: u32, _: u32) => ~x, ua, ub),
+      agrees(lambda (x: Flow(i32), y: Flow(i32)) => x << y, lambda (x: i32, y: i32) => x << y, ia, ib) and agrees(lambda (x: Flow(u32), y: Flow(u32)) => x << y, lambda (x: u32, y: u32) => x << y, ua, ub),
+      agrees(lambda (x: Flow(i32), y: Flow(i32)) => x >> y, lambda (x: i32, y: i32) => x >> y, ia, ib) and agrees(lambda (x: Flow(u32), y: Flow(u32)) => x >> y, lambda (x: u32, y: u32) => x >> y, ua, ub),
+    ),
+  );
+  print(fmt("-8 >> 33 and 1 << 33: {} {}\n", shown(worked(lambda (x: Flow(i32), y: Flow(i32)) => x >> y, array.span([the(i32, -8)]), array.span([the(i32, 33)]))), shown(worked(lambda (x: Flow(u32), y: Flow(u32)) => x << y, array.span([the(u32, 1)]), array.span([the(u32, 33)])))));
+  # A float converted to an integer is cut toward 0, is the integer at an end
+  # where it is past it, and is 0 where it is no number.
+  wide = array.span([the(f32, 2.75), -2.75, 3000000000.0, -3000000000.0, 5000000000.0, nan, -0.5, infinity]);
+  print(
+    fmt(
+      "to i32 and u32: {} / {}\n",
+      shown(worked(lambda (x: Flow(f32), _: Flow(f32)) => graph.convert(i32, x), wide, wide)),
+      shown(worked(lambda (x: Flow(f32), _: Flow(f32)) => graph.convert(u32, x), wide, wide)),
+    ),
+  );
+  print(
+    fmt(
+      "convert {} {} {} {}\n",
+      agrees(lambda (x: Flow(f32), _: Flow(f32)) => graph.convert(i32, x), lambda (x: f32, _: f32) => i32(x), fa, fb),
+      agrees(lambda (x: Flow(i32), _: Flow(i32)) => graph.convert(f32, x), lambda (x: i32, _: i32) => f32(x), ia, ib),
+      agrees(lambda (x: Flow(u32), _: Flow(u32)) => graph.convert(f32, x), lambda (x: u32, _: u32) => f32(x), ua, ub),
+      agrees(lambda (x: Flow(i32), _: Flow(i32)) => graph.convert(u32, x), lambda (x: i32, _: i32) => u32(x), ia, ib),
+    ),
+  );
+  print(
+    fmt(
+      "bitcast {} {}\n",
+      agrees(lambda (x: Flow(f32), _: Flow(f32)) => graph.bitcast(u32, x), lambda (x: f32, _: f32) => math.f32_bits(x), fa, fb),
+      agrees(lambda (x: Flow(u32), _: Flow(u32)) => graph.bitcast(i32, x), lambda (x: u32, _: u32) => i32(x), ua, ub),
+    ),
+  );
+  print(fmt("leading zeros: {}\n", shown(worked(lambda (x: Flow(u32), _: Flow(u32)) => graph.leading_zeros(x), array.span([the(u32, 0), 1, 2, 65535, 2147483648, 4294967295]), array.span([the(u32, 0), 0, 0, 0, 0, 0])))));
+  # A choice takes an infinity and what is no number as they are.
+  print(
+    fmt(
+      "select {} {} {}\n",
+      agrees(
+        lambda (x: Flow(f32), y: Flow(f32)) => graph.select(graph.lt(x, y), x, y),
+        lambda (x: f32, y: f32) => if (x < y) x else y,
+        fa,
+        fb,
+      ),
+      agrees(lambda (x: Flow(i32), y: Flow(i32)) => graph.select(graph.ne(x, y), x, y), lambda (x: i32, _: i32) => x, ia, ib),
+      agrees(lambda (x: Flow(u32), y: Flow(u32)) => graph.select(x & graph.number(the(u32, 1)), x, y), lambda (x: u32, y: u32) => if (x & 1 == 1) x else y, ua, ub),
+    ),
+  );
+  print(fmt("gt_mask: {}\n", agrees(lambda (x: Flow(f32), y: Flow(f32)) => graph.gt_mask(x, y), lambda (x: f32, y: f32) => if (x > y) the(f32, 1.0) else 0.0, fa, fb)));
+  # Where each place is, along one axis and in a fold.
+  grid = array.span([the(usize, 2), 3]);
+  numbered = graph.place(grid, 0) * graph.number(the(u32, 3)) + graph.place(grid, 1);
+  print(fmt("places: {} {}\n", shown(alone(numbered)), shown(alone(graph.sum(graph.convert(f32, graph.place(grid, 1)), 1)))));
+  # A struct of numbers of several kinds is given and taken as words, and a
+  # field of it is of its own kind.
+  hits = graph.param(Hit, 0, array.span([the(usize, 2)]));
+  given = span.only(
+    graph.tensor(
+      array.span([math.f32_bits(1.5), math.f32_bits(0.25), math.f32_bits(0.5), 7, math.f32_bits(2.0), math.f32_bits(0.125), math.f32_bits(0.75), 9]),
+      array.span([the(usize, 2), 4]),
+    ),
+  );
+  fields = program.of(
+    array.span([graph.field(f32, hits, "t").node, graph.field(u32, hits, "triangle").node, (graph.field(f32, hits, "u") + graph.field(f32, hits, "v")).node, hits.node]),
+  );
+  made = result.unwrap(cpu.run(fields, given));
+  print(fmt("fields: {} {} {} {}\n", shown(made[0]), shown(made[1]), shown(made[2]), shown(made[3])))
+);
+
+Hit = struct { t: f32, u: f32, v: f32, triangle: u32 };
+
+# What `made` of the numbers `a` and `b` gives, worked out by a program on
+# the host.
+worked [T: Type, U: Type] (made: Fn (a: Flow(T), b: Flow(T)) Flow(U), a: Span(T), b: Span(T)) {Element(T)} Tensor = (
+  dims = span.only(span.len(a));
+  alone(made(graph.constant(a, dims), graph.constant(b, dims)))
+);
+
+alone [T: Type] (it: Flow(T)) Tensor = result.unwrap(cpu.run(program.of(span.only(it.node)), span.empty()))[0];
+
+# Whether `made` gives what `wanted` does of each pair, bit for bit.
+agrees [T: Type, U: Type] (
+  made: Fn (a: Flow(T), b: Flow(T)) Flow(U),
+  wanted: Fn (a: T, b: T) U,
+  a: Span(T),
+  b: Span(T),
+) {Element(T), e: Element(U)} bool = graph.words_of(worked(made, a, b).data) == graph.words_of(e.data(span.build(span.len(a), lambda (index: usize) => wanted(a[index], b[index]))));
+
+truth (holds: bool) u32 = if (holds) 1 else 0;
+
+shown (it: Tensor) Text = match (it.data) {
+  Data.F32 { values } => text.joined(span.map(values, lambda (number: f32) => fmt("{}", number)), " "),
+  Data.I32 { values } => text.joined(span.map(values, lambda (number: i32) => fmt("{}", number)), " "),
+  Data.U32 { values } => text.joined(span.map(values, lambda (number: u32) => fmt("{}", number)), " "),
+};
