@@ -216,7 +216,7 @@ bitcast [T: Type] (U: Type, it: Flow(T)) Flow(U) = flow(retyped(Function.Bitcast
 # together. The program ends where they are not as many as a `T` has, or one
 # is not of the kind of its number.
 pack (T: Type, parts: Span(Value)) Flow(T) = (
-  dims = span.fold(parts, the(Span(usize), span.empty()), lambda (so_far: Span(usize), part: Value) => broadcast(so_far, look(part).shape));
+  dims = shape_of_all(parts);
   if (span.map(parts, lambda (part: Value) => look(part).kind) != word_kinds(reflect.of(T))) trap() else flow(node(Op.Pack, span.map(parts, lambda (part: Value) => stretched(part, dims)), grid(T, dims), kind(T)))
 );
 
@@ -544,6 +544,9 @@ stretched (it: Value, dims: Span(usize)) Value = (
     viewed(Op.Broadcast, it, dims)
 );
 
+# The shape that `values` are stretched to, each to that of all.
+shape_of_all (values: Span(Value)) Span(usize) = span.fold(values, the(Span(usize), span.empty()), lambda (so_far: Span(usize), value: Value) => broadcast(so_far, look(value).shape));
+
 sliced (it: Value, axis: usize, start: usize, count: usize) Value = (
   whole = look(it);
   if (start + count > whole.shape[axis]) trap() else viewed(Op.Slice { axis = axis, start = start }, it, span.set(whole.shape, axis, count))
@@ -635,7 +638,7 @@ retyped (f: Function, it: Value) Value = if (kind_after(f, look(it).kind) == loo
 # program ends where they are not.
 applied (f: Function, inputs: Span(Value)) Value = (
   kind = look(inputs[0]).kind;
-  dims = span.fold(inputs, the(Span(usize), span.empty()), lambda (so_far: Span(usize), input: Value) => broadcast(so_far, look(input).shape));
+  dims = shape_of_all(inputs);
   if (span.len(inputs) > 1 and look(inputs[1]).kind != kind or span.len(inputs) > 2 and look(inputs[2]).kind != Kind.U32) trap() else node(Op.Map { f = f }, span.map(inputs, lambda (input: Value) => stretched(input, dims)), dims, kind_after(f, kind))
 );
 
