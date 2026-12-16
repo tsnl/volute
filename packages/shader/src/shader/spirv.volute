@@ -3,7 +3,7 @@
 export { written }
 
 import {
-  shader { Kind, Ty, Function, Op, Value, Node, Stage, look, carried_of }
+  shader { Kind, Ty, Function, Op, Value, Node, Stage, look, carried_of, texture_count }
   shader.nodes { kind_of, leaves_of, leaves_before }
   shader.schedule { Step, Scheduled }
   std.list
@@ -342,6 +342,8 @@ value_written (writer: Writer, it: Node, inputs: Span(Written)) Wrote = match (i
   Op.Read => leaves(loaded(writer, it, inputs, 1)),
   Op.Store => no_leaves(stored(writer, it, inputs)),
   Op.Derivative { axis } => leaf(derived(writer, it, inputs, axis)),
+  Op.SampleAtLevel => leaf(sampled_at_level(writer, it, inputs)),
+  Op.SampleByDerivatives => leaf(sampled_by_derivatives(writer, it, inputs)),
   _ => no_leaves(writer),
 };
 
@@ -498,13 +500,19 @@ selected (writer: Writer, it: Node, inputs: Span(Written)) Many = (
   made_per_leaf(condition.writer, it.ty, lambda (so_far: Writer, index: usize, leaf: Ty) => op_of(so_far, 169, leaf, array.span([condition.ids[0], yes.ids[index], no.ids[index]])))
 );
 
-# How much a number changes from a pixel to the next along `axis`: only a
-# fragment stage has derivatives, whatever code installs.
-derived (writer: Writer, it: Node, inputs: Span(Written), axis: u32) Made = match (writer.stage) {
-  Stage.Fragment => (
-    x = input_ids(writer, it, inputs, 0);
+# How much a number changes from a pixel to the next along `axis`.
+derived (writer: Writer, it: Node, inputs: Span(Written), axis: u32) Made = in_fragment(
+  writer,
+  lambda (so_far: Writer) => (
+    x = input_ids(so_far, it, inputs, 0);
     op_of(x.writer, 207 + axis, it.ty, span.only(x.ids[0]))
   ),
+);
+
+# What `made` writes, where only a fragment stage has derivatives, whatever
+# code installs.
+in_fragment (writer: Writer, made: Fn (Writer) Made) Made = match (writer.stage) {
+  Stage.Fragment => made(writer),
   _ => Made { writer = failed(writer, "only a fragment stage has derivatives"), id = 0 },
 };
 
@@ -777,6 +785,69 @@ is_bool (ty: Ty) bool = match (ty) {
   Ty.Vector { kind } => kind == Kind.Bool,
   _ => false,
 };
+
+#
+# Textures
+#
+# A texel at the level that the third input gives, in any stage.
+sampled_at_level (writer: Writer, it: Node, inputs: Span(Written)) Made = (
+  level = input_ids(writer, it, inputs, 2);
+  texel_written(level.writer, it, inputs, 88, array.span([the(u32, 2), level.ids[0]]))
+);
+
+# A texel at the level that the derivatives of its place give.
+sampled_by_derivatives (writer: Writer, it: Node, inputs: Span(Written)) Made = in_fragment(
+  writer,
+  lambda (so_far: Writer) => texel_written(so_far, it, inputs, 87, span.empty()),
+);
+
+# The image instruction `opcode` of the texture that the first input names,
+# at the place that the second gives, with the image operands `operands`.
+texel_written (writer: Writer, it: Node, inputs: Span(Written), opcode: u32, operands: Span(u32)) Made = (
+  index = input_ids(writer, it, inputs, 0);
+  place = input_ids(index.writer, it, inputs, 1);
+  texture = texture_at(place.writer, it.inputs[0], index.ids[0]);
+  op_of(texture.writer, opcode, it.ty, span.appended(array.span([texture.id, place.ids[0]]), operands))
+);
+
+# The texture of the set at `index`, whose id is `id`, by an access chain
+# into the set and a load. Each is `NonUniform` where the index is not a
+# constant, so that invocations may each name their own.
+texture_at (writer: Writer, index: Value, id: u32) Made = (
+  image = sampled_image(writer);
+  set = set_declared(image.writer, image.id);
+  pointer = pointer_to_id(set.writer, 0, image.id);
+  reached = op(pointer.writer, 65, pointer.id, array.span([set.id, id]));
+  loaded = op(reached.writer, 61, image.id, array.span([reached.id]));
+  match (look(index).op) {
+    Op.Constant => loaded,
+    _ => Made {
+      writer = annotated(capable(capable(loaded.writer, 5301), 5307), span.appended(ins(71, [reached.id, 5300]), ins(71, [loaded.id, 5300]))),
+      id = loaded.id,
+    },
+  }
+);
+
+# The type of a texture: a sampled 2-D image of floats, of a format that the
+# shader does not name.
+sampled_image (writer: Writer) Made = (
+  float = scalar_type(writer, Kind.F32);
+  image = declaration(float.writer, "image", lambda (it: Writer, id: u32) => global(it, ins(25, [id, float.id, 1, 0, 0, 0, 1, 0])));
+  declaration(image.writer, "sampled image", lambda (it: Writer, id: u32) => global(it, ins(27, [id, image.id])))
+);
+
+# The scene's set, binding 0 of set 0: an array of `texture_count` textures
+# of the type `image`.
+set_declared (writer: Writer, image: u32) Made = declaration(
+  writer,
+  "textures",
+  lambda (it: Writer, id: u32) => (
+    count = constant_of(it, uint, u64(texture_count));
+    typed = declaration(count.writer, fmt("array {} {}", image, count.id), lambda (so_far: Writer, array_id: u32) => global(so_far, ins(28, [array_id, image, count.id])));
+    pointer = pointer_to_id(typed.writer, 0, typed.id);
+    interfaced(annotated(global(pointer.writer, ins(59, [pointer.id, id, 0])), span.appended(ins(71, [id, 34, 0]), ins(71, [id, 33, 0]))), id)
+  ),
+);
 
 #
 # What a stage is given

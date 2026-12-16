@@ -104,6 +104,9 @@ export {
   fragment,
   ddx,
   ddy,
+  texture_count,
+  sampled_at,
+  sampled,
   entry_of,
   arm_of,
   top_of,
@@ -519,6 +522,18 @@ ddx (x: Rep(f32)) {Derivatives, s: Scope} Rep(f32) = derivative(x, 0, s.here);
 
 ddy (x: Rep(f32)) {Derivatives, s: Scope} Rep(f32) = derivative(x, 1, s.here);
 
+# How many textures the scene's set holds: a texture is its index in it.
+texture_count = the(u32, 4096);
+
+# The texel of the texture `texture` at `uv`, filtered between the texels
+# and the levels around `level`. An index past the set is its last, and the
+# set holds white after the scene's textures. Any stage samples so.
+sampled_at (texture: Rep(u32), uv: Rep(Arr(f32, 2)), level: Rep(f32)) Rep(Arr(f32, 4)) = texel(Op.SampleAtLevel, texture, uv, level.node);
+
+# The same, at the level that how `uv` changes from a pixel to the next
+# gives, which only a fragment stage knows.
+sampled (texture: Rep(u32), uv: Rep(Arr(f32, 2))) {Derivatives, s: Scope} Rep(Arr(f32, 4)) = texel(Op.SampleByDerivatives, texture, uv, s.here.node);
+
 # The state that a stage starts from.
 entry_of (stage: Stage) State = State {
   node = node(
@@ -690,6 +705,12 @@ holds (format: Format, ty: Ty) bool = match (ty) {
 };
 
 derivative (x: Rep(f32), axis: u32, here: State) Rep(f32) = rep(node(Op.Derivative { axis = axis }, array.span([x.node, here.node]), ty_of(f32)));
+
+# What `op` samples of the texture at `texture`, clamped into the set, at
+# `uv`, and of `last`: the level, or the state its region starts from.
+texel (op: Op, texture: Rep(u32), uv: Rep(Arr(f32, 2)), last: Value) Rep(Arr(f32, 4)) = rep(
+  node(op, array.span([min(texture, constant(texture_count - 1)).node, uv.node, last]), ty_of(Arr(f32, 4))),
+);
 
 #
 # Walks of a layout
