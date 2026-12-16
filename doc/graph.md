@@ -406,6 +406,14 @@ recorded where the scene's textures are bound for the cutout to sample
 (doc/renderer.md §5.4). `packages/bvh/traced.volute` checks them against
 the walks of the tree on the host.
 
+The renderer brings two more: `renderer.hits`, the nearest hit of each
+camera ray, drawn by `raster.rendered`, and `renderer.surfaces`, a pass that
+turns each hit into the surface there, sampling the scene's textures at the
+level that a cone around the ray covers (doc/renderer.md §4.2 and §4.3).
+`renderer.albedo_frame` sets them between graph values: the camera's rays
+before them, and after them each surface's albedo as words of 8-bit sRGB,
+which `packages/renderer/app/frames.volute` writes as a PNG.
+
 ## Textures
 
 Textures are not values of a graph: a scene makes its own once, and the
