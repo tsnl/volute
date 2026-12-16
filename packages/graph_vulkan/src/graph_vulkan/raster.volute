@@ -4,7 +4,7 @@ import {
   graph
   graph { Flow, Custom }
   graph.shape { numel }
-  graph_vulkan { Gpu, Pipelines, Operator, Recording, Bound, bind, given_for, memory_for }
+  graph_vulkan { Gpu, Pipelines, Operator, Recording, Bound, Use, bind, given_for, image_of, view_of, nobody, handed, region_at }
   graph_vulkan.kernels { Given, input_of }
   shader
   shader { Rep, State, Scope, Shader, Vertex, Placed, Pixel, Shaded, Fragment, Format, field, unpacked }
@@ -12,7 +12,6 @@ import {
   std.result
   std.span
   vulkan
-  vulkan { check }
 }
 
 #
@@ -112,7 +111,11 @@ vertex_of [C: Type, V: Type] (how: Drawing(C, V)) Shader = shader.vertex(
 # pipeline bound, three to a triangle, each image then copied into `filled`.
 recorded (gpu: Gpu, commands: vulkan.CommandBuffer, targets: Span(Target), filled: Bound, extent: vulkan.Extent2D, count: usize) {IO} unit = (
   whole = vulkan.Rect2D { offset = vulkan.Offset2D { x = 0, y = 0 }, extent = extent };
-  images = span.map(targets, lambda (target: Target) {IO} => image_of(gpu, extent, target.format));
+  image_extent = vulkan.Extent3D { width = extent.width, height = extent.height, depth = 1 };
+  images = span.map(
+    targets,
+    lambda (target: Target) {IO} => image_of(gpu, format_of(target), image_extent, 1, vulkan.image_usage_color_attachment | vulkan.image_usage_transfer_src),
+  );
   handed(commands, images, vulkan.image_layout_undefined, nobody, painter);
   vulkan.cmd_begin_rendering(
     commands,
@@ -121,7 +124,7 @@ recorded (gpu: Gpu, commands: vulkan.CommandBuffer, targets: Span(Target), fille
       render_area = whole,
       layer_count = 1,
       view_mask = 0,
-      color_attachments = span.build(span.len(targets), lambda (index: usize) {IO} => attachment_of(view_of(gpu, images[index], targets[index].format))),
+      color_attachments = span.build(span.len(targets), lambda (index: usize) {IO} => attachment_of(view_of(gpu, images[index], format_of(targets[index])))),
       depth_attachment = vulkan.absent(),
       stencil_attachment = vulkan.absent(),
     },
@@ -146,63 +149,11 @@ recorded (gpu: Gpu, commands: vulkan.CommandBuffer, targets: Span(Target), fille
   handed(commands, images, vulkan.image_layout_general, painter, copier);
   span.each(
     span.build(span.len(targets), lambda (index: usize) => index),
-    lambda (index: usize) {IO} => copied(commands, images[index], extent, filled.buffer, targets[index].offset),
+    lambda (index: usize) {IO} => vulkan.cmd_copy_image_to_buffer(commands, images[index], vulkan.image_layout_general, filled.buffer, vulkan.only(region_at(targets[index].offset, 0, image_extent))),
   )
 );
 
-all_of_it = vulkan.ImageSubresourceRange {
-  aspect_mask = vulkan.image_aspect_color,
-  base_mip_level = 0,
-  level_count = 1,
-  base_array_layer = 0,
-  layer_count = 1,
-};
-
-# An image of `format` that is drawn into and copied from, in memory of the
-# device's own.
-image_of (gpu: Gpu, extent: vulkan.Extent2D, format: Format) {IO} vulkan.Image = (
-  image = check(
-    vulkan.create_image(
-      gpu.device,
-      vulkan.ImageCreateInfo {
-        flags = vulkan.none(),
-        image_type = vulkan.image_type_2d,
-        format = vulkan.Format { raw = format.raw },
-        extent = vulkan.Extent3D { width = extent.width, height = extent.height, depth = 1 },
-        mip_levels = 1,
-        array_layers = 1,
-        samples = vulkan.sample_count_1,
-        tiling = vulkan.image_tiling_optimal,
-        usage = vulkan.image_usage_color_attachment | vulkan.image_usage_transfer_src,
-        sharing_mode = vulkan.sharing_mode_exclusive,
-        queue_family_indices = vulkan.absent(),
-        initial_layout = vulkan.image_layout_undefined,
-      },
-    ),
-  );
-  memory = memory_for(gpu, vulkan.get_image_memory_requirements(gpu.device, image), vulkan.memory_property_device_local);
-  check(vulkan.bind_image_memory(gpu.device, image, memory, 0));
-  image
-);
-
-view_of (gpu: Gpu, image: vulkan.Image, format: Format) {IO} vulkan.ImageView = check(
-  vulkan.create_image_view(
-    gpu.device,
-    vulkan.ImageViewCreateInfo {
-      flags = vulkan.none(),
-      image = image,
-      view_type = vulkan.image_view_type_2d,
-      format = vulkan.Format { raw = format.raw },
-      components = vulkan.ComponentMapping {
-        r = vulkan.component_swizzle_identity,
-        g = vulkan.component_swizzle_identity,
-        b = vulkan.component_swizzle_identity,
-        a = vulkan.component_swizzle_identity,
-      },
-      subresource_range = all_of_it,
-    },
-  ),
-);
+format_of (target: Target) vulkan.Format = vulkan.Format { raw = target.format.raw };
 
 # A target cleared to zero, then drawn into and kept.
 attachment_of (view: vulkan.ImageView) vulkan.RenderingAttachmentInfo = vulkan.RenderingAttachmentInfo {
@@ -216,64 +167,10 @@ attachment_of (view: vulkan.ImageView) vulkan.RenderingAttachmentInfo = vulkan.R
   clear_value = vulkan.ClearValue.Color { color = vulkan.ClearColorValue.Float32 { float_32 = [the(f32, 0.0), 0.0, 0.0, 0.0] } },
 };
 
-# The texels of `image` copied into `buffer` from `offset` on, a row after
-# another.
-copied (commands: vulkan.CommandBuffer, image: vulkan.Image, extent: vulkan.Extent2D, buffer: vulkan.Buffer, offset: u64) {IO} unit = vulkan.cmd_copy_image_to_buffer(
-  commands,
-  image,
-  vulkan.image_layout_general,
-  buffer,
-  vulkan.only(
-    vulkan.BufferImageCopy {
-      buffer_offset = offset,
-      buffer_row_length = 0,
-      buffer_image_height = 0,
-      image_subresource = vulkan.ImageSubresourceLayers {
-        aspect_mask = vulkan.image_aspect_color,
-        mip_level = 0,
-        base_array_layer = 0,
-        layer_count = 1,
-      },
-      image_offset = vulkan.Offset3D { x = 0, y = 0, z = 0 },
-      image_extent = vulkan.Extent3D { width = extent.width, height = extent.height, depth = 1 },
-    },
-  ),
-);
-
-# A stage of the pipeline, and what it does to what it uses.
-Use = struct { stage: vulkan.PipelineStageFlags2, access: vulkan.AccessFlags2 };
-
-nobody = Use { stage = vulkan.pipeline_stage_2_none, access = vulkan.access_2_none };
-
+# What draws into the images, and what copies them to the buffer.
 painter = Use {
   stage = vulkan.pipeline_stage_2_color_attachment_output,
   access = vulkan.access_2_color_attachment_write,
 };
 
 copier = Use { stage = vulkan.pipeline_stage_2_copy, access = vulkan.access_2_transfer_read };
-
-# The images go from one use to the next, which waits for the one before,
-# and are in the general layout from then on.
-handed (commands: vulkan.CommandBuffer, images: Span(vulkan.Image), old_layout: vulkan.ImageLayout, before: Use, next: Use) {IO} = vulkan.cmd_pipeline_barrier_2(
-  commands,
-  vulkan.DependencyInfo {
-    dependency_flags = vulkan.none(),
-    memory_barriers = vulkan.absent(),
-    buffer_memory_barriers = vulkan.absent(),
-    image_memory_barriers = span.map(
-      images,
-      lambda (image: vulkan.Image) => vulkan.ImageMemoryBarrier2 {
-        src_stage_mask = before.stage,
-        src_access_mask = before.access,
-        dst_stage_mask = next.stage,
-        dst_access_mask = next.access,
-        old_layout = old_layout,
-        new_layout = vulkan.image_layout_general,
-        src_queue_family_index = vulkan.queue_family_ignored,
-        dst_queue_family_index = vulkan.queue_family_ignored,
-        image = image,
-        subresource_range = all_of_it,
-      },
-    ),
-  },
-);
