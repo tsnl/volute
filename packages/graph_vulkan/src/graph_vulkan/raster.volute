@@ -117,7 +117,6 @@ rendered (
   filled: Bound,
   extent: vulkan.Extent2D,
 ) {IO} Result(Recording, Text) = (
-  whole = vulkan.Rect2D { offset = vulkan.Offset2D { x = 0, y = 0 }, extent = extent };
   image_extent = vulkan.Extent3D { width = extent.width, height = extent.height, depth = 1 };
   images = span.map(
     targets,
@@ -126,45 +125,24 @@ rendered (
   handed(it.commands, images, vulkan.image_aspect_color, vulkan.image_layout_undefined, nobody, painter);
   depths = if (is_tested(draws[0].stages)) span.only(image_of(it.gpu, depth_format, image_extent, 1, vulkan.image_usage_depth_stencil_attachment)) else span.empty();
   handed(it.commands, depths, vulkan.image_aspect_depth, vulkan.image_layout_undefined, nobody, tester);
-  vulkan.cmd_begin_rendering(
+  begun(
     it.commands,
-    vulkan.RenderingInfo {
-      flags = vulkan.none(),
-      render_area = whole,
-      layer_count = 1,
-      view_mask = 0,
-      color_attachments = span.build(
-        span.len(targets),
-        lambda (index: usize) {IO} => attachment_of(
-          view_of(it.gpu, images[index], format_of(targets[index])),
-          vulkan.ClearValue.Color { color = vulkan.ClearColorValue.Uint32 { uint_32 = cleared } },
-        ),
+    span.build(
+      span.len(targets),
+      lambda (index: usize) {IO} => attachment_of(
+        view_of(it.gpu, images[index], format_of(targets[index])),
+        vulkan.ClearValue.Color { color = vulkan.ClearColorValue.Uint32 { uint_32 = cleared } },
       ),
-      depth_attachment = span.map(
-        depths,
-        lambda (depth: vulkan.Image) {IO} => attachment_of(
-          view_of(it.gpu, depth, depth_format),
-          vulkan.ClearValue.DepthStencil { depth_stencil = vulkan.ClearDepthStencilValue { depth = 0.0, stencil = 0 } },
-        ),
-      ),
-      stencil_attachment = vulkan.absent(),
-    },
-  );
-  vulkan.cmd_set_viewport(
-    it.commands,
-    0,
-    vulkan.only(
-      vulkan.Viewport {
-        x = 0.0,
-        y = 0.0,
-        width = f32(extent.width),
-        height = f32(extent.height),
-        min_depth = 0.0,
-        max_depth = 1.0,
-      },
     ),
+    span.map(
+      depths,
+      lambda (depth: vulkan.Image) {IO} => attachment_of(
+        view_of(it.gpu, depth, depth_format),
+        vulkan.ClearValue.DepthStencil { depth_stencil = vulkan.ClearDepthStencilValue { depth = 0.0, stencil = 0 } },
+      ),
+    ),
+    extent,
   );
-  vulkan.cmd_set_scissor(it.commands, 0, vulkan.only(whole));
   drawn = span.fold(
     draws,
     Result(Pipelines, Text).Ok { value = it.pipelines },
@@ -193,6 +171,44 @@ vertex_of [C: Type, V: Type] (how: Drawing(C, V)) Shader = shader.vertex(
 #
 # The draws
 #
+# Rendering begun into `colours` and `depth`, `extent` in size, with the
+# viewport and scissor of the whole.
+begun (
+  commands: vulkan.CommandBuffer,
+  colours: Span(vulkan.RenderingAttachmentInfo),
+  depth: Span(vulkan.RenderingAttachmentInfo),
+  extent: vulkan.Extent2D,
+) {IO} unit = (
+  whole = vulkan.Rect2D { offset = vulkan.Offset2D { x = 0, y = 0 }, extent = extent };
+  vulkan.cmd_begin_rendering(
+    commands,
+    vulkan.RenderingInfo {
+      flags = vulkan.none(),
+      render_area = whole,
+      layer_count = 1,
+      view_mask = 0,
+      color_attachments = colours,
+      depth_attachment = depth,
+      stencil_attachment = vulkan.absent(),
+    },
+  );
+  vulkan.cmd_set_viewport(
+    commands,
+    0,
+    vulkan.only(
+      vulkan.Viewport {
+        x = 0.0,
+        y = 0.0,
+        width = f32(extent.width),
+        height = f32(extent.height),
+        min_depth = 0.0,
+        max_depth = 1.0,
+      },
+    ),
+  );
+  vulkan.cmd_set_scissor(commands, 0, vulkan.only(whole))
+);
+
 # `draw` recorded where its pipeline is bound, unless it has no corners;
 # and the cache with its pipeline.
 drawn_by (it: Recording, pipelines: Pipelines, draw: Draw, pushed: Span(u8)) {IO} Result(Pipelines, Text) =
