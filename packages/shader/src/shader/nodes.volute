@@ -19,6 +19,9 @@ export {
   arrayed,
   element_value,
   replaced_value,
+  Place,
+  place_in,
+  zero_outside,
   Order,
   ordered,
   evaluated,
@@ -75,6 +78,31 @@ Op = enum {
   # An array with its element at the place the second input is, which is in
   # it, the third input.
   Replaced,
+  # The state a stage starts from.
+  Entry { stage: u32 },
+  # The state an arm of a branch starts from: of the condition, and the state
+  # before the branch. The first arm's `side` is 0, where the condition holds.
+  Arm { side: u32 },
+  # The state a loop's body starts from, of the state before the loop and its
+  # start; and its value at the top of the body, of that state.
+  Top,
+  Carried,
+  # The state after a region or an effect that gives a value.
+  StateOf,
+  # A branch, of its condition and the state before it, and the state and
+  # value each arm gives: the value of the arm taken.
+  Branch,
+  # A loop, of the state before it, its start, and the state, value and
+  # whether to step again that its body gives: the value it ends with.
+  Loop,
+  # A value of a buffer that nothing in the dispatch writes, of its address
+  # and a place in it; and one of a buffer that the dispatch writes, of a
+  # state, the address and the place.
+  Load,
+  Read,
+  # The state after a value is stored in a buffer, of a state, the buffer's
+  # address, a place in it and the value.
+  Store,
 };
 
 # How a value is laid out, which the writer declares. An array of two to
@@ -87,6 +115,8 @@ Ty = enum {
   Array { element: Span(Ty), count: usize },
   Struct { parts: Span(Ty), offsets: Span(usize), size: usize },
   Empty,
+  # What orders effects: a state of the chain from the stage's entry.
+  State,
   # A part with no layout in a shader, by its field's name: an error where
   # the writer meets it.
   Unstaged { name: Text },
@@ -164,22 +194,38 @@ select_value (condition: Value, yes: Value, no: Value) Value = match (look(condi
 # An array of `parts`, of their type: a vector, where they are numbers.
 arrayed (parts: Span(Value)) Value = node(Op.Composite, parts, vector_or_array(look(parts[0]).ty, span.len(parts)));
 
-# The element of `whole`, an array of `count`, at `at`: read at `min(at,
-# count - 1)`, and zero past the end.
+# The element of `whole`, an array of `count`, at `at`, read as every
+# access is.
 element_value (whole: Value, at: Value, count: usize) Value = (
-  read = match (look(last_in(at, count)).op) {
-    Op.Constant { bits } => part_value(whole, usize(bits)),
-    _ => node(Op.Element, array.span([whole, last_in(at, count)]), part_ty(look(whole).ty, 0)),
-  };
-  select_value(is_in(at, count), read, zero_value(look(read).ty))
+  place = place_in(at, u32_value(count));
+  zero_outside(
+    place,
+    match (look(place.at).op) {
+      Op.Constant { bits } => part_value(whole, usize(bits)),
+      _ => node(Op.Element, array.span([whole, place.at]), part_ty(look(whole).ty, 0)),
+    },
+  )
 );
 
 # `whole`, an array of `count`, with `value` at `at`, where `at` is in it.
-replaced_value (whole: Value, at: Value, value: Value, count: usize) Value = select_value(
-  is_in(at, count),
-  node(Op.Replaced, array.span([whole, last_in(at, count), value]), look(whole).ty),
-  whole,
+replaced_value (whole: Value, at: Value, value: Value, count: usize) Value = (
+  place = place_in(at, u32_value(count));
+  select_value(place.inside, node(Op.Replaced, array.span([whole, place.at, value]), look(whole).ty), whole)
 );
+
+# Where an access reads, and whether the place asked for is in what it
+# reads.
+Place = struct { at: Value, inside: Value };
+
+# Where an access at `at` of what holds `count` reads: at `at` where it is
+# in it, and else at 0, which an empty buffer has too.
+place_in (at: Value, count: Value) Place = (
+  inside = applied(Function.Lt, array.span([at, count]), Ty.Scalar { kind = Kind.Bool });
+  Place { at = select_value(inside, at, u32_value(0)), inside = inside }
+);
+
+# What was read at `place`: zero where the place asked for was not in it.
+zero_outside (place: Place, read: Value) Value = select_value(place.inside, read, zero_value(look(read).ty));
 
 # The nodes that some values are made of, each once and after the nodes it
 # is made of; where among them each node's inputs are, and the values.
@@ -219,6 +265,7 @@ shown_ty (ty: Ty) Text = match (ty) {
     size,
   ),
   Ty.Empty => "empty",
+  Ty.State => "state",
   Ty.Unstaged { name } => fmt("unstaged {}", name),
 };
 
@@ -250,6 +297,16 @@ key (op: Op) u64 = match (op) {
   Op.Composite => 7,
   Op.Element => 8,
   Op.Replaced => 9,
+  Op.Entry { stage } => tagged(10, u64(stage)),
+  Op.Arm { side } => tagged(11, u64(side)),
+  Op.Top => 12,
+  Op.Carried => 13,
+  Op.StateOf => 14,
+  Op.Branch => 15,
+  Op.Loop => 16,
+  Op.Load => 17,
+  Op.Read => 18,
+  Op.Store => 19,
 };
 
 # An op's tag, stirred before what it holds is mixed in: `hash.mix(1, 4)`
@@ -320,12 +377,6 @@ is_integer (ty: Ty) bool = match (ty) {
   Ty.Vector { kind } => kind == Kind.I32 or kind == Kind.U32,
   _ => false,
 };
-
-# Whether `at` is a place of an array of `count`; and the place that it is
-# read at, which is.
-is_in (at: Value, count: usize) Value = applied(Function.Lt, array.span([at, u32_value(count)]), Ty.Scalar { kind = Kind.Bool });
-
-last_in (at: Value, count: usize) Value = applied(Function.Min, array.span([at, u32_value(count - 1)]), Ty.Scalar { kind = Kind.U32 });
 
 u32_value (it: usize) Value = node(Op.Constant { bits = u64(it) }, span.empty(), Ty.Scalar { kind = Kind.U32 });
 
@@ -433,6 +484,16 @@ op_text (it: Node) Text = match (it.op) {
   Op.Composite => "composite",
   Op.Element => "element",
   Op.Replaced => "replaced",
+  Op.Entry { stage } => fmt("entry {}", stage),
+  Op.Arm { side } => fmt("arm {}", side),
+  Op.Top => "top",
+  Op.Carried => "carried",
+  Op.StateOf => "state of",
+  Op.Branch => "branch",
+  Op.Loop => "loop",
+  Op.Load => "load",
+  Op.Read => "read",
+  Op.Store => "store",
 };
 
 # `-0` for the `f32` below zero that the runtime writes as `0`.

@@ -56,3 +56,21 @@ volute_error_test(
     error = "missing-implementation",
     deps = [":shader"],
 )
+
+# Regions and effects as text: a loop and a branch, the state each region
+# starts from, and reads, stores and loads checked.
+volute_test(
+    name = "effects_test",
+    src = "effects.volute",
+    out = "effects.out",
+    deps = [":shader"],
+)
+
+# A buffer that the stage writes, indexed without the state, stops the
+# compiler.
+volute_error_test(
+    name = "writable_without_state_test",
+    src = "writable_without_state.volute",
+    error = "missing-implementation",
+    deps = [":shader"],
+)
