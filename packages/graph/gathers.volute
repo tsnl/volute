@@ -1,0 +1,76 @@
+# Numbers read where other numbers say, each place clamped into its axis; a
+# picture shifted; a field of a gather, which reads the field alone; and the
+# least numbers along an axis, with their slopes, and the slope of a place.
+
+import {
+  graph
+  graph { Flow, Tensor }
+  graph.cpu
+  graph.grad { grad }
+  graph.program
+  graph.shape
+  std.math
+  std.result
+  std.span
+  std.text
+}
+
+main () {IO} = (
+  row = graph.constant(array.span([the(f32, 10.0), 20.0, 30.0]), array.span([the(usize, 3)]));
+  # A place past either end reads the nearest number: 4294967295 is -1.
+  at = graph.constant(array.span([the(u32, 0), 2, 3, 4294967295, 7, 1]), array.span([the(usize, 6)]));
+  print(fmt("{}\n", worked(graph.gather(row, span.only(at)))));
+  # A place along each axis, the two stretched to each other.
+  grid = graph.constant(span.build(12, lambda (index: usize) => f32(index)), array.span([the(usize, 3), 4]));
+  rows = graph.constant(array.span([the(u32, 4294967295), 1, 5]), array.span([the(usize, 3), 1]));
+  columns = graph.constant(array.span([the(u32, 2), 0, 9]), array.span([the(usize, 3)]));
+  print(fmt("{}\n", worked(graph.gather(grid, array.span([rows, columns])))));
+  # A record is read whole.
+  pairs = graph.cast(Arr(f32, 2), graph.constant(array.span([the(f32, 1.0), 2.0, 3.0, 4.0, 5.0, 6.0]), array.span([the(usize, 3), 2])));
+  print(fmt("{}\n", worked(graph.cast(f32, graph.gather(pairs, span.only(graph.constant(array.span([the(u32, 2), 0]), array.span([the(usize, 2)]))))))));
+  # From an axis of no places, every number is 0: a fill, found as the graph
+  # is made.
+  nothing = graph.gather(graph.constant(the(Span(f32), span.empty()), array.span([the(usize, 0)])), span.only(at));
+  print(fmt("{}\n{}\n", worked(nothing), program.shown(program.of(span.only(nothing.node)))));
+  # A shift reads one row down and one column left, the edges repeated: one
+  # step, which clamps each place it reads.
+  shifted = graph.shifted(grid, 1, -1);
+  print(fmt("{}\n{}\n", worked(shifted), program.shown(program.of(span.only(shifted.node)))));
+  # A field of the records gathered is a gather of that field, which reads it
+  # alone from the records' buffer, of its own kind.
+  hits = graph.param(Hit, 0, array.span([the(usize, 3)]));
+  near = graph.gather(hits, span.only(graph.constant(array.span([the(u32, 2), 0, 2]), array.span([the(usize, 3)]))));
+  triangles = program.of(array.span([graph.field(u32, near, "triangle").node, (graph.field(f32, near, "u") * 2.0).node]));
+  words = graph.tensor(span.build(12, lambda (index: usize) => if (index % 4 == 3) u32(index) else math.f32_bits(f32(index))), array.span([the(usize, 3), 4]));
+  print(fmt("{}\n{}\n", program.shown(triangles), text.joined(span.map(result.unwrap(cpu.run(triangles, span.only(words))), shown), " ")));
+  # The least along an axis, and of no numbers, the greatest there is.
+  a = graph.constant(array.span([the(f32, 3.0), 1.0, 2.0, 4.0, 6.0, 5.0]), array.span([the(usize, 2), 3]));
+  print(fmt("{} {}\n", worked(graph.min(a, 1)), worked(graph.min_keepdim(a, 0))));
+  print(fmt("{}\n", worked(graph.min(graph.constant(the(Span(f32), span.empty()), array.span([the(usize, 2), 0])), 1))));
+  # The slope of a least number goes to it, shared among those that tie.
+  m = graph.param(f32, 0, array.span([the(usize, 4)]));
+  tied = span.only(graph.tensor(array.span([the(f32, 3.0), 1.0, 1.0, 2.0]), array.span([the(usize, 4)])));
+  print(fmt("{}\n", ran(grad(graph.sum_all(graph.min_keepdim(m, 0)), m), tied)));
+  # A place passes no slope: it is where a number is, not made of one.
+  x = graph.param(f32, 0, array.span([the(usize, 3)]));
+  placed = graph.convert(f32, graph.place(array.span([the(usize, 3)]), 0));
+  ones = span.only(graph.tensor(array.span([the(f32, 1.0), 1.0, 1.0]), array.span([the(usize, 3)])));
+  print(fmt("{}\n", ran(grad(graph.sum_all(placed * x), x), ones)))
+);
+
+Hit = struct { t: f32, u: f32, v: f32, triangle: u32 };
+
+# What `it` is, worked out on the host.
+worked (it: Flow(f32)) Text = ran(it, span.empty());
+
+ran (it: Flow(f32), params: Span(Tensor)) Text = shown(result.unwrap(cpu.run(program.of(span.only(it.node)), params))[0]);
+
+shown (it: Tensor) Text = fmt(
+  "{}:{}",
+  shape.shown(it.dims),
+  match (it.data) {
+    graph.Data.F32 { values } => text.join_span(span.map(values, lambda (number: f32) => fmt(" {}", number))),
+    graph.Data.I32 { values } => text.join_span(span.map(values, lambda (number: i32) => fmt(" {}", number))),
+    graph.Data.U32 { values } => text.join_span(span.map(values, lambda (number: u32) => fmt(" {}", number))),
+  },
+);
