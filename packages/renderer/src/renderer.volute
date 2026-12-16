@@ -11,11 +11,19 @@ export {
   camera,
   camera_numbers,
   constants,
+  records,
   camera_rays,
   hits,
   Surface,
   surfaces,
   albedo_frame,
+  Frame,
+  frame,
+  params_of,
+  Bounce,
+  Incoming,
+  bounced,
+  closest,
   textures,
   operators,
 }
@@ -24,10 +32,11 @@ import {
   bcn
   bvh
   bvh.tracers { Sampling }
+  bvh.walk
   gltf
   gltf { Model, Placed, Alpha, Wrap }
   graph
-  graph { Flow, Custom, Tensor }
+  graph { Flow, Value, Custom, Tensor }
   graph.shape { numel }
   graph.vec
   graph_vulkan
@@ -37,6 +46,9 @@ import {
   graph_vulkan.raster { Draw, Target }
   images
   images { Image }
+  renderer.brdf
+  renderer.brdf { Patch }
+  renderer.random
   renderer.tonemap
   shader
   shader { Rep, State, Scope, Shader, Pixel, Shaded, Fragment, Address, Invocation, Subgroups }
@@ -202,9 +214,9 @@ camera_numbers (it: Camera) Tensor = (
 );
 
 # What a frame's shaders read of a scene, as constants of its graph: a
-# record at each place, its words as `std.reflect` lays it out. A texture's
-# size is the base-2 log of how many texels a unit of uv spans in it, were
-# it square.
+# record at each place, its words as `std.reflect` lays it out, and the
+# tree. A texture's size is the base-2 log of how many texels a unit of uv
+# spans in it, were it square.
 Constants = struct {
   vertices: Flow(Vertex),
   triangles: Flow(Arr(u32, 4)),
@@ -213,6 +225,7 @@ Constants = struct {
   sky: Flow(Arr(f32, 3)),
   opaque: Flow(u32),
   cards: Flow(u32),
+  tree: walk.Tree,
 };
 
 constants (it: Scene) Constants = Constants {
@@ -223,6 +236,7 @@ constants (it: Scene) Constants = Constants {
   sky = records(span.only(it.sky)),
   opaque = graph.constant(it.opaque, span.only(span.len(it.opaque))),
   cards = graph.constant(it.cards, span.only(span.len(it.cards))),
+  tree = walk.constant(it.tree),
 };
 
 # The ray from `camera` through the middle of each pixel of a frame of
@@ -232,14 +246,8 @@ camera_rays (camera: Flow(Camera), settings: Settings) Flow(bvh.Ray) = (
   pixels = array.span([settings.height, settings.width]);
   across = leaning(graph.place(pixels, 1), settings.width) * graph.field(f32, camera, "tan_half_width");
   down = leaning(graph.place(pixels, 0), settings.height) * graph.field(f32, camera, "tan_half_height");
-  direction = vec.normalized(axis_of(camera, "forward") + vec.scaled(axis_of(camera, "right"), across) - vec.scaled(axis_of(camera, "up"), down));
-  graph.pack(
-    bvh.Ray,
-    span.appended(
-      span.appended(vec.parts(axis_of(camera, "position")), span.only(graph.number(the(f32, 0.0)).node)),
-      span.appended(vec.parts(direction), span.only(graph.number(infinity).node)),
-    ),
-  )
+  direction = vec.normalized(vector_of(camera, "forward") + vec.scaled(vector_of(camera, "right"), across) - vec.scaled(vector_of(camera, "up"), down));
+  graph.pack(bvh.Ray, ray_words(vector_of(camera, "position"), direction, graph.number(infinity)))
 );
 
 # The nearest hit of each camera ray of a frame of `settings`, found by
@@ -290,19 +298,77 @@ surfaces (scene: Constants, rays: Flow(bvh.Ray), hits: Flow(bvh.Hit), spread: Fl
 albedo_frame (it: Scene, settings: Settings) Flow(u32) = (
   scene = constants(it);
   camera = graph.param(Camera, 0, span.empty());
-  rays = camera_rays(camera, settings);
-  met = surfaces(scene, rays, hits(scene, camera, graph.place(span.only(span.len(it.spheres)), 0), settings), graph.field(f32, camera, "spread"));
-  tonemap.srgb_words(vec.of(graph.field(Arr(f32, 3), met, "albedo")) + vec.of(graph.field(Arr(f32, 3), met, "emission")))
+  met = first_met(scene, camera, camera_rays(camera, settings), settings);
+  tonemap.srgb_words(vector_of(met, "albedo") + vector_of(met, "emission"))
 );
+
+# A frame of `settings` of the scene from the camera that it is given,
+# param 0, whose number since the last cut, param 1, seeds its paths: the
+# light that the path from each pixel gathers, and the picture of that
+# light, tonemapped.
+Frame = struct { picture: Flow(u32), radiance: Flow(Arr(f32, 3)) };
+
+frame (it: Scene, settings: Settings) Frame = (
+  scene = constants(it);
+  camera = graph.param(Camera, 0, span.empty());
+  rays = camera_rays(camera, settings);
+  light = traced(
+    scene,
+    first_met(scene, camera, rays, settings),
+    Incoming { direction = vector_of(rays, "direction"), throughput = filled(1.0), radiance = filled(0.0) },
+    graph.param(u32, 1, span.empty()),
+    settings.bounces,
+    0,
+  );
+  Frame { picture = tonemap.tonemapped(light, settings.exposure), radiance = vec.packed(light) }
+);
+
+# What frame `frame` is given: the numbers of `camera`, and its own.
+params_of (camera: Camera, frame: usize) Span(Tensor) = array.span([camera_numbers(camera), graph.tensor(span.only(u32(frame)), span.empty())]);
+
+# What a path has after a bounce: the ray that it goes on along, of no
+# length where it has ended, what is left of the light that comes back
+# along it, and the light that it has gathered.
+Bounce = struct { ray: bvh.Ray, throughput: Arr(f32, 3), radiance: Arr(f32, 3) };
+
+# What comes into a bounce: the direction of the ray that met its surface,
+# and what its path had after the bounce before.
+Incoming = struct { direction: vec.Vec3, throughput: vec.Vec3, radiance: vec.Vec3 };
+
+# The `k`th bounce of the paths of frame `frame` that come into `surface`:
+# the light that it gives off gathered, and a direction that the BRDF draws
+# there, toward which the path goes on from just above the surface. From
+# the third bounce, roulette ends some paths and makes the others as much
+# brighter as on average it takes. A path ends where it meets nothing.
+bounced (surface: Flow(Surface), incoming: Incoming, frame: Flow(u32), k: usize) Flow(Bounce) = (
+  pixels = graph.look(surface.node).shape;
+  seed = random.seeds(frame, pixels[0], pixels[1]);
+  drawn = lambda (dimension: usize) => random.uniform(seed, k, dimension);
+  patch = Patch { normal = vector_of(surface, "normal"), geometric = vector_of(surface, "geometric"), albedo = vector_of(surface, "albedo"), metallic = graph.field(f32, surface, "metallic"), roughness = graph.field(f32, surface, "roughness") };
+  sample = brdf.sampled(patch, -incoming.direction, [drawn(0), drawn(1), drawn(2)]);
+  carried = incoming.throughput * sample.weight;
+  throughput = if (k < roulette_from) carried else roulette(carried, drawn(3));
+  position = vector_of(surface, "position");
+  above = position + vec.scaled(patch.geometric, graph.maximum(greatest(magnitudes(position)) * 2e-06, number(0.0001)));
+  going = graph.gt(greatest(throughput), number(0.0));
+  graph.pack(
+    Bounce,
+    span.appended(ray_words(above, sample.direction, graph.select(going, number(infinity), number(0.0))), span.appended(vec.parts(throughput), vec.parts(gathered(incoming, surface)))),
+  )
+);
+
+# The nearest hit of each of `rays` that counts, walked through the scene's
+# tree: one on a card where it keeps its alpha.
+closest (scene: Constants, rays: Flow(bvh.Ray)) Flow(bvh.Hit) = walk.closest(scene.tree, rays, cards, array.span([scene.vertices.node, scene.triangles.node, scene.materials.node]));
 
 # The scene's textures on `gpu`, in the set that its shaders sample.
 textures (gpu: Gpu, pipelines: Pipelines, it: Scene) {IO} Result(Textures, Text) = graph_vulkan.textures(gpu, pipelines, span.map(it.textures, on_gpu));
 
 # How Vulkan works out the operators of a frame of a scene whose clusters
 # and cards are of `sides`, which sample its `textures`.
-operators (sides: Sides, textures: Textures) Span(Operator) = span.map(
-  array.span([hits_operator(sides), surfaces_operator]),
-  lambda (it: Operator) => graph_vulkan.sampling(textures, it),
+operators (sides: Sides, textures: Textures) Span(Operator) = span.appended(
+  span.map(array.span([hits_operator(sides), surfaces_operator]), lambda (it: Operator) => graph_vulkan.sampling(textures, it)),
+  walk.operators(cards, textures),
 );
 
 #
@@ -560,9 +626,6 @@ view_projection_of (eye: Vec3, x: Vec3, y: Vec3, forward: Vec3) Arr(f32, 16) = [
 # -1 at its start to 1 at its end.
 leaning (place: Flow(u32), extent: usize) Flow(f32) = (graph.convert(f32, place) + 0.5) / f32(extent) * 2.0 - 1.0;
 
-# The field `name` of `camera`, a point or a direction.
-axis_of (camera: Flow(Camera), name: Text) vec.Vec3 = vec.of(graph.field(Arr(f32, 3), camera, name));
-
 infinity = the(f32, 1.0 / 0.0);
 
 #
@@ -805,8 +868,83 @@ material_at (surface: Rep(Surface), material: Rep(Material), base: Rep(Arr(f32, 
 rgb (it: Rep(Arr(f32, 4))) Rep(Arr(f32, 3)) = array_of(3, span.build(3, lambda (at: usize) => it[at]));
 
 #
+# Paths
+#
+# What the camera's `rays` meet first: their hits drawn, the clusters in the
+# order of the tree's leaves, and their surfaces at the camera's spread.
+first_met (scene: Constants, camera: Flow(Camera), rays: Flow(bvh.Ray), settings: Settings) Flow(Surface) = surfaces(
+  scene,
+  rays,
+  hits(scene, camera, graph.place(span.only(numel(graph.look(scene.opaque.node).shape) / cluster_size), 0), settings),
+  graph.field(f32, camera, "spread"),
+);
+
+# The light that comes back along the paths that meet `surface`: what it
+# gives off, and what the bounces from the `k`th to the last gather. A
+# bounce's ray is walked through the tree, and its surface read at the
+# first level of each texture.
+traced (scene: Constants, surface: Flow(Surface), incoming: Incoming, frame: Flow(u32), bounces: usize, k: usize) vec.Vec3 =
+  if (k == bounces)
+    gathered(incoming, surface)
+  else (
+    path = bounced(surface, incoming, frame, k);
+    rays = graph.field(bvh.Ray, path, "ray");
+    after = Incoming { direction = vector_of(rays, "direction"), throughput = vector_of(path, "throughput"), radiance = vector_of(path, "radiance") };
+    traced(scene, surfaces(scene, rays, closest(scene, rays), number(0.0)), after, frame, bounces, k + 1)
+  );
+
+# What a path has gathered once it meets `surface`: what it had, and the
+# light that the surface gives off times its throughput.
+gathered (incoming: Incoming, surface: Flow(Surface)) vec.Vec3 = incoming.radiance + incoming.throughput * vector_of(surface, "emission");
+
+# The bounce from which roulette ends paths.
+roulette_from = the(usize, 2);
+
+# `throughput` of a path that goes on where `drawn` is below its chance,
+# its greatest part between 5% and 95%, divided by that chance; and nothing
+# where it ends.
+roulette (throughput: vec.Vec3, drawn: Flow(f32)) vec.Vec3 = (
+  chance = graph.maximum(graph.minimum(greatest(throughput), number(0.95)), number(0.05));
+  vec.scaled(throughput, graph.select(graph.lt(drawn, chance), number(1.0) / chance, number(0.0)))
+);
+
+# The words of rays from `origin` along `direction`, which meet what is
+# from 0 to `t_max` along them.
+ray_words (origin: vec.Vec3, direction: vec.Vec3, t_max: Flow(f32)) Span(Value) = span.appended(
+  span.appended(vec.parts(origin), span.only(number(0.0).node)),
+  span.appended(vec.parts(direction), span.only(t_max.node)),
+);
+
+greatest (it: vec.Vec3) Flow(f32) = graph.maximum(it.x, graph.maximum(it.y, it.z));
+
+magnitudes (it: vec.Vec3) vec.Vec3 = vec.Vec3 { x = graph.abs(it.x), y = graph.abs(it.y), z = graph.abs(it.z) };
+
+filled (it: f32) vec.Vec3 = vec.Vec3 { x = number(it), y = number(it), z = number(it) };
+
+number (it: f32) Flow(f32) = graph.number(it);
+
+#
+# The cards' cutout
+#
+# Where a hit on a card does not count: where its material does not keep
+# it at its uv, its base colour sampled at the first level. It reads the
+# words of the scene's vertices, triangles and materials.
+cards = walk.Cutout { name = "cards", cut = cut_from_card };
+
+cut_from_card (hit: Rep(bvh.Hit), inputs: Span(Rep(Address(u32)))) {s: Sampling, Scope} Rep(bool) = (
+  vertices = as_records(Vertex, inputs[0]);
+  triangle = as_records(Arr(u32, 4), inputs[1])[field(hit, "triangle")];
+  uv = lambda (corner: usize) => field(vertices[triangle[corner]], "uv");
+  !opaque_at(as_records(Material, inputs[2])[triangle[3]], weighted(uv(0), uv(1), uv(2), field(hit, "u"), field(hit, "v")))
+);
+
+#
 # Records
 #
+# The field `name` of each record of `it`, three numbers: a point, a
+# direction or a colour.
+vector_of [T: Type] (it: Flow(T), name: Text) vec.Vec3 = vec.of(graph.field(Arr(f32, 3), it, name));
+
 # `items` as a constant of a `T` at each place, the words of each as
 # `std.reflect` lays it out.
 records [T: Type] (items: Span(T)) Flow(T) = (

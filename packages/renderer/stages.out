@@ -18,3 +18,7 @@ of bounce 3, dimension 2: 1758971 10854764 7005496 11175894 7780625 5114160 1167
 tonemapped: (0, 0, 0), (111, 162, 197), (57, 26, 2), (240, 240, 240), (253, 209, 182), (255, 248, 248), (237, 246, 254), (0, 0, 0)
 exposed 4 times as long: (150, 205, 245)
 each opaque: true
+a bounce at a hit: what the surface gives off, gathered: true
+  the throughput times the BRDF's weight, toward its sample from just above the surface: true
+at a miss: the sky gathered, and the path ended: true
+the third bounce: a path goes on where its number is below its chance, its throughput's greatest part from 0.05 to 0.95, divided by it: true

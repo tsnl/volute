@@ -8,8 +8,9 @@ filegroup(
 
 # The renderer of doc/renderer.md: so far, a model's scene, as the words that
 # its shaders read, its camera and the camera's rays, the hits of those rays
-# and the surfaces there, which a GPU works out, and a frame of their albedo;
-# and random numbers, the BRDF and its sampling, and tonemapping.
+# and the surfaces there, which a GPU works out, a frame of their albedo, and
+# frames of paths traced from them; and random numbers, the BRDF and its
+# sampling, and tonemapping.
 volute_library(
     name = "renderer",
     srcs = glob(["src/**/*.volute"]),
@@ -35,23 +36,24 @@ APP_DEPS = [
     "//packages/images",
 ]
 
-# The renderer's app: `frames SCENE PICTURE [WIDTH HEIGHT]` draws a frame of
-# a glTF scene on a GPU and writes it as a PNG.
+# The renderer's app: `frames SCENE COUNT [WIDTH HEIGHT]` path traces frames
+# of a glTF scene on a GPU, two in flight, and writes each as a PNG.
 volute_binary(
     name = "frames",
     src = "app/frames.volute",
     deps = APP_DEPS,
 )
 
-# The app draws BoxTextured at 64 by 64 into BoxTextured.png, which shows the
-# sky in its corner and the logo's colours on the box's front.
+# The app draws two frames of BoxTextured at 64 by 64, frame_000.png and
+# frame_001.png; the second shows the sky in its corner and the logo's
+# colours on the box's front.
 volute_test(
     name = "frames_test",
     src = "app/frames.volute",
     out = "app/frames.out",
     args = [
         "$(rootpath //packages/gltf:models/BoxTextured/BoxTextured.gltf)",
-        "BoxTextured.png",
+        "2",
         "64",
         "64",
     ],
@@ -93,6 +95,20 @@ volute_test(
     ],
 )
 
+# The program of a frame: its passes, two for each bounce and two more, its
+# kernels, params, states and outputs, of a scene of no cards and of one of
+# no clusters.
+volute_test(
+    name = "frame_test",
+    src = "frame.volute",
+    out = "frame.out",
+    deps = [
+        ":renderer",
+        "//packages/gltf",
+        "//packages/graph",
+    ],
+)
+
 # Directions drawn by their cosine are above their normals, distributed by
 # their cosine, and weigh Lambert's albedo.
 volute_test(
@@ -122,22 +138,27 @@ volute_test(
 # triangles, a card's holes showing what is behind them, single-sided
 # triangles culled from behind, and scenes without cards and of cards
 # alone, each as the host's walk of the tree finds it. SPIRV-Tools finds
-# every module valid.
-volute_test(
-    name = "hits_test",
-    src = "hits.volute",
-    out = "hits.out",
-    tags = ["manual", "gpu"],
-    deps = [
-        ":renderer",
-        "//packages/bvh",
-        "//packages/gltf",
-        "//packages/graph",
-        "//packages/graph_vulkan",
-        "//packages/images",
-        "//packages/spirv_check",
-    ],
-)
+# every module valid. `agreement_test`: the walk of the tree on the GPU, the
+# cards' holes cut, meets what is drawn at 99% of the pixels or more.
+[
+    volute_test(
+        name = name + "_test",
+        src = "hits.volute",
+        out = name + ".out",
+        entry = entry,
+        tags = ["manual", "gpu"],
+        deps = [
+            ":renderer",
+            "//packages/bvh",
+            "//packages/gltf",
+            "//packages/graph",
+            "//packages/graph_vulkan",
+            "//packages/images",
+            "//packages/spirv_check",
+        ],
+    )
+    for name, entry in [("hits", "main"), ("agreement", "agreement")]
+]
 
 # The surfaces that a frame's rays meet at the hits a GPU draws, each as the
 # host works it out: where it is, its normals, turned toward the ray, leaned
@@ -161,3 +182,29 @@ volute_test(
         "//packages/spirv_check",
     ],
 )
+
+# Paths traced on a GPU, two frames in flight: a quad that gives off light
+# under a black sky, exactly; a white quad under a white sky, as bright as
+# the host's paths; and the Cornell box, finite, as bright in one half of
+# its frames as in the other, its walls coloured, and the same frames one at
+# a time. models/cornell.py writes models/cornell.gltf. SPIRV-Tools finds
+# every module valid.
+[
+    volute_test(
+        name = entry + "_test",
+        src = "paths.volute",
+        out = entry + ".out",
+        args = ["$(rootpath models/cornell.gltf)"] if entry == "cornell" else [],
+        data = ["models/cornell.gltf"] if entry == "cornell" else [],
+        entry = entry,
+        tags = ["manual", "gpu"],
+        deps = [
+            ":renderer",
+            "//packages/gltf",
+            "//packages/graph",
+            "//packages/graph_vulkan",
+            "//packages/spirv_check",
+        ],
+    )
+    for entry in ["emissive", "furnace", "cornell"]
+]

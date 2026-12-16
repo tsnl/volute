@@ -16,7 +16,8 @@ Common commands:
     and `examples`): `bazelisk test //...`
 -   **Test native programs optimized:** `bazelisk test -c opt //tests/programs/... //examples/...`
 -   **Run an example or package binary:** `bazelisk run //examples:hello_world`, `bazelisk run //packages/graph:demo`,
-    `bazelisk run -c opt //packages/renderer:frames -- SCENE.gltf PICTURE.png [WIDTH HEIGHT]` (a GPU, absolute paths)
+    `bazelisk run -c opt //packages/renderer:frames -- SCENE.gltf COUNT [WIDTH HEIGHT]` (a GPU, an absolute path;
+    it writes `frame_000.png` and on where it runs)
 -   **Run the compiler CLI directly** (writes `OUT.ast`, `OUT.ll`, `OUT_ffi.c`, `OUT.h`):
     `bazelisk run //src/volute:volutec -- compile FILE.volute -o OUT [--entry NAME] [--target TRIPLE] [--dependency PKG] [--package NAME ROOT [DEP ...]]`
 -   **Format Volute files directly:** `bazelisk run //src/volute:volutec -- format [--check] [PATHS...]`
@@ -162,15 +163,18 @@ library (the prelude and `std`), and the packages listed in its `deps`:
 -   `packages/gltf` (`//packages/gltf`, sample models under `models/`) — reads a glTF or GLB file, over `json` and
     `images`, into the triangles, materials, textures and cameras that its default scene places in the world, with
     transforms in `gltf.space`.
--   `packages/renderer` (`//packages/renderer`, design in `doc/renderer.md`, GPU tests `hits_test`, `surfaces_test`
-    and `frames_test`) — the renderer, so far a model's scene, the words its shaders read (vertices, triangles,
-    materials, the `bvh` tree, clusters and cards, and textures in BCn with their mip levels, over `gltf`, `images`
-    and `bcn`), its camera and the camera's rays as values of `graph`, their nearest hits drawn on Vulkan by
-    `graph_vulkan.raster`, the opaque triangles and then the cards, whose pixels below their cutoff are not drawn,
-    the surfaces there, worked out by a pass that samples textures at the level a ray's cone covers and bends
-    normals by normal maps, and a frame of their albedo; random numbers by PCG hashes (`renderer.random`), the BRDF
-    and its sampling (`renderer.brdf`) and tonemapping (`renderer.tonemap`), as values of `graph`; and the app
-    `frames` (`app/frames.volute`), which draws that frame of a glTF scene into a PNG.
+-   `packages/renderer` (`//packages/renderer`, design in `doc/renderer.md`, the Cornell box in `models/cornell.gltf`,
+    written by `models/cornell.py`, GPU tests `hits_test`, `agreement_test`, `surfaces_test`, `emissive_test`,
+    `furnace_test`, `cornell_test` and `frames_test`) — the renderer, so far a model's scene, the words its shaders
+    read (vertices, triangles, materials, the `bvh` tree, clusters and cards, and textures in BCn with their mip
+    levels, over `gltf`, `images` and `bcn`), its camera and the camera's rays as values of `graph`, their nearest
+    hits drawn on Vulkan by `graph_vulkan.raster`, the opaque triangles and then the cards, whose pixels below their
+    cutoff are not drawn, the surfaces there, worked out by a pass that samples textures at the level a ray's cone
+    covers and bends normals by normal maps, a frame of their albedo, and frames of paths traced from them, each
+    bounce a kernel of `graph` and the walk of the tree with the cards' cutout; random numbers by PCG hashes
+    (`renderer.random`), the BRDF and its sampling (`renderer.brdf`) and tonemapping (`renderer.tonemap`), as
+    values of `graph`; and the app `frames` (`app/frames.volute`), which path traces frames of a glTF scene, two in
+    flight, into PNGs.
 -   `packages/vulkan` (`//packages/vulkan`, docs in `doc/vulkan.md`) — Vulkan C API bindings generated from Khronos
     `vk.xml` by a Volute program (`generate.volute`, driven by `generate.py` via `//packages/vulkan:generate`), C
     bridge (`bridge.c`, `bridge.h`, generated `commands.c` over `@volk` and `@vulkan_headers`), driverless registry

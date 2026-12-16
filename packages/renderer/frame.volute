@@ -1,0 +1,113 @@
+# The program of a frame, as `graph.program` lowers it: 2B + 2 passes, the
+# hits, the surfaces that the camera's rays and each bounce's meet, and the
+# walk of each bounce; its kernels; its params, a camera and the frame's
+# number; no states; and its picture and its light. Of a triangle that is no
+# card, so of no cards, at 2 and 4 bounces, and of a card alone, so of no
+# clusters.
+
+import {
+  gltf
+  gltf { Model, Placed, Alpha }
+  graph { Kind }
+  graph.program
+  graph.program { Program, Buffer, Step, Source, View }
+  renderer
+  renderer { Settings }
+  std.span
+  std.text
+}
+
+main () {IO} = (
+  span.each(
+    array.span([Shown { what = "no cards", alpha = Alpha.Opaque, bounces = 2 }, Shown { what = "no cards", alpha = Alpha.Opaque, bounces = 4 }, Shown { what = "no clusters", alpha = Alpha.Mask { cutoff = 0.5 }, bounces = 2 }]),
+    lambda (it: Shown) {IO} => (
+      settings = Settings { width = 8, height = 4, bounces = it.bounces, exposure = 1.0 };
+      frame = renderer.frame(renderer.scene(triangle_of(it.alpha), [0.0, 0.0, 0.0]), settings);
+      print(fmt("{}, {} bounces\n", it.what, it.bounces));
+      print(fmt("{}\n", described(program.of(array.span([frame.picture.node, frame.radiance.node])))))
+    ),
+  )
+);
+
+Shown = struct { what: Text, alpha: Alpha, bounces: usize };
+
+# Its steps, buffers and outputs.
+described (it: Program) Text = (
+  passes = span.fold(
+    it.steps,
+    the(Span(Text), span.empty()),
+    lambda (so_far: Span(Text), step: Step) => match (step) {
+      Step.Custom { op } => span.appended(so_far, span.only(op.name)),
+      _ => so_far,
+    },
+  );
+  named = lambda (name: Text) => fmt("{} {}", name, span.fold(passes, the(usize, 0), lambda (so_far: usize, it: Text) => if (it == name) so_far + 1 else so_far));
+  params = span.fold(
+    it.buffers,
+    the(Span(Text), span.empty()),
+    lambda (so_far: Span(Text), buffer: Buffer) => match (buffer.source) {
+      Source.Param { slot } => span.appended(so_far, span.only(fmt("{} of {} {}", slot, buffer.count, kind_name(buffer.kind)))),
+      _ => so_far,
+    },
+  );
+  states = span.fold(
+    it.buffers,
+    the(usize, 0),
+    lambda (so_far: usize, buffer: Buffer) => match (buffer.source) {
+      Source.State => so_far + 1,
+      _ => so_far,
+    },
+  );
+  text.joined(
+    array.span(
+      [
+        fmt("  {} passes: {}", span.len(passes), text.joined(span.map(array.span(["renderer.hits", "renderer.surfaces", "bvh.closest.cards"]), named), ", ")),
+        fmt("  {} kernels", span.len(it.steps) - span.len(passes)),
+        fmt("  params: {}", text.joined(params, ", ")),
+        fmt("  {} states", states),
+        fmt("  outputs: {}", text.joined(span.map(it.outputs, shape_of), ", ")),
+      ],
+    ),
+    "\n",
+  )
+);
+
+shape_of (view: View) Text = fmt("{} of {}", text.joined(span.map(view.dims, lambda (dim: usize) => fmt("{}", dim)), " by "), kind_name(view.kind));
+
+kind_name (kind: Kind) Text = match (kind) {
+  Kind.F32 => "f32",
+  Kind.I32 => "i32",
+  Kind.U32 => "u32",
+};
+
+# A model of one triangle, of a material of `alpha`.
+triangle_of (alpha: Alpha) Model = Model {
+  placed = span.only(
+    Placed {
+      positions = array.span([the(f32, 0.0), 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
+      normals = span.build(9, lambda (at: usize) => if (at % 3 == 2) the(f32, 1.0) else 0.0),
+      tangents = span.build(12, lambda (at: usize) => if (at % 4 == 0 or at % 4 == 3) the(f32, 1.0) else 0.0),
+      uvs = span.alloc(6, the(f32, 0.0)),
+      indices = array.span([the(u32, 0), 1, 2]),
+      material = 0,
+    },
+  ),
+  materials = span.only(
+    gltf.Material {
+      base_color = [1.0, 1.0, 1.0, 1.0],
+      metallic = 0.0,
+      roughness = 1.0,
+      emissive = [0.0, 0.0, 0.0],
+      normal_scale = 1.0,
+      alpha = alpha,
+      double_sided = false,
+      base_color_texture = Option(usize).None,
+      metallic_roughness_texture = Option(usize).None,
+      normal_texture = Option(usize).None,
+      emissive_texture = Option(usize).None,
+    },
+  ),
+  textures = span.empty(),
+  images = span.empty(),
+  cameras = span.empty(),
+};
