@@ -1,4 +1,4 @@
-export { Given, pushed_words, input_of, kernel }
+export { Given, pushed_words, buffer_of, input_of, kernel }
 
 import {
   graph { fold_of }

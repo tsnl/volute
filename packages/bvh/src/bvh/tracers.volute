@@ -2,7 +2,7 @@
 # so far the walk of a tree in a compute shader, one invocation a ray, as
 # the host walks of `bvh` walk it.
 
-export { Sampling, Nodes, Shading, Tracer, trace, with_walk }
+export { Sampling, Nodes, Shading, trace, with_walk, unmet }
 
 import {
   bvh { Slot, Triangle, Ray, Hit, tested, single_sided, none, widened }
@@ -46,6 +46,9 @@ with_walk [P: Type, A: Type, E: Type] (nodes: Rep(Nodes), shading: Shading(P), a
   action()
 );
 
+# The miss of `ray`, at its `t_max`.
+unmet (ray: Rep(Ray)) Rep(Hit) = hit_of(field(ray, "t_max"), constant(the(f32, 0.0)), constant(the(f32, 0.0)), constant(none));
+
 #
 # The walk
 #
@@ -86,7 +89,7 @@ stacked = the(usize, 64);
 # The nearest hit that counts under the root, node 0.
 from_root [P: Type] (walk: Walk(P), state: State) {Sampling, Scope} After(Hit) = (
   stack = array_of(stacked, span.build(stacked, lambda (at: usize) => constant(if (at == 0) the(u32, 0) else none)));
-  start = with(with(with(zero(Walking), "stack", stack), "nearest", unmet(walk.aim.ray)), "visited", constant(the(u32, 0)));
+  start = with(with(zero(Walking), "stack", stack), "nearest", unmet(walk.aim.ray));
   done = loop(state, start, lambda (inside: State, at: Rep(Walking)) => node_visited(walk, inside, at));
   after(done.state, field(done.value, "nearest"))
 );
@@ -157,7 +160,7 @@ leaves_tested [P: Type] (walk: Walk(P), state: State, nearest: Rep(Hit), near: S
   state,
   ne(leaf_count(near) + leaf_count(far), the(u32, 0)),
   lambda (inside: State) => (
-    start = with(with(zero(Leafing), "at", constant(the(u32, 0))), "nearest", nearest);
+    start = with(zero(Leafing), "nearest", nearest);
     tested = loop(inside, start, lambda (step: State, it: Rep(Leafing)) => triangle_tested(walk, near, far, step, it));
     after(tested.state, field(tested.value, "nearest"))
   ),
@@ -257,8 +260,6 @@ sheared (aim: Aim, corner: Rep(Arr(f32, 3))) Arr(Rep(f32), 3) = (
 is_mixed (a: Rep(f32), b: Rep(f32), c: Rep(f32)) Rep(bool) = (lt(a, the(f32, 0.0)) | lt(b, the(f32, 0.0)) | lt(c, the(f32, 0.0))) & (gt(a, the(f32, 0.0)) | gt(b, the(f32, 0.0)) | gt(c, the(f32, 0.0)));
 
 hit_of (t: Rep(f32), u: Rep(f32), v: Rep(f32), triangle: Rep(u32)) Rep(Hit) = with(with(with(with(zero(Hit), "t", t), "u", u), "v", v), "triangle", triangle);
-
-unmet (ray: Rep(Ray)) Rep(Hit) = hit_of(field(ray, "t_max"), constant(the(f32, 0.0)), constant(the(f32, 0.0)), constant(none));
 
 # Where a ray is in a box: from `enter` to `leave` along it, and nowhere
 # where `enter` is past `leave`.

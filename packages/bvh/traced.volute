@@ -5,8 +5,9 @@
 # GPU. It leaves out two of `traversed_test`'s: rays nudged off the axes by
 # a denormal, which a GPU may flush to 0, and rays from seeded places at the
 # box's edges, where a GPU that divides otherwise than the host, as the 5090
-# does, meets the other triangle of an edge. `cutout` cuts holes in tested triangles by the words of an input and
-# by the alpha of their textures. Every module is valid to SPIRV-Tools.
+# does, meets the other triangle of an edge. `cutout` cuts holes in tested
+# triangles by the words of an input and by the alpha of their textures.
+# Every module is valid to SPIRV-Tools.
 
 import {
   bvh { Ray, Hit, Built, Cut, tested, single_sided, none, built, closest_here, occluded_here }
