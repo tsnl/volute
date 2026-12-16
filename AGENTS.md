@@ -123,11 +123,12 @@ library (the prelude and `std`), and the packages listed in its `deps`:
 
 -   `packages/xml` (`//packages/xml`) — pure Volute XML parser.
 -   `packages/graph` (`//packages/graph`, demo `//packages/graph:demo`, tests `carried_test`, `elements_test`,
-    `kernels_test`, `numbers_test` and `slopes_test`, docs in `doc/graph.md`) — values of `f32`s, `i32`s and `u32`s
-    that a program works out when it runs, as a graph: lowered to a program by `graph.program`, a value a buffer only
-    where something reads it as one, each step's element a value of `shader` over the table of functions of
-    `shader.functions`, and states that a run carries to the next; run on the host by `graph.cpu` through
-    `shader.evaluated`, with slopes in `graph.grad`, shapes in `graph.shape`, and vectors of flows in `graph.vec`.
+    `gathers_test`, `gathered_slope_test`, `kernels_test`, `numbers_test` and `slopes_test`, docs in `doc/graph.md`) —
+    values of `f32`s, `i32`s and `u32`s that a program works out when it runs, as a graph: lowered to a program by
+    `graph.program`, a value a buffer only where something reads it as one, each step's element a value of `shader`
+    over the table of functions of `shader.functions`, and states that a run carries to the next; run on the host by
+    `graph.cpu` through `shader.evaluated`, with slopes in `graph.grad`, shapes in `graph.shape`, and vectors of flows
+    in `graph.vec`.
 -   `packages/graph_vulkan` (`//packages/graph_vulkan`, GPU tests `features_test`, `frames_test`, `numbers_test`,
     `pass_test`, `picture_test` and `textures_test`, which check every module they make with `spirv_check`) — a program
     of `graph` run on Vulkan a frame after another, several in flight, its steps recorded once and each flight with
