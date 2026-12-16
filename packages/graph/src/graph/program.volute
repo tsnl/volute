@@ -1,4 +1,4 @@
-export { Program, Buffer, Source, Carried, View, Step, Folding, of, carrying, starts, initial, outputs_from, word_at, stored, shown }
+export { Program, Buffer, Source, Carried, View, Step, Folding, of, carrying, starts, start_of, initial, outputs_from, word_at, stored, shown }
 
 import {
   graph { Value, Node, Op, Folder, Custom, Kind, Data, Tensor, Carry, look, fold_of, length, kind_of, words_of, data_of, shader_kind }
@@ -86,20 +86,18 @@ carrying (outputs: Span(Value), carried: Span(Carry)) Program = (
   }
 );
 
-# The words of each buffer before any step: those of a param, the tensor of
-# its slot in `params`, of a state, the one of its slot in `state`, and of a
-# constant, and none yet of one that a step fills.
-starts (program: Program, params: Span(Tensor), state: Span(Tensor)) Result(Span(Span(u32)), Text) = result.all(
-  span.map(
-    program.buffers,
-    lambda (buffer: Buffer) Result(Span(u32), Text) => match (buffer.source) {
-      Source.Param { slot } => given_words(params, slot, buffer, "params"),
-      Source.State { slot } => given_words(state, slot, buffer, "states"),
-      Source.Const { values } => Result(Span(u32), Text).Ok { value = words_of(values) },
-      Source.Made => Result(Span(u32), Text).Ok { value = span.empty() },
-    },
-  ),
-);
+# The words of each buffer before any step.
+starts (program: Program, params: Span(Tensor), state: Span(Tensor)) Result(Span(Span(u32)), Text) = result.all(span.map(program.buffers, lambda (buffer: Buffer) => start_of(buffer, params, state)));
+
+# The words of `buffer` before any step: a param's, the tensor of its slot in
+# `params`, a state's, the one of its slot in `state`, and a constant's, and
+# none yet of one that a step fills.
+start_of (buffer: Buffer, params: Span(Tensor), state: Span(Tensor)) Result(Span(u32), Text) = match (buffer.source) {
+  Source.Param { slot } => given_words(params, slot, buffer, "params"),
+  Source.State { slot } => given_words(state, slot, buffer, "states"),
+  Source.Const { values } => Result(Span(u32), Text).Ok { value = words_of(values) },
+  Source.Made => Result(Span(u32), Text).Ok { value = span.empty() },
+};
 
 # The words of the `slot`th of `tensors`, which `buffer` starts with: an
 # error where there is no such tensor of its kind and size.

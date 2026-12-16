@@ -1,0 +1,108 @@
+# Frames in flight: three at a time, each given its params and carrying its
+# states to the next, give what the host does, a run after another, and
+# SPIRV-Tools finds every module of their pipelines valid.
+
+import {
+  graph
+  graph { Data, Tensor }
+  graph.cpu
+  graph.program
+  graph.program { Program }
+  graph.shape
+  graph_vulkan
+  graph_vulkan { Frames, Pipelines }
+  spirv_check { spirv_check }
+  std.result
+  std.span
+  std.text
+}
+
+main () {IO} = (
+  gpu = graph_vulkan.open();
+  # A count of frames, and the sum of what each frame is given, which a frame
+  # gives with what it is given; and two states of `u32`s that swap, one
+  # raised by one as it does.
+  three = array.span([the(usize, 3)]);
+  count = graph.state(f32, 0, span.empty());
+  total = graph.state(f32, 1, three);
+  given = graph.param(f32, 0, three);
+  summed = total + given;
+  first = graph.state(u32, 2, span.empty());
+  second = graph.state(u32, 3, span.empty());
+  lowered = program.carrying(
+    array.span([count.node, summed.node, given.node, first.node, second.node]),
+    array.span(
+      [
+        graph.carry(count, count + 1.0),
+        graph.carry(total, summed),
+        graph.carry(first, second),
+        graph.carry(second, first + graph.number(the(u32, 1))),
+      ],
+    ),
+  );
+  params = span.build(8, lambda (frame: usize) => span.only(graph.tensor(array.span([f32(frame), 10.0 * f32(frame), 100.0]), three)));
+  here = on_host(lowered, params, program.initial(lowered), 0);
+  compiled = result.unwrap(graph_vulkan.compile(gpu, result.unwrap(graph_vulkan.pipelines(gpu)), lowered, span.empty()));
+  frames = graph_vulkan.frames(compiled, 3);
+  there = in_flight(frames, span.subspan(params, 0, 7));
+  span.each(
+    span.build(7, lambda (frame: usize) => frame),
+    lambda (frame: usize) {IO} => print(fmt("frame {}: {} {}\n", frame, text.joined(span.map(there[frame], shown), " | "), there[frame] == here[frame])),
+  );
+  # A frame given params of another size is not run, and its flight runs the
+  # next frame all the same.
+  print(fmt("{}\n", why_not(graph_vulkan.submit(frames, 7, span.empty()))));
+  result.unwrap(graph_vulkan.submit(frames, 7, params[7]));
+  last = graph_vulkan.outputs(frames, 7);
+  print(fmt("frame 7: {} {}\n", text.joined(span.map(last, shown), " | "), last == here[7]));
+  checked(compiled.pipelines)
+);
+
+# What each frame gives on the GPU. A frame is read back once the two after
+# it are submitted, and before the third after it is, which uses its flight.
+in_flight (frames: Frames, params: Span(Span(Tensor))) {IO} Span(Span(Tensor)) = (
+  count = span.len(params);
+  read = span.build(
+    count + 2,
+    lambda (step: usize) {IO} => (
+      if (step < count) result.unwrap(graph_vulkan.submit(frames, step, params[step])) else ();
+      if (step >= 2) graph_vulkan.outputs(frames, step - 2) else span.empty()
+    ),
+  );
+  span.subspan(read, 2, count)
+);
+
+# What each run gives on the host, from `frame` on, each given the state that
+# the run before it left.
+on_host (lowered: Program, params: Span(Span(Tensor)), state: Span(Tensor), frame: usize) Span(Span(Tensor)) =
+  if (frame >= span.len(params))
+    span.empty()
+  else (
+    ran = result.unwrap(cpu.run_after(lowered, params[frame], state));
+    span.appended(span.only(ran.outputs), on_host(lowered, params, ran.state, frame + 1))
+  );
+
+shown (it: Tensor) Text = fmt(
+  "{}:{}",
+  shape.shown(it.dims),
+  match (it.data) {
+    Data.F32 { values } => text.join_span(span.map(values, lambda (number: f32) => fmt(" {}", number))),
+    Data.I32 { values } => text.join_span(span.map(values, lambda (number: i32) => fmt(" {}", number))),
+    Data.U32 { values } => text.join_span(span.map(values, lambda (number: u32) => fmt(" {}", number))),
+  },
+);
+
+why_not [T: Type] (made: Result(T, Text)) Text = match (made) {
+  Result(T, Text).Ok => "ran all the same",
+  Result(T, Text).Err { error } => error,
+};
+
+# What SPIRV-Tools finds wrong with each module that `pipelines` has made,
+# and nothing where it finds every one valid.
+checked (pipelines: Pipelines) {IO} unit = span.each(
+  graph_vulkan.modules(pipelines),
+  lambda (words: Span(u32)) {IO} => match (spirv_check(words)) {
+    Result(unit, Text).Ok => (),
+    Result(unit, Text).Err { error } => print(fmt("{}\n", error)),
+  },
+);
