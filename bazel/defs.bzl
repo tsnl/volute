@@ -61,9 +61,10 @@ def volute_test(name, src, out = None, entry = "main", deps = [], data = [], arg
         it, the program must fail: trap or exit non-zero.
       entry: the function the program runs.
       deps: as `volute_binary`'s.
-      data: as `volute_binary`'s.
+      data: as `volute_binary`'s, and files the program reads when it runs.
       args: what the program is given after its own name. Bazel splits them as
         it splits a test's `args`, as a shell does: `"'two words'"` is one.
+        `$(rootpath FILE)` names a file of `data`.
       **kwargs: what every test takes, such as `tags`.
     """
     program = name + "_program"
@@ -75,7 +76,7 @@ def volute_test(name, src, out = None, entry = "main", deps = [], data = [], arg
         srcs = [runner],
         main = runner,
         args = ["$(rootpath :%s)" % program, "$(rootpath %s)" % out if out else "--fails"] + args,
-        data = [":" + program] + ([out] if out else []),
+        data = [":" + program] + data + ([out] if out else []),
         **kwargs
     )
 
