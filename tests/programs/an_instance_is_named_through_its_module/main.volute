@@ -1,0 +1,3 @@
+import { sizes }
+
+main () i32 := sizes.twice(20, sizes.next) + sizes.next.size(-1);

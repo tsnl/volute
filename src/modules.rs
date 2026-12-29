@@ -33,16 +33,16 @@ pub fn text_of_file(file: &Path) -> Result<String, String> {
     fs::read_to_string(file).map_err(|error| format!("{}: {error}", file.display()))
 }
 
-/// The path of each module that a file imports.
-pub fn imports(source: &Source) -> Vec<Vec<Node<'_>>> {
+/// The path of each module that a file imports, and the module. With `/` between its names it is one name to the kernel.
+pub fn imports(source: &Source) -> Vec<(Vec<Node<'_>>, String)> {
     let import = source.tree.root_node().child_by_field_name("import");
     let modules = import.map_or(vec![], |import| fields(import, "module"));
-    modules.into_iter().map(path).collect()
-}
-
-/// The module that a file imports by this path. With `/` between its names it is one name to the kernel.
-pub fn imported(source: &Source, path: &[Node]) -> String {
-    [vec![GIVEN], source.texts_of(path)].concat().join("/")
+    let paths = modules.into_iter().map(path);
+    let imports = paths.map(|path| {
+        let module = [vec![GIVEN], source.texts_of(&path)].concat().join("/");
+        (path, module)
+    });
+    imports.collect()
 }
 
 //
@@ -60,8 +60,7 @@ struct Reader<'p> {
 impl Reader<'_> {
     fn add(&mut self, source: Source) -> Result<(), Diagnostic> {
         self.open.push(source.path.clone());
-        for path in imports(&source) {
-            let module = imported(&source, &path);
+        for (path, module) in imports(&source) {
             let file: PathBuf = source.texts_of(&path).iter().collect();
             let file = self.directory.join(file.with_extension("volute"));
             if let Some(start) = self.open.iter().position(|it| *it == file) {
@@ -87,8 +86,8 @@ impl Reader<'_> {
             let file = file.strip_prefix(self.directory).unwrap();
             format!("`{}`", file.display())
         };
-        let imported: Vec<String> = files[1..].iter().chain(&files[..1]).map(named).collect();
-        let (first, chain) = (named(&files[0]), imported.join(", which imports "));
-        format!("{first} imports {chain}")
+        let chain: Vec<String> = files.iter().chain(&files[..1]).map(named).collect();
+        let (first, imported) = (&chain[0], chain[1..].join(", which imports "));
+        format!("{first} imports {imported}")
     }
 }

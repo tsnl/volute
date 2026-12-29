@@ -1,0 +1,4 @@
+import { points }
+
+known () {_: points.is_known} i32 := 1;
+main () i32 := known() + points.above(points.Point {x := 2});

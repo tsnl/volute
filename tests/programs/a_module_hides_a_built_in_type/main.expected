@@ -1,0 +1,2 @@
+tests/programs/a_module_hides_a_built_in_type/main.volute:3:13: error[type-mismatch]: `Text` is a module: write `Text.name`
+build exit 1

@@ -45,7 +45,7 @@ In the order a program goes through them; `TOUR.md` says more.
 -   `src/modules.rs` — the prelude, the file that the compiler is given, and every module that it reaches by imports,
     each after those that it imports.
 -   `prelude.volute` — what every module may name without a prefix, with the class of each operator and its instances
-    for `i32` and `bool`. It is elaborated before each.
+    for `i32` and `bool`. It is elaborated before all of them.
 -   `src/core.rs` — the elaborator's terms, definitions, and the groups of definitions that reach each other.
 -   `src/value.rs` — what a type, an instance or a statement evaluates to.
 -   `src/eval.rs` — a type, an instance or a statement evaluated, and a value read back as a term. A statement is worked

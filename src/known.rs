@@ -4,7 +4,7 @@ use tree_sitter::Node;
 
 use crate::core::{BUILTIN_TYPES, Builtin, Definition, Definitions, Id, Term, What};
 use crate::eval::{bound, evaluate, fields as field_types, read_back_each, written};
-use crate::modules::{GIVEN, PRELUDE, imported, imports};
+use crate::modules::{GIVEN, PRELUDE, imports};
 use crate::report::Diagnostic;
 use crate::scope::Scope;
 use crate::signature::{Parameter, Signature};
@@ -110,10 +110,8 @@ impl<'s> Known<'s> {
 
 /// The first definition of the file has the number `first`.
 fn names_of(source: &Source, first: usize) -> Result<HashMap<&str, Named>, Diagnostic> {
-    let modules = imports(source).into_iter().map(|path| {
-        let module = Named::Module(imported(source, &path));
-        (path[path.len() - 1], module)
-    });
+    let modules = imports(source).into_iter();
+    let modules = modules.map(|(path, module)| (path[path.len() - 1], Named::Module(module)));
     let items = fields(source.tree.root_node(), "item").into_iter();
     let items = items.zip(first..);
     let items = items.map(|(node, index)| (field(node, "name"), Named::Definition(Id(index))));
@@ -130,10 +128,8 @@ impl<'s> Known<'s> {
     /// The definition that a path names in a file, `area` or `shapes.area`. A file's own names hide the prelude's.
     pub fn named(&self, source: &Source, path: &[Node]) -> Option<Id> {
         match source.texts_of(path)[..] {
-            [name] if self.names[&*source.module].contains_key(name) => {
-                self.definition(&source.module, name)
-            }
-            [name] => self.definition(PRELUDE, name),
+            [name] if self.is_free(source, name) => self.definition(PRELUDE, name),
+            [name] => self.definition(&source.module, name),
             [module, name] => self.definition(self.module(source, module)?, name),
             _ => None,
         }
@@ -163,10 +159,9 @@ impl<'s> Known<'s> {
         }
     }
 
-    /// Whether neither the file nor the prelude has a use of its own for this name.
+    /// Whether the file has no use of its own for this name.
     pub fn is_free(&self, source: &Source, name: &str) -> bool {
-        let mut modules = [&*source.module, PRELUDE].into_iter();
-        modules.all(|module| !self.names[module].contains_key(name))
+        !self.names[&*source.module].contains_key(name)
     }
 
     /// The prelude's own, whatever a program names so.
@@ -303,7 +298,7 @@ impl<'s> Known<'s> {
 
     /// Whether this is written for a type, where it may also be for a fact.
     pub fn says_a_type(&self, node: Node<'s>, scope: &Scope) -> bool {
-        let (mut source, mut node) = (self.source, node);
+        let (mut source, mut node, mut scope) = (self.source, node, Some(scope));
         // One that is only a name of another says what that does. Those in a cycle are reported when they are defined.
         for _ in 0..self.bindings.len() {
             node = unparenthesised(node);
@@ -320,8 +315,7 @@ impl<'s> Known<'s> {
                 return [kind::FN, kind::STRUCT, kind::ENUM].contains(&node.kind());
             }
             let path = path(head);
-            let local = scope.local(source.text_of(path[0]));
-            if let Some((_, ty)) = local.filter(|_| source.module == self.source.module) {
+            if let Some((_, ty)) = scope.and_then(|it| it.local(source.text_of(path[0]))) {
                 return ty == Value::Type;
             }
             let Some(id) = self.named(source, &path) else {
@@ -331,7 +325,7 @@ impl<'s> Known<'s> {
             if function_type(binding).is_some() {
                 return self.gives_a_type(id);
             }
-            source = self.bindings[id.0].source;
+            (source, scope) = (self.bindings[id.0].source, None);
             if let Some(stated) = binding.child_by_field_name("type") {
                 return self.is_type_of_types(source, stated);
             }
@@ -542,8 +536,12 @@ impl<'s> Known<'s> {
     }
 
     pub fn foreign_impl(&self, stated: Node, class: &Value) -> Diagnostic {
+        let its_own = match self.is_of_the_prelude(class.data().0) {
+            true => "the type of an operand",
+            false => "a type that it takes",
+        };
         let message = format!(
-            "an `impl` of `{}` belongs in the module of its class or of a type that it takes",
+            "an `impl` of `{}` belongs in the module of its class or of {its_own}",
             written(self, class)
         );
         self.source.report("foreign-impl", stated, message)
@@ -593,26 +591,22 @@ impl<'s> Known<'s> {
     pub fn unknown_name(&self, path: &[Node]) -> Diagnostic {
         let (source, names) = (self.source, self.source.texts_of(path));
         let is_module = self.module(source, names[0]).is_some();
-        let (id, name, message) = match names[..] {
+        let unknown = |node, message| source.report("unknown-name", node, message);
+        let mismatch = |message| source.report("type-mismatch", path[0], message);
+        match names[..] {
             [module, name] if is_module => {
-                let message = format!("nothing in `{module}` is named `{name}`");
-                ("unknown-name", path[1], message)
+                unknown(path[1], format!("nothing in `{module}` is named `{name}`"))
             }
             [module] if is_module => {
-                let message = format!("`{module}` is a module: write `{module}.name`");
-                ("type-mismatch", path[0], message)
+                mismatch(format!("`{module}` is a module: write `{module}.name`"))
             }
-            ["Type"] => return source.not_yet(path[0]),
-            ["IO"] => {
-                let message = "`IO` is a handler's type, which only `[...]` asks for".to_string();
-                ("type-mismatch", path[0], message)
-            }
-            _ => {
-                let message = format!("nothing here is named `{}`", names.join("."));
-                ("unknown-name", path[0], message)
-            }
-        };
-        source.report(id, name, message)
+            ["Type"] => source.not_yet(path[0]),
+            ["IO"] => mismatch("`IO` is a handler's type, which only `[...]` asks for".to_string()),
+            _ => unknown(
+                path[0],
+                format!("nothing here is named `{}`", names.join(".")),
+            ),
+        }
     }
 
     pub fn takes_no_arguments(&self, call: Node, ty: Node) -> Diagnostic {

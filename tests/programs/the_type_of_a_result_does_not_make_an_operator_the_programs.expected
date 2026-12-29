@@ -1,2 +1,2 @@
-tests/programs/the_type_of_a_result_does_not_make_an_operator_the_programs.volute:2:13: error[foreign-impl]: an `impl` of `Mul(i32, i32, Point)` belongs in the module of its class or of a type that it takes
+tests/programs/the_type_of_a_result_does_not_make_an_operator_the_programs.volute:2:13: error[foreign-impl]: an `impl` of `Mul(i32, i32, Point)` belongs in the module of its class or of the type of an operand
 build exit 1

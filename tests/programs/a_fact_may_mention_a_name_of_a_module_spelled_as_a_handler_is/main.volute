@@ -1,0 +1,4 @@
+import { ports }
+
+below (n: i32) [io: IO] {_: n < ports.io} i32 := n;
+main () [io: IO] i32 := below(2);

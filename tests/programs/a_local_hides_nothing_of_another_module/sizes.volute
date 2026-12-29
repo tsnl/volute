@@ -1,0 +1,2 @@
+Size := {side: i32};
+Square := Size;

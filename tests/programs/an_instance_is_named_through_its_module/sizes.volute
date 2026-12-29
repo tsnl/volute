@@ -1,0 +1,3 @@
+Size (T: Type) Type := {size: Fn (T) i32};
+impl next: Size(i32) := {size (it) := it + 1};
+twice (it: T, by: Size(T)) {T: Type} i32 := by.size(it) + by.size(it);

@@ -1,0 +1,5 @@
+import { sizes, facts }
+
+Unit := {of: i32};
+impl size_unit: sizes.Size(Unit) := {size := facts.small};
+main () i32 := 0;

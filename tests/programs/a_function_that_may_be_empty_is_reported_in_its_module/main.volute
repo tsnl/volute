@@ -1,0 +1,3 @@
+import { loops }
+
+main () i32 := 0;

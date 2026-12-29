@@ -1,0 +1,5 @@
+import { shapes }
+
+Shape := shapes.Shape;
+sides (shapes: Shape) i32 := match (shapes) { shapes.Shape.Circle => 0; _ => 4; };
+main () i32 := sides(shapes.Shape.Square);

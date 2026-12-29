@@ -85,13 +85,11 @@ impl<'s> Elaborator<'s> {
         Ok(())
     }
 
-    /// A value of the type that the function gives, under its parameters.
+    /// A value of the type that the function gives, under its parameters. Nothing is in scope yet.
     pub fn witness(&mut self, id: Id, signature: &Signature<'s>) -> Result<Term, Diagnostic> {
-        let outer = mem::take(&mut self.scope);
         self.enter(signature);
         let result = self.value_of(&signature.result);
         let found = self.known.witness(&result, &mut self.scope);
-        self.scope = outer;
         found.ok_or_else(|| self.known.may_be_empty(id, &result))
     }
 }
@@ -137,7 +135,7 @@ impl<'s> Elaborator<'s> {
         is_name && (node.kind() == kind::NAME || !self.is_local(path(node)[0]))
     }
 
-    fn is_local(&self, name: Node) -> bool {
+    pub fn is_local(&self, name: Node) -> bool {
         self.scope.local(self.known.source.text_of(name)).is_some()
     }
 

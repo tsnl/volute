@@ -68,8 +68,15 @@ main () i32 := room(3, 45);
 
 A program may be several files. `import { geometry }` reads `geometry.volute`,
 beside the file that is built, and `import { geo.shapes }` reads
-`geo/shapes.volute`. What a module binds is then named through it. An `impl` is
-found in whichever module of the program it stands:
+`geo/shapes.volute`. What a module binds is named through it, but an
+`impl` is found in whichever module of the program it stands. With
+
+```volute
+Size := {width: i32, height: i32};
+area (size: Size) i32 := size.width * size.height;
+```
+
+in `geometry.volute`, this gives 42:
 
 ```volute
 import { geometry }

@@ -99,7 +99,9 @@ expect, which goes down to the expression that gives the value. Going between th
 (Dunfield and Krishnaswami, "Bidirectional typing", 2021).
 
 A name is a local, or one of the file's own, or else the prelude's. Behind the name of a module that the file imports,
-it is one of that module's. A type is its definition, so one that reaches a file through two others is the same type.
+it is one of that module's. The module's name counts as one of the file's own, so a local hides it, and a second module
+or a binding of the same name is the error `duplicate-name`. A type is its definition, so one that reaches a file
+through two others is the same type.
 
 Bindings may come in any order. A function states its whole type, so every signature is read before any body, and a call
 is checked against the signature alone. Then each definition is elaborated when something first names it, which walks
@@ -164,9 +166,11 @@ How does a generic function add two values, when it does not know their type? It
   of them are asked together and one alone must fit, so that nothing is settled by the order that they stand in.
 
 Every `impl` is every one of the program's, also in modules that the caller does not import: a function that asks for
-`Area(T)` need not know the types that it will be called with. So that a module which is only imported cannot say what two
-others mean together, an `impl` is written in the module of its class or of a type that the class takes. Anywhere else
-it is the error `foreign-impl`.
+`Area(T)` need not know the types that it will be called with. So that no third module can say what a class means for a
+type, an `impl` is written in the module of its class or of a type that the class takes. Anywhere else it is the error
+`foreign-impl`. Of an operator's class only the types of the operands count, not that of the result. Where a call leaves
+a type open, the program's `impl`s settle it wherever they stand, so a second `impl` in another module can make that
+call `cannot-infer`.
 
 So overloading needs nothing new of functions or of types: an instance is one more argument, which the compiler writes
 (Wadler and Blott, "How to make ad-hoc polymorphism less ad hoc", 1989). An `impl` may ask for instances in turn. With

@@ -51,7 +51,8 @@ impl<'s> Elaborator<'s> {
         let is_member = |group: &&Group| group.members.contains(&id);
         if let Some(group) = self.known.open.iter().find(is_member) {
             let name = field(self.known.binding(id), "name");
-            return Err(self.known.cycle(name, id, &group.members));
+            let members = group.members.clone();
+            return self.apart(id, |inner| Err(inner.known.cycle(name, id, &members)));
         }
         self.known.open.push(Group {
             members: vec![id],
@@ -109,7 +110,7 @@ impl<'s> Elaborator<'s> {
             if let Some(signature) = signature.cloned() {
                 let found = match signature.form() {
                     Form::Run => Term::SomeRun(Box::new(signature.result)),
-                    Form::Value => self.witness(*id, &signature)?,
+                    Form::Value => self.apart(*id, |inner| inner.witness(*id, &signature))?,
                 };
                 let definition = self.known.definitions[id.0].as_mut();
                 if let Some(What::Value { witness, .. }) = definition.map(|it| &mut it.what) {
@@ -266,6 +267,7 @@ impl<'s> Elaborator<'s> {
     fn names_a_handler(&self, node: Node<'s>) -> bool {
         let is_handler = |(_, ty)| ty == Value::Builtin(Builtin::Io);
         let local = self.scope.local(self.known.source.text_of(node));
+        let local = local.filter(|_| node.kind() == kind::NAME);
         let mut parts = node.walk();
         local.is_some_and(is_handler)
             || node.children(&mut parts).any(|it| self.names_a_handler(it))
@@ -995,7 +997,13 @@ impl<'s> Elaborator<'s> {
             Some(_) => Err(self.known.mismatch(node, subject)),
             None => {
                 let typed = self.name(node, of, None)?;
-                Err(self.second_name(node, of[of.len() - 1], kind::ENUM, typed))
+                // A local hides the module that the path would begin with.
+                let place = if self.is_local(of[0]) {
+                    0
+                } else {
+                    of.len() - 1
+                };
+                Err(self.second_name(node, of[place], kind::ENUM, typed))
             }
         }
     }

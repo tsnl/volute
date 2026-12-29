@@ -1,2 +1,2 @@
-tests/programs/a_program_gives_no_instance_that_is_the_preludes.volute:1:16: error[foreign-impl]: an `impl` of `Add(bool, bool, bool)` belongs in the module of its class or of a type that it takes
+tests/programs/a_program_gives_no_instance_that_is_the_preludes.volute:1:16: error[foreign-impl]: an `impl` of `Add(bool, bool, bool)` belongs in the module of its class or of the type of an operand
 build exit 1

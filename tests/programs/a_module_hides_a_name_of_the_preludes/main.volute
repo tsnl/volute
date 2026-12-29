@@ -1,0 +1,3 @@
+import { put }
+
+main () [io: IO] unit := put("text");
