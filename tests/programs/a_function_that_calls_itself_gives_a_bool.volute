@@ -1,0 +1,2 @@
+divides (a: i32, b: i32) bool := if (b < a) b == 0 else divides(a, b - a);
+main () i32 := (if (divides(7, 91)) 1 else 0) + (if (divides(7, 92)) 2 else 0);

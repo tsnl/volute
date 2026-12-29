@@ -1,0 +1,5 @@
+main () i32 := total - 13;
+
+total: i32 := sum_to(limit);
+sum_to (n: i32) i32 := if (n == 0) 0 else n + sum_to(n - 1);
+limit := 10;

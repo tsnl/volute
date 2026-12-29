@@ -41,11 +41,12 @@ In the order a program goes through them; `TOUR.md` says more.
 -   `src/main.rs` — the command line, `volute parse FILE` and `volute build FILE DIRECTORY`, and the pipeline.
 -   `src/report.rs` — a diagnostic: an id, a place and a message.
 -   `src/syntax.rs` — a source text to its syntax tree, and the names of the grammar's nodes that the compiler uses.
--   `src/core.rs` — the elaborator's terms and definitions.
+-   `src/core.rs` — the elaborator's terms, definitions, and the groups of functions that reach each other.
 -   `src/primitives.rs` — the table of the operators that the compiler supplies: for each at a type, the kernel's
     constant and the instructions.
 -   `src/elab.rs` — a syntax tree to core.
--   `src/lean.rs` — core as declarations in Lean's export format, after those of the base.
+-   `src/lean.rs` — core as declarations in Lean's export format, after those of the base. A function that reaches
+    itself is opaque there, and its body a declaration apart.
 -   `src/kernel.rs` — an export checked by nanoda.
 -   `src/ir.rs` — the first-order form that is left to run.
 -   `src/specialize.rs` — core to `ir`.
@@ -58,8 +59,9 @@ In the order a program goes through them; `TOUR.md` says more.
     made by a tactic: what a tactic cites would come along.
 -   `build.rs` — compiles the generated parser.
 -   `tests/programs/` — programs, each named for what it shows, with its transcript in the `.expected` file beside
-    it. `programs.rs` builds and runs them, and has the kernel confirm what `main` gave. An internal error of the
-    compiler fails the test and is never a transcript. The programs of
+    it. `programs.rs` builds and runs them, and has the kernel confirm what `main` gave. Where `main` reaches an
+    opaque function it is not asked, and the transcript says so: a transcript that gains that line lost a check. An
+    internal error of the compiler fails the test and is never a transcript. The programs of
     `at_the_edges_of_i32/` try each operator at the least, -1, 0, 1 and the greatest, with a bit for each result:
     nothing else ties the two columns of `primitives.rs` together.
 -   `tests/` — also `kernel.rs`, what the kernel must refuse; `syntax.rs` with `syntax/every_form.volute` and

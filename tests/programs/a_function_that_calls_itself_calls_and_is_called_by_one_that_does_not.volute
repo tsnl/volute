@@ -1,0 +1,6 @@
+main () i32 := twice_the_sum_to(6);
+
+twice_the_sum_to (n: i32) i32 := double(sum_to(n));
+sum_to (n: i32) i32 := if (n == 0) 0 else half(double(n)) + sum_to(n - 1);
+double (n: i32) i32 := n * 2;
+half (n: i32) i32 := n / 2;

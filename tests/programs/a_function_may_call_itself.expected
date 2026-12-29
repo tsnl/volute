@@ -1,0 +1,2 @@
+exit 120
+not compared: main reaches an opaque function

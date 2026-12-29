@@ -1,8 +1,10 @@
+use std::collections::HashSet;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use serde_json::Value;
 use volute::kernel;
 
 /// `BLESS=1 cargo test` writes the transcripts instead of comparing them.
@@ -41,7 +43,8 @@ fn failure(source: &Path) -> Option<String> {
     (expected != actual).then(|| format!("{source}\nexpected:\n{expected}\nactual:\n{actual}"))
 }
 
-/// What the compiler reports if it refuses the program, else what the program writes and its exit status.
+/// What the compiler reports if it refuses the program, else what the program writes and its exit status, and a line
+/// more where the kernel is not asked to confirm what `main` gave.
 fn transcript(source: &Path) -> String {
     let package = Path::new(env!("CARGO_TARGET_TMPDIR")).join(source.with_extension(""));
     let mut compiler = Command::new(env!("CARGO_BIN_EXE_volute"));
@@ -64,9 +67,38 @@ fn transcript(source: &Path) -> String {
     let (written, complaint) = (text(&ran.stdout), text(&ran.stderr));
     let status = ran.status.code().unwrap();
     let export = fs::read_to_string(package.with_added_extension("ndjson")).unwrap();
+    let ending = format!("{written}{complaint}exit {status}\n");
+    if main_reaches_an_opaque_constant(&export) {
+        return ending + "not compared: main reaches an opaque function\n";
+    }
     kernel::agrees(&export, result_of_main(status, &complaint))
         .unwrap_or_else(|refusal| panic!("{}: {refusal}", source.display()));
-    format!("{written}{complaint}exit {status}\n")
+    ending
+}
+
+/// A line of an export refers to earlier lines alone, so one reading finds every term and every definition that
+/// mentions an opaque constant of the program's, itself or through others.
+fn main_reaches_an_opaque_constant(export: &str) -> bool {
+    let (mut names, mut terms) = (HashSet::new(), HashSet::new());
+    let mut main = None;
+    for line in export.lines() {
+        let line: Value = serde_json::from_str(line).unwrap();
+        let mentions = |node: &Value| {
+            let mut parts = ["fn", "arg", "type", "value", "body"].iter();
+            names.contains(&node["name"]) || parts.any(|part| terms.contains(&node[*part]))
+        };
+        let mut nodes = ["const", "app", "lam", "forallE", "letE"].iter();
+        if line["str"]["str"] == "main" {
+            main = Some(line["in"].clone());
+        } else if line["opaque"].is_object() {
+            names.insert(line["opaque"]["name"].clone());
+        } else if line["def"].is_object() && mentions(&line["def"]) {
+            names.insert(line["def"]["name"].clone());
+        } else if nodes.any(|node| mentions(&line[*node])) {
+            terms.insert(line["ie"].clone());
+        }
+    }
+    names.contains(&main.unwrap())
 }
 
 /// What `main` gave: the number that the runtime found was not an exit status, or else the status.

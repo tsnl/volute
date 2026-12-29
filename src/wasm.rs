@@ -28,11 +28,14 @@ pub enum ValType {
 
 #[derive(Clone, Copy)]
 pub enum Instr {
+    Unreachable,
     If,
     Else,
     End,
     Return,
     Call(usize),
+    /// A call that takes the place of the function that makes it, so that it uses no stack.
+    ReturnCall(usize),
     LocalGet(usize),
     LocalSet(usize),
     GlobalGet(usize),
@@ -102,11 +105,13 @@ const NO_RESULT: u8 = 0x40;
 
 fn instruction(instruction: &Instr) -> Vec<u8> {
     let (code, operand) = match *instruction {
+        Instr::Unreachable => (0x00, vec![]),
         Instr::If => (0x04, vec![NO_RESULT]),
         Instr::Else => (0x05, vec![]),
         Instr::End => (0x0B, vec![]),
         Instr::Return => (0x0F, vec![]),
         Instr::Call(function) => (0x10, unsigned(function as u64)),
+        Instr::ReturnCall(function) => (0x12, unsigned(function as u64)),
         Instr::LocalGet(local) => (0x20, unsigned(local as u64)),
         Instr::LocalSet(local) => (0x21, unsigned(local as u64)),
         Instr::GlobalGet(global) => (0x23, unsigned(global as u64)),

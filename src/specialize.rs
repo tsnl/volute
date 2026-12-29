@@ -8,17 +8,12 @@ use crate::primitives::PRIMITIVES;
 // Public API
 //
 
-/// Each definition becomes the function of its number. Definitions come after those they use, so the constants among
-/// them are already in the order to compute them.
+/// Each definition becomes the function of its number.
 pub fn specialize(program: &core::Program) -> Program {
     let definitions = program.definitions.iter();
-    let ids = (0..program.definitions.len()).map(core::Id);
     Program {
         functions: definitions.map(|it| function(program, it)).collect(),
-        constants: ids
-            .filter(|id| is_constant(&program.definitions[id.0]))
-            .map(function_id)
-            .collect(),
+        constants: constants(program).map(function_id).collect(),
         main: function_id(program.main),
     }
 }
@@ -38,8 +33,7 @@ fn function(program: &core::Program, definition: &core::Definition) -> Function 
         locals: parameters.iter().map(run_time_type).collect(),
         block: Vec::new(),
     };
-    let result = body.term(value);
-    body.block.push(Statement::Return(result));
+    body.put(value, Target::Return);
     Function {
         parameters: parameters.len(),
         locals: body.locals,
@@ -48,8 +42,11 @@ fn function(program: &core::Program, definition: &core::Definition) -> Function 
     }
 }
 
-fn is_constant(definition: &core::Definition) -> bool {
-    !matches!(definition.ty, core::Term::Fn(..))
+/// Groups come after those they use, so this is also the order to compute the constants in.
+fn constants(program: &core::Program) -> impl Iterator<Item = core::Id> {
+    let ids = program.groups.iter().flat_map(|group| &group.members);
+    ids.copied()
+        .filter(|id| !matches!(program.definitions[id.0].ty, core::Term::Fn(..)))
 }
 
 /// The type of a constant, or of what a function gives.
@@ -65,8 +62,7 @@ fn function_id(definition: core::Id) -> FunctionId {
 }
 
 fn constant_id(program: &core::Program, constant: core::Id) -> ConstantId {
-    let before = program.definitions[..constant.0].iter();
-    ConstantId(before.filter(|it| is_constant(it)).count())
+    ConstantId(constants(program).position(|id| id == constant).unwrap())
 }
 
 fn run_time_type(ty: &core::Term) -> Type {
@@ -91,7 +87,44 @@ struct Body<'p> {
     block: Block,
 }
 
+/// What becomes of a term's value.
+#[derive(Clone, Copy)]
+enum Target {
+    Return,
+    Local(Local),
+}
+
 impl Body<'_> {
+    fn put(&mut self, term: &core::Term, target: Target) {
+        match (term, target) {
+            (core::Term::Let { value, body, .. }, _) if matches!(**body, core::Term::Local(0)) => {
+                self.put(value, target);
+            }
+            (core::Term::Let { value, body, .. }, _) => {
+                let value = self.term(value);
+                self.under(Some(value), |inner| inner.put(body, target));
+            }
+            (core::Term::Match { subject, arms, .. }, _) => {
+                let subject = self.term(subject);
+                let arms = arms.iter().map(|arm| self.arm(arm, target)).collect();
+                self.block.push(Statement::Switch(subject, arms));
+            }
+            (core::Term::Call(id, arguments), Target::Return) => {
+                let arguments = arguments.iter().map(|it| self.term(it)).collect();
+                self.block
+                    .push(Statement::Tail(function_id(*id), arguments));
+            }
+            (_, Target::Return) => {
+                let value = self.term(term);
+                self.block.push(Statement::Return(value));
+            }
+            (_, Target::Local(local)) => {
+                let value = self.term(term);
+                self.block.push(Statement::Let(local, Value::Copy(value)));
+            }
+        }
+    }
+
     fn term(&mut self, term: &core::Term) -> Local {
         match term {
             core::Term::Local(index) => self.scope[self.scope.len() - 1 - index].unwrap(),
@@ -116,17 +149,11 @@ impl Body<'_> {
             }
             core::Term::Let { value, body, .. } => {
                 let value = self.term(value);
-                self.under(Some(value), body)
+                self.under(Some(value), |inner| inner.term(body))
             }
-            core::Term::Match {
-                subject,
-                arms,
-                result,
-            } => {
-                let subject = self.term(subject);
+            core::Term::Match { result, .. } => {
                 let result = self.local(run_time_type(result));
-                let arms = arms.iter().map(|arm| self.arm(arm, result)).collect();
-                self.block.push(Statement::Switch(subject, arms));
+                self.put(term, Target::Local(result));
                 result
             }
             core::Term::Builtin(_) | core::Term::Fn(..) => {
@@ -136,19 +163,18 @@ impl Body<'_> {
         }
     }
 
-    /// A block that leaves the value of a term under a fact in `result`.
-    fn arm(&mut self, term: &core::Term, result: Local) -> Block {
+    /// The block for a term under a fact.
+    fn arm(&mut self, term: &core::Term, target: Target) -> Block {
         let outer = mem::take(&mut self.block);
-        let value = self.under(None, term);
-        self.block.push(Statement::Let(result, Value::Copy(value)));
+        self.under(None, |inner| inner.put(term, target));
         mem::replace(&mut self.block, outer)
     }
 
-    fn under(&mut self, variable: Option<Local>, body: &core::Term) -> Local {
+    fn under<T>(&mut self, variable: Option<Local>, lower: impl FnOnce(&mut Self) -> T) -> T {
         self.scope.push(variable);
-        let value = self.term(body);
+        let lowered = lower(self);
         self.scope.pop();
-        value
+        lowered
     }
 
     fn name(&mut self, ty: Type, value: Value) -> Local {

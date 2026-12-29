@@ -1,0 +1,7 @@
+main () i32 := ping(10000000, 0) - 9999958;
+
+ping (rounds: i32, counted: i32) i32 := if (rounds == 0) counted else pong(rounds - 1, counted + 1);
+pong (rounds: i32, counted: i32) i32 := (
+  next := counted + 1;
+  if (rounds == 0) counted else ping(rounds - 1, next)
+);

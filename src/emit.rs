@@ -49,14 +49,19 @@ fn result(program: &ir::Program, function: FunctionId) -> ValType {
 }
 
 fn call(function: FunctionId) -> Instr {
-    Instr::Call(HELPERS.len() + function.0)
+    Instr::Call(function_index(function))
+}
+
+fn function_index(function: FunctionId) -> usize {
+    HELPERS.len() + function.0
 }
 
 //
 // Functions
 //
 
-/// Parameters are the first locals here too.
+/// Parameters are the first locals here too. Every path through the body returns, which WebAssembly's validator does
+/// not see where the paths are the arms of an `if`: the last instruction tells it.
 fn function(function: &ir::Function) -> Function {
     let locals: Vec<ValType> = function.locals.iter().copied().map(machine_type).collect();
     let (parameters, locals) = locals.split_at(function.parameters);
@@ -64,7 +69,7 @@ fn function(function: &ir::Function) -> Function {
         parameters: parameters.to_vec(),
         results: vec![machine_type(function.result)],
         locals: locals.to_vec(),
-        body: block(&function.body),
+        body: [block(&function.body), vec![Instr::Unreachable]].concat(),
     }
 }
 
@@ -89,7 +94,11 @@ fn statement(statement: &Statement) -> Vec<Instr> {
             vec![Instr::End],
         ]
         .concat(),
-        Statement::Return(local) => vec![get(local)],
+        Statement::Return(local) => vec![get(local), Instr::Return],
+        Statement::Tail(function, arguments) => {
+            let call = Instr::ReturnCall(function_index(*function));
+            arguments.iter().map(get).chain([call]).collect()
+        }
     }
 }
 

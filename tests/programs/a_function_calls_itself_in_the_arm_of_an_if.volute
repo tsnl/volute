@@ -1,0 +1,3 @@
+count (rounds: i32, counted: i32) i32 :=
+  if (rounds == 0) counted else count(rounds - 1, counted + 1);
+main () i32 := count(10000000, 0) - 9999958;

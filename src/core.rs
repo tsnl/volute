@@ -1,14 +1,21 @@
 //! What the elaborator produces: one kind of term for values and types, with nothing left to infer.
 
 pub struct Program {
-    /// Each comes after those it uses.
     pub definitions: Vec<Definition>,
+    /// Each comes after those it uses.
+    pub groups: Vec<Group>,
     pub main: Id,
 }
 
 /// An index into a program's definitions.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Id(pub usize);
+
+/// Functions that all reach each other, or a definition alone.
+pub struct Group {
+    pub members: Vec<Id>,
+    pub reaches_itself: bool,
+}
 
 /// A function, if its type is `Fn`, or else a constant.
 pub struct Definition {

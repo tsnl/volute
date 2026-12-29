@@ -54,6 +54,43 @@ fn agrees_only_with_the_comparison_that_main_makes() {
     assert_eq!(kernel::agrees(&tampered, 4), Err(refusal));
 }
 
+const COUNT: &str = "count (n: i32) i32 := if (n == 0) 0 else 1 + count(n - 1);";
+const IS_EVEN: &str = "is_even (n: i32) bool := if (n == 0) true else is_odd(n - 1);
+    is_odd (n: i32) bool := if (n == 0) false else is_even(n - 1);";
+
+#[test]
+fn accepts_functions_that_reach_themselves() {
+    let itself = export_of(&format!("{COUNT} main () i32 := count(2);"));
+    assert_eq!(kernel::check(&itself), Ok(()));
+    let main = "main () i32 := if (is_even(2)) 1 else 0;";
+    let each_other = export_of(&format!("{IS_EVEN} {main}"));
+    assert_eq!(kernel::check(&each_other), Ok(()));
+}
+
+/// Else a function that never returns could prove anything.
+#[test]
+fn does_not_know_what_a_function_that_reaches_itself_gives() {
+    let export = export_of(&format!("{COUNT} main () i32 := count(0);"));
+    let refusal = Refusal::Declaration("user.main.result".to_string());
+    assert_eq!(kernel::agrees(&export, 0), Err(refusal));
+}
+
+#[test]
+fn refuses_a_body_at_a_type_that_it_does_not_have() {
+    let export = export_of(&format!("{IS_EVEN} {COUNT} main () i32 := 0;"));
+    let mut lines = parsed(&export);
+    let bodies: Vec<usize> = (0..lines.len())
+        .filter(|line| lines[*line]["def"].is_object())
+        .collect();
+    let [is_even, _, count, _] = bodies[..] else {
+        panic!("there are four definitions")
+    };
+    assert_ne!(lines[count]["def"]["type"], lines[is_even]["def"]["type"]);
+    lines[count]["def"]["type"] = lines[is_even]["def"]["type"].clone();
+    let refusal = Refusal::Declaration("user.count.1".to_string());
+    assert_eq!(kernel::check(&written(&lines)), Err(refusal));
+}
+
 #[test]
 fn the_base_stays_under_two_megabytes() {
     assert!(lean::BASE.len() < 2_000_000);
@@ -79,6 +116,10 @@ fn with_the_last_arguments_of_main_swapped(export: &str) -> String {
     let argument = lines[first]["app"]["arg"].take();
     lines[first]["app"]["arg"] = lines[second]["app"]["arg"].take();
     lines[second]["app"]["arg"] = argument;
+    written(&lines)
+}
+
+fn written(lines: &[Value]) -> String {
     lines.iter().map(|line| format!("{line}\n")).collect()
 }
 
