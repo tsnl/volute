@@ -1,7 +1,0 @@
-main () {IO} = (
-  u = the(u16, 1);
-  show(u << 17);
-  show(1 << 33)
-);
-
-show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));

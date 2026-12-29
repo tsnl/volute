@@ -1,6 +1,0 @@
-value () i32 = (
-  a = the(Arr(i32, 0), []);
-  i32(array.len(a))
-);
-
-main () {IO} = print(fmt("{}\n", value()));

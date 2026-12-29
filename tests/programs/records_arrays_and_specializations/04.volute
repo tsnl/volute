@@ -1,3 +1,0 @@
-value () i32 = i32(text.len("héllo"));
-
-main () {IO} = print(fmt("{}\n", value()));

@@ -1,3 +1,0 @@
-value () i32 = 2 + 3 * 4;
-
-main () {IO} = print(fmt("{}\n", value()));

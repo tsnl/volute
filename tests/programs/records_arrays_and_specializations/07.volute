@@ -1,7 +1,0 @@
-Pair = struct { left: i32, right: i32 };
-
-sum (it: Pair) i32 = it.left + it.right;
-
-value () i32 = sum(Pair { right = 4, left = 3 });
-
-main () {IO} = print(fmt("{}\n", value()));

@@ -1,8 +1,0 @@
-# `include_bytes` is a file's bytes as they are, where `include_str` wants text.
-
-main () {IO} = (
-  bytes = include_bytes("bytes.bin");
-  print(fmt("{} bytes:{}\n", span.len(bytes), listed(bytes, 0, "")))
-);
-
-listed (bytes: Span(u8), index: usize, written: Text) Text = if (index >= span.len(bytes)) written else listed(bytes, index + 1, fmt("{} {}", written, bytes[index]));

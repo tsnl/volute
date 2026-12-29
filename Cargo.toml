@@ -1,0 +1,18 @@
+[package]
+name = "volute"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+nanoda_lib = { git = "https://github.com/ammkrn/nanoda_lib", rev = "7aa17cf6d5aca6a298db935f5a317076db2d1e25" }
+serde_json = "1"
+tree-sitter = "0.27.3"
+
+[build-dependencies]
+cc = "1.2"
+
+# nanoda's own release profile has this, and Cargo ignores a dependency's profile.
+[profile.release.package.nanoda_lib]
+overflow-checks = true

@@ -1,8 +1,0 @@
-main () {IO} = (
-  a = the(i64, -9223372036854775808);
-  b = the(i64, 0);
-  c = the(u64, 18446744073709551615);
-  show(fmt("{} {} {}", a, b, c))
-);
-
-show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));

@@ -1,3 +1,0 @@
-value () i32 = if (false and (1 / 0 == 0)) 7 else 9;
-
-main () {IO} = print(fmt("{}\n", value()));

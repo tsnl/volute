@@ -1,6 +1,0 @@
-show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
-
-main () {IO} = (
-  one = fmt("{}", 1);
-  show(fmt("{}{}{}", one, fmt("<{}>", one), one))
-);

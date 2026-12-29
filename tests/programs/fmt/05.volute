@@ -1,3 +1,0 @@
-show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
-
-main () {IO} = show(text.len(fmt("a{}", 12)));

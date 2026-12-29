@@ -1,3 +1,0 @@
-value () i32 = if (2 == usize(2)) 1 else 0;
-
-main () {IO} = print(fmt("{}\n", value()));

@@ -1,3 +1,0 @@
-S = struct { x: i32, y: i64 };
-
-main () S = S { x = 1, y = 2 };

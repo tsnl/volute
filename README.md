@@ -1,22 +1,27 @@
-# `volute`
+# Volute
 
-Volute is a statically dependently typed, pure functional programming language
-designed for performance rivaling C and Rust, using Perceus reference counting
-and LLVM to compile to native executables.
+A proof assistant and pure functional language for everyday programs.
 
-[![Volute example](doc/example.svg)](doc/example.volute)
+Volute is being rewritten from scratch in Rust. What is here today is the two
+pieces from outside that the compiler is built on, each with a test:
 
-Volute uses [Bazel](https://bazel.build/) as its build system and package
-manager, allowing Volute code to integrate with almost any other language
-idiomatically and hermetically. With
-[`bazelisk`](https://github.com/bazelbuild/bazelisk) installed, Bazel fetches
-a hermetic toolchain and all dependencies:
+- **The parser**, which [tree-sitter](https://tree-sitter.github.io/)
+  generates from [`tree-sitter-volute/grammar.js`](tree-sitter-volute/grammar.js).
+  The compiler and the [Zed extension](editors/zed) share it.
+- **The kernel**, [nanoda](https://github.com/ammkrn/nanoda_lib): a checker for
+  Lean 4's logic. A proof will rest on it, and not on the compiler.
+
+The language still parses as the previous compiler had it. That compiler, its
+libraries and its language reference are on the branch `archive/main-v9`.
+
+## Build and test
+
+You need [rustup](https://rustup.rs/) and a C compiler; `rust-toolchain.toml`
+pins the rest. On NixOS, `nix-shell` has both.
 
 ```sh
-bazelisk run //doc:example
-bazelisk test //...
+cargo test
+cargo run -- parse FILE.volute
 ```
 
-See [doc/language.md](doc/language.md) for the language and its standard library,
-[examples/](examples/) for runnable programs, and [packages/](packages/) for
-libraries (including [`graph`](doc/graph.md), `images` and [Vulkan](doc/vulkan.md)).
+`parse` prints a file's syntax tree, or where its first syntax error is.

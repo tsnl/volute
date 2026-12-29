@@ -1,39 +1,7 @@
-# Volute generated
-build/
+target/
 
-# Bazel output links
-/bazel-*
-
-# Tree-sitter generated
-*.so
-
-# Python artifacts
-.venv/
-dist/
-*.egg-info
-*.whl
-__pycache__
-
-# Node artifacts
-prebuilds/
-node_modules/
-
-# Zed artifacts
+# The grammar as Zed builds it
 editors/zed/grammars/
 
-# Grammar volatiles
-*.wasm
-*.obj
-*.o
-
-# Archives
-*.tar.gz
-*.tgz
-*.zip
-*.jar
-
-# Direnv
 .direnv
-
-# Claude worktrees
 .claude/worktrees

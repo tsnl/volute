@@ -1,6 +1,2 @@
 * text=auto eol=lf
-*.bat text eol=crlf
 tree-sitter-volute/src/** linguist-generated=true
-packages/vulkan/src/vulkan.volute linguist-generated=true
-packages/vulkan/commands.c linguist-generated=true
-*.spv binary

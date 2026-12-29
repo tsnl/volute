@@ -1,8 +1,0 @@
-id [T: Type] (x: T) T = x;
-
-value () i32 = (
-  first = id(4);
-  if (id(true)) first else 0
-);
-
-main () {IO} = print(fmt("{}\n", value()));

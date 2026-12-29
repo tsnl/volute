@@ -1,6 +1,0 @@
-show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));
-
-main () {IO} = (
-  min64 = the(i64, -9223372036854775808);
-  show(min64 / -1)
-);
