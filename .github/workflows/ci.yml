@@ -41,3 +41,17 @@ jobs:
           tree-sitter-volute/generate.sh
           git add --intent-to-add .
           git diff --exit-code
+
+  base:
+    name: The kernel's base on x86_64 Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Check that the generated base is current
+        run: |
+          nix-shell base/shell.nix --run base/generate.sh
+          git diff --exit-code
