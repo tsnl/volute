@@ -15,6 +15,20 @@ fn refuses_main_at_a_type_that_its_value_does_not_have() {
 }
 
 #[test]
+fn names_the_first_of_the_declarations_that_it_refuses() {
+    let functions = ('a'..='z').map(|name| format!("{name} () i32 := 1;"));
+    let calls: Vec<String> = ('a'..='z').map(|name| format!("{name}()")).collect();
+    let main = format!("main () i32 := {};", calls.join(" + "));
+    let mut lines = parsed(&export_of(&functions.chain([main]).collect::<String>()));
+    let [stated, wrong] = ["Int32", "Nat"].map(term_of);
+    let lines_of_types = lines.iter_mut().map(|line| line.pointer_mut("/def/type"));
+    for ty in lines_of_types.flatten().filter(|ty| **ty == stated) {
+        *ty = wrong.clone();
+    }
+    assert_eq!(kernel::check(&written(&lines)), refused("user.a"));
+}
+
+#[test]
 fn agrees_only_with_the_number_that_main_gives() {
     let export = export_of("main () i32 := 42;");
     assert_eq!(kernel::agrees(&export, 42), Ok(()));
