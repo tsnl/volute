@@ -527,16 +527,6 @@
     "type": "binding",
     "named": true,
     "fields": {
-      "cfg": {
-        "multiple": false,
-        "required": false,
-        "types": [
-          {
-            "type": "cfg_list",
-            "named": true
-          }
-        ]
-      },
       "derive": {
         "multiple": true,
         "required": false,
@@ -952,73 +942,6 @@
           {
             "type": ",",
             "named": false
-          }
-        ]
-      }
-    }
-  },
-  {
-    "type": "cfg_attribute",
-    "named": true,
-    "fields": {
-      "predicate": {
-        "multiple": true,
-        "required": true,
-        "types": [
-          {
-            "type": "cfg_predicate",
-            "named": true
-          }
-        ]
-      },
-      "trailing_comma": {
-        "multiple": false,
-        "required": false,
-        "types": [
-          {
-            "type": ",",
-            "named": false
-          }
-        ]
-      }
-    }
-  },
-  {
-    "type": "cfg_list",
-    "named": true,
-    "fields": {},
-    "children": {
-      "multiple": true,
-      "required": true,
-      "types": [
-        {
-          "type": "cfg_attribute",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
-    "type": "cfg_predicate",
-    "named": true,
-    "fields": {
-      "key": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "name",
-            "named": true
-          }
-        ]
-      },
-      "value": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "name",
-            "named": true
           }
         ]
       }
@@ -2962,16 +2885,6 @@
     "type": "impl_binding",
     "named": true,
     "fields": {
-      "cfg": {
-        "multiple": false,
-        "required": false,
-        "types": [
-          {
-            "type": "cfg_list",
-            "named": true
-          }
-        ]
-      },
       "name": {
         "multiple": false,
         "required": true,
@@ -3122,16 +3035,6 @@
     "type": "import_group",
     "named": true,
     "fields": {
-      "cfg": {
-        "multiple": false,
-        "required": false,
-        "types": [
-          {
-            "type": "cfg_list",
-            "named": true
-          }
-        ]
-      },
       "module": {
         "multiple": false,
         "required": true,
@@ -4867,10 +4770,6 @@
   },
   {
     "type": "and",
-    "named": false
-  },
-  {
-    "type": "cfg",
     "named": false
   },
   {

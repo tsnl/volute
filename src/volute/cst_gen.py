@@ -3,6 +3,7 @@
 from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 
 import tree_sitter
@@ -35,9 +36,6 @@ class Parser:
     """Reuse one Tree-sitter parser across source files and module graphs."""
 
     tree_sitter_parser: tree_sitter.Parser = field(default_factory=make_ts_parser)
-    preludes: dict[vocab.BuildConfig, dict[str, File]] = field(
-        default_factory=dict, init=False, repr=False
-    )
 
     def parse(self, file: source.File) -> File:
         """Parse one supplied source file into a syntax-checked `cst.File`."""
@@ -54,14 +52,13 @@ class Parser:
         config: vocab.BuildConfig,
     ) -> Program:
         """Parse the entry module, which imports from `dependencies`, with its
-        active transitive imports and the prelude."""
+        transitive imports and the prelude."""
         loaded = load_graph(
             self,
             {**packages, **STDLIB, ENTRY: Package(entry.parent, dependencies)},
             ENTRY,
             entry,
-            config,
-            initial=self._prelude(config),
+            initial=self._prelude,
         )
         return Program(ENTRY, loaded, config)
 
@@ -73,7 +70,7 @@ class Parser:
             raise reserved_namespace_error(
                 node_loc(file.source, file.root, file.data), name
             )
-        return Program(name, {**self._prelude(config), name: file}, config)
+        return Program(name, {**self._prelude, name: file}, config)
 
     def read_file(self, path: Path, cause: tuple[str, source.Loc] | None) -> File:
         try:
@@ -86,14 +83,9 @@ class Parser:
                 loc, "missing-module", f"no module {module_name} at {path}"
             ) from None
 
-    def _prelude(self, config: vocab.BuildConfig) -> Mapping[str, File]:
-        cached = self.preludes.get(config)
-        if cached is None:
-            cached = load_graph(
-                self, STDLIB, "prelude", module_path("prelude", STDLIB), config
-            )
-            self.preludes[config] = cached
-        return cached
+    @cached_property
+    def _prelude(self) -> Mapping[str, File]:
+        return load_graph(self, STDLIB, "prelude", module_path("prelude", STDLIB))
 
 
 #
@@ -113,7 +105,6 @@ def load_graph(
     packages: Mapping[str, Package],
     entry_name: str,
     entry_path: Path,
-    config: vocab.BuildConfig,
     initial: Mapping[str, File] | None = None,
 ) -> dict[str, File]:
     loaded: dict[str, File] = dict(initial) if initial is not None else {}
@@ -126,7 +117,7 @@ def load_graph(
             continue
         parsed = parser.read_file(path, cause)
         loaded[name] = parsed
-        for module_name, loc in active_imports(parsed, config):
+        for module_name, loc in imported_modules(parsed):
             target = imported_path(module_name, loc, package_of(name), packages)
             pending.append((module_name, target, (module_name, loc)))
     return loaded
@@ -160,70 +151,16 @@ def package_of(module: str) -> str:
     return module.split(".", 1)[0]
 
 
-def active_imports(
-    file: File, config: vocab.BuildConfig
-) -> list[tuple[str, source.Loc]]:
-    """Active `(module_name, loc)` pairs from `file`'s `import` block."""
+def imported_modules(file: File) -> list[tuple[str, source.Loc]]:
+    """The `(module_name, loc)` pairs from `file`'s `import` block."""
     import_node = file.root.child_by_field_name("import")
     if import_node is None:
         return []
     return [
         (node_text(mod), node_loc(file.source, group, file.data))
         for group in import_node.children_by_field_name("group")
-        if group_cfg_matches(group, file, config)
-        and (mod := group.child_by_field_name("module")) is not None
+        if (mod := group.child_by_field_name("module")) is not None
     ]
-
-
-def group_cfg_matches(
-    group: tree_sitter.Node, file: File, config: vocab.BuildConfig
-) -> bool:
-    cfg_node = group.child_by_field_name("cfg")
-    if cfg_node is None:
-        return True
-    matched = True
-    for attr in cfg_node.named_children:
-        if attr.type != "cfg_attribute":
-            continue
-        for pred in attr.children_by_field_name("predicate"):
-            key_node = pred.child_by_field_name("key")
-            val_node = pred.child_by_field_name("value")
-            assert key_node is not None and val_node is not None
-            key, val = node_text(key_node), node_text(val_node)
-            loc = node_loc(file.source, pred, file.data)
-            if not cfg_predicate_matches(key, val, loc, config):
-                matched = False
-    return matched
-
-
-def cfg_predicate_matches(
-    key: str, value: str, loc: source.Loc, config: vocab.BuildConfig
-) -> bool:
-    match key:
-        case "os":
-            if value not in vocab.OSES:
-                valid = ", ".join(vocab.OSES)
-                raise UserError(
-                    loc,
-                    "invalid-cfg",
-                    f"unknown cfg os {value!r}; expected one of: {valid}",
-                )
-            return value == config.os
-        case "arch":
-            if value not in vocab.ARCHES:
-                valid = ", ".join(vocab.ARCHES)
-                raise UserError(
-                    loc,
-                    "invalid-cfg",
-                    f"unknown cfg arch {value!r}; expected one of: {valid}",
-                )
-            return value == config.arch
-        case _:
-            raise UserError(
-                loc,
-                "invalid-cfg",
-                f"unknown cfg key {key!r}; expected 'os' or 'arch'",
-            )
 
 
 def is_stdlib_module(name: str) -> bool:

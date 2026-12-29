@@ -9,14 +9,12 @@ from fractions import Fraction
 from typing import Literal
 
 __all__ = [
-    "ARCHES",
     "BINARY_CLASSES",
     "FLOATS",
     "INTEGERS",
     "INT_BITS",
     "MAX_ARRAY_LENGTH",
     "NUMBERS",
-    "OSES",
     "SIGNED",
     "UNARY_CLASSES",
     "Arch",
@@ -28,8 +26,6 @@ __all__ = [
     "UnaryOperator",
     "binary_result",
     "build_config",
-    "host_arch",
-    "host_os",
     "limits",
     "literal_fits",
     "round_float",
@@ -89,9 +85,6 @@ type ExprBinaryOperator = BinaryOperator | LogicalOperator
 type Os = Literal["linux", "macos", "windows"]
 
 type Arch = Literal["x86_64", "aarch64"]
-
-OSES: tuple[Os, ...] = ("linux", "macos", "windows")
-ARCHES: tuple[Arch, ...] = ("x86_64", "aarch64")
 
 INT_BITS: Mapping[PrimitiveType, int] = {
     "i8": 8,

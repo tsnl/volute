@@ -109,7 +109,7 @@ class Formatter:
         return commented(self._node_comments(node), f"import {{\n{indent(body)}\n}}")
 
     def _format_import(self, node: tree_sitter.Node) -> str:
-        text = self._format_cfgs(node) + field_text(node, "module")
+        text = field_text(node, "module")
         names_node = node.child_by_field_name("names")
         if names_node is not None:
             names = [node_text(n) for n in names_node.children_by_field_name("name")]
@@ -123,13 +123,9 @@ class Formatter:
             case "discard":
                 text = f"{self._format_expr(required_child(node, 'value'))};"
             case "binding":
-                prefix = self._format_cfgs(node) + self._format_derives(node)
                 head = field_text(node, "name")
-                text = f"{prefix}{self._definition(node, head)};"
-            case "impl_binding":
-                head = f"impl {field_text(node, 'name')}"
-                text = f"{self._format_cfgs(node)}{self._definition(node, head)};"
-            case "local_impl_binding":
+                text = f"{self._format_derives(node)}{self._definition(node, head)};"
+            case "impl_binding" | "local_impl_binding":
                 head = f"impl {field_text(node, 'name')}"
                 text = f"{self._definition(node, head)};"
             case "local_binding":
@@ -163,22 +159,6 @@ class Formatter:
         the line of what comes before it: one that opens a bracket there
         and closes it at the start of its last line."""
         return node.type in HUGGING and not self._node_comments(node)
-
-    def _format_cfgs(self, node: tree_sitter.Node) -> str:
-        cfg_list = node.child_by_field_name("cfg")
-        if cfg_list is None:
-            return ""
-        lines: list[str] = []
-        for attr in cfg_list.named_children:
-            if attr.type != "cfg_attribute":
-                continue
-            preds = [
-                f"{field_text(p, 'key')} = {field_text(p, 'value')}"
-                for p in attr.children_by_field_name("predicate")
-            ]
-            lines.append(f"cfg{listed('(', preds, ')', has_trailing(attr))}")
-        separator = " " if node.type == "import_group" else "\n"
-        return "".join(f"{line}{separator}" for line in lines)
 
     def _format_derives(self, node: tree_sitter.Node) -> str:
         attrs = node.children_by_field_name("derive")

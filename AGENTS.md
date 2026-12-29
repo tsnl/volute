@@ -60,7 +60,7 @@ Python 3.14 compiler arranged flat under `src/volute/` with stage-prefixed modul
 -   **Frontend (`cst` -> `ast` -> `modules`):**
     -   `cst.py`, `cst_gen.py` — concrete syntax tree helpers over `tree_sitter_volute`, `Package` descriptors, and
         `Parser` (module loading and package-dependency enforcement).
-    -   `ast.py`, `ast_gen.py` — surface AST dataclasses, `cfg(...)` pruning, and CST-to-AST lowering.
+    -   `ast.py`, `ast_gen.py` — surface AST dataclasses and CST-to-AST lowering.
     -   `modules.py` — module graph construction, export/import resolution, cycle and visibility checks.
 -   **Core & Elaboration (`core`):**
     -   `core.py` — dependently-typed core IR (`Term`, `Value`, `Def`, `Meta`, `Env`).

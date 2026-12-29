@@ -365,39 +365,22 @@ class ParserTests(unittest.TestCase):
             parse_text("derive(Eq)\nanswer = 42;")
         self.assertEqual(raised.exception.id, "not-derivable")
 
-    def test_modules_and_prefix_cfg_attributes(self) -> None:
+    def test_modules(self) -> None:
         file = parse_text(
             "export { Point, area }\n"
             "import {\n"
             "  geo.shapes { Circle, area }\n"
             "  geo.units\n"
-            "  cfg(os = linux, arch = x86_64) host.linux { now }\n"
             "}\n"
-            "cfg(os = linux)\n"
-            'now = extern Fn () f64 from "linux_now";\n'
-            "cfg(os = macos)\ncfg(arch = aarch64)\n"
-            "derive(Eq)\nPoint = struct { x: i32 };\n"
         )
         assert file.export is not None
         self.assertEqual(file.export.names, ("Point", "area"))
-        shapes, units, linux = file.imports
+        shapes, units = file.imports
         self.assertEqual(
             (shapes.module, shapes.filter_names), ("geo.shapes", ("Circle", "area"))
         )
         # A module written alone is brought in under its last name.
         self.assertEqual((units.module, units.filter_names), ("geo.units", None))
-        self.assertEqual(
-            [(c.key, c.value) for c in linux.cfgs],
-            [("os", "linux"), ("arch", "x86_64")],
-        )
-        now, point, point_eq = file.bindings
-        self.assertEqual([(c.key, c.value) for c in now.cfgs], [("os", "linux")])
-        # A guard on a binding also covers the instances it derives.
-        for binding in (point, point_eq):
-            self.assertEqual(
-                [(c.key, c.value) for c in binding.cfgs],
-                [("os", "macos"), ("arch", "aarch64")],
-            )
 
     def test_zed_highlights_name_what_the_grammar_has(self) -> None:
         root = Path(__file__).parents[1]
@@ -607,13 +590,13 @@ class ParserTests(unittest.TestCase):
         assert lam.round is not None
         self.assertEqual(lam.round[0].loc.span.beg.column, 22)
 
-        # Missing active `cfg`-guarded import raises `missing-module` (not `KeyError`),
+        # Missing import raises `missing-module` (not `KeyError`),
         # and CLI rejects empty output stems (`-o .` / `-o /`).
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             entry = root / "app.volute"
             entry.write_text(
-                "import {\n  cfg(os = linux) missing.mod { x }\n}\nmain = lambda () => ();\n",
+                "import { missing.mod { x } }\nmain = lambda () => ();\n",
                 encoding="utf-8",
             )
             with self.assertRaises(UserError) as raised:
@@ -621,7 +604,7 @@ class ParserTests(unittest.TestCase):
                     entry,
                     ("missing",),
                     {"missing": Package(root / "src", ())},
-                    vocab.build_config("x86_64-unknown-linux-gnu"),
+                    vocab.build_config(),
                 )
             self.assertEqual(raised.exception.id, "missing-module")
 

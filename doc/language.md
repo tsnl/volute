@@ -19,7 +19,8 @@ A reference for Volute's syntax, type system, memory model, and toolchain.
 ## Bindings and values
 
 Volute is a pure functional, immutable, value-oriented language targeting 64-bit
-native platforms (`x86_64` and `aarch64` on Linux, macOS, and Windows).
+native platforms (`x86_64` and `aarch64` on Linux and Windows, and `aarch64` on
+macOS).
 
 Everything is a value: a number, a function, a type, a typeclass. A file is a
 list of bindings, and `name = value;` is the one binding form. A function's
@@ -690,26 +691,6 @@ bare `_` alone is a hole. A comment runs from `#` to the end of its line.
 
 ## Externs and host interop
 
-Use prefix `cfg(...)` attributes before a top-level binding or an `import`
-group to select it for a build. `os` (`linux`, `macos`, or `windows`) and
-`arch` (`x86_64` or `aarch64`; macOS is `aarch64` only) are derived from the
-Bazel platform a program is built for (or from `volute compile --target
-<triple>`, defaulting to the host machine's 64-bit triple). Comma-separated
-predicates (and multiple stacked `cfg(...)` attributes) must all match. A name
-may be bound once for each build:
-
-```volute
-cfg(os = linux)
-now = extern Fn () {IO} f64 from "linux_now";
-
-cfg(os = macos)
-now = extern Fn () {IO} f64 from "macos_now";
-```
-
-The parser parses every alternative, validates every `cfg(...)` predicate,
-filters inactive bindings and imports, and loads only modules reachable through
-active imports.
-
 `extern <function type> from "<symbol>"` is a function that the host supplies:
 
 ```volute
@@ -1029,7 +1010,7 @@ module for each part of that work (`<stage>_*.py`):
   magic trailing commas.
 - `ast_gen` lowers them to the syntax tree `ast.Program`, writing blocks as
   nested bindings, `x:f(a)` as a call, and each `derive` as the instance it
-  stands for, and drops what the build's `cfg(...)` leaves out.
+  stands for.
 - `modules` resolves what each top-level name of each module means: its own
   bindings, what it imports, and the prelude (`modules.ModuleGraph`).
 - `core_gen` elaborates `ast.Program -> core.Program`: resolves names and
@@ -1062,7 +1043,8 @@ module for each part of that work (`<stage>_*.py`):
   using `tailcc` for internal functions and `ccc` for exports and externs,
   plus thin C FFI wrappers (`<entry>_ffi.c`) and a C ABI header (`<entry>.h`).
 - `src/volute/cli.py` — `volute compile` writes the program's syntax tree
-  (`.ast`), `.ll`, `_ffi.c`, and `.h`.
+  (`.ast`), `.ll`, `_ffi.c`, and `.h`, for the platform that `--target <triple>`
+  names, or else for the host.
 - `bazel/defs.bzl` — `volute_library`, `volute_binary`, `volute_test`, and
   `volute_error_test`, which compiles a program when the test runs and passes
   where the compiler stops with the error it names, such as `missing-field`:
