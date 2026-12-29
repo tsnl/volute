@@ -1,2 +1,11 @@
+pub mod core;
+pub mod elab;
+pub mod emit;
+pub mod ir;
 pub mod kernel;
+pub mod lean;
+pub mod package;
+pub mod report;
+pub mod specialize;
 pub mod syntax;
+pub mod wasm;

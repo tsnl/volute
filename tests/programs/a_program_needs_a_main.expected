@@ -1,0 +1,2 @@
+tests/programs/a_program_needs_a_main.volute:1:1: error[missing-main]: no `main` is defined
+build exit 1

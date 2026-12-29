@@ -1,0 +1,15 @@
+# What nanoda computes with by name, whether or not a program uses it.
+eagerReduce
+Quot Quot.mk Quot.lift Quot.ind
+Nat Nat.zero Nat.succ Nat.add Nat.sub Nat.mul Nat.pow Nat.mod Nat.div
+Nat.beq Nat.ble Nat.gcd Nat.xor Nat.land Nat.lor Nat.shiftLeft Nat.shiftRight
+Bool Bool.true Bool.false
+Char Char.ofNat
+List List.nil List.cons
+String String.ofList
+
+# The axioms that `src/kernel.rs` permits.
+propext Quot.sound Classical.choice
+
+Eq Eq.refl
+Int32 Int32.ofNat

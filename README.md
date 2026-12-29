@@ -2,28 +2,39 @@
 
 A proof assistant and pure functional language for everyday programs.
 
-Volute is being rewritten from scratch in Rust. What is here today is the two
-pieces from outside that the compiler is built on, each with a test:
+Volute is being rewritten from scratch in Rust. The compiler handles one
+program so far, for any number that fits:
 
-- **The parser**, which [tree-sitter](https://tree-sitter.github.io/)
-  generates from [`tree-sitter-volute/grammar.js`](tree-sitter-volute/grammar.js).
-  The compiler and the [Zed extension](editors/zed) share it.
-- **The kernel**, [nanoda](https://github.com/ammkrn/nanoda_lib): a checker for
-  Lean 4's logic. A proof will rest on it, and not on the compiler.
+```volute
+main () i32 := 42;
+```
 
-The parser takes the new language whole:
+It becomes an npm package that exits with that number, where the number is an
+exit status (0 to 255). On the way, a
+kernel for Lean 4's logic, [nanoda](https://github.com/ammkrn/nanoda_lib),
+checks what the compiler made of it, so that a proof will rest on the kernel
+and not on the compiler.
+
+[`TOUR.md`](TOUR.md) is a guided reading of the compiler. The parser is ahead
+of it and takes the new language whole:
 [`tests/syntax/every_form.volute`](tests/syntax/every_form.volute) has one of
 each form. The previous compiler, its libraries and its language reference are
 on the branch `archive/main-v9`.
 
 ## Build and test
 
-You need [rustup](https://rustup.rs/) and a C compiler; `rust-toolchain.toml`
-pins the rest. On NixOS, `nix-shell` has both.
+You need [rustup](https://rustup.rs/), a C compiler and
+[Node](https://nodejs.org/) 24 or later. On NixOS, `nix-shell` has all three.
 
 ```sh
 cargo test
+cargo run -- build tests/programs/main_returns_its_status.volute target/out
+node target/out/main.mjs
 cargo run -- parse FILE.volute
 ```
+
+`build FILE DIRECTORY` writes the package into `DIRECTORY`, over files of the
+same names, and what the kernel was asked to check into `DIRECTORY.ndjson`
+beside it.
 
 `parse` prints a file's syntax tree, or where its first syntax error is.

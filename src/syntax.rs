@@ -1,18 +1,48 @@
-use std::fmt;
+use std::path::Path;
 
 use tree_sitter::{Language, Node, Parser, Tree, ffi::TSLanguage};
+
+use crate::report::{Diagnostic, Place};
 
 //
 // Public API
 //
 
-pub fn parse(source: &str) -> Result<Tree, SyntaxError> {
+pub struct Source<'s> {
+    pub path: &'s Path,
+    pub text: &'s str,
+    pub tree: Tree,
+}
+
+pub fn parse<'s>(path: &'s Path, text: &'s str) -> Result<Source<'s>, Diagnostic> {
     let mut parser = Parser::new();
     parser.set_language(&language()).unwrap();
-    let tree = parser.parse(source, None).unwrap();
-    match first_error(tree.root_node()) {
-        Some(node) => Err(SyntaxError::at(node, source)),
-        None => Ok(tree),
+    let tree = parser.parse(text, None).unwrap();
+    let source = Source { path, text, tree };
+    match first_error(source.tree.root_node()) {
+        Some(node) => Err(source.report("syntax-error", node, "this does not parse".to_string())),
+        None => Ok(source),
+    }
+}
+
+impl<'s> Source<'s> {
+    pub fn text_of(&self, node: Node) -> &'s str {
+        &self.text[node.byte_range()]
+    }
+
+    pub fn report(&self, id: &'static str, node: Node, message: String) -> Diagnostic {
+        let place = self.place(node);
+        Diagnostic { id, place, message }
+    }
+
+    fn place(&self, node: Node) -> Place {
+        let start = node.start_position();
+        let line_start = node.start_byte() - start.column;
+        Place {
+            path: self.path.to_path_buf(),
+            line: start.row + 1,
+            column: self.text[line_start..node.start_byte()].chars().count() + 1,
+        }
     }
 }
 
@@ -20,40 +50,41 @@ pub fn language() -> Language {
     unsafe { Language::from_raw(tree_sitter_volute()) }
 }
 
-/// Lines and columns count from one, and columns count characters.
-#[derive(Debug, PartialEq)]
-pub struct SyntaxError {
-    pub line: usize,
-    pub column: usize,
-}
-
 //
-// Errors
+// The kinds of node that the compiler asks for by name
 //
 
-impl SyntaxError {
-    fn at(node: Node, source: &str) -> Self {
-        let start = node.start_position();
-        let line_start = node.start_byte() - start.column;
-        SyntaxError {
-            line: start.row + 1,
-            column: source[line_start..node.start_byte()].chars().count() + 1,
+macro_rules! kinds {
+    ($($name:ident = $kind:literal,)*) => {
+        pub mod kind {
+            $(pub const $name: &str = $kind;)*
+            pub const ALL: &[&str] = &[$($name),*];
         }
-    }
+    };
 }
 
-impl fmt::Display for SyntaxError {
-    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        write!(formatter, "{}:{}: syntax error", self.line, self.column)
-    }
+kinds! {
+    BINDING = "binding",
+    FUNCTION = "function_definition",
+    NAME = "name_expr",
+    INT = "int_expr",
+    BOOL = "bool_expr",
 }
 
-fn first_error(node: Node) -> Option<Node> {
-    if !node.has_error() {
-        return None;
+//
+// The first error of a tree
+//
+
+fn first_error(root: Node) -> Option<Node> {
+    let mut node = root.has_error().then_some(root)?;
+    while let Some(child) = first_erring_child(node) {
+        node = child;
     }
-    let child_error = node.children(&mut node.walk()).find_map(first_error);
-    child_error.or(Some(node))
+    Some(node)
+}
+
+fn first_erring_child(node: Node) -> Option<Node> {
+    node.children(&mut node.walk()).find(Node::has_error)
 }
 
 //
