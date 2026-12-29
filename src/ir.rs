@@ -42,6 +42,8 @@ pub enum Statement {
     /// Runs one block: the first if the local is `false`, the second if it is `true`.
     Switch(Local, Vec<Block>),
     Return(Local),
+    /// Returns what a call gives, which needs nothing of this function any more.
+    Tail(FunctionId, Vec<Local>),
 }
 
 pub enum Value {

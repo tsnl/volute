@@ -1,0 +1,2 @@
+tests/programs/a_constant_may_not_need_itself_through_a_function_already_elaborated.volute:3:15: error[definition-cycle]: the constant `start` needs itself, in a cycle with `outer`, `inner`
+build exit 1

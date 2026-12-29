@@ -15,10 +15,20 @@ pub const BASE: &str = include_str!("../base/base.ndjson");
 /// The program's declarations in Lean's export format, as the lines that follow the base.
 pub fn export(program: &core::Program) -> String {
     let mut export = Export::after(BASE);
-    for definition in &program.definitions {
-        let ty = export.lower(program, &definition.ty);
-        let value = export.lower(program, &definition.value);
-        export.define(&kernel_name(&definition.name), ty, value);
+    for group in &program.groups {
+        let members = || group.members.iter().map(|id| &program.definitions[id.0]);
+        if group.reaches_itself {
+            members().for_each(|function| export.hide(program, function));
+        }
+        for definition in members() {
+            let name = match group.reaches_itself {
+                true => body_name(&definition.name),
+                false => kernel_name(&definition.name),
+            };
+            let ty = export.lower(program, &definition.ty);
+            let value = export.lower(program, &definition.value);
+            export.define(&name, ty, value);
+        }
     }
     export.lines
 }
@@ -45,7 +55,33 @@ fn kernel_name(name: &str) -> String {
     format!("user.{name}")
 }
 
+/// The body of a function that reaches itself is a declaration apart. No name in a source is a number.
+fn body_name(name: &str) -> String {
+    format!("{}.1", kernel_name(name))
+}
+
+/// A value of the type, which shows that there is one.
+fn witness(ty: &core::Term) -> core::Term {
+    match ty {
+        core::Term::Builtin(core::Builtin::I32) => core::Term::Number(0, core::Builtin::I32),
+        core::Term::Builtin(core::Builtin::Bool) => core::Term::Bool(false),
+        _ => unreachable!("no function gives this"),
+    }
+}
+
 impl Export {
+    /// Declares a function that reaches itself as a constant of which the kernel knows the type and nothing more.
+    fn hide(&mut self, program: &core::Program, function: &core::Definition) {
+        let core::Term::Fn(parameters, result) = &function.ty else {
+            unreachable!("a constant does not reach itself")
+        };
+        let ty = self.lower(program, &function.ty);
+        let value = self.under(program, "lam", parameters, &witness(result));
+        let mut opaque = self.declaration(&kernel_name(&function.name), ty, value);
+        opaque["isUnsafe"] = json!(false);
+        self.write(json!({"opaque": opaque}));
+    }
+
     fn lower(&mut self, program: &core::Program, term: &core::Term) -> TermNumber {
         match term {
             core::Term::Local(index) => self.term(json!({"bvar": index})),
@@ -198,7 +234,10 @@ impl Export {
 
     fn name(&mut self, name: &str) -> u64 {
         name.split('.').fold(0, |prefix, part| {
-            let node = json!({"str": {"pre": prefix, "str": part}});
+            let node = match part.parse::<u64>() {
+                Ok(number) => json!({"num": {"i": number, "pre": prefix}}),
+                Err(_) => json!({"str": {"pre": prefix, "str": part}}),
+            };
             self.number(NAME, node)
         })
     }

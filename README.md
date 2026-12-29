@@ -3,18 +3,19 @@
 A proof assistant and pure functional language for everyday programs.
 
 Volute is being rewritten from scratch in Rust. The compiler handles arithmetic
-on `i32` and `bool`, `if`, blocks, constants, and functions that do not call
-themselves so far:
+on `i32` and `bool`, `if`, blocks, constants and functions so far:
 
 ```volute
 limit: i32 := 6;
 area (width: i32, height: i32) i32 := width * height;
-main () i32 := (x := limit; y := x + 1; if (y > x) area(x, y) else 0);
+sum_to (n: i32, sum: i32) i32 := if (n == 0) sum else sum_to(n - 1, sum + n);
+main () i32 := (x := limit; y := x + 1; if (y > x) area(x, y) else sum_to(x, 0));
 ```
 
 This becomes an npm package that exits with what `main` gives, 42, where that is
 an exit status (0 to 255). Arithmetic wraps and never traps: `x / 0` is `0`, and
-`x % 0` is `x`. On the way, a
+`x % 0` is `x`. Functions may call themselves and each other, and a call that is
+a function's result uses no stack, so a loop is written as one. On the way, a
 kernel for Lean 4's logic, [nanoda](https://github.com/ammkrn/nanoda_lib),
 checks what the compiler made of it, so that a proof will rest on the kernel
 and not on the compiler.

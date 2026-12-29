@@ -3,7 +3,7 @@ use std::mem;
 
 use tree_sitter::Node;
 
-use crate::core::{Builtin, Definition, Id, Operator, Program, Term};
+use crate::core::{Builtin, Definition, Group, Id, Operator, Program, Term};
 use crate::primitives::PRIMITIVES;
 use crate::report::Diagnostic;
 use crate::syntax::{Source, kind};
@@ -20,33 +20,35 @@ pub fn elaborate(source: &Source) -> Result<Program, Diagnostic> {
     let bindings = fields(file, "item");
     let mut elaborator = Elaborator {
         source,
-        bindings: by_name(source, &bindings)?,
+        ids: by_name(source, &bindings)?,
         signatures: signatures(source, &bindings)?,
-        finished: HashMap::new(),
-        underway: Vec::new(),
-        definitions: Vec::new(),
+        definitions: bindings.iter().map(|_| None).collect(),
+        open: Vec::new(),
+        groups: Vec::new(),
         scope: Vec::new(),
+        bindings,
     };
-    for binding in &bindings {
-        let _ = elaborator.global(field(*binding, "name"))?;
+    for index in 0..elaborator.bindings.len() {
+        let _ = elaborator.global(field(elaborator.bindings[index], "name"))?;
     }
     Ok(Program {
         main: elaborator.main(file)?,
-        definitions: elaborator.definitions,
+        definitions: elaborator.definitions.into_iter().flatten().collect(),
+        groups: elaborator.groups,
     })
 }
 
 fn by_name<'s>(
     source: &Source<'s>,
     bindings: &[Node<'s>],
-) -> Result<HashMap<&'s str, Node<'s>>, Diagnostic> {
+) -> Result<HashMap<&'s str, Id>, Diagnostic> {
     let mut named = HashMap::new();
-    for binding in bindings {
+    for (index, binding) in bindings.iter().enumerate() {
         if binding.kind() != kind::BINDING {
             return Err(not_yet(source, *binding));
         }
         let name = field(*binding, "name");
-        if named.insert(source.text_of(name), *binding).is_some() {
+        if named.insert(source.text_of(name), Id(index)).is_some() {
             return Err(duplicate(source, name));
         }
     }
@@ -109,18 +111,20 @@ fn type_named(source: &Source, node: Node) -> Result<Builtin, Diagnostic> {
 }
 
 //
-// Definitions: each is elaborated when something first names it, so that it comes after those it uses
+// Definitions: each is elaborated when something first names it, so that its group comes after those it uses. Naming
+// one whose group is still open closes a cycle, which joins every group opened since into that one
 //
 
 struct Elaborator<'s> {
     source: &'s Source<'s>,
-    bindings: HashMap<&'s str, Node<'s>>,
+    bindings: Vec<Node<'s>>,
+    ids: HashMap<&'s str, Id>,
     signatures: HashMap<&'s str, Signature<'s>>,
-    /// Each with the type of the constant, or of what the function gives.
-    finished: HashMap<&'s str, (Id, Builtin)>,
-    /// The definitions being elaborated, each named by the one before it.
-    underway: Vec<&'s str>,
-    definitions: Vec<Definition>,
+    /// Each at the index of its binding, once it is elaborated.
+    definitions: Vec<Option<Definition>>,
+    /// The groups that a definition still being elaborated may join, the innermost last.
+    open: Vec<Group>,
+    groups: Vec<Group>,
     /// The variables in scope, innermost last. One that no name reaches is `None`.
     scope: Vec<Option<(&'s str, Builtin)>>,
 }
@@ -133,7 +137,8 @@ impl<'s> Elaborator<'s> {
             let message = "no function `main` is defined".to_string();
             return Err(self.source.report("missing-main", file, message));
         };
-        let function = field(self.bindings["main"], "value");
+        let main = self.ids["main"];
+        let function = field(self.bindings[main.0], "value");
         if let Some(parameter) = field(function, "round").child_by_field_name("param") {
             let message = "nothing gives `main` an argument".to_string();
             return Err(self.source.report("main-parameter", parameter, message));
@@ -142,40 +147,67 @@ impl<'s> Elaborator<'s> {
             let result = field(function, "result");
             return Err(mismatch(self.source, result, Builtin::I32));
         }
-        Ok(self.finished["main"].0)
+        Ok(main)
     }
 
     /// The definition of the name that this node is.
-    fn global(&mut self, node: Node<'s>) -> Result<(Id, Builtin), Diagnostic> {
-        let name = self.source.text_of(node);
-        if let Some(finished) = self.finished.get(name) {
-            return Ok(*finished);
+    fn global(&mut self, node: Node<'s>) -> Result<Id, Diagnostic> {
+        let id = self.ids[self.source.text_of(node)];
+        let is_member = |group: &Group| group.members.contains(&id);
+        match self.open.iter().position(is_member) {
+            Some(start) => self.join(start, node)?,
+            None if self.definitions[id.0].is_none() => self.define(id)?,
+            None => {}
         }
-        if let Some(start) = self.underway.iter().position(|other| *other == name) {
-            return Err(self.cycle(node, &self.underway[start..]));
-        }
-        self.underway.push(name);
+        Ok(id)
+    }
+
+    /// A group is complete when its first member is.
+    fn define(&mut self, id: Id) -> Result<(), Diagnostic> {
+        self.open.push(Group {
+            members: vec![id],
+            reaches_itself: false,
+        });
         let outer_scope = mem::take(&mut self.scope);
-        let (definition, ty) = match self.signatures.get(name) {
-            Some(signature) => self.function(name, signature.clone())?,
-            None => self.constant(name)?,
+        let name = self.name_of(id);
+        let definition = match self.signatures.get(name) {
+            Some(signature) => self.function(id, signature.clone())?,
+            None => self.constant(id)?,
         };
         self.scope = outer_scope;
-        self.underway.pop();
+        self.definitions[id.0] = Some(definition);
+        let complete = self.open.pop_if(|group| group.members[0] == id);
+        self.groups.extend(complete);
+        Ok(())
+    }
 
-        let id = Id(self.definitions.len());
-        self.definitions.push(definition);
-        self.finished.insert(name, (id, ty));
-        Ok((id, ty))
+    /// Makes one group of the open ones from `start` on. A function may reach itself, and a constant may not.
+    fn join(&mut self, start: usize, node: Node) -> Result<(), Diagnostic> {
+        let joined = self.open.drain(start..);
+        let members: Vec<Id> = joined.flat_map(|group| group.members).collect();
+        let names: Vec<&str> = members.iter().map(|id| self.name_of(*id)).collect();
+        let is_constant = |name: &&&str| !self.signatures.contains_key(**name);
+        if let Some(constant) = names.iter().find(is_constant) {
+            return Err(cycle(self.source, node, constant, &names));
+        }
+        self.open.push(Group {
+            members,
+            reaches_itself: true,
+        });
+        Ok(())
+    }
+
+    fn name_of(&self, id: Id) -> &'s str {
+        self.source.text_of(field(self.bindings[id.0], "name"))
     }
 
     fn function(
         &mut self,
-        name: &str,
+        id: Id,
         Signature { parameters, result }: Signature<'s>,
-    ) -> Result<(Definition, Builtin), Diagnostic> {
+    ) -> Result<Definition, Diagnostic> {
         self.scope = parameters.iter().copied().map(Some).collect();
-        let body = field(field(self.bindings[name], "value"), "body");
+        let body = field(field(self.bindings[id.0], "value"), "body");
         let body = self.check(body, result)?;
         let types = || {
             parameters
@@ -183,22 +215,20 @@ impl<'s> Elaborator<'s> {
                 .map(|(_, ty)| Term::Builtin(*ty))
                 .collect()
         };
-        let definition = Definition {
-            name: name.to_string(),
+        Ok(Definition {
+            name: self.name_of(id).to_string(),
             ty: Term::Fn(types(), Box::new(Term::Builtin(result))),
             value: Term::Lambda(types(), Box::new(body)),
-        };
-        Ok((definition, result))
+        })
     }
 
-    fn constant(&mut self, name: &str) -> Result<(Definition, Builtin), Diagnostic> {
-        let (value, ty) = self.bound_value(self.bindings[name])?;
-        let definition = Definition {
-            name: name.to_string(),
+    fn constant(&mut self, id: Id) -> Result<Definition, Diagnostic> {
+        let (value, ty) = self.bound_value(self.bindings[id.0])?;
+        Ok(Definition {
+            name: self.name_of(id).to_string(),
             ty: Term::Builtin(ty),
             value,
-        };
-        Ok((definition, ty))
+        })
     }
 
     /// The value of `name := value;` or `name: Type := value;`, at the top of a file or in a block.
@@ -206,23 +236,6 @@ impl<'s> Elaborator<'s> {
         let stated = binding.child_by_field_name("type");
         let stated = stated.map(|ty| type_named(self.source, ty)).transpose()?;
         self.term(field(binding, "value"), stated)
-    }
-
-    /// A constant may never need itself. A function may, but the compiler does not handle it yet.
-    fn cycle(&self, node: Node, chain: &[&str]) -> Diagnostic {
-        let name = self.source.text_of(node);
-        let steps = format!("{} -> {name}", chain.join(" -> "));
-        let (id, message) = match chain.iter().all(|step| self.signatures.contains_key(step)) {
-            true => {
-                let unhandled = "the compiler does not handle a function that reaches itself yet";
-                ("not-yet", format!("{unhandled}: {steps}"))
-            }
-            false => (
-                "definition-cycle",
-                format!("`{name}` needs itself: {steps}"),
-            ),
-        };
-        self.source.report(id, node, message)
     }
 }
 
@@ -274,9 +287,16 @@ impl<'s> Elaborator<'s> {
         if let Some(local) = self.local(name) {
             return Ok(local);
         }
-        match self.bindings.get(name) {
-            Some(binding) if is_function(*binding) => Err(not_yet(self.source, node)),
-            Some(_) => self.global(node).map(|(id, ty)| (Term::Global(id), ty)),
+        match self.ids.get(name) {
+            Some(_) if self.signatures.contains_key(name) => Err(not_yet(self.source, node)),
+            Some(_) => {
+                let id = self.global(node)?;
+                let Some(Term::Builtin(ty)) = self.definitions[id.0].as_ref().map(|it| &it.ty)
+                else {
+                    unreachable!("a constant is elaborated when it is named")
+                };
+                Ok((Term::Global(id), *ty))
+            }
             None => {
                 let message = format!("nothing here is named `{name}`");
                 Err(self.source.report("unknown-name", node, message))
@@ -354,7 +374,8 @@ impl<'s> Elaborator<'s> {
         let function = field(node, "function");
         let name = self.source.text_of(function);
         let signature = self.signatures.get(name).cloned();
-        let Some(Signature { parameters, .. }) = signature.filter(|_| self.local(name).is_none())
+        let Some(Signature { parameters, result }) =
+            signature.filter(|_| self.local(name).is_none())
         else {
             let _ = self.infer(function)?;
             return Err(not_yet(self.source, node));
@@ -368,8 +389,8 @@ impl<'s> Elaborator<'s> {
         let arguments = arguments.iter().zip(&parameters);
         let arguments = arguments.map(|(argument, (_, ty))| self.check(*argument, *ty));
         let arguments = arguments.collect::<Result<_, _>>()?;
-        let (id, ty) = self.global(function)?;
-        Ok((Term::Call(id, arguments), ty))
+        let id = self.global(function)?;
+        Ok((Term::Call(id, arguments), result))
     }
 }
 
@@ -488,6 +509,17 @@ fn described(ty: Builtin) -> &'static str {
 fn duplicate(source: &Source, name: Node) -> Diagnostic {
     let message = format!("`{}` is already defined", source.text_of(name));
     source.report("duplicate-name", name, message)
+}
+
+fn cycle(source: &Source, node: Node, constant: &str, names: &[&str]) -> Diagnostic {
+    let others = names.iter().filter(|name| **name != constant);
+    let others: Vec<String> = others.map(|name| format!("`{name}`")).collect();
+    let cycle = match others.is_empty() {
+        true => String::new(),
+        false => format!(", in a cycle with {}", others.join(", ")),
+    };
+    let message = format!("the constant `{constant}` needs itself{cycle}");
+    source.report("definition-cycle", node, message)
 }
 
 fn not_yet(source: &Source, node: Node) -> Diagnostic {

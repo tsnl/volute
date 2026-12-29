@@ -57,8 +57,14 @@ expect, which goes down to the expression that gives the value. Going between th
 (Dunfield and Krishnaswami, "Bidirectional typing", 2021).
 
 Bindings may come in any order. A function states its whole type, so every signature is read before any body, and a call
-is checked against the signature alone. Then each definition is elaborated when something first names it, so every
-definition of core comes after those it uses, and a name that is met while it is being elaborated needs itself.
+is checked against the signature alone. Then each definition is elaborated when something first names it, which walks the
+graph of what uses what, depth first.
+
+Functions may call themselves and each other, so the definitions come out in groups: those of a group all reach each
+other, and a group comes after those it uses. The walk finds them as it goes. Each definition opens a group of its own,
+and naming one whose group is still open joins every group opened since into that one (Gabow, "Path-based depth-first
+search for strong and biconnected components", 2000; Tarjan's algorithm of 1972 finds the same groups). A constant that
+would join another definition's group, or that names itself, needs its own value to be computed, which is an error.
 
 A form that the compiler does not handle yet is the diagnostic `not-yet`.
 
@@ -80,16 +86,29 @@ read on its own: the de Bruijn criterion (Barendregt and Geuvers, "Proof-assista
 The kernel's functions take one argument each, so a function of two is one that gives another, and a call is applied to
 its arguments one at a time.
 
+To the kernel a definition is its value: it may put one for the other wherever it likes. If `loop (n: i32) i32 :=
+loop(n) + 1;` were a definition, `loop(0)` would equal `loop(0) + 1`, so `0` would equal `1`, and from that everything
+follows. Nothing here checks that a function ends, so one that reaches itself is *opaque* to the kernel, as Lean's
+`partial` makes it. The kernel is told that there is a function of that type, and is shown one to prove it, which gives
+`0` or `false` whatever its arguments are. That one never runs, and the kernel uses nothing of it but its type. The body
+as written is a second declaration, `user.loop.1`, in which `loop` is the opaque one: so the kernel still checks the
+types of the whole body, and never learns that the function is that body.
+
 [tests/kernel.rs](tests/kernel.rs) shows the kernel refusing a wrong type, and the arms of an `if` or the arguments of a
-call in each other's place.
+call in each other's place. It also refuses to say what a function that reaches itself gives.
 
 ## 6. What a running program needs
 
 [src/ir.rs](src/ir.rs) and [src/specialize.rs](src/specialize.rs). Every intermediate result gets a name, which is
 A-normal form (Flanagan, Sabry, Duba and Felleisen, "The essence of compiling with continuations", 1993). Facts are
 gone, a match is a `Switch`, and a function's parameters are its first locals. A constant is a function of no parameters
-that is called once, when the program starts. The order of the definitions is the order to compute the constants in: one
+that is called once, when the program starts. The order of the groups is the order to compute the constants in: one
 comes after every constant it uses, also through the functions it calls.
+
+A term is lowered with a target: its value is returned, or put in a local. So a call whose value is returned is known
+where it is met, also in the arm of an `if`, and becomes a `Tail`. A loop is a function that ends by calling itself, and
+it runs in constant stack because `emit` writes every `Tail` as WebAssembly's `return_call`, which gives up the caller's
+place on the stack.
 
 ## 7. Bytes
 
@@ -102,12 +121,16 @@ comes after every constant it uses, also through the functions it calls.
 
 Each program in [tests/programs](tests/programs) has a claim for a name, and its whole transcript beside it.
 [tests/programs.rs](tests/programs.rs) builds and runs them all. Where `main` gives a number, it also asks the kernel
-to prove that `main` equals the number that came out of Node, so that the two ways out of core cannot drift apart.
+to prove that `main` equals the number that came out of Node, so that the two ways out of core cannot drift apart. It
+does not ask where `main` reaches an opaque function, whose value the kernel does not know. It finds that in the export,
+and the transcript then says `not compared: main reaches an opaque function`, so that no program stops being compared
+unseen.
 
 Start with [main_returns_its_status](tests/programs/main_returns_its_status.volute), then
 [a_block_binds_in_order](tests/programs/a_block_binds_in_order.volute),
 [a_function_is_called_with_its_arguments](tests/programs/a_function_is_called_with_its_arguments.volute) and
 [a_constant_may_call_a_function_that_uses_a_constant](tests/programs/a_constant_may_call_a_function_that_uses_a_constant.volute).
+A loop is [a_function_calls_itself_in_the_arm_of_an_if](tests/programs/a_function_calls_itself_in_the_arm_of_an_if.volute).
 Then
 [quotients](tests/programs/at_the_edges_of_i32/quotients.volute), which divides every pair of the numbers where an `i32`
 goes wrong.

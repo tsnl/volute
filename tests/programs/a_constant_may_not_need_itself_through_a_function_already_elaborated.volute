@@ -1,0 +1,4 @@
+outer (n: i32) i32 := if (n == 0) 0 else inner(n) + start;
+inner (n: i32) i32 := outer(n - 1);
+start: i32 := inner(1);
+main () i32 := start;

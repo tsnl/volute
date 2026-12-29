@@ -1,0 +1,3 @@
+main returned 6765, which is not an exit status
+exit 1
+not compared: main reaches an opaque function
