@@ -7,13 +7,6 @@ filegroup(
     visibility = ["//tests:__pkg__"],
 )
 
-# A handle whose release prints `drop(id)`, for the coroutine programs.
-cc_library(
-    name = "guard",
-    srcs = ["guard.c"],
-    deps = ["//src/volute/runtime"],
-)
-
 # The host of the `Handle = extern struct;` programs.
 cc_library(
     name = "host_ref",
@@ -57,18 +50,9 @@ DEPS = {
     "host_ref_ffi/02": [":host_ref"],
     "host_ref_ffi/03": [":host_ref"],
     "narrow_extern_ints/01": [":narrow_ints"],
-    "abandoned_cont_and_task_forced_unwind_drop_zero_leaks/01": [":guard"],
     "cpu_ops_views_broadcast_and_batched_matmul/01": ["//packages/graph"],
-    "nested_forced_unwind_fiber_holding_another_cont/01": [":guard"],
-    "nested_handler_await_cont_never_and_stack_overflow_guard/01": [":guard"],
-    "nested_handler_await_cont_never_and_stack_overflow_guard/02": [":guard"],
-    "nested_handler_await_cont_never_and_stack_overflow_guard/04": [":guard"],
     "symbolic_grad_and_second_derivative/01": ["//packages/graph"],
-    "review_regressions/01": [
-        ":guard",
-        "//packages/graph",
-    ],
-    "trmc_forced_unwind_drops_partial_chain_zero_leaks/01": [":guard"],
+    "review_regressions/01": ["//packages/graph"],
     "xml/01": ["//packages/xml"],
 }
 

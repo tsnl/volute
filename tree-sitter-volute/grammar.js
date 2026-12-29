@@ -24,7 +24,7 @@ export default grammar({
     reserved: {
         global: _ => [
             "struct", "enum", "impl", "export", "import", "derive", "cfg", "fmt",
-            "include_str", "include_bytes", "match", "and", "or", "await", "if",
+            "include_str", "include_bytes", "match", "and", "or", "if",
             "else", "true", "false", "extern", "intrinsic", "from", "lambda", "Fn",
         ],
     },
@@ -313,17 +313,10 @@ export default grammar({
         ...tier("additive", choice("+", "-"), "multiplicative"),
         ...tier("multiplicative", choice("*", "/", "%"), "unary"),
 
-        _unary_expr: $ => choice($._postfix_expr, $.unary_expr, $.await_expr),
+        _unary_expr: $ => choice($._postfix_expr, $.unary_expr),
         unary_expr: $ => seq(
             field("operator", choice("-", "!", "~")),
             field("operand", $._unary_expr),
-        ),
-
-        // `await f(x)` suspends the running task and calls `f(x, k)` with
-        // the task's continuation `k`.
-        await_expr: $ => seq(
-            "await",
-            field("call", choice($.call_expr, $.colon_call_expr)),
         ),
 
         _postfix_expr: $ => choice(

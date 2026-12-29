@@ -10,7 +10,6 @@ A reference for Volute's syntax, type system, memory model, and toolchain.
 - [Typeclasses and instances](#typeclasses-and-instances)
 - [Static values and copies](#static-values-and-copies)
 - [Memory model: Perceus RC, `Arc(T)`, `Span(T)`, and `Ptr(T)`](#memory-model-perceus-rc-arct-spant-and-ptrt)
-- [Coroutines: `Task`, `Cont(T)`, and `await`](#coroutines-task-contt-and-await)
 - [Primitives, arrays, spans, and text](#primitives-arrays-spans-and-text)
 - [Grammar and operator precedence](#grammar-and-operator-precedence)
 - [Externs and host interop](#externs-and-host-interop)
@@ -144,8 +143,7 @@ console [A: Type, E: Type] (action: Fn () {E | Log} A) {E | IO} A = (
 ```
 
 - **Host `IO` and `Pure`**: `IO` is a built-in, unconstructible, zero-sized
-  capability type for host effects (printing, reading clocks, coroutines, GPU
-  commands). `Pure` is an alias for `unit`. A function with no curly pack is
+  capability type for host effects (printing, reading clocks, GPU commands). `Pure` is an alias for `unit`. A function with no curly pack is
   pure (`{Pure}`).
 - **Combining contexts with `|`**: on types, `A | B` combines two context types
   with rightward precedence and `Pure` as identity (`Pure | E == E | Pure == E`).
@@ -554,8 +552,7 @@ code generation:
 
 Reference counts use atomic operations (`atomicrmw` with `release` decrements
 and `acquire` fences before freeing or in-place reuse), and the native runtime's
-allocator tracking, fiber stack pool, and thread-local coroutine state are
-thread-safe.
+allocator tracking is thread-safe.
 
 The compiler removes counting and allocation where the program cannot tell:
 
@@ -573,61 +570,9 @@ The compiler removes counting and allocation where the program cannot tell:
   runs in O(1) stack: the box is allocated first and the callee fills the
   field in.
 - **One-word `Option`**: an enum of one empty case and one case holding a
-  single `Arc(T)`, host handle or `Cont(T)` is a nullable pointer.
+  single `Arc(T)` or host handle is a nullable pointer.
 - **Static constants**: `arc.new` of a compile-time constant with no heap
   reference inside is static data, never counted or freed.
-
-## Coroutines: `Task`, `Cont(T)`, and `await`
-
-A task is a stackful coroutine: code that runs on a stack of its own and can
-suspend from any depth of calls. `task.start(body, stack_size)` makes a task
-from a function of no arguments, and `task.run(t)` runs it until it finishes or
-suspends:
-
-```volute
-add_one (x: i32, k: Cont(i32)) {IO} = cont.resume(k, x + 1);
-
-work (seed: i32) {IO} = (
-  v = await add_one(seed);
-  print(fmt("{}\n", v))
-);
-
-main () {IO} = task.run(task.start(lambda () {IO} => work(5), task.default_stack_size));
-```
-
-Starting, running and resuming a task each require `{IO}`, as `await` does,
-since a task is used once: `task.start`, `task.run`, `cont.resume` and
-`cont.bind` require `{IO}`, and a function that awaits requires `{IO}`.
-
-`await f(args...)` suspends the running task and calls `f(args..., k)`, where
-`k: Cont(T)` is the task's continuation. `f` is a function whose last parameter
-is a `Cont(T)` and whose result is unit, and the `await` expression has type
-`T`. `f` runs on the stack of whoever ran the task: the main program, or
-another task, in which case `f` may itself `await`.
-
-A continuation is used once:
-
-- `cont.resume(k, value)` resumes the task with `value` as the result of its
-  `await`.
-- `cont.bind(k, value)` answers a `Task` that does the same when it is run.
-- Dropping a continuation, or the task `bind` made of it, without resuming
-  cancels the suspended task: its stack is unwound, dropping every value it
-  still owns, and released.
-
-Inside an `await` callee, `resume` and `run` queue their task, which runs once
-the callee returns, so two tasks hand control back and forth in constant
-stack. Anywhere else they run it at once, nested on the current stack, until
-it finishes or suspends again.
-
-Resuming or binding a continuation a second time aborts the program, as do
-running a task a second time and an `await` outside any task. An extern cannot
-take or return a `Cont(T)`.
-
-A task's stack is `stack_size` bytes, at least 64 KiB and rounded up to whole
-pages, above a guard page, with inline stack probing so even large (>4 KiB)
-stack frames fault cleanly on overflow. The size is fixed when the task starts;
-`task.default_stack_size` is 256 KiB. Tasks are cooperative and run on the
-thread that resumes them.
 
 ## Primitives, arrays, spans, and text
 
@@ -725,7 +670,7 @@ left-associative:
 | Tier | Operators | Notes |
 | --- | --- | --- |
 | 1 (tightest) | `.`, `:`, `[]`, `()`, `{}` | Fields, calls, indexing and construction |
-| 2 | `-`, `!`, `~`, `await` | Unary prefix (`await` applies to a call) |
+| 2 | `-`, `!`, `~` | Unary prefix |
 | 3 | `*`, `/`, `%` | Multiplicative |
 | 4 | `+`, `-` | Additive |
 | 5 | `<<`, `>>` | Bitwise shift |
@@ -816,7 +761,7 @@ void host_divided(QuotientOrWhy *out, uint32_t a, uint32_t b) {
 An enum of the program's own is written the same way, by hand. The one-word
 `Option` of the [memory model](#memory-model-perceus-rc-arct-spant-and-ptrt) is
 the exception: an enum of one empty case and one case that holds a single
-`Arc(T)`, handle or `Cont(T)` is that pointer, null for the empty case.
+`Arc(T)` or handle is that pointer, null for the empty case.
 
 The C that defines an extern is not named in Volute. Bazel builds it: a
 `cc_library` in the `deps` of the program's `volute_binary`, or of a
@@ -903,14 +848,13 @@ prelude's names, so a module may bind a name that the prelude also has.
 
 The prelude gives every module:
 
-- the types `Option`, `Result`, `Text`, `Task` and `Pure`;
+- the types `Option`, `Result`, `Text` and `Pure`;
 - `the`, `trap`, `phantom`, `trust`, and `print`;
 - the typeclasses `Eq`, `Ord`, `Display`, `Index`, and those of the operators
   (`Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Not`, `BitNot`, `BitAnd`,
   `BitOr`, `BitXor`, `Shl`, `Shr`);
-- the modules `arc`, `array`, `cont`, `span`, `task` and `text`, whose
-  functions are written `arc.new(v)`, `span.len(s)`, `task.run(t)`. `x:f(a)`
-  takes a plain name, so to write `s:len()` or chain `s:set(0, a):set(1, b)`,
+- the modules `arc`, `array`, `span` and `text`, whose functions are written
+  `arc.new(v)`, `span.len(s)`. `x:f(a)` takes a plain name, so to write `s:len()` or chain `s:set(0, a):set(1, b)`,
   import the names: `import { prelude.span { len, set } }`.
 
 ### The standard library: `std`
@@ -1035,7 +979,7 @@ A test hands the same function files of its own instead, with a local
 `impl _ = Files { ... }`, and needs no `{IO}` to do it.
 
 `bool`, the number types, `unit`, `never`, `IO`, `Type`, `Arr`, `Arc`, `Span`,
-`Ptr`, `Cont`, `Phantom` and `And` are built in. A module does not bind one of
+`Ptr`, `Phantom` and `And` are built in. A module does not bind one of
 their names; a parameter or a local binding may take one, as it may take any
 outer name.
 
@@ -1117,9 +1061,6 @@ module for each part of that work (`<stage>_*.py`):
 - `llvm_gen` emits LLVM 18+ opaque-pointer IR (`<entry>.ll`) via `llvmlite.ir`
   using `tailcc` for internal functions and `ccc` for exports and externs,
   plus thin C FFI wrappers (`<entry>_ffi.c`) and a C ABI header (`<entry>.h`).
-  A call that can suspend with owned locals live across it is an `invoke`
-  whose landing pad drops them, which is what cancelling a task runs; calls to
-  externs and to functions that never `await` need none.
 - `src/volute/cli.py` — `volute compile` writes the program's syntax tree
   (`.ast`), `.ll`, `_ffi.c`, and `.h`.
 - `bazel/defs.bzl` — `volute_library`, `volute_binary`, `volute_test`, and
@@ -1153,12 +1094,6 @@ A single native C11 runtime lives under `src/volute/runtime/`:
   of. It hands the runtime `argc` and `argv`. On Windows the runtime reads the
   UTF-16 command line instead, with `CommandLineToArgvW`, so that an argument
   that the ANSI code page cannot hold still reaches the program as UTF-8.
-- `volute_fiber.h` and `volute_fiber.c` provide tasks and continuations: a pool
-  of guard-paged stacks, the queue that runs resumed tasks in constant stack,
-  and cancellation, which unwinds a suspended task's stack with
-  `_Unwind_ForcedUnwind` so that its landing pads drop what it owns.
-- `fcontext_<arch>_<abi>.S` switch stacks, one file for each of x86-64 and
-  AArch64 under the System V / AAPCS64 and Windows ABIs.
 
 CI runs every Bazel test, and the programs again optimized, on x86-64 Linux,
 aarch64 Linux, aarch64 macOS and x86-64 Windows, and cross-compiles the runtime

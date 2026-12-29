@@ -13,15 +13,12 @@ from .llvm_abi import (
     I8,
     I32,
     I64,
-    LP_TY,
     NULL_PTR,
     PTR,
-    VoluteFunction,
     agg_param_type,
     alloca_opaque,
     byte_gep,
     element_ptr,
-    emit_call,
     emit_counted_loop,
     emit_dec_rc,
     emit_inc_scalar_rc,
@@ -29,9 +26,6 @@ from .llvm_abi import (
     int_width,
     load_packed_value,
     local_scalar,
-    may_unwind,
-    pack_layouts,
-    padded,
     primitive,
     returns_in_slot,
     scalar_constant,
@@ -281,14 +275,9 @@ class FunctionEmitter:
                     self._emit_span_subspan(d, s, start_lid, len_lid, span_id)
                 case anf.SpanSet(d, s, idx_lid, val_lid, span_id):
                     self._emit_span_set(d, s, idx_lid, val_lid, span_id)
-                case anf.Call(d, callee, args, live_rc, returns_never):
+                case anf.Call(d, callee, args, _, returns_never):
                     self._emit_call(
-                        d,
-                        callee,
-                        args,
-                        tail=False,
-                        live_rc=live_rc,
-                        returns_never=returns_never,
+                        d, callee, args, tail=False, returns_never=returns_never
                     )
                 case anf.TailCall(callee, args):
                     self._emit_call(self.fn.ret_slot, callee, args, tail=True)
@@ -306,18 +295,8 @@ class FunctionEmitter:
                     self._store_local(next_out, hole_ptr)
                 case anf.StoreArc(out_ptr, src):
                     b.store(self._val(src), self._val(out_ptr), align=anf.PTR_SIZE)
-                case anf.CallInto(d, callee, args, live_rc):
-                    self._emit_call_into(d, callee, args, live_rc)
-                case anf.Await(d, callee, args, live_rc, returns_never):
-                    self._emit_await(d, callee, args, live_rc, returns_never)
-                case anf.TaskStart(d, body, stack_size, entry_fn):
-                    self._emit_task_start(d, body, stack_size, entry_fn)
-                case anf.TaskRun(task, live_rc):
-                    self._emit_task_run(task, live_rc)
-                case anf.ContResume(cont, value, live_rc):
-                    self._emit_cont_resume(cont, value, live_rc)
-                case anf.ContBind(d, cont, value):
-                    self._emit_cont_bind(d, cont, value)
+                case anf.CallInto(d, callee, args):
+                    self._emit_call_into(d, callee, args)
                 case anf.If(cond, yes, no):
                     self._emit_if(cond, yes, no)
                 case anf.Return(s):
@@ -622,43 +601,6 @@ class FunctionEmitter:
 
         b.position_at_end(done_bb)
 
-    def _emit_unwindable_call(
-        self,
-        target: ir.Function,
-        values: list[ir.Value],
-        live_rc: tuple[int, ...],
-    ) -> ir.CallInstr:
-        if not live_rc:
-            return emit_call(self.b, target, values)
-        assert isinstance(self.ir_fn, VoluteFunction)
-        self.rt.personality_fn()
-        self.ir_fn.personality = self.rt.personality_symbol()
-        normal_bb = self.ir_fn.append_basic_block("invoke_ok")
-        unwind_bb = self.ir_fn.append_basic_block("invoke_lpad")
-        res = self.b.invoke(
-            target,
-            padded(target, values),
-            normal_bb,
-            unwind_bb,
-            cconv=target.calling_convention or None,
-        )
-        self.b.position_at_end(unwind_bb)
-        lp = self.b.landingpad(LP_TY, cleanup=True)
-        for lid in reversed(live_rc):
-            self._emit_drop_local(lid)
-        self.b.resume(lp)
-        self.b.position_at_end(normal_bb)
-        return res
-
-    def _entry_alloca(self, typ: ir.Type, align: int, name: str) -> ir.AllocaInstr:
-        """Emit a fixed stack `alloca` at the start of the function entry block."""
-        cur = self.b.block
-        assert cur is not None
-        self.b.position_at_start(self.ir_fn.blocks[0])
-        al = alloca_opaque(self.b, typ, align, name)
-        self.b.position_at_end(cur)
-        return al
-
     def _marshal_call_args(
         self, args: tuple[int, ...], *, is_extern: bool
     ) -> list[ir.Value]:
@@ -688,7 +630,6 @@ class FunctionEmitter:
         args: tuple[int, ...],
         *,
         tail: bool,
-        live_rc: tuple[int, ...] = (),
         returns_never: bool = False,
     ) -> None:
         b = self.b
@@ -706,143 +647,16 @@ class FunctionEmitter:
             else:
                 b.ret_void()
             return
-        if may_unwind(callee_def) and live_rc:
-            res = self._emit_unwindable_call(self.rt.funcs[callee], values, live_rc)
-        else:
-            res = self.rt.call(b, callee, values)
+        res = self.rt.call(b, callee, values)
         if returns_never:
             b.unreachable()
         elif dst is not None and not returns_in_slot(callee_def):
             self._store_local(dst, res)
 
-    def _emit_call_into(
-        self,
-        dst: int,
-        callee: str,
-        args: tuple[int, ...],
-        live_rc: tuple[int, ...],
-    ) -> None:
+    def _emit_call_into(self, dst: int, callee: str, args: tuple[int, ...]) -> None:
         self.b.store(NULL_PTR, self.allocas[dst], align=anf.PTR_SIZE)
         values = [self.allocas[dst], *self._marshal_call_args(args, is_extern=False)]
-        if may_unwind(self.rt.callees[callee]):
-            self._emit_unwindable_call(self.rt.funcs[callee], values, (*live_rc, dst))
-        else:
-            self.rt.call(self.b, callee, values)
-
-    def _packed_value_ptr(self, lid: int | None) -> tuple[ir.Value, int, int]:
-        """Return `(ptr, size, align)` holding `lid`'s packed memory representation."""
-        if lid is None:
-            return NULL_PTR, 0, 1
-        decl = self.fn.locals[lid]
-        lay = decl.layout
-        if lay.size == 0:
-            return NULL_PTR, 0, 1
-        if decl.storage == "slot":
-            return self._slot(lid), lay.size, lay.align
-        buf = self._entry_alloca(ir.ArrayType(I8, lay.size), lay.align, "valbuf")
-        self._store_value(buf, lid)
-        return buf, lay.size, lay.align
-
-    def _drop_thunk(self, lid: int | None) -> ir.Value:
-        """What the runtime calls to drop local `lid` where it is packed, or
-        null if nothing in it is counted."""
-        plan = self.fn.locals[lid].layout.rc if lid is not None else None
-        return self.rc.c_drop_thunk(plan) if plan is not None else NULL_PTR
-
-    def _emit_await(
-        self,
-        dst: int | None,
-        callee: str,
-        args: tuple[int, ...],
-        live_rc: tuple[int, ...],
-        returns_never: bool,
-    ) -> None:
-        b = self.b
-        arg_layouts = tuple(self.fn.locals[a].layout for a in args)
-        offsets, total, max_align = pack_layouts(arg_layouts)
-        if total > 0:
-            args_buf: ir.Value = self._entry_alloca(
-                ir.ArrayType(I8, total), max_align, "await_args"
-            )
-            for a, off in zip(args, offsets, strict=True):
-                self._store_value(byte_gep(b, args_buf, off), a)
-        else:
-            args_buf = NULL_PTR
-        thunk = self.rc.await_thunk(callee, arg_layouts)
-        value_size = self.fn.locals[dst].layout.size if dst is not None else 0
-        resume_buf: ir.Value = NULL_PTR
-        scalar_resume = False
-        if dst is not None and value_size > 0:
-            dst_decl = self.fn.locals[dst]
-            if dst_decl.storage == "slot":
-                resume_buf = self._slot(dst)
-            else:
-                resume_buf = self._entry_alloca(
-                    ir.ArrayType(I8, value_size),
-                    dst_decl.layout.align,
-                    "await_res",
-                )
-                scalar_resume = True
-        self._emit_unwindable_call(
-            self.rt.linked("volute_fiber_suspend"),
-            [thunk, args_buf, resume_buf],
-            live_rc,
-        )
-        if returns_never:
-            self.b.unreachable()
-            return
-        if scalar_resume:
-            assert dst is not None
-            self._store_local(
-                dst, load_packed_value(self.b, resume_buf, self.fn.locals[dst].layout)
-            )
-
-    def _emit_task_start(
-        self, dst: int, body: int | None, stack_size: int, entry_fn: str
-    ) -> None:
-        body_layout = (
-            self.fn.locals[body].layout if body is not None else anf.Layout(0, 1, None)
-        )
-        body_ptr, size, align = self._packed_value_ptr(body)
-        res = self.b.call(
-            self.rt.linked("volute_task_start"),
-            [
-                body_ptr,
-                I64(size),
-                I64(align),
-                self._val(stack_size),
-                self.rc.task_entry_thunk(entry_fn, body_layout),
-                self._drop_thunk(body),
-            ],
-        )
-        self._store_local(dst, res)
-
-    def _emit_task_run(self, task: int, live_rc: tuple[int, ...]) -> None:
-        task_val = self._val(task)
-        self._emit_unwindable_call(
-            self.rt.linked("volute_task_run"), [task_val], (*live_rc, task)
-        )
-        self._emit_drop_local(task)
-
-    def _emit_cont_resume(
-        self, cont: int, value: int | None, live_rc: tuple[int, ...]
-    ) -> None:
-        val_ptr, size, _ = self._packed_value_ptr(value)
-        self._emit_unwindable_call(
-            self.rt.linked("volute_cont_resume"),
-            [self._val(cont), val_ptr, I64(size), self._drop_thunk(value)],
-            (*live_rc, cont),
-        )
-        self._emit_drop_local(cont)
-
-    def _emit_cont_bind(self, dst: int, cont: int, value: int | None) -> None:
-        val_ptr, size, align = self._packed_value_ptr(value)
-        res = self.b.call(
-            self.rt.linked("volute_cont_bind"),
-            [self._val(cont), val_ptr, I64(size), I64(align), self._drop_thunk(value)],
-        )
-        self._store_local(dst, res)
-        self._emit_drop_local(cont)
+        self.rt.call(self.b, callee, values)
 
     def _emit_if(
         self, cond: int, yes: tuple[anf.Stmt, ...], no: tuple[anf.Stmt, ...]

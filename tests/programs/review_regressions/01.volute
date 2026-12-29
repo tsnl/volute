@@ -8,12 +8,6 @@ import {
   std.span
 }
 
-Guard = extern struct;
-
-guard_make = extern Fn (id: i32) Guard from "test_guard";
-
-guard_id = extern Fn (it: Guard) i32 from "test_guard_id";
-
 Box (T: Type) = struct { value: T };
 
 Tagged (T: Type) = struct { raw: i32, tag: Phantom(T) };
@@ -32,23 +26,6 @@ diamond (x: Flow(f32), depth: usize) Flow(f32) = if (depth == 0) x else diamond(
 
 # The one number that `it` is, where its params are `at`.
 item (it: Flow(f32), at: Span(Tensor)) f32 = graph.numbers(result.unwrap(cpu.run(program.of(span.only(it.node)), at))[0].data)[0];
-
-# Nested task.run inside a helper must propagate `suspending` to its caller so
-# forced unwind drops the caller's live `Guard` with zero leaks.
-outer_suspend (k: Cont(i32)) = (
-  _ = k;
-  ()
-);
-
-run_nested_helper (t: Task) {IO} = task.run(t);
-
-outer_work () {IO} = (
-  g = guard_make(99);
-  inner = task.start(lambda () => (), task.default_stack_size);
-  run_nested_helper(inner);
-  v = await outer_suspend();
-  print(fmt("unreachable {} {}\n", guard_id(g), v))
-);
 
 main () {IO} = (
   # 1. Prelude `print`, `Phantom(T)` / `Phantom(n)`, `span.empty`, `text.join_span`, `arc.ptr_eq`, `Ord(Text)`.
@@ -85,9 +62,7 @@ main () {IO} = (
   nan_max = item(graph.sum_all(graph.max_keepdim(graph.constant(array.span([the(f32, 1.0), nan, 2.0]), span.only(the(usize, 3))), 0)), span.empty());
   expect(nan_max == 2.0);
   expect(item(graph.sum_all(graph.constant(the(Span(f32), span.empty()), array.span([the(usize, 0), 3]))), span.empty()) == 0.0);
-  # 5. Nested `task.run` inside helper + forced unwind drops caller's live `Guard`.
-  task.run(task.start(outer_work, task.default_stack_size));
-  # 6. A slope is passed back through a slice or a field only on its way to
+  # 5. A slope is passed back through a slice or a field only on its way to
   # what it is taken with respect to: a loss that slices its data, or takes a
   # field of it, has a slope for its weight, and a slice has one of its own.
   weight = graph.param(f32, 0, span.empty());

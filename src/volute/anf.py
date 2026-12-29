@@ -12,7 +12,6 @@ __all__ = [
     "AllocArc",
     "ArrayToSpan",
     "Assemble",
-    "Await",
     "Binary",
     "BorrowArc",
     "BoxDesc",
@@ -21,8 +20,6 @@ __all__ = [
     "ConstArc",
     "ConstBytes",
     "ConstScalar",
-    "ContBind",
-    "ContResume",
     "Convert",
     "Drop",
     "DropReuse",
@@ -31,7 +28,6 @@ __all__ = [
     "ExternFunc",
     "ExternRef",
     "Function",
-    "HandleKind",
     "If",
     "IndexLoad",
     "InitBytes",
@@ -61,8 +57,6 @@ __all__ = [
     "Storage",
     "StoreArc",
     "TailCall",
-    "TaskRun",
-    "TaskStart",
     "Unary",
     "Unreachable",
     "ValType",
@@ -129,16 +123,12 @@ class RcSpan:
     span_id: int
 
 
-type HandleKind = Literal["host_ref", "cont"]
-
-
 @dataclass(frozen=True)
 class RcHandle:
-    """An 8-byte stb-style pointer (`rc` at `ptr - 8`) to what the runtime lets
-    go of: a `VoluteHostRef`, or a one-shot `Cont(T)`."""
+    """An 8-byte stb-style pointer (`rc` at `ptr - 8`) to a `VoluteHostRef`,
+    which the runtime lets go of."""
 
     offset: int
-    kind: HandleKind
     nullable: bool = False
 
 
@@ -246,8 +236,6 @@ class Function:
     export: str | None = None
     returns_never: bool = False
     result_rc: RcPlan | None = None
-    # A call of it needs no way to unwind: it never suspends its task.
-    never_suspends: bool = False
     borrowed_params: tuple[int, ...] = ()
 
 
@@ -530,59 +518,11 @@ class StoreArc:
 
 @dataclass(frozen=True)
 class CallInto:
-    """TRMC wrapper call: initialize `dst: Arc(T)` to `NULL`, call `callee(&dst, *args)` with unwind cleanup on `dst`."""
+    """TRMC wrapper call: initialize `dst: Arc(T)` to `NULL`, and call `callee(&dst, *args)`."""
 
     dst: int
     callee: str
     args: tuple[int, ...]
-    live_rc: tuple[int, ...] = ()
-
-
-@dataclass(frozen=True)
-class Await:
-    """Suspend current fiber, passing `Cont(T)` to `callee(*args, cont)` on trampoline."""
-
-    dst: int | None
-    callee: str
-    args: tuple[int, ...]
-    live_rc: tuple[int, ...] = ()
-    returns_never: bool = False
-
-
-@dataclass(frozen=True)
-class TaskStart:
-    """Create a `Task` running `entry_fn(body)` on a `stack_size`-byte fiber stack."""
-
-    dst: int
-    body: int | None
-    stack_size: int
-    entry_fn: str
-
-
-@dataclass(frozen=True)
-class TaskRun:
-    """Consume and execute `task` on the fiber trampoline."""
-
-    task: int
-    live_rc: tuple[int, ...] = ()
-
-
-@dataclass(frozen=True)
-class ContResume:
-    """Consume `cont` and `value`, resuming the suspended fiber (traps on 2nd call)."""
-
-    cont: int
-    value: int | None
-    live_rc: tuple[int, ...] = ()
-
-
-@dataclass(frozen=True)
-class ContBind:
-    """Consume `cont` and `value`, producing a `Task` that resumes the fiber."""
-
-    dst: int
-    cont: int
-    value: int | None
 
 
 @dataclass(frozen=True)
@@ -631,11 +571,6 @@ type Stmt = (
     | WriteArcHole
     | StoreArc
     | CallInto
-    | Await
-    | TaskStart
-    | TaskRun
-    | ContResume
-    | ContBind
     | If
     | Return
     | Unreachable

@@ -64,7 +64,7 @@
 ((name) @type.builtin
   (#any-of? @type.builtin
     "i8" "i16" "i32" "i64" "u8" "u16" "u32" "u64" "usize" "f16" "bf16" "f32" "f64"
-    "bool" "unit" "never" "Type" "Arr" "Arc" "Span" "Ptr" "Cont" "Phantom"))
+    "bool" "unit" "never" "Type" "Arr" "Arc" "Span" "Ptr" "Phantom"))
 
 (comment) @comment
 
@@ -94,7 +94,6 @@
   "match"
   "and"
   "or"
-  "await"
   "if"
   "else"
   "extern"

@@ -45,7 +45,7 @@ def volute_cc_library(name, src, entry = "main", deps = [], data = [], **kwargs)
         name = name,
         srcs = [compiled],
         hdrs = [":" + name + "_header"],
-        copts = ["-std=c11", "-fexceptions"],
+        copts = ["-std=c11"],
         deps = deps + [Label("//src/volute/runtime")],
         **kwargs
     )
@@ -169,7 +169,7 @@ def _volute_program(name, src, entry, deps, data, kwargs):
     cc_binary(
         name = name,
         srcs = [_volute_compiled(name, src, entry, deps, data, kwargs)],
-        copts = ["-std=c11", "-fexceptions"],
+        copts = ["-std=c11"],
         deps = deps + [Label("//src/volute/runtime:main")],
         **kwargs
     )

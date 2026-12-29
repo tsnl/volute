@@ -2,13 +2,12 @@
 
 from collections.abc import Callable, Mapping
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from .anf import (
     AllocArc,
     ArrayToSpan,
     Assemble,
-    Await,
     Binary,
     BorrowArc,
     BoxDesc,
@@ -17,8 +16,6 @@ from .anf import (
     ConstArc,
     ConstBytes,
     ConstScalar,
-    ContBind,
-    ContResume,
     Convert,
     Drop,
     DropReuse,
@@ -40,8 +37,6 @@ from .anf import (
     Stmt,
     StoreArc,
     TailCall,
-    TaskRun,
-    TaskStart,
     Unary,
     Unreachable,
     ValType,
@@ -58,14 +53,12 @@ __all__ = [
     "effect",
     "extern_names_of",
     "join_branches",
-    "live_rc_of",
     "map_tails",
     "owning_locals",
     "ret_shape",
     "scan_raw_owners",
     "stmt_diverges",
     "tails",
-    "with_live_rc",
 ]
 
 
@@ -188,7 +181,7 @@ def owning_locals(
 
 
 def stmt_diverges(stmt: Stmt) -> bool:
-    return isinstance(stmt, Call | Await) and stmt.returns_never
+    return isinstance(stmt, Call) and stmt.returns_never
 
 
 def box_size_key(boxes: tuple[BoxDesc, ...], box_id: int) -> tuple[int, int]:
@@ -308,7 +301,7 @@ def effect(
             return Effect((d,), owned=(s,))
         case Retain(local=s):
             return Effect(borrowed=(s,))
-        case Drop(local=s) | StoreArc(src=s) | TaskRun(task=s):
+        case Drop(local=s) | StoreArc(src=s):
             return Effect(owned=(s,))
         case DropReuse(token=tok, local=s):
             return Effect((tok,), owned=(s,))
@@ -327,12 +320,10 @@ def effect(
             return Effect((d,), owned=tuple(src for _, src in fields))
         case AllocArc(dst=d, src=s, reuse=tok):
             return Effect((d,), owned=some(s, tok))
-        case ArrayToSpan(dst=d, src=s) | TaskStart(dst=d, body=s):
+        case ArrayToSpan(dst=d, src=s):
             return Effect((d,), owned=some(s))
-        case SpanSet(dst=d, src=s, value=v) | ContBind(dst=d, cont=s, value=v):
+        case SpanSet(dst=d, src=s, value=v):
             return Effect((d,), owned=some(s, v))
-        case ContResume(cont=c, value=v):
-            return Effect(owned=some(c, v))
         case Call(dst=d, callee=callee, args=args) if callee in extern_names:
             return Effect(some(d), borrowed=args)
         case Call(dst=d, callee=callee, args=args):
@@ -345,31 +336,10 @@ def effect(
             return Effect((d,), *split_args(args, lent))
         case WriteArcHole(next_out=d, fields=fields, reuse=tok):
             return Effect((d,), owned=(*(src for _, src in fields), *some(tok)))
-        case Await(dst=d, args=args):
-            return Effect(some(d), owned=args)
         case Return(value=v):
             return Effect(owned=some(v))
         case If() | Unreachable():
             return Effect()
-
-
-def live_rc_of(stmt: Stmt) -> tuple[int, ...] | None:
-    """The locals `stmt` says it holds while it runs, if it can unwind."""
-    match stmt:
-        case (
-            Call(live_rc=live_rc)
-            | CallInto(live_rc=live_rc)
-            | Await(live_rc=live_rc)
-            | TaskRun(live_rc=live_rc)
-            | ContResume(live_rc=live_rc)
-        ):
-            return live_rc
-        case _:
-            return None
-
-
-def with_live_rc(stmt: Stmt, live_rc: tuple[int, ...]) -> Stmt:
-    return stmt if live_rc_of(stmt) is None else replace(stmt, live_rc=live_rc)
 
 
 #

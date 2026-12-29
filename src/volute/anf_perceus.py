@@ -4,10 +4,8 @@ from dataclasses import dataclass, field, replace
 
 from .anf import (
     AllocArc,
-    Await,
     BoxDesc,
     Call,
-    ContResume,
     Drop,
     DropReuse,
     Function,
@@ -20,8 +18,6 @@ from .anf import (
     Return,
     Stmt,
     TailCall,
-    TaskRun,
-    TaskStart,
     Unreachable,
     pointer_layout,
     statements,
@@ -36,14 +32,12 @@ from .anf_ops import (
     effect,
     extern_names_of,
     join_branches,
-    live_rc_of,
     map_tails,
     owning_locals,
     ret_shape,
     scan_raw_owners,
     stmt_diverges,
     tails,
-    with_live_rc,
 )
 from .anf_trmc import specialize_trmc
 from .anf_verify import verify
@@ -167,9 +161,6 @@ class FnPerceus:
                         ]
                         used.update(branch_used)
                     out.append(If(cond, yes_out, no_out))
-                case Await() | TaskRun() | ContResume():
-                    avail.clear()
-                    out.append(stmt)
                 case _:
                     out.append(stmt)
         return tuple(out), used
@@ -212,11 +203,11 @@ class FnPerceus:
                 case AllocArc(reuse=tok) if tok is not None:
                     live.add(tok)
                     rev.append(stmt)
-                case _ if (held := live_rc_of(stmt)) is not None:
+                case Call(live_rc=held):
                     if stmt_diverges(stmt):
                         live.clear()
                     rev.append(
-                        with_live_rc(stmt, tuple(sorted((*held, *live))))
+                        replace(stmt, live_rc=tuple(sorted((*held, *live))))
                         if live
                         else stmt
                     )
@@ -298,7 +289,9 @@ class FnPerceus:
                 retains.append(Retain(u))
             else:
                 live.add(u)
-        rev.append(with_live_rc(stmt, live_across))
+        rev.append(
+            replace(stmt, live_rc=live_across) if isinstance(stmt, Call) else stmt
+        )
         rev.extend(retains)
 
     def _can_tail_call(self, call: Call, target: int | None) -> bool:
@@ -329,16 +322,6 @@ def compute_borrowed_params(
     """Compute greatest fixed point of read-only borrowed parameter indices per internal function."""
     all_stmts_by_fn = {fn.name: tuple(statements(fn.body)) for fn in program.functions}
     pinned = {fn.name for fn in program.functions if fn.export is not None}
-    for stmts in all_stmts_by_fn.values():
-        for stmt in stmts:
-            match stmt:
-                case TaskStart(entry_fn=ef):
-                    pinned.add(ef)
-                case Await(callee=callee):
-                    pinned.add(callee)
-                case _:
-                    pass
-
     borrowed: dict[str, set[int]] = {}
     tail_calls_by_fn: dict[str, list[Call]] = {}
 

@@ -120,7 +120,7 @@ def specialize_trmc(functions: tuple[Function, ...]) -> tuple[Function, ...]:
 def build_trmc_pair(
     fn: Function, box_id: int, trmc_fns: dict[str, int]
 ) -> tuple[Function, Function]:
-    """Split `fn` into an unwind-safe wrapper and an O(1)-stack `fn$into(out_ptr, ...)`."""
+    """Split `fn` into a wrapper and an O(1)-stack `fn$into(out_ptr, ...)`."""
     into_name = f"{fn.name}$into"
     locals_list = list(fn.locals)
     b_set = frozenset(fn.borrowed_params)
@@ -185,7 +185,6 @@ def build_trmc_pair(
         export=None,
         returns_never=False,
         result_rc=None,
-        never_suspends=fn.never_suspends,
         borrowed_params=fn.borrowed_params,
     )
 
@@ -208,7 +207,7 @@ def build_trmc_pair(
         param_locals=tuple(w_params),
         borrowed_params=tuple(w_borrowed),
         body=(
-            CallInto(res_lid, into_name, tuple(w_params), live_rc=()),
+            CallInto(res_lid, into_name, tuple(w_params)),
             Return(res_lid),
         ),
     )

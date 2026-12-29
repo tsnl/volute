@@ -390,8 +390,6 @@ class Elaborator:
                 return self.ops.unary(expr, ctx, likely(hint))
             case ast.BinaryExpr():
                 return self.ops.binary(expr, ctx, likely(hint))
-            case ast.AwaitExpr():
-                return self.calls.await_(expr, ctx)
             case ast.FmtExpr():
                 return self.ops.fmt(expr, ctx)
             case ast.IncludeStrExpr():

@@ -22,7 +22,6 @@ from .core import (
     UNIT,
     USIZE,
     App,
-    Await,
     Conversion,
     Data,
     DataValue,
@@ -196,8 +195,6 @@ def evaluate(term: Term, env: Env) -> Value:
             for name, value in bindings:
                 inner = bind(inner, name, evaluate(value, env))
             return evaluate(body, inner)
-        case Await():
-            raise StaticTrap("a task cannot be suspended while compiling")
         case MetaTerm(meta=meta):
             if meta.term is None:
                 return MetaValue(meta)
@@ -684,10 +681,6 @@ def collect_free(term: Term, bound: frozenset[Name], found: dict[Name, None]) ->
         case Let(name=name, value=value, body=body):
             collect_free(value, bound, found)
             collect_free(body, bound | {name}, found)
-        case Await(function=function, arguments=arguments):
-            collect_free(function, bound, found)
-            for argument in arguments:
-                collect_free(argument, bound, found)
         case Same(left=left, right=right, body=body):
             for part in (left, right, body):
                 collect_free(part, bound, found)
@@ -1327,7 +1320,6 @@ TYPE_FORMERS = {
     "Arc": type_former(("T", TYPE)),
     "Span": type_former(("T", TYPE)),
     "Ptr": type_former(("T", TYPE)),
-    "Cont": type_former(("T", TYPE)),
     "Phantom": phantom_former(),
     "And": type_former(("L", TYPE), ("R", TYPE)),
 }

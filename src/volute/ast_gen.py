@@ -9,7 +9,6 @@ import tree_sitter
 from . import cst, source, vocab
 from .ast import (
     ArrayExpr,
-    AwaitExpr,
     BinaryExpr,
     Binding,
     BindPattern,
@@ -358,10 +357,6 @@ class Builder:
                         *self._arguments(node),
                     ),
                 )
-            case "await_expr":
-                call = self.build_expr(required_child(node, "call"))
-                assert isinstance(call, CallExpr)
-                return AwaitExpr(loc=loc, call=call)
             case "unary_expr":
                 return self._unary(node, loc)
             case "binary_expr":
