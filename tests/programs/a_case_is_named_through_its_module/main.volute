@@ -1,0 +1,10 @@
+import { geo.shapes }
+
+Shape := shapes.Shape;
+area (shape: Shape) i32 :=
+  match (shape)
+  { shapes.Shape.Circle {radius} => 3 * radius * radius;
+    shapes.Shape.Rect {width, height := h} => width * h;
+    shapes.Shape.Empty => 0; };
+main () i32 :=
+  area(shapes.Shape.Circle {radius := 2}) + area(shapes.Shape.Rect {width := 5, height := 6}) + area(shapes.Shape.Empty);

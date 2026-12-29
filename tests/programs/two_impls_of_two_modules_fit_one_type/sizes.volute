@@ -1,0 +1,3 @@
+Size (T: Type) Type := {size: Fn (T) i32};
+size_of (it: T) {T: Type, by: Size(T)} i32 := by.size(it);
+impl size_any {T: Type} Size(T) := {size (it) := 2};

@@ -1,0 +1,4 @@
+import { Text }
+
+same (text: Text) i32 := Text.one;
+main () i32 := same("");

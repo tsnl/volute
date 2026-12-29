@@ -1,0 +1,2 @@
+Shape := enum { Circle, Square };
+sides := 4;

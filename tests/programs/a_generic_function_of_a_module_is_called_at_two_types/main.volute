@@ -1,0 +1,4 @@
+import { option }
+
+flag: option.Option(bool) := option.Option.None;
+main () i32 := if (option.or_else(flag, true)) option.or_else(option.Option.Some {value := 42}, 0) else 1;

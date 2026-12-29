@@ -1,0 +1,3 @@
+import { geometry }
+
+main () i32 := geometry.area({width := 6, height := 7});

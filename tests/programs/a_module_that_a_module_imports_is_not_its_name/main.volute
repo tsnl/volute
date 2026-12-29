@@ -1,0 +1,3 @@
+import { side }
+
+main () i32 := side.other.two;

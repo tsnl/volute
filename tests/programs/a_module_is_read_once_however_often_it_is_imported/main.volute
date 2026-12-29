@@ -1,0 +1,5 @@
+import { left, right, point }
+
+# One type comes here by three roads. If it were three, none of these would fit another.
+sum (a: point.Point, b: point.Point) i32 := point.taxicab(a) + point.taxicab(b);
+main () i32 := sum(left.start(), right.moved(left.start()));

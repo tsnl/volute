@@ -1,0 +1,4 @@
+Point := {x: i32};
+is_known := true;
+is_high (it: Point) bool := it.x > 1 and is_high(it);
+above (it: Point) {_: is_high(it)} i32 := it.x;

@@ -1,0 +1,5 @@
+import { into }
+
+Third := {value: i32};
+impl third: into.Join(i32, i32, Third) := {join (a, b) := {value := a + b}};
+main () i32 := into.joined(40, 2, third).value;

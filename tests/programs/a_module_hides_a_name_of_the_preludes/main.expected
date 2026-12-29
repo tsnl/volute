@@ -1,0 +1,2 @@
+tests/programs/a_module_hides_a_name_of_the_preludes/main.volute:3:26: error[type-mismatch]: `put` is a module: write `put.name`
+build exit 1

@@ -1,0 +1,5 @@
+Never := enum {};
+
+# `main.volute` has no such line.
+
+never (n: i32) Never := never(n);

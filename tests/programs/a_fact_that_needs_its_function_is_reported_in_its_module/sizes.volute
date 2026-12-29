@@ -1,0 +1,3 @@
+Size (T: Type) Type := {size: Fn (i32) i32};
+# Nothing in a call says what `T` is, so the one `impl` of the program does.
+sized (n: i32) {T: Type, by: Size(T)} i32 := by.size(n);

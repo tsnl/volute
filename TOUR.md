@@ -15,18 +15,18 @@ node target/out/main.mjs
 ## 1. The map
 
 ```text
-text ──syntax──► tree ──elab──► core ──┬──lean──► export ──kernel──► yes / no
-                                       └──specialize──► ir ──emit──► module ──wasm──► bytes ──package──► DIRECTORY
-                                                        └──layout──► leaves, for emit
+text ──modules──► trees ──elab──► core ──┬──lean──► export ──kernel──► yes / no
+                                         └──specialize──► ir ──emit──► module ──wasm──► bytes ──package──► DIRECTORY
+                                                          └──layout──► leaves, for emit
 ```
 
 [src/main.rs](src/main.rs) is this picture as code: `build` has a line for each arrow.
 
-- **The tree** is tree-sitter's own. Nothing of ours is built on top of it.
+- **The trees** are tree-sitter's own, one for each file. Nothing of ours is built on top of them.
 - **Core** has one kind of term for values and types. Everything that the programmer left out is written there.
 - **The export** is core again, as declarations of Lean 4, for a checker that this repository does not contain.
 - **`ir`** is what is left to run: no proofs, no types to work out, and a name for every result.
-- **The module** is WebAssembly as data. Only its encoder knows how the standard spells it.
+- **The module** is WebAssembly's, as data. Only its encoder knows how the standard spells it.
 
 A mistake in a program is a `Diagnostic`, with an id, a place and a message: [src/report.rs](src/report.rs).
 
@@ -35,6 +35,13 @@ A mistake in a program is a `Diagnostic`, with an id, a place and a message: [sr
 [tree-sitter-volute/grammar.js](tree-sitter-volute/grammar.js) is the whole syntax of the language, more than the
 compiler handles yet. tree-sitter generates a parser in C from it, which [src/syntax.rs](src/syntax.rs) binds. The
 grammar's names for the nodes that the compiler asks for are written once, there.
+
+A program is one file or many. `import { geo.shapes }` reads `geo/shapes.volute`, and `shapes.area` is then what `area`
+is in there. [src/modules.rs](src/modules.rs) starts at the file that the compiler is given and follows the imports of
+each file, depth first, before it adds the file itself. So a module comes once, however many files import it, and after
+all that it names. One that is met again while it is still being read reaches itself, which is the error `import-cycle`.
+Every import starts from the directory of the given file, so a path means the same module wherever it is written. The
+prelude comes first, and is the one module whose names need no prefix.
 
 ## 3. What a term is, and what it evaluates to
 
@@ -90,6 +97,11 @@ elaborated already.
 [src/walk.rs](src/walk.rs) goes through the tree. [src/elab.rs](src/elab.rs) begins it, with every signature. `infer` finds the type of an expression, and `check` is told the type to
 expect, which goes down to the expression that gives the value. Going between the two is bidirectional typing
 (Dunfield and Krishnaswami, "Bidirectional typing", 2021).
+
+A name is a local, or one of the file's own, or else the prelude's. Behind the name of a module that the file imports,
+it is one of that module's. The module's name counts as one of the file's own, so a local hides it, and a second module
+or a binding of the same name is the error `duplicate-name`. A type is its definition, so one that reaches a file
+through two others is the same type.
 
 Bindings may come in any order. A function states its whole type, so every signature is read before any body, and a call
 is checked against the signature alone. Then each definition is elaborated when something first names it, which walks
@@ -152,6 +164,13 @@ How does a generic function add two values, when it does not know their type? It
 - **Search** finds the instance that a call leaves out, by its type alone. The instances that the calling function itself
   asks for come first. After them comes every `impl`, of which exactly one must fit. Where a type is still unknown, all
   of them are asked together and one alone must fit, so that nothing is settled by the order that they stand in.
+
+Every `impl` is every one of the program's, also in modules that the caller does not import: a function that asks for
+`Area(T)` need not know the types that it will be called with. So that no third module can say what a class means for a
+type, an `impl` is written in the module of its class or of a type that the class takes. Anywhere else it is the error
+`foreign-impl`. Of an operator's class only the types of the operands count, not that of the result. Where a call leaves
+a type open, the program's `impl`s settle it wherever they stand, so a second `impl` in another module can make that
+call `cannot-infer`.
 
 So overloading needs nothing new of functions or of types: an instance is one more argument, which the compiler writes
 (Wadler and Blott, "How to make ad-hoc polymorphism less ad hoc", 1989). An `impl` may ask for instances in turn. With
@@ -258,6 +277,13 @@ read on its own: the de Bruijn criterion (Barendregt and Geuvers, "Proof-assista
   Lean write it.
 - [src/kernel.rs](src/kernel.rs) calls nanoda. A refusal is always a mistake in this compiler.
 
+To the kernel all modules are one list of names, and one that is declared twice ends the compiler. A name there has
+parts, and what comes with a definition is under its name: the recursor of a type `T`, which is explained below, is
+`T.rec`. If a type `T` of a module `a` were `a.T`, a function `rec` of the module `a/T.volute` would have its recursor's
+name. So a module is a single part, `user/a/T`, with a `/` that no name in a program has. The first part then says the
+module, the second the binding, and what the compiler adds comes after those two. The given file is `user`, and the
+prelude `prelude`.
+
 The kernel's functions take one argument each, so a function of two is one that gives another, and a call is applied to
 its arguments one at a time.
 
@@ -361,7 +387,8 @@ if there were no classes.
 
 ## 10. Worked examples
 
-Each program in [tests/programs](tests/programs) has a claim for a name, and its whole transcript beside it.
+Each program in [tests/programs](tests/programs) has a claim for a name, and its whole transcript beside it. One of
+several files is a directory, and its `main.volute` is the file that the compiler is given.
 [tests/programs.rs](tests/programs.rs) builds and runs them all. Where `main` gives a number, it also asks the kernel
 to prove that `main` equals the number that came out of Node, so that the two ways out of core cannot drift apart. It
 does not ask where `main` reaches an opaque function, whose value the kernel does not know. It finds that in the export,
@@ -381,7 +408,8 @@ and a function that does in
 An instance is found in
 [an_instance_is_found_by_its_result_type](tests/programs/an_instance_is_found_by_its_result_type.volute), and a program
 has its own `+` in
-[an_operator_is_its_classes_function](tests/programs/an_operator_is_its_classes_function.volute). A loop is
+[an_operator_is_its_classes_function](tests/programs/an_operator_is_its_classes_function.volute). Modules begin with
+[a_name_is_reached_through_its_module](tests/programs/a_name_is_reached_through_its_module/main.volute). A loop is
 [a_function_calls_itself_in_the_arm_of_an_if](tests/programs/a_function_calls_itself_in_the_arm_of_an_if.volute). Then
 [quotients](tests/programs/at_the_edges_of_i32/quotients.volute), which divides every pair of the numbers where an `i32`
 goes wrong. The order of steps is in

@@ -1,0 +1,3 @@
+import { point }
+
+moved (it: point.Point) point.Point := point.Point {x := it.x + 10, y := it.y};

@@ -1,0 +1,1 @@
+put (text: Text) [io: IO] unit := ();

@@ -1,0 +1,2 @@
+tests/programs/two_modules_of_one_last_name_are_not_imported_together/main.volute:1:27: error[duplicate-name]: `side` is already defined
+build exit 1

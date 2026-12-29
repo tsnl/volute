@@ -1,0 +1,3 @@
+put (text: Text) bool := true;
+Add := {x: i32};
+is_silent () bool := put("unheard\n") and Add {x := 1 + 1}.x == 2;

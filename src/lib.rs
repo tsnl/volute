@@ -8,6 +8,7 @@ pub mod kernel;
 mod known;
 pub mod layout;
 pub mod lean;
+pub mod modules;
 pub mod package;
 pub mod primitives;
 mod prove;

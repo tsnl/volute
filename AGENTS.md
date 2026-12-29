@@ -42,8 +42,10 @@ In the order a program goes through them; `TOUR.md` says more.
 -   `src/main.rs` — the command line, `volute parse FILE` and `volute build FILE DIRECTORY`, and the pipeline.
 -   `src/report.rs` — a diagnostic: an id, a place and a message.
 -   `src/syntax.rs` — a source text to its syntax tree, and the names of the grammar's nodes that the compiler uses.
--   `prelude.volute` — what every program may name without a prefix, with the class of each operator and its instances
-    for `i32` and `bool`. It is elaborated before each.
+-   `src/modules.rs` — the prelude, the file that the compiler is given, and every module that it reaches by imports,
+    each after those that it imports.
+-   `prelude.volute` — what every module may name without a prefix, with the class of each operator and its instances
+    for `i32` and `bool`. It is elaborated before all of them.
 -   `src/core.rs` — the elaborator's terms, definitions, and the groups of definitions that reach each other.
 -   `src/value.rs` — what a type, an instance or a statement evaluates to.
 -   `src/eval.rs` — a type, an instance or a statement evaluated, and a value read back as a term. A statement is worked
@@ -82,7 +84,8 @@ In the order a program goes through them; `TOUR.md` says more.
     made by a tactic: what a tactic cites would come along. `shell.nix` names the Lean that writes them.
 -   `build.rs` — compiles the generated parser.
 -   `tests/programs/` — programs, each named for what it shows, with its transcript in the `.expected` file beside
-    it. `programs.rs` builds and runs them, and has the kernel confirm what `main` gave. Where `main` has a
+    it. A program of several files is a directory with a `main.volute`, a `main.expected` and its modules.
+    `programs.rs` builds and runs them, and has the kernel confirm what `main` gave. Where `main` has a
     handler, gives no number or reaches an opaque function it is not asked, and the transcript says so: a transcript
     that gains such a line lost a check. An
     internal error of the compiler fails the test and is never a transcript. The programs of

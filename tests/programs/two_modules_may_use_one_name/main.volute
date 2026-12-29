@@ -1,0 +1,4 @@
+import { left, right }
+
+side := 3;
+main () i32 := left.side * 100 + right.side * 10 + side;

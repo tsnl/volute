@@ -10,7 +10,7 @@ use crate::report::Diagnostic;
 use crate::scope::{Form, Learned, Operand, Scope, Typed, Variable};
 use crate::search::Search;
 use crate::signature::{Pack, Parameter, Signature, bound_types};
-use crate::syntax::kind;
+use crate::syntax::{kind, path};
 use crate::unify::Unknowns;
 use crate::value::Value;
 
@@ -85,13 +85,11 @@ impl<'s> Elaborator<'s> {
         Ok(())
     }
 
-    /// A value of the type that the function gives, under its parameters.
+    /// A value of the type that the function gives, under its parameters. Nothing is in scope yet.
     pub fn witness(&mut self, id: Id, signature: &Signature<'s>) -> Result<Term, Diagnostic> {
-        let outer = mem::take(&mut self.scope);
         self.enter(signature);
         let result = self.value_of(&signature.result);
         let found = self.known.witness(&result, &mut self.scope);
-        self.scope = outer;
         found.ok_or_else(|| self.known.may_be_empty(id, &result))
     }
 }
@@ -125,14 +123,25 @@ impl<'s> Elaborator<'s> {
         }
     }
 
-    /// The struct or the enum of this name, where no local hides it.
-    pub fn data_at(&self, node: Node) -> Option<Id> {
-        let name = self.known.source.text_of(node);
-        let id = self
-            .known
-            .named(name)
-            .filter(|_| self.scope.local(name).is_none());
-        id.filter(|id| self.known.data(*id).is_some())
+    /// The definition that this path names, where no local hides it.
+    pub fn named(&self, path: &[Node]) -> Option<Id> {
+        let named = self.known.named(self.known.source, path);
+        named.filter(|_| !self.is_local(path[0]))
+    }
+
+    /// Whether this is a name alone, or one that is reached through its module.
+    pub fn is_name(&self, node: Node) -> bool {
+        let is_name = self.known.is_name(self.known.source, node);
+        is_name && (node.kind() == kind::NAME || !self.is_local(path(node)[0]))
+    }
+
+    pub fn is_local(&self, name: Node) -> bool {
+        self.scope.local(self.known.source.text_of(name)).is_some()
+    }
+
+    /// The struct or the enum that this path names.
+    pub fn data_at(&self, path: &[Node]) -> Option<Id> {
+        self.named(path).filter(|id| self.known.data(*id).is_some())
     }
 
     /// Elaborates a term under these variables, with all that it binds in front of it.
@@ -184,7 +193,7 @@ impl<'s> Elaborator<'s> {
     /// written in an `impl`, or named where its type is asked for.
     pub fn is_known_there(&self, node: Node, expected: Option<&Value>) -> bool {
         let is_asked_for = |ty| self.known.holds_a_function(&self.unknowns.solved(ty));
-        let may_be_one = [kind::NAME, kind::FIELD_FUNCTION].contains(&node.kind());
+        let may_be_one = self.is_name(node) || node.kind() == kind::FIELD_FUNCTION;
         may_be_one && expected.is_some_and(is_asked_for)
     }
 

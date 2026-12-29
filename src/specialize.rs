@@ -281,7 +281,7 @@ impl Made<'_> {
 
     fn written(&self, origin: Origin) -> String {
         match origin {
-            Origin::Definition(id) => self.program.name(id).to_string(),
+            Origin::Definition(id) => self.program.name(id),
             Origin::Field(id, number) => {
                 let class = signature(self.program, id).1.global();
                 let field = &self.program.cases(class)[0].fields[number].name;

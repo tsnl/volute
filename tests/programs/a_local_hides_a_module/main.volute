@@ -1,0 +1,13 @@
+import { size }
+
+Size (T: Type) Type := {put: Fn (T) i32};
+impl size_i32: Size(i32) := {put (it) := it + 1};
+Area := {put: i32};
+
+# In the module `put` is a program, and neither of these is a call of it.
+of_parameter (it: T) {T: Type, size: Size(T)} i32 := size.put(it);
+of_statement () i32 := (size := Area {put := 20}; size.put);
+main () [io: IO] unit := (
+  size.put("of the module\n");
+  if (of_parameter(20) + of_statement() == 41) put("hidden\n") else put("found\n")
+);

@@ -1,0 +1,4 @@
+import { bounds }
+
+room (i: i32) i32 := if (i >= bounds.limit) 0 else bounds.below(i);
+main () i32 := room(3) + bounds.below(44);

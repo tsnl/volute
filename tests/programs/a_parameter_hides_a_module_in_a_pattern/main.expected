@@ -1,0 +1,2 @@
+tests/programs/a_parameter_hides_a_module_in_a_pattern/main.volute:4:47: error[type-mismatch]: `shapes` is not a type
+build exit 1

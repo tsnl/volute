@@ -355,10 +355,10 @@ pub fn written(definitions: &impl Definitions, value: &Value) -> String {
         Value::Fn(taken, result) => {
             format!("Fn ({}) {}", listed(definitions, taken), written(result))
         }
-        Value::Function(id) => definitions.name(*id).to_string(),
+        Value::Function(id) => definitions.name(*id),
         Value::Data(id, arguments) | Value::Instance(id, arguments) => {
             match (definitions.name(*id), arguments.is_empty()) {
-                (name, true) => name.to_string(),
+                (name, true) => name,
                 (name, false) => format!("{name}({})", listed(definitions, arguments)),
             }
         }
@@ -372,9 +372,11 @@ pub fn written(definitions: &impl Definitions, value: &Value) -> String {
             let fields = made.fields.iter().zip(parts);
             let fields = fields.map(|(it, part)| format!("{} := {}", it.name, written(part)));
             let fields: Vec<String> = fields.collect();
-            let name = match all.len() == 1 && made.name == definitions.name(id) {
-                true => made.name.clone(),
-                false => format!("{}.{}", definitions.name(id), made.name),
+            let of = definitions.name(id);
+            let is_struct = all.len() == 1 && of.rsplit('.').next() == Some(&made.name);
+            let name = match is_struct {
+                true => of,
+                false => format!("{of}.{}", made.name),
             };
             match fields.is_empty() {
                 true => name,

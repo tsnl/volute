@@ -11,8 +11,8 @@ is pure: it gives equal results for equal arguments.
 
 Volute is being rewritten from scratch in Rust. The compiler handles that
 program, arithmetic on `i32` and `bool`, `if`, blocks, constants, functions,
-structs, enums, `match`, types and functions that take types, typeclasses, and
-facts so far.
+structs, enums, `match`, types and functions that take types, typeclasses,
+facts, and modules so far.
 Nothing can be done with a text yet but print it and pass it on:
 
 ```volute
@@ -64,6 +64,24 @@ that `i >= n` came out false. Without the `if` the program does not compile:
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 room (i: i32, n: i32) i32 := if (i >= n) 0 else below(i, n);
 main () i32 := room(3, 45);
+```
+
+A program may be several files. `import { geometry }` reads `geometry.volute`,
+beside the file that is built, and `import { geo.shapes }` reads
+`geo/shapes.volute`. What a module binds is named through it, but an
+`impl` is found in whichever module of the program it stands. With
+
+```volute
+Size := {width: i32, height: i32};
+area (size: Size) i32 := size.width * size.height;
+```
+
+in `geometry.volute`, this gives 42:
+
+```volute
+import { geometry }
+
+main () i32 := geometry.area({width := 6, height := 7});
 ```
 
 The first of these becomes an npm package that exits with what `main` gives, 42, where that is

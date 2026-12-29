@@ -1,0 +1,4 @@
+import { Leaf }
+
+Tree := enum { Oak, Elm };
+sum () i32 := match (Tree.Elm) { Tree.Oak => 0; _ => Leaf.rec(); };

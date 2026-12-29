@@ -81,7 +81,7 @@ pub fn bound_types(arguments: &[Option<Value>]) -> impl Fn(usize) -> Value {
 
 /// The parameters of a function, or of an `impl`, each after those that its type names, and else in the order written.
 pub fn parameters<'s>(
-    source: &Source<'s>,
+    source: &'s Source,
     function: Node<'s>,
 ) -> Result<Vec<Parameter<'s>>, Diagnostic> {
     let pack = |name| {
@@ -129,7 +129,7 @@ pub fn parameters<'s>(
 //
 
 struct Order<'p, 's> {
-    source: &'p Source<'s>,
+    source: &'s Source,
     written: &'p [Parameter<'s>],
     /// Each names the next in its type.
     path: Vec<usize>,

@@ -1,0 +1,2 @@
+tests/programs/a_name_of_the_preludes_is_not_reached_through_a_module/main.volute:3:31: error[unknown-name]: nothing in `side` is named `put`
+build exit 1

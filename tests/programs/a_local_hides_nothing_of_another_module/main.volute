@@ -1,0 +1,5 @@
+import { sizes }
+
+# `Square` is `Size` in its own file, where this parameter is not.
+scaled (Size: i32, it: sizes.Square) i32 := Size * it.side;
+main () i32 := scaled(6, {side := 7});
