@@ -17,6 +17,6 @@ cc = "1.2"
 [profile.release.package.nanoda_lib]
 overflow-checks = true
 
-# `cargo test` checks the whole base for each program.
-[profile.dev.package.nanoda_lib]
-opt-level = 3
+# `cargo test` reads and checks the whole base for each program.
+[profile.dev]
+opt-level = 1

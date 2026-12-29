@@ -1,0 +1,2 @@
+tests/programs/a_constant_may_not_need_itself.volute:3:15: error[definition-cycle]: `first` needs itself: first -> second -> third -> first
+build exit 1

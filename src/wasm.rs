@@ -4,10 +4,13 @@
 
 pub struct Module {
     pub functions: Vec<Function>,
+    /// Each starts as zero.
+    pub globals: Vec<ValType>,
     pub exports: Vec<Export>,
 }
 
 pub struct Function {
+    pub parameters: Vec<ValType>,
     pub results: Vec<ValType>,
     pub locals: Vec<ValType>,
     pub body: Vec<Instr>,
@@ -23,10 +26,32 @@ pub enum ValType {
     I32 = 0x7F,
 }
 
+#[derive(Clone, Copy)]
 pub enum Instr {
+    If,
+    Else,
+    End,
+    Return,
+    Call(usize),
     LocalGet(usize),
     LocalSet(usize),
+    GlobalGet(usize),
+    GlobalSet(usize),
     I32Const(i32),
+    I32Eqz,
+    I32Eq,
+    I32LtS,
+    I32LeS,
+    I32Add,
+    I32Sub,
+    I32Mul,
+    I32DivS,
+    I32RemS,
+    I32And,
+    I32Or,
+    I32Xor,
+    I32Shl,
+    I32ShrS,
 }
 
 //
@@ -39,6 +64,7 @@ pub fn encode(module: &Module) -> Vec<u8> {
         b"\0asm\x01\0\0\0".to_vec(),
         section(1, vector(&module.functions, signature)),
         section(3, vector(&type_indices, |index| unsigned(*index as u64))),
+        section(6, vector(&module.globals, global)),
         section(7, vector(&module.exports, export)),
         section(10, vector(&module.functions, code)),
     ]
@@ -46,8 +72,18 @@ pub fn encode(module: &Module) -> Vec<u8> {
 }
 
 fn signature(function: &Function) -> Vec<u8> {
-    let results = vector(&function.results, |ty| vec![*ty as u8]);
-    [vec![0x60, 0], results].concat()
+    let types = |types: &[ValType]| vector(types, |ty| vec![*ty as u8]);
+    [
+        vec![0x60],
+        types(&function.parameters),
+        types(&function.results),
+    ]
+    .concat()
+}
+
+fn global(ty: &ValType) -> Vec<u8> {
+    let (is_mutable, zero) = (0x01, instruction(&Instr::I32Const(0)));
+    [vec![*ty as u8, is_mutable], zero, instruction(&Instr::End)].concat()
 }
 
 fn export(export: &Export) -> Vec<u8> {
@@ -57,17 +93,39 @@ fn export(export: &Export) -> Vec<u8> {
 
 fn code(function: &Function) -> Vec<u8> {
     let locals = vector(&function.locals, |ty| vec![1, *ty as u8]);
-    let body: Vec<u8> = function.body.iter().flat_map(instruction).collect();
-    sized([locals, body, vec![END]].concat())
+    let body = function.body.iter().chain([&Instr::End]);
+    sized([locals, body.flat_map(instruction).collect()].concat())
 }
 
-const END: u8 = 0x0B;
+/// The type of an `if` that leaves nothing on the stack.
+const NO_RESULT: u8 = 0x40;
 
 fn instruction(instruction: &Instr) -> Vec<u8> {
     let (code, operand) = match *instruction {
+        Instr::If => (0x04, vec![NO_RESULT]),
+        Instr::Else => (0x05, vec![]),
+        Instr::End => (0x0B, vec![]),
+        Instr::Return => (0x0F, vec![]),
+        Instr::Call(function) => (0x10, unsigned(function as u64)),
         Instr::LocalGet(local) => (0x20, unsigned(local as u64)),
         Instr::LocalSet(local) => (0x21, unsigned(local as u64)),
+        Instr::GlobalGet(global) => (0x23, unsigned(global as u64)),
+        Instr::GlobalSet(global) => (0x24, unsigned(global as u64)),
         Instr::I32Const(number) => (0x41, signed(number.into())),
+        Instr::I32Eqz => (0x45, vec![]),
+        Instr::I32Eq => (0x46, vec![]),
+        Instr::I32LtS => (0x48, vec![]),
+        Instr::I32LeS => (0x4C, vec![]),
+        Instr::I32Add => (0x6A, vec![]),
+        Instr::I32Sub => (0x6B, vec![]),
+        Instr::I32Mul => (0x6C, vec![]),
+        Instr::I32DivS => (0x6D, vec![]),
+        Instr::I32RemS => (0x6F, vec![]),
+        Instr::I32And => (0x71, vec![]),
+        Instr::I32Or => (0x72, vec![]),
+        Instr::I32Xor => (0x73, vec![]),
+        Instr::I32Shl => (0x74, vec![]),
+        Instr::I32ShrS => (0x75, vec![]),
     };
     [vec![code], operand].concat()
 }

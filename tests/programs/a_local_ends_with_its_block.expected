@@ -1,0 +1,2 @@
+tests/programs/a_local_ends_with_its_block.volute:1:30: error[unknown-name]: nothing here is named `x`
+build exit 1

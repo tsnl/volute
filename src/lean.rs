@@ -3,20 +3,22 @@ use std::collections::HashMap;
 use serde_json::{Value, json};
 
 use crate::core;
+use crate::primitives::PRIMITIVES;
 
 //
 // Public API
 //
 
-/// Lean's own declarations, which every export starts from.
+/// What every export starts from: Lean's own declarations, and ours of `base/Volute.lean`.
 pub const BASE: &str = include_str!("../base/base.ndjson");
 
 /// The program's declarations in Lean's export format, as the lines that follow the base.
 pub fn export(program: &core::Program) -> String {
     let mut export = Export::after(BASE);
     for definition in &program.definitions {
-        let (ty, value) = (lower(&definition.ty), lower(&definition.value));
-        export.define(&kernel_name(&definition.name), &ty, &value);
+        let ty = export.lower(program, &definition.ty);
+        let value = export.lower(program, &definition.value);
+        export.define(&kernel_name(&definition.name), ty, value);
     }
     export.lines
 }
@@ -25,17 +27,17 @@ pub fn export(program: &core::Program) -> String {
 /// compute to the same number.
 pub fn main_gives(program: &str, result: i32) -> String {
     let mut export = Export::after(&[BASE, program].concat());
-    let int32 = || constant("Int32", &[]);
-    let result = || int32_literal((result as u32).into());
-    let main = constant(&kernel_name("main"), &[]);
-    let statement = call(constant("Eq", &[1]), [int32(), main, result()]);
-    let proof = call(constant("Eq.refl", &[1]), [int32(), result()]);
-    export.prove(&kernel_name("main.result"), &statement, &proof);
+    let int32 = export.constant("Int32", &[]);
+    let result = export.int32(result);
+    let main = export.constant(&kernel_name("main"), &[]);
+    let statement = export.apply("Eq", &[1], &[int32, main, result]);
+    let proof = export.apply("Eq.refl", &[1], &[int32, result]);
+    export.prove(&kernel_name("main.result"), statement, proof);
     export.lines
 }
 
 //
-// Core as kernel terms
+// Core as kernel terms. A binder of core is one binder there, so an index stays as it is
 //
 
 /// Everything of a program is under `user`, which the base never uses.
@@ -43,42 +45,73 @@ fn kernel_name(name: &str) -> String {
     format!("user.{name}")
 }
 
-fn lower(term: &core::Term) -> Term {
-    match term {
-        core::Term::Builtin(core::Builtin::I32) => constant("Int32", &[]),
-        core::Term::Number(number, core::Builtin::I32) => int32_literal(*number),
+impl Export {
+    fn lower(&mut self, program: &core::Program, term: &core::Term) -> TermNumber {
+        match term {
+            core::Term::Local(index) => self.term(json!({"bvar": index})),
+            core::Term::Global(id) => {
+                self.constant(&kernel_name(&program.definitions[id.0].name), &[])
+            }
+            core::Term::Builtin(core::Builtin::I32) => self.constant("Int32", &[]),
+            core::Term::Builtin(core::Builtin::Bool) => self.constant("Bool", &[]),
+            core::Term::Number(number, _) => self.int32(*number as i32),
+            core::Term::Bool(value) => self.bool(*value),
+            core::Term::Operate(operator, operands) => {
+                let operands: Vec<TermNumber> = operands
+                    .iter()
+                    .map(|operand| self.lower(program, operand))
+                    .collect();
+                self.apply(PRIMITIVES[operator.0].kernel, &[], &operands)
+            }
+            core::Term::Let { ty, value, body } => {
+                let [ty, value, body] = [ty, value, body].map(|term| self.lower(program, term));
+                self.term(json!({"letE": {
+                    "body": body, "name": ANONYMOUS, "nondep": false, "type": ty, "value": value,
+                }}))
+            }
+            core::Term::Match {
+                subject,
+                arms,
+                result,
+            } => {
+                let [result, subject] = [result, subject].map(|term| self.lower(program, term));
+                let [no, yes] = [false, true].map(|outcome| {
+                    let arm = self.lower(program, &arms[outcome as usize]);
+                    self.given(subject, outcome, arm)
+                });
+                self.apply("Volute.ite", &[1], &[result, subject, yes, no])
+            }
+        }
     }
-}
 
-fn int32_literal(number: u128) -> Term {
-    call(constant("Int32.ofNat", &[]), [Term::Nat(number)])
-}
+    /// A function of the fact that `test` came out as `outcome`.
+    fn given(&mut self, test: TermNumber, outcome: bool, body: TermNumber) -> TermNumber {
+        let (bool, outcome) = (self.constant("Bool", &[]), self.bool(outcome));
+        let fact = self.apply("Eq", &[1], &[bool, test, outcome]);
+        self.term(json!({"lam": {
+            "binderInfo": "default", "body": body, "name": ANONYMOUS, "type": fact,
+        }}))
+    }
 
-//
-// Kernel terms
-//
+    fn bool(&mut self, value: bool) -> TermNumber {
+        self.constant(if value { "Bool.true" } else { "Bool.false" }, &[])
+    }
 
-enum Term {
-    /// A declared name, and the universe levels it is used at.
-    Constant(String, Vec<u32>),
-    Call(Box<Term>, Box<Term>),
-    Nat(u128),
-}
-
-fn constant(name: &str, levels: &[u32]) -> Term {
-    Term::Constant(name.to_string(), levels.to_vec())
-}
-
-fn call<const N: usize>(function: Term, arguments: [Term; N]) -> Term {
-    arguments.into_iter().fold(function, |function, argument| {
-        Term::Call(Box::new(function), Box::new(argument))
-    })
+    fn int32(&mut self, number: i32) -> TermNumber {
+        let bits = self.term(json!({"natVal": (number as u32).to_string()}));
+        self.apply("Int32.ofNat", &[], &[bits])
+    }
 }
 
 //
 // The export format, version 3.1: a line gives a name, a level or a term its number, or declares something by
 // those numbers
 //
+
+type TermNumber = u64;
+
+/// The kernel ignores the names of variables, so none is given one.
+const ANONYMOUS: u64 = 0;
 
 struct Export {
     numbers: HashMap<String, u64>,
@@ -114,7 +147,7 @@ impl Export {
     }
 
     /// Of two definitions, the kernel unfolds the higher first. One is always higher than those it uses.
-    fn define(&mut self, name: &str, ty: &Term, value: &Term) {
+    fn define(&mut self, name: &str, ty: TermNumber, value: TermNumber) {
         self.height += 1;
         let mut definition = self.declaration(name, ty, value);
         definition["hints"] = json!({"regular": self.height});
@@ -122,14 +155,13 @@ impl Export {
         self.write(json!({"def": definition}));
     }
 
-    fn prove(&mut self, name: &str, statement: &Term, proof: &Term) {
+    fn prove(&mut self, name: &str, statement: TermNumber, proof: TermNumber) {
         let theorem = self.declaration(name, statement, proof);
         self.write(json!({"thm": theorem}));
     }
 
-    fn declaration(&mut self, name: &str, ty: &Term, value: &Term) -> Value {
+    fn declaration(&mut self, name: &str, ty: TermNumber, value: TermNumber) -> Value {
         let name = self.name(name);
-        let (ty, value) = (self.term(ty), self.term(value));
         json!({"all": [name], "levelParams": [], "name": name, "type": ty, "value": value})
     }
 
@@ -147,17 +179,22 @@ impl Export {
         })
     }
 
-    fn term(&mut self, term: &Term) -> u64 {
-        let node = match term {
-            Term::Constant(name, levels) => {
-                let levels: Vec<u64> = levels.iter().map(|level| self.level(*level)).collect();
-                json!({"const": {"name": self.name(name), "us": levels}})
-            }
-            Term::Call(function, argument) => {
-                json!({"app": {"fn": self.term(function), "arg": self.term(argument)}})
-            }
-            Term::Nat(number) => json!({"natVal": number.to_string()}),
-        };
+    /// A constant applied to arguments.
+    fn apply(&mut self, name: &str, levels: &[u32], arguments: &[TermNumber]) -> TermNumber {
+        let function = self.constant(name, levels);
+        arguments.iter().fold(function, |function, argument| {
+            self.term(json!({"app": {"fn": function, "arg": argument}}))
+        })
+    }
+
+    /// A declared name, at the universe levels it is used at.
+    fn constant(&mut self, name: &str, levels: &[u32]) -> TermNumber {
+        let levels: Vec<u64> = levels.iter().map(|level| self.level(*level)).collect();
+        let name = self.name(name);
+        self.term(json!({"const": {"name": name, "us": levels}}))
+    }
+
+    fn term(&mut self, node: Value) -> TermNumber {
         self.number(TERM, node)
     }
 

@@ -1,0 +1,12 @@
+# A bit for each combination: 1 where it is true.
+main () i32 :=
+( both := (if (false and false) 1 else 0) | (if (false and true) 2 else 0)
+    | (if (true and false) 4 else 0) | (if (true and true) 8 else 0);
+  either := (if (false or false) 1 else 0) | (if (false or true) 2 else 0)
+    | (if (true or false) 4 else 0) | (if (true or true) 8 else 0);
+  same := (if (false == false) 1 else 0) | (if (false == true) 2 else 0)
+    | (if (true == false) 4 else 0) | (if (true == true) 8 else 0);
+  different := (if (false != false) 1 else 0) | (if (false != true) 2 else 0)
+    | (if (true != false) 4 else 0) | (if (true != true) 8 else 0);
+  opposite := (if (!false) 1 else 0) | (if (!true) 2 else 0);
+  both | either << 4 | same << 8 | different << 12 | opposite << 16 );

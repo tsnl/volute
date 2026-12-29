@@ -62,18 +62,17 @@ fn transcript(source: &Path) -> String {
         .unwrap();
     let (written, complaint) = (text(&ran.stdout), text(&ran.stderr));
     let status = ran.status.code().unwrap();
-    if let Some(result) = result_of_main(status, &complaint) {
-        let export = fs::read_to_string(package.with_added_extension("ndjson")).unwrap();
-        kernel::agrees(&export, result).unwrap();
-    }
+    let export = fs::read_to_string(package.with_added_extension("ndjson")).unwrap();
+    kernel::agrees(&export, result_of_main(status, &complaint))
+        .unwrap_or_else(|refusal| panic!("{}: {refusal}", source.display()));
     format!("{written}{complaint}exit {status}\n")
 }
 
-/// What `main` gave, where the run says: its exit status, or the number that the runtime found was not one.
-fn result_of_main(status: i32, complaint: &str) -> Option<i32> {
+/// What `main` gave: the number that the runtime found was not an exit status, or else the status.
+fn result_of_main(status: i32, complaint: &str) -> i32 {
     match complaint.strip_prefix("main returned ") {
-        Some(rest) => rest.split(',').next()?.parse().ok(),
-        None => complaint.is_empty().then_some(status),
+        Some(rest) => rest.split(',').next().unwrap().parse().unwrap(),
+        None => status,
     }
 }
 

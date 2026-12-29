@@ -13,3 +13,11 @@ propext Quot.sound Classical.choice
 
 Eq Eq.refl
 Int32 Int32.ofNat
+Int32.add Int32.sub Int32.mul Int32.div Int32.mod Int32.neg
+Bool.not
+
+# Ours, from Volute.lean.
+Volute.ite
+Volute.bool.eq
+Volute.i32.lt Volute.i32.le Volute.i32.eq
+Volute.i32.and Volute.i32.or Volute.i32.xor Volute.i32.not Volute.i32.shl Volute.i32.shr

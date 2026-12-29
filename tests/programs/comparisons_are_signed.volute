@@ -1,0 +1,12 @@
+least := -2147483648;
+greatest := 2147483647;
+
+# A bit for each comparison: 1 where it holds.
+main () i32 :=
+( up := (if (least < greatest) 1 else 0) | (if (least <= greatest) 2 else 0) | (if (least > greatest) 4 else 0)
+    | (if (least >= greatest) 8 else 0) | (if (least == greatest) 16 else 0) | (if (least != greatest) 32 else 0);
+  level := (if (-1 < -1) 1 else 0) | (if (-1 <= -1) 2 else 0) | (if (-1 > -1) 4 else 0)
+    | (if (-1 >= -1) 8 else 0) | (if (-1 == -1) 16 else 0) | (if (-1 != -1) 32 else 0);
+  down := (if (0 < -1) 1 else 0) | (if (0 <= -1) 2 else 0) | (if (0 > -1) 4 else 0)
+    | (if (0 >= -1) 8 else 0) | (if (0 == -1) 16 else 0) | (if (0 != -1) 32 else 0);
+  up | level << 6 | down << 12 );

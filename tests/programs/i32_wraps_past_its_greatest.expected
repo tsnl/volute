@@ -1,0 +1,2 @@
+main returned -2147483648, which is not an exit status
+exit 1
