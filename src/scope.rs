@@ -92,10 +92,10 @@ impl<'s> Scope<'s> {
         read_back(ty, self.variables.len())
     }
 
-    /// The nearest variable of this type.
-    pub fn nearest(&self, wanted: &Value) -> Option<Operand> {
+    /// The nearest variable of such a type.
+    pub fn nearest(&self, is_so: impl Fn(&Value) -> bool) -> Option<Operand> {
         let mut outward = self.variables.iter().rev();
-        let is_wanted = |it: &Variable| it.as_ref().is_some_and(|(_, ty)| ty == wanted);
+        let is_wanted = |it: &Variable| it.as_ref().is_some_and(|(_, ty)| is_so(ty));
         Some(self.here(Term::Local(outward.position(is_wanted)?)))
     }
 

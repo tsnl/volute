@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use volute::ir::{DataId, Program, Type};
-use volute::layout::{Memory, layouts};
+use volute::layout::layouts;
 use volute::{elab, modules, specialize};
 
 #[test]
@@ -79,13 +79,11 @@ fn a_value_lies_in_memory_as_c_lays_it_out() {
     let layouts = layouts(&program).unwrap();
     let memory = |name: &str| {
         let number = program.types.iter().position(|data| data.name == name);
-        layouts.memory(Type::Data(DataId(number.unwrap())))
+        let memory = layouts.memory(Type::Data(DataId(number.unwrap())));
+        let places = memory.places.iter().map(|(_, place)| *place);
+        (memory.size, memory.align, places.collect())
     };
-    let expected = |size, align, places: &[usize]| Memory {
-        size,
-        align,
-        places: places.to_vec(),
-    };
+    let expected = |size, align, places: &[usize]| (size, align, places.to_vec());
     assert_eq!(memory("List(i32)"), expected(16, 8, &[0, 4, 8]));
     assert_eq!(memory("Tree"), expected(32, 8, &[0, 8, 16, 24]));
     assert_eq!(memory("Token"), expected(32, 8, &[0, 8, 16, 24]));

@@ -137,7 +137,8 @@ fn main_reaches_an_opaque_constant(export: &str) -> bool {
     names.contains(&main.unwrap())
 }
 
-/// What the runtime complains of. Any other complaint is Node's, of a program that did not end.
+/// What the runtime complains of where the program is wrong. Any other complaint is a leak, or Node's, of a program that
+/// did not end: the compiler's mistake.
 const NOT_A_STATUS: &str = "main returned ";
 
 /// What `main` gave: the number that the runtime found was not an exit status, or else the status.

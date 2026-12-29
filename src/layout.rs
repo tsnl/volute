@@ -31,7 +31,7 @@ pub struct Layouts {
 }
 
 /// One of the numbers that a value is, by how many bytes it takes in memory. They are ordered by that.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Leaf {
     I8 = 1,
     I32 = 4,
@@ -49,53 +49,43 @@ impl Leaf {
 }
 
 /// How a value lies in memory, in bytes.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone)]
 pub struct Memory {
     pub size: usize,
     /// Its address is a multiple of this.
     pub align: usize,
-    /// Where each of its leaves is.
-    pub places: Vec<usize>,
+    /// Its leaves, and where each is.
+    pub places: Vec<(Leaf, usize)>,
 }
 
 impl Layouts {
-    pub fn leaves(&self, ty: Type) -> Vec<Leaf> {
-        match ty {
-            Type::I32 => vec![Leaf::I32],
-            Type::Bool => vec![Leaf::I8],
-            Type::Text => vec![Leaf::I64; 3],
-            Type::Unit => vec![],
-            Type::Arc(_) => vec![Leaf::I64],
-            Type::Data(id) => self.of(id).leaves.clone(),
-        }
+    pub fn memory(&self, ty: Type) -> Memory {
+        let leaves: &[Leaf] = match ty {
+            Type::I32 => &[Leaf::I32],
+            Type::Bool => &[Leaf::I8],
+            Type::Text => &[Leaf::I64; 3],
+            Type::Unit => &[],
+            Type::Arc(_) => &[Leaf::I64],
+            Type::Data(id) => return self.of(id).memory.clone(),
+        };
+        in_a_row(leaves.iter().copied().map(alone))
     }
 
+    /// The leaves of a value in a function.
     pub fn locals(&self, ty: Type) -> Vec<ValType> {
         self.leaves(ty).into_iter().map(Leaf::local).collect()
     }
 
-    /// The leaves of a case's fields as those fields have them, before the case shares them with others.
-    pub fn own(&self, id: DataId, case: usize) -> Vec<Leaf> {
-        let fields = self.of(id).cases[case].iter();
-        fields.flat_map(|field| self.leaves(*field)).collect()
+    /// How many of the first leaves are the tag. A type of one case needs none, as a struct is.
+    pub fn tag(&self, id: DataId) -> usize {
+        usize::from(self.of(id).cases.len() != 1)
     }
 
-    /// A type of one case needs none, as a struct is.
-    pub fn tag(&self, id: DataId) -> Vec<Leaf> {
-        tag(&self.of(id).cases)
-    }
-
-    /// Which of the leaves of a case's fields are those of the field of this number.
+    /// Which of a value's leaves the field of this number has in this case.
     pub fn field(&self, id: DataId, case: usize, number: usize) -> Range<usize> {
         let fields = self.of(id).cases[case].iter();
-        ranges(fields.map(|field| self.leaves(*field).len()))[number].clone()
-    }
-
-    pub fn memory(&self, ty: Type) -> Memory {
-        match ty {
-            Type::Data(id) => self.of(id).memory.clone(),
-            ty => in_a_row(self.leaves(ty).into_iter().map(alone)),
-        }
+        let fields = fields.map(|field| self.leaves(*field).len());
+        ranges([self.tag(id)].into_iter().chain(fields))[1 + number].clone()
     }
 
     /// Whether a value of the type may hold a box, so that something counts who holds the value.
@@ -105,6 +95,11 @@ impl Layouts {
             Type::Data(id) => self.of(id).is_counted,
             Type::I32 | Type::Bool | Type::Text | Type::Unit => false,
         }
+    }
+
+    fn leaves(&self, ty: Type) -> Vec<Leaf> {
+        let places = self.memory(ty).places.into_iter();
+        places.map(|(leaf, _)| leaf).collect()
     }
 
     fn of(&self, id: DataId) -> &Layout {
@@ -131,7 +126,6 @@ pub fn ranges(counts: impl Iterator<Item = usize>) -> Vec<Range<usize>> {
 struct Layout {
     /// The types of each case's fields.
     cases: Vec<Vec<Type>>,
-    leaves: Vec<Leaf>,
     memory: Memory,
     is_counted: bool,
 }
@@ -158,37 +152,29 @@ impl Layouts {
     /// Every leaf has one place, whatever the case, so a value is read and written without a look at its tag. A type of
     /// one case is C's struct of its fields.
     fn layout(&self, cases: &[Vec<Type>]) -> Layout {
-        let all = cases.iter().map(|fields| {
-            let leaves = fields.iter().map(|field| self.leaves(*field));
-            leaves.collect::<Vec<_>>().concat()
-        });
-        let leaves = [tag(cases), shared(&all.collect::<Vec<_>>())].concat();
         let memory = match cases {
             [fields] => in_a_row(fields.iter().map(|field| self.memory(*field))),
-            _ => in_a_row(leaves.iter().copied().map(alone)),
+            _ => {
+                let leaves = [vec![Leaf::I32], self.shared(cases)].concat();
+                in_a_row(leaves.into_iter().map(alone))
+            }
         };
         let mut fields = cases.iter().flatten();
         Layout {
             cases: cases.to_vec(),
-            leaves,
             memory,
             is_counted: fields.any(|field| self.is_counted(*field)),
         }
     }
-}
 
-fn tag(cases: &[Vec<Type>]) -> Vec<Leaf> {
-    match cases.len() {
-        1 => vec![],
-        _ => vec![Leaf::I32],
+    /// A leaf that cases share is as wide as the widest of theirs.
+    fn shared(&self, cases: &[Vec<Type>]) -> Vec<Leaf> {
+        let leaves = |fields: &Vec<Type>| fields.iter().flat_map(|it| self.leaves(*it)).collect();
+        let cases: Vec<Vec<Leaf>> = cases.iter().map(leaves).collect();
+        let count = cases.iter().map(Vec::len).max().unwrap_or(0);
+        let widest = |index: usize| cases.iter().filter_map(|it| it.get(index)).max();
+        (0..count).map(|index| *widest(index).unwrap()).collect()
     }
-}
-
-/// A leaf that cases share is as wide as the widest of theirs.
-fn shared(cases: &[Vec<Leaf>]) -> Vec<Leaf> {
-    let count = cases.iter().map(Vec::len).max().unwrap_or(0);
-    let widest = |index: usize| cases.iter().filter_map(|it| it.get(index)).max();
-    (0..count).map(|index| *widest(index).unwrap()).collect()
 }
 
 /// `path` are types of which each holds the next, and the last holds the first.
@@ -217,7 +203,7 @@ fn alone(leaf: Leaf) -> Memory {
     Memory {
         size: leaf as usize,
         align: leaf as usize,
-        places: vec![0],
+        places: vec![(leaf, 0)],
     }
 }
 
@@ -227,7 +213,7 @@ fn in_a_row(parts: impl Iterator<Item = Memory>) -> Memory {
     let (mut end, mut align, mut places) = (0usize, 1, Vec::new());
     for part in parts {
         let start = end.next_multiple_of(part.align);
-        places.extend(part.places.iter().map(|place| start + place));
+        places.extend(part.places.iter().map(|(leaf, at)| (*leaf, start + at)));
         end = start + part.size;
         align = align.max(part.align);
     }

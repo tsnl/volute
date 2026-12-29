@@ -8,9 +8,9 @@ use crate::primitives::Code;
 // Public API
 //
 
-/// Writes where each box gains a holder and where it loses one, so that it is freed as soon as nothing needs it (Reinking,
-/// Xie, de Moura and Leijen, "Perceus: garbage free reference counting with reuse", 2021; this is its first form, without
-/// the reuse). A function owns what it is passed, and is counted from its own body alone.
+/// Writes where each box gains a holder and where it loses one, so that it is freed as soon as nothing needs it
+/// (Reinking, Xie, de Moura and Leijen, "Perceus: garbage free reference counting with reuse", 2021; this is its first
+/// form, without the reuse). A function owns what it is passed, and is counted from its own body alone.
 pub fn count(program: Program, layouts: &Layouts) -> Program {
     let functions = program.functions.into_iter();
     Program {
@@ -39,40 +39,24 @@ fn function(function: Function, layouts: &Layouts) -> Function {
 // What each form does with the locals that it names
 //
 
-struct Uses<'v> {
-    /// Each goes on into what is made here, or to the function that is called. A local may be here twice.
-    consumed: &'v [Local],
-    /// It is only looked into.
-    read: Option<Local>,
-    /// Whether the value is part of what something else holds, or else is made here, for whoever takes it.
-    is_shared: bool,
+enum Origin<'v> {
+    /// Made here of these locals. Each goes on into it, or to the function that is called, and may be here twice.
+    Made(&'v [Local]),
+    /// Part of what something else holds: this local, which is only looked into, or else a constant.
+    Shared(Option<Local>),
 }
 
-fn uses(value: &Value) -> Uses<'_> {
-    let made_of = |consumed| Uses {
-        consumed,
-        read: None,
-        is_shared: false,
-    };
-    let part_of = |held: &Local| Uses {
-        consumed: &[],
-        read: Some(*held),
-        is_shared: true,
-    };
+fn origin(value: &Value) -> Origin<'_> {
     match value {
-        Value::Number(_) | Value::Text(_) | Value::Unit => made_of(&[]),
-        Value::Copy(from) => made_of(std::slice::from_ref(from)),
-        Value::Make(_, parts) | Value::Call(_, parts) => made_of(parts),
+        Value::Number(_) | Value::Text(_) | Value::Unit => Origin::Made(&[]),
+        Value::Copy(from) => Origin::Made(std::slice::from_ref(from)),
+        Value::Make(_, parts) | Value::Call(_, parts) => Origin::Made(parts),
         Value::Operate(primitive, operands) => match primitive.code {
-            Code::Box | Code::Inline(_) | Code::Call(_) => made_of(operands),
-            Code::Unbox => part_of(&operands[0]),
+            Code::Box | Code::Inline(_) | Code::Call(_) => Origin::Made(operands),
+            Code::Unbox => Origin::Shared(Some(operands[0])),
         },
-        Value::Field(subject, ..) | Value::Tag(subject) => part_of(subject),
-        Value::Constant(_) => Uses {
-            consumed: &[],
-            read: None,
-            is_shared: true,
-        },
+        Value::Field(subject, ..) | Value::Tag(subject) => Origin::Shared(Some(*subject)),
+        Value::Constant(_) => Origin::Shared(None),
     }
 }
 
@@ -94,9 +78,9 @@ impl Counting {
         let mut needed = needed.clone();
         let backward = block.into_iter().rev();
         let backward = backward.map(|statement| self.statement(statement, &mut needed));
-        let backward: Vec<Block> = backward.collect();
-        let counted = backward.into_iter().rev().flatten().collect();
-        (counted, needed)
+        let mut counted: Vec<Block> = backward.collect();
+        counted.reverse();
+        (counted.into_iter().flatten().collect(), needed)
     }
 
     /// The statement, with the counts to change before it and after it. `needed` goes from what is needed after to what
@@ -104,13 +88,19 @@ impl Counting {
     fn statement(&self, statement: Statement, needed: &mut Needed) -> Block {
         match statement {
             Statement::Let(local, value) => {
-                let uses = uses(&value);
-                let after = [
-                    self.bound(local, uses.is_shared, needed),
-                    self.read(uses.read, needed),
-                ];
-                let before = self.consumed(uses.consumed, needed).into_iter();
-                let bound = before.chain([Statement::Let(local, value)]);
+                let is_needed = needed.remove(&local);
+                let (before, after) = match origin(&value) {
+                    Origin::Made(parts) => {
+                        let is_unused = !is_needed && self.is_counted[local.0];
+                        let released = is_unused.then_some(Statement::Release(local));
+                        (self.consumed(parts, needed), [released, None])
+                    }
+                    Origin::Shared(held) => {
+                        let retained = is_needed.then_some(Statement::Retain(local));
+                        (vec![], [retained, self.read(held, needed)])
+                    }
+                };
+                let bound = before.into_iter().chain([Statement::Let(local, value)]);
                 bound.chain(after.into_iter().flatten()).collect()
             }
             Statement::Switch(number, taken, blocks) => {
@@ -132,17 +122,6 @@ impl Counting {
         }
     }
 
-    /// What is made here is held already, and what is shared is held by something else.
-    fn bound(&self, local: Local, is_shared: bool, needed: &mut Needed) -> Option<Statement> {
-        let is_needed = needed.remove(&local);
-        let change = match (is_needed, is_shared) {
-            (true, true) => Some(Statement::Retain(local)),
-            (false, false) => Some(Statement::Release(local)),
-            (true, false) | (false, true) => None,
-        };
-        change.filter(|_| self.is_counted[local.0])
-    }
-
     /// Something holds a local while it is read, and lets it go if that was the last use.
     fn read(&self, local: Option<Local>, needed: &mut Needed) -> Option<Statement> {
         let is_last = |local: &Local| self.is_counted[local.0] && needed.insert(*local);
@@ -156,13 +135,11 @@ impl Counting {
         kept.map(|local| Statement::Retain(*local)).collect()
     }
 
-    /// One of the blocks runs, and releases first what only others need. Where there is none, nothing after is reached.
+    /// One of the blocks runs, and releases first what only others need. What follows none is not reached.
     fn blocks(&self, blocks: Vec<Block>, needed: &mut Needed) -> Vec<Block> {
         let counted = blocks.into_iter().map(|block| self.block(block, needed));
         let counted: Vec<(Block, Needed)> = counted.collect();
-        if !counted.is_empty() {
-            *needed = counted.iter().flat_map(|(_, own)| own).copied().collect();
-        }
+        *needed = counted.iter().flat_map(|(_, own)| own).copied().collect();
         let counted = counted.into_iter();
         counted
             .map(|(block, own)| releasing(needed, &own, block))

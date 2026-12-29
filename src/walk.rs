@@ -110,13 +110,18 @@ impl<'s> Elaborator<'s> {
 
     fn complete(&mut self, group: Group) -> Result<(), Diagnostic> {
         for id in group.members.iter().filter(|_| group.reaches_itself) {
+            let signature = self.known.signature(*id);
             if let Some(data) = self.known.data(*id) {
+                let first = self.known.signature(group.members[0]);
+                let [count, first] = [signature, first].map(|it| it.map(|it| it.parameters.len()));
+                if count != first {
+                    return self.apart(*id, |it| Err(it.known.unlike_parameters(*id, &group)));
+                }
                 match self.known.is_class(*id) {
                     true => return Err(self.known.bindings[id.0].source.not_yet(data)),
                     false => continue,
                 }
             }
-            let signature = self.known.signature(*id);
             if let Some(signature) = signature.cloned() {
                 let found = match signature.form() {
                     Form::Run => Term::SomeRun(Box::new(signature.result)),
@@ -607,7 +612,7 @@ impl<'s> Elaborator<'s> {
         };
         let io = Value::Builtin(Builtin::Io);
         let is_program = matches!(signature.form(), Form::Run);
-        if is_program && self.scope.nearest(&io).is_none() {
+        if is_program && self.scope.nearest(|ty| *ty == io).is_none() {
             return Err(self.known.has_no_handler(function));
         }
         let parameters = &signature.parameters;

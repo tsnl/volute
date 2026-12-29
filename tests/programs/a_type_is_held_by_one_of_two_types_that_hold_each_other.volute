@@ -9,6 +9,10 @@ Two (T: Type) Type := {next: Arc(Three(T))};
 Three (T: Type) Type := {value: T, next: Arc(One(T))};
 Rose := enum { Bud {value: i32}, Rose {kids: Arc(Three(Rose))} };
 
+# `Even` and `One` are named here before `Odd` and `Three` are, so each group has another type first than the one held.
+no_more () {T: Type} Even(T) := Even.Zero;
+at_end () {T: Type} One(T) := One.End;
+
 first_leaf (tree: Tree) i32 :=
   match (tree)
   { Tree.Leaf {value} => value;
@@ -19,7 +23,7 @@ first_bud (rose: Rose) i32 :=
     Rose.Rose {kids} => match (arc.get(kids).value) { Rose.Bud {value} => value; _ => 0; }; };
 
 main () i32 := (
-  odd := Odd {value := Tree.Leaf {value := 40}, even := arc.new(Even.Zero)};
-  three := Three {value := Rose.Bud {value := 2}, next := arc.new(One.End)};
+  odd := Odd {value := Tree.Leaf {value := 40}, even := arc.new(no_more())};
+  three := Three {value := Rose.Bud {value := 2}, next := arc.new(at_end())};
   first_leaf(Tree.Node {kids := arc.new(odd)}) + first_bud(Rose.Rose {kids := arc.new(three)})
 );

@@ -455,9 +455,11 @@ impl<'s> Known<'s> {
     }
 
     /// A value of the type, for the kernel alone: a variable in scope, or else a function that gives one, or one of the
-    /// first case whose fields all have one. A type that this is `inside` of has none yet.
+    /// first case whose fields all have one. A type that this is `inside` of has none yet. To the kernel a box is what
+    /// it holds, so a value of either is one of the other.
     pub fn witness(&self, ty: &Value, scope: &mut Scope, inside: &[Value]) -> Option<Term> {
-        if let Some(variable) = scope.nearest(ty) {
+        let ty = self.unboxed(ty);
+        if let Some(variable) = scope.nearest(|other| self.unboxed(other) == ty) {
             return Some(variable.term);
         }
         match ty {
@@ -465,7 +467,6 @@ impl<'s> Known<'s> {
             Value::Builtin(Builtin::Bool) => Some(Term::Bool(false)),
             Value::Builtin(Builtin::Text) => Some(Term::Text(String::new())),
             Value::Builtin(Builtin::Unit) => Some(Term::Unit),
-            Value::Data(id, held) if self.is_box(*id) => self.witness(&held[0], scope, inside),
             Value::Data(..) if inside.contains(ty) => None,
             Value::Data(id, _) => {
                 let inside = [inside, std::slice::from_ref(ty)].concat();
@@ -490,6 +491,13 @@ impl<'s> Known<'s> {
             }
             Value::Variable(..) => None,
             _ => unreachable!("no function gives this"),
+        }
+    }
+
+    fn unboxed<'v>(&self, ty: &'v Value) -> &'v Value {
+        match ty {
+            Value::Data(id, held) if self.is_box(*id) => self.unboxed(&held[0]),
+            ty => ty,
         }
     }
 }
@@ -675,6 +683,15 @@ impl<'s> Known<'s> {
             "`{name}` holds `{held}`: a type holds itself, or one that holds it back, only at its own parameters"
         );
         self.source.report("changed-parameters", stated, message)
+    }
+
+    /// Two types name each other, though what one says of the other may come to nothing of it.
+    pub fn unlike_parameters(&self, id: Id, group: &Group) -> Diagnostic {
+        let [name, first] = [id, group.members[0]].map(|id| self.name_of(id));
+        let message =
+            format!("`{first}` and `{name}` name each other, so they take the same parameters");
+        let node = field(self.binding(id), "name");
+        self.source.report("changed-parameters", node, message)
     }
 
     pub fn cycle(&self, node: Node, needed: Id, members: &[Id]) -> Diagnostic {

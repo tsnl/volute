@@ -228,7 +228,7 @@ impl<'s> Elaborator<'s> {
             arguments.push(match (&types[place], parameter.pack) {
                 (Some(ty), _) => self.scope.read_back(ty),
                 (None, Pack::Round(number)) => given(self, number)?,
-                (None, Pack::Handlers) => self.scope.nearest(&io).unwrap().term,
+                (None, Pack::Handlers) => self.scope.nearest(|ty| *ty == io).unwrap().term,
                 (None, Pack::Inferred) if matches!(ty, Term::Fact(..)) => {
                     self.proof(node, id, &arguments)?
                 }

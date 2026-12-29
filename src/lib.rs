@@ -1,9 +1,9 @@
 pub mod core;
-mod counts;
 pub mod elab;
 pub mod emit;
 mod eval;
 mod fill;
+pub mod helpers;
 pub mod ir;
 pub mod kernel;
 mod known;

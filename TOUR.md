@@ -333,11 +333,11 @@ take. Who else holds a value is no property of the value. So a list there is a t
 the form that the kernel knows.
 
 [src/recursor.rs](src/recursor.rs) makes recursors, also for types that hold themselves or each other. In `Tree :=
-{children: List(Tree)}` the tree holds itself inside a *container*, and to go through a tree is to go through such lists
-too. So the kernel makes one group of the tree and the container at that argument, with all the types that the container
-is declared with, and so does `members`. Beside each recursor it makes the function that a `match` calls, which
-takes an arm for each case of that type alone: a recursor also wants arms for the other types of its group, and gives
-each arm what it made of the parts, and writing that function once keeps both out of every `match`.
+{children: Arc(List(Tree))}` the tree holds itself inside a *container*, and to go through a tree is to go through such
+lists too. So the kernel makes one group of the tree and the container at that argument, with all the types that the
+container is declared with, and so does `members`. Beside each recursor it makes the function that a `match` calls,
+which takes an arm for each case of that type alone: a recursor also wants arms for the other types of its group, and
+gives each arm what it made of the parts, and writing that function once keeps both out of every `match`.
 [tests/recursors.rs](tests/recursors.rs) has the kernel accept containers that no program can write yet, and refuse
 what it must.
 
@@ -405,10 +405,13 @@ locals, the constants, and the other boxes. To *retain* a value is to add one to
 *release* it is to take one away. A box whose count comes to 0 is freed, after which what was in it is released too. A
 value is made of values that were there before it, so no box ever holds itself, and counting frees them all.
 
-[src/perceus.rs](src/perceus.rs) writes where the counts change, into `ir`, by the rules of Perceus (Reinking, Xie, de
-Moura and Leijen, "Perceus: garbage free reference counting with reuse", 2021). A function owns what it is passed. Every
-local that may hold a box is held once, from where it is made to the last thing that uses it, which takes it over. So
-the pass goes through a block backward, with the set of locals that something later still needs:
+The plain way to count is to retain a value at each copy, and to release every local where its block ends. Then a box is
+kept longer than it is needed. And a function that ends by calling itself is no loop, since it still has its locals to
+release after the call. [src/perceus.rs](src/perceus.rs) writes where the counts change, into `ir`, by the rules of
+Perceus (Reinking, Xie, de Moura and Leijen, "Perceus: garbage free reference counting with reuse", 2021). A function
+owns what it is passed. Every local that may hold a box is held once, from where it is made to the last thing that uses
+it, which takes it over. So the pass goes through a block backward, with the set of locals that something later still
+needs:
 
 - A use that takes a local over is its last if nothing later needs it, and then no count moves. Otherwise the local is
   retained first. In `{left := box, right := box}` the box is retained once.
@@ -416,23 +419,23 @@ the pass goes through a block backward, with the set of locals that something la
   it was read from is released if that was the last use.
 - What only one arm of a `Switch` uses, every other arm releases first.
 
-`uses` is the table of which form does which, and the rest of the file is the walk. A tail call stays the last thing a
+`origin` is the table of which form does which, and the rest of the file is the walk. A tail call stays the last thing a
 function does, since all that it does not pass on was released before it. A loop that builds a list moves no count at
-all: each step takes over the list so far. A box is freed as soon as nothing needs it, and not at the end of a block.
-The paper goes on from here, to use a freed box again for the next one that is made.
+all: each step takes over the list so far. The paper goes on from here, to use a freed box again for the next one that
+is made.
 
-[src/counts.rs](src/counts.rs) has what is the same in every module, written as WebAssembly. In front of what a box
+[src/helpers.rs](src/helpers.rs) has what is the same in every module, written as WebAssembly. In front of what a box
 holds are its size and its count. The allocator keeps a list of the free blocks of each size, each with the address of
 the next, and otherwise takes the next bytes that were never used. Counts change by one atomic instruction, so that
 threads can share a box one day. A count that was already below 1 is a mistake of the compiler, and stops the program.
 
 Which boxes are in a value depends on its type, and for an enum on its case, so [src/emit.rs](src/emit.rs) writes a
 function to retain and one to release each type that may hold a box. A list of a million is a million boxes, each held
-by the one before. Its release must not take a million frames of the stack, so each of these functions ends with a tail
-call. A plain call only deepens the stack where it comes back to the same type, as the calls for a tree's children do.
-So `released` in `layout` puts the fields that lead back to the type last, whatever order they are declared in. A tree
-has two, and one of them is released by a plain call: a tree is dropped in as much stack as it is deep on the sides that
-are not last.
+by the one before. Its release must not take a million frames of the stack, so the last thing that a release calls, it
+calls by a tail call. A plain call only deepens the stack where it comes back to the same type, as the calls for a
+tree's children do. So `released` in `layout` puts the fields that lead back to the type last, whatever order they are
+declared in. A tree has two, and one of them is released by a plain call: a tree is dropped in as much stack as it is
+deep on the sides that are not last.
 
 When `main` has returned, no box should be held. The module counts how many are, and
 [runtime/main.mjs](runtime/main.mjs) complains if any is left. No transcript may have that line, so every program in
@@ -442,8 +445,8 @@ and a retain, and shows that both are seen.
 ## 10. Bytes
 
 - [src/wasm.rs](src/wasm.rs): a module as data, then its bytes.
-- [src/emit.rs](src/emit.rs): `ir` as such a module, with the functions of `counts` and those for each type in front. It
-  also writes the two functions that divide without trapping.
+- [src/emit.rs](src/emit.rs): `ir` as such a module, with the functions of `helpers` and those for each type in front.
+  Two of `helpers` divide without trapping.
 - [src/package.rs](src/package.rs): the npm package around it, with its JavaScript,
   [runtime/main.mjs](runtime/main.mjs) and [runtime/program.mjs](runtime/program.mjs).
 - [runtime/node.mjs](runtime/node.mjs): what `extern` names, as Node supplies it. A value crosses to the host as its

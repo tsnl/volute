@@ -1,0 +1,2 @@
+tests/programs/a_type_holds_itself_only_at_its_own_parameters/two_types_that_only_name_each_other.volute:3:1: error[changed-parameters]: `Even` and `Odd` name each other, so they take the same parameters
+build exit 1

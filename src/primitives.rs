@@ -2,6 +2,7 @@
 //! compiler, which works statements out. The programs in `tests/programs` show that the first two agree, and
 //! `tests/facts.rs` that the first and the last do.
 
+use crate::helpers::Helper;
 use crate::wasm::Instr;
 use Code::{Call, Inline};
 
@@ -34,13 +35,6 @@ pub enum Code {
     Box,
     /// Reads what is in one.
     Unbox,
-}
-
-/// A function that `emit` writes, where no instruction gives an answer for every operand.
-#[derive(Clone, Copy)]
-pub enum Helper {
-    Quotient,
-    Remainder,
 }
 
 //
