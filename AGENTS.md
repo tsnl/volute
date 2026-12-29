@@ -39,10 +39,9 @@ Common commands:
     `--test_env=LD_LIBRARY_PATH=<vulkan-loader>/lib --test_env=XDG_DATA_DIRS`.
 -   **Generate fuzz tests:** `bazelisk run //tests:fuzz -- tests/programs/fuzz SEED ROUNDS`
 
-CI (`.github/workflows/ci.yml`) runs `//bazel:check`, `bazelisk test //...`, optimized program tests, and
-`hello_world` on x86-64 Linux, aarch64 Linux, aarch64 macOS, and x86-64 Windows; x86-64 Linux also runs the GPU tests
-on Mesa lavapipe under the validation layer, those tagged `rays` only where lavapipe lists
-`VK_KHR_ray_tracing_pipeline`, and cross-compiles for the remaining platforms including aarch64 Windows.
+CI (`.github/workflows/ci.yml`) runs on x86-64 Linux alone: `//bazel:check`, `bazelisk test //...`, optimized program
+tests, `hello_world`, and the GPU tests on Mesa lavapipe under the validation layer, those tagged `rays` only where
+lavapipe lists `VK_KHR_ray_tracing_pipeline`. No other platform is tested or cross-compiled.
 
 ## Repository Inventory
 

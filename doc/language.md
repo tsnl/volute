@@ -1095,6 +1095,5 @@ A single native C11 runtime lives under `src/volute/runtime/`:
   UTF-16 command line instead, with `CommandLineToArgvW`, so that an argument
   that the ANSI code page cannot hold still reaches the program as UTF-8.
 
-CI runs every Bazel test, and the programs again optimized, on x86-64 Linux,
-aarch64 Linux, aarch64 macOS and x86-64 Windows, and cross-compiles the runtime
-for aarch64 Windows, where no program has run yet.
+CI runs every Bazel test, and the programs again optimized, on x86-64 Linux
+alone. The other platforms are no longer tested or cross-compiled.
