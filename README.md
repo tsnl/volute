@@ -11,7 +11,8 @@ is pure: it gives equal results for equal arguments.
 
 Volute is being rewritten from scratch in Rust. The compiler handles that
 program, arithmetic on `i32` and `bool`, `if`, blocks, constants, functions,
-structs, enums, `match`, and types and functions that take types so far.
+structs, enums, `match`, types and functions that take types, and typeclasses so
+far.
 Nothing can be done with a text yet but print it and pass it on:
 
 ```volute
@@ -42,6 +43,17 @@ or_else (option: Option(T), fallback: T) {T: Type} T :=
   { Option.None => fallback;
     Option.Some {value} => value; };
 main () i32 := or_else(Option.Some {value := 42}, 0);
+```
+
+A typeclass is a struct of functions, and an `impl` makes one for a type. What
+asks for it in `{...}` is given the one that fits. An operator is a function of
+such a class, so a program may say what `+` is for a type of its own:
+
+```volute
+Point := {x: i32, y: i32};
+impl add_point: Add(Point, Point, Point) := {add (a, b) := {x := a.x + b.x, y := a.y + b.y}};
+twice (it: T) {T: Type, a: Add(T, T, T)} T := it + it;
+main () i32 := twice(Point {x := 1, y := 21}).y + twice(0);
 ```
 
 The first of these becomes an npm package that exits with what `main` gives, 42, where that is

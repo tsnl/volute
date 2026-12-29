@@ -1,0 +1,4 @@
+Say (T: Type) Type := {say: Fn (T) unit};
+say (it: Text) [io: IO] unit := put(it);
+impl say_text: Say(Text) := {say := say};
+main () i32 := 0;

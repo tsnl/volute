@@ -1,0 +1,2 @@
+tests/programs/a_generic_impl_and_another_fit_one_type.volute:8:16: error[overlapping-impls]: each of `area_box` and `other` gives `Area(Box(Square))`
+build exit 1

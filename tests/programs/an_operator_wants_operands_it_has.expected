@@ -1,2 +1,2 @@
-tests/programs/an_operator_wants_operands_it_has.volute:1:25: error[type-mismatch]: `+` does not take `bool`
+tests/programs/an_operator_wants_operands_it_has.volute:1:25: error[no-instance]: `+` does not take `bool` and `i32`: no `impl` gives `Add(bool, i32, _)`
 build exit 1

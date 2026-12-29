@@ -1,0 +1,9 @@
+Point := {x: i32, y: i32};
+impl each: Mul(Point, Point, Point) := {mul (a, b) := {x := a.x * b.x, y := a.y * b.y}};
+impl dot: Mul(Point, Point, i32) := {mul (a, b) := a.x * b.x + a.y * b.y};
+main () i32 := (
+  p := Point {x := 2, y := 3};
+  number: i32 := p * p;
+  point: Point := p * p;
+  number * 10 + point.y
+);

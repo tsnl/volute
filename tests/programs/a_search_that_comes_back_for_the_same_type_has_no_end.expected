@@ -1,0 +1,2 @@
+tests/programs/a_search_that_comes_back_for_the_same_type_has_no_end.volute:6:16: error[endless-search]: the search has no end: for `Size(i32)`, `by_area` asks for `Size(i32)`, and so on
+build exit 1

@@ -20,6 +20,8 @@ pub type Variable<'s> = Option<(&'s str, Value)>;
 pub struct Scope<'s> {
     /// The innermost is last.
     pub variables: Vec<Variable<'s>>,
+    /// The instances that search may find here, each by how many variables were in scope before it.
+    pub offered: Vec<usize>,
     /// Each binds the innermost variable of the scope as it was then.
     before: Vec<Bound>,
 }
@@ -76,10 +78,12 @@ impl<'s> Scope<'s> {
     pub fn nearest(&self, wanted: &Value) -> Option<Operand> {
         let mut outward = self.variables.iter().rev();
         let is_wanted = |it: &Variable| it.as_ref().is_some_and(|(_, ty)| ty == wanted);
-        Some(Operand {
-            term: Term::Local(outward.position(is_wanted)?),
-            depth: self.variables.len(),
-        })
+        Some(self.here(Term::Local(outward.position(is_wanted)?)))
+    }
+
+    pub fn here(&self, term: Term) -> Operand {
+        let depth = self.variables.len();
+        Operand { term, depth }
     }
 
     pub fn enter(&mut self, variables: impl IntoIterator<Item = Variable<'s>>) -> Outer {
@@ -140,16 +144,28 @@ impl<'s> Scope<'s> {
             computed if goes_first => self.bind(None, Form::Value, computed),
             computed => computed,
         };
-        let depth = self.variables.len();
-        Operand { term, depth }
+        self.here(term)
     }
 
-    /// The operand here, under the variables bound since. If there are any, it is a variable itself.
+    /// The operand here, under the variables bound since. If there are any, it is a variable itself, or an instance.
     pub fn placed(&self, operand: Operand) -> Term {
-        match operand.term {
-            Term::Local(index) => Term::Local(index + self.variables.len() - operand.depth),
-            term => term,
+        under(operand.term, self.variables.len() - operand.depth)
+    }
+}
+
+/// An instance under this many more variables. What it is made of is types, variables and other instances.
+fn under(term: Term, more: usize) -> Term {
+    match term {
+        Term::Local(index) => Term::Local(index + more),
+        Term::Unknown { number, depth } => Term::Unknown {
+            number,
+            depth: depth + more,
+        },
+        Term::Call(function, arguments) if more > 0 => {
+            let arguments = arguments.into_iter().map(|it| under(it, more));
+            Term::Call(function, arguments.collect())
         }
+        term => term,
     }
 }
 

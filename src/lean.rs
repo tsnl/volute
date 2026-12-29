@@ -40,10 +40,10 @@ pub fn main_gives(program: &str, result: i32) -> String {
     let mut export = Export::after(&[BASE, program].concat());
     let int32 = export.constant("Int32", &[]);
     let result = export.int32(result);
-    let main = export.constant(&kernel_name("main"), &[]);
+    let main = export.constant("user.main", &[]);
     let statement = export.apply("Eq", &[Level::One], &[int32, main, result]);
     let proof = export.apply("Eq.refl", &[Level::One], &[int32, result]);
-    export.prove(&kernel_name("main.result"), statement, proof);
+    export.prove("user.main.result", statement, proof);
     export.lines
 }
 
@@ -51,16 +51,16 @@ pub fn main_gives(program: &str, result: i32) -> String {
 // Core as kernel terms. A binder of core is one binder there, so an index stays as it is
 //
 
-/// Everything of a program is under `user`, which the base never uses.
-fn kernel_name(name: &str) -> String {
-    format!("user.{name}")
+/// The base uses the name of neither module.
+fn kernel_name(Definition { module, name, .. }: &Definition) -> String {
+    format!("{module}.{name}")
 }
 
 // What the compiler adds to a binding is under a number, since no name in a source is one.
 
 /// The body of a function that reaches itself is a declaration apart.
-fn body_name(name: &str) -> String {
-    format!("{}.1", kernel_name(name))
+fn body_name(definition: &Definition) -> String {
+    format!("{}.1", kernel_name(definition))
 }
 
 /// `name` is the kernel's name of the type.
@@ -76,9 +76,7 @@ fn match_name(name: &str) -> String {
 fn data(program: &core::Program, group: &[core::Id]) -> Vec<Data> {
     let definitions = group.iter().map(|id| &program.definitions[id.0]);
     let types = definitions.filter_map(|definition| match &definition.what {
-        What::Data { parameters, cases } => {
-            Some((kernel_name(&definition.name), parameters, cases))
-        }
+        What::Data { parameters, cases } => Some((kernel_name(definition), parameters, cases)),
         _ => None,
     });
     types
@@ -124,8 +122,7 @@ fn type_at(
     ty: &core::Term,
     variable: &dyn Fn(usize) -> recursor::Term,
 ) -> recursor::Term {
-    let constant =
-        |id: &core::Id| recursor::constant(&kernel_name(&program.definitions[id.0].name));
+    let constant = |id: &core::Id| recursor::constant(&kernel_name(&program.definitions[id.0]));
     match ty {
         core::Term::Type => recursor::Term::Sort(Level::One),
         core::Term::Builtin(builtin) => recursor::constant(match builtin {
@@ -137,9 +134,20 @@ fn type_at(
         }),
         core::Term::Local(index) => variable(*index),
         core::Term::Global(id) => constant(id),
-        core::Term::Call(id, arguments) => {
+        core::Term::Call(function, arguments) => {
             let arguments = arguments.iter().map(|it| type_at(program, it, variable));
-            recursor::call(&constant(id), &arguments.collect::<Vec<_>>())
+            recursor::call(
+                &constant(&function.global()),
+                &arguments.collect::<Vec<_>>(),
+            )
+        }
+        core::Term::Fn(taken, result) => {
+            let at = |before, ty| {
+                let variable = |index: usize| recursor::under(&variable(index - before), before);
+                type_at(program, ty, &variable)
+            };
+            let types = taken.iter().enumerate().map(|(before, ty)| at(before, ty));
+            recursor::function(&types.collect::<Vec<_>>(), at(taken.len(), result))
         }
         _ => unreachable!("this is not a type"),
     }
@@ -165,7 +173,7 @@ fn field_types(
 fn head(of: &core::Term) -> (core::Id, &[core::Term]) {
     match of {
         core::Term::Global(id) => (*id, &[]),
-        core::Term::Call(id, arguments) => (*id, arguments),
+        core::Term::Call(function, arguments) => (function.global(), arguments),
         _ => unreachable!("only a struct and an enum have cases"),
     }
 }
@@ -173,22 +181,27 @@ fn head(of: &core::Term) -> (core::Id, &[core::Term]) {
 impl Export {
     fn values(&mut self, program: &core::Program, group: &[core::Id]) {
         let definitions = || group.iter().map(|id| &program.definitions[id.0]);
-        for Definition { name, what, .. } in definitions() {
+        for definition in definitions() {
             if let What::Extern { ty, witness, .. }
             | What::Value {
                 ty,
                 witness: Some(witness),
                 ..
-            } = what
+            } = &definition.what
             {
-                self.hide(program, name, ty, witness);
+                self.hide(program, &kernel_name(definition), ty, witness);
             }
         }
-        for Definition { name, what, .. } in definitions() {
-            if let What::Value { ty, value, witness } = what {
+        for definition in definitions() {
+            if let What::Primitive { ty, row } = &definition.what {
+                let ty = self.lower(program, ty);
+                let value = self.constant(PRIMITIVES[*row].kernel, &[]);
+                self.define(&kernel_name(definition), &[], ty, value);
+            }
+            if let What::Value { ty, value, witness } = &definition.what {
                 let name = match witness {
-                    Some(_) => body_name(name),
-                    None => kernel_name(name),
+                    Some(_) => body_name(definition),
+                    None => kernel_name(definition),
                 };
                 let [ty, value] = [ty, value].map(|term| self.lower(program, term));
                 self.define(&name, &[], ty, value);
@@ -204,7 +217,7 @@ impl Export {
         };
         let ty = self.lower(program, ty);
         let value = self.under(program, "lam", parameters, witness);
-        let mut opaque = self.declaration(&kernel_name(name), &[], ty, value);
+        let mut opaque = self.declaration(name, &[], ty, value);
         opaque["isUnsafe"] = json!(false);
         self.write(json!({"opaque": opaque}));
     }
@@ -212,25 +225,22 @@ impl Export {
     fn lower(&mut self, program: &core::Program, term: &core::Term) -> TermNumber {
         match term {
             core::Term::Local(index) => self.term(json!({"bvar": index})),
-            core::Term::Global(id) => {
-                self.constant(&kernel_name(&program.definitions[id.0].name), &[])
-            }
+            core::Term::Global(id) => self.constant(&kernel_name(&program.definitions[id.0]), &[]),
             core::Term::Type | core::Term::Builtin(_) => self.tree(&type_of(program, term)),
             core::Term::Unknown { .. } => unreachable!("the elaborator solves each"),
             core::Term::Number(number, _) => self.int32(*number as i32),
             core::Term::Bool(value) => self.bool(*value),
             core::Term::Text(text) => self.text(text),
             core::Term::Unit => self.constant("Unit.unit", &[]),
-            core::Term::Operate(operator, operands) => {
-                self.applied(program, PRIMITIVES[operator.0].kernel, &all(operands))
-            }
             core::Term::Fn(parameters, result) => {
                 self.under(program, "forallE", parameters, result)
             }
             core::Term::Lambda(parameters, body) => self.under(program, "lam", parameters, body),
-            core::Term::Call(id, arguments) => {
-                let function = kernel_name(&program.definitions[id.0].name);
-                self.applied(program, &function, &all(arguments))
+            core::Term::Call(function, arguments) => {
+                let function = self.lower(program, function);
+                let arguments = arguments.iter().map(|it| self.lower(program, it));
+                let arguments: Vec<TermNumber> = arguments.collect();
+                self.call(function, &arguments)
             }
             core::Term::Let { ty, value, body } => {
                 let [ty, value, body] = [ty, value, body].map(|term| self.lower(program, term));
@@ -268,13 +278,13 @@ impl Export {
             }
             core::Term::Make(of, case, fields) => {
                 let (id, arguments) = head(of);
-                let name = kernel_name(&program.definitions[id.0].name);
+                let name = kernel_name(&program.definitions[id.0]);
                 let case = case_name(&name, &program.cases(id)[*case]);
                 self.applied(program, &case, &[all(arguments), all(fields)].concat())
             }
             core::Term::Field(id, subject, number) => {
                 let subject = self.lower(program, subject);
-                let ty = self.name(&kernel_name(&program.definitions[id.0].name));
+                let ty = self.name(&kernel_name(&program.definitions[id.0]));
                 self.term(json!({"proj": {"idx": number, "struct": subject, "typeName": ty}}))
             }
         }
@@ -339,7 +349,7 @@ impl Export {
             });
         }
         given.push(subject);
-        let name = kernel_name(&program.definitions[id.0].name);
+        let name = kernel_name(&program.definitions[id.0]);
         self.apply(&match_name(&name), &[Level::One], &given)
     }
 
@@ -589,6 +599,10 @@ impl Export {
     /// A constant applied to arguments.
     fn apply(&mut self, name: &str, levels: &[Level], arguments: &[TermNumber]) -> TermNumber {
         let function = self.constant(name, levels);
+        self.call(function, arguments)
+    }
+
+    fn call(&mut self, function: TermNumber, arguments: &[TermNumber]) -> TermNumber {
         arguments.iter().fold(function, |function, argument| {
             self.term(json!({"app": {"fn": function, "arg": argument}}))
         })

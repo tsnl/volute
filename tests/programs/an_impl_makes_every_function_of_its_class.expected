@@ -1,0 +1,2 @@
+tests/programs/an_impl_makes_every_function_of_its_class.volute:2:31: error[missing-field]: `Ord` needs its field `le`
+build exit 1

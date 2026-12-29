@@ -1,0 +1,2 @@
+tests/programs/a_function_field_has_the_number_of_parameters_of_its_type.volute:3:41: error[parameter-count]: the number of parameters of `area` is 1, not 2
+build exit 1

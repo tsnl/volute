@@ -1,0 +1,8 @@
+Area (T: Type) Type := {area: Fn (it: T) i32};
+Square := {side: i32};
+impl area_square: Area(Square) := {area (it) := it.side * it.side};
+Box (T: Type) Type := {value: T};
+impl area_box {T: Type, a: Area(T)} Area(Box(T)) := {area (it) := 1 + a.area(it.value)};
+area_of (it: T) {T: Type, a: Area(T)} i32 := a.area(it);
+with (it: T, by: Area(T)) {T: Type} i32 := by.area(it);
+main () i32 := area_square.area(Square {side := 2}) * 10 + with(Box {value := Square {side := 1}}, area_box);

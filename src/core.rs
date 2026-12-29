@@ -22,6 +22,15 @@ pub trait Definitions {
             _ => unreachable!("only a struct and an enum have cases"),
         }
     }
+
+    /// Whether the type has a function for a field. A value of it is known while compiling.
+    fn is_class(&self, id: Id) -> bool {
+        let What::Data { cases, .. } = self.what(id) else {
+            return false;
+        };
+        let mut fields = cases.iter().flat_map(|case| &case.fields);
+        fields.any(|field| matches!(field.ty, Term::Fn(..)))
+    }
 }
 
 impl Definitions for Program {
@@ -40,6 +49,8 @@ impl Definitions for Program {
 pub struct Id(pub usize);
 
 pub struct Definition {
+    /// `user`, or `prelude`. A program may use a name of the prelude's for something of its own.
+    pub module: &'static str,
     pub name: String,
     pub place: Place,
     pub what: What,
@@ -47,13 +58,15 @@ pub struct Definition {
 
 pub enum What {
     /// A function, if its type is `Fn`, or else a constant. One that gives a `Run` is a program, and one that gives a
-    /// `Type` is there for types to name.
+    /// `Type` is there for types to name. An `impl` is a function of what it asks for, whose body makes the instance.
     Value {
         ty: Term,
         value: Term,
         /// For a function that reaches itself, a value of the type that it gives.
         witness: Option<Term>,
     },
+    /// A function that the compiler supplies, by its row in `primitives`.
+    Primitive { ty: Term, row: usize },
     /// A function that the host supplies, named by a module and a name in it.
     Extern {
         ty: Term,
@@ -99,14 +112,14 @@ pub enum Term {
     Text(String),
     /// The value of `unit`.
     Unit,
-    Operate(Operator, Vec<Term>),
     /// The type of a function: the type of each parameter, under those before it, and its result's, under all of them.
-    /// One whose type is `Type` is known while compiling, and the function is copied for each.
+    /// A type or an instance is known while compiling, and the function is copied for each.
     Fn(Vec<Term>, Box<Term>),
     /// Binds a variable of each type in its body, the first outermost.
     Lambda(Vec<Term>, Box<Term>),
-    /// A function, or a type that has parameters, and an argument for each, those that no one wrote too.
-    Call(Id, Vec<Term>),
+    /// A `Global` that is a function or a type with parameters, or the `Field` of an instance, and an argument for each
+    /// parameter, those that no one wrote too.
+    Call(Box<Term>, Vec<Term>),
     /// Binds its value in its body.
     Let {
         ty: Box<Term>,
@@ -145,6 +158,17 @@ pub enum Term {
     Field(Id, Box<Term>, usize),
 }
 
+impl Term {
+    /// The definition that this names, or is a call of.
+    pub fn global(&self) -> Id {
+        match self {
+            Term::Global(id) => *id,
+            Term::Call(function, _) => function.global(),
+            _ => unreachable!("this names no definition"),
+        }
+    }
+}
+
 /// What no program can define.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Builtin {
@@ -163,7 +187,3 @@ pub const BUILTIN_TYPES: [(&str, Builtin); 4] = [
     ("Text", Builtin::Text),
     ("unit", Builtin::Unit),
 ];
-
-/// An index into the rows of `primitives`.
-#[derive(Clone, Copy, PartialEq)]
-pub struct Operator(pub usize);

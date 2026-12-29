@@ -1,0 +1,5 @@
+Pick (T: Type) Type := {first: Fn (T, T) T, last: Fn (T, T) T};
+tenfold (n: i32) i32 := n * 10;
+impl pick_i32: Pick(i32) := {first (a, b) := tenfold(a), last (a, b) := tenfold(b)};
+both (a: T, b: T) {T: Type, by: Pick(T), add: Add(T, T, T)} T := by.first(a, b) + by.first(a, b) + by.last(a, b);
+main () i32 := both(1, 3);

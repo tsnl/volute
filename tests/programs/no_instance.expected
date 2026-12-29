@@ -1,0 +1,2 @@
+tests/programs/no_instance.volute:6:16: error[no-instance]: no `impl` gives `Area(Circle)`
+build exit 1

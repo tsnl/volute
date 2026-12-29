@@ -1,0 +1,2 @@
+tests/programs/copies_for_ever_larger_instances_are_not_made.volute:6:1: error[endless-copies]: `deep` would be copied without end: `deep` at `Square`, `area_square`, which calls `deep` at `Box(Square)`, `area_box(Square, area_square)`, and so on
+build exit 1

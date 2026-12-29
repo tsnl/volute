@@ -1,0 +1,6 @@
+Area (T: Type) Type := {area: Fn (it: T) i32};
+Square := {side: i32};
+impl area_square: Area(Square) := {area (it) := it.side * it.side};
+area_of (it: T) {T: Type, a: Area(T)} i32 := a.area(it);
+Circle := {radius: i32};
+main () i32 := area_of(Circle {radius := 1});

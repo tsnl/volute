@@ -1,0 +1,5 @@
+Meters := {count: i32};
+Seconds := {count: i32};
+Speed := {per_second: i32};
+impl speed: Quo(Meters, Seconds, Speed) := {quo (way, time) := {per_second := way.count / time.count}};
+main () i32 := (Meters {count := 84} / Seconds {count := 2}).per_second;

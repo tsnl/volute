@@ -1,0 +1,4 @@
+Pick (A: Type, B: Type) Type := {pick: Fn (first: A, B) A};
+impl pick_i32: Pick(i32, bool) := {pick (it: i32, _) := it};
+impl pick_bool: Pick(bool, i32) := {pick (_, _) := true};
+main () i32 := if (pick_bool.pick(false, 0)) pick_i32.pick(42, false) else 0;

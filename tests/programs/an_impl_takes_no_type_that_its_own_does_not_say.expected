@@ -1,0 +1,2 @@
+tests/programs/an_impl_takes_no_type_that_its_own_does_not_say.volute:5:18: error[cannot-infer]: no use of `area_strip` says what `T` is, which its type leaves out
+build exit 1

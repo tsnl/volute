@@ -1,2 +1,0 @@
-tests/programs/generic_values_are_not_added_yet.volute:1:29: error[not-yet]: the compiler does not handle this `binary_expr` yet
-build exit 1

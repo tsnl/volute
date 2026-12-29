@@ -1,0 +1,3 @@
+Point := {x: i32, y: i32};
+impl twice: Mul(i32, i32, Point) := {mul (a, b) := {x := a, y := b}};
+main () i32 := 0;

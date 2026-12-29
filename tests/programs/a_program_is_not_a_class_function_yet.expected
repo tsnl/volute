@@ -1,0 +1,2 @@
+tests/programs/a_program_is_not_a_class_function_yet.volute:3:37: error[type-mismatch]: `say` is not of type `Fn (Text) unit`
+build exit 1

@@ -7,12 +7,12 @@ use volute::{elab, lean, syntax};
 
 #[test]
 fn refuses_main_at_a_type_that_its_value_does_not_have() {
-    let export = export_of("main () i32 := 42;");
-    let stated = format!(r#""type":{}"#, term_of("Int32"));
-    let tampered = export.replace(&stated, &format!(r#""type":{}"#, term_of("Nat")));
-    assert_ne!(tampered, export);
+    let mut lines = parsed(&export_of("main () i32 := 42;"));
+    let main = lines.last_mut().unwrap();
+    assert_eq!(main["def"]["type"], term_of("Int32"));
+    main["def"]["type"] = term_of("Nat");
     let refusal = Refusal::Declaration("user.main".to_string());
-    assert_eq!(kernel::check(&tampered), Err(refusal));
+    assert_eq!(kernel::check(&written(&lines)), Err(refusal));
 }
 
 #[test]
@@ -57,15 +57,40 @@ fn agrees_only_with_the_order_of_a_calls_arguments() {
     assert_eq!(kernel::agrees(&tampered, 7), Err(refusal));
 }
 
+/// A row of `primitives` is only a claim, so the wrong constant of the right type is found by what `main` gives.
 #[test]
-fn agrees_only_with_the_comparison_that_main_makes() {
+fn agrees_only_with_what_an_extern_of_the_compilers_is_in_the_base() {
     let export = export_of("main () i32 := if (2 < 2) 3 else 4;");
     assert_eq!(kernel::agrees(&export, 4), Ok(()));
-    let named = |name| format!(r#""name":{},"us""#, name_of(name));
-    let tampered = export.replace(&named("Volute.i32.lt"), &named("Volute.i32.le"));
-    assert_ne!(tampered, export);
+    let tampered = with_two_constants_swapped(&export, "Volute.i32.lt", "Volute.i32.le");
+    assert_eq!(kernel::agrees(&tampered, 3), Ok(()));
     let refusal = Refusal::Declaration("user.main.result".to_string());
     assert_eq!(kernel::agrees(&tampered, 4), Err(refusal));
+}
+
+#[test]
+fn refuses_an_extern_of_the_compilers_at_another_type_than_the_bases() {
+    let export = export_of("main () i32 := 0;");
+    let tampered = with_two_constants_swapped(&export, "Volute.i32.lt", "Volute.i32.add");
+    let refusal = Refusal::Declaration("prelude.i32_add".to_string());
+    assert_eq!(kernel::check(&tampered), Err(refusal));
+}
+
+/// Search is not trusted, but another instance of the same class has the right type.
+#[test]
+fn agrees_only_with_the_instance_that_a_call_is_given() {
+    let export = export_of(
+        "Size (T: Type) Type := {size: Fn (T) i32};
+        impl one: Size(i32) := {size (it) := it + 1};
+        impl two: Size(i32) := {size (it) := it + 2};
+        size (it: T, by: Size(T)) {T: Type} i32 := by.size(it);
+        main () i32 := size(0, one) * 10 + size(0, two);",
+    );
+    assert_eq!(kernel::agrees(&export, 12), Ok(()));
+    let tampered = with_two_constants_swapped(&export, "user.one", "user.two");
+    assert_eq!(kernel::agrees(&tampered, 21), Ok(()));
+    let refusal = Refusal::Declaration("user.main.result".to_string());
+    assert_eq!(kernel::agrees(&tampered, 12), Err(refusal));
 }
 
 /// A construction binds each value before it makes the struct of the variables.
@@ -116,8 +141,8 @@ fn refuses_a_body_at_a_type_that_it_does_not_have() {
     let bodies: Vec<usize> = (0..lines.len())
         .filter(|line| lines[*line]["def"].is_object())
         .collect();
-    let [is_even, _, count, _] = bodies[..] else {
-        panic!("there are four definitions")
+    let [.., is_even, _, count, _] = bodies[..] else {
+        panic!("the program has four definitions")
     };
     assert_ne!(lines[count]["def"]["type"], lines[is_even]["def"]["type"]);
     lines[count]["def"]["type"] = lines[is_even]["def"]["type"].clone();
@@ -132,13 +157,9 @@ fn refuses_what_one_step_gives_in_the_place_of_what_another_does() {
         main () [io: IO] i32 := (n := count(); is_wanted := test(); if (is_wanted) n else 0);",
     );
     assert_eq!(kernel::check(&export), Ok(()));
-    let mut lines = parsed(&export);
-    let [count, test] = ["count", "test"].map(|name| line_of_constant(&lines, name));
-    let name = lines[count]["const"]["name"].take();
-    lines[count]["const"]["name"] = lines[test]["const"]["name"].take();
-    lines[test]["const"]["name"] = name;
+    let tampered = with_two_constants_swapped(&export, "user.count", "user.test");
     let refusal = Refusal::Declaration("user.main".to_string());
-    assert_eq!(kernel::check(&written(&lines)), Err(refusal));
+    assert_eq!(kernel::check(&tampered), Err(refusal));
 }
 
 #[test]
@@ -150,7 +171,8 @@ fn refuses_a_case_at_another_argument_than_its_types() {
     assert_eq!(kernel::check(&export), Ok(()));
     let mut lines = parsed(&export);
     let none = lines[line_of_constant(&lines, "None")]["ie"].clone();
-    let is_at_int32 = |line: &Value| line["app"] == json!({"fn": none, "arg": term_of("Int32")});
+    let at_int32 = json!({"fn": none, "arg": term_of("Int32")});
+    let is_at_int32 = |line: &Value| line["app"] == at_int32;
     let case = lines.iter().position(is_at_int32).unwrap();
     lines[case]["app"]["arg"] = term_of("Bool");
     let refusal = Refusal::Declaration("user.main".to_string());
@@ -248,6 +270,21 @@ fn with_two_arguments_of_main_swapped(export: &str, first: usize, second: usize)
     written(&lines)
 }
 
+/// Each of the two constants stands where the other did.
+fn with_two_constants_swapped(export: &str, one: &str, other: &str) -> String {
+    let mut lines = parsed(export);
+    let all = parsed(&[lean::BASE, export].concat());
+    let [one, other] = [one, other].map(|name| name_in(&all, name));
+    for constant in lines.iter_mut().filter_map(|line| line.get_mut("const")) {
+        if constant["name"] == one {
+            constant["name"] = other.clone();
+        } else if constant["name"] == other {
+            constant["name"] = one.clone();
+        }
+    }
+    written(&lines)
+}
+
 fn written(lines: &[Value]) -> String {
     lines.iter().map(|line| format!("{line}\n")).collect()
 }
@@ -264,19 +301,18 @@ fn calls_of_main(lines: &[Value]) -> Vec<usize> {
     calls
 }
 
-/// The number that the base gives this name.
-fn name_of(name: &str) -> Value {
-    let base = parsed(lean::BASE);
-    let part = |prefix, part| json!({"pre": prefix, "str": part});
-    name.split('.').fold(json!(0), |prefix, text| {
-        let node = part(prefix, text);
-        base.iter().find(|line| line["str"] == node).unwrap()["in"].clone()
+/// The number that these lines give the name.
+fn name_in(lines: &[Value], name: &str) -> Value {
+    name.split('.').fold(json!(0), |prefix, part| {
+        let node = json!({"pre": prefix, "str": part});
+        let named = lines.iter().find(|line| line["str"] == node);
+        named.unwrap()["in"].clone()
     })
 }
 
 /// The number that the base gives the constant of this name.
 fn term_of(name: &str) -> Value {
-    let node = json!({"name": name_of(name), "us": []});
     let base = parsed(lean::BASE);
+    let node = json!({"name": name_in(&base, name), "us": []});
     base.iter().find(|line| line["const"] == node).unwrap()["ie"].clone()
 }

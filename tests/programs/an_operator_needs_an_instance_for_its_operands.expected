@@ -1,0 +1,2 @@
+tests/programs/an_operator_needs_an_instance_for_its_operands.volute:2:50: error[no-instance]: `==` does not take `Point`: no `impl` gives `Eq(Point)`
+build exit 1

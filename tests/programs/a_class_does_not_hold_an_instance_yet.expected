@@ -1,0 +1,2 @@
+tests/programs/a_class_does_not_hold_an_instance_yet.volute:1:26: error[not-yet]: the compiler does not handle this `impl` yet
+build exit 1

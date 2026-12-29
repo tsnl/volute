@@ -1,0 +1,2 @@
+tests/programs/a_function_field_gives_what_its_type_says.volute:3:49: error[type-mismatch]: `it.side == 1` is not of type `i32`
+build exit 1

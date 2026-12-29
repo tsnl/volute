@@ -1,0 +1,6 @@
+Size (T: Type) Type := {size: Fn (T) i32};
+Small := {value: i32};
+impl size_small: Size(Small) := {size (it) := it.value};
+impl again: Size(Small) := size_small;
+size_of (it: T, by: Size(T)) {T: Type} i32 := by.size(it);
+main () i32 := size_of(Small {value := 42}, again);

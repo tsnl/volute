@@ -1,2 +1,0 @@
-tests/programs/structs_are_not_compared_yet.volute:2:50: error[not-yet]: the compiler does not handle this `binary_expr` yet
-build exit 1

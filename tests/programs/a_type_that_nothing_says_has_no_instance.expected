@@ -1,0 +1,2 @@
+tests/programs/a_type_that_nothing_says_has_no_instance.volute:7:16: error[cannot-infer]: nothing says what `T` is in `none()`
+build exit 1

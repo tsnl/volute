@@ -1,0 +1,5 @@
+Size (T: Type) Type := {size: Fn (T, T) i32};
+impl size_i32: Size(i32) := {size (a, b) := a * 10 + b};
+said (text: Text, it: T) [io: IO] {T: Type} T := (put(text); it);
+sizes (it: T) [io: IO] {T: Type, s: Size(T)} i32 := s.size(said("a", it), said("b\n", it));
+main () [io: IO] i32 := sizes(4);

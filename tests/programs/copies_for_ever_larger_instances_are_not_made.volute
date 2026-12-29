@@ -1,0 +1,7 @@
+Area (T: Type) Type := {area: Fn (it: T) i32};
+Square := {side: i32};
+impl area_square: Area(Square) := {area (it) := it.side * it.side};
+Box (T: Type) Type := {value: T};
+impl area_box {T: Type, a: Area(T)} Area(Box(T)) := {area (it) := 1 + a.area(it.value)};
+deep (it: T, n: i32) {T: Type, a: Area(T)} i32 := if (n == 0) a.area(it) else deep(Box {value := it}, n - 1);
+main () i32 := deep(Square {side := 1}, 2);

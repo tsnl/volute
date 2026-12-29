@@ -41,18 +41,23 @@ In the order a program goes through them; `TOUR.md` says more.
 -   `src/main.rs` — the command line, `volute parse FILE` and `volute build FILE DIRECTORY`, and the pipeline.
 -   `src/report.rs` — a diagnostic: an id, a place and a message.
 -   `src/syntax.rs` — a source text to its syntax tree, and the names of the grammar's nodes that the compiler uses.
--   `prelude.volute` — what every program may name without a prefix. It is elaborated before each.
+-   `prelude.volute` — what every program may name without a prefix, with the class of each operator and its instances
+    for `i32` and `bool`. It is elaborated before each.
 -   `src/core.rs` — the elaborator's terms, definitions, and the groups of definitions that reach each other.
--   `src/value.rs` — what a type evaluates to.
--   `src/eval.rs` — a type evaluated, and a value read back as a term.
--   `src/primitives.rs` — the table of the operators that the compiler supplies: for each at a type, the kernel's
-    constant and the instructions.
+-   `src/value.rs` — what a type or an instance evaluates to.
+-   `src/eval.rs` — a type or an instance evaluated, and a value read back as a term.
+-   `src/primitives.rs` — the table of the functions that the compiler supplies: for each the name that an extern of the
+    prelude's from `"volute"` gives it, the kernel's constant and the instructions.
 -   `src/scope.rs` — the variables in scope, and the steps and operands bound in front of a term.
 -   `src/signature.rs` — what a call needs to know of a function, with its parameters in the order they are bound in.
 -   `src/unify.rs` — the types that a program leaves out, found by comparing types.
 -   `src/known.rs` — what the elaborator knows of a program so far: its bindings, signatures, steps and types, and the
     diagnostics that say so.
--   `src/elab.rs` — a syntax tree to core, with the calls that act on the world bound in the order written.
+-   `src/search.rs` — the instance of a typeclass that a call or an operator leaves out, found by its type.
+-   `src/fill.rs` — what a call or an operator leaves out, written once its arguments are elaborated.
+-   `src/walk.rs` — each definition and each expression to core, with the calls that act on the world bound in the order
+    written.
+-   `src/elab.rs` — a syntax tree to core: the signatures, and then every definition.
 -   `src/lean.rs` — core as declarations in Lean's export format, after those of the base. A function that reaches
     itself is opaque there, and its body a declaration apart. One of the host's is opaque too, and has no body.
 -   `src/recursor.rs` — the recursors that the kernel wants with a group of types, and beside each a function for
@@ -60,8 +65,8 @@ In the order a program goes through them; `TOUR.md` says more.
     write yet.
 -   `src/kernel.rs` — an export checked by nanoda.
 -   `src/ir.rs` — the first-order form that is left to run.
--   `src/specialize.rs` — core to `ir`, with a type entered, and a function copied, once for each choice of its type
-    arguments.
+-   `src/specialize.rs` — core to `ir`, with a type entered, and a function copied, once for each choice of the types
+    and the instances that it takes.
 -   `src/layout.rs` — the leaves of each type.
 -   `src/wasm.rs` — a WebAssembly module as data, and its bytes.
 -   `src/emit.rs` — `ir` to a WebAssembly module.
