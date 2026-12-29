@@ -1,0 +1,25 @@
+import { arc }
+
+Even (T: Type) Type := enum { Zero, Succ {value: T, odd: Arc(Odd(T))} };
+Odd (T: Type) Type := {value: T, even: Arc(Even(T))};
+Tree := enum { Leaf {value: i32}, Node {kids: Arc(Odd(Tree))} };
+
+One (T: Type) Type := enum { End, One {value: T, next: Arc(Two(T))} };
+Two (T: Type) Type := {next: Arc(Three(T))};
+Three (T: Type) Type := {value: T, next: Arc(One(T))};
+Rose := enum { Bud {value: i32}, Rose {kids: Arc(Three(Rose))} };
+
+first_leaf (tree: Tree) i32 :=
+  match (tree)
+  { Tree.Leaf {value} => value;
+    Tree.Node {kids} => match (arc.get(kids).value) { Tree.Leaf {value} => value; _ => 0; }; };
+first_bud (rose: Rose) i32 :=
+  match (rose)
+  { Rose.Bud {value} => value;
+    Rose.Rose {kids} => match (arc.get(kids).value) { Rose.Bud {value} => value; _ => 0; }; };
+
+main () i32 := (
+  odd := Odd {value := Tree.Leaf {value := 40}, even := arc.new(Even.Zero)};
+  three := Three {value := Rose.Bud {value := 2}, next := arc.new(One.End)};
+  first_leaf(Tree.Node {kids := arc.new(odd)}) + first_bud(Rose.Rose {kids := arc.new(three)})
+);

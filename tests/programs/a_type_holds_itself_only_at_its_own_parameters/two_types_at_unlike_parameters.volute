@@ -1,0 +1,3 @@
+Even (T: Type) Type := enum { Zero, Succ {tail: Arc(Odd(T, T))} };
+Odd (A: Type, B: Type) Type := {head: A, tail: Arc(Even(A))};
+main () i32 := 0;

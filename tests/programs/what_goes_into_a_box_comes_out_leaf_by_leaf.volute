@@ -1,0 +1,34 @@
+import { arc }
+
+Size := {width: i32, is_wide: bool};
+Flag := enum { None, Flag {on: bool}, Both {on: bool, count: i32} };
+Mixed := {first: bool, number: i32, second: bool, size: Size, flag: Flag, third: bool};
+Token := enum { End, Word {text: Text, after: i32}, Mark {line: i32, bold: bool, size: Size}, Kept {box: Arc(i32), on: bool} };
+
+bit (is_right: bool, number: i32) i32 := if (is_right) 1 << number else 0;
+
+mixed (it: Mixed) i32 :=
+  bit(it.first, 0) | bit(it.number == -2, 1) | bit(!it.second, 2) | bit(it.size.width == 2147483647, 3)
+    | bit(it.size.is_wide, 4) | bit(it.third, 5)
+    | match (it.flag) { Flag.Both {on, count} => bit(on, 6) | bit(count == -3, 7); _ => 0; };
+
+is_mark (token: Token) bool :=
+  match (token)
+  { Token.Mark {line, bold, size} => line == -4 and bold and size.width == -5 and !size.is_wide;
+    _ => false; };
+is_word (token: Token) bool := match (token) { Token.Word {after} => after == -6; _ => false; };
+is_kept (token: Token) bool := match (token) { Token.Kept {box, on} => arc.get(box) == -7 and on; _ => false; };
+is_end (token: Token) bool := match (token) { Token.End => true; _ => false; };
+
+tokens () i32 :=
+  bit(is_mark(arc.get(arc.new(Token.Mark {line := -4, bold := true, size := {width := -5, is_wide := false}}))), 8)
+    | bit(is_word(arc.get(arc.new(Token.Word {text := "word", after := -6}))), 9)
+    | bit(is_kept(arc.get(arc.new(Token.Kept {box := arc.new(-7), on := true}))), 10)
+    | bit(is_end(arc.get(arc.new(Token.End))), 11);
+
+main () i32 := (
+  size := Size {width := 2147483647, is_wide := true};
+  flag := Flag.Both {on := true, count := -3};
+  box := arc.new(Mixed {first := true, number := -2, second := false, size := size, flag := flag, third := true});
+  mixed(arc.get(box)) | tokens()
+) - 4095 + 42;

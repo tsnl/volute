@@ -1,3 +1,4 @@
 Node := {next: Link};
 Link := Node;
-main () i32 := 0;
+Option := enum { None, Some {value: Node} };
+main () i32 := match (Option.None) { Option.Some {value} => 1; Option.None => 0; };

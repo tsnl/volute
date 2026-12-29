@@ -1,2 +1,3 @@
 Loop (T: Type) Type := {next: Loop(T)};
-main () i32 := 0;
+Option := enum { None, Some {value: Loop(i32)} };
+main () i32 := match (Option.None) { Option.Some {value} => 1; Option.None => 0; };

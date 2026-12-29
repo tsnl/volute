@@ -29,7 +29,8 @@ fn each_primitive_gives_what_it_is_in_the_base() {
         i32::MAX - 1,
         i32::MAX,
     ];
-    for row in PRIMITIVES {
+    let operators = PRIMITIVES.iter();
+    for (row, operator) in operators.filter_map(|row| Some((row, row.operator.as_ref()?))) {
         let is_unary = ["i32.neg", "i32.not", "bool.not"].contains(&row.name);
         let takes_bools = row.name.starts_with("bool");
         let gives_a_bool = takes_bools || ["i32.lt", "i32.le", "i32.eq"].contains(&row.name);
@@ -43,7 +44,7 @@ fn each_primitive_gives_what_it_is_in_the_base() {
         let proved = pairs.map(|(a, b)| {
             let operands = [a, b].map(|it| written(it, takes_bools));
             let operands = operands[..if is_unary { 1 } else { 2 }].join(", ");
-            let given = written((row.gives)(a, b), gives_a_bool);
+            let given = written((operator.gives)(a, b), gives_a_bool);
             format!("so({}({operands}) == {given});", row.name.replace('.', "_"))
         });
         let proved: String = proved.collect();

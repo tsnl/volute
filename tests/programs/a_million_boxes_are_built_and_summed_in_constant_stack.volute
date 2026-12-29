@@ -1,0 +1,13 @@
+import { arc }
+
+List (T: Type) Type := enum { Nil, Cons {head: T, tail: Arc(List(T))} };
+
+upto (n: i32, list: List(i32)) List(i32) :=
+  if (n == 0) list else upto(n - 1, List.Cons {head := n, tail := arc.new(list)});
+
+sum (list: List(i32), total: i32) i32 :=
+  match (list)
+  { List.Nil => total;
+    List.Cons {head, tail} => sum(arc.get(tail), total + head); };
+
+main () i32 := sum(upto(1000000, List.Nil), 0) - 1784293622;

@@ -28,6 +28,7 @@ pub struct Function {
 
 pub enum Export {
     Function(&'static str, usize),
+    Global(&'static str, usize),
     Memory(&'static str),
 }
 
@@ -59,6 +60,20 @@ pub enum Instr {
     LocalSet(usize),
     GlobalGet(usize),
     GlobalSet(usize),
+    /// These take an address, and what to store. Each goes this many bytes further.
+    I32Load(usize),
+    I32Load8U(usize),
+    I64Load(usize),
+    I32Store(usize),
+    I32Store8(usize),
+    I64Store(usize),
+    /// How many pages there are.
+    MemorySize,
+    /// Adds this many pages, and gives how many there were, or -1 if there is no room.
+    MemoryGrow,
+    /// These change the number at an address in one step, and give what it was.
+    I64AtomicRmwAdd,
+    I64AtomicRmwSub,
     I32Const(i32),
     I64Const(i64),
     I32Eqz,
@@ -75,6 +90,14 @@ pub enum Instr {
     I32Xor,
     I32Shl,
     I32ShrS,
+    I64Eqz,
+    I64Eq,
+    I64LtS,
+    I64GtU,
+    I64Add,
+    I64Sub,
+    I64Shl,
+    I64ShrU,
     I32WrapI64,
     I64ExtendI32U,
     F64ConvertI64U,
@@ -130,7 +153,7 @@ fn memory(data: usize) -> Vec<u8> {
     [vec![OF_64_BITS], unsigned(pages)].concat()
 }
 
-const PAGE: usize = 1 << 16;
+pub const PAGE: usize = 1 << 16;
 
 fn global(ty: &ValType) -> Vec<u8> {
     let (is_mutable, zero) = (0x01, instruction(&zero(*ty), 0));
@@ -148,6 +171,7 @@ pub fn zero(ty: ValType) -> Instr {
 fn export(export: &Export, imported: usize) -> Vec<u8> {
     let (name, kind, number) = match export {
         Export::Function(name, number) => (name, FUNCTION, imported + number),
+        Export::Global(name, number) => (name, GLOBAL, *number),
         Export::Memory(name) => (name, MEMORY, 0),
     };
     let name = sized(name.as_bytes().to_vec());
@@ -156,6 +180,7 @@ fn export(export: &Export, imported: usize) -> Vec<u8> {
 
 const FUNCTION: u8 = 0x00;
 const MEMORY: u8 = 0x02;
+const GLOBAL: u8 = 0x03;
 
 fn code(function: &Function, imported: usize) -> Vec<u8> {
     let locals = vector(&function.locals, |ty| vec![1, *ty as u8]);
@@ -181,8 +206,13 @@ const NO_RESULT: u8 = 0x40;
 
 const END: u8 = 0x0B;
 
+/// What every atomic instruction begins with.
+const ATOMIC: u8 = 0xFE;
+
 fn instruction(instruction: &Instr, imported: usize) -> Vec<u8> {
     let function = |number: &usize| unsigned((imported + number) as u64);
+    // The address is a multiple of 2 to the power of `align`.
+    let place = |align: u8, offset: &usize| [vec![align], unsigned(*offset as u64)].concat();
     let (code, operand) = match instruction {
         Instr::Unreachable => (0x00, vec![]),
         Instr::Block => (0x02, vec![NO_RESULT]),
@@ -202,12 +232,26 @@ fn instruction(instruction: &Instr, imported: usize) -> Vec<u8> {
         Instr::LocalSet(local) => (0x21, unsigned(*local as u64)),
         Instr::GlobalGet(global) => (0x23, unsigned(*global as u64)),
         Instr::GlobalSet(global) => (0x24, unsigned(*global as u64)),
+        Instr::I32Load(offset) => (0x28, place(2, offset)),
+        Instr::I64Load(offset) => (0x29, place(3, offset)),
+        Instr::I32Load8U(offset) => (0x2D, place(0, offset)),
+        Instr::I32Store(offset) => (0x36, place(2, offset)),
+        Instr::I64Store(offset) => (0x37, place(3, offset)),
+        Instr::I32Store8(offset) => (0x3A, place(0, offset)),
+        Instr::MemorySize => (0x3F, vec![0]),
+        Instr::MemoryGrow => (0x40, vec![0]),
+        Instr::I64AtomicRmwAdd => (ATOMIC, [vec![0x1F], place(3, &0)].concat()),
+        Instr::I64AtomicRmwSub => (ATOMIC, [vec![0x26], place(3, &0)].concat()),
         Instr::I32Const(number) => (0x41, signed((*number).into())),
         Instr::I64Const(number) => (0x42, signed(*number)),
         Instr::I32Eqz => (0x45, vec![]),
         Instr::I32Eq => (0x46, vec![]),
         Instr::I32LtS => (0x48, vec![]),
         Instr::I32LeS => (0x4C, vec![]),
+        Instr::I64Eqz => (0x50, vec![]),
+        Instr::I64Eq => (0x51, vec![]),
+        Instr::I64LtS => (0x53, vec![]),
+        Instr::I64GtU => (0x56, vec![]),
         Instr::I32Add => (0x6A, vec![]),
         Instr::I32Sub => (0x6B, vec![]),
         Instr::I32Mul => (0x6C, vec![]),
@@ -218,6 +262,10 @@ fn instruction(instruction: &Instr, imported: usize) -> Vec<u8> {
         Instr::I32Xor => (0x73, vec![]),
         Instr::I32Shl => (0x74, vec![]),
         Instr::I32ShrS => (0x75, vec![]),
+        Instr::I64Add => (0x7C, vec![]),
+        Instr::I64Sub => (0x7D, vec![]),
+        Instr::I64Shl => (0x86, vec![]),
+        Instr::I64ShrU => (0x88, vec![]),
         Instr::I32WrapI64 => (0xA7, vec![]),
         Instr::I64ExtendI32U => (0xAD, vec![]),
         Instr::F64ConvertI64U => (0xBA, vec![]),

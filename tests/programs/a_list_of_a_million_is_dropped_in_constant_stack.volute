@@ -1,0 +1,11 @@
+import { arc }
+
+List (T: Type) Type := enum { Nil, Cons {head: T, tail: Arc(List(T))} };
+
+upto (n: i32, list: List(i32)) List(i32) :=
+  if (n == 0) list else upto(n - 1, List.Cons {head := n, tail := arc.new(list)});
+
+main () i32 := (
+  list := upto(1000000, List.Nil);
+  42
+);

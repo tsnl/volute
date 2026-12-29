@@ -1,4 +1,4 @@
-//! The types that no program can write yet: the kernel makes their recursors too, and compares.
+//! What the kernel makes of types that no program can write. It works out their recursors too, and compares.
 
 use serde_json::Value;
 use volute::kernel::{self, Refusal};
@@ -6,54 +6,12 @@ use volute::lean;
 use volute::recursor::{Case, Data, Level, Term, call, constant, function};
 
 #[test]
-fn accepts_an_enum() {
-    let shape = constant("user.Shape");
-    let shape = plain(
-        "Shape",
-        vec![
-            ("Empty", shape.clone()),
-            ("Circle", function(&[int32()], shape.clone())),
-            ("Rect", function(&[int32(), int32()], shape)),
-        ],
-    );
-    assert_eq!(kernel::check(&lean::types("", &[shape], &[])), Ok(()));
-}
-
-#[test]
-fn accepts_a_type_with_a_field_of_itself() {
-    let list = constant("user.List");
-    let cases = vec![
-        ("Nil", list.clone()),
-        ("Cons", function(&[int32(), list.clone()], list)),
-    ];
-    let list = plain("List", cases);
-    assert_eq!(kernel::check(&lean::types("", &[list], &[])), Ok(()));
-}
-
-#[test]
-fn accepts_types_that_hold_each_other() {
-    let (tree, forest) = (constant("user.Tree"), constant("user.Forest"));
-    let node = function(&[int32(), forest.clone()], tree.clone());
-    let more = function(&[tree, forest.clone()], forest.clone());
-    let group = [
-        plain("Tree", vec![("Node", node)]),
-        plain("Forest", vec![("Empty", forest), ("More", more)]),
-    ];
-    assert_eq!(kernel::check(&lean::types("", &group, &[])), Ok(()));
-}
-
-#[test]
-fn accepts_a_type_with_a_parameter() {
-    assert_eq!(kernel::check(&lean::types("", &[chain()], &[])), Ok(()));
-}
-
-#[test]
 fn accepts_a_type_inside_a_container() {
     let container = lean::types("", &[span()], &[]);
     let children = call(&constant("user.Span"), &[constant("user.Tree")]);
     let node = function(&[int32(), children], constant("user.Tree"));
     let tree = plain("Tree", vec![("Node", node)]);
-    let nested = lean::types(&container, &[tree], &[span()]);
+    let nested = lean::types(&container, &[tree], &[vec![span()]]);
     assert_eq!(kernel::check(&[container, nested].concat()), Ok(()));
 }
 
@@ -71,7 +29,7 @@ fn accepts_a_type_inside_containers_of_containers() {
         "Tree",
         vec![("Node", function(&fields, constant("user.Tree")))],
     );
-    let nested = lean::types(&containers, &[tree], &[span(), chain()]);
+    let nested = lean::types(&containers, &[tree], &[vec![span()], vec![chain()]]);
     assert_eq!(kernel::check(&[containers, nested].concat()), Ok(()));
 }
 
@@ -87,6 +45,19 @@ fn refuses_a_recursor_whose_arms_are_in_each_others_place() {
         kernel::check(&with_two_rules_swapped(&export)),
         Err(refusal)
     );
+}
+
+/// So the elaborator must never send one. `Grow (T: Type) Type := {next: Grow(i32)};`
+#[test]
+fn refuses_a_type_at_other_than_its_own_parameters() {
+    let grow = |of| call(&constant("user.Grow"), &[of]);
+    let next = function(&[a_type(), grow(int32())], grow(Term::Bound(1)));
+    let grow = Data {
+        ty: function(&[a_type()], a_type()),
+        ..plain("Grow", vec![("Grow", next)])
+    };
+    let refusal = Refusal::Declaration("user.Grow".to_string());
+    assert_eq!(kernel::check(&lean::types("", &[grow], &[])), Err(refusal));
 }
 
 //

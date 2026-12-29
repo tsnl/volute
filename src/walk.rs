@@ -28,6 +28,14 @@ impl<'s> Elaborator<'s> {
             reaches_itself: false,
         });
         let what = self.apart(id, |inner| inner.what(id))?;
+        self.add(id, what);
+        match self.known.open.pop_if(|group| group.members[0] == id) {
+            Some(group) => self.complete(group),
+            None => Ok(()),
+        }
+    }
+
+    fn add(&mut self, id: Id, what: What) {
         let Binding { source, node } = self.known.bindings[id.0];
         self.known.definitions[id.0] = Some(Definition {
             module: source.module.clone(),
@@ -35,10 +43,6 @@ impl<'s> Elaborator<'s> {
             place: source.place(field(node, "name")),
             what,
         });
-        match self.known.open.pop_if(|group| group.members[0] == id) {
-            Some(group) => self.complete(group),
-            None => Ok(()),
-        }
     }
 
     /// The facts that a function or an `impl` asks for, once its signature is needed whole. A definition that they reach
@@ -106,6 +110,12 @@ impl<'s> Elaborator<'s> {
 
     fn complete(&mut self, group: Group) -> Result<(), Diagnostic> {
         for id in group.members.iter().filter(|_| group.reaches_itself) {
+            if let Some(data) = self.known.data(*id) {
+                match self.known.is_class(*id) {
+                    true => return Err(self.known.bindings[id.0].source.not_yet(data)),
+                    false => continue,
+                }
+            }
             let signature = self.known.signature(*id);
             if let Some(signature) = signature.cloned() {
                 let found = match signature.form() {
@@ -153,22 +163,22 @@ impl<'s> Elaborator<'s> {
         })
     }
 
-    /// What the compiler supplies is an extern of the prelude's, from `"volute"`.
+    /// What the compiler supplies is an extern from `"volute"`, of one of its own modules.
     fn supplied(&mut self, id: Id, signature: Signature<'s>) -> Result<What, Diagnostic> {
         let value = self.known.value(id);
         let [module, name] = ["module", "name"].map(|part| field(value, part));
         if self.known.source.text_in(module)? != "volute" {
             return self.host_function(id, signature);
         }
-        if !self.known.is_of_the_prelude(id) {
-            let message = "only the prelude names what the compiler supplies".to_string();
+        if !self.known.source.supplied {
+            let message = "only the compiler's own modules name what it supplies".to_string();
             return Err(self.known.source.report("reserved-module", module, message));
         }
         let name = self.known.source.text_in(name)?;
         let row = PRIMITIVES.iter().position(|row| row.name == name);
         Ok(What::Primitive {
             ty: signature.ty(),
-            row: row.expect("the prelude names only rows that are there"),
+            row: row.expect("the compiler names only rows that are there"),
         })
     }
 
@@ -788,7 +798,8 @@ impl<'s> Elaborator<'s> {
 //
 
 impl<'s> Elaborator<'s> {
-    /// The parameters are the variables in scope for the fields' types.
+    /// The parameters are the variables in scope for the fields' types. A field may name the type itself, which is
+    /// known for that before its cases are.
     fn data(
         &mut self,
         id: Id,
@@ -801,6 +812,11 @@ impl<'s> Elaborator<'s> {
         if let Some(stated) = binding.child_by_field_name("type") {
             return Err(self.known.source.not_yet(stated));
         }
+        let itself = What::Data {
+            parameters: parameters.clone(),
+            cases: vec![],
+        };
+        self.add(id, itself);
         let written = match value.kind() {
             kind::STRUCT => vec![(field(binding, "name"), value)],
             _ => fields(value, "case")
@@ -817,13 +833,17 @@ impl<'s> Elaborator<'s> {
             if cases.iter().any(|other| other.name == name) {
                 return Err(self.known.source.duplicate(node));
             }
-            let fields = self.declared_fields(case)?;
+            let fields = self.declared_fields(id, case)?;
             cases.push(Case { name, fields });
         }
         Ok(What::Data { parameters, cases })
     }
 
-    fn declared_fields(&mut self, case: Node<'s>) -> Result<Vec<Field>, Diagnostic> {
+    /// To the kernel a type is made of its own values at the parameters that it has itself, and at no others. So the
+    /// types that it holds are also finitely many.
+    fn declared_fields(&mut self, id: Id, case: Node<'s>) -> Result<Vec<Field>, Diagnostic> {
+        let parameters = (0..self.scope.variables.len()).rev();
+        let parameters: Vec<Value> = parameters.map(|index| self.scope.variable(index)).collect();
         let mut declared: Vec<Field> = Vec::new();
         for declaration in fields(case, "field") {
             if let Some(instance) = declaration.child_by_field_name("impl") {
@@ -839,6 +859,13 @@ impl<'s> Elaborator<'s> {
             let ty = self.value_of(&ty);
             if !matches!(ty, Value::Fn(..)) {
                 self.known.runs(stated, &ty)?;
+            }
+            let is_changed = |part: &Value| match part {
+                Value::Data(id, given) => self.known.is_open(*id) && *given != parameters,
+                _ => false,
+            };
+            if let Some(changed) = ty.find(&is_changed) {
+                return Err(self.known.changed_parameters(stated, id, changed));
             }
             let ty = self.scope.read_back(&ty);
             declared.push(Field { name, ty });

@@ -34,3 +34,4 @@ Volute.i32.lt Volute.i32.le Volute.i32.eq
 Volute.i32.and Volute.i32.or Volute.i32.xor Volute.i32.not Volute.i32.shl Volute.i32.shr
 Volute.Text Volute.Span.bytes
 Volute.Run Volute.Run.done Volute.Run.bind Volute.IO
+Volute.arc.new Volute.arc.get

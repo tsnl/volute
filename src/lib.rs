@@ -1,4 +1,5 @@
 pub mod core;
+mod counts;
 pub mod elab;
 pub mod emit;
 mod eval;
@@ -10,6 +11,7 @@ pub mod layout;
 pub mod lean;
 pub mod modules;
 pub mod package;
+pub mod perceus;
 pub mod primitives;
 mod prove;
 pub mod recursor;

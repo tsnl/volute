@@ -1,0 +1,13 @@
+import { arc }
+
+List (T: Type) Type := enum { Nil, Cons {head: T, tail: Arc(List(T))} };
+
+push (head: i32, tail: List(i32)) List(i32) := List.Cons {head := head, tail := arc.new(tail)};
+keep (kept: i32, list: List(i32)) i32 := (
+  ignored := push(1, list);
+  push(2, List.Nil);
+  kept
+);
+second (first: List(i32), second: i32) i32 := second;
+
+main () i32 := keep(40, push(3, List.Nil)) + second(push(4, List.Nil), 2);

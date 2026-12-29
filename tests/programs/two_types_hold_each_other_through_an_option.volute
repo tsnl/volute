@@ -1,0 +1,15 @@
+import { arc }
+
+Option (T: Type) Type := enum { None, Some {value: T} };
+Page := {number: i32, next: Option(Arc(Chapter))};
+Chapter := {weight: i32, first: Option(Arc(Page))};
+
+pages (page: Page) i32 :=
+  page.number + match (page.next) { Option.None => 0; Option.Some {value} => chapter(arc.get(value)); };
+chapter (it: Chapter) i32 :=
+  it.weight * match (it.first) { Option.None => 1; Option.Some {value} => pages(arc.get(value)); };
+
+last: Page := {number := 5, next := Option.None};
+middle: Chapter := {weight := 8, first := Option.Some {value := arc.new(last)}};
+
+main () i32 := pages({number := 2, next := Option.Some {value := arc.new(middle)}});

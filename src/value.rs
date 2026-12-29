@@ -90,7 +90,13 @@ impl Value {
 
     /// Whether this, or anything that it is made of, is so.
     pub fn any(&self, is_so: &dyn Fn(&Value) -> bool) -> bool {
-        is_so(self) || self.parts().any(|part| part.any(is_so))
+        self.find(is_so).is_some()
+    }
+
+    /// The first of this and of all that it is made of that is so.
+    pub fn find(&self, is_so: &dyn Fn(&Value) -> bool) -> Option<&Value> {
+        let itself = is_so(self).then_some(self);
+        itself.or_else(|| self.parts().find_map(|part| part.find(is_so)))
     }
 
     /// How many values it is made of.
