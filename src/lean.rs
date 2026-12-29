@@ -1,11 +1,9 @@
 use std::collections::HashMap;
-use std::slice;
 
 use num_bigint::BigUint;
 use serde_json::{Value, json};
 
 use crate::core::{self, Definition, Definitions, What};
-use crate::eval;
 use crate::primitives::PRIMITIVES;
 use crate::recursor::{self, Case, Data, Level, Recursor, Recursors, Rule, recursors};
 
@@ -85,7 +83,7 @@ fn data(program: &core::Program, group: &[core::Id]) -> Vec<Data> {
     });
     types
         .map(|(name, parameters, cases)| {
-            let parameters = parameters.iter().map(|ty| type_under(program, ty, 0));
+            let parameters = parameters.iter().map(|ty| type_of(program, ty));
             let parameters: Vec<recursor::Term> = parameters.collect();
             let cases = cases.iter().map(|it| case(program, &name, &parameters, it));
             Data {
@@ -105,7 +103,8 @@ fn case(
     case: &core::Case,
 ) -> Case {
     let fields = case.fields.iter().enumerate();
-    let fields = fields.map(|(before, field)| type_under(program, &field.ty, before));
+    let own = |before| move |index| recursor::Term::Bound(index + before);
+    let fields = fields.map(|(before, field)| type_at(program, &field.ty, &own(before)));
     let taken: Vec<recursor::Term> = parameters.iter().cloned().chain(fields).collect();
     let own = (0..parameters.len()).map(|index| recursor::Term::Bound(taken.len() - 1 - index));
     let own: Vec<recursor::Term> = own.collect();
@@ -115,8 +114,16 @@ fn case(
     }
 }
 
-/// A type that stands under more binders than it was made under.
-fn type_under(program: &core::Program, ty: &core::Term, binders: usize) -> recursor::Term {
+fn type_of(program: &core::Program, ty: &core::Term) -> recursor::Term {
+    type_at(program, ty, &recursor::Term::Bound)
+}
+
+/// A type where it stands under other binders than it was made under. `variable` says what one of its own is there.
+fn type_at(
+    program: &core::Program,
+    ty: &core::Term,
+    variable: &dyn Fn(usize) -> recursor::Term,
+) -> recursor::Term {
     let constant =
         |id: &core::Id| recursor::constant(&kernel_name(&program.definitions[id.0].name));
     match ty {
@@ -128,20 +135,45 @@ fn type_under(program: &core::Program, ty: &core::Term, binders: usize) -> recur
             core::Builtin::Unit => "Unit",
             core::Builtin::Io => "Volute.IO",
         }),
-        core::Term::Local(index) => recursor::Term::Bound(index + binders),
+        core::Term::Local(index) => variable(*index),
         core::Term::Global(id) => constant(id),
         core::Term::Call(id, arguments) => {
-            let arguments = arguments.iter().map(|it| type_under(program, it, binders));
+            let arguments = arguments.iter().map(|it| type_at(program, it, variable));
             recursor::call(&constant(id), &arguments.collect::<Vec<_>>())
         }
         _ => unreachable!("this is not a type"),
     }
 }
 
+/// The type of each field of a case, for a type at its arguments, under `before` more binders and the fields before it.
+fn field_types(
+    program: &core::Program,
+    (id, arguments): (core::Id, &[core::Term]),
+    case: usize,
+    before: usize,
+) -> Vec<recursor::Term> {
+    let fields = program.cases(id)[case].fields.iter().enumerate();
+    let types = fields.map(|(number, field)| {
+        let outside = |index| recursor::Term::Bound(index + before + number);
+        let argument = |index| type_at(program, &arguments[arguments.len() - 1 - index], &outside);
+        type_at(program, &field.ty, &argument)
+    });
+    types.collect()
+}
+
+/// The struct or the enum that a type is, and its arguments.
+fn head(of: &core::Term) -> (core::Id, &[core::Term]) {
+    match of {
+        core::Term::Global(id) => (*id, &[]),
+        core::Term::Call(id, arguments) => (*id, arguments),
+        _ => unreachable!("only a struct and an enum have cases"),
+    }
+}
+
 impl Export {
     fn values(&mut self, program: &core::Program, group: &[core::Id]) {
         let definitions = || group.iter().map(|id| &program.definitions[id.0]);
-        for Definition { name, what } in definitions() {
+        for Definition { name, what, .. } in definitions() {
             if let What::Extern { ty, witness, .. }
             | What::Value {
                 ty,
@@ -152,7 +184,7 @@ impl Export {
                 self.hide(program, name, ty, witness);
             }
         }
-        for Definition { name, what } in definitions() {
+        for Definition { name, what, .. } in definitions() {
             if let What::Value { ty, value, witness } = what {
                 let name = match witness {
                     Some(_) => body_name(name),
@@ -183,7 +215,8 @@ impl Export {
             core::Term::Global(id) => {
                 self.constant(&kernel_name(&program.definitions[id.0].name), &[])
             }
-            core::Term::Type | core::Term::Builtin(_) => self.tree(&type_under(program, term, 0)),
+            core::Term::Type | core::Term::Builtin(_) => self.tree(&type_of(program, term)),
+            core::Term::Unknown { .. } => unreachable!("the elaborator solves each"),
             core::Term::Number(number, _) => self.int32(*number as i32),
             core::Term::Bool(value) => self.bool(*value),
             core::Term::Text(text) => self.text(text),
@@ -216,7 +249,7 @@ impl Export {
                 rest,
             } => {
                 let run = self.applied(program, "Volute.Run.bind", &[ty, result, step]);
-                let rest = self.under(program, "lam", slice::from_ref(ty), rest);
+                let rest = self.under(program, "lam", [&**ty], rest);
                 self.term(json!({"app": {"fn": run, "arg": rest}}))
             }
             core::Term::SomeRun(result) => self.applied(program, "Volute.Run.mk", &[result]),
@@ -234,12 +267,10 @@ impl Export {
                 }
             }
             core::Term::Make(of, case, fields) => {
-                let of = eval::evaluate(program, of, &[]);
-                let (id, arguments) = of.data();
+                let (id, arguments) = head(of);
                 let name = kernel_name(&program.definitions[id.0].name);
                 let case = case_name(&name, &program.cases(id)[*case]);
-                let arguments: Vec<core::Term> = arguments.iter().map(eval::read_back).collect();
-                self.applied(program, &case, &[all(&arguments), all(fields)].concat())
+                self.applied(program, &case, &[all(arguments), all(fields)].concat())
             }
             core::Term::Field(id, subject, number) => {
                 let subject = self.lower(program, subject);
@@ -287,21 +318,22 @@ impl Export {
         rest: Option<&core::Term>,
         result: &core::Term,
     ) -> TermNumber {
-        let of = eval::evaluate(program, of, &[]);
-        let (id, arguments) = of.data();
+        let (id, arguments) = head(of);
         let rest = rest.map(|rest| self.lower(program, rest));
-        let types: Vec<core::Term> = arguments.iter().map(eval::read_back).collect();
-        let types = types.iter().chain([result]);
+        let types = arguments.iter().chain([result]);
         let mut given: Vec<TermNumber> = types.map(|ty| self.lower(program, ty)).collect();
         for (case, arm) in arms.iter().enumerate() {
-            let fields = eval::fields(program, &of, case);
-            let fields: Vec<core::Term> = fields.iter().map(eval::read_back).collect();
+            let fields = |before| field_types(program, (id, arguments), case, before);
             given.push(match arm {
-                Some(arm) => self.under(program, "lam", &fields, arm),
+                Some(arm) => {
+                    let arm = self.lower(program, arm);
+                    self.function_of(&fields(0), arm)
+                }
                 None => {
-                    let taken = [slice::from_ref(result), &fields].concat();
-                    let first = core::Term::Local(fields.len());
-                    let ignoring = self.under(program, "lam", &taken, &first);
+                    let first = self.term(json!({"bvar": fields(1).len()}));
+                    let ignoring = self.function_of(&fields(1), first);
+                    let result = self.lower(program, result);
+                    let ignoring = self.bind("lam", result, ignoring);
                     self.term(json!({"app": {"fn": ignoring, "arg": rest.unwrap()}}))
                 }
             });
@@ -311,16 +343,24 @@ impl Export {
         self.apply(&match_name(&name), &[Level::One], &given)
     }
 
-    /// The kernel's functions take one argument, so there is a binder for each parameter, the last innermost.
-    fn under(
+    fn function_of(&mut self, fields: &[recursor::Term], body: TermNumber) -> TermNumber {
+        fields.iter().rfold(body, |body, ty| {
+            let ty = self.tree(ty);
+            self.bind("lam", ty, body)
+        })
+    }
+
+    /// The kernel's functions take one argument, so there is a binder for each parameter, the last innermost. The type
+    /// of each is a term under those before it.
+    fn under<'t>(
         &mut self,
         program: &core::Program,
         binder: &str,
-        parameters: &[core::Term],
+        parameters: impl IntoIterator<Item = &'t core::Term, IntoIter: DoubleEndedIterator>,
         body: &core::Term,
     ) -> TermNumber {
         let body = self.lower(program, body);
-        parameters.iter().rev().fold(body, |body, ty| {
+        parameters.into_iter().rfold(body, |body, ty| {
             let ty = self.lower(program, ty);
             self.bind(binder, ty, body)
         })

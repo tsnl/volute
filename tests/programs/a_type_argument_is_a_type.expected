@@ -1,0 +1,2 @@
+tests/programs/a_type_argument_is_a_type.volute:2:22: error[type-mismatch]: `42` is not a type
+build exit 1

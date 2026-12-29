@@ -1,0 +1,2 @@
+tests/programs/a_type_does_not_hold_itself.volute:6:21: error[type-mismatch]: `nested(none())` is not of type `Pair(Option(_), Option(_))`
+build exit 1

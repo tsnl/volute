@@ -3,6 +3,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::thread;
 
 use serde_json::Value;
 use volute::core::{Builtin, Term, What};
@@ -11,10 +12,16 @@ use volute::{elab, kernel, syntax};
 /// `BLESS=1 cargo test` writes the transcripts instead of comparing them.
 #[test]
 fn every_program_has_the_transcript_beside_it() {
-    let failures: Vec<String> = programs(Path::new("tests/programs"))
-        .iter()
-        .filter_map(|source| failure(source))
-        .collect();
+    let sources = programs(Path::new("tests/programs"));
+    let threads = thread::available_parallelism().unwrap().get();
+    let failures: Vec<String> = thread::scope(|scope| {
+        let shares = (0..threads).map(|first| sources.iter().skip(first).step_by(threads));
+        let running = shares
+            .map(|share| scope.spawn(|| share.filter_map(|it| failure(it)).collect::<Vec<_>>()));
+        let running: Vec<_> = running.collect();
+        let found = running.into_iter().flat_map(|it| it.join().unwrap());
+        found.collect()
+    });
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

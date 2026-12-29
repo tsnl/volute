@@ -1,0 +1,2 @@
+show := extern Fn (value: T) [IO] {T: Type} unit from "host" "show";
+main () i32 := 0;

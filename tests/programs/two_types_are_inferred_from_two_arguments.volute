@@ -1,0 +1,7 @@
+Pair (A: Type, B: Type) Type := {first: A, second: B};
+pair (first: A, second: B) {A: Type, B: Type} Pair(A, B) := {first := first, second := second};
+swapped (it: Pair(A, B)) {A: Type, B: Type} Pair(B, A) := {first := it.second, second := it.first};
+main () i32 := (
+  it := swapped(pair(42, true));
+  if (it.first) it.second else 0
+);

@@ -48,6 +48,8 @@ In the order a program goes through them; `TOUR.md` says more.
 -   `src/primitives.rs` — the table of the operators that the compiler supplies: for each at a type, the kernel's
     constant and the instructions.
 -   `src/scope.rs` — the variables in scope, and the steps and operands bound in front of a term.
+-   `src/signature.rs` — what a call needs to know of a function, with its parameters in the order they are bound in.
+-   `src/unify.rs` — the types that a program leaves out, found by comparing types.
 -   `src/known.rs` — what the elaborator knows of a program so far: its bindings, signatures, steps and types, and the
     diagnostics that say so.
 -   `src/elab.rs` — a syntax tree to core, with the calls that act on the world bound in the order written.
@@ -58,7 +60,8 @@ In the order a program goes through them; `TOUR.md` says more.
     write yet.
 -   `src/kernel.rs` — an export checked by nanoda.
 -   `src/ir.rs` — the first-order form that is left to run.
--   `src/specialize.rs` — core to `ir`, with a type entered once for each choice of its arguments.
+-   `src/specialize.rs` — core to `ir`, with a type entered, and a function copied, once for each choice of its type
+    arguments.
 -   `src/layout.rs` — the leaves of each type.
 -   `src/wasm.rs` — a WebAssembly module as data, and its bytes.
 -   `src/emit.rs` — `ir` to a WebAssembly module.

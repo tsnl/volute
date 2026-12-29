@@ -1,53 +1,79 @@
+use std::iter::successors;
 use std::mem;
 
 use crate::core::{self, Definitions, What};
-use crate::eval;
+use crate::eval::{self, type_name};
 use crate::ir::{
     Block, Body, ConstantId, Data, DataId, Function, FunctionId, Local, Program, Statement, Type,
     Value,
 };
 use crate::primitives::PRIMITIVES;
+use crate::report::Diagnostic;
 use crate::value;
 
 //
 // Public API
 //
 
-/// The definitions of each kind keep their order.
-pub fn specialize(program: &core::Program) -> Program {
-    let mut types = Types {
+/// What the constants and `main` call, and what that calls. A function is copied for each choice of its type arguments.
+pub fn specialize(program: &core::Program) -> Result<Program, Diagnostic> {
+    let mut made = Made {
         program,
-        entered: Vec::new(),
+        types: Vec::new(),
+        copies: Vec::new(),
+        waiting: Vec::new(),
+        data: Vec::new(),
     };
-    let mut bytes = Vec::new();
-    let definitions = program.definitions.iter();
-    let functions = definitions.filter_map(|it| function(&it.what, &mut types, &mut bytes));
-    Program {
-        functions: functions.collect(),
-        types: types.entered.into_iter().map(|(_, data)| data).collect(),
-        data: bytes,
-        constants: constants(program)
-            .map(|id| function_id(program, id))
-            .collect(),
-        main: function_id(program, program.main),
+    let constants = constants(program).map(|id| made.copy(id, vec![], None));
+    let constants = constants.collect();
+    let main = made.copy(program.main, vec![], None);
+    let mut functions = Vec::new();
+    while let Some(next) = made.waiting.pop() {
+        made.limit(next)?;
+        functions.push((next.0, made.function(next)));
     }
+    functions.sort_by_key(|(number, _)| *number);
+    Ok(Program {
+        functions: functions.into_iter().map(|(_, it)| it).collect(),
+        types: made.types.into_iter().map(|(_, data)| data).collect(),
+        data: made.data,
+        constants,
+        main,
+    })
 }
 
-//
-// Types: each is entered once for each choice of its arguments, when something first has it
-//
+/// Groups come after those they use, so this is also the order to compute the constants in.
+fn constants(program: &core::Program) -> impl Iterator<Item = core::Id> {
+    let ids = program.groups.iter().flatten().copied();
+    ids.filter(|id| match program.what(*id) {
+        What::Value { ty, .. } => !matches!(ty, core::Term::Fn(..) | core::Term::Type),
+        What::Extern { .. } | What::Data { .. } => false,
+    })
+}
 
-struct Types<'p> {
+/// What is made of a program so far. Each type and each copy is entered once, when something first asks for it, and is
+/// found again by its value.
+struct Made<'p> {
     program: &'p core::Program,
-    entered: Vec<(value::Value, Data)>,
+    types: Vec<(value::Value, Data)>,
+    /// Each at the index of its function.
+    copies: Vec<Copy>,
+    /// Those whose bodies are not lowered yet. The last is next, so that a chain without end is followed before the
+    /// many that branch from it.
+    waiting: Vec<FunctionId>,
+    data: Vec<u8>,
 }
 
-impl Types<'_> {
-    /// The type of a value, or of what a run gives. It is closed.
-    fn run_time(&mut self, ty: &core::Term) -> Type {
+//
+// Types
+//
+
+impl Made<'_> {
+    /// The type of a value, or of what a run gives, once the types that it names are known.
+    fn run_time(&mut self, ty: &core::Term, scope: &[Variable]) -> Type {
         match ty {
-            core::Term::Run(result) => self.run_time(result),
-            ty => self.enter(eval::evaluate(self.program, ty, &[])),
+            core::Term::Run(result) => self.run_time(result, scope),
+            ty => self.enter(type_in(self.program, ty, scope)),
         }
     }
 
@@ -55,7 +81,7 @@ impl Types<'_> {
         if let value::Value::Builtin(builtin) = ty {
             return builtin_type(builtin);
         }
-        if let Some(number) = self.entered.iter().position(|(other, _)| *other == ty) {
+        if let Some(number) = self.types.iter().position(|(other, _)| *other == ty) {
             return Type::Data(DataId(number));
         }
         let mut cases = Vec::new();
@@ -63,9 +89,20 @@ impl Types<'_> {
             let fields = eval::fields(self.program, &ty, case).into_iter();
             cases.push(fields.map(|field| self.enter(field)).collect());
         }
-        self.entered.push((ty, Data { cases }));
-        Type::Data(DataId(self.entered.len() - 1))
+        self.types.push((ty, Data { cases }));
+        Type::Data(DataId(self.types.len() - 1))
     }
+}
+
+fn type_in(program: &core::Program, ty: &core::Term, scope: &[Variable]) -> value::Value {
+    eval::evaluate(
+        program,
+        ty,
+        &|index| match &scope[scope.len() - 1 - index] {
+            Variable::Type(ty) => ty.clone(),
+            _ => unreachable!("a type names only types"),
+        },
+    )
 }
 
 fn builtin_type(builtin: core::Builtin) -> Type {
@@ -77,15 +114,99 @@ fn builtin_type(builtin: core::Builtin) -> Type {
     }
 }
 
-/// Whether nothing is left of the definition at run time: a struct, an enum, or a function that gives a type.
-fn is_type(what: &What) -> bool {
-    match what {
-        What::Data { .. } => true,
-        What::Value { ty, .. } => match ty {
-            core::Term::Fn(_, result) => **result == core::Term::Type,
-            ty => *ty == core::Term::Type,
-        },
-        What::Extern { .. } => false,
+//
+// Copies
+//
+
+/// A definition at one choice of its type arguments.
+struct Copy {
+    of: core::Id,
+    types: Vec<value::Value>,
+    /// Whose call first asked for it.
+    caller: Option<FunctionId>,
+    /// What each parameter is in the body.
+    scope: Vec<Variable>,
+    /// The types of those that are there at run time.
+    parameters: Vec<Type>,
+    /// The type of a constant, or of what a function gives.
+    result: Type,
+}
+
+/// How many copies of one function may each be asked for by the one before. A function that calls itself at a type made
+/// of its own would need another without end.
+const COPIES_IN_A_ROW: usize = 8;
+
+impl Made<'_> {
+    /// It is entered before its body is lowered, so that a call of itself finds it.
+    fn copy(
+        &mut self,
+        of: core::Id,
+        types: Vec<value::Value>,
+        caller: Option<FunctionId>,
+    ) -> FunctionId {
+        let is_it = |other: &Copy| other.of == of && other.types == types;
+        if let Some(number) = self.copies.iter().position(is_it) {
+            return FunctionId(number);
+        }
+        let (taken, result) = signature(self.program, of);
+        let (mut scope, mut parameters) = (Vec::new(), Vec::new());
+        let mut given = types.iter();
+        for ty in taken {
+            let variable = match ty {
+                core::Term::Type => Variable::Type(given.next().unwrap().clone()),
+                ty => {
+                    parameters.push(self.run_time(ty, &scope));
+                    Variable::Local(Local(parameters.len() - 1))
+                }
+            };
+            scope.push(variable);
+        }
+        let result = self.run_time(result, &scope);
+        self.copies.push(Copy {
+            of,
+            types,
+            caller,
+            scope,
+            parameters,
+            result,
+        });
+        let copy = FunctionId(self.copies.len() - 1);
+        self.waiting.push(copy);
+        copy
+    }
+
+    fn limit(&self, last: FunctionId) -> Result<(), Diagnostic> {
+        let caller = |copy: &&Copy| copy.caller.map(|it| &self.copies[it.0]);
+        let mut calls: Vec<&Copy> = successors(Some(&self.copies[last.0]), caller).collect();
+        let repeated = calls[0].of;
+        calls.reverse();
+        let same = (0..calls.len()).filter(|index| calls[*index].of == repeated);
+        let same: Vec<usize> = same.collect();
+        if same.len() <= COPIES_IN_A_ROW {
+            return Ok(());
+        }
+        let calls = &calls[same[0]..=same[1]];
+        let calls: Vec<String> = calls.iter().map(|it| self.name(it)).collect();
+        let definition = &self.program.definitions[repeated.0];
+        let (name, calls) = (&definition.name, calls.join(", which calls "));
+        Err(Diagnostic {
+            id: "endless-copies",
+            place: definition.place.clone(),
+            message: format!("`{name}` would be copied without end: {calls}, and so on"),
+        })
+    }
+
+    fn name(&self, copy: &Copy) -> String {
+        let name = self.program.name(copy.of);
+        let types: Vec<String> = copy
+            .types
+            .iter()
+            .map(|ty| type_name(self.program, ty))
+            .collect();
+        match types.is_empty() {
+            true => format!("`{name}`"),
+            false => format!("`{name}` at `{}`", types.join("`, `")),
+        }
     }
 }
 
@@ -93,87 +214,72 @@ fn is_type(what: &What) -> bool {
 // Functions
 //
 
-fn function(what: &What, types: &mut Types, data: &mut Vec<u8>) -> Option<Function> {
-    let (ty, value) = match what {
-        what if is_type(what) => return None,
-        What::Value { ty, value, .. } => (ty, value),
-        What::Extern {
-            ty, module, name, ..
-        } => return Some(host_function(types, ty, module, name)),
-        What::Data { .. } => unreachable!("this is a type"),
-    };
-    let (parameters, value) = match value {
-        core::Term::Lambda(parameters, body) => (parameters.as_slice(), &**body),
-        value => (&[][..], value),
-    };
-    let result = result_type(types, ty);
-    let mut body = Lowering {
-        scope: (0..parameters.len()).map(Local).map(Some).collect(),
-        locals: parameters.iter().map(|ty| types.run_time(ty)).collect(),
-        block: Vec::new(),
-        types,
-        data,
-    };
-    body.put(value, Target::Return);
-    Some(Function {
-        parameters: parameters.len(),
-        locals: body.locals,
-        result,
-        body: Body::Block(body.block),
-    })
+impl Made<'_> {
+    fn function(&mut self, id: FunctionId) -> Function {
+        let copy = &self.copies[id.0];
+        let (parameters, result) = (copy.parameters.len(), copy.result);
+        let (locals, body) = match self.program.what(copy.of) {
+            What::Value { value, .. } => self.body(id, value),
+            What::Extern { module, name, .. } => {
+                let (module, name) = (module.clone(), name.clone());
+                (copy.parameters.clone(), Body::Host { module, name })
+            }
+            What::Data { .. } => unreachable!("a type is not there at run time"),
+        };
+        Function {
+            parameters,
+            locals,
+            result,
+            body,
+        }
+    }
+
+    fn body(&mut self, id: FunctionId, value: &core::Term) -> (Vec<Type>, Body) {
+        let copy = &self.copies[id.0];
+        let mut body = Lowering {
+            scope: copy.scope.clone(),
+            locals: copy.parameters.clone(),
+            block: Vec::new(),
+            id,
+            made: self,
+        };
+        let value = match value {
+            core::Term::Lambda(_, body) => body,
+            value => value,
+        };
+        body.put(value, Target::Return);
+        (body.locals, Body::Block(body.block))
+    }
 }
 
-fn host_function(types: &mut Types, ty: &core::Term, module: &str, name: &str) -> Function {
-    let core::Term::Fn(parameters, result) = ty else {
-        unreachable!("only a function is the host's")
-    };
-    let parameters = parameters.iter().map(|ty| types.run_time(ty));
-    let parameters: Vec<Type> = parameters.collect();
-    Function {
-        parameters: parameters.len(),
-        locals: parameters,
-        result: types.run_time(result),
-        body: Body::Host {
-            module: module.to_string(),
-            name: name.to_string(),
+/// What a definition takes, and the type of what it is or gives.
+fn signature(program: &core::Program, id: core::Id) -> (&[core::Term], &core::Term) {
+    match program.what(id) {
+        What::Value { ty, .. } | What::Extern { ty, .. } => match ty {
+            core::Term::Fn(taken, result) => (taken, result),
+            ty => (&[], ty),
         },
+        What::Data { .. } => unreachable!("a type is not there at run time"),
     }
-}
-
-/// Groups come after those they use, so this is also the order to compute the constants in.
-fn constants(program: &core::Program) -> impl Iterator<Item = core::Id> {
-    let ids = program.groups.iter().flatten().copied();
-    ids.filter(|id| match program.what(*id) {
-        what if is_type(what) => false,
-        What::Value { ty, .. } => !matches!(ty, core::Term::Fn(..)),
-        What::Extern { .. } | What::Data { .. } => false,
-    })
-}
-
-/// The type of a constant, or of what a function gives.
-fn result_type(types: &mut Types, ty: &core::Term) -> Type {
-    match ty {
-        core::Term::Fn(_, result) => types.run_time(result),
-        ty => types.run_time(ty),
-    }
-}
-
-fn function_id(program: &core::Program, id: core::Id) -> FunctionId {
-    let before = program.definitions[..id.0].iter();
-    FunctionId(before.filter(|it| !is_type(&it.what)).count())
-}
-
-fn constant_id(program: &core::Program, constant: core::Id) -> ConstantId {
-    ConstantId(constants(program).position(|id| id == constant).unwrap())
 }
 
 struct Lowering<'f, 'p> {
-    types: &'f mut Types<'p>,
-    data: &'f mut Vec<u8>,
-    /// Where each variable in scope is, innermost last. A fact is nowhere.
-    scope: Vec<Option<Local>>,
+    made: &'f mut Made<'p>,
+    /// The function that this is the body of.
+    id: FunctionId,
+    /// The innermost is last.
+    scope: Vec<Variable>,
     locals: Vec<Type>,
     block: Block,
+}
+
+/// What a variable in scope is.
+#[derive(Clone)]
+enum Variable {
+    Local(Local),
+    Type(value::Value),
+    /// Nothing is there at run time.
+    Fact,
 }
 
 /// What becomes of a term's value.
@@ -199,7 +305,7 @@ impl Lowering<'_, '_> {
                 true => self.put(value, target),
                 false => {
                     let value = self.term(value);
-                    self.under([Some(value)], |inner| inner.put(body, target));
+                    self.under([Variable::Local(value)], |inner| inner.put(body, target));
                 }
             },
             (core::Term::Done { value, .. }, _) => self.put(value, target),
@@ -216,8 +322,7 @@ impl Lowering<'_, '_> {
                 self.switch(subject, arms, rest.as_deref(), target);
             }
             (core::Term::Call(id, arguments), Target::Return) => {
-                let arguments = arguments.iter().map(|it| self.term(it)).collect();
-                let function = function_id(self.types.program, *id);
+                let (function, arguments) = self.call(*id, arguments);
                 self.block.push(Statement::Tail(function, arguments));
             }
             (_, Target::Return) => {
@@ -233,16 +338,20 @@ impl Lowering<'_, '_> {
 
     fn term(&mut self, term: &core::Term) -> Local {
         match term {
-            core::Term::Local(index) => self.scope[self.scope.len() - 1 - index].unwrap(),
+            core::Term::Local(index) => match self.scope[self.scope.len() - 1 - index] {
+                Variable::Local(local) => local,
+                _ => unreachable!("a type and a fact are not there at run time"),
+            },
             core::Term::Global(id) => {
-                let constant = constant_id(self.types.program, *id);
-                let ty = self.given_by(*id);
+                let mut constants = constants(self.made.program);
+                let constant = ConstantId(constants.position(|it| it == *id).unwrap());
+                let function = self.made.copy(*id, vec![], Some(self.id));
+                let ty = self.made.copies[function.0].result;
                 self.name(ty, Value::Constant(constant))
             }
             core::Term::Call(id, arguments) => {
-                let arguments = arguments.iter().map(|it| self.term(it)).collect();
-                let function = function_id(self.types.program, *id);
-                let ty = self.given_by(*id);
+                let (function, arguments) = self.call(*id, arguments);
+                let ty = self.made.copies[function.0].result;
                 self.name(ty, Value::Call(function, arguments))
             }
             core::Term::Number(number, ty) => {
@@ -250,9 +359,9 @@ impl Lowering<'_, '_> {
             }
             core::Term::Bool(value) => self.name(Type::Bool, Value::Number(*value as u64)),
             core::Term::Text(text) => {
-                let start = self.data.len();
-                self.data.extend(text.bytes());
-                self.name(Type::Text, Value::Text(start..self.data.len()))
+                let start = self.made.data.len();
+                self.made.data.extend(text.bytes());
+                self.name(Type::Text, Value::Text(start..self.made.data.len()))
             }
             core::Term::Unit => self.name(Type::Unit, Value::Unit),
             core::Term::Operate(operator, operands) => {
@@ -268,18 +377,18 @@ impl Lowering<'_, '_> {
                 ..
             } => {
                 let value = self.term(value);
-                self.under([Some(value)], |inner| inner.term(body))
+                self.under([Variable::Local(value)], |inner| inner.term(body))
             }
             core::Term::Done { value, .. } => self.term(value),
             core::Term::Match { result, .. } => {
-                let result = self.types.run_time(result);
+                let result = self.run_time(result);
                 let result = self.local(result);
                 self.put(term, Target::Local(result));
                 result
             }
             core::Term::Make(of, case, fields) => {
                 let fields = fields.iter().map(|field| self.term(field)).collect();
-                let ty = self.types.run_time(of);
+                let ty = self.run_time(of);
                 self.name(ty, Value::Make(*case, fields))
             }
             core::Term::Field(_, subject, number) => {
@@ -289,17 +398,27 @@ impl Lowering<'_, '_> {
             core::Term::Type | core::Term::Builtin(_) | core::Term::Fn(..) | core::Term::Run(_) => {
                 unreachable!("a type is not there at run time")
             }
+            core::Term::Unknown { .. } => unreachable!("the elaborator solves each"),
             core::Term::SomeRun(_) => unreachable!("a witness is not run"),
             core::Term::Lambda(..) => unreachable!("a function is only defined and called"),
         }
     }
 
-    /// The type of this constant, or of what this function gives.
-    fn given_by(&mut self, id: core::Id) -> Type {
-        match self.types.program.what(id) {
-            What::Value { ty, .. } | What::Extern { ty, .. } => result_type(self.types, ty),
-            What::Data { .. } => unreachable!("a type is not there at run time"),
+    /// The copy to call, at the types that are among the arguments, and the others.
+    fn call(&mut self, id: core::Id, arguments: &[core::Term]) -> (FunctionId, Vec<Local>) {
+        let (taken, _) = signature(self.made.program, id);
+        let (mut types, mut locals) = (Vec::new(), Vec::new());
+        for (ty, argument) in taken.iter().zip(arguments) {
+            match ty {
+                core::Term::Type => types.push(type_in(self.made.program, argument, &self.scope)),
+                _ => locals.push(self.term(argument)),
+            }
         }
+        (self.made.copy(id, types, Some(self.id)), locals)
+    }
+
+    fn run_time(&mut self, ty: &core::Term) -> Type {
+        self.made.run_time(ty, &self.scope)
     }
 
     /// The arm that several cases take is lowered once. Where there is one arm, nothing asks for the case.
@@ -334,14 +453,14 @@ impl Lowering<'_, '_> {
         self.block.push(Statement::Switch(number, taken, blocks));
     }
 
-    /// Where an arm finds what it binds: the fields of its case, or a fact.
-    fn variables(&mut self, subject: Local, case: usize) -> Vec<Option<Local>> {
+    /// What an arm binds: the fields of its case, or a fact.
+    fn variables(&mut self, subject: Local, case: usize) -> Vec<Variable> {
         let Type::Data(id) = self.locals[subject.0] else {
-            return vec![None];
+            return vec![Variable::Fact];
         };
-        let fields = 0..self.types.entered[id.0].1.cases[case].len();
+        let fields = 0..self.made.types[id.0].1.cases[case].len();
         fields
-            .map(|number| Some(self.field(subject, case, number)))
+            .map(|number| Variable::Local(self.field(subject, case, number)))
             .collect()
     }
 
@@ -349,7 +468,7 @@ impl Lowering<'_, '_> {
         let Type::Data(id) = self.locals[subject.0] else {
             unreachable!("only a struct and an enum have fields")
         };
-        let ty = self.types.entered[id.0].1.cases[case][number];
+        let ty = self.made.types[id.0].1.cases[case][number];
         self.name(ty, Value::Field(subject, case, number))
     }
 
@@ -361,7 +480,7 @@ impl Lowering<'_, '_> {
 
     fn under<T>(
         &mut self,
-        variables: impl IntoIterator<Item = Option<Local>>,
+        variables: impl IntoIterator<Item = Variable>,
         lower: impl FnOnce(&mut Self) -> T,
     ) -> T {
         let outer = self.scope.len();

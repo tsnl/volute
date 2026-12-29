@@ -1,0 +1,2 @@
+tests/programs/a_generic_call_has_no_argument_for_an_inferred_parameter.volute:2:16: error[argument-count]: the number of arguments of `identity` is 1, not 2
+build exit 1

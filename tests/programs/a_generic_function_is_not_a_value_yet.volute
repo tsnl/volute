@@ -1,0 +1,3 @@
+identity (value: T) {T: Type} T := value;
+f := identity;
+main () i32 := 0;

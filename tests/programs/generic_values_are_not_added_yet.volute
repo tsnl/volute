@@ -1,0 +1,2 @@
+twice (x: T) {T: Type} T := x + x;
+main () i32 := twice(21);

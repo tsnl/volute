@@ -1,0 +1,2 @@
+tests/programs/a_type_that_nothing_says.volute:2:16: error[cannot-infer]: nothing says what `T` is in `size()`
+build exit 1

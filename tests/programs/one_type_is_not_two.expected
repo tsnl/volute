@@ -1,0 +1,2 @@
+tests/programs/one_type_is_not_two.volute:2:24: error[type-mismatch]: `true` is not of type `i32`
+build exit 1

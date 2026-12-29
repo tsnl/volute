@@ -1,0 +1,2 @@
+tests/programs/main_infers_no_type.volute:1:10: error[main-parameter]: nothing gives `main` an argument
+build exit 1

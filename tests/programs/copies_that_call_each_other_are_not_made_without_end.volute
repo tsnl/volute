@@ -1,0 +1,4 @@
+Box (T: Type) Type := {value: T};
+one (x: T, n: i32) {T: Type} i32 := if (n == 0) 0 else other(Box {value := x}, n - 1);
+other (x: T, n: i32) {T: Type} i32 := one(x, n);
+main () i32 := one(1, 3);

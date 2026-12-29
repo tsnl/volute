@@ -157,6 +157,18 @@ fn refuses_a_case_at_another_argument_than_its_types() {
     assert_eq!(kernel::check(&written(&lines)), Err(refusal));
 }
 
+#[test]
+fn refuses_a_call_at_another_type_than_its_argument_has() {
+    let export = export_of("identity (x: T) {T: Type} T := x; main () i32 := identity(42);");
+    assert_eq!(kernel::agrees(&export, 42), Ok(()));
+    let mut lines = parsed(&export);
+    let at_a_type = calls_of_main(&lines)[0];
+    assert_eq!(lines[at_a_type]["app"]["arg"], term_of("Int32"));
+    lines[at_a_type]["app"]["arg"] = term_of("Bool");
+    let refusal = Refusal::Declaration("user.main".to_string());
+    assert_eq!(kernel::check(&written(&lines)), Err(refusal));
+}
+
 /// Else a pure function could give what a run gives, which may differ from one run to the next.
 #[test]
 fn refuses_a_step_as_the_value_of_a_pure_definition() {

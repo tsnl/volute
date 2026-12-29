@@ -1,0 +1,2 @@
+tests/programs/a_copy_is_not_made_without_end.volute:2:1: error[endless-copies]: `deep` would be copied without end: `deep` at `i32`, which calls `deep` at `Pair(i32, i32)`, and so on
+build exit 1

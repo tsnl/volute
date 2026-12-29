@@ -11,8 +11,8 @@ is pure: it gives equal results for equal arguments.
 
 Volute is being rewritten from scratch in Rust. The compiler handles that
 program, arithmetic on `i32` and `bool`, `if`, blocks, constants, functions,
-structs, enums, `match` and types that take types so far. Nothing can be done with a text yet but print
-it and pass it on:
+structs, enums, `match`, and types and functions that take types so far.
+Nothing can be done with a text yet but print it and pass it on:
 
 ```volute
 Size := {width: i32, height: i32};
@@ -31,18 +31,17 @@ main () i32 := (
 );
 ```
 
-A type may take types, and `Option(i32)` is then the call that it looks like. A
-construction names `Option` alone, and its arguments come from the type that is
-expected where it stands:
+A type may take types, and `Option(i32)` is then the call that it looks like. So
+may a function. What it takes in `{...}` no call writes, since it follows from
+the arguments or from the type expected of the call:
 
 ```volute
 Option (T: Type) Type := enum { None, Some {value: T} };
-Maybe := Option(i32);
-or_zero (option: Maybe) i32 :=
+or_else (option: Option(T), fallback: T) {T: Type} T :=
   match (option)
-  { Option.None => 0;
+  { Option.None => fallback;
     Option.Some {value} => value; };
-main () i32 := or_zero(Option.Some {value := 42});
+main () i32 := or_else(Option.Some {value := 42}, 0);
 ```
 
 The first of these becomes an npm package that exits with what `main` gives, 42, where that is

@@ -1,0 +1,2 @@
+same (one: T, other: T) {T: Type} T := one;
+main () i32 := same(1, true);

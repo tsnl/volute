@@ -1,0 +1,2 @@
+tests/programs/a_signature_that_names_itself_in_a_cycle.volute:1:10: error[definition-cycle]: the type of `a` names `b`, whose type names `c`, whose type names `a`
+build exit 1

@@ -1,0 +1,2 @@
+tests/programs/copies_that_call_each_other_are_not_made_without_end.volute:2:1: error[endless-copies]: `one` would be copied without end: `one` at `i32`, which calls `other` at `Box(i32)`, which calls `one` at `Box(i32)`, and so on
+build exit 1

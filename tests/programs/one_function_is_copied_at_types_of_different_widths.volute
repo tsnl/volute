@@ -1,0 +1,10 @@
+Option (T: Type) Type := enum { None, Some {value: T} };
+Pair (A: Type, B: Type) Type := {first: A, second: B};
+or_else (option: Option(T), fallback: T) {T: Type} T :=
+  match (option) { Option.None => fallback; Option.Some {value} => value; };
+main () [io: IO] i32 := (
+  put(or_else(Option.Some {value := "some "}, "wrong "));
+  put(or_else(Option.None, "fallback\n"));
+  pair := or_else(Option.None, Pair {first := true, second := 2});
+  if (pair.first) or_else(Option.Some {value := 40}, 0) + pair.second else 0
+);

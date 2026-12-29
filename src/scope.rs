@@ -30,10 +30,24 @@ pub struct Outer {
     before: Vec<Bound>,
 }
 
+/// A variable whose term is not elaborated yet, and how many were in scope before it.
+pub struct Reserved {
+    place: usize,
+    pub form: Form,
+}
+
+impl Reserved {
+    pub fn operand(&self) -> Operand {
+        Operand {
+            term: Term::Local(0),
+            depth: self.place + 1,
+        }
+    }
+}
+
 /// A term, and how many variables were in scope where it was elaborated.
 pub struct Operand {
     pub term: Term,
-    pub ty: Value,
     depth: usize,
 }
 
@@ -46,13 +60,24 @@ impl<'s> Scope<'s> {
         })
     }
 
-    /// The nearest handler in scope of this type.
-    pub fn handler(&self, wanted: &Value) -> Option<Operand> {
+    /// What the variable at an index is to a type that names it.
+    pub fn variable(&self, index: usize) -> Value {
+        let before = self.variables.len() - 1 - index;
+        let named = self.variables[before].as_ref();
+        Value::Variable(before, named.expect("a type has a name").0.into())
+    }
+
+    /// The term for a type that stands here.
+    pub fn read_back(&self, ty: &Value) -> Term {
+        read_back(ty, self.variables.len())
+    }
+
+    /// The nearest variable of this type.
+    pub fn nearest(&self, wanted: &Value) -> Option<Operand> {
         let mut outward = self.variables.iter().rev();
         let is_wanted = |it: &Variable| it.as_ref().is_some_and(|(_, ty)| ty == wanted);
         Some(Operand {
             term: Term::Local(outward.position(is_wanted)?),
-            ty: wanted.clone(),
             depth: self.variables.len(),
         })
     }
@@ -68,27 +93,55 @@ impl<'s> Scope<'s> {
 
     /// The body with all that was bound in front of it. It gives a `result`.
     pub fn leave(&mut self, outer: Outer, body: Term, result: &Value) -> Term {
+        let first = self.variables.len() - self.before.len();
         self.variables.truncate(outer.variables);
         let before = mem::replace(&mut self.before, outer.before).into_iter();
-        before.rfold(body, |body, bound| bound.in_front_of(body, result))
+        before.enumerate().rfold(body, |body, (number, bound)| {
+            bound.in_front_of(body, result, first + number)
+        })
     }
 
     pub fn bind(&mut self, name: Option<&'s str>, form: Form, (term, ty): Typed) -> Typed {
         self.variables.push(name.map(|name| (name, ty.clone())));
         let result = (Term::Local(0), ty.clone());
+        let term = Some(term);
         self.before.push(Bound { form, term, ty });
         result
     }
 
+    /// Binds what is computed here, in its turn, and elaborated later.
+    pub fn reserve(&mut self, form: Form, ty: Value) -> Reserved {
+        let place = self.variables.len();
+        self.variables.push(None);
+        self.before.push(Bound {
+            form,
+            term: None,
+            ty,
+        });
+        Reserved { place, form }
+    }
+
+    /// Takes the reserved variable out of scope, and those bound after it.
+    pub fn go_back_to(&mut self, reserved: &Reserved) -> Vec<Variable<'s>> {
+        self.variables.split_off(reserved.place)
+    }
+
+    /// Gives the reserved variable, the first of those taken out, its term, and puts them back.
+    pub fn return_with(&mut self, taken: Vec<Variable<'s>>, term: Term) {
+        let index = self.before.len() - taken.len();
+        self.before[index].term = Some(term);
+        self.variables.extend(taken);
+    }
+
     /// One that `goes_first` is bound, so that it is computed before what comes after it. A variable already is.
     pub fn operand(&mut self, computed: Typed, goes_first: bool) -> Operand {
-        let (term, ty) = match computed {
+        let (term, _) = match computed {
             (Term::Local(index), ty) => (Term::Local(index), ty),
             computed if goes_first => self.bind(None, Form::Value, computed),
             computed => computed,
         };
         let depth = self.variables.len();
-        Operand { term, ty, depth }
+        Operand { term, depth }
     }
 
     /// The operand here, under the variables bound since. If there are any, it is a variable itself.
@@ -112,20 +165,20 @@ pub enum Form {
 }
 
 impl Form {
-    pub fn give(self, value: Term, ty: &Value) -> Term {
+    pub fn give(self, value: Term, ty: Term) -> Term {
         match self {
             Form::Value => value,
             Form::Run => Term::Done {
-                ty: Box::new(read_back(ty)),
+                ty: Box::new(ty),
                 value: Box::new(value),
             },
         }
     }
 
-    pub fn ty(self, result: &Value) -> Term {
+    pub fn ty(self, result: Term) -> Term {
         match self {
-            Form::Value => read_back(result),
-            Form::Run => Term::Run(Box::new(read_back(result))),
+            Form::Value => result,
+            Form::Run => Term::Run(Box::new(result)),
         }
     }
 }
@@ -134,19 +187,19 @@ impl Form {
 // What is bound
 //
 
-/// A value, or a step, and the type of its result.
+/// A value, or a step, and the type of its result. There is no term while its place is only reserved.
 struct Bound {
     form: Form,
-    term: Term,
+    term: Option<Term>,
     ty: Value,
 }
 
 impl Bound {
-    /// Binds the result in a body, which gives a `result`.
-    fn in_front_of(self, body: Term, result: &Value) -> Term {
+    /// Binds the result in a body, which gives a `result`, where this many variables are in scope.
+    fn in_front_of(self, body: Term, result: &Value, depth: usize) -> Term {
         let (ty, term, body) = (
-            Box::new(read_back(&self.ty)),
-            Box::new(self.term),
+            Box::new(read_back(&self.ty, depth)),
+            Box::new(self.term.expect("what is reserved is given its term")),
             Box::new(body),
         );
         match self.form {
@@ -157,7 +210,7 @@ impl Bound {
             },
             Form::Run => Term::Then {
                 ty,
-                result: Box::new(read_back(result)),
+                result: Box::new(read_back(result, depth)),
                 step: term,
                 rest: body,
             },

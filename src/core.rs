@@ -1,5 +1,7 @@
 //! What the elaborator produces: one kind of term for values and types, with nothing left to infer.
 
+use crate::report::Place;
+
 pub struct Program {
     pub definitions: Vec<Definition>,
     /// Functions that all reach each other, types that all hold each other, or a definition alone. Each comes after
@@ -10,6 +12,8 @@ pub struct Program {
 
 /// Where a definition is found: a program, or as much of one as is elaborated.
 pub trait Definitions {
+    fn name(&self, id: Id) -> &str;
+
     fn what(&self, id: Id) -> &What;
 
     fn cases(&self, id: Id) -> &[Case] {
@@ -21,6 +25,10 @@ pub trait Definitions {
 }
 
 impl Definitions for Program {
+    fn name(&self, id: Id) -> &str {
+        &self.definitions[id.0].name
+    }
+
     fn what(&self, id: Id) -> &What {
         &self.definitions[id.0].what
     }
@@ -33,6 +41,7 @@ pub struct Id(pub usize);
 
 pub struct Definition {
     pub name: String,
+    pub place: Place,
     pub what: What,
 }
 
@@ -76,6 +85,11 @@ pub struct Field {
 pub enum Term {
     /// A de Bruijn index: how many binders lie between the variable and its own.
     Local(usize),
+    /// A type that is not known yet, under this many variables. None is left when the elaborator ends.
+    Unknown {
+        number: usize,
+        depth: usize,
+    },
     Global(Id),
     /// The type of types.
     Type,
@@ -86,11 +100,12 @@ pub enum Term {
     /// The value of `unit`.
     Unit,
     Operate(Operator, Vec<Term>),
-    /// The type of a function: its parameters' types and its result's.
+    /// The type of a function: the type of each parameter, under those before it, and its result's, under all of them.
+    /// One whose type is `Type` is known while compiling, and the function is copied for each.
     Fn(Vec<Term>, Box<Term>),
     /// Binds a variable of each type in its body, the first outermost.
     Lambda(Vec<Term>, Box<Term>),
-    /// A function, or a type that has parameters, and its arguments.
+    /// A function, or a type that has parameters, and an argument for each, those that no one wrote too.
     Call(Id, Vec<Term>),
     /// Binds its value in its body.
     Let {
@@ -140,6 +155,14 @@ pub enum Builtin {
     /// The type of the handler that `main` is given, and that every act on the world asks for.
     Io,
 }
+
+/// The types that need no definition.
+pub const BUILTIN_TYPES: [(&str, Builtin); 4] = [
+    ("i32", Builtin::I32),
+    ("bool", Builtin::Bool),
+    ("Text", Builtin::Text),
+    ("unit", Builtin::Unit),
+];
 
 /// An index into the rows of `primitives`.
 #[derive(Clone, Copy, PartialEq)]
