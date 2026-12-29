@@ -1,0 +1,2 @@
+tests/programs/no_arm_comes_after_the_rest_arm.volute:2:65: error[unreachable-arm]: the arms before this one take all that it would
+build exit 1

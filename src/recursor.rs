@@ -27,6 +27,8 @@ pub struct Recursors {
     pub parameters: usize,
     /// One for each type of the group, and then for each container at what it holds of them.
     pub recursors: Vec<Recursor>,
+    /// One for each type of the group.
+    pub matches: Vec<Match>,
 }
 
 pub struct Recursor {
@@ -39,6 +41,12 @@ pub struct Recursor {
 pub struct Rule {
     pub case: String,
     pub fields: usize,
+    pub value: Term,
+}
+
+/// A function that takes an arm for each case of one type alone, and an arm takes the fields and no parts.
+pub struct Match {
+    pub ty: Term,
     pub value: Term,
 }
 
@@ -64,6 +72,10 @@ pub fn recursors(group: &[Data], containers: &[Data]) -> Recursors {
         recursors: made
             .map(|(member, arms)| recursor(member, arms, &taken, fresh))
             .collect(),
+        matches: members[..group.len()]
+            .iter()
+            .map(|member| match_on(member, &parameters, &members, &arms, fresh))
+            .collect(),
     }
 }
 
@@ -81,15 +93,60 @@ fn recursor(member: &Member, arms: &[Arm], taken: &[Term], fresh: &mut Fresh) ->
 fn rule(arm: &Arm, taken: &[Term]) -> Rule {
     let fields = &arm.case.fields;
     let results = arm.parts.iter().map(|part| {
-        let recursor = Term::Constant(part.member.recursor.clone(), vec![Level::Parameter]);
         let given = [taken, slice(&part.value)].concat();
-        lambda(&part.taken, call(&recursor, &given))
+        lambda(
+            &part.taken,
+            call(&at_a_level(&part.member.recursor), &given),
+        )
     });
     let given: Vec<Term> = fields.iter().cloned().chain(results).collect();
     Rule {
         case: arm.case.name.clone(),
         fields: fields.len(),
         value: lambda(&[taken, fields].concat(), call(&arm.variable, &given)),
+    }
+}
+
+/// The recursor, where every other member gives the one value of the unit type, `PUnit`.
+fn match_on(
+    member: &Member,
+    parameters: &[Term],
+    members: &[Member],
+    arms: &[Vec<Arm>],
+    fresh: &mut Fresh,
+) -> Match {
+    let result = fresh.variable(Term::Sort(Level::Parameter));
+    let result_of = |other: &Member| match other.ty == member.ty {
+        true => result.clone(),
+        false => at_a_level("PUnit"),
+    };
+    let cases = member.cases.iter();
+    let own_arms: Vec<Term> = cases
+        .map(|case| fresh.variable(pi(&case.fields, result.clone())))
+        .collect();
+    let subject = fresh.variable(member.ty.clone());
+
+    let motive = |other: &Member| lambda(&[fresh.variable(other.ty.clone())], result_of(other));
+    let mut given: Vec<Term> = members.iter().map(motive).collect();
+    for (other, arms) in members.iter().zip(arms) {
+        for (number, arm) in arms.iter().enumerate() {
+            let parts = arm.parts.iter();
+            let parts = parts.map(|it| fresh.variable(pi(&it.taken, result_of(it.member))));
+            let taken: Vec<Term> = arm.case.fields.iter().cloned().chain(parts).collect();
+            let value = match other.ty == member.ty {
+                true => call(&own_arms[number], &arm.case.fields),
+                false => at_a_level("PUnit.unit"),
+            };
+            given.push(lambda(&taken, value));
+        }
+    }
+
+    let taken = [parameters, slice(&result), &own_arms, slice(&subject)].concat();
+    let given = [parameters, &given, slice(&subject)].concat();
+    let value = call(&at_a_level(&member.recursor), &given);
+    Match {
+        ty: pi(&taken, result),
+        value: lambda(&taken, value),
     }
 }
 
@@ -249,6 +306,11 @@ pub fn constant(name: &str) -> Term {
     Term::Constant(name.to_string(), Vec::new())
 }
 
+/// A constant that is declared at every level, at the declaration's own.
+fn at_a_level(name: &str) -> Term {
+    Term::Constant(name.to_string(), vec![Level::Parameter])
+}
+
 /// The type of a function whose result's type is the same for all arguments.
 pub fn function(parameters: &[Term], result: Term) -> Term {
     parameters.iter().rfold(result, |result, ty| {
@@ -284,11 +346,16 @@ fn lambda(variables: &[Term], body: Term) -> Term {
 }
 
 fn bind(binder: fn(Rc<Term>, Rc<Term>) -> Term, variables: &[Term], body: Term) -> Term {
-    variables.iter().rfold(body, |body, variable| {
-        let bound = replace(&body, 0, &|term, depth| {
-            (term == variable).then_some(Term::Bound(depth))
-        });
-        binder(Rc::new(type_of(variable).clone()), Rc::new(bound))
+    let bound = |term: &Term, count: usize| {
+        replace(term, 0, &|term, depth| {
+            let index = variables[..count].iter().position(|it| it == term)?;
+            Some(Term::Bound(depth + count - 1 - index))
+        })
+    };
+    let binders = variables.iter().enumerate();
+    binders.rfold(bound(&body, variables.len()), |body, (index, variable)| {
+        let ty = bound(type_of(variable), index);
+        binder(Rc::new(ty), Rc::new(body))
     })
 }
 

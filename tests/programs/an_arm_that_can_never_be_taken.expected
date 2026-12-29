@@ -1,0 +1,2 @@
+tests/programs/an_arm_that_can_never_be_taken.volute:2:92: error[unreachable-arm]: the arms before this one take all that it would
+build exit 1

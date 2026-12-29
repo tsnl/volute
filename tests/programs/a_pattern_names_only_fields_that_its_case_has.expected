@@ -1,0 +1,2 @@
+tests/programs/a_pattern_names_only_fields_that_its_case_has.volute:2:52: error[unknown-field]: `Shape.Circle` has no field `width`
+build exit 1

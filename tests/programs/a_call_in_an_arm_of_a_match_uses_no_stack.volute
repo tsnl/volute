@@ -1,0 +1,11 @@
+Side := enum { Left, Right };
+Step := enum { Stop, One {count: i32}, Two {count: i32} };
+swing (side: Side, n: i32) i32 :=
+  if (n == 0) (match (side) { Side.Left => 3; Side.Right => 4; })
+  else match (side) { Side.Left => swing(Side.Right, n - 1); Side.Right => swing(Side.Left, n - 1); };
+walk (step: Step, sum: i32) i32 :=
+  match (step)
+  { Step.One {count} => walk(Step.Two {count := count - 1}, sum + 1);
+    Step.Two {count} => walk(if (count == 1) Step.Stop else Step.One {count := count - 1}, sum + 1);
+    _ => sum; };
+main () i32 := 10 * walk(Step.One {count := 10000000}, 0) + swing(Side.Left, 10000001);

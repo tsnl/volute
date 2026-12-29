@@ -17,10 +17,10 @@ pub const BASE: &str = include_str!("../base/base.ndjson");
 pub fn export(program: &core::Program) -> String {
     let mut export = Export::after(BASE);
     for group in &program.groups {
-        let structs = structs(program, group);
-        match structs.is_empty() {
+        let types = data(program, group);
+        match types.is_empty() {
             true => export.values(program, group),
-            false => export.types(&structs, &[]),
+            false => export.types(&types, &[]),
         }
     }
     export.lines
@@ -62,9 +62,13 @@ fn body_name(name: &str) -> String {
     format!("{}.1", kernel_name(name))
 }
 
-/// The one case of a struct, whose arguments are its fields.
-fn constructor_name(name: &str) -> String {
-    format!("{}.0", kernel_name(name))
+/// `name` is the kernel's name of the type.
+fn case_name(name: &str, case: &core::Case) -> String {
+    format!("{name}.0.{}", case.name)
+}
+
+fn match_name(name: &str) -> String {
+    format!("{name}.1")
 }
 
 /// The kernel's name of a type that has no parameters.
@@ -77,75 +81,63 @@ fn type_name(program: &core::Program, ty: &core::Term) -> String {
     }
 }
 
-/// The structs of a group, where it is not one of values.
-fn structs(program: &core::Program, group: &core::Group) -> Vec<Data> {
-    let members = group.members.iter().map(|id| &program.definitions[id.0]);
-    let structs = members.filter_map(|definition| match &definition.what {
-        What::Struct { fields, .. } => Some(structure(program, &definition.name, fields)),
+/// The types of a group, where it is not one of values.
+fn data(program: &core::Program, group: &[core::Id]) -> Vec<Data> {
+    let definitions = group.iter().map(|id| &program.definitions[id.0]);
+    let types = definitions.filter_map(|definition| match &definition.what {
+        What::Data { cases, .. } => Some((kernel_name(&definition.name), cases)),
         What::Value { .. } => None,
     });
-    structs.collect()
+    types
+        .map(|(name, cases)| Data {
+            ty: recursor::Term::Sort(Level::One),
+            cases: cases.iter().map(|it| case(program, &name, it)).collect(),
+            name,
+        })
+        .collect()
 }
 
-fn structure(program: &core::Program, name: &str, fields: &[core::Field]) -> Data {
-    let ty = recursor::constant(&kernel_name(name));
-    let types = fields.iter().map(|field| type_name(program, &field.ty));
+/// A function from the fields to the type, whose name in the kernel is `name`.
+fn case(program: &core::Program, name: &str, case: &core::Case) -> Case {
+    let types = case.fields.iter().map(|it| type_name(program, &it.ty));
     let types: Vec<recursor::Term> = types.map(|name| recursor::constant(&name)).collect();
-    Data {
-        name: kernel_name(name),
-        ty: recursor::Term::Sort(Level::One),
-        cases: vec![Case {
-            name: constructor_name(name),
-            ty: recursor::function(&types, ty),
-        }],
-    }
-}
-
-/// A value of the type, which shows that there is one. A struct that holds itself has none, and `layout` refuses it.
-fn witness(program: &core::Program, ty: &core::Term) -> core::Term {
-    match ty {
-        core::Term::Builtin(core::Builtin::I32) => core::Term::Number(0, core::Builtin::I32),
-        core::Term::Builtin(core::Builtin::Bool) => core::Term::Bool(false),
-        core::Term::Global(id) => {
-            let What::Struct { fields, .. } = &program.definitions[id.0].what else {
-                unreachable!("a type is a struct or a builtin")
-            };
-            let fields = fields.iter().map(|field| witness(program, &field.ty));
-            core::Term::Make(*id, fields.collect())
-        }
-        _ => unreachable!("no function gives this"),
+    Case {
+        name: case_name(name, case),
+        ty: recursor::function(&types, recursor::constant(name)),
     }
 }
 
 impl Export {
-    fn values(&mut self, program: &core::Program, group: &core::Group) {
-        let members = group.members.iter().map(|id| &program.definitions[id.0]);
-        let values = members.filter_map(|definition| match &definition.what {
-            What::Value { ty, value } => Some((definition.name.as_str(), ty, value)),
-            What::Struct { .. } => None,
+    fn values(&mut self, program: &core::Program, group: &[core::Id]) {
+        let definitions = group.iter().map(|id| &program.definitions[id.0]);
+        let values = definitions.filter_map(|definition| match &definition.what {
+            What::Value { ty, value, witness } => Some((&definition.name, ty, value, witness)),
+            What::Data { .. } => None,
         });
-        if group.reaches_itself {
-            let types = values.clone();
-            types.for_each(|(name, ty, _)| self.hide(program, name, ty));
+        for (name, ty, _, witness) in values.clone() {
+            if let Some(witness) = witness {
+                self.hide(program, name, ty, witness);
+            }
         }
-        for (name, ty, value) in values {
-            let name = match group.reaches_itself {
-                true => body_name(name),
-                false => kernel_name(name),
+        for (name, ty, value, witness) in values {
+            let name = match witness {
+                Some(_) => body_name(name),
+                None => kernel_name(name),
             };
             let [ty, value] = [ty, value].map(|term| self.lower(program, term));
-            self.define(&name, ty, value);
+            self.define(&name, &[], ty, value);
         }
     }
 
-    /// Declares a function that reaches itself as a constant of which the kernel knows the type and nothing more.
-    fn hide(&mut self, program: &core::Program, name: &str, ty: &core::Term) {
-        let core::Term::Fn(parameters, result) = ty else {
+    /// Declares a function that reaches itself as a constant of which the kernel knows the type and nothing more. The
+    /// witness is there to show that the type has a value.
+    fn hide(&mut self, program: &core::Program, name: &str, ty: &core::Term, witness: &core::Term) {
+        let core::Term::Fn(parameters, _) = ty else {
             unreachable!("a constant does not reach itself")
         };
         let ty = self.lower(program, ty);
-        let value = self.under(program, "lam", parameters, &witness(program, result));
-        let mut opaque = self.declaration(&kernel_name(name), ty, value);
+        let value = self.under(program, "lam", parameters, witness);
+        let mut opaque = self.declaration(&kernel_name(name), &[], ty, value);
         opaque["isUnsafe"] = json!(false);
         self.write(json!({"opaque": opaque}));
     }
@@ -186,23 +178,27 @@ impl Export {
             }
             core::Term::Match {
                 subject,
+                of,
                 arms,
+                rest,
                 result,
             } => {
-                let [result, subject] = [result, subject].map(|term| self.lower(program, term));
-                let [no, yes] = [false, true].map(|outcome| {
-                    let arm = self.lower(program, &arms[outcome as usize]);
-                    self.given(subject, outcome, arm)
-                });
-                self.apply("Volute.ite", &[Level::One], &[result, subject, yes, no])
+                let subject = self.lower(program, subject);
+                match **of {
+                    core::Term::Global(id) => {
+                        self.match_on(program, id, subject, arms, rest.as_deref(), result)
+                    }
+                    _ => self.if_else(program, subject, arms, result),
+                }
             }
-            core::Term::Make(id, fields) => {
+            core::Term::Make(id, case, fields) => {
                 let fields: Vec<TermNumber> = fields
                     .iter()
                     .map(|field| self.lower(program, field))
                     .collect();
-                let constructor = constructor_name(&program.definitions[id.0].name);
-                self.apply(&constructor, &[], &fields)
+                let name = kernel_name(&program.definitions[id.0].name);
+                let case = &program.cases(*id)[*case];
+                self.apply(&case_name(&name, case), &[], &fields)
             }
             core::Term::Field(id, subject, number) => {
                 let subject = self.lower(program, subject);
@@ -210,6 +206,50 @@ impl Export {
                 self.term(json!({"proj": {"idx": number, "struct": subject, "typeName": ty}}))
             }
         }
+    }
+
+    fn if_else(
+        &mut self,
+        program: &core::Program,
+        subject: TermNumber,
+        arms: &[Option<core::Term>],
+        result: &core::Term,
+    ) -> TermNumber {
+        let result = self.lower(program, result);
+        let [no, yes] = [false, true].map(|outcome| {
+            let arm = self.lower(program, arms[outcome as usize].as_ref().unwrap());
+            self.given(subject, outcome, arm)
+        });
+        self.apply("Volute.ite", &[Level::One], &[result, subject, yes, no])
+    }
+
+    /// The type's own `match` takes an arm for each case, so `rest` is made one that ignores the fields.
+    fn match_on(
+        &mut self,
+        program: &core::Program,
+        id: core::Id,
+        subject: TermNumber,
+        arms: &[Option<core::Term>],
+        rest: Option<&core::Term>,
+        result: &core::Term,
+    ) -> TermNumber {
+        let rest = rest.map(|rest| self.lower(program, rest));
+        let mut given = vec![self.lower(program, result)];
+        for (case, arm) in program.cases(id).iter().zip(arms) {
+            let fields = case.fields.iter().map(|field| field.ty.clone());
+            given.push(match arm {
+                Some(arm) => self.under(program, "lam", &fields.collect::<Vec<_>>(), arm),
+                None => {
+                    let taken: Vec<_> = [result.clone()].into_iter().chain(fields).collect();
+                    let first = core::Term::Local(case.fields.len());
+                    let ignoring = self.under(program, "lam", &taken, &first);
+                    self.term(json!({"app": {"fn": ignoring, "arg": rest.unwrap()}}))
+                }
+            });
+        }
+        given.push(subject);
+        let name = kernel_name(&program.definitions[id.0].name);
+        self.apply(&match_name(&name), &[Level::One], &given)
     }
 
     /// The kernel's functions take one argument, so there is a binder for each parameter, the last innermost.
@@ -252,7 +292,7 @@ impl Export {
 
 //
 // Types: a declaration is the types of a group, their cases, and their recursors, which the kernel makes too and
-// compares
+// compares. After it comes the function for each type that a `match` on it calls
 //
 
 impl Export {
@@ -273,6 +313,11 @@ impl Export {
             .map(|recursor| self.recursor_line(recursor, &all, &made))
             .collect();
         self.write(json!({"inductive": {"ctors": cases, "recs": recursors, "types": types}}));
+        for (data, made) in group.iter().zip(&made.matches) {
+            let level = self.name(LEVEL_PARAMETER);
+            let [ty, value] = [&made.ty, &made.value].map(|term| self.tree(term));
+            self.define(&match_name(&data.name), &[level], ty, value);
+        }
     }
 
     fn type_line(&mut self, data: &Data, all: &[u64], made: &Recursors) -> Value {
@@ -383,22 +428,28 @@ impl Export {
     }
 
     /// Of two definitions, the kernel unfolds the higher first. One is always higher than those it uses.
-    fn define(&mut self, name: &str, ty: TermNumber, value: TermNumber) {
+    fn define(&mut self, name: &str, levels: &[u64], ty: TermNumber, value: TermNumber) {
         self.height += 1;
-        let mut definition = self.declaration(name, ty, value);
+        let mut definition = self.declaration(name, levels, ty, value);
         definition["hints"] = json!({"regular": self.height});
         definition["safety"] = json!("safe");
         self.write(json!({"def": definition}));
     }
 
     fn prove(&mut self, name: &str, statement: TermNumber, proof: TermNumber) {
-        let theorem = self.declaration(name, statement, proof);
+        let theorem = self.declaration(name, &[], statement, proof);
         self.write(json!({"thm": theorem}));
     }
 
-    fn declaration(&mut self, name: &str, ty: TermNumber, value: TermNumber) -> Value {
+    fn declaration(
+        &mut self,
+        name: &str,
+        levels: &[u64],
+        ty: TermNumber,
+        value: TermNumber,
+    ) -> Value {
         let name = self.name(name);
-        json!({"all": [name], "levelParams": [], "name": name, "type": ty, "value": value})
+        json!({"all": [name], "levelParams": levels, "name": name, "type": ty, "value": value})
     }
 
     fn name(&mut self, name: &str) -> u64 {

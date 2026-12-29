@@ -1,0 +1,6 @@
+Unit := enum { Only };
+Meters := enum { Of {count: i32} };
+unit := Unit.Only;
+count (meters: Meters, unit: Unit) i32 :=
+  match (meters) { Meters.Of {count} => count + (match (unit) { Unit.Only => 1; }); };
+main () i32 := count(Meters.Of {count := 41}, unit);

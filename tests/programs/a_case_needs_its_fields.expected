@@ -1,0 +1,2 @@
+tests/programs/a_case_needs_its_fields.volute:2:26: error[missing-field]: `Shape.Circle` needs its field `radius`
+build exit 1

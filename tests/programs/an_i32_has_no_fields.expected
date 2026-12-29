@@ -1,2 +1,2 @@
-tests/programs/an_i32_has_no_fields.volute:1:27: error[unknown-field]: `i32` has no field `x`
+tests/programs/an_i32_has_no_fields.volute:1:25: error[type-mismatch]: `i32` is not a struct
 build exit 1

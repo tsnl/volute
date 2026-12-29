@@ -1,0 +1,2 @@
+Side := enum { Left, Right: i32 };
+main () i32 := 0;

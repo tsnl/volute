@@ -1,0 +1,7 @@
+Shape := enum { Circle {radius: i32}, Rect {width: i32, height: i32}, Empty };
+area (shape: Shape) i32 :=
+  match (shape)
+  { Shape.Circle {radius} => 3 * radius * radius;
+    Shape.Rect {width, height := h} => width * h;
+    _ => 0; };
+main () i32 := area(Shape.Rect {width := 6, height := 7});

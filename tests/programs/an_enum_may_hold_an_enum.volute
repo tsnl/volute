@@ -1,0 +1,16 @@
+Sign := enum { Plus, Minus };
+Digit := enum { None, Some {sign: Sign, value: i32} };
+Pair := enum { Neither, Both {one: Digit, other: Digit}, One {digit: Digit} };
+digit (it: Digit) i32 :=
+  match (it)
+  { Digit.None => 7;
+    Digit.Some {sign, value} => match (sign) { Sign.Plus => value; Sign.Minus => value + 1; }; };
+code (pair: Pair) i32 :=
+  match (pair)
+  { Pair.Neither => 6;
+    Pair.One {digit := it} => digit(it);
+    Pair.Both {one, other} => 10 * digit(one) + digit(other); };
+main () i32 :=
+  100 * code(Pair.Both {one := Digit.Some {sign := Sign.Minus, value := 3}, other := Digit.None})
+  + 10 * code(Pair.One {digit := Digit.Some {sign := Sign.Plus, value := 2}})
+  + code(Pair.Neither);

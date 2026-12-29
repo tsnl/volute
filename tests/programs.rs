@@ -65,6 +65,8 @@ fn transcript(source: &Path) -> String {
         .output()
         .unwrap();
     let (written, complaint) = (text(&ran.stdout), text(&ran.stderr));
+    let has_ended = complaint.is_empty() || complaint.starts_with(NOT_A_STATUS);
+    assert!(has_ended, "{}: {complaint}", source.display());
     let status = ran.status.code().unwrap();
     let export = fs::read_to_string(package.with_added_extension("ndjson")).unwrap();
     let ending = format!("{written}{complaint}exit {status}\n");
@@ -101,9 +103,12 @@ fn main_reaches_an_opaque_constant(export: &str) -> bool {
     names.contains(&main.unwrap())
 }
 
+/// What the runtime complains of. Any other complaint is Node's, of a program that did not end.
+const NOT_A_STATUS: &str = "main returned ";
+
 /// What `main` gave: the number that the runtime found was not an exit status, or else the status.
 fn result_of_main(status: i32, complaint: &str) -> i32 {
-    match complaint.strip_prefix("main returned ") {
+    match complaint.strip_prefix(NOT_A_STATUS) {
         Some(rest) => rest.split(',').next().unwrap().parse().unwrap(),
         None => status,
     }

@@ -27,8 +27,22 @@ fn agrees_only_with_the_number_that_main_gives() {
 fn agrees_with_neither_arm_of_an_if_in_the_place_of_the_other() {
     let export = export_of("main () i32 := if (1 < 2) 3 else 4;");
     assert_eq!(kernel::agrees(&export, 3), Ok(()));
-    let tampered = with_the_last_arguments_of_main_swapped(&export);
+    let tampered = with_two_arguments_of_main_swapped(&export, 2, 3);
     let refusal = Refusal::Declaration("user.main".to_string());
+    assert_eq!(kernel::agrees(&tampered, 4), Err(refusal));
+}
+
+#[test]
+fn agrees_only_with_each_arm_of_a_match_at_its_case() {
+    let export = export_of(
+        "Side := enum { Left, Right, Neither };
+        main () i32 := match (Side.Right) { Side.Left => 3; Side.Right => 4; Side.Neither => 5; };",
+    );
+    assert_eq!(kernel::agrees(&export, 4), Ok(()));
+    // The first argument is the type of the result.
+    let tampered = with_two_arguments_of_main_swapped(&export, 1, 2);
+    assert_eq!(kernel::agrees(&tampered, 3), Ok(()));
+    let refusal = Refusal::Declaration("user.main.result".to_string());
     assert_eq!(kernel::agrees(&tampered, 4), Err(refusal));
 }
 
@@ -37,7 +51,7 @@ fn agrees_only_with_the_order_of_a_calls_arguments() {
     let export =
         export_of("subtract (a: i32, b: i32) i32 := a - b; main () i32 := subtract(10, 3);");
     assert_eq!(kernel::agrees(&export, 7), Ok(()));
-    let tampered = with_the_last_arguments_of_main_swapped(&export);
+    let tampered = with_two_arguments_of_main_swapped(&export, 0, 1);
     assert_eq!(kernel::agrees(&tampered, -7), Ok(()));
     let refusal = Refusal::Declaration("user.main.result".to_string());
     assert_eq!(kernel::agrees(&tampered, 7), Err(refusal));
@@ -128,11 +142,10 @@ fn parsed(lines: &str) -> Vec<Value> {
         .collect()
 }
 
-fn with_the_last_arguments_of_main_swapped(export: &str) -> String {
+fn with_two_arguments_of_main_swapped(export: &str, first: usize, second: usize) -> String {
     let mut lines = parsed(export);
-    let [.., first, second] = calls_of_main(&lines)[..] else {
-        panic!("`main` is a call of fewer than two arguments")
-    };
+    let calls = calls_of_main(&lines);
+    let [first, second] = [calls[first], calls[second]];
     let argument = lines[first]["app"]["arg"].take();
     lines[first]["app"]["arg"] = lines[second]["app"]["arg"].take();
     lines[second]["app"]["arg"] = argument;

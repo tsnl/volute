@@ -1,0 +1,4 @@
+Never := enum {};
+Both := enum { One {never: Never}, Other {count: i32, never: Never} };
+spin (n: i32) Both := spin(n);
+main () i32 := 0;
