@@ -1,0 +1,9 @@
+Area (T: Type) Type := {area: Fn (it: T) i32};
+Square := {side: i32};
+impl area_square: Area(Square) := {area (it) := it.side * it.side};
+Box (T: Type) Type := {value: T};
+impl area_box {T: Type, a: Area(T)} Area(Box(T)) := {area (it) := 1 + a.area(it.value)};
+area_of (it: T) {T: Type, a: Area(T)} i32 := a.area(it);
+Strip := {length: i32};
+impl area_strip: Area(Strip) := {area (it) := it.length};
+main () i32 := area_of(Box {value := Square {side := 6}}) * 100 + area_of(Box {value := Strip {length := 4}});

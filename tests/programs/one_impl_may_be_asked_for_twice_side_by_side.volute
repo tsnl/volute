@@ -1,0 +1,8 @@
+Size (T: Type) Type := {size: Fn (T) i32};
+Box (T: Type) Type := {value: T};
+Pair (A: Type, B: Type) Type := {a: A, b: B};
+impl size_i32: Size(i32) := {size (it) := it};
+impl size_box {T: Type, s: Size(T)} Size(Box(T)) := {size (it) := s.size(it.value) + 1};
+impl size_pair {A: Type, B: Type, a: Size(A), b: Size(B)} Size(Pair(A, B)) := {size (it) := a.size(it.a) * 10 + b.size(it.b)};
+size (it: T) {T: Type, s: Size(T)} i32 := s.size(it);
+main () i32 := size(Pair {a := Box {value := 1}, b := Box {value := Box {value := 2}}});

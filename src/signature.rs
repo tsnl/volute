@@ -4,6 +4,7 @@ use crate::core::Term;
 use crate::report::Diagnostic;
 use crate::scope::Form;
 use crate::syntax::{Source, fields, kind};
+use crate::value::Value;
 
 //
 // Public API
@@ -26,6 +27,15 @@ impl Signature<'_> {
             true => Form::Run,
             false => Form::Value,
         }
+    }
+
+    /// Where each parameter of the round pack is among them all, in the order written.
+    pub fn round(&self) -> Vec<usize> {
+        let place = |number| {
+            let mut packs = self.parameters.iter().map(|(parameter, _)| parameter.pack);
+            packs.position(|pack| pack == Pack::Round(number))
+        };
+        (0..).map_while(place).collect()
     }
 
     pub fn taken(&self) -> Vec<Term> {
@@ -59,7 +69,15 @@ pub enum Pack {
     Inferred,
 }
 
-/// The parameters of a function, each after those that its type names, and else in the order written.
+/// The variables of a function's parameters, given the arguments of those before some parameter. Only a type is known.
+pub fn bound_types(arguments: &[Option<Value>]) -> impl Fn(usize) -> Value {
+    |index| {
+        let argument = arguments[arguments.len() - 1 - index].clone();
+        argument.expect("a type names only types")
+    }
+}
+
+/// The parameters of a function, or of an `impl`, each after those that its type names, and else in the order written.
 pub fn parameters<'s>(
     source: &Source<'s>,
     function: Node<'s>,

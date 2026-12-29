@@ -1,0 +1,5 @@
+Not := enum { Add {of: i32}, Rem };
+Add := {left: i32, right: Not};
+put (n: i32) i32 := n * 2;
+add_i32 (it: Add) i32 := match (it.right) { Not.Add {of} => it.left + of; _ => it.left; };
+main () i32 := put(add_i32(Add {left := 20, right := Not.Add {of := 1}})) + (if (1 != 2) 0 else 1);

@@ -1,0 +1,2 @@
+tests/programs/a_function_field_takes_what_its_type_says.volute:3:46: error[type-mismatch]: `i32` is not of type `Square`
+build exit 1

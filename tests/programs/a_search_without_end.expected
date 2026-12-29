@@ -1,0 +1,2 @@
+tests/programs/a_search_without_end.volute:5:16: error[endless-search]: the search has no end: for `Area(i32)`, `area_any` asks for `Area(Box(i32))`, and so on
+build exit 1

@@ -1,0 +1,2 @@
+Say (T: Type) Type := {say: Fn (T) [IO] unit};
+main () i32 := 0;

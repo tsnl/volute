@@ -1,0 +1,2 @@
+tests/programs/an_instance_is_not_chosen_while_the_program_runs_yet.volute:6:39: error[not-yet]: the compiler does not handle this `if_expr` yet
+build exit 1

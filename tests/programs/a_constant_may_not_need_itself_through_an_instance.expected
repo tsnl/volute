@@ -1,0 +1,2 @@
+tests/programs/a_constant_may_not_need_itself_through_an_instance.volute:5:15: error[definition-cycle]: `start` needs itself, in a cycle with `area_square`
+build exit 1

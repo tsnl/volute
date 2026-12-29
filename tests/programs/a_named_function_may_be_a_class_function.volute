@@ -1,0 +1,13 @@
+Point := {x: i32, y: i32};
+Pair (A: Type, B: Type) Type := {first: A, second: B};
+point_eq (a: Point, b: Point) bool := a.x == b.x and a.y == b.y;
+pair_eq (a: Pair(A, B), b: Pair(A, B)) {A: Type, B: Type, first: Eq(A), second: Eq(B)} bool :=
+  a.first == b.first and second.eq(a.second, b.second);
+impl eq_point: Eq(Point) := {eq := point_eq};
+impl eq_pair {A: Type, B: Type, a: Eq(A), b: Eq(B)} Eq(Pair(A, B)) := {eq := pair_eq};
+main () i32 := (
+  p := Point {x := 1, y := 2};
+  one := Pair {first := p, second := 5};
+  other := Pair {first := p, second := 6};
+  if (one == one and one != other) 42 else 0
+);

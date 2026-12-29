@@ -1,0 +1,2 @@
+tests/programs/the_type_of_a_result_does_not_make_an_operator_the_programs.volute:2:13: error[foreign-impl]: `Mul(i32, i32, Point)` is the prelude's to give, since its class is, and the types it is for
+build exit 1

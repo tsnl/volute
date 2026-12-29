@@ -31,6 +31,12 @@ fn one_copy_is_made_for_each_type() {
     assert_eq!(copies("if (identity(true)) identity(1) else 0"), 2);
 }
 
+#[test]
+fn an_operator_on_numbers_is_an_instruction_and_no_function() {
+    let program = specialized("main () i32 := if (1 + 2 * 3 != 7) 1 else 0;");
+    assert_eq!(program.functions.len(), 1);
+}
+
 fn specialized(program: &str) -> Program {
     let source = syntax::parse(Path::new("main.volute"), program).unwrap();
     specialize::specialize(&elab::elaborate(&source).unwrap()).unwrap()

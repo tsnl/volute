@@ -67,18 +67,27 @@ surveys it). The elaborator holds types as values, and reads them back where cor
 counts a variable from the outermost binder and not from where it stands, so it stays the same under more binders, and
 only `read_back` has to know how many there are.
 
+What is known while compiling is not only types. A function may also take a struct of functions, an *instance*, whose
+type is a *typeclass*. Stop 4 says how one is found. Its value is the `impl` that made it, with what that `impl` was
+given.
+
 [src/primitives.rs](src/primitives.rs) is the table of what no program can define. Each row says one operation twice: as
-a constant of the kernel's, and as instructions.
+a constant of the kernel's, and as instructions. Only [prelude.volute](prelude.volute) names a row, in an `extern` from
+`"volute"`, which also says its type.
 
 ## 4. Filling in what was left out
 
-The elaborator is five files, each of which uses only those before it. [src/scope.rs](src/scope.rs) holds the variables
+The elaborator is eight files, each of which uses only those before it. [src/scope.rs](src/scope.rs) holds the variables
 in scope, and what is bound in front of a term. [src/signature.rs](src/signature.rs) is what a call needs to know of a
 function, and puts its parameters in the order that core binds them in. [src/unify.rs](src/unify.rs) finds the types that
 a program leaves out. [src/known.rs](src/known.rs) says what is known of the program so far: its names, its signatures,
-its types and their cases. It is asked and never elaborates, so it can be read first.
+its types and their cases. It is asked and never elaborates, so it can be read first. [src/search.rs](src/search.rs)
+finds instances.
 
-[src/elab.rs](src/elab.rs) goes through the tree. `infer` finds the type of an expression, and `check` is told the type to
+[src/fill.rs](src/fill.rs) writes what a call leaves out, an operator's instance too. It is given the arguments
+elaborated already.
+
+[src/walk.rs](src/walk.rs) goes through the tree. [src/elab.rs](src/elab.rs) begins it, with every signature. `infer` finds the type of an expression, and `check` is told the type to
 expect, which goes down to the expression that gives the value. Going between the two is bidirectional typing
 (Dunfield and Krishnaswami, "Bidirectional typing", 2021).
 
@@ -112,6 +121,8 @@ A call is worked out in this order:
    `{x := 1, y := 2}` cannot be read before its type is known. If that is still an unknown, it waits until the others
    are done. It is computed in its turn all the same: its place is kept, as a variable whose value comes later.
 
+4. Each instance that the call leaves out is searched for by its type.
+
 A construction is worked out in the same way, with its fields for arguments: so `Option.Some {value := 42}` is an
 `Option(i32)`, though it names only `Option`. An unknown may stay open when its own call is done, as that of
 `Option.None` does in `or_else(Option.None, 0)`, until the `0`. What a statement leaves out, the statement has to say:
@@ -132,8 +143,31 @@ does. A case of an enum is made in the same way.
 The arms of a `match` are laid against the cases one after another. An arm that finds its case taken can never run, and
 a case that is left when the arms end has none: both are errors, found where the match is put together.
 
-[prelude.volute](prelude.volute) is elaborated before every program, whose names it adds to. So far it is one line,
-which says that `put` is a function of the host's.
+How does a generic function add two values, when it does not know their type? It asks for the function that does.
+
+- A **typeclass** is a struct whose fields are functions, for some type: `Area (T: Type) Type := {area: Fn (it: T) i32};`.
+- An **instance** is a value of that struct, and `impl area_square: Area(Square) := {area (it) := it.side * it.side};`
+  makes one and offers it to search. A function asks for one in its inferred pack, as
+  `twice (it: T) {T: Type, a: Area(T)} i32` does, and calls `a.area(it)`.
+- **Search** finds the instance that a call leaves out, by its type alone. The instances that the calling function itself
+  asks for come first. After them comes every `impl`, of which exactly one must fit. Where a type is still unknown, all
+  of them are asked together and one alone must fit, so that nothing is settled by the order that they stand in.
+
+So overloading needs nothing new of functions or of types: an instance is one more argument, which the compiler writes
+(Wadler and Blott, "How to make ad-hoc polymorphism less ad hoc", 1989). An `impl` may ask for instances in turn. With
+`impl area_box {T: Type, a: Area(T)} Area(Box(T))`, a box of anything that has an area has one, and to find
+`Area(Box(Square))` is to find `Area(Square)` first. An `impl` is chosen by the type that it gives and never given up: if
+what it asks for is not there, that is the error. A search that comes back to an `impl` before it is done must come back
+for a smaller type, or else it might never end, which is the error `endless-search`.
+
+An operator is a call of such a function. `a + b` is `add` of the instance that search finds for `Add(A, B, _)`, where `A`
+and `B` are the types of the two sides, and the instance says the type of the result. [prelude.volute](prelude.volute),
+which is elaborated before every program, has the classes of all operators and their instances for `i32` and `bool`. A
+program adds its own: `impl scale: Mul(Point, i32, Point)`. Only `and`, `or` and `if` are the compiler's, since they do
+not compute both sides.
+
+No function is there when a program runs yet, so an instance is only made in an `impl` and only named where one is asked
+for. Search is not trusted: what it found stands in core as an argument, whose type the kernel checks.
 
 A form that the compiler does not handle yet is the diagnostic `not-yet`.
 
@@ -197,14 +231,15 @@ of `or_else` once, for every `T`, and that each call has the types that the elab
 
 To the kernel an enum is an *inductive type*: each case is a function from its fields to the enum. A struct is one of a
 single case, and the kernel can take a field out again. One with parameters is declared once, and each of its cases
-takes
-the type's arguments before the fields. An inductive type is declared with its *recursor*, the one
-function on it that the kernel knows how to compute, and all others are made of it. A recursor takes an arm for each
-case. For a list these are what to give for the empty one, and what to give for a longer one from its head, its tail,
-and what the recursor gave for the tail. It is recursion on the parts of a value, which always ends, and proof by
-induction is the same function giving a proof. Dybjer worked out what the recursor of any such type is ("Inductive
-families", 1994). The kernel works it out as well, and compares. It wants the recursor sent so that an export says
-everything that a proof may use.
+takes the type's arguments before the fields. A typeclass is a struct like any other there, an `impl` is a function
+from what it asks for to that struct, and what search found is an argument. An extern of `"volute"` is a definition:
+its type is what the prelude says, and its value the constant of the base in its row, so the kernel compares the two.
+An inductive type is declared with its *recursor*, the one function on it that the kernel knows how to compute, and all
+others are made of it. A recursor takes an arm for each case. For a list these are what to give for the empty one, and
+what to give for a longer one from its head, its tail, and what the recursor gave for the tail. It is recursion on the
+parts of a value, which always ends, and proof by induction is the same function giving a proof. Dybjer worked out what
+the recursor of any such type is ("Inductive families", 1994). The kernel works it out as well, and compares. It wants
+the recursor sent so that an export says everything that a proof may use.
 
 [src/recursor.rs](src/recursor.rs) makes recursors, for more types than a program can write yet: holding themselves or
 each other, or held in a container. Beside each it makes the function that a `match` calls, which
@@ -214,7 +249,7 @@ each arm what it made of the parts, and writing that function once keeps both ou
 
 [tests/kernel.rs](tests/kernel.rs) shows the kernel refusing a wrong type, and the arms of an `if` or a `match`, or the
 arguments of a call, in each other's place, a call at another type than its argument's, and what one step gives where
-another's result is wanted. It refuses a step
+another's result is wanted. It refuses one instance in another's place, where what they give differs. It refuses a step
 as the value of a pure definition, and to say what a function that reaches itself gives.
 
 ## 7. What a running program needs
@@ -252,7 +287,13 @@ its type arguments, when a call first asks for that choice, beginning with the c
 table before its body is lowered, so one that calls itself at the same types finds itself there. In the copy each `T` is
 a type like any other, and no parameter is left of it. This is monomorphization. A function that calls itself at a type
 made of its own `T` would be copied without end, which the kernel does not mind and the machine would. So it is the
-error `endless-copies` when a function is copied more than eight times in one chain of calls.
+error `endless-copies` when a function is copied more than eight times in one chain of calls, for types that do not
+shrink. A comparison of a pair in a pair may go as deep as the type does.
+
+An instance is known while compiling too, so a function is copied for each instance as for each type. In a copy `a` is an
+`impl`, and `a.area(it)` calls the function that the `impl` holds, directly. `held` finds it. Where that function only
+passes on what it takes, as `{add := i32_add}` does, `held` gives the one that it calls: so `1 + 2` is one instruction, as
+if there were no classes.
 
 ## 8. Bytes
 
@@ -283,7 +324,10 @@ in [every_case_is_made_and_matched](tests/programs/every_case_is_made_and_matche
 [a_type_function_makes_a_type_for_each_argument](tests/programs/a_type_function_makes_a_type_for_each_argument.volute),
 and a function that does in
 [a_type_is_inferred_from_an_argument](tests/programs/a_type_is_inferred_from_an_argument.volute).
-A loop is
+An instance is found in
+[an_instance_is_found_by_its_result_type](tests/programs/an_instance_is_found_by_its_result_type.volute), and a program
+has its own `+` in
+[an_operator_is_its_classes_function](tests/programs/an_operator_is_its_classes_function.volute). A loop is
 [a_function_calls_itself_in_the_arm_of_an_if](tests/programs/a_function_calls_itself_in_the_arm_of_an_if.volute). Then
 [quotients](tests/programs/at_the_edges_of_i32/quotients.volute), which divides every pair of the numbers where an `i32`
 goes wrong. The order of steps is in

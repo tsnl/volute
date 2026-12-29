@@ -4,10 +4,10 @@ use std::ptr;
 use tree_sitter::Node;
 
 use crate::core::{BUILTIN_TYPES, Builtin, Definition, Definitions, Id, Term, What};
-use crate::eval::{bound, evaluate, fields as field_types, type_name};
+use crate::eval::{bound, evaluate, fields as field_types, read_back_each, type_name};
 use crate::report::Diagnostic;
 use crate::scope::Scope;
-use crate::signature::Signature;
+use crate::signature::{Parameter, Signature};
 use crate::syntax::{Source, field, fields, kind};
 use crate::unify::Unknown;
 use crate::value::Value;
@@ -21,10 +21,12 @@ pub struct Known<'s> {
     /// The file of what is being elaborated.
     pub source: &'s Source<'s>,
     pub bindings: Vec<Binding<'s>>,
-    ids: HashMap<&'s str, Id>,
+    of_the_prelude: HashMap<&'s str, Id>,
+    of_the_program: HashMap<&'s str, Id>,
     /// The nodes of the syntax tree that are a step or have one in them.
     with_steps: HashSet<usize>,
-    pub signatures: HashMap<&'s str, Signature<'s>>,
+    /// Those of functions and `impl`s, each at the index of its binding.
+    pub signatures: Vec<Option<Signature<'s>>>,
     /// Each at the index of its binding, once it is elaborated.
     pub definitions: Vec<Option<Definition>>,
 }
@@ -37,14 +39,17 @@ pub struct Binding<'s> {
 }
 
 impl<'s> Known<'s> {
-    /// The program's definitions come after the prelude's, whose names it uses as its own.
+    /// The program's definitions come after the prelude's.
     pub fn before_any(prelude: &'s Source<'s>, source: &'s Source<'s>) -> Result<Self, Diagnostic> {
-        let bindings = [bindings(prelude)?, bindings(source)?].concat();
+        let own = bindings(prelude)?;
+        let count = own.len();
+        let bindings = [own, bindings(source)?].concat();
         let mut known = Known {
             source,
-            ids: by_name(&bindings)?,
+            of_the_prelude: by_name(&bindings[..count], 0)?,
+            of_the_program: by_name(&bindings[count..], count)?,
             with_steps: HashSet::new(),
-            signatures: HashMap::new(),
+            signatures: bindings.iter().map(|_| None).collect(),
             definitions: bindings.iter().map(|_| None).collect(),
             bindings,
         };
@@ -57,12 +62,12 @@ impl<'s> Known<'s> {
     }
 
     pub fn main(&self) -> Result<Id, Diagnostic> {
-        let Some(signature) = self.signatures.get("main") else {
+        let main = self.named("main").filter(|id| !self.is_impl(*id));
+        let Some((main, signature)) = main.and_then(|id| Some((id, self.signature(id)?))) else {
             let message = "no function `main` is defined".to_string();
             let file = self.source.tree.root_node();
             return Err(self.source.report("missing-main", file, message));
         };
-        let main = self.ids["main"];
         let function = function_type(self.binding(main)).unwrap();
         let mut packs = ["round", "inferred"]
             .iter()
@@ -89,18 +94,21 @@ fn bindings<'s>(source: &'s Source<'s>) -> Result<Vec<Binding<'s>>, Diagnostic> 
     let file = source.tree.root_node();
     let (import, items) = (file.child_by_field_name("import"), fields(file, "item"));
     let items = items.into_iter().map(|node| Binding { source, node });
-    let other = items.clone().find(|it| it.node.kind() != kind::BINDING);
-    match import.or(other.map(|it| it.node)) {
+    match import {
         Some(unsupported) => Err(source.not_yet(unsupported)),
         None => Ok(items.collect()),
     }
 }
 
-fn by_name<'s>(bindings: &[Binding<'s>]) -> Result<HashMap<&'s str, Id>, Diagnostic> {
+/// The first of these has the number `first`.
+fn by_name<'s>(bindings: &[Binding<'s>], first: usize) -> Result<HashMap<&'s str, Id>, Diagnostic> {
     let mut named = HashMap::new();
     for (index, Binding { source, node }) in bindings.iter().enumerate() {
         let name = field(*node, "name");
-        if named.insert(source.text_of(name), Id(index)).is_some() {
+        if named
+            .insert(source.text_of(name), Id(first + index))
+            .is_some()
+        {
             return Err(source.duplicate(name));
         }
     }
@@ -108,13 +116,24 @@ fn by_name<'s>(bindings: &[Binding<'s>]) -> Result<HashMap<&'s str, Id>, Diagnos
 }
 
 impl<'s> Known<'s> {
-    /// The definition of this name. The prelude's are seen from every file, and a program's from its own.
+    /// The definition of this name. A program's hides the prelude's, except from the prelude.
     pub fn named(&self, name: &str) -> Option<Id> {
-        let id = self.ids.get(name)?;
-        let prelude = self.bindings[0].source;
-        let mut seen = [prelude, self.source].into_iter();
-        let is_seen = seen.any(|source| ptr::eq(source, self.bindings[id.0].source));
-        is_seen.then_some(*id)
+        let is_prelude = ptr::eq(self.source, self.bindings[0].source);
+        let own = self.of_the_program.get(name).filter(|_| !is_prelude);
+        own.or(self.of_the_prelude.get(name)).copied()
+    }
+
+    /// The class of an operator is the prelude's, whatever a program names so.
+    pub fn class(&self, name: &str) -> Id {
+        self.of_the_prelude[name]
+    }
+
+    pub fn signature(&self, id: Id) -> Option<&Signature<'s>> {
+        self.signatures[id.0].as_ref()
+    }
+
+    pub fn is_of_the_prelude(&self, id: Id) -> bool {
+        ptr::eq(self.bindings[0].source, self.bindings[id.0].source)
     }
 
     pub fn name_of(&self, id: Id) -> &'s str {
@@ -126,8 +145,25 @@ impl<'s> Known<'s> {
         self.bindings[id.0].node
     }
 
+    /// What a construction makes in an `impl` is functions, so it needs none of their results.
     pub fn is_constant(&self, id: Id) -> bool {
-        function_type(self.binding(id)).is_none() && self.data(id).is_none()
+        let is_made = [kind::RECORD, kind::CONSTRUCTION].contains(&self.value(id).kind());
+        let is_known = self.is_impl(id) && is_made;
+        function_type(self.binding(id)).is_none() && self.data(id).is_none() && !is_known
+    }
+
+    pub fn is_impl(&self, id: Id) -> bool {
+        self.binding(id).kind() == kind::IMPL
+    }
+
+    pub fn impls(&self) -> impl Iterator<Item = Id> {
+        (0..self.bindings.len())
+            .map(Id)
+            .filter(|id| self.is_impl(*id))
+    }
+
+    pub fn value(&self, id: Id) -> Node<'s> {
+        field(self.binding(id), "value")
     }
 }
 
@@ -181,7 +217,7 @@ pub fn builtin_type(name: &str) -> Option<Builtin> {
 impl<'s> Known<'s> {
     /// The struct or the enum that this defines. Where it has parameters it is the body of a function.
     pub fn data(&self, id: Id) -> Option<Node<'s>> {
-        let value = field(self.binding(id), "value");
+        let value = self.value(id);
         let body = value.child_by_field_name("body");
         let value = body.filter(|_| self.gives_a_type(id)).unwrap_or(value);
         [kind::STRUCT, kind::ENUM]
@@ -196,7 +232,7 @@ impl<'s> Known<'s> {
     }
 
     pub fn is_type_of_types(&self, source: &Source, node: Node) -> bool {
-        source.text_of(node) == "Type" && !self.ids.contains_key("Type")
+        source.text_of(node) == "Type" && self.named("Type").is_none()
     }
 }
 
@@ -216,6 +252,39 @@ impl Definitions for Known<'_> {
 }
 
 impl<'s> Known<'s> {
+    /// Whether the type is a typeclass at types of values that run.
+    pub fn is_instance_type(&self, ty: &Value) -> bool {
+        match ty {
+            Value::Data(id, arguments) => {
+                let is_struct = self.data(*id).is_some_and(|it| it.kind() == kind::STRUCT);
+                is_struct
+                    && self.is_class(*id)
+                    && !arguments.iter().any(|it| self.holds_a_function(it))
+            }
+            _ => false,
+        }
+    }
+
+    /// A module may give an instance of its own class, or of any at a type of its own. The type of an operator's result
+    /// does not count, so that no program says what `n * 2` is for numbers.
+    pub fn may_give(&self, id: Id, class: &Value) -> bool {
+        let is_own = |id: Id| !self.is_of_the_prelude(id);
+        let names_its_own = |ty: &Value| matches!(ty, Value::Data(id, _) if is_own(*id));
+        let (class, arguments) = class.data();
+        let mut operands = arguments.iter().take(2);
+        !is_own(id) || is_own(class) || operands.any(|ty| ty.any(&names_its_own))
+    }
+
+    /// Whether a value of this type would have a function in it, which nothing can hold when the program runs. A field
+    /// is a function itself or holds none, so this need not look further than the type and its arguments.
+    pub fn holds_a_function(&self, ty: &Value) -> bool {
+        ty.any(&|part| match part {
+            Value::Fn(..) => true,
+            Value::Data(id, _) => self.is_class(*id),
+            _ => false,
+        })
+    }
+
     /// The number of the case that this node names.
     pub fn case(&self, id: Id, name: Node) -> Result<usize, Diagnostic> {
         let text = self.source.text_of(name);
@@ -260,8 +329,9 @@ impl<'s> Known<'s> {
         }
     }
 
-    /// A value of the type: a variable in scope, or else of the first case whose fields all have one.
-    pub fn witness(&self, ty: &Value, scope: &Scope) -> Option<Term> {
+    /// A value of the type: a variable in scope, or else a function that gives one, or one of the first case whose
+    /// fields all have one.
+    pub fn witness(&self, ty: &Value, scope: &mut Scope) -> Option<Term> {
         if let Some(variable) = scope.nearest(ty) {
             return Some(variable.term);
         }
@@ -274,13 +344,22 @@ impl<'s> Known<'s> {
                 let mut cases = 0..self.cases(*id).len();
                 cases.find_map(|case| {
                     let fields = field_types(self, ty, case);
-                    let fields = fields.iter().map(|field| self.witness(field, scope));
                     let of = Box::new(scope.read_back(ty));
+                    let fields = fields.iter().map(|field| self.witness(field, scope));
                     Some(Term::Make(of, case, fields.collect::<Option<_>>()?))
                 })
             }
+            Value::Fn(taken, result) => {
+                let outside = scope.variables.len();
+                let types = read_back_each(taken, outside);
+                let taken = taken.iter().map(|ty| Some(("_", ty.clone())));
+                scope.variables.extend(taken);
+                let result = self.witness(result, scope);
+                scope.variables.truncate(outside);
+                Some(Term::Lambda(types, Box::new(result?)))
+            }
             Value::Variable(..) => None,
-            Value::Type | Value::Unknown(_) | Value::Builtin(Builtin::Io) => {
+            Value::Type | Value::Instance(..) | Value::Unknown(_) | Value::Builtin(Builtin::Io) => {
                 unreachable!("no function gives this")
             }
         }
@@ -300,6 +379,67 @@ impl<'s> Known<'s> {
             _ => format!("`{written}` is not of type `{expected}`"),
         };
         self.source.report("type-mismatch", node, message)
+    }
+
+    /// No value of the running program has a function in it yet.
+    pub fn runs(&self, node: Node, ty: &Value) -> Result<(), Diagnostic> {
+        match self.holds_a_function(ty) {
+            true => Err(self.source.not_yet(node)),
+            false => Ok(()),
+        }
+    }
+
+    /// `id` is `argument-count` or `parameter-count`.
+    pub fn count(
+        &self,
+        id: &'static str,
+        node: Node,
+        function: Node,
+        wanted: usize,
+        count: usize,
+    ) -> Result<(), Diagnostic> {
+        if count == wanted {
+            return Ok(());
+        }
+        let (name, what) = (
+            self.source.text_of(function),
+            &id[..id.len() - "-count".len()],
+        );
+        let message = format!("the number of {what}s of `{name}` is {wanted}, not {count}");
+        Err(self.source.report(id, node, message))
+    }
+
+    pub fn not_a_class(&self, stated: Node, ty: &Value) -> Diagnostic {
+        let message = format!("`{}` is not a typeclass", type_name(self, ty));
+        self.source.report("type-mismatch", stated, message)
+    }
+
+    pub fn foreign_impl(&self, stated: Node, class: &Value) -> Diagnostic {
+        let message = format!(
+            "`{}` is the prelude's to give, since its class is, and the types it is for",
+            type_name(self, class)
+        );
+        self.source.report("foreign-impl", stated, message)
+    }
+
+    pub fn not_in_the_result(&self, parameter: &Parameter, id: Id) -> Diagnostic {
+        let (name, of) = (parameter.name, self.name_of(id));
+        let message = format!("no use of `{of}` says what `{name}` is, which its type leaves out");
+        self.source.report("cannot-infer", parameter.node, message)
+    }
+
+    /// `class` is what an instance would have to be, of an operator's class.
+    pub fn no_operator(&self, node: Node, class: &Value) -> Diagnostic {
+        let symbol = self.source.text_of(field(node, "operator"));
+        let (_, arguments) = class.data();
+        let operands = arguments.iter().take(2);
+        let mut operands: Vec<_> = operands
+            .map(|ty| format!("`{}`", type_name(self, ty)))
+            .collect();
+        operands.dedup();
+        let (operands, class) = (operands.join(" and "), type_name(self, class));
+        let message = format!("`{symbol}` does not take {operands}: no `impl` gives `{class}`");
+        self.source.report("no-instance", node, message)
     }
 
     pub fn cannot_infer(&self, node: Node) -> Diagnostic {
@@ -360,7 +500,8 @@ impl<'s> Known<'s> {
     pub fn may_be_empty(&self, id: Id, result: &Value) -> Diagnostic {
         let (name, ty) = (self.name_of(id), type_name(self, result));
         let message = format!("nothing says that `{name}` ends, and `{ty}` has no value");
-        let node = field(field(self.binding(id), "value"), "result");
+        let result = self.value(id).child_by_field_name("result");
+        let node = result.unwrap_or_else(|| field(self.binding(id), "type"));
         self.source.report("may-be-empty", node, message)
     }
 

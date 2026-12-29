@@ -1,0 +1,2 @@
+tests/programs/a_function_is_not_a_parameter_yet.volute:1:11: error[not-yet]: the compiler does not handle this `fn_expr` yet
+build exit 1

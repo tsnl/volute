@@ -1,0 +1,2 @@
+main returned 3705, which is not an exit status
+exit 1

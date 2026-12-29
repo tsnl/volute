@@ -1,0 +1,2 @@
+tests/programs/nothing_chooses_between_two_results.volute:6:8: error[cannot-infer]: nothing says what `the result` is in `p * p`
+build exit 1

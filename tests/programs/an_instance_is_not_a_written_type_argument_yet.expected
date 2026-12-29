@@ -1,0 +1,2 @@
+tests/programs/an_instance_is_not_a_written_type_argument_yet.volute:5:23: error[not-yet]: the compiler does not handle this `call_expr` yet
+build exit 1

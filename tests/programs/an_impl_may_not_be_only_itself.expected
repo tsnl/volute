@@ -1,0 +1,2 @@
+tests/programs/an_impl_may_not_be_only_itself.volute:3:35: error[definition-cycle]: `area_square` needs itself
+build exit 1

@@ -1,0 +1,8 @@
+Option (T: Type) Type := enum { None, Some {value: T} };
+Number := {value: i32};
+impl ascending: Ord(Number) := {lt (a, b) := a.value < b.value, le (a, b) := a.value <= b.value};
+Order (T: Type) Type := {before: Fn (T, T) bool};
+impl descending: Order(i32) := {before (a, b) := a > b};
+impl by_last_digit: Order(i32) := {before (a, b) := a % 10 < b % 10};
+first_of (a: T, b: T, order: Order(T)) {T: Type} T := if (order.before(b, a)) b else a;
+main () i32 := first_of(12, 29, descending) * 100 + first_of(12, 29, by_last_digit);

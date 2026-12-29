@@ -1,0 +1,2 @@
+tests/programs/an_instance_is_not_a_field_yet.volute:4:15: error[not-yet]: the compiler does not handle this `call_expr` yet
+build exit 1

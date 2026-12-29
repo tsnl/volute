@@ -1,0 +1,6 @@
+Size (T: Type) Type := {size: Fn (T) i32};
+Area (T: Type) Type := {area: Fn (T) i32};
+impl by_area {T: Type, a: Area(T)} Size(T) := {size (it) := a.area(it)};
+impl by_size {T: Type, s: Size(T)} Area(T) := {area (it) := s.size(it)};
+size (it: T) {T: Type, s: Size(T)} i32 := s.size(it);
+main () i32 := size(3);

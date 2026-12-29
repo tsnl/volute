@@ -1,0 +1,2 @@
+tests/programs/an_instance_is_not_a_local_yet.volute:4:22: error[not-yet]: the compiler does not handle this `name_expr` yet
+build exit 1

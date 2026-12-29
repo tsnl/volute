@@ -1,0 +1,5 @@
+Area (T: Type) Type := {area: Fn (it: T) i32};
+Square := {side: i32};
+impl area_square: Area(Square) := {area (it) := it.side * it.side};
+second (A: Type, a: A, b: i32) i32 := b;
+main () i32 := second(Area(Square), area_square, 42);

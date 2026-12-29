@@ -2,6 +2,7 @@ use tree_sitter::Node;
 
 use crate::core::Term;
 use crate::eval::read_back;
+use crate::signature::{Parameter, Signature};
 use crate::value::Value;
 
 //
@@ -10,7 +11,11 @@ use crate::value::Value;
 
 /// The types that the program leaves out. Each is found by comparing a type that it is part of with another.
 #[derive(Default)]
-pub struct Unknowns<'s>(Vec<Unknown<'s>>);
+pub struct Unknowns<'s> {
+    all: Vec<Unknown<'s>>,
+    /// Those that have a solution, in the order they were solved in.
+    solved: Vec<usize>,
+}
 
 pub struct Unknown<'s> {
     /// The parameter that it is the argument for, and what leaves it out.
@@ -21,21 +26,49 @@ pub struct Unknown<'s> {
 
 impl<'s> Unknowns<'s> {
     pub fn add(&mut self, parameter: &'s str, node: Node<'s>) -> Value {
-        self.0.push(Unknown {
+        self.all.push(Unknown {
             parameter,
             node,
             solution: None,
         });
-        Value::Unknown(self.0.len() - 1)
+        Value::Unknown(self.all.len() - 1)
+    }
+
+    /// The arguments of a call for the parameters that are types, each unknown.
+    pub fn of(&mut self, signature: &Signature<'s>, call: Node<'s>) -> Vec<Option<Value>> {
+        let parameters = signature.parameters.iter();
+        let argument = |(parameter, ty): &(Parameter<'s>, Term)| {
+            (*ty == Term::Type).then(|| self.add(parameter.name, call))
+        };
+        parameters.map(argument).collect()
     }
 
     pub fn count(&self) -> usize {
-        self.0.len()
+        self.all.len()
     }
 
     /// The first of those added since there were this many that nothing has solved.
     pub fn unsolved(&self, since: usize) -> Option<&Unknown<'s>> {
-        self.0[since..].iter().find(|it| it.solution.is_none())
+        self.all[since..].iter().find(|it| it.solution.is_none())
+    }
+
+    /// The first in the type that nothing has solved.
+    pub fn unsolved_in(&self, ty: &Value) -> Option<&Unknown<'s>> {
+        let ty = self.solved(ty);
+        let number = (0..self.all.len()).find(|number| holds(&ty, *number));
+        number.map(|number| &self.all[number])
+    }
+
+    /// Whether the two could be one type. This solves nothing, and forgets the unknowns added since there were this
+    /// many.
+    pub fn could_unify(&mut self, one: &Value, other: &Value, count: usize) -> bool {
+        let solved = self.solved.len();
+        let answer = self.unify(one, other);
+        for number in self.solved.drain(solved..) {
+            self.all[number].solution = None;
+        }
+        self.all.truncate(count);
+        answer
     }
 
     /// Whether the two can be one type, which solves the unknowns that must be something for it.
@@ -48,25 +81,39 @@ impl<'s> Unknowns<'s> {
             }
             (Value::Unknown(number), ty) | (ty, Value::Unknown(number)) => self.solve(number, ty),
             (Value::Data(one, ones), Value::Data(other, others)) => {
-                let mut pairs = ones.iter().zip(&others);
-                one == other && pairs.all(|(one, other)| self.unify(one, other))
+                one == other && self.unify_all(&ones, &others)
+            }
+            (Value::Fn(ones, one), Value::Fn(others, other)) => {
+                ones.len() == others.len()
+                    && self.unify_all(&ones, &others)
+                    && self.unify(&one, &other)
             }
             (one, other) => one == other,
         }
     }
 
+    fn unify_all(&mut self, ones: &[Value], others: &[Value]) -> bool {
+        let mut pairs = ones.iter().zip(others);
+        pairs.all(|(one, other)| self.unify(one, other))
+    }
+
     /// The type with each unknown in it that is solved replaced by what it is.
     pub fn solved(&self, ty: &Value) -> Value {
         match ty {
-            Value::Unknown(number) => match &self.0[*number].solution {
+            Value::Unknown(number) => match &self.all[*number].solution {
                 Some(solution) => self.solved(solution),
                 None => ty.clone(),
             },
-            Value::Data(id, arguments) => {
-                Value::Data(*id, arguments.iter().map(|it| self.solved(it)).collect())
+            Value::Data(id, arguments) => Value::Data(*id, self.solved_each(arguments)),
+            Value::Fn(taken, result) => {
+                Value::Fn(self.solved_each(taken), Box::new(self.solved(result)))
             }
             _ => ty.clone(),
         }
+    }
+
+    fn solved_each(&self, types: &[Value]) -> Vec<Value> {
+        types.iter().map(|it| self.solved(it)).collect()
     }
 
     /// Writes the solutions into a term, where each of its unknowns is solved.
@@ -75,7 +122,10 @@ impl<'s> Unknowns<'s> {
             Term::Unknown { number, depth } => {
                 *term = read_back(&self.solved(&Value::Unknown(*number)), *depth);
             }
-            Term::Operate(_, parts) | Term::Call(_, parts) => self.fill_all(parts),
+            Term::Call(part, parts) | Term::Lambda(parts, part) | Term::Fn(parts, part) => {
+                self.fill(part);
+                self.fill_all(parts);
+            }
             Term::Make(of, _, fields) => {
                 self.fill(of);
                 self.fill_all(fields);
@@ -110,9 +160,7 @@ impl<'s> Unknowns<'s> {
             | Term::Bool(_)
             | Term::Text(_)
             | Term::Unit => {}
-            Term::Fn(..) | Term::Lambda(..) | Term::SomeRun(_) => {
-                unreachable!("only a definition is one, and it states its types")
-            }
+            Term::SomeRun(_) => unreachable!("only a witness is one"),
         }
     }
 
@@ -128,7 +176,8 @@ impl<'s> Unknowns<'s> {
     fn solve(&mut self, number: usize, ty: Value) -> bool {
         let fits = ty != Value::Type && !holds(&ty, number);
         if fits {
-            self.0[number].solution = Some(ty);
+            self.all[number].solution = Some(ty);
+            self.solved.push(number);
         }
         fits
     }
@@ -136,9 +185,5 @@ impl<'s> Unknowns<'s> {
 
 /// Whether the unknown is part of the type, which is called the occurs check.
 fn holds(ty: &Value, unknown: usize) -> bool {
-    match ty {
-        Value::Unknown(number) => *number == unknown,
-        Value::Data(_, arguments) => arguments.iter().any(|it| holds(it, unknown)),
-        _ => false,
-    }
+    ty.any(&|part| *part == Value::Unknown(unknown))
 }

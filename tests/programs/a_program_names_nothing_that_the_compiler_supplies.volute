@@ -1,0 +1,2 @@
+add := extern Fn (i32, i32) i32 from "volute" "i32.add";
+main () i32 := add(1, 2);

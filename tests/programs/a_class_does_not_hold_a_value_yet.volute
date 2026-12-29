@@ -1,0 +1,4 @@
+Monoid (T: Type) Type := {zero: T, add: Fn (T, T) T};
+Count := {value: i32};
+impl monoid_count: Monoid(Count) := {zero := {value := 0}, add (a, b) := {value := a.value + b.value}};
+main () i32 := 0;

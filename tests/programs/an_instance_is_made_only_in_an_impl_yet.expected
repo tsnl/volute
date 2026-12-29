@@ -1,0 +1,2 @@
+tests/programs/an_instance_is_made_only_in_an_impl_yet.volute:4:22: error[not-yet]: the compiler does not handle this `construction_expr` yet
+build exit 1

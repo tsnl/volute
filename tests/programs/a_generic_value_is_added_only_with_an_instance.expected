@@ -1,0 +1,2 @@
+tests/programs/a_generic_value_is_added_only_with_an_instance.volute:1:29: error[no-instance]: `+` does not take `T`: no `impl` gives `Add(T, T, _)`
+build exit 1
