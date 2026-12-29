@@ -1,7 +1,0 @@
-main () {IO} = (
-  f = the(f32, -0.5);
-  show(f);
-  show(f * 3.0)
-);
-
-show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));

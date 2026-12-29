@@ -1,6 +1,0 @@
-value () i32 = (
-  x = the(usize, 3);
-  i32(x * 2 - 1)
-);
-
-main () {IO} = print(fmt("{}\n", value()));

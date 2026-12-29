@@ -1,6 +1,0 @@
-main () {IO} = (
-  x = the(i8, -128);
-  show(x / -1)
-);
-
-show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));

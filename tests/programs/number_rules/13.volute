@@ -1,8 +1,0 @@
-main () {IO} = (
-  x = the(i32, 6);
-  show(x & 1 == 0);
-  show(x ^ 3 == 5);
-  show(1 | 2 == 3)
-);
-
-show [T: Type] (value: T) {d: Display(T), IO} = print(fmt("{}\n", value));

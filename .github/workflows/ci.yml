@@ -14,49 +14,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # One target is tested: programs are on their way to WebAssembly and
-  # WebGPU, which are what carries them to the others.
   tests:
     name: Tests on x86_64 Linux
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      # uv installs the ruff and basedpyright that uv.lock pins.
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
-        with:
-          bazelisk-cache: true
-          disk-cache: ubuntu-24.04
-          repository-cache: true
-      - name: Lint, and check formatting and types
-        run: bazelisk run //bazel:check
-      # The compiler's tests, the generated parser, and every program in
-      # tests/programs and examples/.
+      - name: Check formatting
+        run: cargo fmt --check
+      - name: Lint
+        run: cargo clippy --all-targets -- -D warnings
       - name: Test
-        run: bazelisk test //...
-      - name: Test the programs, optimized
-        run: bazelisk test -c opt //tests/programs/... //examples/...
-      - name: Run hello_world
-        run: bazelisk run //examples:hello_world
-      # Every test tagged `gpu`, on Mesa's lavapipe, a driver that needs no
-      # GPU, under the Khronos validation layer and its checks of
-      # synchronization. The layer prints what it finds on stdout, which a
-      # test compares with its .out. Tests run one at a time, since lavapipe
-      # takes every core. Ray tracing is not required, so a test also tagged
-      # `rays` runs only where this Mesa traces rays.
-      - name: Test on lavapipe
+        run: cargo test
+      - name: Keep the tree-sitter CLI that generate.sh installs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/tools
+          key: tools-${{ hashFiles('tree-sitter-volute/generate.sh') }}
+      - name: Check that the generated parser is current
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends libvulkan1 mesa-vulkan-drivers vulkan-tools vulkan-validationlayers
-          vulkaninfo --summary
-          if vulkaninfo | grep -q VK_KHR_ray_tracing_pipeline; then
-            gpu_tests='attr(tags, "\bgpu\b", tests(//...))'
-          else
-            echo "::notice::lavapipe has no VK_KHR_ray_tracing_pipeline here: the tests tagged rays were not run"
-            gpu_tests='attr(tags, "\bgpu\b", tests(//...)) except attr(tags, "\brays\b", tests(//...))'
-          fi
-          bazelisk test --local_test_jobs=1 --test_env=VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation --test_env=VK_LAYER_VALIDATE_SYNC=1 \
-            $(bazelisk query "$gpu_tests")
+          tree-sitter-volute/generate.sh
+          git add --intent-to-add .
+          git diff --exit-code

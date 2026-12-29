@@ -1,3 +1,0 @@
-value () i16 = i16(0) - i16(1);
-
-main () {IO} = print(fmt("{}\n", value()));

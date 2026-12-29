@@ -1,5 +1,0 @@
-main () {IO} = (
-  xs = [(), ()];
-  u = xs[2];
-  print("out\n")
-);

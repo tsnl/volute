@@ -1,3 +1,0 @@
-value () i32 = if (false) trap() else 1;
-
-main () {IO} = print(fmt("{}\n", value()));

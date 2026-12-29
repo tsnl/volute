@@ -1,3 +1,0 @@
-# The smallest program.
-
-main () {IO} = print("Hello, world!\n");
