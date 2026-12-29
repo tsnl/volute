@@ -1,0 +1,3 @@
+Option (T: Type) Type := enum { None, Some {value: T} };
+Opt := Option;
+main () i32 := 0;

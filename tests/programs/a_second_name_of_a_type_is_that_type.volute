@@ -1,0 +1,8 @@
+Option (T: Type) Type := enum { None, Some {value: T} };
+Maybe := Option(i32);
+Perhaps: Type := Maybe;
+Number := i32;
+some (n: Number) Maybe := Option.Some {value := n};
+or_zero (option: Option(i32)) i32 := match (option) { Option.None => 0; Option.Some {value} => value; };
+or_one (option: Perhaps) Number := match (option) { Option.None => 1; Option.Some {value} => value; };
+main () i32 := (some_more: Option(i32) := some(2); or_zero(some(40)) + or_one(some_more));

@@ -1,0 +1,2 @@
+tests/programs/a_field_has_the_type_of_the_argument.volute:2:52: error[type-mismatch]: `true` is not of type `i32`
+build exit 1

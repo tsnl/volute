@@ -1,0 +1,10 @@
+Option (T: Type) Type := enum { None, Some {value: T} };
+print (line: Option(Text)) [io: IO] Option(i32) :=
+  match (line)
+  { Option.None => Option.None;
+    Option.Some {value} => (put(value); Option.Some {value := 1}); };
+main () [io: IO] i32 := (
+  one := print(Option.Some {value := "one\n"});
+  none := print(Option.None);
+  match (one) { Option.Some {value} => match (none) { Option.None => value; _ => 3; }; _ => 2; }
+);

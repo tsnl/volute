@@ -1,0 +1,4 @@
+Never := enum {};
+Result (T: Type) Type := enum { Failed {never: Never}, Done {value: T} };
+search (n: i32) Result(bool) := if (n * n > 50) Result.Done {value := n == 8} else search(n + 1);
+main () i32 := match (search(0)) { Result.Done {value} => if (value) 42 else 0; Result.Failed {never} => match (never) {}; };

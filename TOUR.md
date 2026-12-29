@@ -20,8 +20,7 @@ text ──syntax──► tree ──elab──► core ──┬──lean─�
                                                         └──layout──► leaves, for emit
 ```
 
-[src/main.rs](src/main.rs) is this picture as code: `build` has a line for each arrow. `layout` comes before the kernel,
-because it reports a mistake of the programmer's, and what the kernel refuses is a mistake of the compiler's.
+[src/main.rs](src/main.rs) is this picture as code: `build` has a line for each arrow.
 
 - **The tree** is tree-sitter's own. Nothing of ours is built on top of it.
 - **Core** has one kind of term for values and types. Everything that the programmer left out is written there.
@@ -37,7 +36,7 @@ A mistake in a program is a `Diagnostic`, with an id, a place and a message: [sr
 compiler handles yet. tree-sitter generates a parser in C from it, which [src/syntax.rs](src/syntax.rs) binds. The
 grammar's names for the nodes that the compiler asks for are written once, there.
 
-## 3. What a term is
+## 3. What a term is, and what it evaluates to
 
 [src/core.rs](src/core.rs). It holds data and no behaviour, as every file of a form does. A variable is a number, how
 many binders lie between it and its own, so nothing is ever renamed (de Bruijn, "Lambda calculus notation with nameless
@@ -51,7 +50,18 @@ A definition is a function if its type is an `Fn`, even one of no parameters, an
 function and has an argument for each of its parameters.
 
 An enum is a definition too, of its cases, and a struct is one of a single case. A type is the definition's number, so
-two structs of the same fields are two types.
+two structs of the same fields are two types. One with parameters is a function from types to a type, and `Option(i32)`
+is a call of it. In `Twice (T: Type) Type := Pair(T, T);` the function's body is another call.
+
+So one type can be written in many ways: `Twice(i32)` is `Pair(i32, i32)`. To find out whether two terms are one type,
+we run both and compare what comes out. What comes out is a value, of [src/value.rs](src/value.rs): in it no call is
+left to do, only structs and enums at their arguments. [src/eval.rs](src/eval.rs) has the two ways across. `evaluate`
+runs a term, with a value for each variable in scope, so that nothing is ever substituted into a term. `read_back`
+writes the term that says a value, which names only structs, enums and what no program defines. One after the other they
+give each type one way to be written, its *normal form*. This is normalization by evaluation (Coquand, "An algorithm for type-checking
+dependent types", 1996; Abel's "Normalization by evaluation: dependent types and impredicativity", 2013, surveys it).
+The elaborator holds types as values, and reads them back where core says a type. A parameter has no value of its own
+yet, since only a struct, an enum or a function that gives a type has one, and none of these compares types.
 
 [src/primitives.rs](src/primitives.rs) is the table of what no program can define. Each row says one operation twice: as
 a constant of the kernel's, and as instructions.
@@ -74,11 +84,19 @@ Functions may call themselves and each other, so the definitions come out in gro
 other, and a group comes after those it uses. The walk finds them as it goes. Each definition opens a group of its own,
 and naming one whose group is still open joins every group opened since into that one (Gabow, "Path-based depth-first
 search for strong and biconnected components", 2000; Tarjan's algorithm of 1972 finds the same groups). A constant that
-would join another definition's group, or that names itself, needs its own value to be computed, which is an error.
+would join another definition's group, or that names itself, needs its own value to be computed, which is the error
+`definition-cycle`. So is a function that gives a type, which is run while compiling.
+
+A struct or an enum that reaches itself is an error too, `no-size`: a value of `List := {head: i32, tail: List};` would hold another,
+and so on without end. The definitions decide it, whatever the types are applied to. `Grow (T: Type) Type := {next:
+Grow(Pair(T, T))};` would make a new type at each step, and following it would never come back to one already seen, but
+`Grow` names `Grow`, which is seen at once. What is left are types that name only those defined before them. So running
+a type always ends, and so does every walk through what it holds.
 
 A construction may give its fields in any order, and they are computed in that order. So each value is bound to a
 variable, and the struct is made of the variables. Where a construction does not name its struct, the expected type
-does. A case of an enum is made in the same way.
+does. A case of an enum is made in the same way. `Option.Some {value := 42}` names `Option` and not what it is applied
+to, which is also taken from the expected type. Where none is, it is the error `cannot-infer`.
 
 The arms of a `match` are laid against the cases one after another. An arm that finds its case taken can never run, and
 a case that is left when the arms end has none: both are errors, found where the match is put together.
@@ -142,7 +160,8 @@ way: that each step gives what the rest takes, and that a pure function has no s
 opaque, since there is no body to show. `IO` is opaque too, so that no term but the one `main` is handed is an `IO`.
 
 To the kernel an enum is an *inductive type*: each case is a function from its fields to the enum. A struct is one of a
-single case, and the kernel can take a field out again. An inductive type is declared with its *recursor*, the one
+single case, and the kernel can take a field out again. One with parameters is declared once, and each of its cases takes
+the type's arguments before the fields. An inductive type is declared with its *recursor*, the one
 function on it that the kernel knows how to compute, and all others are made of it. A recursor takes an arm for each
 case. For a list these are what to give for the empty one, and what to give for a longer one from its head, its tail,
 and what the recursor gave for the tail. It is recursion on the parts of a value, which always ends, and proof by
@@ -150,8 +169,8 @@ induction is the same function giving a proof. Dybjer worked out what the recurs
 families", 1994). The kernel works it out as well, and compares. It wants the recursor sent so that an export says
 everything that a proof may use.
 
-[src/recursor.rs](src/recursor.rs) makes recursors, for more types than a program can write yet: with parameters,
-holding themselves or each other, or held in a container. Beside each it makes the function that a `match` calls, which
+[src/recursor.rs](src/recursor.rs) makes recursors, for more types than a program can write yet: holding themselves or
+each other, or held in a container. Beside each it makes the function that a `match` calls, which
 takes an arm for each case of that type alone: a recursor also wants arms for the other types of its group, and gives
 each arm what it made of the parts, and writing that function once keeps both out of every `match`.
 [tests/recursors.rs](tests/recursors.rs) has the kernel accept each kind of type.
@@ -183,7 +202,11 @@ for a text written in the program. A leaf that an `i32` of one case shares with 
 through a table, or as an `if` where there are two cases. A type of one case needs no tag, which is why a struct has
 none. In a function a value is a WebAssembly local for each leaf, a call takes and gives leaves, and a constant is a
 global for each. So making a struct and reading a field only move leaves, and memory holds nothing but the bytes of
-texts. A type that holds itself would have no end to its leaves, and this is where that is found.
+texts.
+
+`Option(i32)` is two leaves and `Option(Text)` is four, so to the machine they are two types. `specialize` enters a type
+in `ir` when something first has it, once for each choice of its arguments, and finds it again by its value: `Twice(i32)`
+and `Pair(i32, i32)` are one entry. A function that gives a type is run while compiling, and nothing is left of it.
 
 ## 8. Bytes
 
@@ -210,7 +233,9 @@ Start with [hello_world](tests/programs/hello_world.volute) and
 [a_function_is_called_with_its_arguments](tests/programs/a_function_is_called_with_its_arguments.volute) and
 [a_constant_may_call_a_function_that_uses_a_constant](tests/programs/a_constant_may_call_a_function_that_uses_a_constant.volute).
 Structs are in [a_struct_in_a_struct_is_its_leaves](tests/programs/a_struct_in_a_struct_is_its_leaves.volute), and enums
-in [every_case_is_made_and_matched](tests/programs/every_case_is_made_and_matched.volute). A loop is
+in [every_case_is_made_and_matched](tests/programs/every_case_is_made_and_matched.volute). A type that takes a type is in
+[a_type_function_makes_a_type_for_each_argument](tests/programs/a_type_function_makes_a_type_for_each_argument.volute).
+A loop is
 [a_function_calls_itself_in_the_arm_of_an_if](tests/programs/a_function_calls_itself_in_the_arm_of_an_if.volute). Then
 [quotients](tests/programs/at_the_edges_of_i32/quotients.volute), which divides every pair of the numbers where an `i32`
 goes wrong. The order of steps is in

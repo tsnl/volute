@@ -1,0 +1,4 @@
+Pair (A: Type, B: Type) Type := {first: A, second: B};
+Grow (T: Type) Type := {next: Grow(Pair(T, T))};
+first (grow: Grow(i32)) i32 := 0;
+main () i32 := 0;

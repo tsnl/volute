@@ -1,2 +1,0 @@
-Box (T: Type) Type := {value: T};
-main () i32 := 0;

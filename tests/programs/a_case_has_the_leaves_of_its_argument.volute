@@ -1,0 +1,13 @@
+Result (T: Type, E: Type) Type := enum { Failed {error: E}, Done {value: T, count: i32} };
+number (n: i32) Result(i32, bool) := if (n < 0) Result.Failed {error := true} else Result.Done {value := n, count := 7};
+text (n: i32) Result(Text, i32) := if (n < 0) Result.Failed {error := n} else Result.Done {value := "done\n", count := n};
+show (n: i32) [io: IO] i32 :=
+  match (text(n))
+  { Result.Failed {error} => error;
+    Result.Done {value, count} => (put(value); count); };
+main () [io: IO] i32 := (
+  shown := show(30);
+  failed := show(-5);
+  counted := match (number(4)) { Result.Failed {error} => 100; Result.Done {value, count} => value + count; };
+  shown + failed + counted
+);

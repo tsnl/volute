@@ -3,9 +3,9 @@
 use std::ops::Range;
 
 use crate::primitives::Primitive;
-use crate::report::Place;
 
 pub struct Program {
+    /// Each comes after those that its fields hold.
     pub types: Vec<Data>,
     pub functions: Vec<Function>,
     /// Functions of no parameters that are called once, when the program starts. Each comes after those it reaches.
@@ -19,10 +19,8 @@ pub struct Program {
 #[derive(Clone, Copy, PartialEq)]
 pub struct DataId(pub usize);
 
-/// A struct, which has one case, or an enum.
+/// A struct, which has one case, or an enum, at one choice of its type arguments.
 pub struct Data {
-    pub name: String,
-    pub place: Place,
     /// The types of each case's fields.
     pub cases: Vec<Vec<Type>>,
 }

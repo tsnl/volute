@@ -1,7 +1,5 @@
 //! What the elaborator produces: one kind of term for values and types, with nothing left to infer.
 
-use crate::report::Place;
-
 pub struct Program {
     pub definitions: Vec<Definition>,
     /// Functions that all reach each other, types that all hold each other, or a definition alone. Each comes after
@@ -10,16 +8,26 @@ pub struct Program {
     pub main: Id,
 }
 
-impl Program {
-    pub fn cases(&self, id: Id) -> &[Case] {
-        match &self.definitions[id.0].what {
+/// Where a definition is found: a program, or as much of one as is elaborated.
+pub trait Definitions {
+    fn what(&self, id: Id) -> &What;
+
+    fn cases(&self, id: Id) -> &[Case] {
+        match self.what(id) {
             What::Data { cases, .. } => cases,
-            _ => unreachable!("only a type has cases"),
+            _ => unreachable!("only a struct and an enum have cases"),
         }
     }
 }
 
-/// An index into a program's definitions. Two types of the same fields are different types: a type is its `Id`.
+impl Definitions for Program {
+    fn what(&self, id: Id) -> &What {
+        &self.definitions[id.0].what
+    }
+}
+
+/// An index into a program's definitions. Two types of the same fields are different types: a type is its `Id`, and
+/// what it is applied to.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Id(pub usize);
 
@@ -29,7 +37,8 @@ pub struct Definition {
 }
 
 pub enum What {
-    /// A function, if its type is `Fn`, or else a constant. One that gives a `Run` is a program.
+    /// A function, if its type is `Fn`, or else a constant. One that gives a `Run` is a program, and one that gives a
+    /// `Type` is there for types to name.
     Value {
         ty: Term,
         value: Term,
@@ -43,8 +52,12 @@ pub enum What {
         module: String,
         name: String,
     },
-    /// A struct has one case, of its own name, and an enum any number.
-    Data { place: Place, cases: Vec<Case> },
+    /// A struct has one case, of its own name, and an enum any number. The fields' types are under a variable for each
+    /// parameter, whose types these are.
+    Data {
+        parameters: Vec<Term>,
+        cases: Vec<Case>,
+    },
 }
 
 #[derive(Clone)]
@@ -64,6 +77,8 @@ pub enum Term {
     /// A de Bruijn index: how many binders lie between the variable and its own.
     Local(usize),
     Global(Id),
+    /// The type of types.
+    Type,
     Builtin(Builtin),
     Number(i128, Builtin),
     Bool(bool),
@@ -75,6 +90,7 @@ pub enum Term {
     Fn(Vec<Term>, Box<Term>),
     /// Binds a variable of each type in its body, the first outermost.
     Lambda(Vec<Term>, Box<Term>),
+    /// A function, or a type that has parameters, and its arguments.
     Call(Id, Vec<Term>),
     /// Binds its value in its body.
     Let {
@@ -108,8 +124,8 @@ pub enum Term {
         rest: Option<Box<Term>>,
         result: Box<Term>,
     },
-    /// The case of this number, of the values of its fields in the order it declares them.
-    Make(Id, usize, Vec<Term>),
+    /// The case of this number of a type, of the values of its fields in the order it declares them.
+    Make(Box<Term>, usize, Vec<Term>),
     /// The field of this number of a value of the struct.
     Field(Id, Box<Term>, usize),
 }

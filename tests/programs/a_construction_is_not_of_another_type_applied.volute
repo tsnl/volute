@@ -1,0 +1,2 @@
+Option (T: Type) Type := enum { None, Some {value: T} };
+main () i32 := (n: i32 := Option.Some {value := 42}; n);

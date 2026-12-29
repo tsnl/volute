@@ -133,15 +133,26 @@ fn refuses_what_one_step_gives_in_the_place_of_what_another_does() {
     );
     assert_eq!(kernel::check(&export), Ok(()));
     let mut lines = parsed(&export);
-    let [count, test] = ["count", "test"].map(|name| {
-        let is_named = |line: &&Value| line["str"]["str"] == name;
-        let number = lines.iter().find(is_named).unwrap()["in"].clone();
-        let is_constant = |line: &Value| line["const"]["name"] == number;
-        lines.iter().position(is_constant).unwrap()
-    });
+    let [count, test] = ["count", "test"].map(|name| line_of_constant(&lines, name));
     let name = lines[count]["const"]["name"].take();
     lines[count]["const"]["name"] = lines[test]["const"]["name"].take();
     lines[test]["const"]["name"] = name;
+    let refusal = Refusal::Declaration("user.main".to_string());
+    assert_eq!(kernel::check(&written(&lines)), Err(refusal));
+}
+
+#[test]
+fn refuses_a_case_at_another_argument_than_its_types() {
+    let export = export_of(
+        "Option (T: Type) Type := enum { None, Some {value: T} };
+        main () i32 := (option: Option(i32) := Option.None; 42);",
+    );
+    assert_eq!(kernel::check(&export), Ok(()));
+    let mut lines = parsed(&export);
+    let none = lines[line_of_constant(&lines, "None")]["ie"].clone();
+    let is_at_int32 = |line: &Value| line["app"] == json!({"fn": none, "arg": term_of("Int32")});
+    let case = lines.iter().position(is_at_int32).unwrap();
+    lines[case]["app"]["arg"] = term_of("Bool");
     let refusal = Refusal::Declaration("user.main".to_string());
     assert_eq!(kernel::check(&written(&lines)), Err(refusal));
 }
@@ -205,6 +216,14 @@ fn parsed(lines: &str) -> Vec<Value> {
     lines
         .map(|line| serde_json::from_str(line).unwrap())
         .collect()
+}
+
+/// The line of the constant whose name ends in this.
+fn line_of_constant(lines: &[Value], name: &str) -> usize {
+    let is_named = |line: &&Value| line["str"]["str"] == name;
+    let number = &lines.iter().find(is_named).unwrap()["in"];
+    let is_constant = |line: &Value| line["const"]["name"] == *number;
+    lines.iter().position(is_constant).unwrap()
 }
 
 fn with_two_arguments_of_main_swapped(export: &str, first: usize, second: usize) -> String {

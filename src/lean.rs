@@ -4,7 +4,8 @@ use std::slice;
 use num_bigint::BigUint;
 use serde_json::{Value, json};
 
-use crate::core::{self, Definition, What};
+use crate::core::{self, Definition, Definitions, What};
+use crate::eval;
 use crate::primitives::PRIMITIVES;
 use crate::recursor::{self, Case, Data, Level, Recursor, Recursors, Rule, recursors};
 
@@ -73,42 +74,67 @@ fn match_name(name: &str) -> String {
     format!("{name}.1")
 }
 
-/// The kernel's name of a type that has no parameters.
-fn type_name(program: &core::Program, ty: &core::Term) -> String {
-    match ty {
-        core::Term::Builtin(core::Builtin::I32) => "Int32".to_string(),
-        core::Term::Builtin(core::Builtin::Bool) => "Bool".to_string(),
-        core::Term::Builtin(core::Builtin::Text) => "Volute.Text".to_string(),
-        core::Term::Builtin(core::Builtin::Unit) => "Unit".to_string(),
-        core::Term::Builtin(core::Builtin::Io) => "Volute.IO".to_string(),
-        core::Term::Global(id) => kernel_name(&program.definitions[id.0].name),
-        _ => unreachable!("this is not a type"),
-    }
-}
-
 /// The types of a group, where it is not one of values.
 fn data(program: &core::Program, group: &[core::Id]) -> Vec<Data> {
     let definitions = group.iter().map(|id| &program.definitions[id.0]);
     let types = definitions.filter_map(|definition| match &definition.what {
-        What::Data { cases, .. } => Some((kernel_name(&definition.name), cases)),
+        What::Data { parameters, cases } => {
+            Some((kernel_name(&definition.name), parameters, cases))
+        }
         _ => None,
     });
     types
-        .map(|(name, cases)| Data {
-            ty: recursor::Term::Sort(Level::One),
-            cases: cases.iter().map(|it| case(program, &name, it)).collect(),
-            name,
+        .map(|(name, parameters, cases)| {
+            let parameters = parameters.iter().map(|ty| type_under(program, ty, 0));
+            let parameters: Vec<recursor::Term> = parameters.collect();
+            let cases = cases.iter().map(|it| case(program, &name, &parameters, it));
+            Data {
+                cases: cases.collect(),
+                ty: recursor::function(&parameters, recursor::Term::Sort(Level::One)),
+                name,
+            }
         })
         .collect()
 }
 
-/// A function from the fields to the type, whose name in the kernel is `name`.
-fn case(program: &core::Program, name: &str, case: &core::Case) -> Case {
-    let types = case.fields.iter().map(|it| type_name(program, &it.ty));
-    let types: Vec<recursor::Term> = types.map(|name| recursor::constant(&name)).collect();
+/// A function from the type's parameters and the fields to the type, whose name in the kernel is `name`.
+fn case(
+    program: &core::Program,
+    name: &str,
+    parameters: &[recursor::Term],
+    case: &core::Case,
+) -> Case {
+    let fields = case.fields.iter().enumerate();
+    let fields = fields.map(|(before, field)| type_under(program, &field.ty, before));
+    let taken: Vec<recursor::Term> = parameters.iter().cloned().chain(fields).collect();
+    let own = (0..parameters.len()).map(|index| recursor::Term::Bound(taken.len() - 1 - index));
+    let own: Vec<recursor::Term> = own.collect();
     Case {
         name: case_name(name, case),
-        ty: recursor::function(&types, recursor::constant(name)),
+        ty: recursor::function(&taken, recursor::call(&recursor::constant(name), &own)),
+    }
+}
+
+/// A type that stands under more binders than it was made under.
+fn type_under(program: &core::Program, ty: &core::Term, binders: usize) -> recursor::Term {
+    let constant =
+        |id: &core::Id| recursor::constant(&kernel_name(&program.definitions[id.0].name));
+    match ty {
+        core::Term::Type => recursor::Term::Sort(Level::One),
+        core::Term::Builtin(builtin) => recursor::constant(match builtin {
+            core::Builtin::I32 => "Int32",
+            core::Builtin::Bool => "Bool",
+            core::Builtin::Text => "Volute.Text",
+            core::Builtin::Unit => "Unit",
+            core::Builtin::Io => "Volute.IO",
+        }),
+        core::Term::Local(index) => recursor::Term::Bound(index + binders),
+        core::Term::Global(id) => constant(id),
+        core::Term::Call(id, arguments) => {
+            let arguments = arguments.iter().map(|it| type_under(program, it, binders));
+            recursor::call(&constant(id), &arguments.collect::<Vec<_>>())
+        }
+        _ => unreachable!("this is not a type"),
     }
 }
 
@@ -157,7 +183,7 @@ impl Export {
             core::Term::Global(id) => {
                 self.constant(&kernel_name(&program.definitions[id.0].name), &[])
             }
-            core::Term::Builtin(_) => self.constant(&type_name(program, term), &[]),
+            core::Term::Type | core::Term::Builtin(_) => self.tree(&type_under(program, term, 0)),
             core::Term::Number(number, _) => self.int32(*number as i32),
             core::Term::Bool(value) => self.bool(*value),
             core::Term::Text(text) => self.text(text),
@@ -203,16 +229,17 @@ impl Export {
             } => {
                 let subject = self.lower(program, subject);
                 match **of {
-                    core::Term::Global(id) => {
-                        self.match_on(program, id, subject, arms, rest.as_deref(), result)
-                    }
-                    _ => self.if_else(program, subject, arms, result),
+                    core::Term::Builtin(_) => self.if_else(program, subject, arms, result),
+                    _ => self.match_on(program, of, subject, arms, rest.as_deref(), result),
                 }
             }
-            core::Term::Make(id, case, fields) => {
+            core::Term::Make(of, case, fields) => {
+                let of = eval::evaluate(program, of, &[]);
+                let (id, arguments) = of.data();
                 let name = kernel_name(&program.definitions[id.0].name);
-                let case = &program.cases(*id)[*case];
-                self.applied(program, &case_name(&name, case), &all(fields))
+                let case = case_name(&name, &program.cases(id)[*case]);
+                let arguments: Vec<core::Term> = arguments.iter().map(eval::read_back).collect();
+                self.applied(program, &case, &[all(&arguments), all(fields)].concat())
             }
             core::Term::Field(id, subject, number) => {
                 let subject = self.lower(program, subject);
@@ -254,21 +281,26 @@ impl Export {
     fn match_on(
         &mut self,
         program: &core::Program,
-        id: core::Id,
+        of: &core::Term,
         subject: TermNumber,
         arms: &[Option<core::Term>],
         rest: Option<&core::Term>,
         result: &core::Term,
     ) -> TermNumber {
+        let of = eval::evaluate(program, of, &[]);
+        let (id, arguments) = of.data();
         let rest = rest.map(|rest| self.lower(program, rest));
-        let mut given = vec![self.lower(program, result)];
-        for (case, arm) in program.cases(id).iter().zip(arms) {
-            let fields = case.fields.iter().map(|field| field.ty.clone());
+        let types: Vec<core::Term> = arguments.iter().map(eval::read_back).collect();
+        let types = types.iter().chain([result]);
+        let mut given: Vec<TermNumber> = types.map(|ty| self.lower(program, ty)).collect();
+        for (case, arm) in arms.iter().enumerate() {
+            let fields = eval::fields(program, &of, case);
+            let fields: Vec<core::Term> = fields.iter().map(eval::read_back).collect();
             given.push(match arm {
-                Some(arm) => self.under(program, "lam", &fields.collect::<Vec<_>>(), arm),
+                Some(arm) => self.under(program, "lam", &fields, arm),
                 None => {
-                    let taken: Vec<_> = [result.clone()].into_iter().chain(fields).collect();
-                    let first = core::Term::Local(case.fields.len());
+                    let taken = [slice::from_ref(result), &fields].concat();
+                    let first = core::Term::Local(fields.len());
                     let ignoring = self.under(program, "lam", &taken, &first);
                     self.term(json!({"app": {"fn": ignoring, "arg": rest.unwrap()}}))
                 }

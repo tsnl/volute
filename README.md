@@ -11,7 +11,7 @@ is pure: it gives equal results for equal arguments.
 
 Volute is being rewritten from scratch in Rust. The compiler handles that
 program, arithmetic on `i32` and `bool`, `if`, blocks, constants, functions,
-structs, enums and `match` so far. Nothing can be done with a text yet but print
+structs, enums, `match` and types that take types so far. Nothing can be done with a text yet but print
 it and pass it on:
 
 ```volute
@@ -31,7 +31,21 @@ main () i32 := (
 );
 ```
 
-This becomes an npm package that exits with what `main` gives, 42, where that is
+A type may take types, and `Option(i32)` is then the call that it looks like. A
+construction names `Option` alone, and its arguments come from the type that is
+expected where it stands:
+
+```volute
+Option (T: Type) Type := enum { None, Some {value: T} };
+Maybe := Option(i32);
+or_zero (option: Maybe) i32 :=
+  match (option)
+  { Option.None => 0;
+    Option.Some {value} => value; };
+main () i32 := or_zero(Option.Some {value := 42});
+```
+
+The first of these becomes an npm package that exits with what `main` gives, 42, where that is
 an exit status (0 to 255). A `main` that gives `unit` exits with 0. Arithmetic
 wraps and never traps: `x / 0` is `0`, and `x % 0` is `x`. Functions may call
 themselves and each other, and a call that is a function's result uses no stack,

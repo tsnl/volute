@@ -1,0 +1,2 @@
+Loop (T: Type) Type := {next: Loop(T)};
+main () i32 := 0;

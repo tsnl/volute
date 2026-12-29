@@ -1,0 +1,3 @@
+Node := {next: Link};
+Link := Node;
+main () i32 := 0;

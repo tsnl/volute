@@ -1,0 +1,6 @@
+Pair (A: Type, B: Type) Type := {first: A, second: B};
+Twice (T: Type) Type := Pair(T, T);
+make (n: i32) Pair(i32, i32) := {first := n, second := n + 1};
+sum (pair: Twice(i32)) i32 := pair.first + pair.second;
+again (pair: Pair(i32, i32)) Twice(i32) := pair;
+main () i32 := sum(again(make(20))) + 1;

@@ -1,16 +1,18 @@
 use std::mem;
 
 use crate::core::Term;
+use crate::eval::read_back;
+use crate::value::Value;
 
 //
 // Public API
 //
 
 /// A term and its type.
-pub type Typed = (Term, Term);
+pub type Typed = (Term, Value);
 
 /// The type is `None` for a variable that no name reaches.
-pub type Variable<'s> = Option<(&'s str, Term)>;
+pub type Variable<'s> = Option<(&'s str, Value)>;
 
 /// The variables in scope, and what stands in front of the term being elaborated, up to the binder or the body it is
 /// under.
@@ -31,7 +33,7 @@ pub struct Outer {
 /// A term, and how many variables were in scope where it was elaborated.
 pub struct Operand {
     pub term: Term,
-    pub ty: Term,
+    pub ty: Value,
     depth: usize,
 }
 
@@ -45,9 +47,9 @@ impl<'s> Scope<'s> {
     }
 
     /// The nearest handler in scope of this type.
-    pub fn handler(&self, wanted: &Term) -> Option<Operand> {
+    pub fn handler(&self, wanted: &Value) -> Option<Operand> {
         let mut outward = self.variables.iter().rev();
-        let is_wanted = |it: &Option<(_, Term)>| it.as_ref().is_some_and(|(_, ty)| ty == wanted);
+        let is_wanted = |it: &Variable| it.as_ref().is_some_and(|(_, ty)| ty == wanted);
         Some(Operand {
             term: Term::Local(outward.position(is_wanted)?),
             ty: wanted.clone(),
@@ -65,7 +67,7 @@ impl<'s> Scope<'s> {
     }
 
     /// The body with all that was bound in front of it. It gives a `result`.
-    pub fn leave(&mut self, outer: Outer, body: Term, result: &Term) -> Term {
+    pub fn leave(&mut self, outer: Outer, body: Term, result: &Value) -> Term {
         self.variables.truncate(outer.variables);
         let before = mem::replace(&mut self.before, outer.before).into_iter();
         before.rfold(body, |body, bound| bound.in_front_of(body, result))
@@ -110,20 +112,20 @@ pub enum Form {
 }
 
 impl Form {
-    pub fn give(self, value: Term, ty: &Term) -> Term {
+    pub fn give(self, value: Term, ty: &Value) -> Term {
         match self {
             Form::Value => value,
             Form::Run => Term::Done {
-                ty: Box::new(ty.clone()),
+                ty: Box::new(read_back(ty)),
                 value: Box::new(value),
             },
         }
     }
 
-    pub fn ty(self, result: &Term) -> Term {
+    pub fn ty(self, result: &Value) -> Term {
         match self {
-            Form::Value => result.clone(),
-            Form::Run => Term::Run(Box::new(result.clone())),
+            Form::Value => read_back(result),
+            Form::Run => Term::Run(Box::new(read_back(result))),
         }
     }
 }
@@ -136,13 +138,17 @@ impl Form {
 struct Bound {
     form: Form,
     term: Term,
-    ty: Term,
+    ty: Value,
 }
 
 impl Bound {
     /// Binds the result in a body, which gives a `result`.
-    fn in_front_of(self, body: Term, result: &Term) -> Term {
-        let (ty, term, body) = (Box::new(self.ty), Box::new(self.term), Box::new(body));
+    fn in_front_of(self, body: Term, result: &Value) -> Term {
+        let (ty, term, body) = (
+            Box::new(read_back(&self.ty)),
+            Box::new(self.term),
+            Box::new(body),
+        );
         match self.form {
             Form::Value => Term::Let {
                 ty,
@@ -151,7 +157,7 @@ impl Bound {
             },
             Form::Run => Term::Then {
                 ty,
-                result: Box::new(result.clone()),
+                result: Box::new(read_back(result)),
                 step: term,
                 rest: body,
             },

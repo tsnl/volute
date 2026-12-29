@@ -1,0 +1,2 @@
+Below (n: i32) Type := {value: i32};
+main () i32 := 0;

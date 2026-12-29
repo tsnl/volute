@@ -1,0 +1,2 @@
+tests/programs/a_type_function_is_not_a_type_until_it_is_applied.volute:2:15: error[type-mismatch]: `Option` is not a type until it is given its arguments
+build exit 1

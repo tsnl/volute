@@ -1,0 +1,2 @@
+tests/programs/a_struct_may_not_hold_itself_through_a_second_name.volute:1:1: error[no-size]: `Node` has no size: it holds `Link`, which holds `Node`
+build exit 1

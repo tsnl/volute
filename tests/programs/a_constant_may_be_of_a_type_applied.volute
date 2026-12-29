@@ -1,0 +1,3 @@
+Pair (A: Type, B: Type) Type := {first: A, second: B};
+pair: Pair(i32, bool) := {first := 42, second := true};
+main () i32 := if (pair.second) pair.first else 0;

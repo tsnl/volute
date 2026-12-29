@@ -1,6 +1,7 @@
 pub mod core;
 pub mod elab;
 pub mod emit;
+mod eval;
 pub mod ir;
 pub mod kernel;
 mod known;
@@ -13,4 +14,5 @@ pub mod report;
 mod scope;
 pub mod specialize;
 pub mod syntax;
+mod value;
 pub mod wasm;
