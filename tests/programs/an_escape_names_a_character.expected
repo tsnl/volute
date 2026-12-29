@@ -1,0 +1,2 @@
+tests/programs/an_escape_names_a_character.volute:1:30: error[unknown-escape]: `\u` is not an escape here
+build exit 1

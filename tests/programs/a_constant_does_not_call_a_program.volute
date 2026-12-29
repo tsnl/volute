@@ -1,0 +1,3 @@
+ask () [io: IO] i32 := 42;
+answer := 1 + ask();
+main () [io: IO] i32 := answer;

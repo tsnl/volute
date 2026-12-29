@@ -1,0 +1,2 @@
+tests/programs/a_pure_function_does_not_call_a_program.volute:1:18: error[pure-calls-program]: `put` needs `IO`, so only a function with `[io: IO]` may call it
+build exit 1

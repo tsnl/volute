@@ -1,0 +1,13 @@
+Named := {id: i32, name: Text, last: bool};
+Word := enum { Number {value: i32, other: i32}, Letters {before: bool, text: Text, after: i32}, None };
+told (word: Word) [io: IO] i32 :=
+  match (word)
+  { Word.Number {value, other} => (put("number\n"); value - other);
+    Word.Letters {before, text, after} => (put(text); if (before) after else 0);
+    Word.None => (put("none\n"); 1); };
+main () [io: IO] i32 :=
+( named := Named {id := 7, name := "Ada\n", last := true};
+  put(named.name);
+  number := told(Word.Number {value := -5, other := -15});
+  letters := told(Word.Letters {before := named.last, text := named.name, after := 20});
+  number + letters + told(Word.None) + named.id );

@@ -1,0 +1,1 @@
+main () [io: IO] i32 := (io := 3; put("found\n"); io);

@@ -1,8 +1,10 @@
 use std::collections::HashMap;
+use std::slice;
 
+use num_bigint::BigUint;
 use serde_json::{Value, json};
 
-use crate::core::{self, What};
+use crate::core::{self, Definition, What};
 use crate::primitives::PRIMITIVES;
 use crate::recursor::{self, Case, Data, Level, Recursor, Recursors, Rule, recursors};
 
@@ -76,6 +78,9 @@ fn type_name(program: &core::Program, ty: &core::Term) -> String {
     match ty {
         core::Term::Builtin(core::Builtin::I32) => "Int32".to_string(),
         core::Term::Builtin(core::Builtin::Bool) => "Bool".to_string(),
+        core::Term::Builtin(core::Builtin::Text) => "Volute.Text".to_string(),
+        core::Term::Builtin(core::Builtin::Unit) => "Unit".to_string(),
+        core::Term::Builtin(core::Builtin::Io) => "Volute.IO".to_string(),
         core::Term::Global(id) => kernel_name(&program.definitions[id.0].name),
         _ => unreachable!("this is not a type"),
     }
@@ -86,7 +91,7 @@ fn data(program: &core::Program, group: &[core::Id]) -> Vec<Data> {
     let definitions = group.iter().map(|id| &program.definitions[id.0]);
     let types = definitions.filter_map(|definition| match &definition.what {
         What::Data { cases, .. } => Some((kernel_name(&definition.name), cases)),
-        What::Value { .. } => None,
+        _ => None,
     });
     types
         .map(|(name, cases)| Data {
@@ -109,28 +114,32 @@ fn case(program: &core::Program, name: &str, case: &core::Case) -> Case {
 
 impl Export {
     fn values(&mut self, program: &core::Program, group: &[core::Id]) {
-        let definitions = group.iter().map(|id| &program.definitions[id.0]);
-        let values = definitions.filter_map(|definition| match &definition.what {
-            What::Value { ty, value, witness } => Some((&definition.name, ty, value, witness)),
-            What::Data { .. } => None,
-        });
-        for (name, ty, _, witness) in values.clone() {
-            if let Some(witness) = witness {
+        let definitions = || group.iter().map(|id| &program.definitions[id.0]);
+        for Definition { name, what } in definitions() {
+            if let What::Extern { ty, witness, .. }
+            | What::Value {
+                ty,
+                witness: Some(witness),
+                ..
+            } = what
+            {
                 self.hide(program, name, ty, witness);
             }
         }
-        for (name, ty, value, witness) in values {
-            let name = match witness {
-                Some(_) => body_name(name),
-                None => kernel_name(name),
-            };
-            let [ty, value] = [ty, value].map(|term| self.lower(program, term));
-            self.define(&name, &[], ty, value);
+        for Definition { name, what } in definitions() {
+            if let What::Value { ty, value, witness } = what {
+                let name = match witness {
+                    Some(_) => body_name(name),
+                    None => kernel_name(name),
+                };
+                let [ty, value] = [ty, value].map(|term| self.lower(program, term));
+                self.define(&name, &[], ty, value);
+            }
         }
     }
 
-    /// Declares a function that reaches itself as a constant of which the kernel knows the type and nothing more. The
-    /// witness is there to show that the type has a value.
+    /// Declares a function that reaches itself, or one of the host's, as a constant of which the kernel knows the type
+    /// and nothing more. The witness is there to show that the type has a value.
     fn hide(&mut self, program: &core::Program, name: &str, ty: &core::Term, witness: &core::Term) {
         let core::Term::Fn(parameters, _) = ty else {
             unreachable!("a constant does not reach itself")
@@ -151,24 +160,18 @@ impl Export {
             core::Term::Builtin(_) => self.constant(&type_name(program, term), &[]),
             core::Term::Number(number, _) => self.int32(*number as i32),
             core::Term::Bool(value) => self.bool(*value),
+            core::Term::Text(text) => self.text(text),
+            core::Term::Unit => self.constant("Unit.unit", &[]),
             core::Term::Operate(operator, operands) => {
-                let operands: Vec<TermNumber> = operands
-                    .iter()
-                    .map(|operand| self.lower(program, operand))
-                    .collect();
-                self.apply(PRIMITIVES[operator.0].kernel, &[], &operands)
+                self.applied(program, PRIMITIVES[operator.0].kernel, &all(operands))
             }
             core::Term::Fn(parameters, result) => {
                 self.under(program, "forallE", parameters, result)
             }
             core::Term::Lambda(parameters, body) => self.under(program, "lam", parameters, body),
             core::Term::Call(id, arguments) => {
-                let arguments: Vec<TermNumber> = arguments
-                    .iter()
-                    .map(|argument| self.lower(program, argument))
-                    .collect();
                 let function = kernel_name(&program.definitions[id.0].name);
-                self.apply(&function, &[], &arguments)
+                self.applied(program, &function, &all(arguments))
             }
             core::Term::Let { ty, value, body } => {
                 let [ty, value, body] = [ty, value, body].map(|term| self.lower(program, term));
@@ -176,6 +179,21 @@ impl Export {
                     "body": body, "name": ANONYMOUS, "nondep": false, "type": ty, "value": value,
                 }}))
             }
+            core::Term::Run(result) => self.applied(program, "Volute.Run", &[result]),
+            core::Term::Done { ty, value } => {
+                self.applied(program, "Volute.Run.done", &[ty, value])
+            }
+            core::Term::Then {
+                ty,
+                result,
+                step,
+                rest,
+            } => {
+                let run = self.applied(program, "Volute.Run.bind", &[ty, result, step]);
+                let rest = self.under(program, "lam", slice::from_ref(ty), rest);
+                self.term(json!({"app": {"fn": run, "arg": rest}}))
+            }
+            core::Term::SomeRun(result) => self.applied(program, "Volute.Run.mk", &[result]),
             core::Term::Match {
                 subject,
                 of,
@@ -192,13 +210,9 @@ impl Export {
                 }
             }
             core::Term::Make(id, case, fields) => {
-                let fields: Vec<TermNumber> = fields
-                    .iter()
-                    .map(|field| self.lower(program, field))
-                    .collect();
                 let name = kernel_name(&program.definitions[id.0].name);
                 let case = &program.cases(*id)[*case];
-                self.apply(&case_name(&name, case), &[], &fields)
+                self.applied(program, &case_name(&name, case), &all(fields))
             }
             core::Term::Field(id, subject, number) => {
                 let subject = self.lower(program, subject);
@@ -206,6 +220,19 @@ impl Export {
                 self.term(json!({"proj": {"idx": number, "struct": subject, "typeName": ty}}))
             }
         }
+    }
+
+    /// A constant that is declared at no levels, applied to arguments of core.
+    fn applied(
+        &mut self,
+        program: &core::Program,
+        name: &str,
+        arguments: &[&core::Term],
+    ) -> TermNumber {
+        let arguments = arguments.iter();
+        let arguments = arguments.map(|it| self.lower(program, it));
+        let arguments: Vec<TermNumber> = arguments.collect();
+        self.apply(name, &[], &arguments)
     }
 
     fn if_else(
@@ -285,9 +312,26 @@ impl Export {
     }
 
     fn int32(&mut self, number: i32) -> TermNumber {
-        let bits = self.term(json!({"natVal": (number as u32).to_string()}));
+        let bits = self.natural(&(number as u32).into());
         self.apply("Int32.ofNat", &[], &[bits])
     }
+
+    /// Its bytes are the digits of one number, so that a long text is no deeper a term than a short one.
+    fn text(&mut self, text: &str) -> TermNumber {
+        let length = self.natural(&text.len().into());
+        let length = self.apply("UInt64.ofNat", &[], &[length]);
+        let digits = self.natural(&BigUint::from_bytes_le(text.as_bytes()));
+        let bytes = self.apply("Volute.Span.bytes", &[], &[length, digits]);
+        self.apply("Volute.Text.mk", &[], &[bytes])
+    }
+
+    fn natural(&mut self, number: &BigUint) -> TermNumber {
+        self.term(json!({"natVal": number.to_string()}))
+    }
+}
+
+fn all(terms: &[core::Term]) -> Vec<&core::Term> {
+    terms.iter().collect()
 }
 
 //

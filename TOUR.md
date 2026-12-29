@@ -6,8 +6,8 @@ through it, with each form of the program before the code that makes it. A stop 
 ## 0. Run it
 
 ```sh
-cargo run -- build tests/programs/main_returns_its_status.volute target/out
-node target/out/main.mjs; echo $?
+cargo run -- build tests/programs/hello_world.volute target/out
+node target/out/main.mjs
 ```
 
 `target/out` is an npm package. Beside it is `target/out.ndjson`, what the kernel was asked to check.
@@ -58,13 +58,17 @@ a constant of the kernel's, and as instructions.
 
 ## 4. Filling in what was left out
 
-[src/elab.rs](src/elab.rs), the elaborator. `infer` finds the type of an expression, and `check` is told the type to
+The elaborator is three files, each of which uses only those before it. [src/scope.rs](src/scope.rs) holds the variables
+in scope, and what is bound in front of a term. [src/known.rs](src/known.rs) says what is known of the program so far:
+its names, its signatures, its types and their cases. It is asked and never elaborates, so it can be read first.
+
+[src/elab.rs](src/elab.rs) goes through the tree. `infer` finds the type of an expression, and `check` is told the type to
 expect, which goes down to the expression that gives the value. Going between the two is bidirectional typing
 (Dunfield and Krishnaswami, "Bidirectional typing", 2021).
 
 Bindings may come in any order. A function states its whole type, so every signature is read before any body, and a call
-is checked against the signature alone. Then each definition is elaborated when something first names it, which walks the
-graph of what uses what, depth first.
+is checked against the signature alone. Then each definition is elaborated when something first names it, which walks
+the graph of what uses what, depth first.
 
 Functions may call themselves and each other, so the definitions come out in groups: those of a group all reach each
 other, and a group comes after those it uses. The walk finds them as it goes. Each definition opens a group of its own,
@@ -79,9 +83,31 @@ does. A case of an enum is made in the same way.
 The arms of a `match` are laid against the cases one after another. An arm that finds its case taken can never run, and
 a case that is left when the arms end has none: both are errors, found where the match is put together.
 
+[prelude.volute](prelude.volute) is elaborated before every program, whose names it adds to. So far it is one line,
+which says that `put` is a function of the host's.
+
 A form that the compiler does not handle yet is the diagnostic `not-yet`.
 
-## 5. Who checks the checker
+## 5. What a program does
+
+A pure function is its result. `put` is not: what matters of it is that it ran, once, and after the call before it. A
+function that acts so on the world asks for a *handler*, in square brackets: `[io: IO]`. We call it a program. `main`
+is handed the `IO`, and a program hands its own on to those it calls, unwritten. A function without one has none to
+hand on, so it can call no program: that is the error `pure-calls-program`.
+
+In core a program is typed by what it gives when called, which is a *run*. `Run(i32)` is the type of the runs that give
+an `i32` if they end. That is another type than `i32`, so nothing can take a run for a number, and two calls of one
+program are not thought to give the same. A run is made in two ways. `Done` does nothing and gives a value. `Then` takes
+a run, called a *step*, and what follows, which is a function of what the step gave: a result is in scope after its step
+and nowhere else. The two make `Run` a *monad*, which Moggi found to be the shape that effects of all kinds share
+("Notions of computation and monads", 1991).
+
+The programmer writes neither. In `digits(n, next(), 3)` the elaborator takes the call of `next` out in front, as a
+`Then`, and puts the variable it binds where the call stood. What stands to the left of a step is computed before it, so
+it is bound in front too, with a `Let`. An `if` or a `match` with a step in an arm becomes a run as a whole, and the
+step stays in the arm. So core has the steps in the order written, and both ways out of core read that order there.
+
+## 6. Who checks the checker
 
 An elaborator grows large, so no proof rests on it. What it makes is handed to a kernel, a checker small enough to be
 read on its own: the de Bruijn criterion (Barendregt and Geuvers, "Proof-assistants using dependent type systems",
@@ -109,6 +135,12 @@ without one, as `enum {}` is, is the error `may-be-empty`: else a function that 
 body as written is a second declaration, `user.loop.1`, in which `loop` is the opaque one: so the kernel still checks
 the types of the whole body, and never learns that the function is that body.
 
+The kernel checks a program's body as it does any other. `Run` is a type with one value whatever the run did, in
+[base/Volute.lean](base/Volute.lean), so from a run nothing follows about what it gives, and a program that calls itself
+needs no value of its result's type to be shown: the one run will do. What the kernel does check is every type on the
+way: that each step gives what the rest takes, and that a pure function has no step in it. A function of the host's is
+opaque, since there is no body to show. `IO` is opaque too, so that no term but the one `main` is handed is an `IO`.
+
 To the kernel an enum is an *inductive type*: each case is a function from its fields to the enum. A struct is one of a
 single case, and the kernel can take a field out again. An inductive type is declared with its *recursor*, the one
 function on it that the kernel knows how to compute, and all others are made of it. A recursor takes an arm for each
@@ -125,15 +157,16 @@ each arm what it made of the parts, and writing that function once keeps both ou
 [tests/recursors.rs](tests/recursors.rs) has the kernel accept each kind of type.
 
 [tests/kernel.rs](tests/kernel.rs) shows the kernel refusing a wrong type, and the arms of an `if` or a `match`, or the
-arguments of a call, in each other's place. It also refuses to say what a function that reaches itself gives.
+arguments of a call, in each other's place, and what one step gives where another's result is wanted. It refuses a step
+as the value of a pure definition, and to say what a function that reaches itself gives.
 
-## 6. What a running program needs
+## 7. What a running program needs
 
 [src/ir.rs](src/ir.rs) and [src/specialize.rs](src/specialize.rs). Every intermediate result gets a name, which is
 A-normal form (Flanagan, Sabry, Duba and Felleisen, "The essence of compiling with continuations", 1993). Facts are
-gone, a match is a `Switch`, and a function's parameters are its first locals. A constant is a function of no parameters
-that is called once, when the program starts. The order of the groups is the order to compute the constants in: one
-comes after every constant it uses, also through the functions it calls.
+gone, a match is a `Switch`, a `Then` is the step's call and then the rest, and a function's parameters are its first
+locals. A constant is a function of no parameters that is called once, when the program starts. The order of the groups
+is the order to compute the constants in: one comes after every constant it uses, also through the functions it calls.
 
 A term is lowered with a target: its value is returned, or put in a local. So a call whose value is returned is known
 where it is met, also in the arm of an `if`, and becomes a `Tail`. A loop is a function that ends by calling itself, and
@@ -143,30 +176,36 @@ place on the stack.
 A type is its leaves, the numbers of the machine that a value of it is. [src/layout.rs](src/layout.rs) lists them: an
 `i32` is one, and a struct is the leaves of its fields, in order, also where a field is a struct. An enum is a *tag*,
 the number of the case, and then leaves that the cases share: each case's fields start at the first, and those that a
-case does not need are 0. So `Shape` with a circle of one number and a rectangle of two is three leaves. A `match` is a
-`Switch` on the tag, which `emit` writes as a jump through a table, or as an `if` where there are two cases. A type of
-one case needs no tag, which is why a struct has none. In a function a value is a WebAssembly local for each leaf, a
-call takes and gives leaves, and a constant is a global for each. So making a struct and reading a field only move
-leaves, and nothing is put in memory. A type that holds itself would have no end to its leaves, and this is where that
-is found.
+case does not need are 0. So `Shape` with a circle of one number and a rectangle of two is three leaves. A text is three
+leaves of 64 bits: the address of its bytes, how many there are, and the address of the block they lie in, which is 0
+for a text written in the program. A leaf that an `i32` of one case shares with an address of another has 64 bits.
+`unit` has no leaves, and neither has a handler. A `match` is a `Switch` on the tag, which `emit` writes as a jump
+through a table, or as an `if` where there are two cases. A type of one case needs no tag, which is why a struct has
+none. In a function a value is a WebAssembly local for each leaf, a call takes and gives leaves, and a constant is a
+global for each. So making a struct and reading a field only move leaves, and memory holds nothing but the bytes of
+texts. A type that holds itself would have no end to its leaves, and this is where that is found.
 
-## 7. Bytes
+## 8. Bytes
 
 - [src/wasm.rs](src/wasm.rs): a module as data, then its bytes.
 - [src/emit.rs](src/emit.rs): `ir` as such a module. It also writes the two functions that divide without trapping.
 - [src/package.rs](src/package.rs): the npm package around it, with its JavaScript,
   [runtime/main.mjs](runtime/main.mjs) and [runtime/program.mjs](runtime/program.mjs).
+- [runtime/node.mjs](runtime/node.mjs): what `extern` names, as Node supplies it. A value crosses to the host as its
+  leaves. JavaScript's numbers are floats, so `emit` writes a function around each import that makes an address or a
+  length one, and back. `put` is handed an address and a length, and reads the bytes out of the module's memory.
 
-## 8. Worked examples
+## 9. Worked examples
 
 Each program in [tests/programs](tests/programs) has a claim for a name, and its whole transcript beside it.
 [tests/programs.rs](tests/programs.rs) builds and runs them all. Where `main` gives a number, it also asks the kernel
 to prove that `main` equals the number that came out of Node, so that the two ways out of core cannot drift apart. It
 does not ask where `main` reaches an opaque function, whose value the kernel does not know. It finds that in the export,
 and the transcript then says `not compared: main reaches an opaque function`, so that no program stops being compared
-unseen.
+unseen. A `main` with a handler is a run, of which the kernel knows nothing, and its transcript has a line of its own.
 
-Start with [main_returns_its_status](tests/programs/main_returns_its_status.volute), then
+Start with [hello_world](tests/programs/hello_world.volute) and
+[main_returns_its_status](tests/programs/main_returns_its_status.volute), then
 [a_block_binds_in_order](tests/programs/a_block_binds_in_order.volute),
 [a_function_is_called_with_its_arguments](tests/programs/a_function_is_called_with_its_arguments.volute) and
 [a_constant_may_call_a_function_that_uses_a_constant](tests/programs/a_constant_may_call_a_function_that_uses_a_constant.volute).
@@ -174,4 +213,5 @@ Structs are in [a_struct_in_a_struct_is_its_leaves](tests/programs/a_struct_in_a
 in [every_case_is_made_and_matched](tests/programs/every_case_is_made_and_matched.volute). A loop is
 [a_function_calls_itself_in_the_arm_of_an_if](tests/programs/a_function_calls_itself_in_the_arm_of_an_if.volute). Then
 [quotients](tests/programs/at_the_edges_of_i32/quotients.volute), which divides every pair of the numbers where an `i32`
-goes wrong.
+goes wrong. The order of steps is in
+[calls_run_in_the_order_written](tests/programs/calls_run_in_the_order_written.volute).

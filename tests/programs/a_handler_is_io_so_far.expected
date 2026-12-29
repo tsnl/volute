@@ -1,0 +1,2 @@
+tests/programs/a_handler_is_io_so_far.volute:2:15: error[not-yet]: the compiler does not handle this `name_expr` yet
+build exit 1

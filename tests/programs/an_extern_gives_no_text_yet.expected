@@ -1,0 +1,2 @@
+tests/programs/an_extern_gives_no_text_yet.volute:1:15: error[not-yet]: the compiler does not handle this `fn_expr` yet
+build exit 1

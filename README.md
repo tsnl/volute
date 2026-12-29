@@ -2,9 +2,17 @@
 
 A proof assistant and pure functional language for everyday programs.
 
-Volute is being rewritten from scratch in Rust. The compiler handles arithmetic
-on `i32` and `bool`, `if`, blocks, constants, functions, structs, enums and
-`match` so far:
+```volute
+main () [io: IO] unit := put("Hello, world!\n");
+```
+
+A function that acts on the world says so, by asking for `IO`. One that does not
+is pure: it gives equal results for equal arguments.
+
+Volute is being rewritten from scratch in Rust. The compiler handles that
+program, arithmetic on `i32` and `bool`, `if`, blocks, constants, functions,
+structs, enums and `match` so far. Nothing can be done with a text yet but print
+it and pass it on:
 
 ```volute
 Size := {width: i32, height: i32};
@@ -24,12 +32,12 @@ main () i32 := (
 ```
 
 This becomes an npm package that exits with what `main` gives, 42, where that is
-an exit status (0 to 255). Arithmetic wraps and never traps: `x / 0` is `0`, and
-`x % 0` is `x`. Functions may call themselves and each other, and a call that is
-a function's result uses no stack, so a loop is written as one. On the way, a
-kernel for Lean 4's logic, [nanoda](https://github.com/ammkrn/nanoda_lib),
-checks what the compiler made of it, so that a proof will rest on the kernel
-and not on the compiler.
+an exit status (0 to 255). A `main` that gives `unit` exits with 0. Arithmetic
+wraps and never traps: `x / 0` is `0`, and `x % 0` is `x`. Functions may call
+themselves and each other, and a call that is a function's result uses no stack,
+so a loop is written as one. On the way, a kernel for Lean 4's logic,
+[nanoda](https://github.com/ammkrn/nanoda_lib), checks what the compiler made of
+it, so that a proof will rest on the kernel and not on the compiler.
 
 [`TOUR.md`](TOUR.md) is a guided reading of the compiler. The parser is ahead
 of it and takes the new language whole:
@@ -44,7 +52,7 @@ You need [rustup](https://rustup.rs/), a C compiler and
 
 ```sh
 cargo test
-cargo run -- build tests/programs/main_returns_its_status.volute target/out
+cargo run -- build tests/programs/hello_world.volute target/out
 node target/out/main.mjs
 cargo run -- parse FILE.volute
 ```

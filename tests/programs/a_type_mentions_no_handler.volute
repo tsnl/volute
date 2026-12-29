@@ -1,0 +1,2 @@
+f (n: i32) [io: IO] io := n;
+main () i32 := 0;

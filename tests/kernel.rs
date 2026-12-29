@@ -126,6 +126,71 @@ fn refuses_a_body_at_a_type_that_it_does_not_have() {
 }
 
 #[test]
+fn refuses_what_one_step_gives_in_the_place_of_what_another_does() {
+    let export = export_of(
+        "count () [io: IO] i32 := 1; test () [io: IO] bool := true;
+        main () [io: IO] i32 := (n := count(); is_wanted := test(); if (is_wanted) n else 0);",
+    );
+    assert_eq!(kernel::check(&export), Ok(()));
+    let mut lines = parsed(&export);
+    let [count, test] = ["count", "test"].map(|name| {
+        let is_named = |line: &&Value| line["str"]["str"] == name;
+        let number = lines.iter().find(is_named).unwrap()["in"].clone();
+        let is_constant = |line: &Value| line["const"]["name"] == number;
+        lines.iter().position(is_constant).unwrap()
+    });
+    let name = lines[count]["const"]["name"].take();
+    lines[count]["const"]["name"] = lines[test]["const"]["name"].take();
+    lines[test]["const"]["name"] = name;
+    let refusal = Refusal::Declaration("user.main".to_string());
+    assert_eq!(kernel::check(&written(&lines)), Err(refusal));
+}
+
+/// Else a pure function could give what a run gives, which may differ from one run to the next.
+#[test]
+fn refuses_a_step_as_the_value_of_a_pure_definition() {
+    let export = export_of("count () [io: IO] i32 := 1; main () [io: IO] i32 := count();");
+    assert_eq!(kernel::check(&export), Ok(()));
+    let mut lines = parsed(&export);
+    let mut main = lines.pop().unwrap();
+    let is_its_type = |line: &&Value| line["ie"] == main["def"]["type"];
+    let mut ty = lines.iter().find(is_its_type).unwrap().clone();
+    ty["forallE"]["body"] = term_of("Int32");
+    let terms = lines.iter().filter_map(|line| line["ie"].as_u64());
+    ty["ie"] = json!(terms.max().unwrap() + 1);
+    main["def"]["type"] = ty["ie"].clone();
+    lines.extend([ty, main]);
+    let refusal = Refusal::Declaration("user.main".to_string());
+    assert_eq!(kernel::check(&written(&lines)), Err(refusal));
+}
+
+/// `Volute.IO` is opaque, so nothing but what `main` is handed is an `IO`.
+#[test]
+fn refuses_the_value_of_unit_as_an_io() {
+    let export = export_of("main () [io: IO] unit := put(\"\");");
+    assert_eq!(kernel::check(&export), Ok(()));
+    let mut lines = parsed(&export);
+    let call = lines.iter().rposition(|line| line["app"].is_object());
+    lines[call.unwrap()]["app"]["arg"] = term_of("Unit.unit");
+    let refusal = Refusal::Declaration("user.main".to_string());
+    assert_eq!(kernel::check(&written(&lines)), Err(refusal));
+}
+
+/// No program can look into a text yet, so none shows what the kernel is told of its bytes.
+#[test]
+fn a_text_is_its_length_and_its_bytes_with_the_first_lowest() {
+    let zeros = "\\0".repeat(998);
+    let export = export_of(&format!("text := \"ab{zeros}\"; main () i32 := 0;"));
+    let numbers: Vec<Value> = parsed(&export)
+        .iter()
+        .map(|line| line["natVal"].clone())
+        .collect();
+    for number in [1000, 0x6261] {
+        assert!(numbers.contains(&json!(number.to_string())), "{number}");
+    }
+}
+
+#[test]
 fn the_base_stays_under_two_megabytes() {
     assert!(lean::BASE.len() < 2_000_000);
 }

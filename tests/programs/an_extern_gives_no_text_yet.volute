@@ -1,0 +1,2 @@
+ask := extern Fn () [IO] Text from "host" "ask";
+main () [io: IO] unit := put(ask());

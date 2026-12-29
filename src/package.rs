@@ -36,12 +36,13 @@ pub fn write_export(directory: &Path, export: &str) -> Result<(), String> {
 // Files
 //
 
-const RUNTIME: [(&str, &str); 2] = [
+const RUNTIME: [(&str, &str); 3] = [
     ("main.mjs", include_str!("../runtime/main.mjs")),
     (
         "runtime/program.mjs",
         include_str!("../runtime/program.mjs"),
     ),
+    ("runtime/node.mjs", include_str!("../runtime/node.mjs")),
 ];
 
 fn name(directory: &Path) -> Result<&str, String> {

@@ -1,0 +1,18 @@
+Pair := {left: i32, right: i32};
+say (text: Text, value: i32) [_: IO] i32 := (put(text); value);
+digits (a: i32, b: i32, c: i32) i32 := a * 100 + b * 10 + c;
+main () [io: IO] i32 :=
+( put("statements ");
+  first := say("1", 1);
+  say("2", 2);
+  put("\narguments ");
+  second := digits(say("1", 1), say("2", 2), say("3", 3));
+  put("\noperands ");
+  third := say("1", 1) - say("2", 2) * say("3", 3);
+  put("\ncomparisons ");
+  fourth := say("1", 1) > say("2", 2);
+  fifth := say("3", 1) >= say("4", 2);
+  put("\nfields ");
+  pair := Pair {right := say("1", 1), left := say("2", 2)};
+  put("\n");
+  if (fourth or fifth) 0 else first + second + third + pair.left * 10 + pair.right );

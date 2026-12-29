@@ -1,0 +1,1 @@
+main () [io: IO] unit := put("tab\tquote\"backslash\\return\rnul\0shell\u{1F41A}letter\u{41}\n");

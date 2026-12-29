@@ -1,0 +1,2 @@
+tests/programs/a_type_mentions_no_handler.volute:1:21: error[effect-in-type]: a type mentions no handler and no call that needs one
+build exit 1

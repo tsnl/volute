@@ -1,0 +1,3 @@
+twice (n: i32) [io: IO] i32 := (put("twice "); n * 2);
+is_small (n: i32) [io: IO] bool := (put("is_small "); n < 50);
+main () [io: IO] i32 := (n := twice(21); small := is_small(n); put("\n"); if (small) n else 0);

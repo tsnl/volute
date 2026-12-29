@@ -1,0 +1,2 @@
+write := extern Fn (Text) [IO] unit from "host" "put";
+main () [io: IO] unit := write("written\n");

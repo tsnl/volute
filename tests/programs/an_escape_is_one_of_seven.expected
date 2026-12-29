@@ -1,0 +1,2 @@
+tests/programs/an_escape_is_one_of_seven.volute:1:30: error[unknown-escape]: `\q` is not an escape here
+build exit 1

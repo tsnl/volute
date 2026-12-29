@@ -1,0 +1,2 @@
+tests/programs/a_program_is_called_with_all_its_arguments.volute:1:26: error[argument-count]: the number of arguments of `put` is 1, not 0
+build exit 1

@@ -1,0 +1,2 @@
+sqrt := extern Fn (x: i32) i32 from "math" "sqrt";
+main () i32 := sqrt(4);

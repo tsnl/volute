@@ -1,0 +1,1 @@
+main () [io: IO] unit := put("a\u{D800}b");

@@ -1,17 +1,21 @@
 //! What is left to run: every type is known, every function is first-order, and every result has a name.
 
+use std::ops::Range;
+
 use crate::primitives::Primitive;
 use crate::report::Place;
 
 pub struct Program {
-    pub data: Vec<Data>,
+    pub types: Vec<Data>,
     pub functions: Vec<Function>,
     /// Functions of no parameters that are called once, when the program starts. Each comes after those it reaches.
     pub constants: Vec<FunctionId>,
+    /// The bytes of every text that is written in the program.
+    pub data: Vec<u8>,
     pub main: FunctionId,
 }
 
-/// An index into a program's data.
+/// An index into a program's types.
 #[derive(Clone, Copy, PartialEq)]
 pub struct DataId(pub usize);
 
@@ -36,13 +40,25 @@ pub struct Function {
     pub parameters: usize,
     pub locals: Vec<Type>,
     pub result: Type,
-    pub body: Block,
+    pub body: Body,
+}
+
+pub enum Body {
+    Block(Block),
+    /// The host's function of this name in this module. Its parameters are all the locals.
+    Host {
+        module: String,
+        name: String,
+    },
 }
 
 #[derive(Clone, Copy)]
 pub enum Type {
     I32,
     Bool,
+    Text,
+    /// Nothing is there at run time.
+    Unit,
     Data(DataId),
 }
 
@@ -65,6 +81,9 @@ pub enum Statement {
 pub enum Value {
     /// The bits of a number, which the type of its local says how to read.
     Number(u64),
+    /// Which bytes of the program's data.
+    Text(Range<usize>),
+    Unit,
     Copy(Local),
     Operate(&'static Primitive, Vec<Local>),
     Call(FunctionId, Vec<Local>),

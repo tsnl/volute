@@ -1,0 +1,16 @@
+Shape := enum { Circle {radius: i32}, Square {side: i32}, Empty };
+say (text: Text, value: i32) [io: IO] i32 := (put(text); value);
+yes (text: Text) [io: IO] bool := (put(text); true);
+of_a_test (test: bool) [io: IO] i32 := if (test) say("yes ", 1) else say("no ", 2);
+of_a_shape (shape: Shape) [io: IO] i32 :=
+  match (shape)
+  { Shape.Circle {radius} => say("circle ", radius);
+    Shape.Square {side} => (put("square "); side * side);
+    _ => 0; };
+main () [io: IO] i32 :=
+( tests := of_a_test(true) * 10 + of_a_test(false);
+  shapes := of_a_shape(Shape.Circle {radius := 3}) + of_a_shape(Shape.Square {side := 4}) + of_a_shape(Shape.Empty);
+  used := (if (tests == 12) say("used ", 5) else say("unused ", 6)) + 1;
+  settled := (tests == 0 and yes("never ")) or (tests == 12 or yes("never ")) and yes("right ");
+  put("\n");
+  if (settled) tests + shapes + used else 0 );

@@ -3,7 +3,7 @@ use std::ops::Range;
 use crate::ir::{self, Block, DataId, FunctionId, Local, Statement, Type, Value};
 use crate::layout::{Layouts, ranges};
 use crate::primitives::{Code, Helper};
-use crate::wasm::{Export, Function, Instr, Module, ValType};
+use crate::wasm::{Export, Function, Import, Instr, Module, ValType, zero};
 
 //
 // Public API
@@ -14,18 +14,41 @@ pub fn emit(program: &ir::Program, layouts: &Layouts) -> Module {
     let constants = program.constants.iter();
     let constants: Vec<Vec<ValType>> = constants.map(|id| result(program, layouts, *id)).collect();
     let globals = ranges(constants.iter().map(Vec::len));
-    let helpers = HELPERS.map(helper).into_iter();
-    let functions = program.functions.iter();
-    let functions = functions.map(|it| function(it, layouts, &globals));
-    let start = start(program, layouts, &globals);
-    Module {
-        functions: helpers.chain(functions).chain([start]).collect(),
-        globals: constants.concat(),
-        exports: vec![Export {
-            name: "main",
-            function: HELPERS.len() + program.functions.len(),
-        }],
+    let mut imports = Vec::new();
+    let mut functions: Vec<Function> = HELPERS.map(helper).into();
+    for function in &program.functions {
+        functions.push(match &function.body {
+            ir::Body::Block(block) => defined(function, block, layouts, &globals),
+            ir::Body::Host { module, name } => {
+                let [parameters, results] = signature(function, layouts);
+                imports.push(Import {
+                    module: module.clone(),
+                    name: name.clone(),
+                    parameters: at_the_host(&parameters),
+                    results: results.clone(),
+                });
+                through(imports.len() - 1, parameters, results)
+            }
+        });
     }
+    functions.push(start(program, layouts, &globals));
+    Module {
+        imports,
+        exports: vec![
+            Export::Function("main", functions.len() - 1),
+            Export::Memory("memory"),
+        ],
+        functions,
+        globals: constants.concat(),
+        data: program.data.clone(),
+    }
+}
+
+/// The leaves of the parameters and of the result.
+fn signature(function: &ir::Function, layouts: &Layouts) -> [Vec<ValType>; 2] {
+    let parameters = function.locals[..function.parameters].iter();
+    let parameters = parameters.flat_map(|ty| layouts.leaves(*ty)).collect();
+    [parameters, layouts.leaves(function.result)]
 }
 
 //
@@ -68,7 +91,12 @@ fn function_index(function: FunctionId) -> usize {
 
 /// Parameters are the first locals here too. Every path through the body returns, which WebAssembly's validator does
 /// not see where the paths are the arms of an `if`: the last instruction tells it.
-fn function(function: &ir::Function, layouts: &Layouts, globals: &[Range<usize>]) -> Function {
+fn defined(
+    function: &ir::Function,
+    block: &Block,
+    layouts: &Layouts,
+    globals: &[Range<usize>],
+) -> Function {
     let locals = function.locals.iter();
     let locals: Vec<Vec<ValType>> = locals.map(|ty| layouts.leaves(*ty)).collect();
     let body = Body {
@@ -77,12 +105,12 @@ fn function(function: &ir::Function, layouts: &Layouts, globals: &[Range<usize>]
         types: &function.locals,
         leaves: ranges(locals.iter().map(Vec::len)),
     };
-    let (parameters, locals) = locals.split_at(function.parameters);
+    let [parameters, results] = signature(function, layouts);
     Function {
-        parameters: parameters.concat(),
-        results: layouts.leaves(function.result),
-        locals: locals.concat(),
-        body: [body.block(&function.body), vec![Instr::Unreachable]].concat(),
+        parameters,
+        results,
+        locals: locals[function.parameters..].concat(),
+        body: [body.block(block), vec![Instr::Unreachable]].concat(),
     }
 }
 
@@ -151,6 +179,10 @@ impl Body<'_> {
     fn compute(&self, value: &Value, ty: Type) -> Vec<Instr> {
         match value {
             Value::Number(bits) => vec![Instr::I32Const(*bits as i32)],
+            Value::Text(bytes) => [bytes.start, bytes.len(), 0]
+                .map(|number| Instr::I64Const(number as i64))
+                .to_vec(),
+            Value::Unit => vec![],
             Value::Copy(local) => self.get(local),
             Value::Operate(primitive, operands) => {
                 let operation = match primitive.code {
@@ -167,10 +199,7 @@ impl Body<'_> {
                 globals.map(Instr::GlobalGet).collect()
             }
             Value::Make(case, fields) => self.make(ty, *case, fields),
-            Value::Field(subject, case, number) => {
-                let leaves = self.layouts.field(self.data(subject), *case, *number);
-                self.get(subject)[leaves].to_vec()
-            }
+            Value::Field(subject, case, number) => self.field(subject, *case, *number),
             Value::Tag(subject) => {
                 let tag = self.layouts.tag(self.data(subject));
                 self.get(subject)[..tag.len()].to_vec()
@@ -183,17 +212,40 @@ impl Body<'_> {
         let Type::Data(id) = ty else {
             unreachable!("only a struct and an enum are made")
         };
-        let tag = self.layouts.tag(id).into_iter();
-        let tag = tag.map(|_| Instr::I32Const(case as i32)).collect();
-        let made = [tag, self.get_all(fields)].concat();
-        let unused = self.layouts.leaves(ty).len() - made.len();
-        [made, vec![Instr::I32Const(0); unused]].concat()
+        let tag = self.layouts.tag(id).len();
+        let (own, fields) = (self.layouts.own(id, case), self.get_all(fields));
+        let shared = self.layouts.leaves(ty).into_iter().skip(tag);
+        let payload = shared.enumerate().flat_map(|(index, leaf)| {
+            let given = own.get(index).zip(fields.get(index));
+            given.map_or(vec![zero(leaf)], |(own, get)| {
+                [vec![get.clone()], convert(*own, leaf)].concat()
+            })
+        });
+        vec![Instr::I32Const(case as i32); tag]
+            .into_iter()
+            .chain(payload)
+            .collect()
+    }
+
+    fn field(&self, subject: &Local, case: usize, number: usize) -> Vec<Instr> {
+        let id = self.data(subject);
+        let tag = self.layouts.tag(id).len();
+        let (own, shared) = (
+            self.layouts.own(id, case),
+            self.layouts.leaves(Type::Data(id)),
+        );
+        let leaves = self.layouts.field(id, case, number);
+        let read = leaves.flat_map(|index| {
+            let get = self.get(subject)[tag + index].clone();
+            [vec![get], convert(shared[tag + index], own[index])].concat()
+        });
+        read.collect()
     }
 
     fn data(&self, local: &Local) -> DataId {
         match self.types[local.0] {
             Type::Data(id) => id,
-            Type::I32 | Type::Bool => unreachable!("only a struct and an enum have cases"),
+            _ => unreachable!("only a struct and an enum have cases"),
         }
     }
 
@@ -204,6 +256,43 @@ impl Body<'_> {
     fn get(&self, local: &Local) -> Vec<Instr> {
         let leaves = self.leaves[local.0].clone();
         leaves.map(Instr::LocalGet).collect()
+    }
+}
+
+//
+// Leaves of two widths, and the host's: a JavaScript number is an `f64`, which holds every address
+//
+
+/// What makes a leaf of the first type one of the second.
+fn convert(from: ValType, to: ValType) -> Vec<Instr> {
+    match (from, to) {
+        (ValType::I32, ValType::I64) => vec![Instr::I64ExtendI32U],
+        (ValType::I64, ValType::I32) => vec![Instr::I32WrapI64],
+        (ValType::I64, ValType::F64) => vec![Instr::F64ConvertI64U],
+        _ => vec![],
+    }
+}
+
+fn at_the_host(leaves: &[ValType]) -> Vec<ValType> {
+    let crossed = |leaf: &ValType| match leaf {
+        ValType::I64 => ValType::F64,
+        leaf => *leaf,
+    };
+    leaves.iter().map(crossed).collect()
+}
+
+/// A function that calls an import.
+fn through(import: usize, parameters: Vec<ValType>, results: Vec<ValType>) -> Function {
+    let crossed = at_the_host(&parameters);
+    let pass = parameters.iter().zip(crossed).enumerate();
+    let pass = pass.flat_map(|(index, (from, to))| {
+        [vec![Instr::LocalGet(index)], convert(*from, to)].concat()
+    });
+    Function {
+        body: pass.chain([Instr::CallImport(import)]).collect(),
+        parameters,
+        results,
+        locals: vec![],
     }
 }
 

@@ -1,0 +1,2 @@
+tests/programs/a_program_is_not_given_its_handler_in_writing.volute:1:26: error[argument-count]: the number of arguments of `put` is 1, not 2
+build exit 1
