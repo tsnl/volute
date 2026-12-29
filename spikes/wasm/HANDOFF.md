@@ -68,13 +68,16 @@ subagents."
 - `from "images" "decode"`, an extern as two strings.
 - LLVM and Vulkan going together, last, and not LLVM first.
 
-**They have not been asked about these.** They are in `doc/wasm.md`, but I never raised them:
+**What was open when this was first written, and has been answered:**
 
-- `usize` crossing to JavaScript as a number, and `i64` as a `BigInt`.
-- `[Symbol.dispose]` as what lets go of a handle.
-- Whether `cfg` stays, for the host in place of `os` and `arch`, or goes. No `.volute` file uses it.
-- `@napi-rs/canvas` for decoding pictures on Node. It was their choice in #868, before "no more Rust/C code"; it is a
-  dependency and not code of ours, but it is Rust.
+- `cfg`: "`cfg` should not stay."
+- Decoding pictures on Node: "let's go through NodeJS NPM package dependencies if we need to."
+- 64-bit numbers: "okay, but can we target wasm64 by default? I understand this comes with some performance penalty vs 32-bit,
+  but it's worth it for the simplicity of just one backend target." The "okay" is to `usize` crossing as a number that traps
+  when it is too big, and `i64` and `u64` as `BigInt`.
+- Handles: "can't Volute directly call the disposal code? I would prefer this approach to an externally managed table of
+  resources." `doc/wasm.md` has the design. The form `extern struct from "webgpu" "destroy_buffer"` and the two rules about
+  handles are proposals.
 
 **What I have led them to expect:**
 
@@ -83,6 +86,7 @@ subagents."
 - Texture pages sized to the scene, mip levels, and exact edges with no gutters, at 6% more than a texture bound by itself.
 - `shader`'s sampling functions do not change, nor does any layout that `std.reflect` gives.
 - One piece of C stays, the compiler's own tree-sitter binding.
+- wasm64 costs a few percent, and leaves out Safari before 27.3.
 
 ## The pull requests
 
@@ -95,7 +99,7 @@ As I last had them, by the letters I gave you and the steps of `doc/wasm.md`:
 | B | 3 | Hosts in JavaScript for `images` and for the 8 programs; externs as two strings, with your syntax sweep |
 | C | 4 | `shader.wgsl` and `packages/graph_webgpu`, compute only, beside Vulkan and against its goldens |
 | D | 5 | The texture heap, raster, and `bcn` as `shader` kernels |
-| E | 6 | LLVM, the C runtime, `vulkan`, `graph_vulkan`, `spirv_check`, `shader.spirv`, stb, triples and `cfg`'s `os` and `arch` go |
+| E | 6 | LLVM, the C runtime, `vulkan`, `graph_vulkan`, `spirv_check`, `shader.spirv`, stb and triples go |
 | | 7 | A page: canvas, frame loop, input, a worker. I had not planned it further. |
 
 ## First: every extern gets a module and a name
@@ -130,8 +134,11 @@ function's body, instructions by mnemonic: `code.add(("local.get", box), ("i32.c
 - **Block sizes:** multiples of 16 up to 128, then four to a doubling. The spike rounds up to powers of two.
 - **Leaks:** each block's header has its size class, a bit for being in use, and its type's name, and the host walks the
   heap at the end, as `reportLeaks` did at `1ef83feb5`. The spike keeps a count.
-- **Handles are JavaScript objects** in an `externref` table. A freed handle's box keeps its slot and goes on a list of its
-  own, so slots need no allocator. The spike has numbers and a table in JavaScript.
+- **wasm64:** addresses are `i64` throughout, and so are the operands of `memory.copy`, `memory.fill` and `memory.grow`.
+  JavaScript would see an address as a `BigInt`, so convert at the boundary. The spike is wasm32.
+- **Handles are JavaScript objects** in an `externref` table of the module's own. A freed handle's box keeps its slot and goes
+  on a list of its own, so slots need no allocator, and the drop calls the type's disposal import. `anf.RcHandle` must then
+  say which. `all64.wat` is the whole of it, by hand; the emitter still has numbers and a table in JavaScript.
 - **`f16` and `bf16` round in emitted code:** scale by the quantum, `f64.nearest`, scale back, and infinity past the
   greatest. An `i64` past 2⁵³ needs its low bits gathered into one sticky bit first, or it rounds twice. The spike rounds
   in JavaScript.

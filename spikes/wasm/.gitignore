@@ -3,3 +3,4 @@ pkgs/
 out/
 npm/
 __pycache__/
+*.wasm

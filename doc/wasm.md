@@ -7,7 +7,11 @@ Scoped 28 December 2026. What is marked *ran* was run that day by the spike in `
 
 - **WebAssembly is emitted directly**, with no LLVM, and tail calls are required. There is no native output.
 - **Programs run on a page or on Node.** The runtime is plain JavaScript. We write no more C or Rust.
+- **One target, wasm64.**
 - **An extern is a WebAssembly import**, a module and a name.
+- **Volute calls a handle's disposal itself**, with no table of handles kept outside it.
+- **A program for Node is an npm package**, and may depend on others. We write no N-API.
+- **`cfg` goes** from the language.
 - **Reference counts stay atomic.**
 - **Coroutines are gone**, by #1212.
 - **The host and the GPU may differ in a float's last bits.**
@@ -50,8 +54,11 @@ Best of three, in ms. The spike optimizes nothing.
 
 ## The back end
 
-1. **wasm32.** Safari has had 64-bit memory for two weeks. `usize` stays 64 bits, and a program has at most 4 GiB.
-2. **Pointers keep their 8-byte slots**, so no layout changes, and neither does anything `std.reflect` says.
+1. **wasm64, and nothing else.** An address is as wide as `usize` and `Ptr` already are, so nothing is cut to 32 bits and no
+   program stops at 4 GiB. Real programs, built both ways through LLVM, took 1 to 7% longer on V8 and 2 to 6% in Firefox. On
+   JavaScriptCore it was 2 to 6%, but 44% for `bvh` traversal (*ran*). **What it costs is reach:** Chrome 133, Firefox 134
+   and Node 24 have it, and Safari only since 27.3, of 14 December 2026. That is 77.8% of usage.
+2. **Layouts stay as they are**, and so does what `std.reflect` says. The spike is wasm32, with 8-byte slots for pointers.
 3. **An aggregate is its leaves.** Up to 16 numbers or pointers are a local, a parameter and a result each; anything else
    is in a frame on a shadow stack. `anf_gen` must give each `Layout` its leaves, in about 60 lines.
 4. **Locals are reused by live range.** This is not optional: without it one function had 4,190 locals, and V8 took 84 ms
@@ -84,19 +91,40 @@ export default (volute) => ({
 | | Crosses as |
 |---|---|
 | `i32`, `f32`, `f64` and narrower | A number |
-| `usize` | A number: no length passes 2⁵³ |
+| `usize`, and an address | A number, which traps past 2⁵³ and never rounds. WebGPU refuses a `BigInt` for a size (*ran*, Dawn). |
 | `i64`, `u64` | A `BigInt` |
 | A struct, a span, a text, an enum | Its address in memory, laid out as now |
-| A handle, `extern struct` | **The JavaScript object itself**, by `externref`, as on 10 December. When its last holder goes, its `[Symbol.dispose]()` runs, if it has one. |
+| A handle, `extern struct` | The JavaScript object itself, by `externref` |
 | A function that waits | One made with `WebAssembly.Suspending`. To Volute it is a call. |
+
+**A handle's type names what disposes of it**, an extern as any other:
+
+```volute
+Buffer = extern struct from "webgpu" "destroy_buffer";
+```
+
+When the last holder goes, the drop that Volute emits calls that import with the object. A type that names none only lets go
+of the object, and JavaScript collects it. It is always an extern and never Volute code, so that dropping a value cannot run
+a program's own code in the middle of a pure one. Memory cannot hold a JavaScript object, so the module keeps an `externref`
+table of its own, which nothing outside it sees. A handle's box holds its slot, and a freed box keeps the slot for the next
+handle. `all64.wat` does all this on a 64-bit memory, with atomic counts and tail calls: a million handles were made and a
+million disposed of, through one slot, in Node, Chromium, Firefox and JavaScriptCore, at about 60 ns for a handle's whole
+life (*ran*). The form of the declaration is a proposal.
+
+Two rules, also proposed:
+
+- **Only what does not change is a handle:** a device, a buffer, a texture, a pipeline. A command encoder changes and is used
+  once, and a value may be held twice, so Volute gives its passes as plain data and JavaScript records them.
+- **A handle stays with the worker that made it.** These objects do not move between workers, and nor does a table of
+  `externref`s. If counts are ever shared by threads, a type that holds a handle must not be.
 
 The runtime is three modules of plain JavaScript with no build step, split as `runtime/src` was at `1ef83feb5`: what is
 shared, what is a page's, and what is Node's. That commit has WebGPU, DOM, canvas and frame-loop bindings to start from,
 in about 1,300 lines of TypeScript, and its `dist.py` writes both kinds of bundle.
 
 - **Node 24 or 26**, both LTS, and both with JSPI (*ran*). WebGPU comes from npm's `webgpu` (Dawn, all five platforms in
-  one tarball) and pictures from `@napi-rs/canvas`, as you chose in #868. Bazel can fetch Node and `webgpu` as it fetches
-  the tree-sitter CLI, with no npm; or Node from PyPI, where `uv.lock` would pin it.
+  one tarball) and pictures from `@napi-rs/canvas`, as you chose in #868. Both are dependencies of the package that is
+  emitted, which whoever builds it installs with `npm i` and may make a single executable of.
 - **The runtime must hold on to the `GPU` it makes.** Dawn crashes once that object is collected (*ran*).
 - **CI tests the GPU on Node with lavapipe**, not in headless Chromium: its SwiftShader claims BC1 and reads it as zeros
   (*ran*).
@@ -200,8 +228,7 @@ Safari without it.
 | `packages/graph_vulkan` | 3,022 | `graph_webgpu`, about half |
 | `shader.spirv` and `spirv_check` | 1,259 | `shader.wgsl`: 400 now, about 600 with raster and textures |
 
-Target triples, cross-compiling, `volute_cc_library`, `tests/c` and stb go too, and `cfg`'s `os` and `arch` become the
-host, a page or Node. About 16 of the 37 tests in `test_backend.py` read LLVM IR, C or triples, and need rewriting.
+Target triples, cross-compiling, `volute_cc_library`, `tests/c` and stb go too, and so does `cfg`. About 16 of the 37 tests in `test_backend.py` read LLVM IR, C or triples, and need rewriting.
 
 **The closed renderer stack** (#1195 to #1207, about 5,800 lines): `graph`, `shader`, `svgf` and `bvh` carry over. What it
 added to `graph_vulkan` is written again. Its atomics need care: WGSL types a whole binding atomic or not, and
@@ -225,8 +252,8 @@ Vulkan's C without native output.
 
 - Safari itself, and WebGPU in it: only its engine, through Bun.
 - Textures sampled by derivatives, and BC tiles of more than one colour.
-- `usize` as a number, `[Symbol.dispose]` on handles, and `from` with two names: the spike keeps today's names, and
-  handles as numbers in a table.
+- The emitter on wasm64. What ran there was LLVM's code and one module by hand, on JavaScriptCore with a flag of Bun's.
+- `usize` as a number, and `from` with two names, in the emitter: the spike keeps today's names, and handles as numbers.
 - Vertex and fragment stages written by `shader.wgsl`: the raster test's WGSL is by hand.
 - The heap of words against device addresses, for speed.
 - Counts shared by two threads, macOS and Windows.
