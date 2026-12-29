@@ -1,9 +1,10 @@
 use std::error::Error;
-use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::thread;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::{fmt, iter, thread};
 
 use nanoda_lib::parser::parse_export_file;
+use nanoda_lib::util::ExportFile;
 
 use crate::lean;
 
@@ -52,10 +53,35 @@ fn check_each_declaration(export: &str) -> Result<(), Refusal> {
     let configuration = serde_json::from_str(CONFIGURATION).unwrap();
     let (file, _) = parse_export_file(export.as_bytes(), configuration)
         .map_err(|error| Refusal::Export(error.to_string()))?;
-    file.declars.iter().try_for_each(|(name, declaration)| {
-        catch_unwind(AssertUnwindSafe(|| file.check_declar(declaration))).map_err(|_| {
-            Refusal::Declaration(file.with_ctx(|ctx| format!("{:?}", ctx.debug_print(*name))))
-        })
+    first_refused(&file).map_or(Ok(()), |number| {
+        let (name, _) = file.declars.get_index(number).unwrap();
+        let name = file.with_ctx(|ctx| format!("{:?}", ctx.debug_print(*name)));
+        Err(Refusal::Declaration(name))
+    })
+}
+
+/// Each declaration is checked by itself, so every thread of the machine takes the next one, until nanoda refuses what
+/// it took. All before that one were taken too, so the first of those refused is the first there is.
+fn first_refused(file: &ExportFile) -> Option<usize> {
+    let next = AtomicUsize::new(0);
+    let is_refused = |number: &usize| {
+        let (_, declaration) = file.declars.get_index(*number).unwrap();
+        catch_unwind(AssertUnwindSafe(|| file.check_declar(declaration))).is_err()
+    };
+    let check = || {
+        iter::repeat_with(|| next.fetch_add(1, Ordering::Relaxed))
+            .take_while(|number| *number < file.declars.len())
+            .find(is_refused)
+    };
+    thread::scope(|scope| {
+        let threads = 0..thread::available_parallelism().unwrap().get();
+        let checkers = threads.map(|_| {
+            let checker = thread::Builder::new().stack_size(STACK_SIZE);
+            checker.spawn_scoped(scope, check).unwrap()
+        });
+        let checkers: Vec<_> = checkers.collect();
+        let refused = checkers.into_iter().filter_map(|it| it.join().unwrap());
+        refused.min()
     })
 }
 
