@@ -14,23 +14,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # One target is tested: programs are on their way to WebAssembly and
+  # WebGPU, which are what carries them to the others.
   tests:
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+    name: Tests on x86_64 Linux
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
-    strategy:
-      # How one target fares says little about the next.
-      fail-fast: false
-      matrix:
-        include:
-          - name: Tests on x86_64 Linux
-            os: ubuntu-24.04
-          - name: Tests on aarch64 Linux
-            os: ubuntu-24.04-arm
-          - name: Tests on aarch64 macOS
-            os: macos-15
-          - name: Tests on x86_64 Windows
-            os: windows-2025
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -40,7 +29,7 @@ jobs:
       - uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
         with:
           bazelisk-cache: true
-          disk-cache: ${{ matrix.os }}
+          disk-cache: ubuntu-24.04
           repository-cache: true
       - name: Lint, and check formatting and types
         run: bazelisk run //bazel:check
@@ -59,7 +48,6 @@ jobs:
       # takes every core. Ray tracing is not required, so a test also tagged
       # `rays` runs only where this Mesa traces rays.
       - name: Test on lavapipe
-        if: matrix.os == 'ubuntu-24.04'
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends libvulkan1 mesa-vulkan-drivers vulkan-tools vulkan-validationlayers
@@ -72,11 +60,3 @@ jobs:
           fi
           bazelisk test --local_test_jobs=1 --test_env=VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation --test_env=VK_LAYER_VALIDATE_SYNC=1 \
             $(bazelisk query "$gpu_tests")
-      # Cross-compile the runtime and hello_world for the other targets,
-      # including aarch64 Windows which has no runner above.
-      - name: Cross-compile for other targets
-        if: matrix.os == 'ubuntu-24.04'
-        run: |
-          for platform in linux_aarch64 macos_aarch64 windows_x86_64 windows_aarch64; do
-            bazelisk build --platforms=@llvm//platforms:$platform //src/volute/runtime //examples:hello_world
-          done
