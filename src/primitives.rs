@@ -48,9 +48,9 @@ macro_rules! primitives {
 }
 
 primitives! {
-    "+"  (I32, I32) I32  = "Int32.add", Inline(&[Instr::I32Add]);
-    "-"  (I32, I32) I32  = "Int32.sub", Inline(&[Instr::I32Sub]);
-    "*"  (I32, I32) I32  = "Int32.mul", Inline(&[Instr::I32Mul]);
+    "+"  (I32, I32) I32  = "Volute.i32.add", Inline(&[Instr::I32Add]);
+    "-"  (I32, I32) I32  = "Volute.i32.sub", Inline(&[Instr::I32Sub]);
+    "*"  (I32, I32) I32  = "Volute.i32.mul", Inline(&[Instr::I32Mul]);
     "/"  (I32, I32) I32  = "Int32.div", Call(Helper::Quotient);
     "%"  (I32, I32) I32  = "Int32.mod", Call(Helper::Remainder);
     "-"  (I32)      I32  = "Int32.neg", Inline(&[Instr::I32Const(-1), Instr::I32Mul]);

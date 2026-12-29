@@ -16,26 +16,37 @@ def ite {R : Sort u} (test : Bool) (yes : test = true → R) (no : test = false 
 def bool.eq (a b : Bool) : Bool := @Bool.rec (fun _ => Bool) (Bool.not b) b a
 
 /-!
-Comparisons, bits and shifts are over `Nat`, whose operations nanoda computes itself. Lean's own (`Int32.land`) carry
-proofs that would triple the base. `ofNat` keeps the low bits, so none of these needs a proof.
+Arithmetic, comparisons, bits and shifts are over `Nat`, whose operations the kernel computes itself on numbers.
+Lean's own (`Int32.land`) carry proofs that would triple the base. `ofNat` keeps the low bits, so none of these needs
+a proof.
+
+Each waits until its operands are numbers. Given a number and something it does not know, such as the result of a
+function that calls itself, the kernel would unfold `Nat.add` and count the number down one at a time, 2147483648
+deep. So a literal stands on the left of `Nat.add`, which counts down its right, and an operator goes through `known`.
 -/
 
 namespace i32
 def bits (a : Int32) : Nat := a.toBitVec.toNat
 /-- The value plus 2147483648, so that the order of keys is the order of signed values. -/
-def key (a : Int32) : Nat := Nat.mod (Nat.add (bits a) 2147483648) 4294967296
+def key (a : Int32) : Nat := Nat.mod (Nat.add 2147483648 (bits a)) 4294967296
+/-- `k` of `n` once `n` is a number, and stuck until then. -/
+def known {R : Type} (n : Nat) (k : Nat → R) : R := @Nat.rec (fun _ => R) (k 0) (fun m _ => k (Nat.succ m)) n
+def both (a b : Int32) (k : Nat → Nat → Nat) : Int32 :=
+  known (bits a) fun x => known (bits b) fun y => Int32.ofNat (k x y)
+def add (a b : Int32) : Int32 := both a b Nat.add
+def sub (a b : Int32) : Int32 := both a b fun x y => Nat.sub (Nat.add 4294967296 x) y
+def mul (a b : Int32) : Int32 := both a b Nat.mul
 def lt (a b : Int32) : Bool := Nat.blt (key a) (key b)
 def le (a b : Int32) : Bool := Nat.ble (key a) (key b)
 def eq (a b : Int32) : Bool := Nat.beq (key a) (key b)
-def and (a b : Int32) : Int32 := Int32.ofNat (Nat.land (bits a) (bits b))
-def or (a b : Int32) : Int32 := Int32.ofNat (Nat.lor (bits a) (bits b))
-def xor (a b : Int32) : Int32 := Int32.ofNat (Nat.xor (bits a) (bits b))
-def not (a : Int32) : Int32 := Int32.ofNat (Nat.sub 4294967295 (bits a))
-def shl (a b : Int32) : Int32 := Int32.ofNat (Nat.shiftLeft (bits a) (Nat.mod (bits b) 32))
-/-- The shift that keeps the sign: the value is `key - 2147483648`, and 2147483648 divides by every count below 32. -/
-def shr (a b : Int32) : Int32 :=
-  Int32.ofNat (Nat.sub (Nat.add (Nat.shiftRight (key a) (Nat.mod (bits b) 32)) 4294967296)
-    (Nat.shiftRight 2147483648 (Nat.mod (bits b) 32)))
+def and (a b : Int32) : Int32 := both a b Nat.land
+def or (a b : Int32) : Int32 := both a b Nat.lor
+def xor (a b : Int32) : Int32 := both a b Nat.xor
+def not (a : Int32) : Int32 := known (bits a) fun x => Int32.ofNat (Nat.sub 4294967295 x)
+def shl (a b : Int32) : Int32 := both a b fun x y => Nat.shiftLeft x (Nat.mod y 32)
+/-- The shift that keeps the sign: a negative number's bits are first given 32 ones above them, which shift in. -/
+def shr (a b : Int32) : Int32 := both a b fun x y =>
+  Nat.shiftRight (Nat.add x (Nat.mul 18446744069414584320 (Nat.shiftRight x 31))) (Nat.mod y 32)
 end i32
 
 /-! A span is a length and a function from the indices below it, and a text is the span of its bytes. -/

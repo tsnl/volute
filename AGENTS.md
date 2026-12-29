@@ -79,6 +79,7 @@ In the order a program goes through them; `TOUR.md` says more.
     nothing else ties the two columns of `primitives.rs` together.
 -   `tests/` — also `kernel.rs`, what the kernel must refuse; `recursors.rs`, that it accepts what `recursor.rs` makes
     of the types that no program can write yet; `order.rs`, the order of pure calls, which no program can show yet;
+    `unknowns.rs`, that the kernel refuses at once to compute with a number it does not know;
     `types.rs`, how many types are left at run time;
     `syntax.rs` with `syntax/every_form.volute` and
     `syntax/cut.volute`, the forms the parser takes and refuses; and `tour.rs`, that the files `TOUR.md` links exist.

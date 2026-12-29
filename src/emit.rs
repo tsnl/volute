@@ -234,9 +234,9 @@ impl Body<'_> {
             self.layouts.own(id, case),
             self.layouts.leaves(Type::Data(id)),
         );
-        let leaves = self.layouts.field(id, case, number);
+        let (leaves, gets) = (self.layouts.field(id, case, number), self.get(subject));
         let read = leaves.flat_map(|index| {
-            let get = self.get(subject)[tag + index].clone();
+            let get = gets[tag + index].clone();
             [vec![get], convert(shared[tag + index], own[index])].concat()
         });
         read.collect()
