@@ -19,18 +19,18 @@
     local.get $box i64.const 1 i64.atomic.store
     local.get $box)
   (func $retain (param $box i64) local.get $box i64.const 1 i64.atomic.rmw.add drop)
-  ;; The last holder calls the disposal code itself, with the object itself.
-  (func $drop (param $box i64) (local $slot i32) (local $object externref)
+  ;; The last holder lets go of the object, and calls nothing: a drop has no effect that can be seen.
+  (func $drop (param $box i64) 
     local.get $box i64.const 1 i64.atomic.rmw.sub i64.const 1 i64.ne if return end
-    local.get $box i32.load offset=8 local.tee $slot table.get $handles local.set $object
-    local.get $slot ref.null extern table.set $handles
-    local.get $box global.get $spare i64.store local.get $box global.set $spare
-    local.get $object return_call $dispose)
+    local.get $box i32.load offset=8 ref.null extern table.set $handles
+    local.get $box global.get $spare i64.store local.get $box global.set $spare)
   (func (export "use") (param $n i32) (result i32) (local $box i64) (local $sum i32)
     loop
       local.get $n f64.convert_i32_u call $make call $hold local.tee $box call $retain
       local.get $box call $drop
       local.get $box i32.load offset=8 table.get $handles call $read local.get $sum i32.add local.set $sum
+      ;; What the program itself writes, as any other call: `destroy_buffer(buffer)`.
+      local.get $box i32.load offset=8 table.get $handles call $dispose
       local.get $box call $drop
       local.get $n i32.const 1 i32.sub local.tee $n br_if 0
     end local.get $sum)

@@ -76,8 +76,9 @@ subagents."
   but it's worth it for the simplicity of just one backend target." The "okay" is to `usize` crossing as a number that traps
   when it is too big, and `i64` and `u64` as `BigInt`.
 - Handles: "can't Volute directly call the disposal code? I would prefer this approach to an externally managed table of
-  resources." `doc/wasm.md` has the design. The form `extern struct from "webgpu" "destroy_buffer"` and the two rules about
-  handles are proposals.
+  resources." Then, on how: "I would even not do explicit destructors, just have user code always call the disposal, unless
+  we already have a bunch of infrastructure built for Drop support." There is none for WebAssembly, so user code calls it.
+  `extern struct` stays as it is. The two rules about handles in `doc/wasm.md` are proposals they have not commented on.
 
 **What I have led them to expect:**
 
@@ -137,8 +138,9 @@ function's body, instructions by mnemonic: `code.add(("local.get", box), ("i32.c
 - **wasm64:** addresses are `i64` throughout, and so are the operands of `memory.copy`, `memory.fill` and `memory.grow`.
   JavaScript would see an address as a `BigInt`, so convert at the boundary. The spike is wasm32.
 - **Handles are JavaScript objects** in an `externref` table of the module's own. A freed handle's box keeps its slot and goes
-  on a list of its own, so slots need no allocator, and the drop calls the type's disposal import. `anf.RcHandle` must then
-  say which. `all64.wat` is the whole of it, by hand; the emitter still has numbers and a table in JavaScript.
+  on a list of its own, so slots need no allocator. The last drop clears the slot and calls nothing, so `anf.RcHandle` stays
+  as it is, and drops need no order among themselves. `all64.wat` is the whole of it, by hand; the emitter still has
+  numbers and a table in JavaScript.
 - **`f16` and `bf16` round in emitted code:** scale by the quantum, `f64.nearest`, scale back, and infinity past the
   greatest. An `i64` past 2⁵³ needs its low bits gathered into one sticky bit first, or it rounds twice. The spike rounds
   in JavaScript.

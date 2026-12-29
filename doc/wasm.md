@@ -9,7 +9,7 @@ Scoped 28 December 2026. What is marked *ran* was run that day by the spike in `
 - **Programs run on a page or on Node.** The runtime is plain JavaScript. We write no more C or Rust.
 - **One target, wasm64.**
 - **An extern is a WebAssembly import**, a module and a name.
-- **Volute calls a handle's disposal itself**, with no table of handles kept outside it.
+- **A program disposes of a handle by a call of its own.** There are no destructors, and no table of handles outside Volute.
 - **A program for Node is an npm package**, and may depend on others. We write no N-API.
 - **`cfg` goes** from the language.
 - **Reference counts stay atomic.**
@@ -97,21 +97,26 @@ export default (volute) => ({
 | A handle, `extern struct` | The JavaScript object itself, by `externref` |
 | A function that waits | One made with `WebAssembly.Suspending`. To Volute it is a call. |
 
-**A handle's type names what disposes of it**, an extern as any other:
+**A program disposes of what it made, by an extern like any other:**
 
 ```volute
-Buffer = extern struct from "webgpu" "destroy_buffer";
+Buffer = extern struct;
+
+destroy_buffer = extern Fn (buffer: Buffer) {IO} unit from "webgpu" "destroy_buffer";
 ```
 
-When the last holder goes, the drop that Volute emits calls that import with the object. A type that names none only lets go
-of the object, and JavaScript collects it. It is always an extern and never Volute code, so that dropping a value cannot run
-a program's own code in the middle of a pure one. Memory cannot hold a JavaScript object, so the module keeps an `externref`
-table of its own, which nothing outside it sees. A handle's box holds its slot, and a freed box keeps the slot for the next
-handle. `all64.wat` does all this on a 64-bit memory, with atomic counts and tail calls: a million handles were made and a
-million disposed of, through one slot, in Node, Chromium, Firefox and JavaScriptCore, at about 60 ns for a handle's whole
-life (*ran*). The form of the declaration is a proposal.
+When a handle's last holder goes, the object is only let go of, and nothing is called. **So a drop never has an effect that
+can be seen**, and the back end need not keep drops in order, as `_has_side_effect_drop` makes LLVM's do. A buffer that
+nobody destroyed is JavaScript's to collect, in its own time; one used after it was destroyed is an error that WebGPU
+reports. `graph_vulkan` destroys nothing by hand today, since Vulkan's bridge did it when a handle died, so `graph_webgpu`
+needs one function that destroys all that a compiled program made.
 
-Two rules, also proposed:
+Memory cannot hold a JavaScript object, so the module keeps an `externref` table of its own, which nothing outside it sees.
+A handle's box holds its slot, and a freed box keeps the slot for the next handle. `all64.wat` does this on a 64-bit
+memory, with atomic counts and tail calls: a million handles were made, disposed of and dropped, through one slot, in
+Node, Chromium, Firefox and JavaScriptCore (*ran*).
+
+Two rules, proposed:
 
 - **Only what does not change is a handle:** a device, a buffer, a texture, a pipeline. A command encoder changes and is used
   once, and a value may be held twice, so Volute gives its passes as plain data and JavaScript records them.
