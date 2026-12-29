@@ -5,7 +5,7 @@ set -eu
 cd "$(dirname "$0")"
 
 if ! command -v leanexport > /dev/null; then
-    echo "generate.sh needs Lean 4.35, which has leanexport: nix-shell -p lean4 --run base/generate.sh" >&2
+    echo "generate.sh needs the Lean of base/shell.nix: nix-shell base/shell.nix --run base/generate.sh" >&2
     exit 1
 fi
 work=$(mktemp -d)
