@@ -24,6 +24,7 @@ order to read the compiler in.
 -   **Rewrite the programs' transcripts** after an intended change, then read the difference: `BLESS=1 cargo test`
 -   **Compile a program and run it:** `cargo run -- build FILE.volute DIRECTORY && node DIRECTORY/main.mjs`
 -   **Print a file's syntax tree:** `cargo run -- parse FILE.volute`
+-   **Check an export again**, the `.ndjson` that a build leaves beside its directory: `cargo run -- check EXPORT`
 -   **Regenerate the parser** after changing its grammar: `tree-sitter-volute/generate.sh`
 -   **Regenerate the base** after changing `base/Volute.lean` or `base/roots.txt`, with the Lean 4.35 that
     `base/shell.nix` names, which writes the export format that nanoda reads:
@@ -39,7 +40,8 @@ grammar generates and the committed base what Lean writes, on x86-64 Linux.
 
 In the order a program goes through them; `TOUR.md` says more.
 
--   `src/main.rs` — the command line, `volute parse FILE` and `volute build FILE DIRECTORY`, and the pipeline.
+-   `src/main.rs` — the command line, `volute parse FILE`, `volute build FILE DIRECTORY` and `volute check EXPORT`, and
+    the pipeline.
 -   `src/report.rs` — a diagnostic: an id, a place and a message.
 -   `src/syntax.rs` — a source text to its syntax tree, and the names of the grammar's nodes that the compiler uses.
 -   `src/modules.rs` — the prelude, the file that the compiler is given, and every module that it reaches by imports,

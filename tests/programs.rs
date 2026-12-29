@@ -7,7 +7,7 @@ use std::thread;
 
 use serde_json::{Value, json};
 use volute::core::{Builtin, Term, What};
-use volute::{elab, kernel, modules};
+use volute::{elab, lean, modules};
 
 /// `BLESS=1 cargo test` writes the transcripts instead of comparing them.
 #[test]
@@ -86,8 +86,13 @@ fn transcript(source: &Path) -> String {
     if let Some(reason) = reason_not_to_compare(source, &export) {
         return format!("{ending}not compared: {reason}\n");
     }
-    kernel::agrees(&export, result_of_main(status, &complaint))
-        .unwrap_or_else(|refusal| panic!("{}: {refusal}", source.display()));
+    let result = lean::main_gives(&export, result_of_main(status, &complaint));
+    let asked = package.with_added_extension("asked.ndjson");
+    fs::write(&asked, export + &result).unwrap();
+    let mut kernel = Command::new(env!("CARGO_BIN_EXE_volute"));
+    let checked = kernel.arg("check").arg(&asked).output().unwrap();
+    let refusal = text(&checked.stderr);
+    assert!(checked.status.success(), "{}: {refusal}", source.display());
     ending
 }
 
