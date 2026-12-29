@@ -1,0 +1,3 @@
+Never := enum {};
+absurd (never: Never) i32 := (x := match (never) {}; 0);
+main () i32 := 0;

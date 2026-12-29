@@ -1,0 +1,10 @@
+Side := enum { Left, Right };
+Light := enum { Red, Amber, Green };
+other (side: Side) Side := match (side) { Side.Left => Side.Right; Side.Right => Side.Left; };
+next (light: Light) Light :=
+  match (light) { Light.Red => Light.Green; Light.Green => Light.Amber; Light.Amber => Light.Red; };
+side_code (side: Side) i32 := match (side) { Side.Left => 1; Side.Right => 2; };
+light_code (light: Light) i32 := match (light) { Light.Red => 1; Light.Amber => 2; Light.Green => 3; };
+main () i32 :=
+  10000 * side_code(other(Side.Left)) + 1000 * side_code(other(Side.Right))
+  + 100 * light_code(next(Light.Red)) + 10 * light_code(next(Light.Amber)) + light_code(next(Light.Green));

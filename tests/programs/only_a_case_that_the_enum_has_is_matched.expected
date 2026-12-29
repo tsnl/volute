@@ -1,0 +1,2 @@
+tests/programs/only_a_case_that_the_enum_has_is_matched.volute:2:44: error[unknown-case]: `Shape` has no case `Oval`
+build exit 1

@@ -1,0 +1,2 @@
+tests/programs/a_case_is_declared_once.volute:1:29: error[duplicate-name]: `Left` is already defined
+build exit 1

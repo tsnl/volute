@@ -1,0 +1,9 @@
+Suit := enum { Clubs, Diamonds {count: i32}, Hearts, Spades {count: i32} };
+inner (suit: Suit) i32 := match (suit) { Suit.Diamonds {count} => count; Suit.Hearts => 2; _ => 3; };
+last (suit: Suit) i32 := match (suit) { Suit.Spades {count} => count; _ => 5; };
+all (suit: Suit) i32 := match (suit) { _ => 6; };
+each (of_suit: i32, suit: Suit) i32 := of_suit * 1000 + 100 * inner(suit) + 10 * last(suit) + all(suit);
+main () i32 :=
+  each(1, Suit.Clubs) * 100000
+  + (each(0, Suit.Diamonds {count := 7}) - each(0, Suit.Hearts)) * 10
+  + each(0, Suit.Spades {count := 8});

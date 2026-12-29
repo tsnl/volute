@@ -1,0 +1,3 @@
+Shape := enum { Square {side: i32}, Rect {width: i32, height: i32} };
+code (shape: Shape) i32 := match (shape) { Shape.Rect {height, width} => 10 * width + height; _ => 0; };
+main () i32 := code(Shape.Rect {height := 2, width := 4});

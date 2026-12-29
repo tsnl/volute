@@ -1,0 +1,2 @@
+tests/programs/arms_have_one_type.volute:2:67: error[type-mismatch]: `true` is not of type `i32`
+build exit 1

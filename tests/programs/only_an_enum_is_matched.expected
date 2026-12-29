@@ -1,0 +1,2 @@
+tests/programs/only_an_enum_is_matched.volute:2:23: error[type-mismatch]: `i32` is not an enum
+build exit 1

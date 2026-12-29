@@ -1,0 +1,3 @@
+List := enum { Nil, Cons {head: i32, rest: Rest} };
+Rest := {list: List};
+main () i32 := match (List.Nil) { List.Cons {head} => head; List.Nil => 0; };

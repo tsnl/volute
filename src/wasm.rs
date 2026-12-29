@@ -26,12 +26,17 @@ pub enum ValType {
     I32 = 0x7F,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum Instr {
     Unreachable,
+    Block,
     If,
     Else,
     End,
+    /// Goes to the end of a `Block` or an `If` around it, with this many others in between.
+    Br(usize),
+    /// Takes a number and goes where the list says for it, or to the innermost if the list ends before.
+    BrTable(Vec<usize>),
     Return,
     Call(usize),
     /// A call that takes the place of the function that makes it, so that it uses no stack.
@@ -100,23 +105,29 @@ fn code(function: &Function) -> Vec<u8> {
     sized([locals, body.flat_map(instruction).collect()].concat())
 }
 
-/// The type of an `if` that leaves nothing on the stack.
+/// The type of a `Block` or an `If` that leaves nothing on the stack.
 const NO_RESULT: u8 = 0x40;
 
 fn instruction(instruction: &Instr) -> Vec<u8> {
-    let (code, operand) = match *instruction {
+    let (code, operand) = match instruction {
         Instr::Unreachable => (0x00, vec![]),
+        Instr::Block => (0x02, vec![NO_RESULT]),
         Instr::If => (0x04, vec![NO_RESULT]),
         Instr::Else => (0x05, vec![]),
         Instr::End => (0x0B, vec![]),
+        Instr::Br(depth) => (0x0C, unsigned(*depth as u64)),
+        Instr::BrTable(depths) => {
+            let depths = vector(depths, |depth| unsigned(*depth as u64));
+            (0x0E, [depths, unsigned(0)].concat())
+        }
         Instr::Return => (0x0F, vec![]),
-        Instr::Call(function) => (0x10, unsigned(function as u64)),
-        Instr::ReturnCall(function) => (0x12, unsigned(function as u64)),
-        Instr::LocalGet(local) => (0x20, unsigned(local as u64)),
-        Instr::LocalSet(local) => (0x21, unsigned(local as u64)),
-        Instr::GlobalGet(global) => (0x23, unsigned(global as u64)),
-        Instr::GlobalSet(global) => (0x24, unsigned(global as u64)),
-        Instr::I32Const(number) => (0x41, signed(number.into())),
+        Instr::Call(function) => (0x10, unsigned(*function as u64)),
+        Instr::ReturnCall(function) => (0x12, unsigned(*function as u64)),
+        Instr::LocalGet(local) => (0x20, unsigned(*local as u64)),
+        Instr::LocalSet(local) => (0x21, unsigned(*local as u64)),
+        Instr::GlobalGet(global) => (0x23, unsigned(*global as u64)),
+        Instr::GlobalSet(global) => (0x24, unsigned(*global as u64)),
+        Instr::I32Const(number) => (0x41, signed((*number).into())),
         Instr::I32Eqz => (0x45, vec![]),
         Instr::I32Eq => (0x46, vec![]),
         Instr::I32LtS => (0x48, vec![]),

@@ -1,0 +1,2 @@
+tests/programs/a_pattern_binds_a_name_once.volute:2:67: error[duplicate-name]: `width` is already defined
+build exit 1

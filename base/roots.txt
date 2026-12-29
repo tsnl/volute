@@ -16,6 +16,9 @@ Int32 Int32.ofNat
 Int32.add Int32.sub Int32.mul Int32.div Int32.mod Int32.neg
 Bool.not
 
+# What a match on one type of a group gives for the others, in `src/recursor.rs`.
+PUnit PUnit.unit
+
 # Ours, from Volute.lean.
 Volute.ite
 Volute.bool.eq

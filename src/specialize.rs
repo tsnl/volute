@@ -2,8 +2,7 @@ use std::mem;
 
 use crate::core::{self, What};
 use crate::ir::{
-    Block, ConstantId, Function, FunctionId, Local, Program, Statement, Struct, StructId, Type,
-    Value,
+    Block, ConstantId, Data, DataId, Function, FunctionId, Local, Program, Statement, Type, Value,
 };
 use crate::primitives::PRIMITIVES;
 
@@ -15,9 +14,7 @@ use crate::primitives::PRIMITIVES;
 pub fn specialize(program: &core::Program) -> Program {
     let definitions = || program.definitions.iter();
     Program {
-        structs: definitions()
-            .filter_map(|it| structure(program, it))
-            .collect(),
+        data: definitions().filter_map(|it| data(program, it)).collect(),
         functions: definitions()
             .filter_map(|it| function(program, it))
             .collect(),
@@ -32,28 +29,34 @@ pub fn specialize(program: &core::Program) -> Program {
 // Types
 //
 
-fn structure(program: &core::Program, definition: &core::Definition) -> Option<Struct> {
-    let What::Struct { place, fields } = &definition.what else {
+fn data(program: &core::Program, definition: &core::Definition) -> Option<Data> {
+    let What::Data { place, cases } = &definition.what else {
         return None;
     };
-    let types = fields.iter().map(|field| run_time_type(program, &field.ty));
-    Some(Struct {
+    Some(Data {
         name: definition.name.clone(),
         place: place.clone(),
-        fields: types.collect(),
+        cases: cases.iter().map(|case| types(program, case)).collect(),
     })
+}
+
+fn types(program: &core::Program, case: &core::Case) -> Vec<Type> {
+    let fields = case.fields.iter();
+    fields
+        .map(|field| run_time_type(program, &field.ty))
+        .collect()
 }
 
 fn run_time_type(program: &core::Program, ty: &core::Term) -> Type {
     match ty {
         core::Term::Builtin(builtin) => builtin_type(*builtin),
-        core::Term::Global(id) => struct_type(program, *id),
+        core::Term::Global(id) => data_type(program, *id),
         _ => unreachable!("this is not a type"),
     }
 }
 
-fn struct_type(program: &core::Program, id: core::Id) -> Type {
-    Type::Struct(StructId(number(program, id)))
+fn data_type(program: &core::Program, id: core::Id) -> Type {
+    Type::Data(DataId(number(program, id)))
 }
 
 fn builtin_type(builtin: core::Builtin) -> Type {
@@ -63,10 +66,10 @@ fn builtin_type(builtin: core::Builtin) -> Type {
     }
 }
 
-/// How many definitions of the same kind come before this one: structs, or functions and constants.
+/// How many definitions of the same kind come before this one: types, or functions and constants.
 fn number(program: &core::Program, id: core::Id) -> usize {
-    let is_struct = |id: usize| matches!(program.definitions[id].what, What::Struct { .. });
-    let before = (0..id.0).filter(|other| is_struct(*other) == is_struct(id.0));
+    let is_type = |id: usize| matches!(program.definitions[id].what, What::Data { .. });
+    let before = (0..id.0).filter(|other| is_type(*other) == is_type(id.0));
     before.count()
 }
 
@@ -75,7 +78,7 @@ fn number(program: &core::Program, id: core::Id) -> usize {
 //
 
 fn function(program: &core::Program, definition: &core::Definition) -> Option<Function> {
-    let What::Value { ty, value } = &definition.what else {
+    let What::Value { ty, value, .. } = &definition.what else {
         return None;
     };
     let (parameters, value) = match value {
@@ -102,12 +105,11 @@ fn function(program: &core::Program, definition: &core::Definition) -> Option<Fu
 
 /// Groups come after those they use, so this is also the order to compute the constants in.
 fn constants(program: &core::Program) -> impl Iterator<Item = core::Id> {
-    let ids = program.groups.iter().flat_map(|group| &group.members);
-    ids.copied()
-        .filter(|id| match &program.definitions[id.0].what {
-            What::Value { ty, .. } => !matches!(ty, core::Term::Fn(..)),
-            What::Struct { .. } => false,
-        })
+    let ids = program.groups.iter().flatten().copied();
+    ids.filter(|id| match &program.definitions[id.0].what {
+        What::Value { ty, .. } => !matches!(ty, core::Term::Fn(..)),
+        What::Data { .. } => false,
+    })
 }
 
 /// The type of a constant, or of what a function gives.
@@ -149,12 +151,20 @@ impl Body<'_> {
             }
             (core::Term::Let { value, body, .. }, _) => {
                 let value = self.term(value);
-                self.under(Some(value), |inner| inner.put(body, target));
+                self.under([Some(value)], |inner| inner.put(body, target));
             }
-            (core::Term::Match { subject, arms, .. }, _) => {
+            (
+                core::Term::Match {
+                    subject,
+                    of,
+                    arms,
+                    rest,
+                    ..
+                },
+                _,
+            ) => {
                 let subject = self.term(subject);
-                let arms = arms.iter().map(|arm| self.arm(arm, target)).collect();
-                self.block.push(Statement::Switch(subject, arms));
+                self.switch(subject, of, arms, rest.as_deref(), target);
             }
             (core::Term::Call(id, arguments), Target::Return) => {
                 let arguments = arguments.iter().map(|it| self.term(it)).collect();
@@ -196,24 +206,20 @@ impl Body<'_> {
             }
             core::Term::Let { value, body, .. } => {
                 let value = self.term(value);
-                self.under(Some(value), |inner| inner.term(body))
+                self.under([Some(value)], |inner| inner.term(body))
             }
             core::Term::Match { result, .. } => {
                 let result = self.local(run_time_type(self.program, result));
                 self.put(term, Target::Local(result));
                 result
             }
-            core::Term::Make(id, fields) => {
+            core::Term::Make(id, case, fields) => {
                 let fields = fields.iter().map(|field| self.term(field)).collect();
-                self.name(struct_type(self.program, *id), Value::Make(fields))
+                self.name(data_type(self.program, *id), Value::Make(*case, fields))
             }
             core::Term::Field(id, subject, number) => {
-                let What::Struct { fields, .. } = &self.program.definitions[id.0].what else {
-                    unreachable!("only a struct has fields")
-                };
-                let ty = run_time_type(self.program, &fields[*number].ty);
                 let subject = self.term(subject);
-                self.name(ty, Value::Field(subject, *number))
+                self.field(*id, subject, 0, *number)
             }
             core::Term::Builtin(_) | core::Term::Fn(..) => {
                 unreachable!("a type is not there at run time")
@@ -226,21 +232,75 @@ impl Body<'_> {
     fn given_by(&self, id: core::Id) -> Type {
         match &self.program.definitions[id.0].what {
             What::Value { ty, .. } => result_type(self.program, ty),
-            What::Struct { .. } => unreachable!("a type is not there at run time"),
+            What::Data { .. } => unreachable!("a type is not there at run time"),
         }
     }
 
-    /// The block for a term under a fact.
-    fn arm(&mut self, term: &core::Term, target: Target) -> Block {
+    /// The arm that several cases take is lowered once. Where there is one arm, nothing asks for the case.
+    fn switch(
+        &mut self,
+        subject: Local,
+        of: &core::Term,
+        arms: &[Option<core::Term>],
+        rest: Option<&core::Term>,
+        target: Target,
+    ) {
+        let last = arms.iter().flatten().count();
+        let (mut taken, mut blocks) = (Vec::new(), Vec::new());
+        for (case, arm) in arms.iter().enumerate() {
+            let Some(arm) = arm else {
+                taken.push(last);
+                continue;
+            };
+            taken.push(blocks.len());
+            blocks.push(self.block(|inner| {
+                let fields = inner.variables(subject, of, case);
+                inner.under(fields, |inner| inner.put(arm, target));
+            }));
+        }
+        blocks.extend(rest.map(|rest| self.block(|inner| inner.put(rest, target))));
+        if blocks.len() == 1 {
+            return self.block.append(&mut blocks[0]);
+        }
+        let number = match of {
+            core::Term::Global(_) => self.name(Type::I32, Value::Tag(subject)),
+            _ => subject,
+        };
+        self.block.push(Statement::Switch(number, taken, blocks));
+    }
+
+    /// Where an arm finds what it binds: the fields of its case, or a fact.
+    fn variables(&mut self, subject: Local, of: &core::Term, case: usize) -> Vec<Option<Local>> {
+        let core::Term::Global(id) = of else {
+            return vec![None];
+        };
+        let fields = 0..self.program.cases(*id)[case].fields.len();
+        fields
+            .map(|number| Some(self.field(*id, subject, case, number)))
+            .collect()
+    }
+
+    fn field(&mut self, id: core::Id, subject: Local, case: usize, number: usize) -> Local {
+        let field = &self.program.cases(id)[case].fields[number];
+        let ty = run_time_type(self.program, &field.ty);
+        self.name(ty, Value::Field(subject, case, number))
+    }
+
+    fn block(&mut self, lower: impl FnOnce(&mut Self)) -> Block {
         let outer = mem::take(&mut self.block);
-        self.under(None, |inner| inner.put(term, target));
+        lower(self);
         mem::replace(&mut self.block, outer)
     }
 
-    fn under<T>(&mut self, variable: Option<Local>, lower: impl FnOnce(&mut Self) -> T) -> T {
-        self.scope.push(variable);
+    fn under<T>(
+        &mut self,
+        variables: impl IntoIterator<Item = Option<Local>>,
+        lower: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let outer = self.scope.len();
+        self.scope.extend(variables);
         let lowered = lower(self);
-        self.scope.pop();
+        self.scope.truncate(outer);
         lowered
     }
 

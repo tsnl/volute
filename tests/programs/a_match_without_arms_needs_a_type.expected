@@ -1,0 +1,2 @@
+tests/programs/a_match_without_arms_needs_a_type.volute:2:36: error[cannot-infer]: nothing says of which type `match (never) {}` is
+build exit 1

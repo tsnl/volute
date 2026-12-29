@@ -1,0 +1,12 @@
+Side := enum { Left, Right };
+Door := {width: i32, hinge: Side};
+Wall := enum { Plain {height: i32}, With {height: i32, door: Door, is_open: bool} };
+side_code (side: Side) i32 := match (side) { Side.Left => 1; Side.Right => 2; };
+code (wall: Wall) i32 :=
+  match (wall)
+  { Wall.Plain {height} => height;
+    Wall.With {height, door, is_open} =>
+      1000 * height + 100 * door.width + 10 * side_code(door.hinge) + (if (is_open) 1 else 0); };
+main () i32 :=
+  10 * code(Wall.With {height := 3, door := Door {hinge := Side.Right, width := 4}, is_open := true})
+  + code(Wall.Plain {height := 5});

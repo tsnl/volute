@@ -3,14 +3,24 @@
 A proof assistant and pure functional language for everyday programs.
 
 Volute is being rewritten from scratch in Rust. The compiler handles arithmetic
-on `i32` and `bool`, `if`, blocks, constants, functions and structs so far:
+on `i32` and `bool`, `if`, blocks, constants, functions, structs, enums and
+`match` so far:
 
 ```volute
 Size := {width: i32, height: i32};
 limit: i32 := 6;
-area (size: Size) i32 := size.width * size.height;
+Shape := enum { Rect {size: Size}, Square {side: i32}, Empty };
+area (shape: Shape) i32 :=
+  match (shape)
+  { Shape.Rect {size} => size.width * size.height;
+    Shape.Square {side} => side * side;
+    Shape.Empty => 0; };
 sum_to (n: i32, sum: i32) i32 := if (n == 0) sum else sum_to(n - 1, sum + n);
-main () i32 := (x := limit; y := x + 1; if (y > x) area({width := x, height := y}) else sum_to(x, 0));
+main () i32 := (
+  x := limit;
+  y := x + 1;
+  if (y > x) area(Shape.Rect {size := {width := x, height := y}}) else sum_to(x, 0)
+);
 ```
 
 This becomes an npm package that exits with what `main` gives, 42, where that is

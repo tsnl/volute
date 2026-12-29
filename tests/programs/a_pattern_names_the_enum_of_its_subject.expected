@@ -1,0 +1,2 @@
+tests/programs/a_pattern_names_the_enum_of_its_subject.volute:3:38: error[type-mismatch]: `Side.Empty` is not of type `Shape`
+build exit 1

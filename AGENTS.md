@@ -47,7 +47,8 @@ In the order a program goes through them; `TOUR.md` says more.
 -   `src/elab.rs` — a syntax tree to core.
 -   `src/lean.rs` — core as declarations in Lean's export format, after those of the base. A function that reaches
     itself is opaque there, and its body a declaration apart.
--   `src/recursor.rs` — the recursors that the kernel wants with a group of types. It takes parameters, types that hold themselves or each other, and types inside a container, which no
+-   `src/recursor.rs` — the recursors that the kernel wants with a group of types, and beside each a function for
+    `match`. It takes parameters, types that hold themselves or each other, and types inside a container, which no
     program can write yet.
 -   `src/kernel.rs` — an export checked by nanoda.
 -   `src/ir.rs` — the first-order form that is left to run.

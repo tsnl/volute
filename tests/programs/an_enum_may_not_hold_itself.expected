@@ -1,0 +1,2 @@
+tests/programs/an_enum_may_not_hold_itself.volute:1:1: error[no-size]: `List` has no size: it holds `Rest`, which holds `List`
+build exit 1

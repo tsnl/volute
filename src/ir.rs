@@ -4,21 +4,23 @@ use crate::primitives::Primitive;
 use crate::report::Place;
 
 pub struct Program {
-    pub structs: Vec<Struct>,
+    pub data: Vec<Data>,
     pub functions: Vec<Function>,
     /// Functions of no parameters that are called once, when the program starts. Each comes after those it reaches.
     pub constants: Vec<FunctionId>,
     pub main: FunctionId,
 }
 
-/// An index into a program's structs.
+/// An index into a program's data.
 #[derive(Clone, Copy, PartialEq)]
-pub struct StructId(pub usize);
+pub struct DataId(pub usize);
 
-pub struct Struct {
+/// A struct, which has one case, or an enum.
+pub struct Data {
     pub name: String,
     pub place: Place,
-    pub fields: Vec<Type>,
+    /// The types of each case's fields.
+    pub cases: Vec<Vec<Type>>,
 }
 
 /// An index into a program's functions.
@@ -41,7 +43,7 @@ pub struct Function {
 pub enum Type {
     I32,
     Bool,
-    Struct(StructId),
+    Data(DataId),
 }
 
 pub type Block = Vec<Statement>;
@@ -52,8 +54,9 @@ pub struct Local(pub usize);
 
 pub enum Statement {
     Let(Local, Value),
-    /// Runs one block: the first if the local is `false`, the second if it is `true`.
-    Switch(Local, Vec<Block>),
+    /// Runs one block. The list says which, for each number that the local may be: a tag, or 0 for `false` and 1 for
+    /// `true`.
+    Switch(Local, Vec<usize>, Vec<Block>),
     Return(Local),
     /// Returns what a call gives, which needs nothing of this function any more.
     Tail(FunctionId, Vec<Local>),
@@ -67,8 +70,10 @@ pub enum Value {
     Call(FunctionId, Vec<Local>),
     /// What a constant's function gave when the program started.
     Constant(ConstantId),
-    /// A struct, whose type is its local's, of its fields.
-    Make(Vec<Local>),
-    /// The field of this number.
-    Field(Local, usize),
+    /// The case of this number, of its fields. The type is the local's.
+    Make(usize, Vec<Local>),
+    /// Of the case of the first number, the field of the second.
+    Field(Local, usize, usize),
+    /// The number of the case that this is, of a type that does not have exactly one.
+    Tag(Local),
 }

@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use crate::ir::{self, FunctionId, Local, Statement, Type, Value};
+use crate::ir::{self, Block, DataId, FunctionId, Local, Statement, Type, Value};
 use crate::layout::{Layouts, ranges};
 use crate::primitives::{Code, Helper};
 use crate::wasm::{Export, Function, Instr, Module, ValType};
@@ -106,17 +106,23 @@ impl Body<'_> {
         match statement {
             Statement::Let(local, value) => {
                 let store = self.leaves[local.0].clone().rev().map(Instr::LocalSet);
-                self.compute(value).into_iter().chain(store).collect()
+                self.compute(value, self.types[local.0])
+                    .into_iter()
+                    .chain(store)
+                    .collect()
             }
-            Statement::Switch(local, arms) => [
-                self.get(local),
-                vec![Instr::If],
-                self.block(&arms[1]),
-                vec![Instr::Else],
-                self.block(&arms[0]),
-                vec![Instr::End],
-            ]
-            .concat(),
+            Statement::Switch(local, taken, blocks) => match taken[..] {
+                [zero, one] => [
+                    self.get(local),
+                    vec![Instr::If],
+                    self.block(&blocks[one]),
+                    vec![Instr::Else],
+                    self.block(&blocks[zero]),
+                    vec![Instr::End],
+                ]
+                .concat(),
+                _ => self.table(local, taken, blocks),
+            },
             Statement::Return(local) => [self.get(local), vec![Instr::Return]].concat(),
             Statement::Tail(function, arguments) => {
                 let call = Instr::ReturnCall(function_index(*function));
@@ -125,7 +131,24 @@ impl Body<'_> {
         }
     }
 
-    fn compute(&self, value: &Value) -> Vec<Instr> {
+    /// A branch to a `Block` goes on after its `End`. There is a `Block` for each block to run, which stands after the
+    /// `End`, the first one's innermost, and one around them all, which each then leaves.
+    fn table(&self, local: &Local, taken: &[usize], blocks: &[Block]) -> Vec<Instr> {
+        let run = |(number, block): (usize, &Block)| {
+            let leave = Instr::Br(blocks.len() - 1 - number);
+            [vec![Instr::End], self.block(block), vec![leave]].concat()
+        };
+        [
+            vec![Instr::Block; blocks.len() + 1],
+            self.get(local),
+            vec![Instr::BrTable(taken.to_vec())],
+            blocks.iter().enumerate().flat_map(run).collect(),
+            vec![Instr::End],
+        ]
+        .concat()
+    }
+
+    fn compute(&self, value: &Value, ty: Type) -> Vec<Instr> {
         match value {
             Value::Number(bits) => vec![Instr::I32Const(*bits as i32)],
             Value::Copy(local) => self.get(local),
@@ -143,13 +166,34 @@ impl Body<'_> {
                 let globals = self.globals[constant.0].clone();
                 globals.map(Instr::GlobalGet).collect()
             }
-            Value::Make(fields) => self.get_all(fields),
-            Value::Field(subject, number) => {
-                let Type::Struct(id) = self.types[subject.0] else {
-                    unreachable!("only a struct has fields")
-                };
-                self.get(subject)[self.layouts.field(id, *number)].to_vec()
+            Value::Make(case, fields) => self.make(ty, *case, fields),
+            Value::Field(subject, case, number) => {
+                let leaves = self.layouts.field(self.data(subject), *case, *number);
+                self.get(subject)[leaves].to_vec()
             }
+            Value::Tag(subject) => {
+                let tag = self.layouts.tag(self.data(subject));
+                self.get(subject)[..tag.len()].to_vec()
+            }
+        }
+    }
+
+    /// The leaves that only longer cases have are 0.
+    fn make(&self, ty: Type, case: usize, fields: &[Local]) -> Vec<Instr> {
+        let Type::Data(id) = ty else {
+            unreachable!("only a struct and an enum are made")
+        };
+        let tag = self.layouts.tag(id).into_iter();
+        let tag = tag.map(|_| Instr::I32Const(case as i32)).collect();
+        let made = [tag, self.get_all(fields)].concat();
+        let unused = self.layouts.leaves(ty).len() - made.len();
+        [made, vec![Instr::I32Const(0); unused]].concat()
+    }
+
+    fn data(&self, local: &Local) -> DataId {
+        match self.types[local.0] {
+            Type::Data(id) => id,
+            Type::I32 | Type::Bool => unreachable!("only a struct and an enum have cases"),
         }
     }
 

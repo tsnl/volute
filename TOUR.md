@@ -43,14 +43,15 @@ grammar's names for the nodes that the compiler asks for are written once, there
 many binders lie between it and its own, so nothing is ever renamed (de Bruijn, "Lambda calculus notation with nameless
 dummies", 1972).
 
-An `if` is a match on a `bool`, as `and` and `or` are, and each arm binds the fact that the test came out its way.
-Nothing uses the fact yet.
+A `match` has an arm for each case of an enum, which binds the case's fields. The arm `_` is kept once, for all the
+cases it takes. An `if` is a match on a `bool`, as `and` and `or` are, and each arm binds the fact that the test came
+out its way. Nothing uses the fact yet.
 
 A definition is a function if its type is an `Fn`, even one of no parameters, and a constant otherwise. A call names the
 function and has an argument for each of its parameters.
 
-A struct is a definition too, of its fields. Its type is the definition's number, so two structs of the same fields are
-two types.
+An enum is a definition too, of its cases, and a struct is one of a single case. A type is the definition's number, so
+two structs of the same fields are two types.
 
 [src/primitives.rs](src/primitives.rs) is the table of what no program can define. Each row says one operation twice: as
 a constant of the kernel's, and as instructions.
@@ -73,7 +74,10 @@ would join another definition's group, or that names itself, needs its own value
 
 A construction may give its fields in any order, and they are computed in that order. So each value is bound to a
 variable, and the struct is made of the variables. Where a construction does not name its struct, the expected type
-does.
+does. A case of an enum is made in the same way.
+
+The arms of a `match` are laid against the cases one after another. An arm that finds its case taken can never run, and
+a case that is left when the arms end has none: both are errors, found where the match is put together.
 
 A form that the compiler does not handle yet is the diagnostic `not-yet`.
 
@@ -99,24 +103,29 @@ To the kernel a definition is its value: it may put one for the other wherever i
 loop(n) + 1;` were a definition, `loop(0)` would equal `loop(0) + 1`, so `0` would equal `1`, and from that everything
 follows. Nothing here checks that a function ends, so one that reaches itself is *opaque* to the kernel, as Lean's
 `partial` makes it. The kernel is told that there is a function of that type, and is shown one to prove it, which gives
-`0` or `false` whatever its arguments are. That one never runs, and the kernel uses nothing of it but its type. The body
-as written is a second declaration, `user.loop.1`, in which `loop` is the opaque one: so the kernel still checks the
-types of the whole body, and never learns that the function is that body.
+the same value whatever its arguments are: `0`, `false`, or the first case of an enum whose fields all have such a
+value. That one never runs, and the kernel uses nothing of it but its type. The elaborator finds the value, and a type
+without one, as `enum {}` is, is the error `may-be-empty`: else a function that never returns would prove anything. The
+body as written is a second declaration, `user.loop.1`, in which `loop` is the opaque one: so the kernel still checks
+the types of the whole body, and never learns that the function is that body.
 
-To the kernel a struct is an *inductive type* of one case: the case is a function from the fields to the struct, and the
-kernel can take a field out again. An inductive type is declared with its *recursor*, the one function on it that the
-kernel knows how to compute, and all others are made of it. A recursor takes an arm for each case. For a list these are
-what to give for the empty one, and what to give for a longer one from its head, its tail, and what the recursor gave
-for the tail. It is recursion on the parts of a value, which always ends, and proof by induction is the same function
-giving a proof. Dybjer worked out what the recursor of any such type is ("Inductive families", 1994). The kernel works
-it out as well, and compares. It wants the recursor sent so that an export says everything that a proof may use.
+To the kernel an enum is an *inductive type*: each case is a function from its fields to the enum. A struct is one of a
+single case, and the kernel can take a field out again. An inductive type is declared with its *recursor*, the one
+function on it that the kernel knows how to compute, and all others are made of it. A recursor takes an arm for each
+case. For a list these are what to give for the empty one, and what to give for a longer one from its head, its tail,
+and what the recursor gave for the tail. It is recursion on the parts of a value, which always ends, and proof by
+induction is the same function giving a proof. Dybjer worked out what the recursor of any such type is ("Inductive
+families", 1994). The kernel works it out as well, and compares. It wants the recursor sent so that an export says
+everything that a proof may use.
 
 [src/recursor.rs](src/recursor.rs) makes recursors, for more types than a program can write yet: with parameters,
-holding themselves or each other, or held in a container. [tests/recursors.rs](tests/recursors.rs) has the kernel accept
-each kind of type.
+holding themselves or each other, or held in a container. Beside each it makes the function that a `match` calls, which
+takes an arm for each case of that type alone: a recursor also wants arms for the other types of its group, and gives
+each arm what it made of the parts, and writing that function once keeps both out of every `match`.
+[tests/recursors.rs](tests/recursors.rs) has the kernel accept each kind of type.
 
-[tests/kernel.rs](tests/kernel.rs) shows the kernel refusing a wrong type, and the arms of an `if` or the arguments of a
-call in each other's place. It also refuses to say what a function that reaches itself gives.
+[tests/kernel.rs](tests/kernel.rs) shows the kernel refusing a wrong type, and the arms of an `if` or a `match`, or the
+arguments of a call, in each other's place. It also refuses to say what a function that reaches itself gives.
 
 ## 6. What a running program needs
 
@@ -132,10 +141,14 @@ it runs in constant stack because `emit` writes every `Tail` as WebAssembly's `r
 place on the stack.
 
 A type is its leaves, the numbers of the machine that a value of it is. [src/layout.rs](src/layout.rs) lists them: an
-`i32` is one, and a struct is the leaves of its fields, in order, also where a field is a struct. In a function a value
-is a WebAssembly local for each leaf, a call takes and gives leaves, and a constant is a global for each. So making a
-struct and reading a field only move leaves, and nothing is put in memory. A struct that holds itself would have no end
-to its leaves, and this is where that is found.
+`i32` is one, and a struct is the leaves of its fields, in order, also where a field is a struct. An enum is a *tag*,
+the number of the case, and then leaves that the cases share: each case's fields start at the first, and those that a
+case does not need are 0. So `Shape` with a circle of one number and a rectangle of two is three leaves. A `match` is a
+`Switch` on the tag, which `emit` writes as a jump through a table, or as an `if` where there are two cases. A type of
+one case needs no tag, which is why a struct has none. In a function a value is a WebAssembly local for each leaf, a
+call takes and gives leaves, and a constant is a global for each. So making a struct and reading a field only move
+leaves, and nothing is put in memory. A type that holds itself would have no end to its leaves, and this is where that
+is found.
 
 ## 7. Bytes
 
@@ -157,8 +170,8 @@ Start with [main_returns_its_status](tests/programs/main_returns_its_status.volu
 [a_block_binds_in_order](tests/programs/a_block_binds_in_order.volute),
 [a_function_is_called_with_its_arguments](tests/programs/a_function_is_called_with_its_arguments.volute) and
 [a_constant_may_call_a_function_that_uses_a_constant](tests/programs/a_constant_may_call_a_function_that_uses_a_constant.volute).
-Structs are in [a_struct_in_a_struct_is_its_leaves](tests/programs/a_struct_in_a_struct_is_its_leaves.volute).
-A loop is [a_function_calls_itself_in_the_arm_of_an_if](tests/programs/a_function_calls_itself_in_the_arm_of_an_if.volute).
-Then
+Structs are in [a_struct_in_a_struct_is_its_leaves](tests/programs/a_struct_in_a_struct_is_its_leaves.volute), and enums
+in [every_case_is_made_and_matched](tests/programs/every_case_is_made_and_matched.volute). A loop is
+[a_function_calls_itself_in_the_arm_of_an_if](tests/programs/a_function_calls_itself_in_the_arm_of_an_if.volute). Then
 [quotients](tests/programs/at_the_edges_of_i32/quotients.volute), which divides every pair of the numbers where an `i32`
 goes wrong.

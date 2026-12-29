@@ -3,7 +3,7 @@ use std::mem;
 
 use tree_sitter::Node;
 
-use crate::core::{Builtin, Definition, Field, Group, Id, Operator, Program, Term, What};
+use crate::core::{Builtin, Case, Definition, Field, Id, Operator, Program, Term, What};
 use crate::primitives::PRIMITIVES;
 use crate::report::Diagnostic;
 use crate::syntax::{Source, field, fields, kind};
@@ -102,17 +102,16 @@ impl<'s> Elaborator<'s> {
         })
     }
 
-    /// The type that this node names. A struct is defined before anything that names it.
+    /// The type that this node names. A struct or an enum is defined before anything that names it.
     fn ty(&mut self, node: Node<'s>) -> Result<Term, Diagnostic> {
         if node.kind() != kind::NAME {
             return Err(self.source.not_yet(node));
         }
         let name = self.source.text_of(node);
-        let global = self.ids.get(name).map(|id| self.bindings[id.0]);
-        match (self.local(name), global, name) {
-            (None, Some(binding), _) if is_a(binding, kind::STRUCT) => {
-                Ok(Term::Global(self.global(node)?))
-            }
+        if self.data_named(name).is_some() {
+            return Ok(Term::Global(self.global(node)?));
+        }
+        match (self.local(name), self.ids.get(name), name) {
             (None, None, "i32") => Ok(Term::Builtin(Builtin::I32)),
             (None, None, "bool") => Ok(Term::Builtin(Builtin::Bool)),
             (None, None, "Type") => Err(self.source.not_yet(node)),
@@ -123,12 +122,24 @@ impl<'s> Elaborator<'s> {
             }
         }
     }
+
+    /// The struct or the enum of this name, where no local hides it.
+    fn data_named(&self, name: &str) -> Option<Id> {
+        let id = self.ids.get(name).filter(|_| self.local(name).is_none());
+        id.copied().filter(|id| self.is_type(*id))
+    }
 }
 
 //
 // Definitions: each is elaborated when something first names it, so that its group comes after those it uses. Naming
 // one whose group is still open closes a cycle, which joins every group opened since into that one
 //
+
+/// The definitions that are known so far to reach each other, or one alone.
+struct Group {
+    members: Vec<Id>,
+    reaches_itself: bool,
+}
 
 struct Elaborator<'s> {
     source: &'s Source<'s>,
@@ -139,7 +150,7 @@ struct Elaborator<'s> {
     definitions: Vec<Option<Definition>>,
     /// The groups that a definition still being elaborated may join, the innermost last.
     open: Vec<Group>,
-    groups: Vec<Group>,
+    groups: Vec<Vec<Id>>,
     /// The variables in scope, innermost last. One that no name reaches is `None`.
     scope: Vec<Option<(&'s str, Term)>>,
 }
@@ -189,7 +200,7 @@ impl<'s> Elaborator<'s> {
         let name = self.name_of(id);
         let what = match self.signatures.get(name) {
             Some(signature) => self.function(id, signature.clone())?,
-            None if is_a(self.bindings[id.0], kind::STRUCT) => self.structure(id)?,
+            None if self.is_type(id) => self.data(id)?,
             None => self.constant(id)?,
         };
         self.scope = outer_scope;
@@ -197,12 +208,48 @@ impl<'s> Elaborator<'s> {
             name: name.to_string(),
             what,
         });
-        let complete = self.open.pop_if(|group| group.members[0] == id);
-        self.groups.extend(complete);
+        match self.open.pop_if(|group| group.members[0] == id) {
+            Some(group) => self.complete(group),
+            None => Ok(()),
+        }
+    }
+
+    fn complete(&mut self, group: Group) -> Result<(), Diagnostic> {
+        for id in group.members.iter().filter(|_| group.reaches_itself) {
+            if let Some(Signature { result, .. }) = self.signatures.get(self.name_of(*id)) {
+                let found = self.witness(result, &[]);
+                let found = found.ok_or_else(|| self.may_be_empty(*id, result))?;
+                let definition = self.definitions[id.0].as_mut();
+                if let Some(What::Value { witness, .. }) = definition.map(|it| &mut it.what) {
+                    *witness = Some(found);
+                }
+            }
+        }
+        self.groups.push(group.members);
         Ok(())
     }
 
-    /// Makes one group of the open ones from `start` on. A function may reach itself, and a constant may not. A struct
+    /// A value of the type, of the first case whose fields all have one. A type met inside itself is held to have none,
+    /// since a value of it would need another first.
+    fn witness(&self, ty: &Term, outer: &[Id]) -> Option<Term> {
+        match ty {
+            Term::Builtin(Builtin::I32) => Some(Term::Number(0, Builtin::I32)),
+            Term::Builtin(Builtin::Bool) => Some(Term::Bool(false)),
+            Term::Global(id) if outer.contains(id) => None,
+            Term::Global(id) => {
+                let inside = [outer, &[*id]].concat();
+                let mut cases = self.cases(*id).iter().enumerate();
+                cases.find_map(|(number, case)| {
+                    let fields = case.fields.iter();
+                    let fields = fields.map(|field| self.witness(&field.ty, &inside));
+                    Some(Term::Make(*id, number, fields.collect::<Option<_>>()?))
+                })
+            }
+            _ => unreachable!("no function gives this"),
+        }
+    }
+
+    /// Makes one group of the open ones from `start` on. A function may reach itself, and a constant may not. A type
     /// may not either, which is left to `layout` to find.
     fn join(&mut self, start: usize, node: Node) -> Result<(), Diagnostic> {
         let joined = self.open.drain(start..);
@@ -224,7 +271,12 @@ impl<'s> Elaborator<'s> {
 
     fn is_constant(&self, id: Id) -> bool {
         let binding = self.bindings[id.0];
-        !is_a(binding, kind::FUNCTION) && !is_a(binding, kind::STRUCT)
+        !is_a(binding, kind::FUNCTION) && !self.is_type(id)
+    }
+
+    fn is_type(&self, id: Id) -> bool {
+        let binding = self.bindings[id.0];
+        is_a(binding, kind::STRUCT) || is_a(binding, kind::ENUM)
     }
 
     fn function(
@@ -239,12 +291,17 @@ impl<'s> Elaborator<'s> {
         Ok(What::Value {
             ty: Term::Fn(types.clone(), Box::new(result)),
             value: Term::Lambda(types, Box::new(body)),
+            witness: None,
         })
     }
 
     fn constant(&mut self, id: Id) -> Result<What, Diagnostic> {
         let (value, ty) = self.bound_value(self.bindings[id.0])?;
-        Ok(What::Value { ty, value })
+        Ok(What::Value {
+            ty,
+            value,
+            witness: None,
+        })
     }
 
     /// The value of `name := value;` or `name: Type := value;`, at the top of a file or in a block.
@@ -281,16 +338,21 @@ impl<'s> Elaborator<'s> {
             kind::UNARY => self.unary(node)?,
             kind::BINARY => self.binary(node)?,
             kind::IF => self.if_else(node, expected)?,
+            kind::MATCH => self.match_on(node, expected)?,
             kind::BLOCK => self.block(node, &fields(node, "statement"), expected)?,
             kind::CALL => self.call(node)?,
             kind::CONSTRUCTION => {
-                let ty = self.ty(field(node, "type"))?;
-                self.construct(node, &ty)?
+                let made = self.made(field(node, "type"))?;
+                self.construct(node, made)?
             }
-            kind::RECORD => match expected {
-                Some(ty) => self.construct(node, ty)?,
-                None => return Err(self.cannot_infer(node)),
-            },
+            kind::RECORD => {
+                let ty = expected.ok_or_else(|| self.cannot_infer(node))?;
+                self.construct(node, (self.data_of(ty, kind::STRUCT, node)?, 0))?
+            }
+            kind::FIELD if self.names_data(field(node, "receiver")) => {
+                let made = self.made(node)?;
+                self.construct(node, made)?
+            }
             kind::FIELD => self.read(node)?,
             _ => return Err(self.source.not_yet(node)),
         };
@@ -326,6 +388,11 @@ impl<'s> Elaborator<'s> {
         }
     }
 
+    /// Else `Shape.Empty` would read a field.
+    fn names_data(&self, node: Node) -> bool {
+        node.kind() == kind::NAME && self.data_named(self.source.text_of(node)).is_some()
+    }
+
     fn elaborated(&self, id: Id) -> Option<&What> {
         self.definitions[id.0].as_ref().map(|it| &it.what)
     }
@@ -342,15 +409,10 @@ impl<'s> Elaborator<'s> {
     fn if_else(&mut self, node: Node<'s>, expected: Option<&Term>) -> Result<Typed, Diagnostic> {
         let subject = self.check(field(node, "condition"), &Term::Builtin(Builtin::Bool))?;
         let consequence = field(node, "consequence");
-        let (yes, ty) = self.under(None, |inner| inner.term(consequence, expected))?;
+        let (yes, ty) = self.under([None], |inner| inner.term(consequence, expected))?;
         let alternative = field(node, "alternative");
-        let no = self.under(None, |inner| inner.check(alternative, &ty))?;
-        let matched = Term::Match {
-            subject: Box::new(subject),
-            arms: vec![no, yes],
-            result: Box::new(ty.clone()),
-        };
-        Ok((matched, ty))
+        let no = self.under([None], |inner| inner.check(alternative, &ty))?;
+        Ok(choice(subject, no, yes, ty))
     }
 
     /// The value of a block from these of its statements on.
@@ -370,7 +432,7 @@ impl<'s> Elaborator<'s> {
             _ => return Err(self.source.not_yet(*first)),
         };
         let variable = name.map(|name| (self.source.text_of(name), value_type.clone()));
-        let (body, ty) = self.under(variable, |inner| inner.block(block, rest, expected))?;
+        let (body, ty) = self.under([variable], |inner| inner.block(block, rest, expected))?;
         let bound = Term::Let {
             ty: Box::new(value_type),
             value: Box::new(value),
@@ -381,14 +443,27 @@ impl<'s> Elaborator<'s> {
 
     fn under<T>(
         &mut self,
-        variable: Option<(&'s str, Term)>,
+        variables: impl IntoIterator<Item = Option<(&'s str, Term)>>,
         elaborate: impl FnOnce(&mut Self) -> Result<T, Diagnostic>,
     ) -> Result<T, Diagnostic> {
-        self.scope.push(variable);
+        let outer = self.scope.len();
+        self.scope.extend(variables);
         let elaborated = elaborate(self)?;
-        self.scope.pop();
+        self.scope.truncate(outer);
         Ok(elaborated)
     }
+}
+
+/// A match on a `bool`, whose cases are `false` and `true`.
+fn choice(subject: Term, no: Term, yes: Term, ty: Term) -> Typed {
+    let matched = Term::Match {
+        subject: Box::new(subject),
+        of: Box::new(Term::Builtin(Builtin::Bool)),
+        arms: vec![Some(no), Some(yes)],
+        rest: None,
+        result: Box::new(ty.clone()),
+    };
+    (matched, ty)
 }
 
 //
@@ -421,17 +496,42 @@ impl<'s> Elaborator<'s> {
 }
 
 //
-// Structs
+// Structs and enums. A struct has one case, of its own name, so both are declared and made as one thing
 //
 
 impl<'s> Elaborator<'s> {
-    fn structure(&mut self, id: Id) -> Result<What, Diagnostic> {
+    fn data(&mut self, id: Id) -> Result<What, Diagnostic> {
         let binding = self.bindings[id.0];
         if let Some(stated) = binding.child_by_field_name("type") {
             return Err(self.source.not_yet(stated));
         }
+        let value = field(binding, "value");
+        let written = match value.kind() {
+            kind::STRUCT => vec![(field(binding, "name"), value)],
+            _ => fields(value, "case")
+                .into_iter()
+                .map(|case| (field(case, "name"), case))
+                .collect(),
+        };
+        let mut cases: Vec<Case> = Vec::new();
+        for (node, case) in written {
+            if let Some(stated) = case.child_by_field_name("type") {
+                return Err(self.source.not_yet(stated));
+            }
+            let name = self.source.text_of(node).to_string();
+            if cases.iter().any(|other| other.name == name) {
+                return Err(self.source.duplicate(node));
+            }
+            let fields = self.declared_fields(case)?;
+            cases.push(Case { name, fields });
+        }
+        let place = self.source.place(field(binding, "name"));
+        Ok(What::Data { place, cases })
+    }
+
+    fn declared_fields(&mut self, case: Node<'s>) -> Result<Vec<Field>, Diagnostic> {
         let mut declared: Vec<Field> = Vec::new();
-        for declaration in fields(field(binding, "value"), "field") {
+        for declaration in fields(case, "field") {
             if let Some(instance) = declaration.child_by_field_name("impl") {
                 return Err(self.source.not_yet(instance));
             }
@@ -443,20 +543,29 @@ impl<'s> Elaborator<'s> {
             let ty = self.ty(field(declaration, "type"))?;
             declared.push(Field { name, ty });
         }
-        Ok(What::Struct {
-            fields: declared,
-            place: self.source.place(field(binding, "name")),
-        })
+        Ok(declared)
     }
 
-    /// The values are computed in the order written: each is bound under those before it, and the struct is made of
+    /// What a construction names, `Point` or `Shape.Circle`: a type, and the number of its case.
+    fn made(&mut self, node: Node<'s>) -> Result<(Id, usize), Diagnostic> {
+        if node.kind() != kind::FIELD {
+            let ty = self.ty(node)?;
+            return Ok((self.data_of(&ty, kind::STRUCT, node)?, 0));
+        }
+        let receiver = field(node, "receiver");
+        let ty = self.ty(receiver)?;
+        let id = self.data_of(&ty, kind::ENUM, receiver)?;
+        Ok((id, self.case(id, field(node, "member"))?))
+    }
+
+    /// The values are computed in the order written: each is bound under those before it, and the case is made of
     /// the variables.
-    fn construct(&mut self, node: Node<'s>, ty: &Term) -> Result<Typed, Diagnostic> {
+    fn construct(&mut self, node: Node<'s>, made: (Id, usize)) -> Result<Typed, Diagnostic> {
         let outer = self.scope.len();
         let mut given: Vec<(usize, Term, Term)> = Vec::new();
         for init in fields(node, "field") {
             let name = field(init, "name");
-            let (_, number, field_type) = self.member(ty, name)?;
+            let (number, field_type) = self.member(made, name)?;
             if given.iter().any(|(other, ..)| *other == number) {
                 return Err(self.source.duplicate(name));
             }
@@ -465,50 +574,172 @@ impl<'s> Elaborator<'s> {
             self.scope.push(None);
         }
         self.scope.truncate(outer);
-        let (id, declared) = self.struct_of(ty).unwrap();
-        let mut made = Vec::new();
-        for (number, Field { name, .. }) in declared.iter().enumerate() {
+        let (id, case) = made;
+        let mut variables = Vec::new();
+        for (number, Field { name, .. }) in self.cases(id)[case].fields.iter().enumerate() {
             let mut inward = given.iter().rev();
             let Some(index) = inward.position(|(other, ..)| *other == number) else {
-                let message = format!("`{}` needs its field `{name}`", self.name_of_type(ty));
+                let message = format!("`{}` needs its field `{name}`", self.name_of_case(made));
                 return Err(self.source.report("missing-field", node, message));
             };
-            made.push(Term::Local(index));
+            variables.push(Term::Local(index));
         }
         let bind = |body, (_, ty, value)| Term::Let {
             ty: Box::new(ty),
             value: Box::new(value),
             body: Box::new(body),
         };
-        let made = given.into_iter().rfold(Term::Make(id, made), bind);
-        Ok((made, ty.clone()))
+        let value = given
+            .into_iter()
+            .rfold(Term::Make(id, case, variables), bind);
+        Ok((value, Term::Global(id)))
     }
 
     fn read(&mut self, node: Node<'s>) -> Result<Typed, Diagnostic> {
-        let (subject, ty) = self.infer(field(node, "receiver"))?;
-        let (id, number, ty) = self.member(&ty, field(node, "member"))?;
+        let receiver = field(node, "receiver");
+        let (subject, ty) = self.infer(receiver)?;
+        let id = self.data_of(&ty, kind::STRUCT, receiver)?;
+        let (number, ty) = self.member((id, 0), field(node, "member"))?;
         Ok((Term::Field(id, Box::new(subject), number), ty))
     }
 
-    /// The struct that this type is, and the number and the type of the field that this node names.
-    fn member(&self, ty: &Term, name: Node) -> Result<(Id, usize, Term), Diagnostic> {
+    /// The number and the type of the field that this node names.
+    fn member(&self, case: (Id, usize), name: Node) -> Result<(usize, Term), Diagnostic> {
         let text = self.source.text_of(name);
-        let found = self.struct_of(ty).and_then(|(id, declared)| {
-            let number = declared.iter().position(|field| field.name == text)?;
-            Some((id, number, declared[number].ty.clone()))
-        });
+        let mut declared = self.cases(case.0)[case.1].fields.iter().enumerate();
+        let found = declared.find(|(_, field)| field.name == text);
+        found
+            .map(|(number, field)| (number, field.ty.clone()))
+            .ok_or_else(|| self.unknown_field(case, name))
+    }
+
+    /// The number of the case that this node names.
+    fn case(&self, id: Id, name: Node) -> Result<usize, Diagnostic> {
+        let text = self.source.text_of(name);
+        let found = self.cases(id).iter().position(|case| case.name == text);
         found.ok_or_else(|| {
-            let message = format!("`{}` has no field `{text}`", self.name_of_type(ty));
-            self.source.report("unknown-field", name, message)
+            let message = format!("`{}` has no case `{text}`", self.name_of(id));
+            self.source.report("unknown-case", name, message)
         })
     }
 
-    fn struct_of(&self, ty: &Term) -> Option<(Id, &[Field])> {
-        let Term::Global(id) = ty else { return None };
-        match self.elaborated(*id) {
-            Some(What::Struct { fields, .. }) => Some((*id, fields)),
-            _ => unreachable!("a struct is elaborated when it is named"),
+    fn cases(&self, id: Id) -> &[Case] {
+        match self.elaborated(id) {
+            Some(What::Data { cases, .. }) => cases,
+            _ => unreachable!("a type is elaborated when it is named"),
         }
+    }
+
+    /// The definition of the type, which must be a struct or an enum, whichever is asked for.
+    fn data_of(&self, ty: &Term, wanted: &str, node: Node) -> Result<Id, Diagnostic> {
+        match ty {
+            Term::Global(id) if is_a(self.bindings[id.0], wanted) => Ok(*id),
+            _ => {
+                let wanted = if wanted == kind::STRUCT {
+                    "a struct"
+                } else {
+                    "an enum"
+                };
+                let message = format!("`{}` is not {wanted}", self.name_of_type(ty));
+                Err(self.source.report("type-mismatch", node, message))
+            }
+        }
+    }
+}
+
+//
+// `match`: each arm is laid against the cases that the arms before it leave
+//
+
+impl<'s> Elaborator<'s> {
+    fn match_on(&mut self, node: Node<'s>, expected: Option<&Term>) -> Result<Typed, Diagnostic> {
+        let matched = field(node, "subject");
+        let (subject, of) = self.infer(matched)?;
+        let id = self.data_of(&of, kind::ENUM, matched)?;
+        let mut arms: Vec<Option<Term>> = vec![None; self.cases(id).len()];
+        let mut rest = None;
+        let mut result = expected.cloned();
+        for arm in fields(node, "arm") {
+            let pattern = field(arm, "pattern");
+            let case = match pattern.kind() {
+                kind::REST => None,
+                _ => Some(self.case_of_pattern(pattern, id)?),
+            };
+            let is_taken = |arm: &Option<Term>| rest.is_some() || arm.is_some();
+            if case.map_or(arms.iter().all(is_taken), |case| is_taken(&arms[case])) {
+                let message = "the arms before this one take all that it would".to_string();
+                return Err(self.source.report("unreachable-arm", pattern, message));
+            }
+            let variables = match case {
+                Some(case) => self.variables(pattern, (id, case))?,
+                None => Vec::new(),
+            };
+            let body = field(arm, "body");
+            let (body, ty) = self.under(variables, |inner| inner.term(body, result.as_ref()))?;
+            result = Some(ty);
+            match case {
+                Some(case) => arms[case] = Some(body),
+                None => rest = Some(Box::new(body)),
+            }
+        }
+        if rest.is_none() && arms.contains(&None) {
+            return Err(self.missing_arm(node, id, &arms));
+        }
+        let result = result.ok_or_else(|| self.cannot_infer(node))?;
+        let matched = Term::Match {
+            subject: Box::new(subject),
+            of: Box::new(of),
+            arms,
+            rest,
+            result: Box::new(result.clone()),
+        };
+        Ok((matched, result))
+    }
+
+    fn case_of_pattern(&self, pattern: Node<'s>, id: Id) -> Result<usize, Diagnostic> {
+        let path = field(pattern, "case");
+        let mut cursor = path.walk();
+        let names = path.named_children(&mut cursor);
+        // A comment is a named child too.
+        let names: Vec<Node> = names.filter(|child| !child.is_extra()).collect();
+        let [of, case] = names[..] else {
+            return Err(self.source.not_yet(path));
+        };
+        match self.data_named(self.source.text_of(of)) {
+            Some(named) if named == id => self.case(id, case),
+            _ => Err(self.mismatch(path, &Term::Global(id))),
+        }
+    }
+
+    /// A variable for each field of the case. One that the pattern leaves out has no name.
+    fn variables(
+        &self,
+        pattern: Node<'s>,
+        case: (Id, usize),
+    ) -> Result<Vec<Option<(&'s str, Term)>>, Diagnostic> {
+        let mut variables = vec![None; self.cases(case.0)[case.1].fields.len()];
+        for taken in fields(pattern, "field") {
+            let name = field(taken, "name");
+            let (number, ty) = self.member(case, name)?;
+            if variables[number].is_some() {
+                return Err(self.source.duplicate(name));
+            }
+            let variable = taken.child_by_field_name("binding").unwrap_or(name);
+            let text = self.source.text_of(variable);
+            if variables.iter().flatten().any(|(other, _)| *other == text) {
+                return Err(self.source.duplicate(variable));
+            }
+            variables[number] = Some((text, ty));
+        }
+        Ok(variables)
+    }
+
+    fn missing_arm(&self, node: Node, id: Id, arms: &[Option<Term>]) -> Diagnostic {
+        let missing = (0..arms.len()).filter(|case| arms[*case].is_none());
+        let missing = missing.map(|case| format!("`{}`", self.name_of_case((id, case))));
+        let missing: Vec<String> = missing.collect();
+        let message = format!("no arm takes {}", missing.join(", "));
+        self.source.report("missing-arm", node, message)
     }
 }
 
@@ -551,17 +782,11 @@ impl<'s> Elaborator<'s> {
     ) -> Result<Typed, Diagnostic> {
         let bool = Term::Builtin(Builtin::Bool);
         let subject = self.check(left, &bool)?;
-        let right = self.under(None, |inner| inner.check(right, &bool))?;
-        let mut arms = vec![Term::Bool(settling), right];
-        if settling {
-            arms.reverse();
-        }
-        let connected = Term::Match {
-            subject: Box::new(subject),
-            arms,
-            result: Box::new(bool.clone()),
-        };
-        Ok((connected, bool))
+        let right = self.under([None], |inner| inner.check(right, &bool))?;
+        Ok(match settling {
+            false => choice(subject, Term::Bool(false), right, bool),
+            true => choice(subject, right, Term::Bool(true), bool),
+        })
     }
 
     /// The first operand's type says which row of `primitives` the operator is, and so what the others must be.
@@ -619,13 +844,34 @@ impl<'s> Elaborator<'s> {
 
     fn cannot_infer(&self, node: Node) -> Diagnostic {
         let written = self.source.text_of(node);
-        let message = format!("nothing says which struct `{written}` is");
+        let message = format!("nothing says of which type `{written}` is");
         self.source.report("cannot-infer", node, message)
+    }
+
+    fn unknown_field(&self, case: (Id, usize), name: Node) -> Diagnostic {
+        let (of, name_text) = (self.name_of_case(case), self.source.text_of(name));
+        let message = format!("`{of}` has no field `{name_text}`");
+        self.source.report("unknown-field", name, message)
+    }
+
+    fn may_be_empty(&self, id: Id, result: &Term) -> Diagnostic {
+        let (name, ty) = (self.name_of(id), self.name_of_type(result));
+        let message = format!("nothing says that `{name}` ends, and `{ty}` has no value");
+        let node = field(field(self.bindings[id.0], "value"), "result");
+        self.source.report("may-be-empty", node, message)
     }
 
     fn unknown_name(&self, node: Node) -> Diagnostic {
         let message = format!("nothing here is named `{}`", self.source.text_of(node));
         self.source.report("unknown-name", node, message)
+    }
+
+    fn name_of_case(&self, (id, case): (Id, usize)) -> String {
+        let name = self.name_of(id);
+        match is_a(self.bindings[id.0], kind::STRUCT) {
+            true => name.to_string(),
+            false => format!("{name}.{}", self.cases(id)[case].name),
+        }
     }
 
     fn name_of_type(&self, ty: &Term) -> &'s str {

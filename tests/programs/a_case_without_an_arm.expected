@@ -1,0 +1,2 @@
+tests/programs/a_case_without_an_arm.volute:2:16: error[missing-arm]: no arm takes `Shape.Rect`, `Shape.Empty`
+build exit 1

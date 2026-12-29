@@ -1,0 +1,2 @@
+tests/programs/an_enum_is_made_of_one_of_its_cases.volute:2:26: error[type-mismatch]: `Shape` is not a struct
+build exit 1

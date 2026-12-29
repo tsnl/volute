@@ -1,0 +1,2 @@
+tests/programs/a_case_has_one_arm.volute:2:57: error[unreachable-arm]: the arms before this one take all that it would
+build exit 1
