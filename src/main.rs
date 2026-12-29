@@ -51,11 +51,11 @@ fn build(path: &Path, directory: &Path) -> Result<(), Box<dyn Error>> {
     let text = read(path)?;
     let source = syntax::parse(path, &text)?;
     let program = elab::elaborate(&source)?;
-    let lowered = specialize::specialize(&program);
-    let layouts = layout::layouts(&lowered.types)?;
     let export = lean::export(&program);
     package::write_export(directory, &export)?;
     kernel::check(&export)?;
+    let lowered = specialize::specialize(&program);
+    let layouts = layout::layouts(&lowered.types);
     let module = emit::emit(&lowered, &layouts);
     package::write(directory, &wasm::encode(&module))?;
     Ok(())

@@ -1,7 +1,6 @@
 use std::ops::Range;
 
 use crate::ir::{Data, DataId, Type};
-use crate::report::Diagnostic;
 use crate::wasm::ValType;
 
 //
@@ -11,16 +10,18 @@ use crate::wasm::ValType;
 /// A type is its leaves: the numbers of the machine that a value of it is, one after another. Those of a struct are its
 /// fields'. Those of an enum are a tag, the number of the case, and then the leaves that its cases share. A text is the
 /// address of its bytes, how many there are, and the address of the block they are in, which is 0 for constant ones.
-pub fn layouts(data: &[Data]) -> Result<Layouts, Diagnostic> {
-    let mut layouts = Layouts(vec![None; data.len()]);
-    for index in 0..data.len() {
-        layouts.enter(DataId(index), data, &[])?;
+pub fn layouts(data: &[Data]) -> Layouts {
+    let mut layouts = Layouts(Vec::new());
+    for Data { cases } in data {
+        let leaves = |fields: &Vec<Type>| fields.iter().map(|it| layouts.leaves(*it)).collect();
+        let cases = cases.iter().map(leaves).collect();
+        layouts.0.push(cases);
     }
-    Ok(layouts)
+    layouts
 }
 
 /// For each type that is laid out, the leaves of each field of each case.
-pub struct Layouts(Vec<Option<Vec<Fields>>>);
+pub struct Layouts(Vec<Vec<Fields>>);
 
 type Fields = Vec<Vec<ValType>>;
 
@@ -67,7 +68,7 @@ impl Layouts {
     }
 
     fn cases(&self, id: DataId) -> &[Fields] {
-        self.0[id.0].as_ref().unwrap()
+        &self.0[id.0]
     }
 }
 
@@ -79,43 +80,4 @@ pub fn ranges(counts: impl Iterator<Item = usize>) -> Vec<Range<usize>> {
         end - count..end
     };
     counts.map(after_the_last).collect()
-}
-
-//
-// The walk through the fields of each type, depth first. A type met inside itself would have no end to its leaves
-//
-
-impl Layouts {
-    fn enter(&mut self, id: DataId, data: &[Data], outer: &[DataId]) -> Result<(), Diagnostic> {
-        if let Some(start) = outer.iter().position(|other| *other == id) {
-            return Err(no_size(data, &outer[start..]));
-        }
-        if self.0[id.0].is_some() {
-            return Ok(());
-        }
-        let inside = [outer, &[id]].concat();
-        let cases = &data[id.0].cases;
-        for field in cases.iter().flatten() {
-            if let Type::Data(held) = field {
-                self.enter(*held, data, &inside)?;
-            }
-        }
-        let leaves = |fields: &Vec<Type>| fields.iter().map(|field| self.leaves(*field)).collect();
-        self.0[id.0] = Some(cases.iter().map(leaves).collect());
-        Ok(())
-    }
-}
-
-fn no_size(data: &[Data], cycle: &[DataId]) -> Diagnostic {
-    let first = &data[cycle[0].0];
-    let held = cycle[1..].iter().chain(&cycle[..1]);
-    let held: Vec<String> = held
-        .map(|id| format!("holds `{}`", data[id.0].name))
-        .collect();
-    let chain = held.join(", which ");
-    Diagnostic {
-        id: "no-size",
-        place: first.place.clone(),
-        message: format!("`{}` has no size: it {chain}", first.name),
-    }
 }

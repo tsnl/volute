@@ -1,0 +1,2 @@
+tests/programs/a_builtin_type_is_not_applied.volute:1:20: error[type-mismatch]: `i32` is a type already, and takes no arguments
+build exit 1

@@ -1,0 +1,2 @@
+tests/programs/a_type_needs_an_argument_for_each_parameter.volute:2:23: error[argument-count]: the number of arguments of `Pair` is 2, not 1
+build exit 1

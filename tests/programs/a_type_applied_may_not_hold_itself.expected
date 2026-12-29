@@ -1,0 +1,2 @@
+tests/programs/a_type_applied_may_not_hold_itself.volute:1:1: error[no-size]: `Loop` has no size: it holds `Loop`
+build exit 1

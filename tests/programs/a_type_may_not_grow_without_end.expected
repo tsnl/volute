@@ -1,0 +1,2 @@
+tests/programs/a_type_may_not_grow_without_end.volute:2:1: error[no-size]: `Grow` has no size: it holds `Grow`
+build exit 1

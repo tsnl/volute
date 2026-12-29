@@ -1,0 +1,2 @@
+tests/programs/a_type_function_takes_only_types_yet.volute:1:11: error[not-yet]: the compiler does not handle this `name_expr` yet
+build exit 1

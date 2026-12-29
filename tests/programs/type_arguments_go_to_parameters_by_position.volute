@@ -1,0 +1,7 @@
+Pair (A: Type, B: Type) Type := {first: A, second: B};
+Flipped (A: Type, B: Type) Type := Pair(B, A);
+flip (pair: Pair(bool, i32)) Flipped(bool, i32) := {first := pair.second, second := pair.first};
+main () i32 := (
+  pair := flip(Pair {first := true, second := 41});
+  if (pair.second) pair.first + 1 else 0
+);

@@ -1,2 +1,2 @@
-tests/programs/a_constant_may_not_be_computed_from_itself.volute:1:11: error[definition-cycle]: the constant `x` needs itself
+tests/programs/a_constant_may_not_be_computed_from_itself.volute:1:11: error[definition-cycle]: `x` needs itself
 build exit 1

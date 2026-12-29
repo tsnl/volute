@@ -43,6 +43,8 @@ In the order a program goes through them; `TOUR.md` says more.
 -   `src/syntax.rs` — a source text to its syntax tree, and the names of the grammar's nodes that the compiler uses.
 -   `prelude.volute` — what every program may name without a prefix. It is elaborated before each.
 -   `src/core.rs` — the elaborator's terms, definitions, and the groups of definitions that reach each other.
+-   `src/value.rs` — what a type evaluates to.
+-   `src/eval.rs` — a type evaluated, and a value read back as a term.
 -   `src/primitives.rs` — the table of the operators that the compiler supplies: for each at a type, the kernel's
     constant and the instructions.
 -   `src/scope.rs` — the variables in scope, and the steps and operands bound in front of a term.
@@ -52,12 +54,12 @@ In the order a program goes through them; `TOUR.md` says more.
 -   `src/lean.rs` — core as declarations in Lean's export format, after those of the base. A function that reaches
     itself is opaque there, and its body a declaration apart. One of the host's is opaque too, and has no body.
 -   `src/recursor.rs` — the recursors that the kernel wants with a group of types, and beside each a function for
-    `match`. It takes parameters, types that hold themselves or each other, and types inside a container, which no
-    program can write yet.
+    `match`. It takes types that hold themselves or each other, and types inside a container, which no program can
+    write yet.
 -   `src/kernel.rs` — an export checked by nanoda.
 -   `src/ir.rs` — the first-order form that is left to run.
--   `src/specialize.rs` — core to `ir`.
--   `src/layout.rs` — the leaves of each type, and the error for a type that has no size.
+-   `src/specialize.rs` — core to `ir`, with a type entered once for each choice of its arguments.
+-   `src/layout.rs` — the leaves of each type.
 -   `src/wasm.rs` — a WebAssembly module as data, and its bytes.
 -   `src/emit.rs` — `ir` to a WebAssembly module.
 -   `src/package.rs` — the npm package, and the export beside it.
@@ -77,6 +79,7 @@ In the order a program goes through them; `TOUR.md` says more.
     nothing else ties the two columns of `primitives.rs` together.
 -   `tests/` — also `kernel.rs`, what the kernel must refuse; `recursors.rs`, that it accepts what `recursor.rs` makes
     of the types that no program can write yet; `order.rs`, the order of pure calls, which no program can show yet;
+    `types.rs`, how many types are left at run time;
     `syntax.rs` with `syntax/every_form.volute` and
     `syntax/cut.volute`, the forms the parser takes and refuses; and `tour.rs`, that the files `TOUR.md` links exist.
 -   `tree-sitter-volute/` — `grammar.js`, and in `src/` the parser generated from it.

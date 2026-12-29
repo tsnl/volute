@@ -1,0 +1,12 @@
+Box (T: Type) Type := {value: T};
+Option (T: Type) Type := enum { None, Some {value: T} };
+inner (option: Option(Option(i32))) i32 :=
+  match (option)
+  { Option.None => 1;
+    Option.Some {value} => match (value) { Option.None => 2; Option.Some {value} => value; }; };
+main () i32 := (
+  box: Box(Box(i32)) := {value := {value := 5}};
+  some: Option(i32) := Option.Some {value := 7};
+  box.value.value * 1000 + inner(Option.Some {value := some}) * 100
+    + inner(Option.Some {value := Option.None}) * 10 + inner(Option.None)
+);

@@ -1,0 +1,2 @@
+tests/programs/a_function_may_not_end_where_its_type_is_empty.volute:3:17: error[may-be-empty]: nothing says that `search` ends, and `Pair(Never, i32)` has no value
+build exit 1
