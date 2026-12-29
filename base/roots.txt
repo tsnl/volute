@@ -26,7 +26,7 @@ UInt64.ofNat
 # Ours, from Volute.lean.
 Volute.ite
 Volute.bool.eq
-Volute.i32.lt Volute.i32.le Volute.i32.eq
+Volute.i32.add Volute.i32.sub Volute.i32.mul Volute.i32.lt Volute.i32.le Volute.i32.eq
 Volute.i32.and Volute.i32.or Volute.i32.xor Volute.i32.not Volute.i32.shl Volute.i32.shr
 Volute.Text Volute.Span.bytes
 Volute.Run Volute.Run.done Volute.Run.bind Volute.IO
