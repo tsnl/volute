@@ -1,0 +1,2 @@
+tests/programs/an_i32_has_no_fields.volute:1:27: error[unknown-field]: `i32` has no field `x`
+build exit 1

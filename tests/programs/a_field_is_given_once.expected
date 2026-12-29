@@ -1,0 +1,2 @@
+tests/programs/a_field_is_given_once.volute:2:39: error[duplicate-name]: `x` is already defined
+build exit 1

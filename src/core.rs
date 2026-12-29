@@ -1,5 +1,7 @@
 //! What the elaborator produces: one kind of term for values and types, with nothing left to infer.
 
+use crate::report::Place;
+
 pub struct Program {
     pub definitions: Vec<Definition>,
     /// Each comes after those it uses.
@@ -7,23 +9,39 @@ pub struct Program {
     pub main: Id,
 }
 
-/// An index into a program's definitions.
+/// An index into a program's definitions. Two types of the same fields are different types: a type is its `Id`.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Id(pub usize);
 
-/// Functions that all reach each other, or a definition alone.
+/// Functions that all reach each other, structs that all hold each other, or a definition alone.
 pub struct Group {
     pub members: Vec<Id>,
     pub reaches_itself: bool,
 }
 
-/// A function, if its type is `Fn`, or else a constant.
 pub struct Definition {
     pub name: String,
-    pub ty: Term,
-    pub value: Term,
+    pub what: What,
 }
 
+pub enum What {
+    /// A function, if its type is `Fn`, or else a constant.
+    Value {
+        ty: Term,
+        value: Term,
+    },
+    Struct {
+        place: Place,
+        fields: Vec<Field>,
+    },
+}
+
+pub struct Field {
+    pub name: String,
+    pub ty: Term,
+}
+
+#[derive(Clone, PartialEq)]
 pub enum Term {
     /// A de Bruijn index: how many binders lie between the variable and its own.
     Local(usize),
@@ -50,6 +68,10 @@ pub enum Term {
         arms: Vec<Term>,
         result: Box<Term>,
     },
+    /// A struct of the values of its fields, in the order it declares them.
+    Make(Id, Vec<Term>),
+    /// The field of this number of a value of the struct.
+    Field(Id, Box<Term>, usize),
 }
 
 /// What no program can define.
@@ -60,5 +82,5 @@ pub enum Builtin {
 }
 
 /// An index into the rows of `primitives`.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Operator(pub usize);

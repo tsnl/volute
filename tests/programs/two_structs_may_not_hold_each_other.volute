@@ -1,0 +1,4 @@
+Page := {number: i32, book: Book};
+Book := {year: i32, cover: Cover};
+Cover := {front: Page};
+main () i32 := 0;

@@ -1,0 +1,2 @@
+size := 3;
+main () i32 := (n: size := 1; n);

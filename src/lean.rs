@@ -2,8 +2,9 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
-use crate::core;
+use crate::core::{self, What};
 use crate::primitives::PRIMITIVES;
+use crate::recursor::{self, Case, Data, Level, Recursor, Recursors, Rule, recursors};
 
 //
 // Public API
@@ -16,20 +17,19 @@ pub const BASE: &str = include_str!("../base/base.ndjson");
 pub fn export(program: &core::Program) -> String {
     let mut export = Export::after(BASE);
     for group in &program.groups {
-        let members = || group.members.iter().map(|id| &program.definitions[id.0]);
-        if group.reaches_itself {
-            members().for_each(|function| export.hide(program, function));
-        }
-        for definition in members() {
-            let name = match group.reaches_itself {
-                true => body_name(&definition.name),
-                false => kernel_name(&definition.name),
-            };
-            let ty = export.lower(program, &definition.ty);
-            let value = export.lower(program, &definition.value);
-            export.define(&name, ty, value);
+        let structs = structs(program, group);
+        match structs.is_empty() {
+            true => export.values(program, group),
+            false => export.types(&structs, &[]),
         }
     }
+    export.lines
+}
+
+/// The declaration of a group of types, as the lines that follow a program's.
+pub fn types(program: &str, group: &[Data], containers: &[Data]) -> String {
+    let mut export = Export::after(&[BASE, program].concat());
+    export.types(group, containers);
     export.lines
 }
 
@@ -40,8 +40,8 @@ pub fn main_gives(program: &str, result: i32) -> String {
     let int32 = export.constant("Int32", &[]);
     let result = export.int32(result);
     let main = export.constant(&kernel_name("main"), &[]);
-    let statement = export.apply("Eq", &[1], &[int32, main, result]);
-    let proof = export.apply("Eq.refl", &[1], &[int32, result]);
+    let statement = export.apply("Eq", &[Level::One], &[int32, main, result]);
+    let proof = export.apply("Eq.refl", &[Level::One], &[int32, result]);
     export.prove(&kernel_name("main.result"), statement, proof);
     export.lines
 }
@@ -55,29 +55,97 @@ fn kernel_name(name: &str) -> String {
     format!("user.{name}")
 }
 
-/// The body of a function that reaches itself is a declaration apart. No name in a source is a number.
+// What the compiler adds to a binding is under a number, since no name in a source is one.
+
+/// The body of a function that reaches itself is a declaration apart.
 fn body_name(name: &str) -> String {
     format!("{}.1", kernel_name(name))
 }
 
-/// A value of the type, which shows that there is one.
-fn witness(ty: &core::Term) -> core::Term {
+/// The one case of a struct, whose arguments are its fields.
+fn constructor_name(name: &str) -> String {
+    format!("{}.0", kernel_name(name))
+}
+
+/// The kernel's name of a type that has no parameters.
+fn type_name(program: &core::Program, ty: &core::Term) -> String {
+    match ty {
+        core::Term::Builtin(core::Builtin::I32) => "Int32".to_string(),
+        core::Term::Builtin(core::Builtin::Bool) => "Bool".to_string(),
+        core::Term::Global(id) => kernel_name(&program.definitions[id.0].name),
+        _ => unreachable!("this is not a type"),
+    }
+}
+
+/// The structs of a group, where it is not one of values.
+fn structs(program: &core::Program, group: &core::Group) -> Vec<Data> {
+    let members = group.members.iter().map(|id| &program.definitions[id.0]);
+    let structs = members.filter_map(|definition| match &definition.what {
+        What::Struct { fields, .. } => Some(structure(program, &definition.name, fields)),
+        What::Value { .. } => None,
+    });
+    structs.collect()
+}
+
+fn structure(program: &core::Program, name: &str, fields: &[core::Field]) -> Data {
+    let ty = recursor::constant(&kernel_name(name));
+    let types = fields.iter().map(|field| type_name(program, &field.ty));
+    let types: Vec<recursor::Term> = types.map(|name| recursor::constant(&name)).collect();
+    Data {
+        name: kernel_name(name),
+        ty: recursor::Term::Sort(Level::One),
+        cases: vec![Case {
+            name: constructor_name(name),
+            ty: recursor::function(&types, ty),
+        }],
+    }
+}
+
+/// A value of the type, which shows that there is one. A struct that holds itself has none, and `layout` refuses it.
+fn witness(program: &core::Program, ty: &core::Term) -> core::Term {
     match ty {
         core::Term::Builtin(core::Builtin::I32) => core::Term::Number(0, core::Builtin::I32),
         core::Term::Builtin(core::Builtin::Bool) => core::Term::Bool(false),
+        core::Term::Global(id) => {
+            let What::Struct { fields, .. } = &program.definitions[id.0].what else {
+                unreachable!("a type is a struct or a builtin")
+            };
+            let fields = fields.iter().map(|field| witness(program, &field.ty));
+            core::Term::Make(*id, fields.collect())
+        }
         _ => unreachable!("no function gives this"),
     }
 }
 
 impl Export {
+    fn values(&mut self, program: &core::Program, group: &core::Group) {
+        let members = group.members.iter().map(|id| &program.definitions[id.0]);
+        let values = members.filter_map(|definition| match &definition.what {
+            What::Value { ty, value } => Some((definition.name.as_str(), ty, value)),
+            What::Struct { .. } => None,
+        });
+        if group.reaches_itself {
+            let types = values.clone();
+            types.for_each(|(name, ty, _)| self.hide(program, name, ty));
+        }
+        for (name, ty, value) in values {
+            let name = match group.reaches_itself {
+                true => body_name(name),
+                false => kernel_name(name),
+            };
+            let [ty, value] = [ty, value].map(|term| self.lower(program, term));
+            self.define(&name, ty, value);
+        }
+    }
+
     /// Declares a function that reaches itself as a constant of which the kernel knows the type and nothing more.
-    fn hide(&mut self, program: &core::Program, function: &core::Definition) {
-        let core::Term::Fn(parameters, result) = &function.ty else {
+    fn hide(&mut self, program: &core::Program, name: &str, ty: &core::Term) {
+        let core::Term::Fn(parameters, result) = ty else {
             unreachable!("a constant does not reach itself")
         };
-        let ty = self.lower(program, &function.ty);
-        let value = self.under(program, "lam", parameters, &witness(result));
-        let mut opaque = self.declaration(&kernel_name(&function.name), ty, value);
+        let ty = self.lower(program, ty);
+        let value = self.under(program, "lam", parameters, &witness(program, result));
+        let mut opaque = self.declaration(&kernel_name(name), ty, value);
         opaque["isUnsafe"] = json!(false);
         self.write(json!({"opaque": opaque}));
     }
@@ -88,8 +156,7 @@ impl Export {
             core::Term::Global(id) => {
                 self.constant(&kernel_name(&program.definitions[id.0].name), &[])
             }
-            core::Term::Builtin(core::Builtin::I32) => self.constant("Int32", &[]),
-            core::Term::Builtin(core::Builtin::Bool) => self.constant("Bool", &[]),
+            core::Term::Builtin(_) => self.constant(&type_name(program, term), &[]),
             core::Term::Number(number, _) => self.int32(*number as i32),
             core::Term::Bool(value) => self.bool(*value),
             core::Term::Operate(operator, operands) => {
@@ -127,7 +194,20 @@ impl Export {
                     let arm = self.lower(program, &arms[outcome as usize]);
                     self.given(subject, outcome, arm)
                 });
-                self.apply("Volute.ite", &[1], &[result, subject, yes, no])
+                self.apply("Volute.ite", &[Level::One], &[result, subject, yes, no])
+            }
+            core::Term::Make(id, fields) => {
+                let fields: Vec<TermNumber> = fields
+                    .iter()
+                    .map(|field| self.lower(program, field))
+                    .collect();
+                let constructor = constructor_name(&program.definitions[id.0].name);
+                self.apply(&constructor, &[], &fields)
+            }
+            core::Term::Field(id, subject, number) => {
+                let subject = self.lower(program, subject);
+                let ty = self.name(&kernel_name(&program.definitions[id.0].name));
+                self.term(json!({"proj": {"idx": number, "struct": subject, "typeName": ty}}))
             }
         }
     }
@@ -150,7 +230,7 @@ impl Export {
     /// A function of the fact that `test` came out as `outcome`.
     fn given(&mut self, test: TermNumber, outcome: bool, body: TermNumber) -> TermNumber {
         let (bool, outcome) = (self.constant("Bool", &[]), self.bool(outcome));
-        let fact = self.apply("Eq", &[1], &[bool, test, outcome]);
+        let fact = self.apply("Eq", &[Level::One], &[bool, test, outcome]);
         self.bind("lam", fact, body)
     }
 
@@ -171,6 +251,93 @@ impl Export {
 }
 
 //
+// Types: a declaration is the types of a group, their cases, and their recursors, which the kernel makes too and
+// compares
+//
+
+impl Export {
+    fn types(&mut self, group: &[Data], containers: &[Data]) {
+        let made = recursors(group, containers);
+        let own = || group.iter().zip(&made.recursors);
+        let all: Vec<u64> = group.iter().map(|data| self.name(&data.name)).collect();
+        let types: Vec<Value> = group
+            .iter()
+            .map(|data| self.type_line(data, &all, &made))
+            .collect();
+        let cases: Vec<Value> = own()
+            .flat_map(|(data, recursor)| self.case_lines(data, recursor, made.parameters))
+            .collect();
+        let recursors: Vec<Value> = made
+            .recursors
+            .iter()
+            .map(|recursor| self.recursor_line(recursor, &all, &made))
+            .collect();
+        self.write(json!({"inductive": {"ctors": cases, "recs": recursors, "types": types}}));
+    }
+
+    fn type_line(&mut self, data: &Data, all: &[u64], made: &Recursors) -> Value {
+        let cases = data.cases.iter();
+        let cases: Vec<u64> = cases.map(|case| self.name(&case.name)).collect();
+        json!({
+            "all": all, "ctors": cases, "isRec": made.is_recursive, "isReflexive": false, "isUnsafe": false,
+            "levelParams": [], "name": self.name(&data.name), "numIndices": 0,
+            "numNested": made.recursors.len() - all.len(), "numParams": made.parameters, "type": self.tree(&data.ty),
+        })
+    }
+
+    fn case_lines(&mut self, data: &Data, recursor: &Recursor, parameters: usize) -> Vec<Value> {
+        let cases = data.cases.iter().zip(&recursor.rules).enumerate();
+        let line = |(number, (case, rule)): (usize, (&Case, &Rule))| {
+            json!({
+                "cidx": number, "induct": self.name(&data.name), "isUnsafe": false, "levelParams": [],
+                "name": self.name(&case.name), "numFields": rule.fields, "numParams": parameters,
+                "type": self.tree(&case.ty),
+            })
+        };
+        cases.map(line).collect()
+    }
+
+    fn recursor_line(&mut self, recursor: &Recursor, all: &[u64], made: &Recursors) -> Value {
+        let rule = |rule: &Rule| {
+            let (case, value) = (self.name(&rule.case), self.tree(&rule.value));
+            json!({"ctor": case, "nfields": rule.fields, "rhs": value})
+        };
+        let rules: Vec<Value> = recursor.rules.iter().map(rule).collect();
+        let arms: usize = made.recursors.iter().map(|it| it.rules.len()).sum();
+        json!({
+            "all": all, "isUnsafe": false, "k": false, "levelParams": [self.name(LEVEL_PARAMETER)],
+            "name": self.name(&recursor.name), "numIndices": 0, "numMinors": arms,
+            "numMotives": made.recursors.len(), "numParams": made.parameters, "rules": rules,
+            "type": self.tree(&recursor.ty),
+        })
+    }
+
+    fn tree(&mut self, term: &recursor::Term) -> TermNumber {
+        match term {
+            recursor::Term::Bound(index) => self.term(json!({"bvar": index})),
+            recursor::Term::Variable(..) => unreachable!("a variable is outside its binder"),
+            recursor::Term::Sort(level) => {
+                let level = self.level(*level);
+                self.term(json!({"sort": level}))
+            }
+            recursor::Term::Constant(name, levels) => self.constant(name, levels),
+            recursor::Term::Call(function, argument) => {
+                let [function, argument] = [function, argument].map(|term| self.tree(term));
+                self.term(json!({"app": {"fn": function, "arg": argument}}))
+            }
+            recursor::Term::Lambda(ty, body) => {
+                let [ty, body] = [ty, body].map(|term| self.tree(term));
+                self.bind("lam", ty, body)
+            }
+            recursor::Term::Pi(ty, body) => {
+                let [ty, body] = [ty, body].map(|term| self.tree(term));
+                self.bind("forallE", ty, body)
+            }
+        }
+    }
+}
+
+//
 // The export format, version 3.1: a line gives a name, a level or a term its number, or declares something by
 // those numbers
 //
@@ -179,6 +346,8 @@ type TermNumber = u64;
 
 /// The kernel ignores the names of variables, so none is given one.
 const ANONYMOUS: u64 = 0;
+
+const LEVEL_PARAMETER: &str = "u";
 
 struct Export {
     numbers: HashMap<String, u64>,
@@ -242,15 +411,16 @@ impl Export {
         })
     }
 
-    fn level(&mut self, level: u32) -> u64 {
-        (0..level).fold(0, |below, _| {
-            let node = json!({"succ": below});
-            self.number(LEVEL, node)
-        })
+    fn level(&mut self, level: Level) -> u64 {
+        let node = match level {
+            Level::One => json!({"succ": 0}),
+            Level::Parameter => json!({"param": self.name(LEVEL_PARAMETER)}),
+        };
+        self.number(LEVEL, node)
     }
 
     /// A constant applied to arguments.
-    fn apply(&mut self, name: &str, levels: &[u32], arguments: &[TermNumber]) -> TermNumber {
+    fn apply(&mut self, name: &str, levels: &[Level], arguments: &[TermNumber]) -> TermNumber {
         let function = self.constant(name, levels);
         arguments.iter().fold(function, |function, argument| {
             self.term(json!({"app": {"fn": function, "arg": argument}}))
@@ -258,7 +428,7 @@ impl Export {
     }
 
     /// A declared name, at the universe levels it is used at.
-    fn constant(&mut self, name: &str, levels: &[u32]) -> TermNumber {
+    fn constant(&mut self, name: &str, levels: &[Level]) -> TermNumber {
         let levels: Vec<u64> = levels.iter().map(|level| self.level(*level)).collect();
         let name = self.name(name);
         self.term(json!({"const": {"name": name, "us": levels}}))

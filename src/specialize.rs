@@ -1,75 +1,59 @@
 use std::mem;
 
-use crate::core;
-use crate::ir::{Block, ConstantId, Function, FunctionId, Local, Program, Statement, Type, Value};
+use crate::core::{self, What};
+use crate::ir::{
+    Block, ConstantId, Function, FunctionId, Local, Program, Statement, Struct, StructId, Type,
+    Value,
+};
 use crate::primitives::PRIMITIVES;
 
 //
 // Public API
 //
 
-/// Each definition becomes the function of its number.
+/// The definitions of each kind keep their order.
 pub fn specialize(program: &core::Program) -> Program {
-    let definitions = program.definitions.iter();
+    let definitions = || program.definitions.iter();
     Program {
-        functions: definitions.map(|it| function(program, it)).collect(),
-        constants: constants(program).map(function_id).collect(),
-        main: function_id(program.main),
+        structs: definitions()
+            .filter_map(|it| structure(program, it))
+            .collect(),
+        functions: definitions()
+            .filter_map(|it| function(program, it))
+            .collect(),
+        constants: constants(program)
+            .map(|id| function_id(program, id))
+            .collect(),
+        main: function_id(program, program.main),
     }
 }
 
 //
-// Functions
+// Types
 //
 
-fn function(program: &core::Program, definition: &core::Definition) -> Function {
-    let (parameters, value) = match &definition.value {
-        core::Term::Lambda(parameters, body) => (parameters.as_slice(), &**body),
-        value => (&[][..], value),
+fn structure(program: &core::Program, definition: &core::Definition) -> Option<Struct> {
+    let What::Struct { place, fields } = &definition.what else {
+        return None;
     };
-    let mut body = Body {
-        program,
-        scope: (0..parameters.len()).map(Local).map(Some).collect(),
-        locals: parameters.iter().map(run_time_type).collect(),
-        block: Vec::new(),
-    };
-    body.put(value, Target::Return);
-    Function {
-        parameters: parameters.len(),
-        locals: body.locals,
-        result: result_type(definition),
-        body: body.block,
-    }
+    let types = fields.iter().map(|field| run_time_type(program, &field.ty));
+    Some(Struct {
+        name: definition.name.clone(),
+        place: place.clone(),
+        fields: types.collect(),
+    })
 }
 
-/// Groups come after those they use, so this is also the order to compute the constants in.
-fn constants(program: &core::Program) -> impl Iterator<Item = core::Id> {
-    let ids = program.groups.iter().flat_map(|group| &group.members);
-    ids.copied()
-        .filter(|id| !matches!(program.definitions[id.0].ty, core::Term::Fn(..)))
-}
-
-/// The type of a constant, or of what a function gives.
-fn result_type(definition: &core::Definition) -> Type {
-    match &definition.ty {
-        core::Term::Fn(_, result) => run_time_type(result),
-        ty => run_time_type(ty),
-    }
-}
-
-fn function_id(definition: core::Id) -> FunctionId {
-    FunctionId(definition.0)
-}
-
-fn constant_id(program: &core::Program, constant: core::Id) -> ConstantId {
-    ConstantId(constants(program).position(|id| id == constant).unwrap())
-}
-
-fn run_time_type(ty: &core::Term) -> Type {
+fn run_time_type(program: &core::Program, ty: &core::Term) -> Type {
     match ty {
         core::Term::Builtin(builtin) => builtin_type(*builtin),
+        core::Term::Global(id) => struct_type(program, *id),
         _ => unreachable!("this is not a type"),
     }
+}
+
+fn struct_type(program: &core::Program, id: core::Id) -> Type {
+    Type::Struct(StructId(number(program, id)))
 }
 
 fn builtin_type(builtin: core::Builtin) -> Type {
@@ -77,6 +61,69 @@ fn builtin_type(builtin: core::Builtin) -> Type {
         core::Builtin::I32 => Type::I32,
         core::Builtin::Bool => Type::Bool,
     }
+}
+
+/// How many definitions of the same kind come before this one: structs, or functions and constants.
+fn number(program: &core::Program, id: core::Id) -> usize {
+    let is_struct = |id: usize| matches!(program.definitions[id].what, What::Struct { .. });
+    let before = (0..id.0).filter(|other| is_struct(*other) == is_struct(id.0));
+    before.count()
+}
+
+//
+// Functions
+//
+
+fn function(program: &core::Program, definition: &core::Definition) -> Option<Function> {
+    let What::Value { ty, value } = &definition.what else {
+        return None;
+    };
+    let (parameters, value) = match value {
+        core::Term::Lambda(parameters, body) => (parameters.as_slice(), &**body),
+        value => (&[][..], value),
+    };
+    let mut body = Body {
+        program,
+        scope: (0..parameters.len()).map(Local).map(Some).collect(),
+        locals: parameters
+            .iter()
+            .map(|ty| run_time_type(program, ty))
+            .collect(),
+        block: Vec::new(),
+    };
+    body.put(value, Target::Return);
+    Some(Function {
+        parameters: parameters.len(),
+        locals: body.locals,
+        result: result_type(program, ty),
+        body: body.block,
+    })
+}
+
+/// Groups come after those they use, so this is also the order to compute the constants in.
+fn constants(program: &core::Program) -> impl Iterator<Item = core::Id> {
+    let ids = program.groups.iter().flat_map(|group| &group.members);
+    ids.copied()
+        .filter(|id| match &program.definitions[id.0].what {
+            What::Value { ty, .. } => !matches!(ty, core::Term::Fn(..)),
+            What::Struct { .. } => false,
+        })
+}
+
+/// The type of a constant, or of what a function gives.
+fn result_type(program: &core::Program, ty: &core::Term) -> Type {
+    match ty {
+        core::Term::Fn(_, result) => run_time_type(program, result),
+        ty => run_time_type(program, ty),
+    }
+}
+
+fn function_id(program: &core::Program, definition: core::Id) -> FunctionId {
+    FunctionId(number(program, definition))
+}
+
+fn constant_id(program: &core::Program, constant: core::Id) -> ConstantId {
+    ConstantId(constants(program).position(|id| id == constant).unwrap())
 }
 
 struct Body<'p> {
@@ -111,8 +158,8 @@ impl Body<'_> {
             }
             (core::Term::Call(id, arguments), Target::Return) => {
                 let arguments = arguments.iter().map(|it| self.term(it)).collect();
-                self.block
-                    .push(Statement::Tail(function_id(*id), arguments));
+                let function = function_id(self.program, *id);
+                self.block.push(Statement::Tail(function, arguments));
             }
             (_, Target::Return) => {
                 let value = self.term(term);
@@ -129,13 +176,13 @@ impl Body<'_> {
         match term {
             core::Term::Local(index) => self.scope[self.scope.len() - 1 - index].unwrap(),
             core::Term::Global(id) => {
-                let ty = result_type(&self.program.definitions[id.0]);
-                self.name(ty, Value::Constant(constant_id(self.program, *id)))
+                let constant = constant_id(self.program, *id);
+                self.name(self.given_by(*id), Value::Constant(constant))
             }
             core::Term::Call(id, arguments) => {
                 let arguments = arguments.iter().map(|it| self.term(it)).collect();
-                let ty = result_type(&self.program.definitions[id.0]);
-                self.name(ty, Value::Call(function_id(*id), arguments))
+                let function = function_id(self.program, *id);
+                self.name(self.given_by(*id), Value::Call(function, arguments))
             }
             core::Term::Number(number, ty) => {
                 self.name(builtin_type(*ty), Value::Number(*number as u64))
@@ -152,14 +199,34 @@ impl Body<'_> {
                 self.under(Some(value), |inner| inner.term(body))
             }
             core::Term::Match { result, .. } => {
-                let result = self.local(run_time_type(result));
+                let result = self.local(run_time_type(self.program, result));
                 self.put(term, Target::Local(result));
                 result
+            }
+            core::Term::Make(id, fields) => {
+                let fields = fields.iter().map(|field| self.term(field)).collect();
+                self.name(struct_type(self.program, *id), Value::Make(fields))
+            }
+            core::Term::Field(id, subject, number) => {
+                let What::Struct { fields, .. } = &self.program.definitions[id.0].what else {
+                    unreachable!("only a struct has fields")
+                };
+                let ty = run_time_type(self.program, &fields[*number].ty);
+                let subject = self.term(subject);
+                self.name(ty, Value::Field(subject, *number))
             }
             core::Term::Builtin(_) | core::Term::Fn(..) => {
                 unreachable!("a type is not there at run time")
             }
             core::Term::Lambda(..) => unreachable!("a function is only defined and called"),
+        }
+    }
+
+    /// The type of this constant, or of what this function gives.
+    fn given_by(&self, id: core::Id) -> Type {
+        match &self.program.definitions[id.0].what {
+            What::Value { ty, .. } => result_type(self.program, ty),
+            What::Struct { .. } => unreachable!("a type is not there at run time"),
         }
     }
 

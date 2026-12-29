@@ -1,0 +1,2 @@
+tests/programs/a_construction_needs_a_type.volute:2:22: error[cannot-infer]: nothing says which struct `{x := 1, y := 2}` is
+build exit 1

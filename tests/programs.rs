@@ -84,10 +84,10 @@ fn main_reaches_an_opaque_constant(export: &str) -> bool {
     for line in export.lines() {
         let line: Value = serde_json::from_str(line).unwrap();
         let mentions = |node: &Value| {
-            let mut parts = ["fn", "arg", "type", "value", "body"].iter();
+            let mut parts = ["fn", "arg", "type", "value", "body", "struct"].iter();
             names.contains(&node["name"]) || parts.any(|part| terms.contains(&node[*part]))
         };
-        let mut nodes = ["const", "app", "lam", "forallE", "letE"].iter();
+        let mut nodes = ["const", "app", "lam", "forallE", "letE", "proj"].iter();
         if line["str"]["str"] == "main" {
             main = Some(line["in"].clone());
         } else if line["opaque"].is_object() {

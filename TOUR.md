@@ -17,9 +17,11 @@ node target/out/main.mjs; echo $?
 ```text
 text ──syntax──► tree ──elab──► core ──┬──lean──► export ──kernel──► yes / no
                                        └──specialize──► ir ──emit──► module ──wasm──► bytes ──package──► DIRECTORY
+                                                        └──layout──► leaves, for emit
 ```
 
-[src/main.rs](src/main.rs) is this picture as code: `build` has a line for each arrow.
+[src/main.rs](src/main.rs) is this picture as code: `build` has a line for each arrow. `layout` comes before the kernel,
+because it reports a mistake of the programmer's, and what the kernel refuses is a mistake of the compiler's.
 
 - **The tree** is tree-sitter's own. Nothing of ours is built on top of it.
 - **Core** has one kind of term for values and types. Everything that the programmer left out is written there.
@@ -47,6 +49,9 @@ Nothing uses the fact yet.
 A definition is a function if its type is an `Fn`, even one of no parameters, and a constant otherwise. A call names the
 function and has an argument for each of its parameters.
 
+A struct is a definition too, of its fields. Its type is the definition's number, so two structs of the same fields are
+two types.
+
 [src/primitives.rs](src/primitives.rs) is the table of what no program can define. Each row says one operation twice: as
 a constant of the kernel's, and as instructions.
 
@@ -65,6 +70,10 @@ other, and a group comes after those it uses. The walk finds them as it goes. Ea
 and naming one whose group is still open joins every group opened since into that one (Gabow, "Path-based depth-first
 search for strong and biconnected components", 2000; Tarjan's algorithm of 1972 finds the same groups). A constant that
 would join another definition's group, or that names itself, needs its own value to be computed, which is an error.
+
+A construction may give its fields in any order, and they are computed in that order. So each value is bound to a
+variable, and the struct is made of the variables. Where a construction does not name its struct, the expected type
+does.
 
 A form that the compiler does not handle yet is the diagnostic `not-yet`.
 
@@ -94,6 +103,18 @@ follows. Nothing here checks that a function ends, so one that reaches itself is
 as written is a second declaration, `user.loop.1`, in which `loop` is the opaque one: so the kernel still checks the
 types of the whole body, and never learns that the function is that body.
 
+To the kernel a struct is an *inductive type* of one case: the case is a function from the fields to the struct, and the
+kernel can take a field out again. An inductive type is declared with its *recursor*, the one function on it that the
+kernel knows how to compute, and all others are made of it. A recursor takes an arm for each case. For a list these are
+what to give for the empty one, and what to give for a longer one from its head, its tail, and what the recursor gave
+for the tail. It is recursion on the parts of a value, which always ends, and proof by induction is the same function
+giving a proof. Dybjer worked out what the recursor of any such type is ("Inductive families", 1994). The kernel works
+it out as well, and compares. It wants the recursor sent so that an export says everything that a proof may use.
+
+[src/recursor.rs](src/recursor.rs) makes recursors, for more types than a program can write yet: with parameters,
+holding themselves or each other, or held in a container. [tests/recursors.rs](tests/recursors.rs) has the kernel accept
+each kind of type.
+
 [tests/kernel.rs](tests/kernel.rs) shows the kernel refusing a wrong type, and the arms of an `if` or the arguments of a
 call in each other's place. It also refuses to say what a function that reaches itself gives.
 
@@ -109,6 +130,12 @@ A term is lowered with a target: its value is returned, or put in a local. So a 
 where it is met, also in the arm of an `if`, and becomes a `Tail`. A loop is a function that ends by calling itself, and
 it runs in constant stack because `emit` writes every `Tail` as WebAssembly's `return_call`, which gives up the caller's
 place on the stack.
+
+A type is its leaves, the numbers of the machine that a value of it is. [src/layout.rs](src/layout.rs) lists them: an
+`i32` is one, and a struct is the leaves of its fields, in order, also where a field is a struct. In a function a value
+is a WebAssembly local for each leaf, a call takes and gives leaves, and a constant is a global for each. So making a
+struct and reading a field only move leaves, and nothing is put in memory. A struct that holds itself would have no end
+to its leaves, and this is where that is found.
 
 ## 7. Bytes
 
@@ -130,6 +157,7 @@ Start with [main_returns_its_status](tests/programs/main_returns_its_status.volu
 [a_block_binds_in_order](tests/programs/a_block_binds_in_order.volute),
 [a_function_is_called_with_its_arguments](tests/programs/a_function_is_called_with_its_arguments.volute) and
 [a_constant_may_call_a_function_that_uses_a_constant](tests/programs/a_constant_may_call_a_function_that_uses_a_constant.volute).
+Structs are in [a_struct_in_a_struct_is_its_leaves](tests/programs/a_struct_in_a_struct_is_its_leaves.volute).
 A loop is [a_function_calls_itself_in_the_arm_of_an_if](tests/programs/a_function_calls_itself_in_the_arm_of_an_if.volute).
 Then
 [quotients](tests/programs/at_the_edges_of_i32/quotients.volute), which divides every pair of the numbers where an `i32`

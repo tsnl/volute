@@ -1,0 +1,2 @@
+tests/programs/a_field_is_missing.volute:2:16: error[missing-field]: `Point` needs its field `y`
+build exit 1

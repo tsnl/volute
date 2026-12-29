@@ -1,4 +1,7 @@
+use std::ops::Range;
+
 use crate::ir::{self, FunctionId, Local, Statement, Type, Value};
+use crate::layout::{Layouts, ranges};
 use crate::primitives::{Code, Helper};
 use crate::wasm::{Export, Function, Instr, Module, ValType};
 
@@ -7,12 +10,17 @@ use crate::wasm::{Export, Function, Instr, Module, ValType};
 //
 
 /// The helpers come first, so that the number of each is known, and then the program's functions.
-pub fn emit(program: &ir::Program) -> Module {
+pub fn emit(program: &ir::Program, layouts: &Layouts) -> Module {
+    let constants = program.constants.iter();
+    let constants: Vec<Vec<ValType>> = constants.map(|id| result(program, layouts, *id)).collect();
+    let globals = ranges(constants.iter().map(Vec::len));
     let helpers = HELPERS.map(helper).into_iter();
-    let functions = program.functions.iter().map(function);
+    let functions = program.functions.iter();
+    let functions = functions.map(|it| function(it, layouts, &globals));
+    let start = start(program, layouts, &globals);
     Module {
-        functions: helpers.chain(functions).chain([start(program)]).collect(),
-        globals: results(program),
+        functions: helpers.chain(functions).chain([start]).collect(),
+        globals: constants.concat(),
         exports: vec![Export {
             name: "main",
             function: HELPERS.len() + program.functions.len(),
@@ -21,21 +29,19 @@ pub fn emit(program: &ir::Program) -> Module {
 }
 
 //
-// Constants: each has a global of its number, computed at the start
+// Constants: each has a global for each of its leaves, computed at the start
 //
 
-fn results(program: &ir::Program) -> Vec<ValType> {
-    let constants = program.constants.iter();
-    constants.map(|id| result(program, *id)).collect()
-}
-
 /// Leaves the result of `main` on the stack.
-fn start(program: &ir::Program) -> Function {
-    let constants = program.constants.iter().enumerate();
-    let compute = |(global, id): (usize, &FunctionId)| [call(*id), Instr::GlobalSet(global)];
+fn start(program: &ir::Program, layouts: &Layouts, globals: &[Range<usize>]) -> Function {
+    let constants = program.constants.iter().zip(globals);
+    let compute = |(id, globals): (&FunctionId, &Range<usize>)| {
+        let store = globals.clone().rev().map(Instr::GlobalSet);
+        [call(*id)].into_iter().chain(store)
+    };
     Function {
         parameters: vec![],
-        results: vec![result(program, program.main)],
+        results: result(program, layouts, program.main),
         locals: vec![],
         body: constants
             .flat_map(compute)
@@ -44,8 +50,8 @@ fn start(program: &ir::Program) -> Function {
     }
 }
 
-fn result(program: &ir::Program, function: FunctionId) -> ValType {
-    machine_type(program.functions[function.0].result)
+fn result(program: &ir::Program, layouts: &Layouts, function: FunctionId) -> Vec<ValType> {
+    layouts.leaves(program.functions[function.0].result)
 }
 
 fn call(function: FunctionId) -> Instr {
@@ -62,67 +68,99 @@ fn function_index(function: FunctionId) -> usize {
 
 /// Parameters are the first locals here too. Every path through the body returns, which WebAssembly's validator does
 /// not see where the paths are the arms of an `if`: the last instruction tells it.
-fn function(function: &ir::Function) -> Function {
-    let locals: Vec<ValType> = function.locals.iter().copied().map(machine_type).collect();
+fn function(function: &ir::Function, layouts: &Layouts, globals: &[Range<usize>]) -> Function {
+    let locals = function.locals.iter();
+    let locals: Vec<Vec<ValType>> = locals.map(|ty| layouts.leaves(*ty)).collect();
+    let body = Body {
+        layouts,
+        globals,
+        types: &function.locals,
+        leaves: ranges(locals.iter().map(Vec::len)),
+    };
     let (parameters, locals) = locals.split_at(function.parameters);
     Function {
-        parameters: parameters.to_vec(),
-        results: vec![machine_type(function.result)],
-        locals: locals.to_vec(),
-        body: [block(&function.body), vec![Instr::Unreachable]].concat(),
+        parameters: parameters.concat(),
+        results: layouts.leaves(function.result),
+        locals: locals.concat(),
+        body: [body.block(&function.body), vec![Instr::Unreachable]].concat(),
     }
 }
 
-fn machine_type(ty: Type) -> ValType {
-    match ty {
-        Type::I32 | Type::Bool => ValType::I32,
+/// A value on the stack is its leaves, the first deepest. So one is stored last leaf first.
+struct Body<'p> {
+    layouts: &'p Layouts,
+    /// Which globals are the leaves of each constant.
+    globals: &'p [Range<usize>],
+    types: &'p [Type],
+    /// Which of WebAssembly's locals are the leaves of each local.
+    leaves: Vec<Range<usize>>,
+}
+
+impl Body<'_> {
+    fn block(&self, statements: &[Statement]) -> Vec<Instr> {
+        let statements = statements.iter();
+        statements.flat_map(|it| self.statement(it)).collect()
     }
-}
 
-fn block(statements: &[Statement]) -> Vec<Instr> {
-    statements.iter().flat_map(statement).collect()
-}
-
-fn statement(statement: &Statement) -> Vec<Instr> {
-    match statement {
-        Statement::Let(local, value) => [compute(value), vec![Instr::LocalSet(local.0)]].concat(),
-        Statement::Switch(local, arms) => [
-            vec![get(local), Instr::If],
-            block(&arms[1]),
-            vec![Instr::Else],
-            block(&arms[0]),
-            vec![Instr::End],
-        ]
-        .concat(),
-        Statement::Return(local) => vec![get(local), Instr::Return],
-        Statement::Tail(function, arguments) => {
-            let call = Instr::ReturnCall(function_index(*function));
-            arguments.iter().map(get).chain([call]).collect()
+    fn statement(&self, statement: &Statement) -> Vec<Instr> {
+        match statement {
+            Statement::Let(local, value) => {
+                let store = self.leaves[local.0].clone().rev().map(Instr::LocalSet);
+                self.compute(value).into_iter().chain(store).collect()
+            }
+            Statement::Switch(local, arms) => [
+                self.get(local),
+                vec![Instr::If],
+                self.block(&arms[1]),
+                vec![Instr::Else],
+                self.block(&arms[0]),
+                vec![Instr::End],
+            ]
+            .concat(),
+            Statement::Return(local) => [self.get(local), vec![Instr::Return]].concat(),
+            Statement::Tail(function, arguments) => {
+                let call = Instr::ReturnCall(function_index(*function));
+                [self.get_all(arguments), vec![call]].concat()
+            }
         }
     }
-}
 
-fn compute(value: &Value) -> Vec<Instr> {
-    match value {
-        Value::Number(bits) => vec![Instr::I32Const(*bits as i32)],
-        Value::Copy(local) => vec![get(local)],
-        Value::Operate(primitive, operands) => {
-            let operands = operands.iter().map(get).collect();
-            let operation = match primitive.code {
-                Code::Inline(instructions) => instructions.to_vec(),
-                Code::Call(helper) => vec![Instr::Call(helper as usize)],
-            };
-            [operands, operation].concat()
+    fn compute(&self, value: &Value) -> Vec<Instr> {
+        match value {
+            Value::Number(bits) => vec![Instr::I32Const(*bits as i32)],
+            Value::Copy(local) => self.get(local),
+            Value::Operate(primitive, operands) => {
+                let operation = match primitive.code {
+                    Code::Inline(instructions) => instructions.to_vec(),
+                    Code::Call(helper) => vec![Instr::Call(helper as usize)],
+                };
+                [self.get_all(operands), operation].concat()
+            }
+            Value::Call(function, arguments) => {
+                [self.get_all(arguments), vec![call(*function)]].concat()
+            }
+            Value::Constant(constant) => {
+                let globals = self.globals[constant.0].clone();
+                globals.map(Instr::GlobalGet).collect()
+            }
+            Value::Make(fields) => self.get_all(fields),
+            Value::Field(subject, number) => {
+                let Type::Struct(id) = self.types[subject.0] else {
+                    unreachable!("only a struct has fields")
+                };
+                self.get(subject)[self.layouts.field(id, *number)].to_vec()
+            }
         }
-        Value::Call(function, arguments) => {
-            arguments.iter().map(get).chain([call(*function)]).collect()
-        }
-        Value::Constant(constant) => vec![Instr::GlobalGet(constant.0)],
     }
-}
 
-fn get(local: &Local) -> Instr {
-    Instr::LocalGet(local.0)
+    fn get_all(&self, locals: &[Local]) -> Vec<Instr> {
+        locals.iter().flat_map(|local| self.get(local)).collect()
+    }
+
+    fn get(&self, local: &Local) -> Vec<Instr> {
+        let leaves = self.leaves[local.0].clone();
+        leaves.map(Instr::LocalGet).collect()
+    }
 }
 
 //

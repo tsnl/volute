@@ -1,0 +1,3 @@
+main () i32 := first(1).head;
+first (n: i32) List := first(n);
+List := {head: i32, tail: List};
