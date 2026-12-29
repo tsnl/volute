@@ -1,3 +1,4 @@
 List := enum { Nil, Cons {head: i32, rest: Rest} };
 Rest := {list: List};
-main () i32 := match (List.Nil) { List.Cons {head} => head; List.Nil => 0; };
+Option := enum { None, Some {value: List} };
+main () i32 := match (Option.None) { Option.Some {value} => 1; Option.None => 0; };

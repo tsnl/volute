@@ -17,18 +17,22 @@ pub const BASE: &str = include_str!("../base/base.ndjson");
 /// The program's declarations in Lean's export format, as the lines that follow the base.
 pub fn export(program: &core::Program) -> String {
     let mut export = Export::after(BASE);
+    let mut declared: Vec<Vec<Data>> = Vec::new();
     for group in &program.groups {
         let types = data(program, group);
         match types.is_empty() {
             true => export.values(program, group),
-            false => export.types(&types, &[]),
+            false => {
+                export.types(&types, &declared);
+                declared.push(types);
+            }
         }
     }
     export.lines
 }
 
 /// The declaration of a group of types, as the lines that follow a program's.
-pub fn types(program: &str, group: &[Data], containers: &[Data]) -> String {
+pub fn types(program: &str, group: &[Data], containers: &[Vec<Data>]) -> String {
     let mut export = Export::after(&[BASE, program].concat());
     export.types(group, containers);
     export.lines
@@ -73,9 +77,11 @@ fn match_name(name: &str) -> String {
     format!("{name}.1")
 }
 
-/// The types of a group, where it is not one of values.
+/// The types of a group, where it is not one of values. The kernel is told nothing of `Arc`: a box is what it holds, so
+/// a type that holds a box of itself is there one that holds itself.
 fn data(program: &core::Program, group: &[core::Id]) -> Vec<Data> {
-    let definitions = group.iter().map(|id| &program.definitions[id.0]);
+    let told = group.iter().filter(|id| !program.is_box(**id));
+    let definitions = told.map(|id| &program.definitions[id.0]);
     let types = definitions.filter_map(|definition| match &definition.what {
         What::Data { parameters, cases } => Some((kernel_name(definition), parameters, cases)),
         _ => None,
@@ -135,6 +141,9 @@ fn type_at(
         }),
         core::Term::Local(index) => variable(*index),
         core::Term::Global(id) => constant(id),
+        core::Term::Call(of, held) if program.is_box(of.global()) => {
+            type_at(program, &held[0], variable)
+        }
         core::Term::Call(function, arguments) => {
             let arguments = arguments.iter().map(|it| type_at(program, it, variable));
             recursor::call(
@@ -244,6 +253,9 @@ impl Export {
                 self.applied(program, theorem, &all(arguments))
             }
             core::Term::Lambda(parameters, body) => self.under(program, "lam", parameters, body),
+            core::Term::Call(of, held) if matches!(**of, core::Term::Global(id) if program.is_box(id)) => {
+                self.lower(program, &held[0])
+            }
             core::Term::Call(function, arguments) => {
                 let function = self.lower(program, function);
                 let arguments = arguments.iter().map(|it| self.lower(program, it));
@@ -430,7 +442,7 @@ fn all(terms: &[core::Term]) -> Vec<&core::Term> {
 //
 
 impl Export {
-    fn types(&mut self, group: &[Data], containers: &[Data]) {
+    fn types(&mut self, group: &[Data], containers: &[Vec<Data>]) {
         let made = recursors(group, containers);
         let own = || group.iter().zip(&made.recursors);
         let all: Vec<u64> = group.iter().map(|data| self.name(&data.name)).collect();

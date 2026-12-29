@@ -1,0 +1,18 @@
+import { arc }
+
+Even (T: Type) Type := enum { Zero, Succ {head: T, tail: Arc(Odd(T))} };
+Odd (T: Type) Type := {head: T, tail: Arc(Even(T))};
+
+pairs (n: i32, list: Even(i32)) Even(i32) :=
+  if (n == 0) list
+  else pairs(n - 1, Even.Succ {head := 2, tail := arc.new(Odd {head := 1, tail := arc.new(list)})});
+
+sum (list: Even(i32), total: i32) i32 :=
+  match (list)
+  { Even.Zero => total;
+    Even.Succ {head, tail} => (odd := arc.get(tail); sum(arc.get(odd.tail), total + head + odd.head)); };
+
+main () i32 := (
+  dropped := pairs(500000, Even.Zero);
+  sum(pairs(500000, Even.Zero), 0) - 1499958
+);

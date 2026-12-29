@@ -1,0 +1,4 @@
+# What makes a box and what reads one. A type that holds itself holds a box of itself.
+
+new := extern Fn (value: T) {T: Type} Arc(T) from "volute" "arc.new";
+get := extern Fn (box: Arc(T)) {T: Type} T from "volute" "arc.get";

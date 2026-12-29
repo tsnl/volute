@@ -50,9 +50,9 @@ pub struct Match {
     pub value: Term,
 }
 
-/// The types of a group name each other and have the same parameters. A container is a type that a field may apply to
-/// one of them, as in `children: Span(Tree)`.
-pub fn recursors(group: &[Data], containers: &[Data]) -> Recursors {
+/// The types of a group name each other and have the same parameters. A container is another group, of which a field may
+/// apply a type to one of them, as in `children: Span(Tree)`.
+pub fn recursors(group: &[Data], containers: &[Vec<Data>]) -> Recursors {
     let fresh = &mut Fresh(0);
     let (parameters, _) = fresh.open(&group[0].ty);
     let members = members(group, containers, &parameters, fresh);
@@ -216,10 +216,11 @@ fn part<'m>(field: &Term, members: &'m [Member], fresh: &mut Fresh) -> Option<Pa
     })
 }
 
-/// The types of the group, and then each container that a field applies to one, also a field of such a container.
+/// The types of the group, and then those of each container that a field applies to one, also a field of such a container.
+/// The kernel adds all the types of a container at once, in the order that they are declared in.
 fn members(
     group: &[Data],
-    containers: &[Data],
+    containers: &[Vec<Data>],
     parameters: &[Term],
     fresh: &mut Fresh,
 ) -> Vec<Member> {
@@ -236,11 +237,13 @@ fn members(
             let (function, arguments) = uncall(&ty);
             let is_new = members.iter().all(|member| member.ty != ty);
             let holds_the_group = arguments.iter().any(|argument| mentions(argument, group));
-            let container = containers.iter().find(|it| constant(&it.name) == function);
-            if let Some(container) = container.filter(|_| is_new && holds_the_group) {
+            let is_named = |it: &&Vec<Data>| it.iter().any(|data| constant(&data.name) == function);
+            let container = containers.iter().find(is_named);
+            let container = container.filter(|_| is_new && holds_the_group);
+            for data in container.into_iter().flatten() {
                 let number = members.len() - group.len() + 1;
                 let recursor = format!("{}.rec_{number}", group[0].name);
-                members.push(member(container, &arguments, recursor, fresh));
+                members.push(member(data, &arguments, recursor, fresh));
             }
         }
         next += 1;

@@ -1,0 +1,4 @@
+import { arc }
+
+same (value: i32) i32 := value;
+main () i32 := same(arc.new(1));

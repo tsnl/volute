@@ -21753,3 +21753,10 @@
 {"def":{"all":[3424],"hints":{"regular":1},"levelParams":[],"name":3424,"safety":"safe","type":17706,"value":17711}}
 {"in":3431,"str":{"pre":2938,"str":"IO"}}
 {"opaque":{"all":[3431],"isUnsafe":false,"levelParams":[],"name":3431,"type":91,"value":390}}
+{"in":3432,"str":{"pre":2938,"str":"arc"}}
+{"in":3433,"str":{"pre":3432,"str":"new"}}
+{"forallE":{"binderInfo":"default","body":3,"name":3402,"type":91},"ie":17712}
+{"ie":17713,"lam":{"binderInfo":"default","body":5,"name":3402,"type":91}}
+{"def":{"all":[3433],"hints":{"regular":1},"levelParams":[],"name":3433,"safety":"safe","type":17712,"value":17713}}
+{"in":3434,"str":{"pre":3432,"str":"get"}}
+{"def":{"all":[3434],"hints":{"regular":1},"levelParams":[],"name":3434,"safety":"safe","type":17712,"value":17713}}

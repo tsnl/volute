@@ -3,10 +3,12 @@
 use std::ops::Range;
 
 use crate::primitives::Primitive;
+use crate::report::Place;
 
 pub struct Program {
-    /// Each comes after those that its fields hold.
     pub types: Vec<Data>,
+    /// What each kind of box holds.
+    pub arcs: Vec<Type>,
     pub functions: Vec<Function>,
     /// Functions of no parameters that are called once, when the program starts. Each comes after those it reaches.
     pub constants: Vec<FunctionId>,
@@ -21,9 +23,16 @@ pub struct DataId(pub usize);
 
 /// A struct, which has one case, or an enum, at one choice of its type arguments.
 pub struct Data {
+    /// As messages write it, and where it is defined.
+    pub name: String,
+    pub place: Place,
     /// The types of each case's fields.
     pub cases: Vec<Vec<Type>>,
 }
+
+/// An index into a program's kinds of boxes.
+#[derive(Clone, Copy, PartialEq)]
+pub struct ArcId(pub usize);
 
 /// An index into a program's functions.
 #[derive(Clone, Copy)]
@@ -50,7 +59,7 @@ pub enum Body {
     },
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Type {
     I32,
     Bool,
@@ -58,12 +67,14 @@ pub enum Type {
     /// Nothing is there at run time.
     Unit,
     Data(DataId),
+    /// A box, which counts who holds it.
+    Arc(ArcId),
 }
 
 pub type Block = Vec<Statement>;
 
 /// An index into a function's locals.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Local(pub usize);
 
 pub enum Statement {
@@ -74,6 +85,10 @@ pub enum Statement {
     Return(Local),
     /// Returns what a call gives, which needs nothing of this function any more.
     Tail(FunctionId, Vec<Local>),
+    /// One more holds each box that is in the value. `perceus` adds this and the next.
+    Retain(Local),
+    /// One fewer does, and a box that no one holds is freed.
+    Release(Local),
 }
 
 pub enum Value {

@@ -1,2 +1,2 @@
-tests/programs/a_struct_may_not_hold_itself.volute:3:1: error[no-size]: `List` has no size: it holds `List`
+tests/programs/a_struct_may_not_hold_itself.volute:4:1: error[no-size]: `List` has no size: it holds `List`, with no `Arc` in between
 build exit 1

@@ -4,8 +4,8 @@ use std::mem;
 use crate::core::{self, Definitions, What};
 use crate::eval::{self, written};
 use crate::ir::{
-    Block, Body, ConstantId, Data, DataId, Function, FunctionId, Local, Program, Statement, Type,
-    Value,
+    ArcId, Block, Body, ConstantId, Data, DataId, Function, FunctionId, Local, Program, Statement,
+    Type, Value,
 };
 use crate::primitives::PRIMITIVES;
 use crate::report::Diagnostic;
@@ -21,6 +21,7 @@ pub fn specialize(program: &core::Program) -> Result<Program, Diagnostic> {
     let mut made = Made {
         program,
         types: Vec::new(),
+        arcs: Vec::new(),
         copies: Vec::new(),
         waiting: Vec::new(),
         data: Vec::new(),
@@ -37,6 +38,7 @@ pub fn specialize(program: &core::Program) -> Result<Program, Diagnostic> {
     Ok(Program {
         functions: functions.into_iter().map(|(_, it)| it).collect(),
         types: made.types.into_iter().map(|(_, data)| data).collect(),
+        arcs: made.arcs,
         data: made.data,
         constants,
         main,
@@ -57,6 +59,8 @@ fn constants(program: &core::Program) -> impl Iterator<Item = core::Id> {
 struct Made<'p> {
     program: &'p core::Program,
     types: Vec<(value::Value, Data)>,
+    /// What each kind of box holds, by which it is found again.
+    arcs: Vec<Type>,
     /// Each at the index of its function.
     copies: Vec<Copy>,
     /// Those whose bodies are not lowered yet. The last is next, so that a chain without end is followed before the
@@ -78,6 +82,7 @@ impl Made<'_> {
         }
     }
 
+    /// A type may hold itself, so it has its place before its fields are entered.
     fn enter(&mut self, ty: value::Value) -> Type {
         if let value::Value::Builtin(builtin) = ty {
             return builtin_type(builtin);
@@ -85,13 +90,32 @@ impl Made<'_> {
         if let Some(number) = self.types.iter().position(|(other, _)| *other == ty) {
             return Type::Data(DataId(number));
         }
-        let mut cases = Vec::new();
-        for case in 0..self.program.cases(ty.data().0).len() {
-            let fields = eval::fields(self.program, &ty, case).into_iter();
-            cases.push(fields.map(|field| self.enter(field)).collect());
+        let (id, arguments) = ty.data();
+        if self.program.is_box(id) {
+            let held = self.enter(arguments[0].clone());
+            return self.enter_box(held);
         }
-        self.types.push((ty, Data { cases }));
-        Type::Data(DataId(self.types.len() - 1))
+        let number = self.types.len();
+        let data = Data {
+            name: written(self.program, &ty),
+            place: self.program.definitions[id.0].place.clone(),
+            cases: Vec::new(),
+        };
+        self.types.push((ty.clone(), data));
+        for case in 0..self.program.cases(id).len() {
+            let fields = eval::fields(self.program, &ty, case).into_iter();
+            let fields = fields.map(|field| self.enter(field)).collect();
+            self.types[number].1.cases.push(fields);
+        }
+        Type::Data(DataId(number))
+    }
+
+    fn enter_box(&mut self, held: Type) -> Type {
+        let entered = self.arcs.iter().position(|other| *other == held);
+        Type::Arc(ArcId(entered.unwrap_or_else(|| {
+            self.arcs.push(held);
+            self.arcs.len() - 1
+        })))
     }
 }
 
@@ -524,7 +548,7 @@ impl Lowering<'_, '_> {
         if let Origin::Definition(id) = origin
             && let What::Primitive { row, .. } = program.what(id)
         {
-            let result = self.run_time(signature(program, id).1);
+            let (.., result) = self.made.definition(id, &known);
             return (result, Value::Operate(&PRIMITIVES[*row], locals));
         }
         let copy = self.made.copy(origin, known, Some(self.id));

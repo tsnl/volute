@@ -1,0 +1,2 @@
+tests/programs/a_type_that_holds_itself_has_no_function_yet.volute:1:12: error[not-yet]: the compiler does not handle this `struct_expr` yet
+build exit 1

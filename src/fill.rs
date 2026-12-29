@@ -62,18 +62,15 @@ impl<'s> Elaborator<'s> {
         used.try_for_each(|(id, node)| self.reach(id, node))
     }
 
-    /// Makes one group of the open ones from `start` on. Only functions that give values may reach themselves. A value
-    /// of a struct or an enum that does would hold another, without end. So whatever a type is applied to, what it
-    /// holds is found in a finite number of steps. And no fact that a function asks for may be about that function.
+    /// Makes one group of the open ones from `start` on. Only structs and enums, and functions that give values, may
+    /// reach themselves. And no fact that a function asks for may be about that function.
     fn join(&mut self, start: usize, node: Node) -> Result<(), Diagnostic> {
         let joined = self.known.open.drain(start..);
         let members: Vec<Id> = joined.flat_map(|group| group.members).collect();
-        if members.iter().any(|id| self.known.data(*id).is_some()) {
-            return Err(self.known.no_size(&members));
-        }
         let is_unread = |id| self.known.signature(id).is_some_and(|it| !it.is_whole);
         let needs_a_value = |id: &&Id| {
-            self.known.is_constant(**id) || self.known.gives_a_type(**id) || is_unread(**id)
+            let is_second_name = self.known.gives_a_type(**id) && self.known.data(**id).is_none();
+            self.known.is_constant(**id) || is_second_name || is_unread(**id)
         };
         if let Some(needed) = members.iter().find(needs_a_value) {
             return Err(self.known.cycle(node, *needed, &members));
@@ -89,7 +86,7 @@ impl<'s> Elaborator<'s> {
     pub fn witness(&mut self, id: Id, signature: &Signature<'s>) -> Result<Term, Diagnostic> {
         self.enter(signature);
         let result = self.value_of(&signature.result);
-        let found = self.known.witness(&result, &mut self.scope);
+        let found = self.known.witness(&result, &mut self.scope, &[]);
         found.ok_or_else(|| self.known.may_be_empty(id, &result))
     }
 }
@@ -231,7 +228,7 @@ impl<'s> Elaborator<'s> {
             arguments.push(match (&types[place], parameter.pack) {
                 (Some(ty), _) => self.scope.read_back(ty),
                 (None, Pack::Round(number)) => given(self, number)?,
-                (None, Pack::Handlers) => self.scope.nearest(&io).unwrap().term,
+                (None, Pack::Handlers) => self.scope.nearest(|ty| *ty == io).unwrap().term,
                 (None, Pack::Inferred) if matches!(ty, Term::Fact(..)) => {
                     self.proof(node, id, &arguments)?
                 }

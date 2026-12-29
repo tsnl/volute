@@ -1,2 +1,2 @@
-tests/programs/a_program_names_nothing_that_the_compiler_supplies.volute:1:38: error[reserved-module]: only the prelude names what the compiler supplies
+tests/programs/a_program_names_nothing_that_the_compiler_supplies.volute:1:38: error[reserved-module]: only the compiler's own modules name what it supplies
 build exit 1

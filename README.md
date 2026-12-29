@@ -12,7 +12,7 @@ is pure: it gives equal results for equal arguments.
 Volute is being rewritten from scratch in Rust. The compiler handles that
 program, arithmetic on `i32` and `bool`, `if`, blocks, constants, functions,
 structs, enums, `match`, types and functions that take types, typeclasses,
-facts, and modules so far.
+facts, modules, and types that hold themselves so far.
 Nothing can be done with a text yet but print it and pass it on:
 
 ```volute
@@ -82,6 +82,27 @@ in `geometry.volute`, this gives 42:
 import { geometry }
 
 main () i32 := geometry.area({width := 6, height := 7});
+```
+
+A type may hold itself through an `Arc`, a box that counts who holds it.
+`arc.new` makes a box and `arc.get` reads one. Nothing frees one by hand: it is
+gone as soon as nothing needs it. This builds a list of a million numbers in one
+loop and adds them up in another, each in constant stack:
+
+```volute
+import { arc }
+
+List (T: Type) Type := enum { Nil, Cons {head: T, tail: Arc(List(T))} };
+
+upto (n: i32, list: List(i32)) List(i32) :=
+  if (n == 0) list else upto(n - 1, List.Cons {head := n, tail := arc.new(list)});
+
+sum (list: List(i32), total: i32) i32 :=
+  match (list)
+  { List.Nil => total;
+    List.Cons {head, tail} => sum(arc.get(tail), total + head); };
+
+main () i32 := sum(upto(1000000, List.Nil), 0) - 1784293622;
 ```
 
 The first of these becomes an npm package that exits with what `main` gives, 42, where that is

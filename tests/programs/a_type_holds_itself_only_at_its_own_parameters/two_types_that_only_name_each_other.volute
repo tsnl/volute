@@ -1,0 +1,4 @@
+Nothing (T: Type) Type := i32;
+Even := {tail: Nothing(Odd(i32))};
+Odd (T: Type) Type := {tail: Nothing(Even)};
+main () i32 := 0;

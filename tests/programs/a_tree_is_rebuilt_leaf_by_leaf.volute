@@ -1,0 +1,26 @@
+import { arc }
+
+Tree := enum { Leaf {value: i32}, Node {left: Arc(Tree), right: Arc(Tree)} };
+
+full (depth: i32, value: i32) Tree :=
+  if (depth == 0) Tree.Leaf {value := value}
+  else Tree.Node {
+    left := arc.new(full(depth - 1, value * 2)), right := arc.new(full(depth - 1, value * 2 + 1))
+  };
+
+increased (tree: Tree) Tree :=
+  match (tree)
+  { Tree.Leaf {value} => Tree.Leaf {value := value + 1};
+    Tree.Node {left, right} => Tree.Node {
+      left := arc.new(increased(arc.get(left))), right := arc.new(increased(arc.get(right)))
+    }; };
+
+sum (tree: Tree) i32 :=
+  match (tree)
+  { Tree.Leaf {value} => value;
+    Tree.Node {left, right} => sum(arc.get(left)) + sum(arc.get(right)); };
+
+main () i32 := (
+  tree := full(10, 0);
+  sum(increased(tree)) - sum(tree) - 1024 + 42
+);

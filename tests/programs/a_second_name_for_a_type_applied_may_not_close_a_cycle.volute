@@ -1,0 +1,4 @@
+Option (T: Type) Type := enum { None, Some {value: T} };
+Tree (T: Type) Type := {value: T, left: Kid(T), right: Kid(T)};
+Kid (T: Type) Type := Option(Arc(Tree(T)));
+main () i32 := 0;

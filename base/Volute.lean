@@ -163,4 +163,9 @@ def Run.bind {A R : Type} (_ : Run A) (_ : A → Run R) : Run R := Run.mk
 /-- What `main` is handed. Opaque, so that nothing but `main` has one to hand on. -/
 opaque IO : Type := Unit
 
+/-! A box is what it holds: who else holds it is the running program's business, and no proof can tell. -/
+
+def arc.new (T : Type) (value : T) : T := value
+def arc.get (T : Type) (box : T) : T := box
+
 end Volute

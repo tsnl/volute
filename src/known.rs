@@ -190,6 +190,12 @@ impl<'s> Known<'s> {
         }
     }
 
+    /// Whether the definition is still being elaborated, or one that reaches it and is reached from it is.
+    pub fn is_open(&self, id: Id) -> bool {
+        let mut open = self.open.iter().flat_map(|group| &group.members);
+        open.any(|member| *member == id)
+    }
+
     pub fn binding(&self, id: Id) -> Node<'s> {
         self.bindings[id.0].node
     }
@@ -353,11 +359,14 @@ impl Definitions for Known<'_> {
         &definition.expect("it is elaborated when it is named").what
     }
 
+    fn is_box(&self, id: Id) -> bool {
+        id == self.in_the_prelude("Arc")
+    }
+
     /// One in a group that is not complete reaches itself, though it is not marked so yet: only what is being elaborated
     /// joins a group with it.
     fn is_opaque(&self, id: Id) -> bool {
-        let mut open = self.open.iter().flat_map(|group| &group.members);
-        open.any(|member| *member == id) || self.what(id).is_opaque()
+        self.is_open(id) || self.what(id).is_opaque()
     }
 }
 
@@ -428,7 +437,8 @@ impl<'s> Known<'s> {
 
     /// The definition of the type, which must be a struct or an enum, whichever is asked for.
     pub fn data_of(&self, ty: &Value, wanted: &str, node: Node) -> Result<Id, Diagnostic> {
-        let is_wanted = |id: Id| self.data(id).is_some_and(|it| it.kind() == wanted);
+        let is_wanted =
+            |id| !self.is_box(id) && self.data(id).is_some_and(|it| it.kind() == wanted);
         match ty {
             Value::Data(id, _) if is_wanted(*id) => Ok(*id),
             Value::Unknown(_) => Err(self.cannot_infer(node)),
@@ -444,10 +454,12 @@ impl<'s> Known<'s> {
         }
     }
 
-    /// A value of the type: a variable in scope, or else a function that gives one, or one of the first case whose
-    /// fields all have one.
-    pub fn witness(&self, ty: &Value, scope: &mut Scope) -> Option<Term> {
-        if let Some(variable) = scope.nearest(ty) {
+    /// A value of the type, for the kernel alone: a variable in scope, or else a function that gives one, or one of the
+    /// first case whose fields all have one. A type that this is `inside` of has none yet. To the kernel a box is what
+    /// it holds, so a value of either is one of the other.
+    pub fn witness(&self, ty: &Value, scope: &mut Scope, inside: &[Value]) -> Option<Term> {
+        let ty = self.unboxed(ty);
+        if let Some(variable) = scope.nearest(|other| self.unboxed(other) == ty) {
             return Some(variable.term);
         }
         match ty {
@@ -455,12 +467,16 @@ impl<'s> Known<'s> {
             Value::Builtin(Builtin::Bool) => Some(Term::Bool(false)),
             Value::Builtin(Builtin::Text) => Some(Term::Text(String::new())),
             Value::Builtin(Builtin::Unit) => Some(Term::Unit),
+            Value::Data(..) if inside.contains(ty) => None,
             Value::Data(id, _) => {
+                let inside = [inside, std::slice::from_ref(ty)].concat();
                 let mut cases = 0..self.cases(*id).len();
                 cases.find_map(|case| {
                     let fields = field_types(self, ty, case);
                     let of = Box::new(scope.read_back(ty));
-                    let fields = fields.iter().map(|field| self.witness(field, scope));
+                    let fields = fields
+                        .iter()
+                        .map(|field| self.witness(field, scope, &inside));
                     Some(Term::Make(of, case, fields.collect::<Option<_>>()?))
                 })
             }
@@ -469,12 +485,19 @@ impl<'s> Known<'s> {
                 let types = read_back_each(taken, outside);
                 let taken = taken.iter().map(|ty| Some(("_", ty.clone())));
                 scope.variables.extend(taken);
-                let result = self.witness(result, scope);
+                let result = self.witness(result, scope, inside);
                 scope.variables.truncate(outside);
                 Some(Term::Lambda(types, Box::new(result?)))
             }
             Value::Variable(..) => None,
             _ => unreachable!("no function gives this"),
+        }
+    }
+
+    fn unboxed<'v>(&self, ty: &'v Value) -> &'v Value {
+        match ty {
+            Value::Data(id, held) if self.is_box(*id) => self.unboxed(&held[0]),
+            ty => ty,
         }
     }
 }
@@ -653,16 +676,22 @@ impl<'s> Known<'s> {
         self.source.report("type-mismatch", node, message)
     }
 
-    /// `path` are types of which each names the next, and the last names the first.
-    pub fn no_size(&self, path: &[Id]) -> Diagnostic {
-        let held = path[1..].iter().chain(&path[..1]);
-        let held: Vec<String> = held
-            .map(|id| format!("holds `{}`", self.name_of(*id)))
-            .collect();
-        let (first, chain) = (self.name_of(path[0]), held.join(", which "));
-        let Binding { source, node } = self.bindings[path[0].0];
-        let message = format!("`{first}` has no size: it {chain}");
-        source.report("no-size", field(node, "name"), message)
+    /// The type of a field of `id` has `held` in it.
+    pub fn changed_parameters(&self, stated: Node, id: Id, held: &Value) -> Diagnostic {
+        let (name, held) = (self.name_of(id), written(self, held));
+        let message = format!(
+            "`{name}` holds `{held}`: a type holds itself, or one that holds it back, only at its own parameters"
+        );
+        self.source.report("changed-parameters", stated, message)
+    }
+
+    /// Two types name each other, though what one says of the other may come to nothing of it.
+    pub fn unlike_parameters(&self, id: Id, group: &Group) -> Diagnostic {
+        let [name, first] = [id, group.members[0]].map(|id| self.name_of(id));
+        let message =
+            format!("`{first}` and `{name}` name each other, so they take the same parameters");
+        let node = field(self.binding(id), "name");
+        self.source.report("changed-parameters", node, message)
     }
 
     pub fn cycle(&self, node: Node, needed: Id, members: &[Id]) -> Diagnostic {

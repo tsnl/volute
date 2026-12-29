@@ -1,2 +1,2 @@
-tests/programs/two_structs_may_not_hold_each_other.volute:1:1: error[no-size]: `Page` has no size: it holds `Book`, which holds `Cover`, which holds `Page`
+tests/programs/two_structs_may_not_hold_each_other.volute:1:1: error[no-size]: `Page` has no size: it holds `Book`, which holds `Cover`, which holds `Page`, with no `Arc` in between
 build exit 1

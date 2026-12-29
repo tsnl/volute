@@ -4,7 +4,9 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::thread;
 
-use volute::{elab, emit, kernel, layout, lean, modules, package, specialize, syntax, wasm};
+use volute::{
+    elab, emit, kernel, layout, lean, modules, package, perceus, specialize, syntax, wasm,
+};
 
 const USAGE: &str = "usage: volute parse FILE\n       volute build FILE DIRECTORY";
 
@@ -54,8 +56,9 @@ fn build(path: &Path, directory: &Path) -> Result<(), Box<dyn Error>> {
     package::write_export(directory, &export)?;
     kernel::check(&export)?;
     let lowered = specialize::specialize(&program)?;
-    let layouts = layout::layouts(&lowered.types);
-    let module = emit::emit(&lowered, &layouts);
+    let layouts = layout::layouts(&lowered)?;
+    let counted = perceus::count(lowered, &layouts);
+    let module = emit::emit(&counted, &layouts);
     package::write(directory, &wasm::encode(&module))?;
     Ok(())
 }

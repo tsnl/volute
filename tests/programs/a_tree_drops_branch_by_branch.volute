@@ -1,0 +1,18 @@
+import { arc }
+
+Tree := enum { Leaf, Node {left: Arc(Tree), value: i32, right: Arc(Tree)} };
+
+full (depth: i32) Tree :=
+  if (depth == 0) Tree.Leaf
+  else Tree.Node {left := arc.new(full(depth - 1)), value := depth, right := arc.new(full(depth - 1))};
+
+# It leans on its last box, so each node's release takes the place of the one before.
+leaning (nodes: i32, tree: Tree) Tree :=
+  if (nodes == 0) tree
+  else leaning(nodes - 1, Tree.Node {left := arc.new(Tree.Leaf), value := nodes, right := arc.new(tree)});
+
+main () i32 := (
+  balanced := full(16);
+  long := leaning(100000, Tree.Leaf);
+  42
+);

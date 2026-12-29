@@ -1,0 +1,15 @@
+import { arc }
+
+Pair := {left: Arc(i32), right: Arc(i32)};
+
+sum (left: Arc(i32), right: Arc(i32)) i32 := arc.get(left) + arc.get(right);
+twice (box: Arc(i32)) i32 := sum(box, box);
+
+main () i32 := (
+  box := arc.new(10);
+  kept := arc.new(box);
+  unused_box := arc.new(box);
+  unused_pair := Pair {left := box, right := box};
+  unused_choice := if (arc.get(box) == 10) box else arc.get(kept);
+  twice(box) + twice(arc.get(kept)) + 2
+);

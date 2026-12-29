@@ -1,0 +1,3 @@
+Loop := {next: Arc(Loop)};
+make (n: i32) Loop := make(n + 1);
+main () i32 := 0;

@@ -1,0 +1,9 @@
+import { arc }
+
+pick (flag: bool, one: Arc(i32), other: Arc(i32)) Arc(i32) := if (flag) one else other;
+
+main () i32 := (
+  one := arc.new(40);
+  other := arc.new(2);
+  arc.get(pick(true, one, other)) + arc.get(pick(false, one, other))
+);

@@ -14,6 +14,8 @@ pub struct Source {
     pub path: PathBuf,
     pub text: String,
     pub tree: Tree,
+    /// Whether the text is the compiler's own.
+    pub supplied: bool,
 }
 
 pub fn parse(module: &str, path: &Path, text: &str) -> Result<Source, Diagnostic> {
@@ -25,6 +27,7 @@ pub fn parse(module: &str, path: &Path, text: &str) -> Result<Source, Diagnostic
         path: path.to_path_buf(),
         text: text.to_string(),
         tree,
+        supplied: false,
     };
     match first_error(source.tree.root_node()) {
         Some(node) => Err(source.report("syntax-error", node, "this does not parse".to_string())),

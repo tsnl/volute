@@ -1,0 +1,12 @@
+import { arc }
+
+Pair := {left: Arc(i32), right: Arc(i32)};
+
+left_of (box: Arc(Pair)) Arc(i32) := arc.get(box).left;
+
+main () i32 := (
+  box := arc.new(Pair {left := arc.new(40), right := arc.new(1)});
+  left := left_of(box);
+  other := left_of(arc.new({left := arc.new(2), right := left}));
+  arc.get(left) + arc.get(other)
+);

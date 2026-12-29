@@ -1,5 +1,6 @@
 //! What the elaborator produces: one kind of term for values and types, with nothing left to infer.
 
+use crate::modules::PRELUDE;
 use crate::report::Place;
 
 pub struct Program {
@@ -23,6 +24,9 @@ pub trait Definitions {
             _ => unreachable!("only a struct and an enum have cases"),
         }
     }
+
+    /// Whether this is the prelude's `Arc`. Its declaration has no cases, but a box has values.
+    fn is_box(&self, id: Id) -> bool;
 
     /// Whether nothing is known of what this gives but its type.
     fn is_opaque(&self, id: Id) -> bool {
@@ -57,6 +61,11 @@ impl Definitions for Program {
 
     fn what(&self, id: Id) -> &What {
         &self.definitions[id.0].what
+    }
+
+    fn is_box(&self, id: Id) -> bool {
+        let Definition { module, name, .. } = &self.definitions[id.0];
+        [&**module, name] == [PRELUDE, "Arc"]
     }
 }
 

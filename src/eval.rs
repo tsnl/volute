@@ -1,7 +1,7 @@
 use std::cell::Cell;
 
 use crate::core::{BUILTIN_TYPES, Builtin, Definitions, Id, Proof, Term, What};
-use crate::primitives::PRIMITIVES;
+use crate::primitives::{Operator, PRIMITIVES};
 use crate::value::{Arm, Value};
 
 //
@@ -9,7 +9,8 @@ use crate::value::{Arm, Value};
 //
 
 /// What a type or an instance is, once each function in it is applied. `variable` gives the value of the variable at an
-/// index. This ends, since no type is defined through itself, and an instance is not looked into.
+/// index. This ends, since no function that gives a type reaches itself, and neither the fields of a type nor what an
+/// instance holds is looked into.
 pub fn evaluate(
     definitions: &impl Definitions,
     ty: &Term,
@@ -287,10 +288,13 @@ impl<'d, D: Definitions> Evaluation<'d, D> {
                 },
                 constant => self.value(constant, &bound(&[])),
             },
-            What::Primitive { ty, row } => match given.iter().map(literal).collect() {
-                Some(operands) => operate(*row, ty, operands),
-                None => Value::Call(Box::new(Value::Function(id)), given),
-            },
+            What::Primitive { ty, row } => {
+                let operands: Option<Vec<i32>> = given.iter().map(literal).collect();
+                match (&PRIMITIVES[*row].operator, operands) {
+                    (Some(operator), Some(operands)) => operate(operator, ty, operands),
+                    _ => Value::Call(Box::new(Value::Function(id)), given),
+                }
+            }
             What::Extern { .. } => unreachable!("one is opaque, and gives no type"),
         }
     }
@@ -314,9 +318,9 @@ fn literal(value: &Value) -> Option<i32> {
     }
 }
 
-fn operate(row: usize, ty: &Term, operands: Vec<i32>) -> Value {
+fn operate(operator: &Operator, ty: &Term, operands: Vec<i32>) -> Value {
     let second = operands.get(1).copied().unwrap_or(0);
-    let given = (PRIMITIVES[row].gives)(operands[0], second);
+    let given = (operator.gives)(operands[0], second);
     match ty {
         Term::Fn(_, result) if **result == Term::Builtin(Builtin::Bool) => Value::Bool(given != 0),
         _ => Value::Number(given.into(), Builtin::I32),
@@ -436,7 +440,7 @@ fn listed(definitions: &impl Definitions, values: &[Value]) -> String {
 fn operator(definitions: &impl Definitions, function: &Value) -> Option<&'static str> {
     match function {
         Value::Function(id) if !definitions.is_opaque(*id) => match definitions.what(*id) {
-            What::Primitive { row, .. } => Some(PRIMITIVES[*row].symbol),
+            What::Primitive { row, .. } => PRIMITIVES[*row].operator.as_ref().map(|it| it.symbol),
             _ => None,
         },
         _ => None,

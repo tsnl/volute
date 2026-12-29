@@ -1,0 +1,2 @@
+tests/programs/a_fact_does_not_look_into_a_box_yet.volute:4:16: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `arc.get(arc.new(3)) < 45`; nothing is known here
+build exit 1
