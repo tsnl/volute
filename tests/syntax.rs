@@ -2,32 +2,31 @@ use tree_sitter::Query;
 use volute::syntax::{self, SyntaxError};
 
 #[test]
-fn parses_a_program() {
-    let tree = syntax::parse(
-        r#"
-main () {IO} = print(fmt("{}\n", area(Shape.Circle { radius = 2 })));
+fn parses_every_form() {
+    syntax::parse(include_str!("syntax/every_form.volute")).unwrap();
+}
 
-Shape = enum { Circle { radius: i32 }, Empty };
-
-area (shape: Shape) i32 = match (shape) {
-  Shape.Circle { radius } => 3 * radius * radius,
-  Shape.Empty => 0,
-};
-"#,
-    )
-    .unwrap();
-    assert_eq!(tree.root_node().named_child_count(), 3);
+#[test]
+fn refuses_each_line_of_what_the_language_cut() {
+    let cut = include_str!("syntax/cut.volute");
+    let files = cut
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'));
+    for file in files {
+        assert!(syntax::parse(file).is_err(), "parsed: {file}");
+    }
 }
 
 #[test]
 fn locates_the_first_syntax_error() {
-    let source = "main () {IO} = print(greeting);\n\ngreeting = (\"λ\" + $);\nother = );\n";
+    let source =
+        "main () [io: IO] unit := put(greeting);\n\ngreeting := (\"λ\" + $);\nother := );\n";
     let error = syntax::parse(source).unwrap_err();
     assert_eq!(
         error,
         SyntaxError {
             line: 3,
-            column: 19
+            column: 20
         }
     );
 }

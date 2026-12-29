@@ -10,31 +10,19 @@
 export default grammar({
     name: "volute",
 
-    // Comments are extras, so they never decide a parse.
     extras: $ => [/\s/, $.comment],
 
     word: $ => $.name,
 
-    // In a block, `f (x) ... = body;` defines a function and `f(x);` calls
-    // one: what follows the parentheses tells them apart.
-    conflicts: $ => [
-        [$.local_binding, $.name_expr],
-    ],
-
     reserved: {
         global: _ => [
-            "struct", "enum", "impl", "export", "import", "derive", "fmt",
-            "include_str", "include_bytes", "match", "and", "or", "if",
-            "else", "true", "false", "extern", "intrinsic", "from", "lambda", "Fn",
+            "enum", "impl", "using", "import", "match", "and", "or", "if", "else",
+            "true", "false", "extern", "struct", "from", "lambda", "Fn",
         ],
     },
 
     rules: {
-        // A file is one module: what it exports, what it imports, then its
-        // bindings. A file that exports or imports nothing leaves that
-        // clause out; when both are written, the export comes first.
         file: $ => seq(
-            optional(field("export", $.export)),
             optional(field("import", $.import)),
             repeat(field("item", choice($.binding, $.impl_binding))),
         ),
@@ -43,72 +31,89 @@ export default grammar({
         // Modules
         //
 
-        export: $ => seq("export", "{", comma(field("name", $.name)), "}"),
-
-        // `import { geo.points { Point } }` reads geo/points.volute and
-        // brings in `Point`. A module written alone, `geo.points`, is
-        // brought in under its last name: `points.Point`.
-        import: $ => seq("import", "{", repeat(field("group", $.import_group)), "}"),
-        import_group: $ => seq(
-            field("module", $.module_path),
-            optional(field("names", $.import_names)),
-        ),
-        import_names: $ => seq("{", comma(field("name", $.name)), "}"),
+        import: $ => seq("import", "{", comma1(field("module", $.module_path)), "}"),
         module_path: $ => sep1($.name, "."),
 
         //
         // Bindings
         //
 
-        // `name = value;` is the one binding form: a function, a type and a
-        // typeclass are all values. `derive(Eq)` in front asks for the
-        // instances a typeclass can write itself, from the fields or cases
-        // of the struct or enum that the value is.
         binding: $ => seq(
-            repeat(field("derive", $.derive_attribute)),
             field("name", $.name),
-            $._definition,
+            choice(
+                seq(optional(seq(":", field("type", $._type))), ":=", field("value", $._item_value)),
+                field("value", $.function_definition),
+            ),
             ";",
         ),
 
-        // `impl _ = value;` offers a value to instance search everywhere;
-        // `impl name = value;` offers it where `name` is in scope.
         impl_binding: $ => seq(
             "impl",
-            field("name", choice($.name, $.hole)),
-            $._definition,
+            field("name", $.name),
+            choice(
+                seq(":", field("type", $._type)),
+                seq(field("inferred", $.inferred_pack), field("type", $._type)),
+            ),
+            ":=",
+            field("value", $._expr),
             ";",
         ),
 
-        // `= value`, or a function's packs and result type before `= body`:
-        // `fibonacci (n: i32) i32 = ...` is `fibonacci = lambda (n: i32) i32 => ...`.
-        _definition: $ => choice(
-            seq("=", field("value", $._expr)),
-            field("value", $.function_definition),
-        ),
+        // A struct type, an enum and an extern are written only here.
+        _item_value: $ => choice($._expr, $._type_body, $.extern_expr, $.extern_struct_expr),
+        _type_body: $ => choice($.struct_expr, $.enum_expr),
 
         function_definition: $ => seq(
-            $._packs,
-            optional(field("result", $._type)),
-            "=",
-            field("body", $._expr),
+            field("round", alias($.typed_round_pack, $.round_pack)),
+            optional(field("handlers", $.handler_pack)),
+            optional(field("inferred", $.inferred_pack)),
+            field("result", $._type),
+            ":=",
+            field("body", choice($._expr, $._type_body)),
         ),
 
-        derive_attribute: $ => seq(
-            "derive",
-            "(",
-            comma1(field("class", $.name)),
-            ")",
+        //
+        // Packs
+        //
+
+        typed_round_pack: $ => seq("(", comma(field("param", alias($.typed_param, $.param))), ")"),
+        round_pack: $ => seq("(", comma(field("param", $.param)), ")"),
+        fn_round_pack: $ => seq("(", comma(field("param", alias($.fn_param, $.param))), ")"),
+
+        inferred_pack: $ => seq("{", comma1(field("param", alias($.typed_param, $.param))), "}"),
+
+        handler_pack: $ => seq("[", comma1(field("param", $.handler_param)), "]"),
+        lambda_handler_pack: $ => seq("[", comma1(field("param", alias($.lambda_handler_param, $.handler_param))), "]"),
+        fn_handler_pack: $ => seq("[", comma1(field("param", alias($.fn_handler_param, $.handler_param))), "]"),
+
+        typed_param: $ => seq(field("name", choice($.name, $.hole)), ":", field("type", $._expr)),
+
+        param: $ => seq(
+            field("name", choice($.name, $.hole)),
+            optional(seq(":", field("type", $._expr))),
         ),
+
+        fn_param: $ => choice(
+            seq(field("name", choice($.name, $.hole)), ":", field("type", $._expr)),
+            field("type", $._expr),
+        ),
+
+        handler_param: $ => choice(
+            seq(field("name", choice($.name, $.hole)), ":", field("type", $._expr)),
+            $._spread,
+        ),
+        lambda_handler_param: $ => choice(
+            seq(field("name", choice($.name, $.hole)), optional(seq(":", field("type", $._expr)))),
+            $._spread,
+        ),
+        fn_handler_param: $ => choice(
+            field("type", $._expr),
+            $._spread,
+        ),
+        _spread: $ => seq(field("spread", $.name), "..."),
 
         //
         // Expressions, loosest first
-        //
-        // Precedence is the shape of the rules: a ladder of tiers (like ANSI C's
-        // yacc grammar), each an expression of the tier just tighter or one of
-        // its own forms. `tier` writes a binary tier. A function, a function
-        // type, an `if` and an extern run as far right as they can, so none is
-        // an operand of an operator.
         //
 
         _expr: $ => choice($._or_expr, $._open_expr),
@@ -117,142 +122,26 @@ export default grammar({
             $.lambda_expr,
             $.fn_expr,
             $.if_expr,
-            $.extern_expr,
-            $.extern_struct_expr,
-            $.intrinsic_expr,
+            $.record_expr,
+            $.array_expr,
         ),
 
-        // `lambda [T: Type] (x: T) {Display(T)} Text => display(x)`: a square pack's
-        // arguments are inferred while compiling, a round pack's are written at
-        // the call, and a curly pack's are resolved from scope by `impl` search.
-        // The result type may be left out.
         lambda_expr: $ => seq(
             "lambda",
-            $._packs,
-            optional(field("result", $._type)),
+            field("round", $.round_pack),
+            optional(field("handlers", alias($.lambda_handler_pack, $.handler_pack))),
             "=>",
             field("body", $._expr),
         ),
 
-        // `Fn (T, T) {Eq(T)} bool` or `Fn (n: usize, T) Arr(T, n)`: the type of a function.
         fn_expr: $ => seq(
             "Fn",
-            $._fn_packs,
+            field("round", alias($.fn_round_pack, $.round_pack)),
+            optional(field("handlers", alias($.fn_handler_pack, $.handler_pack))),
+            optional(field("inferred", $.inferred_pack)),
             field("result", $._type),
         ),
 
-        _fn_packs: $ => choice(
-            prec.right(seq(
-                field("square", $.square_pack),
-                optional(field("round", alias($.fn_round_pack, $.round_pack))),
-                optional(field("curly", $.curly_pack)),
-            )),
-            prec.right(seq(
-                field("round", alias($.fn_round_pack, $.round_pack)),
-                optional(field("curly", $.curly_pack)),
-            )),
-        ),
-
-        fn_round_pack: $ => seq("(", comma(field("param", alias($.fn_param, $.param))), ")"),
-
-        // `(n: usize, T)` or `(Fn (A) B, A)`: an optional parameter name, or a
-        // type expression without top-level `x:f(a)` so `name:` stays LR(1).
-        fn_param: $ => choice(
-            seq(
-                field("name", choice($.name, $.hole)),
-                ":",
-                field("type", $._expr),
-            ),
-            field("type", $._param_type),
-        ),
-
-        _param_type: $ => choice(
-            $.fn_expr,
-            $.if_expr,
-            $._param_atom,
-        ),
-        _param_atom: $ => choice(
-            $.name_expr,
-            $.block_expr,
-            $.struct_expr,
-            $.enum_expr,
-            $.match_expr,
-            alias($.param_call_expr, $.call_expr),
-            alias($.param_field_expr, $.field_expr),
-            alias($.param_index_expr, $.index_expr),
-        ),
-        param_call_expr: $ => seq(
-            field("function", $._param_atom),
-            field("arguments", $.argument_list),
-        ),
-        param_field_expr: $ => seq(
-            field("receiver", $._param_atom),
-            ".",
-            field("member", $.name),
-        ),
-        param_index_expr: $ => seq(
-            field("receiver", $._param_atom),
-            "[",
-            field("index", $._expr),
-            "]",
-        ),
-
-        _packs: $ => choice(
-            prec.right(seq(
-                field("square", $.square_pack),
-                optional(field("round", $.round_pack)),
-                optional(field("curly", $.curly_pack)),
-            )),
-            prec.right(seq(
-                field("round", $.round_pack),
-                optional(field("curly", $.curly_pack)),
-            )),
-        ),
-
-        square_pack: $ => seq("[", comma1(field("param", $.param)), "]"),
-        round_pack: $ => seq("(", comma(field("param", $.param)), ")"),
-        curly_pack: $ => seq("{", comma1(field("param", $.curly_param)), "}"),
-
-        param: $ => seq(
-            field("name", choice($.name, $.hole)),
-            optional(seq(":", field("type", $._expr))),
-        ),
-
-        // `{d: Display(T), Log}` or `{E | IO}`: an optional second-class name,
-        // or a context type expression without `x:f(a)` so `name:` stays LR(1).
-        curly_param: $ => choice(
-            seq(
-                field("name", choice($.name, $.hole)),
-                ":",
-                field("type", $._expr),
-            ),
-            field("type", $._context_expr),
-        ),
-
-        _context_expr: $ => choice($._context_atom, alias($.context_or_expr, $.binary_expr)),
-        context_or_expr: $ => prec.left(seq(
-            field("left", $._context_expr),
-            field("operator", "|"),
-            field("right", $._context_atom),
-        )),
-        _context_atom: $ => choice(
-            $.name_expr,
-            $.block_expr,
-            alias($.context_call_expr, $.call_expr),
-            alias($.context_field_expr, $.field_expr),
-        ),
-        context_call_expr: $ => seq(
-            field("function", $._context_atom),
-            field("arguments", $.argument_list),
-        ),
-        context_field_expr: $ => seq(
-            field("receiver", $._context_atom),
-            ".",
-            field("member", $.name),
-        ),
-
-        // What follows a pack as a result type: a function type or a postfix
-        // expression (no infix operators), so that `=>`, `,` or `from` ends it.
         _type: $ => choice($.fn_expr, $._postfix_expr),
 
         if_expr: $ => seq(
@@ -265,24 +154,16 @@ export default grammar({
             field("alternative", $._expr),
         ),
 
-        // A function the host supplies, imported under its link name.
         extern_expr: $ => seq(
             "extern",
             field("type", $._type),
             "from",
-            field("link_name", $.string_literal),
+            field("module", $.string_literal),
+            field("name", $.string_literal),
         ),
 
-        // A function the compiler supplies (standard library only).
-        intrinsic_expr: $ => seq(
-            "intrinsic",
-            field("type", $._type),
-            "from",
-            field("link_name", $.string_literal),
-        ),
+        extern_struct_expr: _ => seq("extern", "struct"),
 
-        // `&`, `^`, and `|` bind tighter than comparisons, so `x & 1 == 0`
-        // and `a | b == c` group the bitwise operation first.
         ...tier("or", "or", "and"),
         ...tier("and", "and", "equality"),
         ...tier("equality", choice("==", "!="), "relational"),
@@ -306,31 +187,15 @@ export default grammar({
             $.string_expr,
             $.bool_expr,
             $.name_expr,
-            $.array_expr,
             $.block_expr,
-            $.struct_expr,
-            $.enum_expr,
             $.match_expr,
-            $.fmt_expr,
-            $.include_str_expr,
-            $.include_bytes_expr,
             $.call_expr,
-            $.colon_call_expr,
             $.field_expr,
-            $.index_expr,
             $.construction_expr,
         ),
 
         call_expr: $ => seq(
             field("function", $._postfix_expr),
-            field("arguments", $.argument_list),
-        ),
-
-        // `x:f(a)` is `f(x, a)`, with `f` a name in scope.
-        colon_call_expr: $ => seq(
-            field("receiver", $._postfix_expr),
-            ":",
-            field("function", $.name),
             field("arguments", $.argument_list),
         ),
 
@@ -340,39 +205,41 @@ export default grammar({
             field("member", $.name),
         ),
 
-        index_expr: $ => seq(
-            field("receiver", $._postfix_expr),
-            "[",
-            field("index", $._expr),
-            "]",
-        ),
-
-        // `Vec2 { x = 1.0, y = 2.0 }` and `Shape.Circle { radius = 2.0 }`:
-        // a struct or a case, named and then filled in.
+        // `Vec2 {x := 1.0, y := 2.0}`, `Shape.Circle {radius := 2.0}`.
         construction_expr: $ => seq(
-            field("type", $._postfix_expr),
+            field("type", choice($.name_expr, $.field_expr)),
             "{",
-            comma(field("field", $.field_init)),
+            comma1(field("field", $.field_init)),
             "}",
         ),
 
+        // `{x := 1.0, y := 2.0}`: a construction whose type is expected.
+        record_expr: $ => seq("{", comma1(field("field", $.field_init)), "}"),
+
         field_init: $ => seq(
             field("name", $.name),
-            $._definition,
+            choice(
+                seq(":=", field("value", $._expr)),
+                field("value", $.field_function),
+            ),
         ),
 
-        // `struct { x: f32, y: f32 }` is a type. A field marked `impl` holds
-        // an instance: search looks inside it, and fills it when a
-        // construction leaves it out.
-        struct_expr: $ => seq("struct", "{", comma(field("field", $.field_decl)), "}"),
+        // `area (it) := it.side * it.side`: a lambda without the words.
+        field_function: $ => seq(
+            field("round", $.round_pack),
+            optional(field("handlers", alias($.lambda_handler_pack, $.handler_pack))),
+            ":=",
+            field("body", $._expr),
+        ),
 
-        // `enum { Red, Rgb { r: u8, g: u8, b: u8 } }`: a case holds its
-        // values as named fields, and one with none has no braces.
+        struct_expr: $ => seq("{", comma1(field("field", $.field_decl)), "}"),
+
         enum_expr: $ => seq("enum", "{", comma(field("case", $.case_decl)), "}"),
 
         case_decl: $ => seq(
             field("name", $.name),
             optional(seq("{", comma1(field("field", $.field_decl)), "}")),
+            optional(seq(":", field("type", $._expr))),
         ),
 
         field_decl: $ => seq(
@@ -382,104 +249,55 @@ export default grammar({
             field("type", $._expr),
         ),
 
-        // An opaque handle that the host owns.
-        extern_struct_expr: _ => seq("extern", "struct"),
-
-        // The subject is in parentheses, or `match x {` would read as a
-        // construction of `x`.
         match_expr: $ => seq(
             "match",
             "(",
             field("subject", $._expr),
             ")",
             "{",
-            comma(field("arm", $.match_arm)),
+            repeat(seq(field("arm", $.match_arm), ";")),
             "}",
         ),
 
         match_arm: $ => seq(
-            field("pattern", $._pattern),
+            field("pattern", choice($.hole, $.case_pattern)),
             "=>",
             field("body", $._expr),
         ),
 
-        // A bare name binds. A struct or a case is named as in an
-        // expression: `Point { x, y = 0 }`, `List(i64).Cons { head, tail }`.
-        _pattern: $ => choice(
-            $.hole,
-            $.bind_pattern,
-            $.literal_pattern,
-            $.path_pattern,
+        case_pattern: $ => seq(
+            field("case", $.path),
+            optional(seq("{", comma1(field("field", $.field_pattern)), "}")),
         ),
 
-        bind_pattern: $ => field("name", $.name),
+        path: $ => seq($.name, ".", sep1($.name, ".")),
 
-        literal_pattern: $ => choice(
-            seq(optional(field("negative", "-")), field("value", choice($.int_literal, $.float_literal))),
-            field("value", choice($.string_literal, "true", "false")),
-            seq("(", ")"),
-        ),
-
-        // A case alone, `Color.Rgb`, matches whatever its fields hold.
-        path_pattern: $ => choice(
-            seq(
-                field("type", $._path),
-                optional(seq("{", comma(field("field", $.field_pattern)), "}")),
-            ),
-            seq(
-                field("type", $.name_expr),
-                "{",
-                comma(field("field", $.field_pattern)),
-                "}",
-            ),
-        ),
-
-        _path: $ => choice(
-            alias($._path_field, $.field_expr),
-            alias($._path_call, $.call_expr),
-        ),
-
-        _path_base: $ => choice($.name_expr, $._path),
-
-        _path_field: $ => seq(
-            field("receiver", $._path_base),
-            ".",
-            field("member", $.name),
-        ),
-
-        _path_call: $ => seq(
-            field("function", $._path_base),
-            field("arguments", $.argument_list),
-        ),
-
-        // `x` alone binds the field to its own name.
         field_pattern: $ => seq(
             field("name", $.name),
-            optional(seq("=", field("pattern", $._pattern))),
+            optional(seq(":=", field("binding", $.name))),
         ),
 
-        // Parentheses make a block: bindings and expressions run in order,
-        // each ended by `;`, and the block is its last expression. An empty
-        // pair, or a block that ends in `;`, is the unit value. A value
-        // binding sees only the names before it; a function definition also
-        // sees itself, so it may call itself.
         block_expr: $ => seq(
             "(",
-            repeat(field("statement", choice($.local_binding, $.local_impl_binding, $.discard))),
+            repeat(field("statement", choice($.local_binding, $.using_binding, $.discard))),
             optional(field("result", $._expr)),
             ")",
         ),
 
         local_binding: $ => seq(
-            field("name", choice($.name, $.hole)),
-            $._definition,
+            field("name", $.name),
+            optional(seq(":", field("type", $._type))),
+            ":=",
+            field("value", $._expr),
             ";",
         ),
 
-        local_impl_binding: $ => seq(
-            "impl",
+        using_binding: $ => seq(
+            "using",
             field("name", choice($.name, $.hole)),
-            $._definition,
+            optional(seq(":", field("type", $._type))),
+            ":=",
+            field("value", $._expr),
             ";",
         ),
 
@@ -493,46 +311,12 @@ export default grammar({
 
         array_expr: $ => seq("[", comma(field("element", $._expr)), "]"),
 
-        // `fmt("first {}, total {}\n", first, total)`: the format's text with
-        // each value in place of its `{}`. The format is a literal, so its
-        // holes are counted when the program is compiled.
-        fmt_expr: $ => seq(
-            "fmt",
-            "(",
-            field("format", $.string_literal),
-            repeat(seq(",", field("argument", $._expr))),
-            optional(field("trailing_comma", ",")),
-            ")",
-        ),
-
-        // `include_str("shader.wgsl")`: the UTF-8 text of a file relative to
-        // the including source file, loaded when the program is compiled.
-        include_str_expr: $ => seq(
-            "include_str",
-            "(",
-            field("path", $.string_literal),
-            optional(field("trailing_comma", ",")),
-            ")",
-        ),
-
-        // `include_bytes("kernel.spv")`: the bytes of a file, found and
-        // loaded as `include_str` finds and loads its text.
-        include_bytes_expr: $ => seq(
-            "include_bytes",
-            "(",
-            field("path", $.string_literal),
-            optional(field("trailing_comma", ",")),
-            ")",
-        ),
-
         argument_list: $ => seq("(", comma(field("argument", $._expr)), ")"),
 
         //
         // Terminals
         //
 
-        // `_` alone is a hole; any other identifier starting with a letter or
-        // `_` is a name.
         name: _ => /([a-zA-Z]|_[a-zA-Z0-9_])[a-zA-Z0-9_]*/,
         hole: _ => "_",
 
@@ -557,12 +341,12 @@ function comma(rule) {
     return optional(comma1(rule));
 }
 
+/** @param {RuleOrLiteral} rule */
+function comma1(rule) {
+    return sep1(rule, ",");
+}
+
 /**
- * A binary tier of the expression ladder, as LALRPOP would write the macro
- * `Tier<Op, Tighter>`: `_<name>_expr` is an expression of the tier `tighter`
- * or the operation `_<name>_operation`, shown as `binary_expr`. The
- * operation's left operand is the tier itself, so it is left-associative.
- *
  * @param {string} name
  * @param {RuleOrLiteral} operator
  * @param {string} tighter
@@ -587,13 +371,4 @@ function tier(name, operator, tighter) {
  */
 function sep1(rule, separator) {
     return seq(rule, repeat(seq(separator, rule)));
-}
-
-/** @param {RuleOrLiteral} rule */
-function comma1(rule) {
-    return seq(
-        rule,
-        repeat(seq(",", rule)),
-        optional(field("trailing_comma", ",")),
-    );
 }

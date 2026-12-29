@@ -33,7 +33,8 @@ grammar generates, on x86-64 Linux.
 -   `src/syntax.rs` — a source text to its syntax tree, or to the place of its first syntax error.
 -   `src/kernel.rs` — a text in Lean's export format, checked by nanoda.
 -   `build.rs` — compiles the generated parser.
--   `tests/` — `syntax.rs`, and `kernel.rs` with `identity.ndjson`, a proof written by hand that `p` implies `p`.
+-   `tests/` — `syntax.rs` with `syntax/every_form.volute` and `syntax/cut.volute`, the forms the parser takes and
+    refuses, and `kernel.rs` with `identity.ndjson`, a proof written by hand that `p` implies `p`.
 -   `tree-sitter-volute/` — `grammar.js`, and in `src/` the parser generated from it.
 -   `editors/zed/` — the Zed extension: its grammar's pin, highlights and snippets.
 
