@@ -44,6 +44,9 @@ dummies", 1972).
 An `if` is a match on a `bool`, as `and` and `or` are, and each arm binds the fact that the test came out its way.
 Nothing uses the fact yet.
 
+A definition is a function if its type is an `Fn`, even one of no parameters, and a constant otherwise. A call names the
+function and has an argument for each of its parameters.
+
 [src/primitives.rs](src/primitives.rs) is the table of what no program can define. Each row says one operation twice: as
 a constant of the kernel's, and as instructions.
 
@@ -53,8 +56,9 @@ a constant of the kernel's, and as instructions.
 expect, which goes down to the expression that gives the value. Going between the two is bidirectional typing
 (Dunfield and Krishnaswami, "Bidirectional typing", 2021).
 
-Bindings may come in any order. Each is elaborated when something first names it, so every definition of core comes
-after those it uses, and a name that is met while it is being elaborated needs itself.
+Bindings may come in any order. A function states its whole type, so every signature is read before any body, and a call
+is checked against the signature alone. Then each definition is elaborated when something first names it, so every
+definition of core comes after those it uses, and a name that is met while it is being elaborated needs itself.
 
 A form that the compiler does not handle yet is the diagnostic `not-yet`.
 
@@ -73,14 +77,19 @@ read on its own: the de Bruijn criterion (Barendregt and Geuvers, "Proof-assista
   Lean write it.
 - [src/kernel.rs](src/kernel.rs) calls nanoda. A refusal is always a mistake in this compiler.
 
-[tests/kernel.rs](tests/kernel.rs) shows the kernel refusing a wrong type, and the arms of an `if` in each other's
-place.
+The kernel's functions take one argument each, so a function of two is one that gives another, and a call is applied to
+its arguments one at a time.
+
+[tests/kernel.rs](tests/kernel.rs) shows the kernel refusing a wrong type, and the arms of an `if` or the arguments of a
+call in each other's place.
 
 ## 6. What a running program needs
 
 [src/ir.rs](src/ir.rs) and [src/specialize.rs](src/specialize.rs). Every intermediate result gets a name, which is
 A-normal form (Flanagan, Sabry, Duba and Felleisen, "The essence of compiling with continuations", 1993). Facts are
-gone, a match is a `Switch`, and a constant is computed once, when the program starts.
+gone, a match is a `Switch`, and a function's parameters are its first locals. A constant is a function of no parameters
+that is called once, when the program starts. The order of the definitions is the order to compute the constants in: one
+comes after every constant it uses, also through the functions it calls.
 
 ## 7. Bytes
 
@@ -96,7 +105,9 @@ Each program in [tests/programs](tests/programs) has a claim for a name, and its
 to prove that `main` equals the number that came out of Node, so that the two ways out of core cannot drift apart.
 
 Start with [main_returns_its_status](tests/programs/main_returns_its_status.volute), then
-[a_block_binds_in_order](tests/programs/a_block_binds_in_order.volute) and
-[constants_may_come_in_any_order](tests/programs/constants_may_come_in_any_order.volute). Then
+[a_block_binds_in_order](tests/programs/a_block_binds_in_order.volute),
+[a_function_is_called_with_its_arguments](tests/programs/a_function_is_called_with_its_arguments.volute) and
+[a_constant_may_call_a_function_that_uses_a_constant](tests/programs/a_constant_may_call_a_function_that_uses_a_constant.volute).
+Then
 [quotients](tests/programs/at_the_edges_of_i32/quotients.volute), which divides every pair of the numbers where an `i32`
 goes wrong.

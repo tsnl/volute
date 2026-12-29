@@ -1,0 +1,4 @@
+six () i32 := 6;
+seven: i32 := 7;
+
+main () i32 := six() * seven;

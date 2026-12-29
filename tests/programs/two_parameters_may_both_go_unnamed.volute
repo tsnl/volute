@@ -1,0 +1,2 @@
+ignore (_: i32, _: i32) i32 := 7;
+main () i32 := ignore(1, 2);

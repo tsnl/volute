@@ -21,6 +21,7 @@ pub fn elaborate(source: &Source) -> Result<Program, Diagnostic> {
     let mut elaborator = Elaborator {
         source,
         bindings: by_name(source, &bindings)?,
+        signatures: signatures(source, &bindings)?,
         finished: HashMap::new(),
         underway: Vec::new(),
         definitions: Vec::new(),
@@ -29,13 +30,8 @@ pub fn elaborate(source: &Source) -> Result<Program, Diagnostic> {
     for binding in &bindings {
         let _ = elaborator.global(field(*binding, "name"))?;
     }
-    let main = elaborator.bindings.get("main");
-    if !main.is_some_and(|main| is_function(*main)) {
-        let message = "no function `main` is defined".to_string();
-        return Err(source.report("missing-main", file, message));
-    }
     Ok(Program {
-        main: elaborator.finished["main"].0,
+        main: elaborator.main(file)?,
         definitions: elaborator.definitions,
     })
 }
@@ -51,11 +47,65 @@ fn by_name<'s>(
         }
         let name = field(*binding, "name");
         if named.insert(source.text_of(name), *binding).is_some() {
-            let message = format!("`{}` is already defined", source.text_of(name));
-            return Err(source.report("duplicate-name", name, message));
+            return Err(duplicate(source, name));
         }
     }
     Ok(named)
+}
+
+//
+// Signatures: what a call needs to know of a function, known before any body is elaborated
+//
+
+#[derive(Clone)]
+struct Signature<'s> {
+    /// One that is not bound is named `_`, which no expression can say.
+    parameters: Vec<(&'s str, Builtin)>,
+    result: Builtin,
+}
+
+fn signatures<'s>(
+    source: &Source<'s>,
+    bindings: &[Node<'s>],
+) -> Result<HashMap<&'s str, Signature<'s>>, Diagnostic> {
+    let functions = bindings.iter().filter(|binding| is_function(**binding));
+    functions
+        .map(|binding| {
+            let name = source.text_of(field(*binding, "name"));
+            Ok((name, signature(source, field(*binding, "value"))?))
+        })
+        .collect()
+}
+
+fn signature<'s>(source: &Source<'s>, function: Node<'s>) -> Result<Signature<'s>, Diagnostic> {
+    let handlers = function.child_by_field_name("handlers");
+    let inferred = function.child_by_field_name("inferred");
+    if let Some(unsupported) = handlers.or(inferred) {
+        return Err(not_yet(source, unsupported));
+    }
+    let mut parameters = Vec::new();
+    for parameter in fields(field(function, "round"), "param") {
+        let name = field(parameter, "name");
+        let ty = type_named(source, field(parameter, "type"))?;
+        let is_taken =
+            |(other, _): &(&str, Builtin)| *other != "_" && *other == source.text_of(name);
+        if parameters.iter().any(is_taken) {
+            return Err(duplicate(source, name));
+        }
+        parameters.push((source.text_of(name), ty));
+    }
+    Ok(Signature {
+        parameters,
+        result: type_named(source, field(function, "result"))?,
+    })
+}
+
+fn type_named(source: &Source, node: Node) -> Result<Builtin, Diagnostic> {
+    match (node.kind(), source.text_of(node)) {
+        (kind::NAME, "i32") => Ok(Builtin::I32),
+        (kind::NAME, "bool") => Ok(Builtin::Bool),
+        _ => Err(not_yet(source, node)),
+    }
 }
 
 //
@@ -65,6 +115,8 @@ fn by_name<'s>(
 struct Elaborator<'s> {
     source: &'s Source<'s>,
     bindings: HashMap<&'s str, Node<'s>>,
+    signatures: HashMap<&'s str, Signature<'s>>,
+    /// Each with the type of the constant, or of what the function gives.
     finished: HashMap<&'s str, (Id, Builtin)>,
     /// The definitions being elaborated, each named by the one before it.
     underway: Vec<&'s str>,
@@ -76,6 +128,23 @@ struct Elaborator<'s> {
 type Typed = (Term, Builtin);
 
 impl<'s> Elaborator<'s> {
+    fn main(&self, file: Node<'s>) -> Result<Id, Diagnostic> {
+        let Some(signature) = self.signatures.get("main") else {
+            let message = "no function `main` is defined".to_string();
+            return Err(self.source.report("missing-main", file, message));
+        };
+        let function = field(self.bindings["main"], "value");
+        if let Some(parameter) = field(function, "round").child_by_field_name("param") {
+            let message = "nothing gives `main` an argument".to_string();
+            return Err(self.source.report("main-parameter", parameter, message));
+        }
+        if signature.result != Builtin::I32 {
+            let result = field(function, "result");
+            return Err(mismatch(self.source, result, Builtin::I32));
+        }
+        Ok(self.finished["main"].0)
+    }
+
     /// The definition of the name that this node is.
     fn global(&mut self, node: Node<'s>) -> Result<(Id, Builtin), Diagnostic> {
         let name = self.source.text_of(node);
@@ -83,62 +152,77 @@ impl<'s> Elaborator<'s> {
             return Ok(*finished);
         }
         if let Some(start) = self.underway.iter().position(|other| *other == name) {
-            return Err(cycle(self.source, node, &self.underway[start..]));
+            return Err(self.cycle(node, &self.underway[start..]));
         }
         self.underway.push(name);
         let outer_scope = mem::take(&mut self.scope);
-        let (value, ty) = self.definition(self.bindings[name])?;
+        let (definition, ty) = match self.signatures.get(name) {
+            Some(signature) => self.function(name, signature.clone())?,
+            None => self.constant(name)?,
+        };
         self.scope = outer_scope;
         self.underway.pop();
 
         let id = Id(self.definitions.len());
-        self.definitions.push(Definition {
-            name: name.to_string(),
-            ty: Term::Builtin(ty),
-            value,
-        });
+        self.definitions.push(definition);
         self.finished.insert(name, (id, ty));
         Ok((id, ty))
     }
 
-    fn definition(&mut self, binding: Node<'s>) -> Result<Typed, Diagnostic> {
-        match is_function(binding) {
-            true => self.main_function(binding),
-            false => self.bound_value(binding),
-        }
+    fn function(
+        &mut self,
+        name: &str,
+        Signature { parameters, result }: Signature<'s>,
+    ) -> Result<(Definition, Builtin), Diagnostic> {
+        self.scope = parameters.iter().copied().map(Some).collect();
+        let body = field(field(self.bindings[name], "value"), "body");
+        let body = self.check(body, result)?;
+        let types = || {
+            parameters
+                .iter()
+                .map(|(_, ty)| Term::Builtin(*ty))
+                .collect()
+        };
+        let definition = Definition {
+            name: name.to_string(),
+            ty: Term::Fn(types(), Box::new(Term::Builtin(result))),
+            value: Term::Lambda(types(), Box::new(body)),
+        };
+        Ok((definition, result))
     }
 
-    fn main_function(&mut self, binding: Node<'s>) -> Result<Typed, Diagnostic> {
-        let function = field(binding, "value");
-        if self.source.text_of(field(binding, "name")) != "main" {
-            return Err(not_yet(self.source, function));
-        }
-        let parameter = field(function, "round").child_by_field_name("param");
-        let handlers = function.child_by_field_name("handlers");
-        let inferred = function.child_by_field_name("inferred");
-        if let Some(unsupported) = parameter.or(handlers).or(inferred) {
-            return Err(not_yet(self.source, unsupported));
-        }
-        let result = field(function, "result");
-        match self.type_named(result)? {
-            Builtin::I32 => self.term(field(function, "body"), Some(Builtin::I32)),
-            Builtin::Bool => Err(mismatch(self.source, result, Builtin::I32)),
-        }
+    fn constant(&mut self, name: &str) -> Result<(Definition, Builtin), Diagnostic> {
+        let (value, ty) = self.bound_value(self.bindings[name])?;
+        let definition = Definition {
+            name: name.to_string(),
+            ty: Term::Builtin(ty),
+            value,
+        };
+        Ok((definition, ty))
     }
 
     /// The value of `name := value;` or `name: Type := value;`, at the top of a file or in a block.
     fn bound_value(&mut self, binding: Node<'s>) -> Result<Typed, Diagnostic> {
         let stated = binding.child_by_field_name("type");
-        let stated = stated.map(|ty| self.type_named(ty)).transpose()?;
+        let stated = stated.map(|ty| type_named(self.source, ty)).transpose()?;
         self.term(field(binding, "value"), stated)
     }
 
-    fn type_named(&self, node: Node) -> Result<Builtin, Diagnostic> {
-        match (node.kind(), self.source.text_of(node)) {
-            (kind::NAME, "i32") => Ok(Builtin::I32),
-            (kind::NAME, "bool") => Ok(Builtin::Bool),
-            _ => Err(not_yet(self.source, node)),
-        }
+    /// A constant may never need itself. A function may, but the compiler does not handle it yet.
+    fn cycle(&self, node: Node, chain: &[&str]) -> Diagnostic {
+        let name = self.source.text_of(node);
+        let steps = format!("{} -> {name}", chain.join(" -> "));
+        let (id, message) = match chain.iter().all(|step| self.signatures.contains_key(step)) {
+            true => {
+                let unhandled = "the compiler does not handle a function that reaches itself yet";
+                ("not-yet", format!("{unhandled}: {steps}"))
+            }
+            false => (
+                "definition-cycle",
+                format!("`{name}` needs itself: {steps}"),
+            ),
+        };
+        self.source.report(id, node, message)
     }
 }
 
@@ -169,6 +253,7 @@ impl<'s> Elaborator<'s> {
             kind::BINARY => self.binary(node)?,
             kind::IF => self.if_else(node, expected)?,
             kind::BLOCK => self.block(node, &fields(node, "statement"), expected)?,
+            kind::CALL => self.call(node)?,
             _ => return Err(not_yet(self.source, node)),
         };
         match expected {
@@ -186,12 +271,7 @@ impl<'s> Elaborator<'s> {
 
     fn name(&mut self, node: Node<'s>) -> Result<Typed, Diagnostic> {
         let name = self.source.text_of(node);
-        let mut outward = self.scope.iter().rev().enumerate();
-        let local = outward.find_map(|(index, variable)| match variable {
-            Some((other, ty)) if *other == name => Some((Term::Local(index), *ty)),
-            _ => None,
-        });
-        if let Some(local) = local {
+        if let Some(local) = self.local(name) {
             return Ok(local);
         }
         match self.bindings.get(name) {
@@ -202,6 +282,14 @@ impl<'s> Elaborator<'s> {
                 Err(self.source.report("unknown-name", node, message))
             }
         }
+    }
+
+    fn local(&self, name: &str) -> Option<Typed> {
+        let mut outward = self.scope.iter().rev().enumerate();
+        outward.find_map(|(index, variable)| match variable {
+            Some((other, ty)) if *other == name => Some((Term::Local(index), *ty)),
+            _ => None,
+        })
     }
 
     /// An arm is under the fact that the test came out its way.
@@ -254,6 +342,34 @@ impl<'s> Elaborator<'s> {
         let elaborated = elaborate(self)?;
         self.scope.pop();
         Ok(elaborated)
+    }
+}
+
+//
+// Calls
+//
+
+impl<'s> Elaborator<'s> {
+    fn call(&mut self, node: Node<'s>) -> Result<Typed, Diagnostic> {
+        let function = field(node, "function");
+        let name = self.source.text_of(function);
+        let signature = self.signatures.get(name).cloned();
+        let Some(Signature { parameters, .. }) = signature.filter(|_| self.local(name).is_none())
+        else {
+            let _ = self.infer(function)?;
+            return Err(not_yet(self.source, node));
+        };
+        let arguments = fields(field(node, "arguments"), "argument");
+        let (wanted, written) = (parameters.len(), arguments.len());
+        if written != wanted {
+            let message = format!("the number of arguments of `{name}` is {wanted}, not {written}");
+            return Err(self.source.report("argument-count", node, message));
+        }
+        let arguments = arguments.iter().zip(&parameters);
+        let arguments = arguments.map(|(argument, (_, ty))| self.check(*argument, *ty));
+        let arguments = arguments.collect::<Result<_, _>>()?;
+        let (id, ty) = self.global(function)?;
+        Ok((Term::Call(id, arguments), ty))
     }
 }
 
@@ -369,10 +485,9 @@ fn described(ty: Builtin) -> &'static str {
     }
 }
 
-fn cycle(source: &Source, node: Node, chain: &[&str]) -> Diagnostic {
-    let name = source.text_of(node);
-    let message = format!("`{name}` needs itself: {} -> {name}", chain.join(" -> "));
-    source.report("definition-cycle", node, message)
+fn duplicate(source: &Source, name: Node) -> Diagnostic {
+    let message = format!("`{}` is already defined", source.text_of(name));
+    source.report("duplicate-name", name, message)
 }
 
 fn not_yet(source: &Source, node: Node) -> Diagnostic {

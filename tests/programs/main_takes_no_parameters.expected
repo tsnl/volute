@@ -1,0 +1,2 @@
+tests/programs/main_takes_no_parameters.volute:1:7: error[main-parameter]: nothing gives `main` an argument
+build exit 1

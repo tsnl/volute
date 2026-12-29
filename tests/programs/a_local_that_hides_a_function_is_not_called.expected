@@ -1,0 +1,2 @@
+tests/programs/a_local_that_hides_a_function_is_not_called.volute:2:30: error[not-yet]: the compiler does not handle this `call_expr` yet
+build exit 1

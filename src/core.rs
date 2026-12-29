@@ -10,6 +10,7 @@ pub struct Program {
 #[derive(Clone, Copy)]
 pub struct Id(pub usize);
 
+/// A function, if its type is `Fn`, or else a constant.
 pub struct Definition {
     pub name: String,
     pub ty: Term,
@@ -24,6 +25,11 @@ pub enum Term {
     Number(i128, Builtin),
     Bool(bool),
     Operate(Operator, Vec<Term>),
+    /// The type of a function: its parameters' types and its result's.
+    Fn(Vec<Term>, Box<Term>),
+    /// Binds a variable of each type in its body, the first outermost.
+    Lambda(Vec<Term>, Box<Term>),
+    Call(Id, Vec<Term>),
     /// Binds its value in its body.
     Let {
         ty: Box<Term>,

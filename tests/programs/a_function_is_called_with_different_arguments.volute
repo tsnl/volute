@@ -1,0 +1,2 @@
+square (x: i32) i32 := x * x;
+main () i32 := square(5) - square(3);

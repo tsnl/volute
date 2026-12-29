@@ -1,0 +1,7 @@
+is_between (low: i32, x: i32, high: i32) bool := low <= x and x <= high;
+pick (is_first: bool, first: i32, second: i32) i32 := if (is_first) first else second;
+
+# A bit for each call: 1 where the result is right.
+main () i32 :=
+  (if (is_between(1, 2, 3)) 1 else 0) | (if (is_between(3, 2, 1)) 0 else 2)
+    | pick(true, 4, 0) | pick(2 < 1, 0, 8);

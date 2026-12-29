@@ -1,0 +1,2 @@
+factorial (n: i32) i32 := if (n < 2) 1 else n * factorial(n - 1);
+main () i32 := factorial(5);

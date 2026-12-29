@@ -1,0 +1,2 @@
+tests/programs/a_function_does_not_call_itself_yet.volute:1:49: error[not-yet]: the compiler does not handle a function that reaches itself yet: factorial -> factorial
+build exit 1

@@ -1,0 +1,3 @@
+double (x: i32) i32 := x * 2;
+f := double;
+main () i32 := 0;

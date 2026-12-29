@@ -1,0 +1,2 @@
+tests/programs/a_constant_may_not_need_itself_through_a_function.volute:2:22: error[definition-cycle]: `start` needs itself: start -> next -> start
+build exit 1

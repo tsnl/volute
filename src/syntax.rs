@@ -73,6 +73,7 @@ kinds! {
     BINARY = "binary_expr",
     IF = "if_expr",
     BLOCK = "block_expr",
+    CALL = "call_expr",
     LOCAL = "local_binding",
     DISCARD = "discard",
 }

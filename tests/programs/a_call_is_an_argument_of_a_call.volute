@@ -1,0 +1,5 @@
+double (x: i32) i32 := x * 2;
+seven () i32 := 7;
+subtract (total: i32, amount: i32) i32 := total - amount;
+
+main () i32 := subtract(double(double(seven())), subtract(seven(), double(1)));
