@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
@@ -28,8 +28,10 @@ pub fn write(directory: &Path, program: &[u8]) -> Result<(), String> {
 }
 
 /// Writes what the kernel is asked to check beside the package, where a refusal leaves it to be looked at.
-pub fn write_export(directory: &Path, export: &str) -> Result<(), String> {
-    write_file(&directory.with_added_extension("ndjson"), export.as_bytes())
+pub fn write_export(directory: &Path, export: &str) -> Result<PathBuf, String> {
+    let path = directory.with_added_extension("ndjson");
+    write_file(&path, export.as_bytes())?;
+    Ok(path)
 }
 
 //

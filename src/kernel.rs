@@ -33,6 +33,7 @@ pub fn agrees(program: &str, result: i32) -> Result<(), Refusal> {
 pub enum Refusal {
     Export(String),
     Declaration(String),
+    NoAnswer,
 }
 
 //
@@ -99,6 +100,7 @@ impl fmt::Display for Refusal {
                 write!(formatter, "the kernel cannot read its export: {reason}")
             }
             Refusal::Declaration(name) => write!(formatter, "the kernel refuses `{name}`"),
+            Refusal::NoAnswer => write!(formatter, "the kernel ended before it had an answer"),
         }
     }
 }
