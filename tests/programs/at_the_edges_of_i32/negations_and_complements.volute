@@ -1,0 +1,10 @@
+least := -2147483648;
+greatest := 2147483647;
+
+# A bit for each value: 1 where the result is right. A `-` before a literal is part of it, but not before parentheses.
+main () i32 :=
+( negated := (if (-least == least) 1 else 0) | (if (-(-1) == 1) 2 else 0) | (if (-(0) == 0) 4 else 0)
+    | (if (-(1) == -1) 8 else 0) | (if (-greatest == -2147483647) 16 else 0);
+  complemented := (if (~least == greatest) 32 else 0) | (if (~(-1) == 0) 64 else 0) | (if (~0 == -1) 128 else 0)
+    | (if (~1 == -2) 256 else 0) | (if (~greatest == least) 512 else 0);
+  negated | complemented );

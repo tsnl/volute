@@ -1,0 +1,2 @@
+tests/programs/an_operator_wants_operands_it_has.volute:1:25: error[type-mismatch]: `+` does not take a `bool`
+build exit 1

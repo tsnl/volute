@@ -37,13 +37,24 @@ grammar's names for the nodes that the compiler asks for are written once, there
 
 ## 3. What a term is
 
-[src/core.rs](src/core.rs). It holds data and no behaviour, as every file of a form does.
+[src/core.rs](src/core.rs). It holds data and no behaviour, as every file of a form does. A variable is a number, how
+many binders lie between it and its own, so nothing is ever renamed (de Bruijn, "Lambda calculus notation with nameless
+dummies", 1972).
+
+An `if` is a match on a `bool`, as `and` and `or` are, and each arm binds the fact that the test came out its way.
+Nothing uses the fact yet.
+
+[src/primitives.rs](src/primitives.rs) is the table of what no program can define. Each row says one operation twice: as
+a constant of the kernel's, and as instructions.
 
 ## 4. Filling in what was left out
 
-[src/elab.rs](src/elab.rs), the elaborator. `42` alone does not say which type of number it is; `check` is told the
-type that is expected, and writes it into the term. Checking against a known type, where one is known, is half of
-bidirectional typing (Dunfield and Krishnaswami, "Bidirectional typing", 2021).
+[src/elab.rs](src/elab.rs), the elaborator. `infer` finds the type of an expression, and `check` is told the type to
+expect, which goes down to the expression that gives the value. Going between the two is bidirectional typing
+(Dunfield and Krishnaswami, "Bidirectional typing", 2021).
+
+Bindings may come in any order. Each is elaborated when something first names it, so every definition of core comes
+after those it uses, and a name that is met while it is being elaborated needs itself.
 
 A form that the compiler does not handle yet is the diagnostic `not-yet`.
 
@@ -56,21 +67,25 @@ read on its own: the de Bruijn criterion (Barendregt and Geuvers, "Proof-assista
 
 - [src/lean.rs](src/lean.rs) writes core as Lean's declarations, in Lean's export format. It gives equal nodes one
   number, which the kernel demands.
+- [base/Volute.lean](base/Volute.lean) defines what `if` and some of the operators are to the kernel, where
+  Lean's library has nothing as small.
 - [base/roots.txt](base/roots.txt) names what every export starts from, and [base/generate.sh](base/generate.sh) has
   Lean write it.
 - [src/kernel.rs](src/kernel.rs) calls nanoda. A refusal is always a mistake in this compiler.
 
-[tests/kernel.rs](tests/kernel.rs) shows the kernel refusing a wrong type.
+[tests/kernel.rs](tests/kernel.rs) shows the kernel refusing a wrong type, and the arms of an `if` in each other's
+place.
 
 ## 6. What a running program needs
 
 [src/ir.rs](src/ir.rs) and [src/specialize.rs](src/specialize.rs). Every intermediate result gets a name, which is
-A-normal form (Flanagan, Sabry, Duba and Felleisen, "The essence of compiling with continuations", 1993).
+A-normal form (Flanagan, Sabry, Duba and Felleisen, "The essence of compiling with continuations", 1993). Facts are
+gone, a match is a `Switch`, and a constant is computed once, when the program starts.
 
 ## 7. Bytes
 
 - [src/wasm.rs](src/wasm.rs): a module as data, then its bytes.
-- [src/emit.rs](src/emit.rs): `ir` as such a module.
+- [src/emit.rs](src/emit.rs): `ir` as such a module. It also writes the two functions that divide without trapping.
 - [src/package.rs](src/package.rs): the npm package around it, with its JavaScript,
   [runtime/main.mjs](runtime/main.mjs) and [runtime/program.mjs](runtime/program.mjs).
 
@@ -80,4 +95,8 @@ Each program in [tests/programs](tests/programs) has a claim for a name, and its
 [tests/programs.rs](tests/programs.rs) builds and runs them all. Where `main` gives a number, it also asks the kernel
 to prove that `main` equals the number that came out of Node, so that the two ways out of core cannot drift apart.
 
-Start with [main_returns_its_status](tests/programs/main_returns_its_status.volute).
+Start with [main_returns_its_status](tests/programs/main_returns_its_status.volute), then
+[a_block_binds_in_order](tests/programs/a_block_binds_in_order.volute) and
+[constants_may_come_in_any_order](tests/programs/constants_may_come_in_any_order.volute). Then
+[quotients](tests/programs/at_the_edges_of_i32/quotients.volute), which divides every pair of the numbers where an `i32`
+goes wrong.

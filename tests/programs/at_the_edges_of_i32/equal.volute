@@ -1,0 +1,17 @@
+least := -2147483648;
+greatest := 2147483647;
+
+# A bit for each pair: 1 where it holds.
+main () i32 :=
+( of_least := (if (least == least) 1 else 0) | (if (least == -1) 2 else 0) | (if (least == 0) 4 else 0)
+    | (if (least == 1) 8 else 0) | (if (least == greatest) 16 else 0);
+  of_minus_one := (if (-1 == least) 32 else 0) | (if (-1 == -1) 64 else 0) | (if (-1 == 0) 128 else 0)
+    | (if (-1 == 1) 256 else 0) | (if (-1 == greatest) 512 else 0);
+  of_zero := (if (0 == least) 1024 else 0) | (if (0 == -1) 2048 else 0) | (if (0 == 0) 4096 else 0)
+    | (if (0 == 1) 8192 else 0) | (if (0 == greatest) 16384 else 0);
+  of_one := (if (1 == least) 32768 else 0) | (if (1 == -1) 65536 else 0) | (if (1 == 0) 131072 else 0)
+    | (if (1 == 1) 262144 else 0) | (if (1 == greatest) 524288 else 0);
+  of_greatest := (if (greatest == least) 1048576 else 0) | (if (greatest == -1) 2097152 else 0)
+    | (if (greatest == 0) 4194304 else 0) | (if (greatest == 1) 8388608 else 0)
+    | (if (greatest == greatest) 16777216 else 0);
+  of_least | of_minus_one | of_zero | of_one | of_greatest );

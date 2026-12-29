@@ -69,6 +69,12 @@ kinds! {
     NAME = "name_expr",
     INT = "int_expr",
     BOOL = "bool_expr",
+    UNARY = "unary_expr",
+    BINARY = "binary_expr",
+    IF = "if_expr",
+    BLOCK = "block_expr",
+    LOCAL = "local_binding",
+    DISCARD = "discard",
 }
 
 //

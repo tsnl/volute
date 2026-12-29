@@ -1,6 +1,10 @@
+use std::collections::HashMap;
+use std::mem;
+
 use tree_sitter::Node;
 
-use crate::core::{Builtin, Definition, Id, Program, Term};
+use crate::core::{Builtin, Definition, Id, Operator, Program, Term};
+use crate::primitives::PRIMITIVES;
 use crate::report::Diagnostic;
 use crate::syntax::{Source, kind};
 
@@ -13,82 +17,340 @@ pub fn elaborate(source: &Source) -> Result<Program, Diagnostic> {
     if let Some(import) = file.child_by_field_name("import") {
         return Err(not_yet(source, import));
     }
-    let mut cursor = file.walk();
-    let items: Vec<Node> = file.children_by_field_name("item", &mut cursor).collect();
-    let Some(main) = items.iter().find(|item| is_main(source, **item)) else {
-        return Err(source.report("missing-main", file, "no `main` is defined".to_string()));
+    let bindings = fields(file, "item");
+    let mut elaborator = Elaborator {
+        source,
+        bindings: by_name(source, &bindings)?,
+        finished: HashMap::new(),
+        underway: Vec::new(),
+        definitions: Vec::new(),
+        scope: Vec::new(),
     };
-    if let Some(other) = items.iter().find(|item| *item != main) {
-        return Err(not_yet(source, *other));
+    for binding in &bindings {
+        let _ = elaborator.global(field(*binding, "name"))?;
+    }
+    let main = elaborator.bindings.get("main");
+    if !main.is_some_and(|main| is_function(*main)) {
+        let message = "no function `main` is defined".to_string();
+        return Err(source.report("missing-main", file, message));
     }
     Ok(Program {
-        definitions: vec![definition(source, *main)?],
-        main: Id(0),
+        main: elaborator.finished["main"].0,
+        definitions: elaborator.definitions,
     })
 }
 
-//
-// Definitions
-//
-
-fn is_main(source: &Source, item: Node) -> bool {
-    item.kind() == kind::BINDING && source.text_of(field(item, "name")) == "main"
-}
-
-fn definition(source: &Source, binding: Node) -> Result<Definition, Diagnostic> {
-    let function = field(binding, "value");
-    if function.kind() != kind::FUNCTION {
-        return Err(not_yet(source, function));
+fn by_name<'s>(
+    source: &Source<'s>,
+    bindings: &[Node<'s>],
+) -> Result<HashMap<&'s str, Node<'s>>, Diagnostic> {
+    let mut named = HashMap::new();
+    for binding in bindings {
+        if binding.kind() != kind::BINDING {
+            return Err(not_yet(source, *binding));
+        }
+        let name = field(*binding, "name");
+        if named.insert(source.text_of(name), *binding).is_some() {
+            let message = format!("`{}` is already defined", source.text_of(name));
+            return Err(source.report("duplicate-name", name, message));
+        }
     }
-    let parameter = field(function, "round").child_by_field_name("param");
-    let handlers = function.child_by_field_name("handlers");
-    let inferred = function.child_by_field_name("inferred");
-    if let Some(unsupported) = parameter.or(handlers).or(inferred) {
-        return Err(not_yet(source, unsupported));
-    }
-    let ty = type_named(source, field(function, "result"))?;
-    let value = check(source, field(function, "body"), ty)?;
-    Ok(Definition {
-        name: source.text_of(field(binding, "name")).to_string(),
-        ty: Term::Builtin(ty),
-        value,
-    })
+    Ok(named)
 }
 
 //
-// Types and values
+// Definitions: each is elaborated when something first names it, so that it comes after those it uses
 //
 
-fn type_named(source: &Source, node: Node) -> Result<Builtin, Diagnostic> {
-    match (node.kind(), source.text_of(node)) {
-        (kind::NAME, "i32") => Ok(Builtin::I32),
-        _ => Err(not_yet(source, node)),
+struct Elaborator<'s> {
+    source: &'s Source<'s>,
+    bindings: HashMap<&'s str, Node<'s>>,
+    finished: HashMap<&'s str, (Id, Builtin)>,
+    /// The definitions being elaborated, each named by the one before it.
+    underway: Vec<&'s str>,
+    definitions: Vec<Definition>,
+    /// The variables in scope, innermost last. One that no name reaches is `None`.
+    scope: Vec<Option<(&'s str, Builtin)>>,
+}
+
+type Typed = (Term, Builtin);
+
+impl<'s> Elaborator<'s> {
+    /// The definition of the name that this node is.
+    fn global(&mut self, node: Node<'s>) -> Result<(Id, Builtin), Diagnostic> {
+        let name = self.source.text_of(node);
+        if let Some(finished) = self.finished.get(name) {
+            return Ok(*finished);
+        }
+        if let Some(start) = self.underway.iter().position(|other| *other == name) {
+            return Err(cycle(self.source, node, &self.underway[start..]));
+        }
+        self.underway.push(name);
+        let outer_scope = mem::take(&mut self.scope);
+        let (value, ty) = self.definition(self.bindings[name])?;
+        self.scope = outer_scope;
+        self.underway.pop();
+
+        let id = Id(self.definitions.len());
+        self.definitions.push(Definition {
+            name: name.to_string(),
+            ty: Term::Builtin(ty),
+            value,
+        });
+        self.finished.insert(name, (id, ty));
+        Ok((id, ty))
+    }
+
+    fn definition(&mut self, binding: Node<'s>) -> Result<Typed, Diagnostic> {
+        match is_function(binding) {
+            true => self.main_function(binding),
+            false => self.bound_value(binding),
+        }
+    }
+
+    fn main_function(&mut self, binding: Node<'s>) -> Result<Typed, Diagnostic> {
+        let function = field(binding, "value");
+        if self.source.text_of(field(binding, "name")) != "main" {
+            return Err(not_yet(self.source, function));
+        }
+        let parameter = field(function, "round").child_by_field_name("param");
+        let handlers = function.child_by_field_name("handlers");
+        let inferred = function.child_by_field_name("inferred");
+        if let Some(unsupported) = parameter.or(handlers).or(inferred) {
+            return Err(not_yet(self.source, unsupported));
+        }
+        let result = field(function, "result");
+        match self.type_named(result)? {
+            Builtin::I32 => self.term(field(function, "body"), Some(Builtin::I32)),
+            Builtin::Bool => Err(mismatch(self.source, result, Builtin::I32)),
+        }
+    }
+
+    /// The value of `name := value;` or `name: Type := value;`, at the top of a file or in a block.
+    fn bound_value(&mut self, binding: Node<'s>) -> Result<Typed, Diagnostic> {
+        let stated = binding.child_by_field_name("type");
+        let stated = stated.map(|ty| self.type_named(ty)).transpose()?;
+        self.term(field(binding, "value"), stated)
+    }
+
+    fn type_named(&self, node: Node) -> Result<Builtin, Diagnostic> {
+        match (node.kind(), self.source.text_of(node)) {
+            (kind::NAME, "i32") => Ok(Builtin::I32),
+            (kind::NAME, "bool") => Ok(Builtin::Bool),
+            _ => Err(not_yet(self.source, node)),
+        }
     }
 }
 
-fn check(source: &Source, node: Node, expected: Builtin) -> Result<Term, Diagnostic> {
-    match node.kind() {
-        kind::INT => literal(source, node, expected),
-        kind::BOOL => Err(mismatch(source, node, expected)),
-        _ => Err(not_yet(source, node)),
+//
+// Terms
+//
+
+impl<'s> Elaborator<'s> {
+    fn infer(&mut self, node: Node<'s>) -> Result<Typed, Diagnostic> {
+        self.term(node, None)
+    }
+
+    fn check(&mut self, node: Node<'s>, expected: Builtin) -> Result<Term, Diagnostic> {
+        self.term(node, Some(expected)).map(|(term, _)| term)
+    }
+
+    /// A term and its type. What is expected goes down to the innermost expression that gives the value, so that a
+    /// mismatch is reported there.
+    fn term(&mut self, node: Node<'s>, expected: Option<Builtin>) -> Result<Typed, Diagnostic> {
+        let (term, ty) = match node.kind() {
+            kind::INT => self.integer(node, self.source.text_of(node))?,
+            kind::BOOL => (
+                Term::Bool(self.source.text_of(node) == "true"),
+                Builtin::Bool,
+            ),
+            kind::NAME => self.name(node)?,
+            kind::UNARY => self.unary(node)?,
+            kind::BINARY => self.binary(node)?,
+            kind::IF => self.if_else(node, expected)?,
+            kind::BLOCK => self.block(node, &fields(node, "statement"), expected)?,
+            _ => return Err(not_yet(self.source, node)),
+        };
+        match expected {
+            Some(expected) if expected != ty => Err(mismatch(self.source, node, expected)),
+            _ => Ok((term, ty)),
+        }
+    }
+
+    fn integer(&self, node: Node, text: &str) -> Result<Typed, Diagnostic> {
+        match text.parse::<i32>() {
+            Ok(number) => Ok((Term::Number(number.into(), Builtin::I32), Builtin::I32)),
+            Err(_) => Err(mismatch(self.source, node, Builtin::I32)),
+        }
+    }
+
+    fn name(&mut self, node: Node<'s>) -> Result<Typed, Diagnostic> {
+        let name = self.source.text_of(node);
+        let mut outward = self.scope.iter().rev().enumerate();
+        let local = outward.find_map(|(index, variable)| match variable {
+            Some((other, ty)) if *other == name => Some((Term::Local(index), *ty)),
+            _ => None,
+        });
+        if let Some(local) = local {
+            return Ok(local);
+        }
+        match self.bindings.get(name) {
+            Some(binding) if is_function(*binding) => Err(not_yet(self.source, node)),
+            Some(_) => self.global(node).map(|(id, ty)| (Term::Global(id), ty)),
+            None => {
+                let message = format!("nothing here is named `{name}`");
+                Err(self.source.report("unknown-name", node, message))
+            }
+        }
+    }
+
+    /// An arm is under the fact that the test came out its way.
+    fn if_else(&mut self, node: Node<'s>, expected: Option<Builtin>) -> Result<Typed, Diagnostic> {
+        let subject = self.check(field(node, "condition"), Builtin::Bool)?;
+        let consequence = field(node, "consequence");
+        let (yes, ty) = self.under(None, |inner| inner.term(consequence, expected))?;
+        let alternative = field(node, "alternative");
+        let no = self.under(None, |inner| inner.check(alternative, ty))?;
+        let matched = Term::Match {
+            subject: Box::new(subject),
+            arms: vec![no, yes],
+            result: Box::new(Term::Builtin(ty)),
+        };
+        Ok((matched, ty))
+    }
+
+    /// The value of a block from these of its statements on.
+    fn block(
+        &mut self,
+        block: Node<'s>,
+        statements: &[Node<'s>],
+        expected: Option<Builtin>,
+    ) -> Result<Typed, Diagnostic> {
+        let Some((first, rest)) = statements.split_first() else {
+            let result = block.child_by_field_name("result");
+            return self.term(result.ok_or_else(|| not_yet(self.source, block))?, expected);
+        };
+        let (name, (value, value_type)) = match first.kind() {
+            kind::LOCAL => (Some(field(*first, "name")), self.bound_value(*first)?),
+            kind::DISCARD => (None, self.infer(field(*first, "value"))?),
+            _ => return Err(not_yet(self.source, *first)),
+        };
+        let variable = name.map(|name| (self.source.text_of(name), value_type));
+        let (body, ty) = self.under(variable, |inner| inner.block(block, rest, expected))?;
+        let bound = Term::Let {
+            ty: Box::new(Term::Builtin(value_type)),
+            value: Box::new(value),
+            body: Box::new(body),
+        };
+        Ok((bound, ty))
+    }
+
+    fn under<T>(
+        &mut self,
+        variable: Option<(&'s str, Builtin)>,
+        elaborate: impl FnOnce(&mut Self) -> Result<T, Diagnostic>,
+    ) -> Result<T, Diagnostic> {
+        self.scope.push(variable);
+        let elaborated = elaborate(self)?;
+        self.scope.pop();
+        Ok(elaborated)
     }
 }
 
-fn literal(source: &Source, node: Node, ty: Builtin) -> Result<Term, Diagnostic> {
-    match source.text_of(node).parse() {
-        Ok(number) if number <= greatest(ty) => Ok(Term::Number(number, ty)),
-        _ => Err(mismatch(source, node, ty)),
+//
+// Operators
+//
+
+impl<'s> Elaborator<'s> {
+    fn unary(&mut self, node: Node<'s>) -> Result<Typed, Diagnostic> {
+        let operator = self.source.text_of(field(node, "operator"));
+        let operand = field(node, "operand");
+        match (operator, operand.kind()) {
+            ("-", kind::INT) => self.integer(node, &format!("-{}", self.source.text_of(operand))),
+            _ => self.operate(node, operator, &[operand]),
+        }
+    }
+
+    fn binary(&mut self, node: Node<'s>) -> Result<Typed, Diagnostic> {
+        let (left, right) = (field(node, "left"), field(node, "right"));
+        match self.source.text_of(field(node, "operator")) {
+            "and" => self.connect(false, left, right),
+            "or" => self.connect(true, left, right),
+            ">" => self.operate(node, "<", &[right, left]),
+            ">=" => self.operate(node, "<=", &[right, left]),
+            "!=" => {
+                let (equal, _) = self.operate(node, "==", &[left, right])?;
+                let (not, ty) = operator("!", 1, Builtin::Bool).unwrap();
+                Ok((Term::Operate(not, vec![equal]), ty))
+            }
+            operator => self.operate(node, operator, &[left, right]),
+        }
+    }
+
+    /// `and` is settled by a left side that is `false`, and `or` by one that is `true`.
+    fn connect(
+        &mut self,
+        settling: bool,
+        left: Node<'s>,
+        right: Node<'s>,
+    ) -> Result<Typed, Diagnostic> {
+        let subject = self.check(left, Builtin::Bool)?;
+        let right = self.under(None, |inner| inner.check(right, Builtin::Bool))?;
+        let mut arms = vec![Term::Bool(settling), right];
+        if settling {
+            arms.reverse();
+        }
+        let connected = Term::Match {
+            subject: Box::new(subject),
+            arms,
+            result: Box::new(Term::Builtin(Builtin::Bool)),
+        };
+        Ok((connected, Builtin::Bool))
+    }
+
+    /// The first operand's type says which row of `primitives` the operator is, and so what the others must be.
+    fn operate(
+        &mut self,
+        node: Node<'s>,
+        symbol: &str,
+        operands: &[Node<'s>],
+    ) -> Result<Typed, Diagnostic> {
+        let (first, operand_type) = self.infer(operands[0])?;
+        let Some((operator, ty)) = operator(symbol, operands.len(), operand_type) else {
+            let written = self.source.text_of(field(node, "operator"));
+            let message = format!("`{written}` does not take {}", described(operand_type));
+            return Err(self.source.report("type-mismatch", operands[0], message));
+        };
+        let rest = operands[1..].iter();
+        let rest = rest.map(|operand| self.check(*operand, operand_type));
+        let operands: Result<Vec<Term>, Diagnostic> = [Ok(first)].into_iter().chain(rest).collect();
+        Ok((Term::Operate(operator, operands?), ty))
     }
 }
 
-fn greatest(ty: Builtin) -> u128 {
-    match ty {
-        Builtin::I32 => i32::MAX as u128,
-    }
+/// The row for a symbol that takes this many operands of this type, and the type of its result.
+fn operator(symbol: &str, count: usize, operand: Builtin) -> Option<(Operator, Builtin)> {
+    let index = PRIMITIVES
+        .iter()
+        .position(|row| row.operator == symbol && row.operands == vec![operand; count])?;
+    Some((Operator(index), PRIMITIVES[index].result))
+}
+
+//
+// The syntax tree
+//
+
+fn is_function(binding: Node) -> bool {
+    field(binding, "value").kind() == kind::FUNCTION
 }
 
 fn field<'t>(node: Node<'t>, name: &str) -> Node<'t> {
     node.child_by_field_name(name).unwrap()
+}
+
+fn fields<'t>(node: Node<'t>, name: &str) -> Vec<Node<'t>> {
+    node.children_by_field_name(name, &mut node.walk())
+        .collect()
 }
 
 //
@@ -96,11 +358,21 @@ fn field<'t>(node: Node<'t>, name: &str) -> Node<'t> {
 //
 
 fn mismatch(source: &Source, node: Node, expected: Builtin) -> Diagnostic {
-    let expected = match expected {
-        Builtin::I32 => "i32",
-    };
-    let message = format!("`{}` is not an `{expected}`", source.text_of(node));
+    let message = format!("`{}` is not {}", source.text_of(node), described(expected));
     source.report("type-mismatch", node, message)
+}
+
+fn described(ty: Builtin) -> &'static str {
+    match ty {
+        Builtin::I32 => "an `i32`",
+        Builtin::Bool => "a `bool`",
+    }
+}
+
+fn cycle(source: &Source, node: Node, chain: &[&str]) -> Diagnostic {
+    let name = source.text_of(node);
+    let message = format!("`{name}` needs itself: {} -> {name}", chain.join(" -> "));
+    source.report("definition-cycle", node, message)
 }
 
 fn not_yet(source: &Source, node: Node) -> Diagnostic {

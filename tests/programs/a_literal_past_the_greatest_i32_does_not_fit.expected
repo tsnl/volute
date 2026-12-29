@@ -1,0 +1,2 @@
+tests/programs/a_literal_past_the_greatest_i32_does_not_fit.volute:1:16: error[type-mismatch]: `2147483648` is not an `i32`
+build exit 1

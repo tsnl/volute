@@ -1,0 +1,6 @@
+main () i32 := if (is_small) area else 0;
+
+is_small := area < limit;
+area: i32 := side * side;
+limit := 100;
+side := 7;

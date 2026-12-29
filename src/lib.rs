@@ -5,6 +5,7 @@ pub mod ir;
 pub mod kernel;
 pub mod lean;
 pub mod package;
+pub mod primitives;
 pub mod report;
 pub mod specialize;
 pub mod syntax;

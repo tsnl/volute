@@ -1,0 +1,5 @@
+first := second + 1;
+second := (local := third; local * 2);
+third: i32 := first;
+
+main () i32 := 0;

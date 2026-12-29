@@ -1,0 +1,2 @@
+tests/programs/a_name_is_defined_once.volute:3:1: error[duplicate-name]: `limit` is already defined
+build exit 1
