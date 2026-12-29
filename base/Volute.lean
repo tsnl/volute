@@ -56,7 +56,7 @@ theorem not_of (a : Bool) (h : a = false) : Bool.not a = true :=
   @Bool.rec (fun x => x = false → Bool.not x = true)
     (fun _ => Eq.refl true) (fun h => Bool.noConfusion h) a h
 
-/-! Comparisons are of `Nat`s, so these two serve every type of integers. -/
+/-! Comparisons are of `Nat`s, so these serve every type of integers. -/
 
 theorem lt_of_not_le (a b : Nat) (h : Nat.ble b a = false) : Nat.blt a b = true :=
   Nat.ble_eq_true_of_le (Nat.lt_of_not_le fun r => Bool.noConfusion ((Nat.ble_eq_true_of_le r).symm.trans h))
@@ -64,15 +64,21 @@ theorem lt_of_not_le (a b : Nat) (h : Nat.ble b a = false) : Nat.blt a b = true 
 theorem le_of_not_lt (a b : Nat) (h : Nat.blt b a = false) : Nat.ble a b = true :=
   Nat.ble_eq_true_of_le (Nat.le_of_not_lt fun r => Bool.noConfusion ((Nat.ble_eq_true_of_le r).symm.trans h))
 
+theorem not_lt_of_le (a b : Nat) (h : Nat.ble b a = true) : Nat.blt a b = false :=
+  Bool.eq_false_of_ne_true fun r => Nat.not_lt_of_le (Nat.le_of_ble_eq_true h) (Nat.le_of_ble_eq_true r)
+
+theorem not_le_of_lt (a b : Nat) (h : Nat.blt b a = true) : Nat.ble a b = false :=
+  Bool.eq_false_of_ne_true fun r => Nat.not_le_of_lt (Nat.le_of_ble_eq_true h) (Nat.le_of_ble_eq_true r)
+
 /-!
 Arithmetic, comparisons, bits and shifts are over `Nat`, whose operations the kernel computes itself on numbers.
-Lean's own (`Int32.land`) carry proofs that would triple the base. `ofNat` keeps the low bits, so none of these needs
+Lean's own (`Int32.land`) carry proofs that would triple the base. `wrap` keeps the low bits, so none of these needs
 a proof.
 
-Each waits until its operands are numbers. Given a number and something it does not know, such as the result of a
-function that calls itself, the kernel would unfold `Nat.add` and count the number down one at a time, 2147483648
-deep. So a literal stands on the left of `Nat.add`, which counts down its right, and an operator goes through `known`.
-A comparison does too: the kernel may lay `1 < 2` beside `x < 5`, and would then take both apart, step by step.
+The kernel counts by ones when an operation meets a number and something it does not know, or when it lays an operation
+on two numbers beside another term. It may do either while it finds that two terms differ, so no operator here gives it
+the chance. `both` hands an operation its operands together, once both are numbers, and what the operation gives is
+taken apart at once (`wrap`, `whether`), which makes the kernel compute it.
 -/
 
 namespace i32
@@ -83,42 +89,49 @@ def key (x : Nat) : Nat := Nat.mod (Nat.add 2147483648 x) 4294967296
 two that are stuck with 0 for `n`, and `key 0` is a number to count down. -/
 def known {R : Type} (n : Nat) (k : Nat → R) : R :=
   @Nat.rec (fun _ => (Nat → R) → R) (fun k => k 0) (fun m _ k => k (Nat.succ m)) n k
-def both (a b : Int32) (k : Nat → Nat → Nat) : Int32 :=
-  known (bits a) fun x => known (bits b) fun y => Int32.ofNat (k x y)
-def add (a b : Int32) : Int32 := both a b Nat.add
-def sub (a b : Int32) : Int32 := both a b fun x y => Nat.sub (Nat.add 4294967296 x) y
-def mul (a b : Int32) : Int32 := both a b Nat.mul
+def both {R : Type} (a b : Int32) (k : Nat → Nat → R) : R :=
+  known (bits a) (fun x => known (bits b) fun y (k : Nat → Nat → R) => k x y) k
+def wrap (n : Nat) : Int32 := known (Nat.mod n 4294967296) Int32.ofNat
+def whether (test : Bool) : Bool := @Bool.rec (fun _ => Bool) false true test
+def add (a b : Int32) : Int32 := both a b fun x y => wrap (Nat.add x y)
+def sub (a b : Int32) : Int32 := both a b fun x y => wrap (Nat.sub (Nat.add 4294967296 x) y)
+def mul (a b : Int32) : Int32 := both a b fun x y => wrap (Nat.mul x y)
 /-- Lean's own division, of operands that are numbers. -/
-def quo (a b : Int32) : Int32 :=
-  known (bits a) fun x => known (bits b) fun y => Int32.div (Int32.ofNat x) (Int32.ofNat y)
-def rem (a b : Int32) : Int32 :=
-  known (bits a) fun x => known (bits b) fun y => Int32.mod (Int32.ofNat x) (Int32.ofNat y)
-def neg (a : Int32) : Int32 := known (bits a) fun x => Int32.ofNat (Nat.sub 4294967296 x)
-def lt (a b : Int32) : Bool := known (bits a) fun x => known (bits b) fun y => Nat.blt (key x) (key y)
-def le (a b : Int32) : Bool := known (bits a) fun x => known (bits b) fun y => Nat.ble (key x) (key y)
-def eq (a b : Int32) : Bool := known (bits a) fun x => known (bits b) fun y => Nat.beq (key x) (key y)
-def and (a b : Int32) : Int32 := both a b Nat.land
-def or (a b : Int32) : Int32 := both a b Nat.lor
-def xor (a b : Int32) : Int32 := both a b Nat.xor
-def not (a : Int32) : Int32 := known (bits a) fun x => Int32.ofNat (Nat.sub 4294967295 x)
-def shl (a b : Int32) : Int32 := both a b fun x y => Nat.shiftLeft x (Nat.mod y 32)
+def quo (a b : Int32) : Int32 := both a b fun x y => wrap (bits (Int32.div (Int32.ofNat x) (Int32.ofNat y)))
+def rem (a b : Int32) : Int32 := both a b fun x y => wrap (bits (Int32.mod (Int32.ofNat x) (Int32.ofNat y)))
+def neg (a : Int32) : Int32 := known (bits a) fun x => wrap (Nat.sub 4294967296 x)
+def lt (a b : Int32) : Bool := both a b fun x y => whether (Nat.blt (key x) (key y))
+def le (a b : Int32) : Bool := both a b fun x y => whether (Nat.ble (key x) (key y))
+def eq (a b : Int32) : Bool := both a b fun x y => whether (Nat.beq x y)
+def and (a b : Int32) : Int32 := both a b fun x y => wrap (Nat.land x y)
+def or (a b : Int32) : Int32 := both a b fun x y => wrap (Nat.lor x y)
+def xor (a b : Int32) : Int32 := both a b fun x y => wrap (Nat.xor x y)
+def not (a : Int32) : Int32 := known (bits a) fun x => wrap (Nat.sub 4294967295 x)
+def shl (a b : Int32) : Int32 := both a b fun x y => wrap (Nat.shiftLeft x (Nat.mod y 32))
 /-- The shift that keeps the sign: a negative number's bits are first given 32 ones above them, which shift in. -/
 def shr (a b : Int32) : Int32 := both a b fun x y =>
-  Nat.shiftRight (Nat.add x (Nat.mul 18446744069414584320 (Nat.shiftRight x 31))) (Nat.mod y 32)
+  wrap (Nat.shiftRight (Nat.add x (Nat.mul 18446744069414584320 (Nat.shiftRight x 31))) (Nat.mod y 32))
 
 theorem known_is {R : Type} (n : Nat) (k : Nat → R) : known n k = k n :=
   @Nat.rec (fun n => known n k = k n) (Eq.refl (k 0)) (fun m _ => Eq.refl (k (Nat.succ m))) n
+theorem both_is {R : Type} (a b : Int32) (k : Nat → Nat → R) : both a b k = k (bits a) (bits b) :=
+  (congrFun (known_is (bits a) fun x => known (bits b) fun y (k : Nat → Nat → R) => k x y) k).trans
+    (congrFun (known_is (bits b) fun y (k : Nat → Nat → R) => k (bits a) y) k)
+theorem whether_is (test : Bool) : whether test = test :=
+  @Bool.rec (fun test => whether test = test) (Eq.refl false) (Eq.refl true) test
 theorem lt_is (a b : Int32) : lt a b = Nat.blt (key (bits a)) (key (bits b)) :=
-  (known_is (bits a) fun x => known (bits b) fun y => Nat.blt (key x) (key y)).trans
-    (known_is (bits b) fun y => Nat.blt (key (bits a)) (key y))
+  (both_is a b fun x y => whether (Nat.blt (key x) (key y))).trans (whether_is _)
 theorem le_is (a b : Int32) : le a b = Nat.ble (key (bits a)) (key (bits b)) :=
-  (known_is (bits a) fun x => known (bits b) fun y => Nat.ble (key x) (key y)).trans
-    (known_is (bits b) fun y => Nat.ble (key (bits a)) (key y))
+  (both_is a b fun x y => whether (Nat.ble (key x) (key y))).trans (whether_is _)
 
 theorem lt_of_not_le (a b : Int32) (h : le b a = false) : lt a b = true :=
   (lt_is a b).trans (Volute.lt_of_not_le (key (bits a)) (key (bits b)) ((le_is b a).symm.trans h))
 theorem le_of_not_lt (a b : Int32) (h : lt b a = false) : le a b = true :=
   (le_is a b).trans (Volute.le_of_not_lt (key (bits a)) (key (bits b)) ((lt_is b a).symm.trans h))
+theorem not_lt_of_le (a b : Int32) (h : le b a = true) : lt a b = false :=
+  (lt_is a b).trans (Volute.not_lt_of_le (key (bits a)) (key (bits b)) ((le_is b a).symm.trans h))
+theorem not_le_of_lt (a b : Int32) (h : lt b a = true) : le a b = false :=
+  (le_is a b).trans (Volute.not_le_of_lt (key (bits a)) (key (bits b)) ((lt_is b a).symm.trans h))
 end i32
 
 /-! A span is a length and a function from the indices below it, and a text is the span of its bytes. -/

@@ -100,8 +100,8 @@ In the order a program goes through them; `TOUR.md` says more.
 
 The kernel must never be asked to compare two terms that it cannot settle, since it may count until its stack ends. So
 a proof is only written where our own evaluation shows that it is one, `eval.rs` works out nothing that the base does not,
-and an operator or a comparison that is added to the base waits for its operands as those of `i32` do. nanoda computes
-with numbers by itself only in terms without variables, so what has a variable in it needs a test of its own.
+and an operator or a comparison that is added to the base is written as those of `i32` are, with `both` and with `wrap`
+or `whether`. Even to accept two terms, nanoda may first lay any part of one beside any part of the other.
 
 nanoda is pinned to a commit in `Cargo.toml` and reads export format 3.1. `src/kernel.rs` says how it refuses an
 export.

@@ -7,7 +7,7 @@ use crate::eval::{evaluate, fields as field_types, read_back_each};
 use crate::known::{Group, Known};
 use crate::prove::Prover;
 use crate::report::Diagnostic;
-use crate::scope::{Form, Learned, Scope, Typed, Variable};
+use crate::scope::{Form, Learned, Operand, Scope, Typed, Variable};
 use crate::search::Search;
 use crate::signature::{Pack, Parameter, Signature, bound_types};
 use crate::syntax::kind;
@@ -214,14 +214,14 @@ impl<'s> Elaborator<'s> {
         id: Id,
         signature: &Signature<'s>,
         types: &[Option<Value>],
-        mut given: impl FnMut(&Self, usize) -> Term,
+        mut given: impl FnMut(&mut Self, usize) -> Result<Term, Diagnostic>,
     ) -> Result<Term, Diagnostic> {
         let io = Value::Builtin(Builtin::Io);
         let mut arguments = Vec::new();
         for (place, (parameter, ty)) in signature.parameters.iter().enumerate() {
             arguments.push(match (&types[place], parameter.pack) {
                 (Some(ty), _) => self.scope.read_back(ty),
-                (None, Pack::Round(number)) => given(self, number),
+                (None, Pack::Round(number)) => given(self, number)?,
                 (None, Pack::Handlers) => self.scope.nearest(&io).unwrap().term,
                 (None, Pack::Inferred) if matches!(ty, Term::Fact(..)) => {
                     self.proof(node, id, &arguments)?
@@ -248,6 +248,16 @@ impl<'s> Elaborator<'s> {
         self.with_proofs(node, instance)
     }
 
+    /// What a call is given, under the variables bound since. The proofs in an instance are found again there.
+    pub fn placed(&mut self, node: Node<'s>, operand: Operand) -> Result<Term, Diagnostic> {
+        let is_further_in = self.scope.is_further_in(&operand);
+        let term = self.scope.placed(operand);
+        match is_further_in {
+            true => self.with_proofs(node, term),
+            false => Ok(term),
+        }
+    }
+
     /// The instance with the proof of each fact that an `impl` in it asks for.
     fn with_proofs(&mut self, node: Node<'s>, instance: Term) -> Result<Term, Diagnostic> {
         let Term::Call(function, given) = instance else {
@@ -256,7 +266,10 @@ impl<'s> Elaborator<'s> {
         let mut arguments = Vec::new();
         for argument in given {
             arguments.push(match argument {
-                Term::Fact(..) => self.proof(node, function.global(), &arguments)?,
+                // A proof of a part of a test binds the proof of the whole one in front.
+                Term::Fact(..) | Term::Proof(_) | Term::Let { .. } => {
+                    self.proof(node, function.global(), &arguments)?
+                }
                 argument => self.with_proofs(node, argument)?,
             });
         }
@@ -310,7 +323,7 @@ impl<'s> Elaborator<'s> {
             );
             let _ = inner.expect(node, Some(&ty), &own)?;
             inner.used.push((id, node));
-            let given = |_: &Self, number| Term::Local(taken.len() - 1 - number);
+            let given = |_: &mut Self, number| Ok(Term::Local(taken.len() - 1 - number));
             let call = inner.applied(node, id, &signature, &types, given)?;
             Ok((call, (**result).clone()))
         })?;

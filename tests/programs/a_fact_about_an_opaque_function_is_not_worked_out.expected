@@ -1,2 +1,2 @@
-tests/programs/a_fact_about_an_opaque_function_is_not_worked_out.volute:3:16: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `count(3) < 45`; nothing is known here
+tests/programs/a_fact_about_an_opaque_function_is_not_worked_out.volute:3:16: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `count(3) < 45`; nothing is known here; `count` is not known to end, so what it gives is not worked out
 build exit 1

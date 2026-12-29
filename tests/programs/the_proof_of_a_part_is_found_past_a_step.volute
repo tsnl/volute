@@ -1,0 +1,8 @@
+Zero (T: Type) Type := {zero: Fn () T, is_low: Fn (T) bool, add: Fn (T, i32) i32};
+Sum (T: Type) Type := {sum: Fn (T, i32) i32};
+impl zero_i32: Zero(i32) := {zero () := 0, is_low (it) := it < 1, add (it, by) := it + by};
+impl sum_i32 {of: Zero(i32), _: of.is_low(of.zero())} Sum(i32) := {sum (it, by) := of.add(it, by)};
+ask (n: i32) [io: IO] i32 := (put("asked\n"); n);
+both (it: i32) [io: IO] {of: Zero(i32)} i32 := if (it < 9 and of.is_low(of.zero())) sum_i32.sum(it, ask(6)) else 0;
+either (it: i32) [io: IO] {of: Zero(i32)} i32 := if (it < 9 or !of.is_low(of.zero())) 0 else sum_i32.sum(it, ask(5));
+main () [io: IO] i32 := both(1) + either(30);

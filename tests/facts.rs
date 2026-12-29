@@ -31,43 +31,25 @@ fn each_primitive_gives_what_it_is_in_the_base() {
     ];
     for row in PRIMITIVES {
         let is_unary = ["i32.neg", "i32.not", "bool.not"].contains(&row.name);
-        let values = match row.name.starts_with("bool") {
-            true => &[0, 1][..],
-            false => &edges,
-        };
+        let takes_bools = row.name.starts_with("bool");
+        let gives_a_bool = takes_bools || ["i32.lt", "i32.le", "i32.eq"].contains(&row.name);
+        let values = if takes_bools { &[0, 1][..] } else { &edges };
         let seconds = if is_unary { &values[..1] } else { values };
         let pairs = values.iter().flat_map(|a| seconds.iter().map(|b| (*a, *b)));
+        let written = |value: i32, is_bool| match is_bool {
+            true => (value != 0).to_string(),
+            false => value.to_string(),
+        };
         let proved = pairs.map(|(a, b)| {
-            let written = |value| match row.name.starts_with("bool") {
-                true => (value != 0).to_string(),
-                false => format!("{value}"),
-            };
-            let operands = match is_unary {
-                true => written(a),
-                false => format!("{}, {}", written(a), written(b)),
-            };
-            let called = format!("{}({operands})", row.name.replace('.', "_"));
-            let given = (row.gives)(a, b);
-            match (
-                ["i32.lt", "i32.le", "i32.eq", "bool.eq", "bool.not"].contains(&row.name),
-                given,
-            ) {
-                (true, 0) => format!("so(!{called});"),
-                (true, _) => format!("so({called});"),
-                (false, given) => format!("so({called} == {given});"),
-            }
+            let operands = [a, b].map(|it| written(it, takes_bools));
+            let operands = operands[..if is_unary { 1 } else { 2 }].join(", ");
+            let given = written((row.gives)(a, b), gives_a_bool);
+            format!("so({}({operands}) == {given});", row.name.replace('.', "_"))
         });
-        let proved: Vec<String> = proved.collect();
-        let program = format!(
-            "so (it: bool) {{_: it}} i32 := 0; main () i32 := ({} 0);",
-            proved.join(" ")
-        );
-        assert_eq!(
-            kernel::check(&export_of(&program).unwrap()),
-            Ok(()),
-            "{}",
-            row.name
-        );
+        let proved: String = proved.collect();
+        let program = format!("so (it: bool) {{_: it}} i32 := 0; main () i32 := ({proved} 0);");
+        let checked = kernel::check(&export_of(&program).unwrap());
+        assert_eq!(checked, Ok(()), "{}", row.name);
     }
 }
 
@@ -121,12 +103,10 @@ fn the_kernel_compares_a_statement_only_with_what_it_evaluates_to() {
     assert_eq!(kernel::check(&export_of(&program).unwrap()), Ok(()));
 }
 
-/// The kernel computes with numbers only where neither side of a comparison has a variable in it. Laid beside a test that
-/// has one, `1 < 2` would be counted out, for 2147483648 steps. So `Volute.ite` is an abbreviation, which is never laid
-/// beside another. Of two matches the kernel compares the subjects first, and one that has a value is unlike one that has
-/// none at once.
+/// The kernel may lay `1 < 2` beside a test that has a variable in it. Left to count the first out, it would take
+/// 2147483648 steps. So a comparison of two numbers is computed before it is compared with anything.
 #[test]
-fn the_kernel_does_not_lay_a_test_that_has_a_value_beside_one_that_has_none() {
+fn a_test_that_has_a_value_may_lie_beside_one_that_has_none() {
     let settled = [
         ("1 < 2", "x < 5"),
         ("1 < 2", "5 < x"),
@@ -166,6 +146,40 @@ fn the_kernel_computes_with_a_value_that_has_a_variable_in_it() {
     }
 }
 
+/// Before the kernel finds that `Some(5 - 1)` is not `seek(x)`, or that two pairs differ, it lays their parts beside each
+/// other, and those are any two terms at all.
+#[test]
+fn the_kernel_may_lay_any_two_numbers_beside_each_other() {
+    let numbers = [
+        ("5 - 1", "x"),
+        ("x", "0 - 1"),
+        ("30000 * 60000", "x"),
+        ("x * 1000000", "x + 1000000"),
+        ("x + 2000000000", "x - 2000000000"),
+        ("x >> 1", "x / 2000000000"),
+        ("if (1 < 2) 7 else x", "x & 2000000000"),
+    ];
+    for (one, other) in numbers {
+        checks(&format!(
+            "seek (n: i32) Option := if (n == 0) Option.None else seek(n - 1);
+            last (o: Option, n: i32) i32 := match (o) {{
+              Option.None => 0;
+              Option.Some {{value}} => match (seek(n)) {{ Option.None => 1; Option.Some {{value}} => value; }};
+            }};
+            room (x: i32) i32 :=
+              if (last(Option.Some {{value := {one}}}, {other}) < 9)
+                below(last(Option.Some {{value := {one}}}, {other}), 9)
+              else 0;"
+        ));
+        checks(&format!(
+            "Pair := {{a: i32, b: i32}};
+            walk (a: i32, b: i32) Pair := if (a == 0) Pair {{a := a, b := b}} else walk(a - 1, b);
+            step (x: i32) Pair := Pair {{a := {one}, b := walk({other}, 1).b}};
+            room (x: i32) i32 := if (step(x).b < 9) below(step(x).b, 9) else 0;"
+        ));
+    }
+}
+
 fn checks(room: &str) {
     let program = format!(
         "{BELOW} first (a: i32, b: i32) i32 := a;
@@ -174,11 +188,8 @@ fn checks(room: &str) {
           match (o) {{ Option.None => other; Option.Some {{value}} => value; }};
         {room} main () i32 := 0;"
     );
-    assert_eq!(
-        kernel::check(&export_of(&program).unwrap()),
-        Ok(()),
-        "{room}"
-    );
+    let checked = kernel::check(&export_of(&program).unwrap());
+    assert_eq!(checked, Ok(()), "{room}");
 }
 
 /// Each of these is the most of its kind that the compiler works out. The kernel gets no value that the compiler has

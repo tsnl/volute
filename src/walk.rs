@@ -11,7 +11,7 @@ use crate::primitives::PRIMITIVES;
 use crate::report::Diagnostic;
 use crate::scope::{Form, Learned, Operand, Typed, Variable};
 use crate::signature::{Signature, bound_types};
-use crate::syntax::{field, fields, kind};
+use crate::syntax::{field, fields, kind, unparenthesised};
 use crate::value::Value;
 
 //
@@ -342,6 +342,7 @@ impl<'s> Elaborator<'s> {
     /// What is expected goes down to the innermost expression that gives the value, so that a mismatch is reported
     /// there.
     fn term(&mut self, node: Node<'s>, expected: Option<&Value>) -> Result<Typed, Diagnostic> {
+        let node = unparenthesised(node);
         let is_known_there = self.is_known_there(node, expected);
         let (term, ty) = match node.kind() {
             // It says a fact, and only an inferred pack asks for one yet.
@@ -434,7 +435,9 @@ impl<'s> Elaborator<'s> {
                 return Err(self.known.source.report("type-mismatch", node, message));
             }
             Some((_, Value::Fact)) => {
-                let message = format!("`{name}` is a fact, which proofs start from unwritten");
+                let message = format!(
+                    "`{name}` is a fact, which proofs use without its name, and not a value"
+                );
                 return Err(self.known.source.report("type-mismatch", node, message));
             }
             Some(local) => return Ok(local),
@@ -446,6 +449,9 @@ impl<'s> Elaborator<'s> {
                     Some(ty @ Value::Fn(..)) => self.passed_on(node, id, ty),
                     _ => Err(self.known.not_applied(node, id)),
                 }
+            }
+            (Some(id), _) if self.known.is_impl(id) && self.known.signature(id).is_none() => {
+                Err(self.known.mismatch(node, &Value::Type))
             }
             (Some(id), _) if self.known.is_impl(id) => {
                 let ty = expected.cloned();
@@ -616,7 +622,7 @@ impl<'s> Elaborator<'s> {
         let written: Vec<Written> = written.collect();
         let mut given = self.given(&written, false)?;
         let id = self.global(function)?;
-        let given = |inner: &Self, number| inner.scope.placed(given.remove(&number).unwrap());
+        let given = |inner: &mut Self, number| inner.placed(node, given.remove(&number).unwrap());
         Ok((self.applied(node, id, &signature, &types, given)?, result))
     }
 
@@ -653,9 +659,9 @@ impl<'s> Elaborator<'s> {
         let written: Vec<Written> = written.collect();
         let instance = self.scope.here(*instance);
         let mut given = self.given(&written, false)?;
-        let given = (0..written.len()).map(|it| self.scope.placed(given.remove(&it).unwrap()));
-        let given = given.collect();
-        let instance = Box::new(self.scope.placed(instance));
+        let given = (0..written.len()).map(|it| self.placed(node, given.remove(&it).unwrap()));
+        let given = given.collect::<Result<_, _>>()?;
+        let instance = Box::new(self.placed(node, instance)?);
         let function = Term::Field(class, instance, number);
         Ok((Term::Call(Box::new(function), given), result))
     }

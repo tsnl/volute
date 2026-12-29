@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::mem;
 
 use crate::core::Term;
@@ -22,8 +23,8 @@ pub struct Scope<'s> {
     pub variables: Vec<Variable<'s>>,
     /// The instances that search may find here, each by how many variables were in scope before it.
     pub offered: Vec<usize>,
-    /// What is known of variables, each by how many were in scope before it, the outermost first. A term is under those.
-    learned: Vec<(usize, Learned)>,
+    /// What is known of variables, each by how many were in scope before it. A term is under those.
+    pub learned: BTreeMap<usize, Learned>,
     /// Each binds the innermost variable of the scope as it was then.
     before: Vec<Bound>,
 }
@@ -39,7 +40,7 @@ pub enum Learned {
 /// The variables taken out of scope while one that was reserved is elaborated, and what is known of them.
 pub struct Taken<'s> {
     variables: Vec<Variable<'s>>,
-    learned: Vec<(usize, Learned)>,
+    learned: BTreeMap<usize, Learned>,
 }
 
 /// What a term is not under, while it is elaborated under variables of its own.
@@ -117,7 +118,7 @@ impl<'s> Scope<'s> {
         let first = self.variables.len() - self.before.len();
         self.variables.truncate(outer.variables);
         self.offered.retain(|place| *place < outer.variables);
-        let _ = self.learned.split_off(self.first_learned(outer.variables));
+        let _ = self.learned.split_off(&outer.variables);
         let before = mem::replace(&mut self.before, outer.before).into_iter();
         before.enumerate().rfold(body, |body, (number, bound)| {
             bound.in_front_of(body, result, first + number)
@@ -149,9 +150,8 @@ impl<'s> Scope<'s> {
 
     /// Takes the reserved variable out of scope, and those bound after it.
     pub fn go_back_to(&mut self, reserved: &Reserved) -> Taken<'s> {
-        let first = self.first_learned(reserved.place);
         Taken {
-            learned: self.learned.split_off(first),
+            learned: self.learned.split_off(&reserved.place),
             variables: self.variables.split_off(reserved.place),
         }
     }
@@ -166,13 +166,7 @@ impl<'s> Scope<'s> {
 
     /// Of the innermost variable.
     pub fn learn(&mut self, learned: Learned) {
-        self.learned.push((self.variables.len() - 1, learned));
-    }
-
-    /// What is known of the variable that this many were in scope before.
-    pub fn learned(&self, place: usize) -> Option<&Learned> {
-        let found = self.learned.get(self.first_learned(place))?;
-        (found.0 == place).then_some(&found.1)
+        self.learned.insert(self.variables.len() - 1, learned);
     }
 
     /// The tests that came out some way, the nearest first, each with the place of its proof.
@@ -182,11 +176,6 @@ impl<'s> Scope<'s> {
             Learned::Came(test, outcome) => Some((*place, test, *outcome)),
             Learned::Is(_) => None,
         })
-    }
-
-    /// The first that is known of this variable, or of one after it.
-    fn first_learned(&self, place: usize) -> usize {
-        self.learned.partition_point(|(other, _)| *other < place)
     }
 
     /// One that `goes_first` is bound, so that it is computed before what comes after it. A variable already is.
@@ -199,13 +188,19 @@ impl<'s> Scope<'s> {
         self.here(term)
     }
 
+    /// Whether variables were bound since the operand was elaborated.
+    pub fn is_further_in(&self, operand: &Operand) -> bool {
+        self.variables.len() > operand.depth
+    }
+
     /// The operand here, under the variables bound since. If there are any, it is a variable itself, or an instance.
     pub fn placed(&self, operand: Operand) -> Term {
         under(operand.term, self.variables.len() - operand.depth)
     }
 }
 
-/// An instance under this many more variables. What it is made of is types, variables and other instances.
+/// An instance under this many more variables. What it is made of is types, variables, other instances, and proofs, which
+/// stay as they are, to be found again.
 fn under(term: Term, more: usize) -> Term {
     match term {
         Term::Local(index) => Term::Local(index + more),

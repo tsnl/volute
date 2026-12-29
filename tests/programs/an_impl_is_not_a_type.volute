@@ -1,0 +1,3 @@
+Area (T: Type) Type := {area: Fn (it: T) i32};
+impl one: Area(one) := {area (it) := 1};
+main () i32 := one.area(1);

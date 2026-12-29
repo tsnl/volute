@@ -72,8 +72,8 @@ type is a *typeclass*. Stop 4 says how one is found. Its value is the `impl` tha
 given.
 
 [src/primitives.rs](src/primitives.rs) is the table of what no program can define. Each row says one operation three
-times: as a constant of the kernel's, as instructions, and as what `evaluate` makes of two numbers. Only [prelude.volute](prelude.volute) names a row, in an `extern` from
-`"volute"`, which also says its type.
+times: as a constant of the kernel's, as instructions, and as what `evaluate` makes of two numbers. Only
+[prelude.volute](prelude.volute) names a row, in an `extern` from `"volute"`, which also says its type.
 
 ## 4. Filling in what was left out
 
@@ -192,27 +192,30 @@ No one writes the proof. The compiler looks for one at the call:
 2. Otherwise it goes through what is known at the call, the nearest first. Those are the facts that the calling
    function asks for itself, and each test that the call is in an arm of. A test is taken apart. If `a and b` is true
    both sides are, and if `a or b` is false neither side is true. If `!a` is true `a` is false. If `n <= i` is false,
-   `i < n` is true. That is the proof in `room`.
+   `i < n` is true, which is the proof in `room`, and a goal `!(n <= i)` is proved where `i < n` is true.
 3. Otherwise the call is the error `unproved-fact`, which says what was asked for and what is known.
 
 Search does nothing else. It has no arithmetic: `i + 1 < n` is not found where `1 + i < n` is known, nor `a < c` where
-`a < b` and `b < c` are. What it cannot find, a program can test with an `if`.
+`a < b` and `b < c` are. Nor does it put a goal `a and b` together from its sides, so a function asks for two facts
+instead, as `{_: a, _: b}`. And `a and b and c` is made as `a and (b and c)`: it gives `b and c`, but not `a and b`,
+which takes parentheses. What it cannot find, a program can test with an `if`.
 
 Two statements are one when they evaluate to the same term. For this `evaluate` runs values too, and not only types.
 What it does not know stays in the term: `x + 1` waits for `x`, and a `match` on an unknown value is kept with each of
 its arms evaluated. A function that calls itself is not looked into, since the kernel does not know what it gives
 either. So whatever `evaluate` finds, the kernel finds too. The work for one statement has a limit, `STEPS`, and a goal
-that needs more is not proved. [tests/facts.rs](tests/facts.rs) shows that the kernel can do as much, and that each row
-of `primitives` gives the number that the kernel computes.
+that needs more is not proved, not even by a test of the same locals, since a local is what it is bound to. A function
+that takes the value as a parameter can test it. [tests/facts.rs](tests/facts.rs) shows that the kernel can do as much,
+and that each row of `primitives` gives the number that the kernel computes.
 
 A proof is a term like any other, and stop 7 says who checks it. So search is not trusted: if it takes the wrong fact,
 the kernel refuses the program. But the kernel must also not be asked what it cannot answer. Whether `x + 2000000000`
 is `x * 2000000000` for an unknown `x` it tries to find out by counting, until it is out of stack. So `prove` gives a
 proof only where its own evaluation has shown that it is one. Every step of a proof is a theorem of
-[base/Volute.lean](base/Volute.lean), and is given its statement evaluated. The kernel then compares what is written
-only with what it evaluates to, and never two things that were written apart. On the way it could still lay `1 < 2`
-beside `x < 5`, in the tests of two `if`s. So `Volute.ite` is an abbreviation, which it always replaces by what it
-stands for, and that evaluates the test.
+[base/Volute.lean](base/Volute.lean), and is given its statement evaluated, so the kernel is asked to compare what is
+written only with what it evaluates to. On the way it still lays parts of one beside parts of the other, and those can
+be any two terms: `5 - 1` beside `x`, or `1 < 2` beside `x < 5`. So no operator of the base lets it count. Each waits
+until both its operands are numbers, and what it gives is taken apart at once, which makes the kernel compute it.
 
 A fact names no step, since two calls of a program need not give the same. The result of one can be named in a fact
 once a binding gives it a name.
@@ -234,8 +237,9 @@ and nowhere else. The two make `Run` a *monad*, which Moggi found to be the shap
 The programmer writes neither. In `digits(n, next(), 3)` the elaborator takes the call of `next` out in front, as a
 `Then`, and puts the variable it binds where the call stood. What stands to the left of a step is computed before it, so
 it is bound in front too, with a `Let`. An `if` or a `match` with a step in an arm becomes a run as a whole, and the
-step stays in the arm. Nothing is known of what a run gives, so a test `a and next()` is made again of `a` and the result
-once the run is done, and its arms know both. So core has the steps in the order written, and both ways out of core read that order there.
+step stays in the arm. Nothing is known of what a run gives, so a test `a and next()` is made again of `a` and the
+result once the run is done, and its arms know both. So core has the steps in the order written, and both ways out of
+core read that order there.
 
 ## 7. Who checks the checker
 

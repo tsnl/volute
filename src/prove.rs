@@ -1,7 +1,7 @@
 use std::cell::OnceCell;
 use std::rc::Rc;
 
-use crate::core::{Definitions, Term, What};
+use crate::core::{Definitions, Id, Term, What};
 use crate::eval::{BY_EVALUATION, Evaluation, STEPS, read_back, read_back_where, written};
 use crate::known::Known;
 use crate::primitives::PRIMITIVES;
@@ -46,18 +46,25 @@ impl Prover<'_, '_> {
         }
     }
 
-    /// The proof of the goal if the statement is the goal, or if the goal is that the statement's test is not so.
+    /// The proof of the goal if the statement is the goal, or if the goal is that a test is not so: the statement's own,
+    /// or the reverse of a comparison that is true.
     fn proof_from(&self, known: Statement, goal: &Value) -> Option<Term> {
         let depth = self.scope.variables.len() + known.before.len();
         let is_so = |test: &Value, outcome| {
             known.outcome == outcome && known.read_back(depth) == read_back(test, depth)
         };
+        let not = |test, is_false| Value::Proof("Volute.not_of", vec![test, is_false]);
         let proof = match self.operands_of("bool.not", goal) {
             _ if is_so(goal, true) => known.proof.clone(),
-            Some([test]) if is_so(test, false) => Value::Proof(
-                "Volute.not_of",
-                vec![known.test.clone(), known.proof.clone()],
-            ),
+            Some([test]) if is_so(test, false) => not(known.test.clone(), known.proof.clone()),
+            Some([test]) if known.outcome => {
+                let (theorem, reversed, about) = self.reversed(&known)?;
+                if read_back_where(&reversed, depth, &known.bound) != read_back(test, depth) {
+                    return None;
+                }
+                let is_false = Value::Proof(theorem, [about, vec![known.proof.clone()]].concat());
+                not(reversed, is_false)
+            }
             _ => return None,
         };
         let proof = read_back_where(&proof, depth, &known.bound);
@@ -80,8 +87,27 @@ impl Prover<'_, '_> {
             true => "nothing is known here".to_string(),
             false => format!("known here: {}", known.join(", ")),
         };
+        let note = self.note_on(goal);
         let goal = written(self.known, goal);
-        format!("and nothing proves `{goal}`; {known}")
+        format!("and nothing proves `{goal}`; {known}{note}")
+    }
+
+    /// Why a goal that looks plain is not worked out.
+    fn note_on(&self, goal: &Value) -> String {
+        let is_called = |id: &Id| {
+            let is_it = |it: &Value| matches!(it, Value::Function(other) if other == id);
+            goal.any(&is_it) && self.known.is_opaque(*id)
+        };
+        let mut called = (0..self.known.bindings.len()).map(Id).filter(is_called);
+        let is_unnamed = |it: &Value| matches!(it, Value::Variable(_, name) if &**name == "_");
+        match called.next() {
+            Some(id) => {
+                let name = self.known.name_of(id);
+                format!("; `{name}` is not known to end, so what it gives is not worked out")
+            }
+            None if goal.any(&is_unnamed) => "; each `_` is a value without a name".to_string(),
+            None => String::new(),
+        }
     }
 }
 
@@ -150,17 +176,13 @@ impl Prover<'_, '_> {
     /// for a comparison that is false the one that is true.
     fn parts(&self, whole: &Statement) -> Vec<Statement> {
         let outside = self.scope.variables.len();
-        let part = |test: &Value, outcome, theorem, about: Vec<Value>| {
-            let mut whole = whole.clone();
-            whole.bind(outside);
-            let proof = Value::Proof(theorem, [about, vec![whole.proof]].concat());
-            let test = test.clone();
-            Statement {
-                test,
-                outcome,
-                proof,
-                ..whole
-            }
+        let mut bound = whole.clone();
+        bound.bind(outside);
+        let part = |test: &Value, outcome, theorem, about: Vec<Value>| Statement {
+            test: test.clone(),
+            outcome,
+            proof: Value::Proof(theorem, [about, vec![bound.proof.clone()]].concat()),
+            ..bound.clone()
         };
         let Statement { test, outcome, .. } = whole;
         if let Some((left, arm)) = test.sides(*outcome) {
@@ -171,16 +193,11 @@ impl Prover<'_, '_> {
                 false => ["Volute.or_left", "Volute.or_right"],
             };
             let left = part(left, *outcome, of_left, about.clone());
-            let right = part(&arm.body, *outcome, of_right, about);
-            let mut both = left.clone();
-            both.bind(outside);
-            let mut bound = right.bound;
-            bound.push((arm.first, both.proof));
-            let right = Statement {
-                before: both.before,
-                bound,
-                ..right
-            };
+            let mut right = part(&arm.body, *outcome, of_right, about);
+            let mut bound = left.clone();
+            bound.bind(outside);
+            right.before = bound.before;
+            right.bound.push((arm.first, bound.proof));
             return vec![left, right];
         }
         if let Some([negated]) = self.operands_of("bool.not", test) {
@@ -190,36 +207,38 @@ impl Prover<'_, '_> {
             };
             return vec![part(negated, !outcome, theorem, vec![negated.clone()])];
         }
-        let reversed = [
-            ("i32.lt", "i32_le", "Volute.i32.le_of_not_lt"),
-            ("i32.le", "i32_lt", "Volute.i32.lt_of_not_le"),
-        ];
-        let reversed = reversed.iter().filter(|_| !outcome);
-        let reversed = reversed.filter_map(|(row, other, theorem)| {
-            let operands = self.operands_of(row, test)?;
-            let operands: Vec<Value> = operands.iter().rev().cloned().collect();
-            let other = Value::Function(self.known.in_the_prelude(other));
-            let test = Value::Call(Box::new(other), operands.clone());
-            Some(part(&test, true, theorem, operands))
-        });
+        let reversed = self.reversed(whole).filter(|_| !outcome).into_iter();
+        let reversed = reversed.map(|(theorem, test, about)| part(&test, true, theorem, about));
         reversed.collect()
+    }
+
+    /// `b <= a` came out the other way than `a < b`, and `b < a` than `a <= b`: the theorem, that test and what the
+    /// theorem is about.
+    fn reversed(&self, known: &Statement) -> Option<(&'static str, Value, Vec<Value>)> {
+        #[rustfmt::skip]
+        let rows = [
+            ("i32.lt", "i32_le", ["Volute.i32.le_of_not_lt", "Volute.i32.not_le_of_lt"]),
+            ("i32.le", "i32_lt", ["Volute.i32.lt_of_not_le", "Volute.i32.not_lt_of_le"]),
+        ];
+        rows.iter().find_map(|(row, other, theorems)| {
+            let operands = self.operands_of(row, &known.test)?;
+            let operands: Vec<Value> = operands.iter().rev().cloned().collect();
+            let other = Box::new(Value::Function(self.known.in_the_prelude(other)));
+            let test = Value::Call(other, operands.clone());
+            Some((theorems[known.outcome as usize], test, operands))
+        })
     }
 
     /// Those of an operator that waits for one of them, if the value is a call of this row of `primitives`.
     fn operands_of<'v>(&self, name: &str, value: &'v Value) -> Option<&'v [Value]> {
-        let Value::Call(function, operands) = value else {
-            return None;
-        };
-        let Value::Function(id) = **function else {
-            return None;
-        };
-        if self.known.is_opaque(id) {
-            return None;
+        if let Value::Call(function, operands) = value
+            && let Value::Function(id) = **function
+            && !self.known.is_opaque(id)
+            && let What::Primitive { row, .. } = self.known.what(id)
+        {
+            return (PRIMITIVES[*row].name == name).then_some(operands);
         }
-        match self.known.what(id) {
-            What::Primitive { row, .. } if PRIMITIVES[*row].name == name => Some(operands),
-            _ => None,
-        }
+        None
     }
 
     fn written(&self, statement: Statement) -> String {
@@ -264,12 +283,19 @@ impl Work<'_, '_, '_> {
     }
 
     fn variable(&self, place: usize) -> Value {
-        let value = || match self.prover.scope.learned(place) {
+        let value = || match self.prover.scope.learned.get(&place) {
             Some(Learned::Is(term)) => self.value(term, place),
             _ => {
-                let named = self.prover.scope.variables[place].as_ref();
-                let name = named.map_or("_", |(name, _)| *name);
-                Value::Variable(place, name.into())
+                let (before, after) = self.prover.scope.variables.split_at(place + 1);
+                let name = before[place].as_ref().map_or("_", |(name, _)| *name);
+                let is_hidden =
+                    name != "_" && after.iter().flatten().any(|(other, _)| *other == name);
+                let written = if is_hidden {
+                    &format!("outer {name}")
+                } else {
+                    name
+                };
+                Value::Variable(place, written.into())
             }
         };
         self.variables[place].get_or_init(value).clone()

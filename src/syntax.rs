@@ -83,6 +83,16 @@ pub fn fields<'t>(node: Node<'t>, name: &str) -> Vec<Node<'t>> {
         .collect()
 }
 
+/// What stands in these parentheses, if they hold an expression and bind nothing.
+pub fn unparenthesised(node: Node) -> Node {
+    match node.child_by_field_name("result") {
+        Some(result) if node.kind() == kind::BLOCK && fields(node, "statement").is_empty() => {
+            unparenthesised(result)
+        }
+        _ => node,
+    }
+}
+
 pub fn language() -> Language {
     unsafe { Language::from_raw(tree_sitter_volute()) }
 }

@@ -1,0 +1,2 @@
+tests/programs/an_impl_is_not_a_type.volute:2:16: error[type-mismatch]: `one` is not a type
+build exit 1

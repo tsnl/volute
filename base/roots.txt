@@ -28,7 +28,7 @@ Volute.bool.eq
 Volute.by_evaluation Volute.as_evaluated
 Volute.and_left Volute.and_right Volute.or_left Volute.or_right
 Volute.of_not Volute.of_not_not Volute.not_of
-Volute.i32.lt_of_not_le Volute.i32.le_of_not_lt
+Volute.i32.lt_of_not_le Volute.i32.le_of_not_lt Volute.i32.not_lt_of_le Volute.i32.not_le_of_lt
 Volute.i32.add Volute.i32.sub Volute.i32.mul Volute.i32.quo Volute.i32.rem Volute.i32.neg
 Volute.i32.lt Volute.i32.le Volute.i32.eq
 Volute.i32.and Volute.i32.or Volute.i32.xor Volute.i32.not Volute.i32.shl Volute.i32.shr

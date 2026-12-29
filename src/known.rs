@@ -8,7 +8,7 @@ use crate::eval::{bound, evaluate, fields as field_types, read_back_each, writte
 use crate::report::Diagnostic;
 use crate::scope::Scope;
 use crate::signature::{Parameter, Signature};
-use crate::syntax::{Source, field, fields, kind};
+use crate::syntax::{Source, field, fields, kind, unparenthesised};
 use crate::unify::Unknown;
 use crate::value::Value;
 
@@ -245,8 +245,14 @@ impl<'s> Known<'s> {
         let (mut source, mut node) = (self.source, node);
         // One that is only a name of another says what that does. Those in a cycle are reported when they are defined.
         for _ in 0..self.bindings.len() {
+            node = unparenthesised(node);
             let head = match node.kind() {
                 kind::CALL => field(node, "function"),
+                kind::FIELD => field(node, "receiver"),
+                kind::IF => {
+                    node = field(node, "consequence");
+                    continue;
+                }
                 _ => node,
             };
             if head.kind() != kind::NAME {
@@ -596,7 +602,14 @@ impl<'s> Known<'s> {
             true => String::new(),
             false => format!(", in a cycle with {}", others.join(", ")),
         };
-        let message = format!("`{}` needs itself{cycle}", self.name_of(needed));
+        let name = self.name_of(needed);
+        // A function may reach itself, but not in a fact that it asks for.
+        let message = match self.signature(needed) {
+            Some(it) if !it.is_whole => {
+                format!("a fact that `{name}` asks for needs `{name}` itself{cycle}")
+            }
+            _ => format!("`{name}` needs itself{cycle}"),
+        };
         self.source.report("definition-cycle", node, message)
     }
 

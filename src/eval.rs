@@ -337,9 +337,13 @@ pub fn written(definitions: &impl Definitions, value: &Value) -> String {
         Value::Match { .. } => format!("({})", written(value)),
         value => written(value),
     };
-    let side = |value: &Value, outcome| match value {
-        Value::Match { .. } if value.sides(outcome).is_none() => operand(value),
+    let first = |value: &Value| match value {
+        Value::Match { .. } => operand(value),
         value => written(value),
+    };
+    let last = |value: &Value, outcome| match value.sides(outcome) {
+        Some(_) => written(value),
+        None => first(value),
     };
     match value {
         Value::Type => "Type".to_string(),
@@ -404,10 +408,10 @@ pub fn written(definitions: &impl Definitions, value: &Value) -> String {
         },
         Value::Match { subject, .. } => match (value.sides(true), value.sides(false)) {
             (Some((left, right)), _) => {
-                format!("{} and {}", side(left, true), side(&right.body, true))
+                format!("{} and {}", first(left), last(&right.body, true))
             }
             (_, Some((left, right))) => {
-                format!("{} or {}", side(left, false), side(&right.body, false))
+                format!("{} or {}", first(left), last(&right.body, false))
             }
             _ => match value.choice() {
                 Some((test, arms)) => {
