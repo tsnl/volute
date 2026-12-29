@@ -1,0 +1,15 @@
+Shape := enum { Square {side: i32}, Rect {width: i32, height: i32}, Empty };
+Size := {least: i32, most: i32};
+area (shape: Shape) i32 :=
+  match (shape)
+  { Shape.Square {side} => side * side;
+    Shape.Rect {width, height} => width * height;
+    _ => 0; };
+impl ord_shape: Ord(Shape) := {lt (a, b) := area(a) < area(b), le (a, b) := area(a) <= area(b)};
+limits: Size := {least := 1, most := 50};
+fits (shape: Shape) {_: limits.least <= area(shape) and area(shape) < limits.most} i32 := area(shape);
+smaller (a: Shape, b: Shape) {_: a < b} i32 := area(b) - area(a);
+main () i32 := (
+  rect := Shape.Rect {width := 4, height := 9};
+  fits(rect) + smaller(Shape.Empty, Shape.Square {side := 2}) + smaller(Shape.Square {side := 5}, rect) - 9
+);

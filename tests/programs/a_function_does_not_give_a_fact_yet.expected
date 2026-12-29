@@ -1,0 +1,2 @@
+tests/programs/a_function_does_not_give_a_fact_yet.volute:1:17: error[not-yet]: the compiler does not handle this `binary_expr` yet
+build exit 1

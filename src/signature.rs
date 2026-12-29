@@ -17,6 +17,8 @@ pub struct Signature<'s> {
     pub parameters: Vec<(Parameter<'s>, Term)>,
     /// Under all of the parameters.
     pub result: Term,
+    /// Before it is, each fact asked for is only that `true` is `true`: reading a fact takes the signatures of others.
+    pub is_whole: bool,
 }
 
 impl Signature<'_> {

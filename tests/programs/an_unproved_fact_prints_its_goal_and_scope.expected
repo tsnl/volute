@@ -1,0 +1,2 @@
+tests/programs/an_unproved_fact_prints_its_goal_and_scope.volute:3:57: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `(i + 1) < n`; known here: `n < 100`, `!(i == 7)`, `0 <= i`, `is_open`
+build exit 1

@@ -1,0 +1,2 @@
+tests/programs/a_fact_names_no_handler.volute:1:29: error[effect-in-type]: a fact mentions no handler and no call that needs one
+build exit 1

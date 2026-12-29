@@ -1,0 +1,3 @@
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+inside (i: i32, j: i32, n: i32) i32 := if (i >= n or j >= n) 0 else below(i, n) + below(j, n);
+main () i32 := inside(3, 45, 45) + inside(3, 45, 46) - inside(45, 3, 45) - 2;

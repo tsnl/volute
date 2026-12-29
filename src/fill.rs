@@ -4,11 +4,12 @@ use tree_sitter::Node;
 
 use crate::core::{Builtin, Id, Term};
 use crate::eval::{evaluate, fields as field_types, read_back_each};
-use crate::known::Known;
+use crate::known::{Group, Known};
+use crate::prove::Prover;
 use crate::report::Diagnostic;
-use crate::scope::{Form, Scope, Typed, Variable};
+use crate::scope::{Form, Learned, Scope, Typed, Variable};
 use crate::search::Search;
-use crate::signature::{Pack, Signature, bound_types};
+use crate::signature::{Pack, Parameter, Signature, bound_types};
 use crate::syntax::kind;
 use crate::unify::Unknowns;
 use crate::value::Value;
@@ -17,52 +18,67 @@ use crate::value::Value;
 // Public API
 //
 
-/// The definitions that are known so far to reach each other, or one alone.
-pub struct Group {
-    pub members: Vec<Id>,
-    pub reaches_itself: bool,
-}
-
 /// What goes through the tree, and all that it knows on the way. What is here is told what the parts of an
 /// expression are, and goes into none: `walk` does.
 pub struct Elaborator<'s> {
     pub known: Known<'s>,
-    /// The groups that a definition still being elaborated may join, the innermost last.
-    pub open: Vec<Group>,
     pub groups: Vec<Vec<Id>>,
     pub scope: Scope<'s>,
     pub unknowns: Unknowns<'s>,
     /// The definitions that search found for the one being elaborated, and where, which come before it.
     pub used: Vec<(Id, Node<'s>)>,
+    /// These go through the tree of a definition, or of the facts that it asks for. They are `walk`'s.
+    pub define: Elaborate<'s>,
+    pub read_facts: Elaborate<'s>,
 }
 
+type Elaborate<'s> = fn(&mut Elaborator<'s>, Id) -> Result<(), Diagnostic>;
+
 impl<'s> Elaborator<'s> {
-    pub fn new(known: Known<'s>) -> Self {
+    pub fn new(known: Known<'s>, define: Elaborate<'s>, read_facts: Elaborate<'s>) -> Self {
         Elaborator {
             known,
-            open: Vec::new(),
             groups: Vec::new(),
             scope: Scope::default(),
             unknowns: Unknowns::default(),
             used: Vec::new(),
+            define,
+            read_facts,
         }
+    }
+
+    /// This node names the definition, or search finds it there.
+    pub fn reach(&mut self, id: Id, node: Node<'s>) -> Result<(), Diagnostic> {
+        let is_member = |group: &Group| group.members.contains(&id);
+        match self.known.open.iter().position(is_member) {
+            Some(start) => self.join(start, node),
+            None if self.known.definitions[id.0].is_none() => (self.define)(self, id),
+            None => Ok(()),
+        }
+    }
+
+    pub fn reach_what_is_used(&mut self) -> Result<(), Diagnostic> {
+        let mut used = mem::take(&mut self.used).into_iter();
+        used.try_for_each(|(id, node)| self.reach(id, node))
     }
 
     /// Makes one group of the open ones from `start` on. Only functions that give values may reach themselves. A value
     /// of a struct or an enum that does would hold another, without end. So whatever a type is applied to, what it
-    /// holds is found in a finite number of steps.
-    pub fn join(&mut self, start: usize, node: Node) -> Result<(), Diagnostic> {
-        let joined = self.open.drain(start..);
+    /// holds is found in a finite number of steps. And no fact that a function asks for may be about that function.
+    fn join(&mut self, start: usize, node: Node) -> Result<(), Diagnostic> {
+        let joined = self.known.open.drain(start..);
         let members: Vec<Id> = joined.flat_map(|group| group.members).collect();
         if members.iter().any(|id| self.known.data(*id).is_some()) {
             return Err(self.known.no_size(&members));
         }
-        let needs_a_value =
-            |id: &&Id| self.known.is_constant(**id) || self.known.gives_a_type(**id);
+        let is_unread = |id| self.known.signature(id).is_some_and(|it| !it.is_whole);
+        let needs_a_value = |id: &&Id| {
+            self.known.is_constant(**id) || self.known.gives_a_type(**id) || is_unread(**id)
+        };
         if let Some(needed) = members.iter().find(needs_a_value) {
             return Err(self.known.cycle(node, *needed, &members));
         }
-        self.open.push(Group {
+        self.known.open.push(Group {
             members,
             reaches_itself: true,
         });
@@ -89,14 +105,23 @@ impl<'s> Elaborator<'s> {
         evaluate(&self.known, ty, &|index| self.scope.variable(index))
     }
 
-    /// Adds the parameters to a scope that is empty. Search finds the instances that a function asks it for.
+    /// Adds the parameters to a scope that is empty.
     pub fn enter(&mut self, signature: &Signature<'s>) {
-        for (place, (parameter, ty)) in signature.parameters.iter().enumerate() {
-            let ty = self.value_of(ty);
-            if parameter.pack == Pack::Inferred && ty != Value::Type {
-                self.scope.offered.push(place);
-            }
-            self.scope.variables.push(Some((parameter.name, ty)));
+        for (parameter, stated) in &signature.parameters {
+            self.enter_parameter(parameter, stated);
+        }
+    }
+
+    /// Search finds the instances that a function asks it for, and proofs start from the facts.
+    pub fn enter_parameter(&mut self, parameter: &Parameter<'s>, stated: &Term) {
+        let ty = self.value_of(stated);
+        if parameter.pack == Pack::Inferred && ![Value::Type, Value::Fact].contains(&ty) {
+            self.scope.offered.push(self.scope.variables.len());
+        }
+        self.scope.variables.push(Some((parameter.name, ty)));
+        if let Term::Fact(test, outcome) = stated {
+            let test = (**test).clone();
+            self.scope.learn(Learned::Came(test, *outcome));
         }
     }
 
@@ -198,6 +223,9 @@ impl<'s> Elaborator<'s> {
                 (Some(ty), _) => self.scope.read_back(ty),
                 (None, Pack::Round(number)) => given(self, number),
                 (None, Pack::Handlers) => self.scope.nearest(&io).unwrap().term,
+                (None, Pack::Inferred) if matches!(ty, Term::Fact(..)) => {
+                    self.proof(node, id, &arguments)?
+                }
                 (None, Pack::Inferred) => {
                     let ty = evaluate(&self.known, ty, &bound_types(&types[..place]));
                     self.found(node, |search| search.instance(&ty))?
@@ -217,7 +245,40 @@ impl<'s> Elaborator<'s> {
         let instance = find(&mut search)?;
         let used = search.used.into_iter().map(|id| (id, node));
         self.used.extend(used);
-        Ok(instance)
+        self.with_proofs(node, instance)
+    }
+
+    /// The instance with the proof of each fact that an `impl` in it asks for.
+    fn with_proofs(&mut self, node: Node<'s>, instance: Term) -> Result<Term, Diagnostic> {
+        let Term::Call(function, given) = instance else {
+            return Ok(instance);
+        };
+        let mut arguments = Vec::new();
+        for argument in given {
+            arguments.push(match argument {
+                Term::Fact(..) => self.proof(node, function.global(), &arguments)?,
+                argument => self.with_proofs(node, argument)?,
+            });
+        }
+        Ok(Term::Call(function, arguments))
+    }
+
+    /// The proof of the fact that a definition asks for after these arguments. The fact may call what is not
+    /// elaborated yet.
+    fn proof(&mut self, node: Node<'s>, id: Id, arguments: &[Term]) -> Result<Term, Diagnostic> {
+        (self.read_facts)(self, id)?;
+        self.reach_what_is_used()?;
+        let signature = self.known.signature(id).unwrap();
+        let (fact, Term::Fact(test, _)) = &signature.parameters[arguments.len()] else {
+            unreachable!("a proof is of a fact")
+        };
+        let prover = Prover {
+            known: &self.known,
+            scope: &self.scope,
+            unknowns: &self.unknowns,
+        };
+        let found = prover.proof(test, arguments);
+        found.map_err(|why| self.known.unproved(node, id, fact, &why))
     }
 
     /// A function that is named where one of type `ty` is asked for: the function that passes on what it takes.
@@ -321,7 +382,7 @@ impl<'s> Elaborator<'s> {
         let mut rows = OPERATORS.iter();
         let row = rows.find(|(other, count, ..)| (*other, *count) == (symbol, operands));
         let (.., class, function) = row.expect("each operator of the grammar has a row");
-        (self.known.class(class), *function)
+        (self.known.in_the_prelude(class), *function)
     }
 
     pub fn takes_one_type(&self, class: Id) -> bool {

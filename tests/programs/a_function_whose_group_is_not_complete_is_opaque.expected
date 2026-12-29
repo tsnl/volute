@@ -1,0 +1,2 @@
+tests/programs/a_function_whose_group_is_not_complete_is_opaque.volute:2:32: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `two(1) < 45`; known here: `n < 0`
+build exit 1

@@ -1,0 +1,3 @@
+show (i: i32, n: i32) [io: IO] {_: i < n} unit := put(if (n - i == 1) "one left\n" else "more left\n");
+count (i: i32, n: i32) [io: IO] unit := if (i < n) (show(i, n); count(i + 1, n)) else put("none left\n");
+main () [io: IO] unit := count(0, 3);

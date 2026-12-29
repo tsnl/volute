@@ -1,0 +1,3 @@
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+twice (i: i32, n: i32) {_: i < n} i32 := below(i, n) * 2;
+main () i32 := twice(24, 45);

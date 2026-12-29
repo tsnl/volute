@@ -1,0 +1,4 @@
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+near (i: i32, n: i32) {_: i < n, _: below(i, n) < 5} i32 := below(i, n);
+room (i: i32, n: i32) i32 := if (i < n and below(i, n) < 5) near(i, n) else 0;
+main () i32 := near(3, 6) * 10 + room(1, 5) * 3 + room(1, 9);

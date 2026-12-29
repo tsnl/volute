@@ -1,0 +1,2 @@
+tests/programs/a_fact_may_not_be_about_the_function_that_asks_for_it.volute:2:19: error[definition-cycle]: `f` needs itself, in a cycle with `g`
+build exit 1

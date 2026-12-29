@@ -1,0 +1,6 @@
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+Box (T: Type) Type := {value: T};
+or_else (a: T, b: T) {T: Type} T := a;
+room (i: i32, n: i32) i32 :=
+  if (i < n) or_else({value := below(i, n)}, Box {value := below(i, n)}).value else 0;
+main () i32 := room(3, 45);

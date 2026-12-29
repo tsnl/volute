@@ -1,0 +1,9 @@
+Point := {x: i32, y: i32};
+impl ord_point: Ord(Point) := {
+  lt (a, b) := a.x < b.x and a.y < b.y,
+  le (a, b) := a.x <= b.x and a.y <= b.y
+};
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+is_inside (i: i32, n: i32) bool := 0 <= i and i < n;
+room (p: Point, q: Point) i32 := if (p < q and is_inside(p.x, 9)) below(p.y, q.y) + below(p.x, 9) else 0;
+main () i32 := room({x := 1, y := 1}, {x := 2, y := 35});

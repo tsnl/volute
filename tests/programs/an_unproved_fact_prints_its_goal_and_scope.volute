@@ -1,0 +1,4 @@
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+room (i: i32, n: i32, is_open: bool) i32 :=
+  if (i < 0 or !is_open) 0 else if (n < 100 and i != 7) below(i + 1, n) else 1;
+main () i32 := room(3, 45, true);

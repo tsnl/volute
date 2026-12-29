@@ -45,16 +45,18 @@ In the order a program goes through them; `TOUR.md` says more.
 -   `prelude.volute` — what every program may name without a prefix, with the class of each operator and its instances
     for `i32` and `bool`. It is elaborated before each.
 -   `src/core.rs` — the elaborator's terms, definitions, and the groups of definitions that reach each other.
--   `src/value.rs` — what a type or an instance evaluates to.
--   `src/eval.rs` — a type or an instance evaluated, and a value read back as a term.
+-   `src/value.rs` — what a type, an instance or a statement evaluates to.
+-   `src/eval.rs` — a type, an instance or a statement evaluated, and a value read back as a term. A statement is worked
+    out in a limited number of steps.
 -   `src/primitives.rs` — the table of the functions that the compiler supplies: for each the name that an extern of the
-    prelude's from `"volute"` gives it, the kernel's constant and the instructions.
+    prelude's from `"volute"` gives it, the kernel's constant, what it gives and the instructions.
 -   `src/scope.rs` — the variables in scope, and the steps and operands bound in front of a term.
 -   `src/signature.rs` — what a call needs to know of a function, with its parameters in the order they are bound in.
 -   `src/unify.rs` — the types that a program leaves out, found by comparing types.
 -   `src/known.rs` — what the elaborator knows of a program so far: its bindings, signatures, steps and types, and the
     diagnostics that say so.
 -   `src/search.rs` — the instance of a typeclass that a call or an operator leaves out, found by its type.
+-   `src/prove.rs` — the proof of a fact that a call leaves out, found by evaluation or in what is known there.
 -   `src/fill.rs` — what a call or an operator leaves out, written once its arguments are elaborated.
 -   `src/walk.rs` — each definition and each expression to core, with the calls that act on the world bound in the order
     written.
@@ -85,15 +87,21 @@ In the order a program goes through them; `TOUR.md` says more.
     that gains such a line lost a check. An
     internal error of the compiler fails the test and is never a transcript. The programs of
     `at_the_edges_of_i32/` try each operator at the least, -1, 0, 1 and the greatest, with a bit for each result:
-    nothing else ties the two columns of `primitives.rs` together.
+    nothing else ties the kernel's constant in a row of `primitives.rs` to its instructions.
 -   `tests/` — also `kernel.rs`, what the kernel must refuse; `recursors.rs`, that it accepts what `recursor.rs` makes
-    of the types that no program can write yet; `order.rs`, the order of pure calls, which no program can show yet;
+    of the types that no program can write yet; `facts.rs`, that what the compiler evaluates and proves the kernel does
+    too, and what the kernel must not be asked; `order.rs`, the order of pure calls, which no program can show yet;
     `unknowns.rs`, that the kernel refuses at once to compute with a number it does not know;
-    `types.rs`, how many types are left at run time;
+    `types.rs`, how many types and copies are left at run time;
     `syntax.rs` with `syntax/every_form.volute` and
     `syntax/cut.volute`, the forms the parser takes and refuses; and `tour.rs`, that the files `TOUR.md` links exist.
 -   `tree-sitter-volute/` — `grammar.js`, and in `src/` the parser generated from it.
 -   `editors/zed/` — the Zed extension: its grammar's pin, highlights and snippets.
+
+The kernel must never be asked to compare two terms that it cannot settle, since it may count until its stack ends. So
+a proof is only written where our own evaluation shows that it is one, `eval.rs` works out nothing that the base does not,
+and an operator or a comparison that is added to the base waits for its operands as those of `i32` do. nanoda computes
+with numbers by itself only in terms without variables, so what has a variable in it needs a test of its own.
 
 nanoda is pinned to a commit in `Cargo.toml` and reads export format 3.1. `src/kernel.rs` says how it refuses an
 export.

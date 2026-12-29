@@ -1,7 +1,7 @@
 use tree_sitter::Node;
 
 use crate::core::{Id, Term};
-use crate::eval::{evaluate, type_name};
+use crate::eval::{evaluate, written};
 use crate::known::Known;
 use crate::report::Diagnostic;
 use crate::scope::Scope;
@@ -62,7 +62,8 @@ impl<'k, 's> Search<'k, 's> {
         !self.fitting(wanted).is_empty()
     }
 
-    /// The instance that an `impl` makes for a type, with what it asks for found.
+    /// The instance that an `impl` makes for a type, with what it asks for found. A fact that it asks for stands where
+    /// its proof is to be.
     pub fn apply(&mut self, id: Id, wanted: &Value) -> Result<Term, Diagnostic> {
         let (signature, types) = self.open(id);
         let given = evaluate(self.known, &signature.result, &bound_types(&types));
@@ -74,9 +75,10 @@ impl<'k, 's> Search<'k, 's> {
         self.path.push((id, wanted));
         let mut arguments = Vec::new();
         for (place, (_, ty)) in signature.parameters.iter().enumerate() {
-            arguments.push(match &types[place] {
-                Some(ty) => self.scope.read_back(ty),
-                None => {
+            arguments.push(match (&types[place], ty) {
+                (Some(ty), _) => self.scope.read_back(ty),
+                (None, Term::Fact(..)) => ty.clone(),
+                (None, ty) => {
                     let ty = evaluate(self.known, ty, &bound_types(&types[..place]));
                     self.instance(&ty)?
                 }
@@ -155,7 +157,7 @@ impl Search<'_, '_> {
         if let Some(unknown) = self.unknowns.unsolved_in(wanted) {
             return Err(self.known.unsolved(unknown));
         }
-        let [before, after] = [before, wanted].map(|ty| type_name(self.known, ty));
+        let [before, after] = [before, wanted].map(|ty| written(self.known, ty));
         let name = self.known.name_of(id);
         let message = format!(
             "the search has no end: for `{before}`, `{name}` asks for `{after}`, and so on"
@@ -164,7 +166,7 @@ impl Search<'_, '_> {
     }
 
     fn no_instance(&self, wanted: &Value) -> Diagnostic {
-        let wanted = type_name(self.known, &self.unknowns.solved(wanted));
+        let wanted = written(self.known, &self.unknowns.solved(wanted));
         let asking = self.path.last().map(|(id, _)| self.known.name_of(*id));
         let asking = asking.map_or(String::new(), |name| format!(", which `{name}` asks for"));
         self.report("no-instance", format!("no `impl` gives `{wanted}`{asking}"))
@@ -180,7 +182,7 @@ impl Search<'_, '_> {
             Offer::Parameter(_) => None,
         });
         let names = names.collect::<Vec<_>>().join(" and ");
-        let wanted = type_name(self.known, &self.unknowns.solved(wanted));
+        let wanted = written(self.known, &self.unknowns.solved(wanted));
         self.report(
             "overlapping-impls",
             format!("each of {names} gives `{wanted}`"),

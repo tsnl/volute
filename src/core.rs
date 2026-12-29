@@ -23,6 +23,22 @@ pub trait Definitions {
         }
     }
 
+    /// Whether nothing is known of what this gives but its type.
+    fn is_opaque(&self, id: Id) -> bool {
+        self.what(id).is_opaque()
+    }
+
+    /// The functions that an `impl` makes its instance of, under what it takes.
+    fn instance_fields(&self, id: Id) -> &[Term] {
+        if let What::Value { value, .. } = self.what(id)
+            && let Term::Lambda(_, body) = value
+            && let Term::Make(_, _, fields) = &**body
+        {
+            return fields;
+        }
+        unreachable!("evaluating it gave an instance")
+    }
+
     /// Whether the type has a function for a field. A value of it is known while compiling.
     fn is_class(&self, id: Id) -> bool {
         let What::Data { cases, .. } = self.what(id) else {
@@ -82,6 +98,17 @@ pub enum What {
     },
 }
 
+impl What {
+    /// Whether the kernel is told its type alone, and not that it is its body.
+    pub fn is_opaque(&self) -> bool {
+        match self {
+            What::Value { witness, .. } => witness.is_some(),
+            What::Extern { .. } => true,
+            What::Primitive { .. } | What::Data { .. } => false,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Case {
     pub name: String,
@@ -112,6 +139,9 @@ pub enum Term {
     Text(String),
     /// The value of `unit`.
     Unit,
+    /// The statement that a `bool` is `true`, or `false`. It is the type of its proofs, which are erased.
+    Fact(Box<Term>, bool),
+    Proof(Proof),
     /// The type of a function: the type of each parameter, under those before it, and its result's, under all of them.
     /// A type or an instance is known while compiling, and the function is copied for each.
     Fn(Vec<Term>, Box<Term>),
@@ -144,7 +174,7 @@ pub enum Term {
     SomeRun(Box<Term>),
     /// There is an arm for each case of the subject's type, in order, and it binds a variable for each field. A case
     /// without one takes `rest`, which binds nothing. `if`, `and` and `or` are matches on a `bool`, whose cases are
-    /// `false` and `true`: there an arm binds one variable, which is erased, the fact that the subject is that case.
+    /// `false` and `true`: there an arm binds one variable, the fact that the subject is that case.
     Match {
         subject: Box<Term>,
         of: Box<Term>,
@@ -156,6 +186,20 @@ pub enum Term {
     Make(Box<Term>, usize, Vec<Term>),
     /// The field of this number of a value of the struct.
     Field(Id, Box<Term>, usize),
+}
+
+/// A theorem of the base, applied to what it is about and to the proofs that it starts from.
+#[derive(Clone)]
+pub struct Proof {
+    pub theorem: &'static str,
+    pub arguments: Vec<Term>,
+}
+
+/// Two proofs of one statement are equal to the kernel, so a term that has the one is a term that has the other.
+impl PartialEq for Proof {
+    fn eq(&self, _: &Proof) -> bool {
+        true
+    }
 }
 
 impl Term {

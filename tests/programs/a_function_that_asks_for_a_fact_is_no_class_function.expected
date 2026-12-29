@@ -1,0 +1,2 @@
+tests/programs/a_function_that_asks_for_a_fact_is_no_class_function.volute:3:38: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `_ < _`; nothing is known here
+build exit 1

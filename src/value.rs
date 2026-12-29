@@ -1,5 +1,5 @@
-//! What is known while compiling evaluates to. Two types are one type when their values are equal, once what is unknown
-//! is solved.
+//! What is known while compiling evaluates to, and what a statement does. Two types are one type when their values are
+//! equal, once what is unknown is solved. Two statements are one when they read back as one term.
 
 use std::rc::Rc;
 
@@ -16,10 +16,46 @@ pub enum Value {
     Data(Id, Vec<Value>),
     /// The struct of functions that an `impl` makes, at an argument for each of its parameters.
     Instance(Id, Vec<Value>),
-    /// A parameter that is a type, by how many variables were in scope before it, and its name.
+    /// A variable in scope of which nothing more is known, by how many were in scope before it, and its name.
     Variable(usize, Rc<str>),
     /// A type to be found, by its number in `unify`.
     Unknown(usize),
+    /// The type of a proof, or a proof that is not kept.
+    Fact,
+    //
+    // What only a statement has in it
+    //
+    Number(i128, Builtin),
+    Bool(bool),
+    Text(Rc<str>),
+    Unit,
+    Make(Box<Value>, usize, Vec<Value>),
+    /// The field of what is not known to be made of its fields, or of an instance that is not known.
+    Field(Id, Box<Value>, usize),
+    /// A function that is not looked into, or an operator that waits for an operand.
+    Call(Box<Value>, Vec<Value>),
+    Function(Id),
+    /// A match on what is not known, with every arm worked out all the same.
+    Match {
+        subject: Box<Value>,
+        of: Box<Value>,
+        arms: Vec<Option<Arm>>,
+        rest: Option<Box<Value>>,
+        result: Box<Value>,
+    },
+    /// What an arm binds, by its number.
+    Bound(usize),
+    Proof(&'static str, Vec<Value>),
+    /// A function of the fact that a test came out so, which only a proof is about.
+    Given(Box<Value>, bool, Box<Arm>),
+}
+
+/// The value under what an arm binds: this many, numbered from `first` on. No other arm around it has these numbers.
+#[derive(Clone, PartialEq)]
+pub struct Arm {
+    pub first: usize,
+    pub count: usize,
+    pub body: Value,
 }
 
 impl Value {
@@ -29,6 +65,27 @@ impl Value {
             Value::Data(id, arguments) => (*id, arguments),
             _ => unreachable!("only a struct and an enum have cases"),
         }
+    }
+
+    /// What an `if` tests, and its arms, the second first.
+    pub fn choice(&self) -> Option<(&Value, [&Arm; 2])> {
+        match self {
+            Value::Match {
+                subject, of, arms, ..
+            } if **of == Value::Builtin(Builtin::Bool) => match &arms[..] {
+                [Some(no), Some(yes)] => Some((subject, [no, yes])),
+                _ => unreachable!("an `if` has two arms"),
+            },
+            _ => None,
+        }
+    }
+
+    /// The left side and the right of `a and b`, which are both `true` if it is, or of `a or b`, which are both `false`
+    /// if it is.
+    pub fn sides(&self, outcome: bool) -> Option<(&Value, &Arm)> {
+        let (left, arms) = self.choice()?;
+        let settles = arms[!outcome as usize].body == Value::Bool(!outcome);
+        settles.then_some((left, arms[outcome as usize]))
     }
 
     /// Whether this, or anything that it is made of, is so.
@@ -42,11 +99,22 @@ impl Value {
     }
 
     fn parts(&self) -> impl Iterator<Item = &Value> {
-        let (parts, result) = match self {
-            Value::Fn(taken, result) => (&taken[..], Some(&**result)),
-            Value::Data(_, arguments) | Value::Instance(_, arguments) => (&arguments[..], None),
-            _ => (&[][..], None),
+        let (one, other, parts): (Option<&Value>, Option<&Value>, &[Value]) = match self {
+            Value::Fn(taken, result) => (Some(result), None, taken),
+            Value::Data(_, parts) | Value::Instance(_, parts) | Value::Proof(_, parts) => {
+                (None, None, parts)
+            }
+            Value::Make(one, _, parts) | Value::Call(one, parts) => (Some(one), None, parts),
+            Value::Field(_, one, _) => (Some(one), None, &[]),
+            Value::Match { subject, rest, .. } => (Some(subject), rest.as_deref(), &[]),
+            Value::Given(test, _, arm) => (Some(test), Some(&arm.body), &[]),
+            _ => (None, None, &[]),
         };
-        parts.iter().chain(result)
+        let arms = match self {
+            Value::Match { arms, .. } => &arms[..],
+            _ => &[],
+        };
+        let arms = arms.iter().flatten().map(|arm| &arm.body);
+        parts.iter().chain(one).chain(other).chain(arms)
     }
 }

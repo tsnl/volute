@@ -1,0 +1,2 @@
+tests/programs/a_class_function_that_is_not_known_is_printed_as_a_call.volute:2:67: error[unproved-fact]: `least` asks for `x <= y`, and nothing proves `order.le(x, y)`; known here: `!order.lt(x, y)`
+build exit 1

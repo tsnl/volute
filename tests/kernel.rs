@@ -62,7 +62,7 @@ fn agrees_only_with_the_order_of_a_calls_arguments() {
 fn agrees_only_with_what_an_extern_of_the_compilers_is_in_the_base() {
     let export = export_of("main () i32 := if (2 < 2) 3 else 4;");
     assert_eq!(kernel::agrees(&export, 4), Ok(()));
-    let tampered = with_two_constants_swapped(&export, "Volute.i32.lt", "Volute.i32.le");
+    let tampered = with_two_values_swapped(&export, "prelude.i32_lt", "prelude.i32_le");
     assert_eq!(kernel::agrees(&tampered, 3), Ok(()));
     let refusal = Refusal::Declaration("user.main.result".to_string());
     assert_eq!(kernel::agrees(&tampered, 4), Err(refusal));
@@ -71,7 +71,7 @@ fn agrees_only_with_what_an_extern_of_the_compilers_is_in_the_base() {
 #[test]
 fn refuses_an_extern_of_the_compilers_at_another_type_than_the_bases() {
     let export = export_of("main () i32 := 0;");
-    let tampered = with_two_constants_swapped(&export, "Volute.i32.lt", "Volute.i32.add");
+    let tampered = with_two_values_swapped(&export, "prelude.i32_lt", "prelude.i32_add");
     let refusal = Refusal::Declaration("prelude.i32_add".to_string());
     assert_eq!(kernel::check(&tampered), Err(refusal));
 }
@@ -209,6 +209,57 @@ fn refuses_a_step_as_the_value_of_a_pure_definition() {
     assert_eq!(kernel::check(&written(&lines)), Err(refusal));
 }
 
+const BELOW: &str = "below (i: i32, n: i32) {_: i < n} i32 := n - i;";
+
+/// Search is not trusted: these are the mistakes that it could make.
+#[test]
+fn refuses_the_proof_of_one_fact_as_that_of_another() {
+    let export = export_of(&format!(
+        "{BELOW} room (a: i32, b: i32, c: i32) i32 :=
+          if (a < b) (if (b < c) below(a, b) + below(b, c) else 0) else 0;
+        main () i32 := room(1, 2, 3);"
+    ));
+    assert_eq!(kernel::check(&export), Ok(()));
+    for part in [Part::Whole, Part::Hypothesis] {
+        let tampered = with_the_first_proof_for_the_second(&export, part);
+        assert_eq!(kernel::check(&tampered), refused("user.room"));
+    }
+}
+
+#[test]
+fn refuses_each_lemma_of_comparisons_in_the_place_of_the_other() {
+    let export = export_of(&format!(
+        "{BELOW} up_to (i: i32, n: i32) {{_: i <= n}} i32 := n - i;
+        room (i: i32, n: i32) i32 := if (n <= i) 0 else below(i, n);
+        other (i: i32, n: i32) i32 := if (n < i) 0 else up_to(i, n);
+        main () i32 := room(1, 2) + other(1, 2);"
+    ));
+    assert_eq!(kernel::check(&export), Ok(()));
+    let [one, other] = ["Volute.i32.lt_of_not_le", "Volute.i32.le_of_not_lt"];
+    let tampered = with_two_constants_swapped(&export, one, other);
+    assert_eq!(kernel::check(&tampered), refused("user.room"));
+}
+
+#[test]
+fn refuses_a_proof_by_evaluation_of_what_is_false_or_not_known() {
+    let export = export_of(&format!("{BELOW} main () i32 := below(3, 45);"));
+    assert_eq!(kernel::check(&export), Ok(()));
+    let tampered = with_two_arguments_of_main_swapped(&export, 0, 1);
+    assert_eq!(kernel::check(&tampered), refused("user.main"));
+    let export = export_of(&format!(
+        "{BELOW} main () i32 := below(3, 45) + room(3, 45);
+        room (i: i32, n: i32) i32 := below(3, 45) + (if (i < n) below(i, n) else 0);"
+    ));
+    assert_eq!(kernel::check(&export), Ok(()));
+    let mut lines = parsed(&export);
+    let evaluated = calls_of(&lines, "Volute.by_evaluation", 1)[0];
+    let found = calls_of(&lines, "Volute.as_evaluated", 3)[0];
+    let [evaluated, found] = [evaluated, found].map(|line| lines[line]["ie"].clone());
+    let given = lines.iter_mut().find(|line| line["app"]["arg"] == found);
+    given.unwrap()["app"]["arg"] = evaluated;
+    assert_eq!(kernel::check(&written(&lines)), refused("user.room"));
+}
+
 /// `Volute.IO` is opaque, so nothing but what `main` is handed is an `IO`.
 #[test]
 fn refuses_the_value_of_unit_as_an_io() {
@@ -240,6 +291,47 @@ fn the_base_stays_under_two_megabytes() {
     assert!(lean::BASE.len() < 2_000_000);
 }
 
+fn refused(name: &str) -> Result<(), Refusal> {
+    Err(Refusal::Declaration(name.to_string()))
+}
+
+/// What of a proof is put in the place of another's.
+#[derive(PartialEq)]
+enum Part {
+    Whole,
+    Hypothesis,
+}
+
+/// The lines of the calls of a constant with this many arguments.
+fn calls_of(lines: &[Value], name: &str, count: usize) -> Vec<usize> {
+    let all = [parsed(lean::BASE), lines.to_vec()].concat();
+    let name = name_in(&all, name);
+    let line_of = |term: &Value| all.iter().find(|line| line["ie"] == *term);
+    let is_call = |line: &Value| {
+        let function = |line: &&Value| line_of(line.get("app")?.get("fn")?);
+        let spine: Vec<&Value> = successors(Some(line), function).collect();
+        spine.len() == count + 1 && spine[count]["const"]["name"] == name
+    };
+    (0..lines.len())
+        .filter(|line| is_call(&lines[*line]))
+        .collect()
+}
+
+fn with_the_first_proof_for_the_second(export: &str, part: Part) -> String {
+    let mut lines = parsed(export);
+    let [one, two] = calls_of(&lines, "Volute.as_evaluated", 3)[..] else {
+        panic!("the program has two proofs")
+    };
+    if part == Part::Hypothesis {
+        lines[two]["app"]["arg"] = lines[one]["app"]["arg"].clone();
+        return written(&lines);
+    }
+    let [one, two] = [one, two].map(|line| lines[line]["ie"].clone());
+    let given = lines.iter_mut().find(|line| line["app"]["arg"] == two);
+    given.unwrap()["app"]["arg"] = one;
+    written(&lines)
+}
+
 fn export_of(program: &str) -> String {
     let source = syntax::parse(Path::new("main.volute"), program).unwrap();
     lean::export(&elab::elaborate(&source).unwrap())
@@ -267,6 +359,20 @@ fn with_two_arguments_of_main_swapped(export: &str, first: usize, second: usize)
     let argument = lines[first]["app"]["arg"].take();
     lines[first]["app"]["arg"] = lines[second]["app"]["arg"].take();
     lines[second]["app"]["arg"] = argument;
+    written(&lines)
+}
+
+/// Each of the two definitions has the value of the other.
+fn with_two_values_swapped(export: &str, one: &str, other: &str) -> String {
+    let mut lines = parsed(export);
+    let [one, other] = [one, other].map(|name| {
+        let name = name_in(&lines, name);
+        let is_its = |line: &Value| line["def"]["name"] == name;
+        lines.iter().position(is_its).unwrap()
+    });
+    let value = lines[one]["def"]["value"].take();
+    lines[one]["def"]["value"] = lines[other]["def"]["value"].take();
+    lines[other]["def"]["value"] = value;
     written(&lines)
 }
 

@@ -1,0 +1,2 @@
+below (i: i32) [io: IO] {_: io} i32 := i;
+main () i32 := 0;

@@ -11,8 +11,8 @@ is pure: it gives equal results for equal arguments.
 
 Volute is being rewritten from scratch in Rust. The compiler handles that
 program, arithmetic on `i32` and `bool`, `if`, blocks, constants, functions,
-structs, enums, `match`, types and functions that take types, and typeclasses so
-far.
+structs, enums, `match`, types and functions that take types, typeclasses, and
+facts so far.
 Nothing can be done with a text yet but print it and pass it on:
 
 ```volute
@@ -56,13 +56,23 @@ twice (it: T) {T: Type, a: Add(T, T, T)} T := it + it;
 main () i32 := twice(Point {x := 1, y := 21}).y + twice(0);
 ```
 
+A function may also ask for a fact in `{...}`, and the compiler has to prove it
+at each call, from the numbers or from the tests around the call. Here it knows
+that `i >= n` came out false. Without the `if` the program does not compile:
+
+```volute
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+room (i: i32, n: i32) i32 := if (i >= n) 0 else below(i, n);
+main () i32 := room(3, 45);
+```
+
 The first of these becomes an npm package that exits with what `main` gives, 42, where that is
 an exit status (0 to 255). A `main` that gives `unit` exits with 0. Arithmetic
 wraps and never traps: `x / 0` is `0`, and `x % 0` is `x`. Functions may call
 themselves and each other, and a call that is a function's result uses no stack,
 so a loop is written as one. On the way, a kernel for Lean 4's logic,
 [nanoda](https://github.com/ammkrn/nanoda_lib), checks what the compiler made of
-it, so that a proof will rest on the kernel and not on the compiler.
+it, so that a proof rests on the kernel and not on the compiler.
 
 [`TOUR.md`](TOUR.md) is a guided reading of the compiler. The parser is ahead
 of it and takes the new language whole:

@@ -1,0 +1,4 @@
+f () (if (1 < 2) i32 else bool) := 1;
+main () i32 := f();
+Point := {x: i32};
+impl neg_point: Neg(Point) := {neg (it) := it};

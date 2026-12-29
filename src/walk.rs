@@ -5,11 +5,11 @@ use tree_sitter::Node;
 
 use crate::core::{Builtin, Case, Definition, Definitions, Field, Id, Term, What};
 use crate::eval::{bound, evaluate, read_back_each};
-use crate::fill::{Elaborator, Group};
-use crate::known::{Binding, builtin_type, function_type};
+use crate::fill::Elaborator;
+use crate::known::{Binding, Group, builtin_type, function_type};
 use crate::primitives::PRIMITIVES;
 use crate::report::Diagnostic;
-use crate::scope::{Form, Operand, Typed, Variable};
+use crate::scope::{Form, Learned, Operand, Typed, Variable};
 use crate::signature::{Signature, bound_types};
 use crate::syntax::{field, fields, kind};
 use crate::value::Value;
@@ -27,37 +27,14 @@ impl<'s> Elaborator<'s> {
         Ok(id)
     }
 
-    /// This node names the definition, or search finds it there.
-    fn reach(&mut self, id: Id, node: Node<'s>) -> Result<(), Diagnostic> {
-        let is_member = |group: &Group| group.members.contains(&id);
-        match self.open.iter().position(is_member) {
-            Some(start) => self.join(start, node),
-            None if self.known.definitions[id.0].is_none() => self.define(id),
-            None => Ok(()),
-        }
-    }
-
     /// A group is complete when its first member is.
     pub fn define(&mut self, id: Id) -> Result<(), Diagnostic> {
-        self.open.push(Group {
+        self.read_facts(id)?;
+        self.known.open.push(Group {
             members: vec![id],
             reaches_itself: false,
         });
-        let outer_scope = mem::take(&mut self.scope);
-        let outer_used = mem::take(&mut self.used);
-        let outer_source = mem::replace(&mut self.known.source, self.known.bindings[id.0].source);
-        let is_extern = self.known.value(id).kind() == kind::EXTERN;
-        let signature = self.known.signature(id).cloned();
-        let what = match (self.known.data(id), signature) {
-            (Some(node), signature) => self.data(id, node, signature)?,
-            (None, Some(signature)) if is_extern => self.supplied(id, signature)?,
-            (None, Some(signature)) if self.known.is_impl(id) => self.instance_of(id, signature)?,
-            (None, Some(signature)) => self.function(id, signature)?,
-            (None, None) => self.constant(id)?,
-        };
-        self.known.source = outer_source;
-        self.scope = outer_scope;
-        self.used = outer_used;
+        let what = self.apart(id, |inner| inner.what(id))?;
         let Binding { source, node } = self.known.bindings[id.0];
         self.known.definitions[id.0] = Some(Definition {
             module: match self.known.is_of_the_prelude(id) {
@@ -68,9 +45,71 @@ impl<'s> Elaborator<'s> {
             place: source.place(field(node, "name")),
             what,
         });
-        match self.open.pop_if(|group| group.members[0] == id) {
+        match self.known.open.pop_if(|group| group.members[0] == id) {
             Some(group) => self.complete(group),
             None => Ok(()),
+        }
+    }
+
+    /// The facts that a function or an `impl` asks for, once its signature is needed whole. A definition that they reach
+    /// may not reach this one, since its type is not known until they are.
+    pub fn read_facts(&mut self, id: Id) -> Result<(), Diagnostic> {
+        let signature = self.known.signature(id);
+        let Some(mut signature) = signature.filter(|it| !it.is_whole).cloned() else {
+            return Ok(());
+        };
+        let is_member = |group: &&Group| group.members.contains(&id);
+        if let Some(group) = self.known.open.iter().find(is_member) {
+            let name = field(self.known.binding(id), "name");
+            return Err(self.known.cycle(name, id, &group.members));
+        }
+        self.known.open.push(Group {
+            members: vec![id],
+            reaches_itself: false,
+        });
+        let parameters = mem::take(&mut signature.parameters);
+        signature.parameters = self.apart(id, |inner| {
+            let read = parameters.into_iter().map(|(parameter, stated)| {
+                let stated = match stated {
+                    Term::Fact(..) => inner.fact(parameter.ty)?,
+                    stated => stated,
+                };
+                inner.enter_parameter(&parameter, &stated);
+                Ok((parameter, stated))
+            });
+            read.collect()
+        })?;
+        signature.is_whole = true;
+        self.known.signatures[id.0] = Some(signature);
+        self.known.open.pop();
+        Ok(())
+    }
+
+    /// Elaborates what is a definition's, in its own file and with nothing in scope.
+    fn apart<T>(
+        &mut self,
+        id: Id,
+        elaborate: impl FnOnce(&mut Self) -> Result<T, Diagnostic>,
+    ) -> Result<T, Diagnostic> {
+        let outer_scope = mem::take(&mut self.scope);
+        let outer_used = mem::take(&mut self.used);
+        let outer_source = mem::replace(&mut self.known.source, self.known.bindings[id.0].source);
+        let elaborated = elaborate(self)?;
+        self.known.source = outer_source;
+        self.scope = outer_scope;
+        self.used = outer_used;
+        Ok(elaborated)
+    }
+
+    fn what(&mut self, id: Id) -> Result<What, Diagnostic> {
+        let is_extern = self.known.value(id).kind() == kind::EXTERN;
+        let signature = self.known.signature(id).cloned();
+        match (self.known.data(id), signature) {
+            (Some(node), signature) => self.data(id, node, signature),
+            (None, Some(signature)) if is_extern => self.supplied(id, signature),
+            (None, Some(signature)) if self.known.is_impl(id) => self.instance_of(id, signature),
+            (None, Some(signature)) => self.function(id, signature),
+            (None, None) => self.constant(id),
         }
     }
 
@@ -193,9 +232,7 @@ impl<'s> Elaborator<'s> {
         elaborate: impl FnOnce(&mut Self) -> Result<Typed, Diagnostic>,
     ) -> Result<Typed, Diagnostic> {
         let (mut term, ty) = self.settled(|inner| inner.under([], elaborate))?;
-        for (id, node) in mem::take(&mut self.used) {
-            self.reach(id, node)?;
-        }
+        self.reach_what_is_used()?;
         self.unknowns.fill(&mut term);
         Ok((term, ty))
     }
@@ -216,13 +253,32 @@ impl<'s> Elaborator<'s> {
 
     /// A type as it is written. What it names is defined before anything that names it.
     pub fn ty(&mut self, node: Node<'s>) -> Result<Term, Diagnostic> {
-        let is_handler = |(_, ty)| ty == Value::Builtin(Builtin::Io);
-        let name = self.known.source.text_of(node);
-        if self.known.has_step(node) || self.scope.local(name).is_some_and(is_handler) {
-            let message = "a type mentions no handler and no call that needs one".to_string();
+        self.has_no_effect(node, "type")?;
+        self.check(node, &Value::Type)
+    }
+
+    /// The fact that this `bool` is `true`.
+    fn fact(&mut self, node: Node<'s>) -> Result<Term, Diagnostic> {
+        self.has_no_effect(node, "fact")?;
+        let bool = Value::Builtin(Builtin::Bool);
+        let (test, _) = self.whole(|inner| inner.term(node, Some(&bool)))?;
+        Ok(Term::Fact(Box::new(test), true))
+    }
+
+    fn has_no_effect(&self, node: Node<'s>, what: &str) -> Result<(), Diagnostic> {
+        if self.known.has_step(node) || self.names_a_handler(node) {
+            let message = format!("a {what} mentions no handler and no call that needs one");
             return Err(self.known.source.report("effect-in-type", node, message));
         }
-        self.check(node, &Value::Type)
+        Ok(())
+    }
+
+    fn names_a_handler(&self, node: Node<'s>) -> bool {
+        let is_handler = |(_, ty)| ty == Value::Builtin(Builtin::Io);
+        let local = self.scope.local(self.known.source.text_of(node));
+        let mut parts = node.walk();
+        local.is_some_and(is_handler)
+            || node.children(&mut parts).any(|it| self.names_a_handler(it))
     }
 }
 
@@ -288,6 +344,10 @@ impl<'s> Elaborator<'s> {
     fn term(&mut self, node: Node<'s>, expected: Option<&Value>) -> Result<Typed, Diagnostic> {
         let is_known_there = self.is_known_there(node, expected);
         let (term, ty) = match node.kind() {
+            // It says a fact, and only an inferred pack asks for one yet.
+            kind::UNARY | kind::BINARY if expected == Some(&Value::Type) => {
+                return Err(self.known.source.not_yet(node));
+            }
             kind::INT => self.integer(node, self.known.source.text_of(node))?,
             kind::BOOL => (
                 Term::Bool(self.known.source.text_of(node) == "true"),
@@ -312,6 +372,9 @@ impl<'s> Elaborator<'s> {
                 self.construct(node, made, Form::Value)?
             }
             kind::FIELD => self.read(node)?,
+            kind::BINARY if self.known.has_step(node) && self.settling(node).is_some() => {
+                self.connect_with_step(node)?
+            }
             kind if BINDING_FORMS.contains(&kind) && self.known.has_step(node) => {
                 let run = self.run(node, expected)?;
                 self.scope.bind(None, Form::Run, run)
@@ -370,6 +433,10 @@ impl<'s> Elaborator<'s> {
                 let message = format!("`{name}` is a handler, which is handed on unwritten");
                 return Err(self.known.source.report("type-mismatch", node, message));
             }
+            Some((_, Value::Fact)) => {
+                let message = format!("`{name}` is a fact, which proofs start from unwritten");
+                return Err(self.known.source.report("type-mismatch", node, message));
+            }
             Some(local) => return Ok(local),
             None => {}
         }
@@ -413,6 +480,18 @@ impl<'s> Elaborator<'s> {
     }
 
     /// An arm is under the fact that the test came out its way.
+    fn arm_of_test(
+        &mut self,
+        test: &Term,
+        outcome: bool,
+        elaborate: impl FnOnce(&mut Self) -> Result<Typed, Diagnostic>,
+    ) -> Result<Typed, Diagnostic> {
+        self.under([None], |inner| {
+            inner.scope.learn(Learned::Came(test.clone(), outcome));
+            elaborate(inner)
+        })
+    }
+
     fn if_else(
         &mut self,
         node: Node<'s>,
@@ -421,9 +500,13 @@ impl<'s> Elaborator<'s> {
     ) -> Result<Typed, Diagnostic> {
         let subject = self.check(field(node, "condition"), &Value::Builtin(Builtin::Bool))?;
         let consequence = field(node, "consequence");
-        let (yes, ty) = self.arm([None], consequence, expected, form)?;
+        let (yes, ty) = self.arm_of_test(&subject, true, |inner| {
+            inner.elaborate(consequence, expected, form)
+        })?;
         let alternative = field(node, "alternative");
-        let (no, _) = self.arm([None], alternative, Some(&ty), form)?;
+        let (no, _) = self.arm_of_test(&subject, false, |inner| {
+            inner.elaborate(alternative, Some(&ty), form)
+        })?;
         let result = form.ty(self.scope.read_back(&ty));
         Ok((choice(subject, no, yes, result), ty))
     }
@@ -479,6 +562,14 @@ fn choice(subject: Term, no: Term, yes: Term, result: Term) -> Term {
         arms: vec![Some(no), Some(yes)],
         rest: None,
         result: Box::new(result),
+    }
+}
+
+/// `and`, or `or`, which a left side of this value settles.
+fn connection(settling: bool, left: Term, settled: Term, right: Term, result: Term) -> Term {
+    match settling {
+        false => choice(left, settled, right, result),
+        true => choice(left, right, settled, result),
     }
 }
 
@@ -954,8 +1045,11 @@ impl<'s> Elaborator<'s> {
     ) -> Result<Typed, Diagnostic> {
         let (left, right) = (field(node, "left"), field(node, "right"));
         let (value, ty) = match self.known.source.text_of(field(node, "operator")) {
-            "and" => return self.connect(false, left, right, form),
-            "or" => return self.connect(true, left, right, form),
+            "and" | "or" => {
+                let (settling, sides) = (self.settling(node).unwrap(), self.sides(node));
+                let first = self.check(sides[0], &Value::Builtin(Builtin::Bool))?;
+                return self.connect(settling, first, &sides[1..], form);
+            }
             "!=" => {
                 let (equal, ty) = self.operate(node, "==", &[left, right], None)?;
                 self.call_operator(node, "!", vec![equal], vec![ty], None)?
@@ -966,23 +1060,69 @@ impl<'s> Elaborator<'s> {
     }
 
     /// `and` is settled by a left side that is `false`, and `or` by one that is `true`.
+    fn settling(&self, node: Node) -> Option<bool> {
+        match self.known.source.text_of(field(node, "operator")) {
+            "and" => Some(false),
+            "or" => Some(true),
+            _ => None,
+        }
+    }
+
+    /// `a and b and c` is made as `a and (b and c)`, so that `c` is under the facts of `a` and of `b`, and not under one
+    /// of both that each proof would have to take apart.
+    fn sides(&self, node: Node<'s>) -> Vec<Node<'s>> {
+        let [left, right] = ["left", "right"].map(|side| field(node, side));
+        let is_connected =
+            |it: &Node<'s>| it.kind() == kind::BINARY && self.settling(*it) == self.settling(node);
+        let before = match is_connected(&left) {
+            true => self.sides(left),
+            false => vec![left],
+        };
+        [before, vec![right]].concat()
+    }
+
+    /// The first side is elaborated already.
     fn connect(
         &mut self,
         settling: bool,
-        left: Node<'s>,
-        right: Node<'s>,
+        first: Term,
+        others: &[Node<'s>],
         form: Form,
     ) -> Result<Typed, Diagnostic> {
         let bool = Value::Builtin(Builtin::Bool);
-        let subject = self.check(left, &bool)?;
-        let (right, _) = self.arm([None], right, Some(&bool), form)?;
+        let (rest, _) = self.arm_of_test(&first, !settling, |inner| match others {
+            [last] => inner.elaborate(*last, Some(&bool), form),
+            [next, others @ ..] => {
+                let next = inner.check(*next, &bool)?;
+                inner.connect(settling, next, others, form)
+            }
+            [] => unreachable!("an operator has two sides"),
+        })?;
         let settled = self.give(form, Term::Bool(settling), &bool);
-        let (no, yes) = match settling {
-            false => (settled, right),
-            true => (right, settled),
-        };
         let result = form.ty(self.scope.read_back(&bool));
-        Ok((choice(subject, no, yes, result), bool))
+        Ok((connection(settling, first, settled, rest, result), bool))
+    }
+
+    /// In a value, a step on the left is bound in front. One on the right runs in its arm, and of what a run gives
+    /// nothing is known. So the value is made again, of the left side and of what the run gave: a test of it then says
+    /// how both came out.
+    fn connect_with_step(&mut self, node: Node<'s>) -> Result<Typed, Diagnostic> {
+        let (settling, bool) = (self.settling(node).unwrap(), Value::Builtin(Builtin::Bool));
+        let [left, right] = ["left", "right"].map(|side| field(node, side));
+        let left = self.check(left, &bool)?;
+        if !self.known.has_step(right) {
+            return self.connect(settling, left, &[right], Form::Value);
+        }
+        let left = self.scope.operand((left, bool.clone()), true);
+        let first = self.scope.placed(left.clone());
+        let run = self.under([], |inner| {
+            inner.connect(settling, first, &[right], Form::Run)
+        })?;
+        let _ = self.scope.bind(None, Form::Run, run);
+        let (left, ty) = (self.scope.placed(left), self.scope.read_back(&bool));
+        let given = Term::Local(1);
+        let made = connection(settling, left, Term::Bool(settling), given, ty);
+        Ok((made, bool))
     }
 
     /// `a > b` is `b < a`, with `a` still computed first. An operator whose class takes one type wants all its operands
