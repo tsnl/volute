@@ -1,0 +1,1 @@
+main () [io: IO] unit := put("naïve λ → 日本語 🐚\n");

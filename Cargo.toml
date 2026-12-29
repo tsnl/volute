@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 nanoda_lib = { git = "https://github.com/ammkrn/nanoda_lib", rev = "7aa17cf6d5aca6a298db935f5a317076db2d1e25" }
+num-bigint = "0.5"
 serde_json = "1"
 tree-sitter = "0.27.3"
 

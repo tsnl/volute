@@ -1,0 +1,4 @@
+greeting := "hello";
+Greeting := {text: Text, count: i32};
+greetings: Greeting := {text := greeting, count := 42};
+main () i32 := greetings.count;

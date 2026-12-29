@@ -30,6 +30,24 @@ impl<'s> Source<'s> {
         &self.text[node.byte_range()]
     }
 
+    /// The text that a literal says, which stands between its quotes.
+    pub fn text_in(&self, literal: Node) -> Result<String, Diagnostic> {
+        let written = self.text_of(literal);
+        let mut rest = &written[1..written.len() - 1];
+        let mut text = String::new();
+        while let Some((plain, escaped)) = rest.split_once('\\') {
+            let Some((character, length)) = escape(escaped) else {
+                let character = escaped.chars().next().unwrap();
+                let message = format!("`\\{character}` is not an escape here");
+                return Err(self.report("unknown-escape", literal, message));
+            };
+            text += plain;
+            text.push(character);
+            rest = &escaped[length..];
+        }
+        Ok(text + rest)
+    }
+
     pub fn report(&self, id: &'static str, node: Node, message: String) -> Diagnostic {
         let place = self.place(node);
         Diagnostic { id, place, message }
@@ -85,11 +103,14 @@ macro_rules! kinds {
 kinds! {
     BINDING = "binding",
     FUNCTION = "function_definition",
+    EXTERN = "extern_expr",
+    FN = "fn_expr",
     STRUCT = "struct_expr",
     ENUM = "enum_expr",
     NAME = "name_expr",
     INT = "int_expr",
     BOOL = "bool_expr",
+    TEXT = "string_expr",
     UNARY = "unary_expr",
     BINARY = "binary_expr",
     IF = "if_expr",
@@ -102,6 +123,30 @@ kinds! {
     FIELD = "field_expr",
     LOCAL = "local_binding",
     DISCARD = "discard",
+}
+
+//
+// Escapes
+//
+
+/// The character that the escape after a backslash says, and how many bytes the escape is.
+fn escape(escaped: &str) -> Option<(char, usize)> {
+    let character = match escaped.as_bytes()[0] {
+        b'n' => '\n',
+        b'r' => '\r',
+        b't' => '\t',
+        b'0' => '\0',
+        b'\\' => '\\',
+        b'"' => '"',
+        b'u' => {
+            let (digits, _) = escaped.strip_prefix("u{")?.split_once('}')?;
+            let is_number = digits.bytes().all(|digit| digit.is_ascii_hexdigit());
+            let number = u32::from_str_radix(digits, 16).ok().filter(|_| is_number)?;
+            return Some((char::from_u32(number)?, digits.len() + "u{}".len()));
+        }
+        _ => return None,
+    };
+    Some((character, 1))
 }
 
 //

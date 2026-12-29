@@ -1,0 +1,3 @@
+pick (first: bool, one: Text, other: Text) Text := if (first) one else other;
+again (n: i32, text: Text) Text := if (n == 0) text else again(n - 1, text);
+main () [io: IO] unit := (put(pick(true, "one\n", "other\n")); put(again(3, pick(false, "one\n", "other\n"))));

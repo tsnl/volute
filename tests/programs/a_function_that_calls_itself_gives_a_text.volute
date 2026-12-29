@@ -1,0 +1,2 @@
+last (n: i32) Text := if (n == 0) "last\n" else last(n - 1);
+main () [io: IO] unit := put(last(9));

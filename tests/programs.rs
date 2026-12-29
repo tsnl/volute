@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::Value;
-use volute::kernel;
+use volute::core::{Builtin, Term, What};
+use volute::{elab, kernel, syntax};
 
 /// `BLESS=1 cargo test` writes the transcripts instead of comparing them.
 #[test]
@@ -70,12 +71,31 @@ fn transcript(source: &Path) -> String {
     let status = ran.status.code().unwrap();
     let export = fs::read_to_string(package.with_added_extension("ndjson")).unwrap();
     let ending = format!("{written}{complaint}exit {status}\n");
-    if main_reaches_an_opaque_constant(&export) {
-        return ending + "not compared: main reaches an opaque function\n";
+    if let Some(reason) = reason_not_to_compare(source, &export) {
+        return format!("{ending}not compared: {reason}\n");
     }
     kernel::agrees(&export, result_of_main(status, &complaint))
         .unwrap_or_else(|refusal| panic!("{}: {refusal}", source.display()));
     ending
+}
+
+fn reason_not_to_compare(source: &Path, export: &str) -> Option<&'static str> {
+    let text = fs::read_to_string(source).unwrap();
+    let program = elab::elaborate(&syntax::parse(source, &text).unwrap()).unwrap();
+    let What::Value {
+        ty: Term::Fn(handlers, result),
+        ..
+    } = &program.definitions[program.main.0].what
+    else {
+        panic!("{}: `main` is the host's", source.display())
+    };
+    if !handlers.is_empty() {
+        return Some("main has a handler");
+    }
+    if **result == Term::Builtin(Builtin::Unit) {
+        return Some("main gives no number");
+    }
+    main_reaches_an_opaque_constant(export).then_some("main reaches an opaque function")
 }
 
 /// A line of an export refers to earlier lines alone, so one reading finds every term and every definition that

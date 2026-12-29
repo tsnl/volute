@@ -1,0 +1,2 @@
+tests/programs/a_handler_is_not_a_value.volute:1:34: error[type-mismatch]: `io` is a handler, which is handed on unwritten
+build exit 1

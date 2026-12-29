@@ -9,7 +9,8 @@ use crate::wasm::ValType;
 //
 
 /// A type is its leaves: the numbers of the machine that a value of it is, one after another. Those of a struct are its
-/// fields'. Those of an enum are a tag, the number of the case, and then the leaves that its cases share.
+/// fields'. Those of an enum are a tag, the number of the case, and then the leaves that its cases share. A text is the
+/// address of its bytes, how many there are, and the address of the block they are in, which is 0 for constant ones.
 pub fn layouts(data: &[Data]) -> Result<Layouts, Diagnostic> {
     let mut layouts = Layouts(vec![None; data.len()]);
     for index in 0..data.len() {
@@ -24,16 +25,32 @@ pub struct Layouts(Vec<Option<Vec<Fields>>>);
 type Fields = Vec<Vec<ValType>>;
 
 impl Layouts {
-    /// Every leaf is an `i32` so far, so the cases agree on each, and the longest has them all.
+    /// A leaf that cases share is as wide as the widest of theirs.
     pub fn leaves(&self, ty: Type) -> Vec<ValType> {
         match ty {
             Type::I32 | Type::Bool => vec![ValType::I32],
+            Type::Text => vec![ValType::I64; 3],
+            Type::Unit => vec![],
             Type::Data(id) => {
-                let cases = self.cases(id).iter().map(|fields| fields.concat());
-                let shared = cases.max_by_key(Vec::len).unwrap_or_default();
-                [self.tag(id), shared].concat()
+                let cases: Vec<_> = self
+                    .cases(id)
+                    .iter()
+                    .map(|fields| fields.concat())
+                    .collect();
+                let count = cases.iter().map(Vec::len).max().unwrap_or(0);
+                let widest =
+                    |index| match cases.iter().any(|it| it.get(index) == Some(&ValType::I64)) {
+                        true => ValType::I64,
+                        false => ValType::I32,
+                    };
+                [self.tag(id), (0..count).map(widest).collect()].concat()
             }
         }
+    }
+
+    /// The leaves of a case's fields as those fields have them, before the case shares them with others.
+    pub fn own(&self, id: DataId, case: usize) -> Vec<ValType> {
+        self.cases(id)[case].concat()
     }
 
     /// A type of one case needs none, as a struct is.
@@ -44,11 +61,9 @@ impl Layouts {
         }
     }
 
-    /// Which of a type's leaves are those of the field of this number in this case.
+    /// Which of the leaves of a case's fields are those of the field of this number.
     pub fn field(&self, id: DataId, case: usize, number: usize) -> Range<usize> {
-        let tag = [self.tag(id).len()];
-        let fields = self.cases(id)[case].iter().map(Vec::len);
-        ranges(tag.into_iter().chain(fields))[1 + number].clone()
+        ranges(self.cases(id)[case].iter().map(Vec::len))[number].clone()
     }
 
     fn cases(&self, id: DataId) -> &[Fields] {

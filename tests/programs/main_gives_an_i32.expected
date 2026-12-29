@@ -1,2 +1,0 @@
-tests/programs/main_gives_an_i32.volute:1:9: error[type-mismatch]: `main` gives an `i32`
-build exit 1

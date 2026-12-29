@@ -1,0 +1,2 @@
+Log := {level: i32};
+main () [log: Log] i32 := 0;

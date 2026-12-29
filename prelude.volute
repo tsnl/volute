@@ -1,0 +1,1 @@
+put := extern Fn (text: Text) [IO] unit from "host" "put";

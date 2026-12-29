@@ -1,0 +1,3 @@
+count (rounds: i32, counted: i32) [io: IO] i32 :=
+  if (rounds == 0) (put("done\n"); counted) else count(rounds - 1, counted + 1);
+main () [io: IO] i32 := count(10000000, 0) / 1000000;

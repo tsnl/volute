@@ -1,0 +1,2 @@
+tests/programs/a_program_does_not_define_a_name_of_the_prelude.volute:1:1: error[duplicate-name]: `put` is already defined
+build exit 1

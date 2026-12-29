@@ -1,0 +1,1 @@
+main () [io: IO] i32 := (kept := io; 0);

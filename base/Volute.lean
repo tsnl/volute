@@ -38,4 +38,32 @@ def shr (a b : Int32) : Int32 :=
     (Nat.shiftRight 2147483648 (Nat.mod (bits b) 32)))
 end i32
 
+/-! A span is a length and a function from the indices below it, and a text is the span of its bytes. -/
+
+def u64.lt (a b : UInt64) : Bool := Nat.blt a.toNat b.toNat
+
+structure Span (T : Type u) : Type u where
+  len : UInt64
+  get : (i : UInt64) → u64.lt i len = true → T
+
+/-- Bytes held as one number, the first byte lowest: how a text reaches the kernel. -/
+def Span.bytes (len : UInt64) (digits : Nat) : Span UInt8 :=
+  ⟨len, fun i _ => UInt8.ofNat (Nat.shiftRight digits (Nat.mul 8 i.toNat))⟩
+
+structure Text : Type where
+  utf8 : Span UInt8
+
+/-! A run of a program, which gives an `R` if it ends. It has no fields: one value, which says nothing of `R`'s. -/
+
+structure Run (R : Type) : Type
+
+/-- The run that ends at once with this value. -/
+def Run.done {R : Type} (_ : R) : Run R := Run.mk
+
+/-- The first run, then the rest, which is a function of what the first gave. -/
+def Run.bind {A R : Type} (_ : Run A) (_ : A → Run R) : Run R := Run.mk
+
+/-- What `main` is handed. Opaque, so that nothing but `main` has one to hand on. -/
+opaque IO : Type := Unit
+
 end Volute

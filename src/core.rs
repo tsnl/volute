@@ -14,7 +14,7 @@ impl Program {
     pub fn cases(&self, id: Id) -> &[Case] {
         match &self.definitions[id.0].what {
             What::Data { cases, .. } => cases,
-            What::Value { .. } => unreachable!("only a type has cases"),
+            _ => unreachable!("only a type has cases"),
         }
     }
 }
@@ -29,12 +29,19 @@ pub struct Definition {
 }
 
 pub enum What {
-    /// A function, if its type is `Fn`, or else a constant.
+    /// A function, if its type is `Fn`, or else a constant. One that gives a `Run` is a program.
     Value {
         ty: Term,
         value: Term,
         /// For a function that reaches itself, a value of the type that it gives.
         witness: Option<Term>,
+    },
+    /// A function that the host supplies, named by a module and a name in it.
+    Extern {
+        ty: Term,
+        witness: Term,
+        module: String,
+        name: String,
     },
     /// A struct has one case, of its own name, and an enum any number.
     Data { place: Place, cases: Vec<Case> },
@@ -60,6 +67,9 @@ pub enum Term {
     Builtin(Builtin),
     Number(i128, Builtin),
     Bool(bool),
+    Text(String),
+    /// The value of `unit`.
+    Unit,
     Operate(Operator, Vec<Term>),
     /// The type of a function: its parameters' types and its result's.
     Fn(Vec<Term>, Box<Term>),
@@ -72,6 +82,22 @@ pub enum Term {
         value: Box<Term>,
         body: Box<Term>,
     },
+    /// The type of a run of a program: what the program does until it gives a value of this type, if it ends.
+    Run(Box<Term>),
+    /// The run that does nothing and gives this value.
+    Done {
+        ty: Box<Term>,
+        value: Box<Term>,
+    },
+    /// Runs the step, and then the rest, which gives a `result`. Binds what the step gave, of type `ty`, in the rest.
+    Then {
+        ty: Box<Term>,
+        result: Box<Term>,
+        step: Box<Term>,
+        rest: Box<Term>,
+    },
+    /// Some run that gives a value of this type, of which nothing is said. It stands only as a witness.
+    SomeRun(Box<Term>),
     /// There is an arm for each case of the subject's type, in order, and it binds a variable for each field. A case
     /// without one takes `rest`, which binds nothing. `if`, `and` and `or` are matches on a `bool`, whose cases are
     /// `false` and `true`: there an arm binds one variable, which is erased, the fact that the subject is that case.
@@ -93,6 +119,10 @@ pub enum Term {
 pub enum Builtin {
     I32,
     Bool,
+    Text,
+    Unit,
+    /// The type of the handler that `main` is given, and that every act on the world asks for.
+    Io,
 }
 
 /// An index into the rows of `primitives`.
