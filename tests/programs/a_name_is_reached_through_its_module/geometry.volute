@@ -1,0 +1,2 @@
+Size := {width: i32, height: i32};
+area (size: Size) i32 := size.width * size.height;

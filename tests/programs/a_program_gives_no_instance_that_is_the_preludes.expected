@@ -1,2 +1,2 @@
-tests/programs/a_program_gives_no_instance_that_is_the_preludes.volute:1:16: error[foreign-impl]: `Add(bool, bool, bool)` is the prelude's to give, since its class is, and the types it is for
+tests/programs/a_program_gives_no_instance_that_is_the_preludes.volute:1:16: error[foreign-impl]: an `impl` of `Add(bool, bool, bool)` belongs in the module of its class or of a type that it takes
 build exit 1

@@ -1,11 +1,10 @@
 use std::env;
 use std::error::Error;
-use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 use std::thread;
 
-use volute::{elab, emit, kernel, layout, lean, package, specialize, syntax, wasm};
+use volute::{elab, emit, kernel, layout, lean, modules, package, specialize, syntax, wasm};
 
 const USAGE: &str = "usage: volute parse FILE\n       volute build FILE DIRECTORY";
 
@@ -41,16 +40,16 @@ fn run(arguments: &[String]) -> Result<(), Box<dyn Error>> {
 }
 
 fn parse(path: &Path) -> Result<(), Box<dyn Error>> {
-    let text = read(path)?;
-    let source = syntax::parse(path, &text)?;
+    let text = modules::text_of_file(path)?;
+    let source = syntax::parse(modules::GIVEN, path, &text)?;
     println!("{}", source.tree.root_node().to_sexp());
     Ok(())
 }
 
 fn build(path: &Path, directory: &Path) -> Result<(), Box<dyn Error>> {
-    let text = read(path)?;
-    let source = syntax::parse(path, &text)?;
-    let program = elab::elaborate(&source)?;
+    let text = modules::text_of_file(path)?;
+    let modules = modules::read(path, &text)?;
+    let program = elab::elaborate(&modules)?;
     let export = lean::export(&program);
     package::write_export(directory, &export)?;
     kernel::check(&export)?;
@@ -59,8 +58,4 @@ fn build(path: &Path, directory: &Path) -> Result<(), Box<dyn Error>> {
     let module = emit::emit(&lowered, &layouts);
     package::write(directory, &wasm::encode(&module))?;
     Ok(())
-}
-
-fn read(path: &Path) -> Result<String, String> {
-    fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))
 }

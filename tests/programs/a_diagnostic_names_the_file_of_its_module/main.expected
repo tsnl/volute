@@ -1,0 +1,2 @@
+tests/programs/a_diagnostic_names_the_file_of_its_module/numbers.volute:2:17: error[type-mismatch]: `true` is not of type `i32`
+build exit 1

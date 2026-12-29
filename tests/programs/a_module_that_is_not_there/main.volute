@@ -1,0 +1,3 @@
+import { there }
+
+main () i32 := there.one;

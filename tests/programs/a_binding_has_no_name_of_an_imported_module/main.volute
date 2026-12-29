@@ -1,0 +1,4 @@
+import { side }
+
+side := 1;
+main () i32 := side;

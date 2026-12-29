@@ -1,0 +1,2 @@
+Shape := {side: i32};
+made := Shape {side := 1};

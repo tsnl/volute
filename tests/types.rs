@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use volute::ir::Program;
-use volute::{elab, specialize, syntax};
+use volute::{elab, modules, specialize};
 
 #[test]
 fn a_type_is_there_once_for_each_choice_of_its_arguments() {
@@ -53,6 +53,6 @@ fn an_operator_on_numbers_is_an_instruction_and_no_function() {
 }
 
 fn specialized(program: &str) -> Program {
-    let source = syntax::parse(Path::new("main.volute"), program).unwrap();
-    specialize::specialize(&elab::elaborate(&source).unwrap()).unwrap()
+    let modules = modules::read(Path::new("main.volute"), program).unwrap();
+    specialize::specialize(&elab::elaborate(&modules).unwrap()).unwrap()
 }

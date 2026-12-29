@@ -4,7 +4,7 @@ use std::path::Path;
 use std::thread;
 
 use volute::primitives::PRIMITIVES;
-use volute::{elab, kernel, lean, syntax};
+use volute::{elab, kernel, lean, modules};
 
 /// Where a row gives something else than the constant of the base, the compiler proves what the kernel refuses.
 #[test]
@@ -254,8 +254,8 @@ fn export_of(program: &str) -> Result<String, &'static str> {
     let program = program.to_string();
     let compiler = thread::Builder::new().stack_size(1 << 30);
     let exported = compiler.spawn(move || {
-        let source = syntax::parse(Path::new("main.volute"), &program).unwrap();
-        let elaborated = elab::elaborate(&source);
+        let modules = modules::read(Path::new("main.volute"), &program).unwrap();
+        let elaborated = elab::elaborate(&modules);
         elaborated.map(|it| lean::export(&it)).map_err(|it| it.id)
     });
     exported.unwrap().join().unwrap()

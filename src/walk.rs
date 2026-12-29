@@ -11,7 +11,7 @@ use crate::primitives::PRIMITIVES;
 use crate::report::Diagnostic;
 use crate::scope::{Form, Learned, Operand, Typed, Variable};
 use crate::signature::{Signature, bound_types};
-use crate::syntax::{field, fields, kind, unparenthesised};
+use crate::syntax::{field, fields, kind, path, unparenthesised};
 use crate::value::Value;
 
 //
@@ -20,13 +20,6 @@ use crate::value::Value;
 //
 
 impl<'s> Elaborator<'s> {
-    /// The definition of the name that this node is.
-    fn global(&mut self, node: Node<'s>) -> Result<Id, Diagnostic> {
-        let id = self.known.named(self.known.source.text_of(node)).unwrap();
-        self.reach(id, node)?;
-        Ok(id)
-    }
-
     /// A group is complete when its first member is.
     pub fn define(&mut self, id: Id) -> Result<(), Diagnostic> {
         self.read_facts(id)?;
@@ -37,11 +30,8 @@ impl<'s> Elaborator<'s> {
         let what = self.apart(id, |inner| inner.what(id))?;
         let Binding { source, node } = self.known.bindings[id.0];
         self.known.definitions[id.0] = Some(Definition {
-            module: match self.known.is_of_the_prelude(id) {
-                true => "prelude",
-                false => "user",
-            },
-            name: self.known.name_of(id).to_string(),
+            module: source.module.clone(),
+            name: source.text_of(field(node, "name")).to_string(),
             place: source.place(field(node, "name")),
             what,
         });
@@ -358,7 +348,7 @@ impl<'s> Elaborator<'s> {
                 Term::Text(self.known.source.text_in(node)?),
                 Value::Builtin(Builtin::Text),
             ),
-            kind::NAME => self.name(node, expected)?,
+            _ if self.is_name(node) => self.name(node, &path(node), expected)?,
             kind::FN => (self.function_type(node)?, Value::Type),
             kind::FIELD_FUNCTION => self.function_field(node, expected)?,
             kind::UNARY => self.unary(node, expected)?,
@@ -368,7 +358,7 @@ impl<'s> Elaborator<'s> {
             }
             kind::CALL if self.known.has_step(node) => self.call(node, expected)?,
             kind::CALL => self.under([], |inner| inner.call(node, expected))?,
-            kind::FIELD if self.data_at(field(node, "receiver")).is_some() => {
+            kind::FIELD if self.data_at(&path(field(node, "receiver"))).is_some() => {
                 let made = self.made(node, expected)?;
                 self.construct(node, made, Form::Value)?
             }
@@ -385,7 +375,8 @@ impl<'s> Elaborator<'s> {
             }
             _ => return Err(self.known.source.not_yet(node)),
         };
-        if ty == Value::Type && ![kind::NAME, kind::CALL, kind::FN].contains(&node.kind()) {
+        let may_be_a_type = self.is_name(node) || [kind::CALL, kind::FN].contains(&node.kind());
+        if ty == Value::Type && !may_be_a_type {
             return Err(self.known.source.not_yet(node));
         }
         if !is_known_there {
@@ -427,8 +418,15 @@ impl<'s> Elaborator<'s> {
         }
     }
 
-    fn name(&mut self, node: Node<'s>, expected: Option<&Value>) -> Result<Typed, Diagnostic> {
-        let name = self.known.source.text_of(node);
+    /// `path` is the names of the node, or of a part of it.
+    fn name(
+        &mut self,
+        node: Node<'s>,
+        path: &[Node<'s>],
+        expected: Option<&Value>,
+    ) -> Result<Typed, Diagnostic> {
+        let source = self.known.source;
+        let name = source.text_of(path[0]);
         match self.scope.local(name) {
             Some((_, Value::Builtin(Builtin::Io))) => {
                 let message = format!("`{name}` is a handler, which is handed on unwritten");
@@ -443,7 +441,8 @@ impl<'s> Elaborator<'s> {
             Some(local) => return Ok(local),
             None => {}
         }
-        match (self.known.named(name), builtin_type(name)) {
+        let builtin = builtin_type(name).filter(|_| self.known.is_free(source, name));
+        match (self.known.named(source, path), builtin) {
             (Some(id), _) if function_type(self.known.binding(id)).is_some() => {
                 match expected.map(|it| self.unknowns.solved(it)) {
                     Some(ty @ Value::Fn(..)) => self.passed_on(node, id, ty),
@@ -460,17 +459,18 @@ impl<'s> Elaborator<'s> {
                 Ok((found, self.unknowns.solved(&ty)))
             }
             (Some(id), _) if self.known.data(id).is_some() => {
-                Ok((Term::Global(self.global(node)?), Value::Type))
+                self.reach(id, node)?;
+                Ok((Term::Global(id), Value::Type))
             }
-            (Some(_), _) => {
-                let id = self.global(node)?;
+            (Some(id), _) => {
+                self.reach(id, node)?;
                 let What::Value { ty, .. } = self.known.what(id) else {
                     unreachable!("a constant is a value")
                 };
                 Ok((Term::Global(id), evaluate(&self.known, ty, &bound(&[]))))
             }
             (None, Some(builtin)) => Ok((Term::Builtin(builtin), Value::Type)),
-            (None, None) => Err(self.known.unknown_name(node)),
+            (None, None) => Err(self.known.unknown_name(path)),
         }
     }
 
@@ -588,10 +588,9 @@ impl<'s> Elaborator<'s> {
     /// right.
     fn call(&mut self, node: Node<'s>, expected: Option<&Value>) -> Result<Typed, Diagnostic> {
         let function = field(node, "function");
-        let name = self.known.source.text_of(function);
-        let named = self.known.named(name);
-        let signature = named.and_then(|id| self.known.signature(id)).cloned();
-        let Some(signature) = signature.filter(|_| self.scope.local(name).is_none()) else {
+        let named = self.named(&path(function));
+        let signed = named.and_then(|id| Some((id, self.known.signature(id)?.clone())));
+        let Some((id, signature)) = signed else {
             return self.call_field(node, expected);
         };
         let io = Value::Builtin(Builtin::Io);
@@ -621,7 +620,7 @@ impl<'s> Elaborator<'s> {
         });
         let written: Vec<Written> = written.collect();
         let mut given = self.given(&written, false)?;
-        let id = self.global(function)?;
+        self.reach(id, function)?;
         let given = |inner: &mut Self, number| inner.placed(node, given.remove(&number).unwrap());
         Ok((self.applied(node, id, &signature, &types, given)?, result))
     }
@@ -634,7 +633,8 @@ impl<'s> Elaborator<'s> {
     ) -> Result<Typed, Diagnostic> {
         let function = field(node, "function");
         let receiver = function.child_by_field_name("receiver");
-        let callee = match receiver.is_some_and(|it| self.data_at(it).is_none()) {
+        let is_read = receiver.is_some_and(|it| self.data_at(&path(it)).is_none());
+        let callee = match is_read && !self.is_name(function) {
             true => self.read(function)?,
             false => self.infer(function)?,
         };
@@ -853,22 +853,25 @@ impl<'s> Elaborator<'s> {
     ) -> Result<(Value, usize), Diagnostic> {
         let named = node.child_by_field_name("type").unwrap_or(node);
         let (of, wanted) = match named.child_by_field_name("receiver") {
-            Some(receiver) => (receiver, kind::ENUM),
-            None => (named, kind::STRUCT),
+            Some(receiver) if !self.is_name(named) => (receiver, kind::ENUM),
+            _ => (named, kind::STRUCT),
         };
-        let Some(id) = self.data_at(of) else {
+        let Some(id) = self.data_at(&path(of)) else {
             let typed = self.infer(of)?;
             return Err(self.second_name(named, of, wanted, typed));
         };
-        let unapplied = Value::Data(self.global(of)?, vec![]);
+        self.reach(id, of)?;
+        let unapplied = Value::Data(id, vec![]);
         let _ = self.known.data_of(&unapplied, wanted, of)?;
         let signature = self.known.signature(id);
         let parameters = signature.iter().flat_map(|it| &it.parameters);
         let arguments = parameters.map(|(it, _)| self.unknowns.add(it.name, node));
         let ty = Value::Data(id, arguments.collect());
         let ty = self.expect(node, expected, &ty)?;
-        let case = named.child_by_field_name("member");
-        let case = case.map_or(Ok(0), |case| self.known.case(id, case))?;
+        let case = match wanted {
+            kind::ENUM => self.known.case(id, field(named, "member"))?,
+            _ => 0,
+        };
         Ok((ty, case))
     }
 
@@ -912,9 +915,9 @@ impl<'s> Elaborator<'s> {
 
     fn read(&mut self, node: Node<'s>) -> Result<Typed, Diagnostic> {
         let receiver = field(node, "receiver");
-        let (subject, ty) = match receiver.kind() {
-            kind::NAME => self.name(receiver, None)?,
-            _ => self.infer(receiver)?,
+        let (subject, ty) = match self.is_name(receiver) {
+            true => self.name(receiver, &path(receiver), None)?,
+            false => self.infer(receiver)?,
         };
         if ty == Value::Type {
             return Err(self.second_name(node, receiver, kind::ENUM, (subject, ty)));
@@ -983,21 +986,16 @@ impl<'s> Elaborator<'s> {
     }
 
     fn case_of_pattern(&mut self, pattern: Node<'s>, subject: &Value) -> Result<usize, Diagnostic> {
-        let path = field(pattern, "case");
-        let mut cursor = path.walk();
-        let names = path.named_children(&mut cursor);
-        // A comment is a named child too.
-        let names: Vec<Node> = names.filter(|child| !child.is_extra()).collect();
-        let [of, case] = names[..] else {
-            return Err(self.known.source.not_yet(path));
-        };
+        let node = field(pattern, "case");
+        let path = path(node);
+        let (case, of) = path.split_last().unwrap();
         let (id, _) = subject.data();
         match self.data_at(of) {
-            Some(named) if named == id => self.known.case(id, case),
-            Some(_) => Err(self.known.mismatch(path, subject)),
+            Some(named) if named == id => self.known.case(id, *case),
+            Some(_) => Err(self.known.mismatch(node, subject)),
             None => {
-                let typed = self.name(of, None)?;
-                Err(self.second_name(path, of, kind::ENUM, typed))
+                let typed = self.name(node, of, None)?;
+                Err(self.second_name(node, of[of.len() - 1], kind::ENUM, typed))
             }
         }
     }

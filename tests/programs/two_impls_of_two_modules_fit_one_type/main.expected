@@ -1,0 +1,2 @@
+tests/programs/two_impls_of_two_modules_fit_one_type/main.volute:5:16: error[overlapping-impls]: each of `sizes.size_any` and `size_box` gives `sizes.Size(Box(points.Point))`
+build exit 1

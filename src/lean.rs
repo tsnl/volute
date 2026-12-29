@@ -51,7 +51,8 @@ pub fn main_gives(program: &str, result: i32) -> String {
 // Core as kernel terms. A binder of core is one binder there, so an index stays as it is
 //
 
-/// The base uses the name of neither module.
+/// A module's name is a single part of it, as `user/geo/shapes` is, so nothing of one module is ever under a name of
+/// another. No name of the base begins with such a part.
 fn kernel_name(Definition { module, name, .. }: &Definition) -> String {
     format!("{module}.{name}")
 }

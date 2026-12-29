@@ -1,0 +1,3 @@
+import { a }
+
+main () i32 := a.one;

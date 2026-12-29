@@ -1,0 +1,3 @@
+import { log }
+
+main () [io: IO] unit := (first := log.line("one"); second := log.line("two"); if (first and !second) put("three\n") else ());

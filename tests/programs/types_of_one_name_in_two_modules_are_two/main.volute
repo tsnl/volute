@@ -1,0 +1,3 @@
+import { left, right }
+
+main () i32 := left.side({side := 1}) + left.side(right.made);

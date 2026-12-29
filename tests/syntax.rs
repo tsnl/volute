@@ -47,5 +47,5 @@ fn zed_highlights_name_nodes_of_the_grammar() {
 }
 
 fn parse(text: &str) -> Result<(), Diagnostic> {
-    syntax::parse(Path::new("test.volute"), text).map(|_| ())
+    syntax::parse("user", Path::new("test.volute"), text).map(|_| ())
 }

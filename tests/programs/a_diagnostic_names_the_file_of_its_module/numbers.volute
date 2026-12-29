@@ -1,0 +1,2 @@
+# A line.
+wrong () i32 := true;

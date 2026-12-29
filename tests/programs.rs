@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use volute::core::{Builtin, Term, What};
-use volute::{elab, kernel, syntax};
+use volute::{elab, kernel, modules};
 
 /// `BLESS=1 cargo test` writes the transcripts instead of comparing them.
 #[test]
@@ -25,7 +25,12 @@ fn every_program_has_the_transcript_beside_it() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// A directory that has a `main.volute` is one program, and the other files there are its modules.
 fn programs(directory: &Path) -> Vec<PathBuf> {
+    let main = directory.join("main.volute");
+    if main.exists() {
+        return vec![main];
+    }
     let entries = fs::read_dir(directory).unwrap();
     let paths = entries.map(|entry| entry.unwrap().path());
     paths
@@ -88,7 +93,7 @@ fn transcript(source: &Path) -> String {
 
 fn reason_not_to_compare(source: &Path, export: &str) -> Option<&'static str> {
     let text = fs::read_to_string(source).unwrap();
-    let program = elab::elaborate(&syntax::parse(source, &text).unwrap()).unwrap();
+    let program = elab::elaborate(&modules::read(source, &text).unwrap()).unwrap();
     let What::Value {
         ty: Term::Fn(handlers, result),
         ..
@@ -109,7 +114,7 @@ fn reason_not_to_compare(source: &Path, export: &str) -> Option<&'static str> {
 /// mentions an opaque constant of the program's, itself or through others.
 fn main_reaches_an_opaque_constant(export: &str) -> bool {
     let (mut names, mut terms) = (HashSet::new(), HashSet::new());
-    let mut main = None;
+    let (mut given, mut main) = (Value::Null, None);
     for line in export.lines() {
         let line: Value = serde_json::from_str(line).unwrap();
         let mentions = |node: &Value| {
@@ -117,7 +122,9 @@ fn main_reaches_an_opaque_constant(export: &str) -> bool {
             names.contains(&node["name"]) || parts.any(|part| terms.contains(&node[*part]))
         };
         let mut nodes = ["const", "app", "lam", "forallE", "letE", "proj"].iter();
-        if line["str"]["str"] == "main" {
+        if line["str"] == json!({"pre": 0, "str": modules::GIVEN}) {
+            given = line["in"].clone();
+        } else if line["str"] == json!({"pre": given, "str": "main"}) {
             main = Some(line["in"].clone());
         } else if line["opaque"].is_object() {
             names.insert(line["opaque"]["name"].clone());

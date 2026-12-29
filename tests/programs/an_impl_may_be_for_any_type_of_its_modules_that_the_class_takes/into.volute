@@ -1,0 +1,2 @@
+Join (A: Type, B: Type, C: Type) Type := {join: Fn (A, B) C};
+joined (a: A, b: B, by: Join(A, B, C)) {A: Type, B: Type, C: Type} C := by.join(a, b);

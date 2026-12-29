@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use volute::{elab, kernel, lean, syntax};
+use volute::{elab, kernel, lean, modules};
 
 /// A function that calls itself is opaque to the kernel, so what it gives is a number the kernel does not know. Asked
 /// to compute with one, the kernel says no at once. Before the base's operators waited for their operands, it
@@ -24,7 +24,7 @@ fn the_kernel_refuses_to_compute_with_a_number_it_does_not_know() {
 fn refuses(test: &str) {
     let unknown = "unknown (n: i32) i32 := if (n == 0) 0 else unknown(n - 1);";
     let program = format!("{unknown} main () i32 := if ({test}) 1 else 0;");
-    let source = syntax::parse(Path::new("main.volute"), &program).unwrap();
-    let export = lean::export(&elab::elaborate(&source).unwrap());
+    let modules = modules::read(Path::new("main.volute"), &program).unwrap();
+    let export = lean::export(&elab::elaborate(&modules).unwrap());
     assert!(kernel::agrees(&export, 1).is_err(), "{test}");
 }

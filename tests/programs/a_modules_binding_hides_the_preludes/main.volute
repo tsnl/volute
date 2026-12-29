@@ -1,0 +1,4 @@
+import { quiet }
+
+# `put` is the prelude's here, and the module's own in the module.
+main () [io: IO] unit := (put("heard\n"); if (quiet.is_silent()) put("silent\n") else put("loud\n"););

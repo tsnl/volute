@@ -1,0 +1,3 @@
+Shape := {side: i32};
+square (side: i32) Shape := {side := side};
+area (it: Shape) i32 := it.side * it.side;

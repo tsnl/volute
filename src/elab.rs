@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use tree_sitter::Node;
 
 use crate::core::{Builtin, Id, Program, Term};
@@ -8,17 +6,16 @@ use crate::known::{Binding, Known, function_type};
 use crate::report::Diagnostic;
 use crate::scope::Scope;
 use crate::signature::{self, Pack, Parameter, Signature};
-use crate::syntax::{self, Source, field, kind};
+use crate::syntax::{Source, field, kind};
 use crate::value::Value;
 
 //
 // Public API
 //
 
-/// The program's definitions come after the prelude's.
-pub fn elaborate(source: &Source) -> Result<Program, Diagnostic> {
-    let prelude = syntax::parse(Path::new("prelude.volute"), PRELUDE)?;
-    let known = Known::before_any(&prelude, source)?;
+/// The definitions of all the modules, of which the last is the program's own.
+pub fn elaborate(modules: &[Source]) -> Result<Program, Diagnostic> {
+    let known = Known::before_any(modules)?;
     let mut elaborator = Elaborator::new(known, Elaborator::define, Elaborator::read_facts);
     elaborator.read_signatures()?;
     for index in 0..elaborator.known.bindings.len() {
@@ -32,8 +29,6 @@ pub fn elaborate(source: &Source) -> Result<Program, Diagnostic> {
         groups: elaborator.groups,
     })
 }
-
-const PRELUDE: &str = include_str!("../prelude.volute");
 
 //
 // Signatures: what a call needs to know of a function, known before any body is elaborated
@@ -155,11 +150,12 @@ impl<'s> Elaborator<'s> {
     }
 
     fn handler_type(&mut self, node: Node<'s>) -> Result<Value, Diagnostic> {
-        match self.known.source.text_of(node) {
-            "IO" if self.known.named("IO").is_none() => Ok(Value::Builtin(Builtin::Io)),
+        let source = self.known.source;
+        match source.text_of(node) {
+            "IO" if self.known.is_free(source, "IO") => Ok(Value::Builtin(Builtin::Io)),
             _ => {
                 let _ = self.ty(node)?;
-                Err(self.known.source.not_yet(node))
+                Err(source.not_yet(node))
             }
         }
     }

@@ -1,0 +1,3 @@
+import { side }
+
+main () [io: IO] unit := side.put("text");

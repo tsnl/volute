@@ -1,0 +1,3 @@
+import { geo.nowhere }
+
+one := 1;

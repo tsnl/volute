@@ -1,0 +1,2 @@
+limit := 45;
+below (i: i32) {_: i < limit} i32 := limit - i;

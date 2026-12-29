@@ -1,0 +1,2 @@
+tests/programs/a_binding_has_no_name_of_an_imported_module/main.volute:3:1: error[duplicate-name]: `side` is already defined
+build exit 1

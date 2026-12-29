@@ -3,7 +3,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use volute::kernel::{self, Refusal};
-use volute::{elab, lean, syntax};
+use volute::{elab, lean, modules};
 
 #[test]
 fn refuses_main_at_a_type_that_its_value_does_not_have() {
@@ -306,8 +306,8 @@ fn with_argument_for_another(lines: &[Value], argument: &Value, other: &Value) -
 }
 
 fn export_of(program: &str) -> String {
-    let source = syntax::parse(Path::new("main.volute"), program).unwrap();
-    lean::export(&elab::elaborate(&source).unwrap())
+    let modules = modules::read(Path::new("main.volute"), program).unwrap();
+    lean::export(&elab::elaborate(&modules).unwrap())
 }
 
 fn parsed(lines: &str) -> Vec<Value> {

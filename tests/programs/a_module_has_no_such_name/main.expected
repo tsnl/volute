@@ -1,0 +1,2 @@
+tests/programs/a_module_has_no_such_name/main.volute:3:21: error[unknown-name]: nothing in `side` is named `two`
+build exit 1

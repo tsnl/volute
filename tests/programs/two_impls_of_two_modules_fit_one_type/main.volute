@@ -1,0 +1,5 @@
+import { sizes, points }
+
+impl size_box: sizes.Size(Box(points.Point)) := {size (it) := 1};
+Box (T: Type) Type := {value: T};
+main () i32 := sizes.size_of(Box {value := points.Point {x := 1}});

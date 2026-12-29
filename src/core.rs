@@ -12,7 +12,8 @@ pub struct Program {
 
 /// Where a definition is found: a program, or as much of one as is elaborated.
 pub trait Definitions {
-    fn name(&self, id: Id) -> &str;
+    /// As messages write it.
+    fn name(&self, id: Id) -> String;
 
     fn what(&self, id: Id) -> &What;
 
@@ -50,8 +51,8 @@ pub trait Definitions {
 }
 
 impl Definitions for Program {
-    fn name(&self, id: Id) -> &str {
-        &self.definitions[id.0].name
+    fn name(&self, id: Id) -> String {
+        self.definitions[id.0].name.clone()
     }
 
     fn what(&self, id: Id) -> &What {
@@ -65,8 +66,8 @@ impl Definitions for Program {
 pub struct Id(pub usize);
 
 pub struct Definition {
-    /// `user`, or `prelude`. A program may use a name of the prelude's for something of its own.
-    pub module: &'static str,
+    /// A program may use a name of the prelude's, or of another module's, for something of its own.
+    pub module: String,
     pub name: String,
     pub place: Place,
     pub what: What,

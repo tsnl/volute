@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use tree_sitter::{Language, Node, Parser, Tree, ffi::TSLanguage};
 
@@ -8,26 +8,37 @@ use crate::report::{Diagnostic, Place};
 // Public API
 //
 
-pub struct Source<'s> {
-    pub path: &'s Path,
-    pub text: &'s str,
+pub struct Source {
+    /// What the kernel calls the module that this is.
+    pub module: String,
+    pub path: PathBuf,
+    pub text: String,
     pub tree: Tree,
 }
 
-pub fn parse<'s>(path: &'s Path, text: &'s str) -> Result<Source<'s>, Diagnostic> {
+pub fn parse(module: &str, path: &Path, text: &str) -> Result<Source, Diagnostic> {
     let mut parser = Parser::new();
     parser.set_language(&language()).unwrap();
     let tree = parser.parse(text, None).unwrap();
-    let source = Source { path, text, tree };
+    let source = Source {
+        module: module.to_string(),
+        path: path.to_path_buf(),
+        text: text.to_string(),
+        tree,
+    };
     match first_error(source.tree.root_node()) {
         Some(node) => Err(source.report("syntax-error", node, "this does not parse".to_string())),
         None => Ok(source),
     }
 }
 
-impl<'s> Source<'s> {
-    pub fn text_of(&self, node: Node) -> &'s str {
+impl Source {
+    pub fn text_of(&self, node: Node) -> &str {
         &self.text[node.byte_range()]
+    }
+
+    pub fn texts_of(&self, path: &[Node]) -> Vec<&str> {
+        path.iter().map(|name| self.text_of(*name)).collect()
     }
 
     /// The text that a literal says, which stands between its quotes.
@@ -67,7 +78,7 @@ impl<'s> Source<'s> {
         let start = node.start_position();
         let line_start = node.start_byte() - start.column;
         Place {
-            path: self.path.to_path_buf(),
+            path: self.path.clone(),
             line: start.row + 1,
             column: self.text[line_start..node.start_byte()].chars().count() + 1,
         }
@@ -81,6 +92,24 @@ pub fn field<'t>(node: Node<'t>, name: &str) -> Node<'t> {
 pub fn fields<'t>(node: Node<'t>, name: &str) -> Vec<Node<'t>> {
     node.children_by_field_name(name, &mut node.walk())
         .collect()
+}
+
+/// The names of `shapes.Shape.Circle`, or none if this is anything but names.
+pub fn path(node: Node) -> Vec<Node> {
+    match node.kind() {
+        kind::NAME => vec![node],
+        kind::FIELD => match path(field(node, "receiver")) {
+            path if path.is_empty() => path,
+            path => [path, vec![field(node, "member")]].concat(),
+        },
+        // A comment is a named child too.
+        kind::PATH | kind::MODULE_PATH => {
+            let mut parts = node.walk();
+            let names = node.named_children(&mut parts);
+            names.filter(|child| !child.is_extra()).collect()
+        }
+        _ => vec![],
+    }
 }
 
 /// What stands in these parentheses, if they hold an expression and bind nothing.
@@ -127,6 +156,8 @@ kinds! {
     BINARY = "binary_expr",
     IF = "if_expr",
     MATCH = "match_expr",
+    PATH = "path",
+    MODULE_PATH = "module_path",
     REST = "hole",
     BLOCK = "block_expr",
     CALL = "call_expr",

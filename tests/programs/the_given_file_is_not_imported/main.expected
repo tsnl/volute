@@ -1,0 +1,2 @@
+tests/programs/the_given_file_is_not_imported/helper.volute:1:10: error[import-cycle]: `main.volute` imports `helper.volute`, which imports `main.volute`
+build exit 1

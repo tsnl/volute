@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use volute::ir::{Body, FunctionId, Statement, Value};
-use volute::{elab, specialize, syntax};
+use volute::{elab, modules, specialize};
 
 #[test]
 fn a_comparison_computes_its_left_side_first() {
@@ -18,8 +18,8 @@ fn a_comparison_computes_its_left_side_first() {
 
 /// The number that each function called gives, in the order of the calls.
 fn calls_of_main(program: &str) -> Vec<u64> {
-    let source = syntax::parse(Path::new("main.volute"), program).unwrap();
-    let program = specialize::specialize(&elab::elaborate(&source).unwrap()).unwrap();
+    let modules = modules::read(Path::new("main.volute"), program).unwrap();
+    let program = specialize::specialize(&elab::elaborate(&modules).unwrap()).unwrap();
     let block = |function: FunctionId| match &program.functions[function.0].body {
         Body::Block(block) => block,
         Body::Host { .. } => panic!("the function is the program's"),

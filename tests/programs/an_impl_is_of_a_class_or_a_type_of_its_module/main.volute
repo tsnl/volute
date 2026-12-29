@@ -1,0 +1,4 @@
+import { sizes, points }
+
+impl size_point: sizes.Size(points.Point) := {size (it) := it.x};
+main () i32 := 0;
