@@ -1,0 +1,189 @@
+# SPIKE: packages/graph_vulkan/textures.volute's samples at a level, of a heap of texels on WebGPU.
+import {
+  shader
+  shader { Rep, State, Invocation, Subgroups, Shader, Address, Scope, Compute }
+  shader { field, bitcast, store, writable, unpacked, sampled_at }
+  shader.schedule
+  shader.wgsl
+  std.math
+  std.result
+  std.span
+  std.text
+}
+
+#
+# A heap of texels
+#
+# A class of format: its pages are one binding.
+Class = struct { index: u32, side: u32, bytes: u32 };
+
+bc1_srgb = Class { index = 0, side = 4, bytes = 8 };
+
+rgba8 = Class { index = 1, side = 1, bytes = 4 };
+
+Picture = struct { class: Class, width: u32, height: u32, levels: Span(Span(u8)), wrap_s: u32, wrap_t: u32 };
+
+repeat = the(u32, 0);
+
+mirror = the(u32, 1);
+
+clamp = the(u32, 2);
+
+# Where a level of a picture is, in texels of a page.
+Tile = struct { class: Class, x: u32, y: u32, page: u32, width: u32, height: u32, texels: Span(u8) };
+
+# Where the next tile of a class goes: along a shelf as high as the highest on it.
+Cursor = struct { x: u32, y: u32, shelf: u32, page: u32 };
+
+Packed = struct { cursors: Arr(Cursor, 2), tiles: Span(Tile) };
+
+page_side = the(u32, 16);
+
+whole (class: Class, extent: u32) u32 = (extent + class.side - 1) / class.side * class.side;
+
+packed (so_far: Packed, class: Class, width: u32, height: u32, texels: Span(u8)) Packed = (
+  across = whole(class, width);
+  down = whole(class, height);
+  last = so_far.cursors[usize(class.index)];
+  shelf = if (last.x + across > page_side) Cursor { x = 0, y = last.y + last.shelf, shelf = 0, page = last.page } else last;
+  at = if (shelf.y + down > page_side) Cursor { x = 0, y = 0, shelf = 0, page = shelf.page + 1 } else shelf;
+  next = Cursor { x = at.x + across, y = at.y, shelf = math.max(at.shelf, down), page = at.page };
+  Packed {
+    cursors = if (class.index == 0) [next, so_far.cursors[1]] else [so_far.cursors[0], next],
+    tiles = span.appended(so_far.tiles, span.only(Tile { class = class, x = at.x, y = at.y, page = at.page, width = width, height = height, texels = texels })),
+  }
+);
+
+# The tiles of every level of `pictures`, in order.
+tiles_of (pictures: Span(Picture)) Packed = (
+  start = Cursor { x = 0, y = 0, shelf = 0, page = 0 };
+  span.fold(
+    pictures,
+    Packed { cursors = [start, start], tiles = span.empty() },
+    lambda (so_far: Packed, it: Picture) => span.fold(
+      span.build(span.len(it.levels), lambda (level: usize) => level),
+      so_far,
+      lambda (inner: Packed, level: usize) => packed(inner, it.class, math.max(it.width >> u32(level), 1), math.max(it.height >> u32(level), 1), it.levels[level]),
+    ),
+  )
+);
+
+# The table: how many pictures there are; for each its first level's place in
+# the table, how many it has, and its class and wraps; and for each level its
+# corner, page and extent.
+table_of (pictures: Span(Picture), tiles: Span(Tile)) Span(u32) = (
+  count = u32(span.len(pictures));
+  levels_before = lambda (index: usize) u32 => span.fold(span.subspan(pictures, 0, index), the(u32, 0), lambda (so_far: u32, it: Picture) => so_far + u32(span.len(it.levels)));
+  heads = span.build(
+    span.len(pictures),
+    lambda (index: usize) => (
+      it = pictures[index];
+      array.span([4 + 4 * count + 4 * levels_before(index), u32(span.len(it.levels)), it.class.index | it.wrap_s << 4 | it.wrap_t << 6, 0])
+    ),
+  );
+  places = span.map(tiles, lambda (it: Tile) => array.span([it.x | it.y << 16, it.page, it.width | it.height << 16, 0]));
+  flat(span.appended(span.only(array.span([count, 0, 0, 0])), span.appended(heads, places)))
+);
+
+gpu_open = extern Fn () {IO} Text from "gpu_open";
+
+gpu_run = extern Fn (code: Text, pushed: Span(u32), heap: Span(u32), groups: u32) {IO} Span(u32) from "gpu_run";
+
+gpu_table = extern Fn (words: Span(u32), side: u32, layers_bc1: u32, layers_rgba8: u32) {IO} unit from "gpu_table";
+
+gpu_tile = extern Fn (class: u32, x: u32, y: u32, page: u32, width: u32, height: u32, row_bytes: u32, texels: Span(u8)) {IO} unit from "gpu_tile";
+
+uploaded (pictures: Span(Picture)) {IO} unit = (
+  made = tiles_of(pictures);
+  gpu_table(table_of(pictures, made.tiles), page_side, made.cursors[0].page + 1, made.cursors[1].page + 1);
+  span.each(
+    made.tiles,
+    lambda (it: Tile) {IO} => (
+      across = whole(it.class, it.width);
+      gpu_tile(it.class.index, it.x, it.y, it.page, across, whole(it.class, it.height), across / it.class.side * it.class.bytes, it.texels)
+    ),
+  )
+);
+
+#
+# The test's pictures, and its samples
+#
+# One colour in BC1: two ends that are it, and every texel the first.
+solid (blocks: usize, color: Arr(u8, 3)) Span(u8) = (
+  packed_color = u16(color[0] >> 3) << 11 | u16(color[1] >> 2) << 5 | u16(color[2] >> 3);
+  span.build(8 * blocks, lambda (index: usize) => if (index % 8 >= 4) the(u8, 0) else if (index % 2 == 0) u8(packed_color & 255) else u8(packed_color >> 8))
+);
+
+levels () Picture = Picture {
+  class = bc1_srgb,
+  width = 8,
+  height = 8,
+  levels = array.span([solid(4, [the(u8, 255), 0, 0]), solid(1, [the(u8, 0), 255, 0]), solid(1, [the(u8, 0), 0, 255]), solid(1, [the(u8, 255), 255, 0])]),
+  wrap_s = repeat,
+  wrap_t = repeat,
+};
+
+bytes (wrap_s: u32, wrap_t: u32) Picture = Picture {
+  class = rgba8,
+  width = 2,
+  height = 2,
+  levels = span.only(array.span([the(u8, 10), 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160])),
+  wrap_s = wrap_s,
+  wrap_t = wrap_t,
+};
+
+Query = struct { what: Text, texture: u32, u: f32, v: f32, level: f32 };
+
+queries () Span(Query) = array.span(
+  [
+    Query { what = "level 0 of BC1", texture = 0, u = 0.5, v = 0.5, level = 0.0 },
+    Query { what = "level 1 of BC1", texture = 0, u = 0.5, v = 0.5, level = 1.0 },
+    Query { what = "level 2 of BC1", texture = 0, u = 0.5, v = 0.5, level = 2.0 },
+    Query { what = "level 3 of BC1", texture = 0, u = 0.5, v = 0.5, level = 3.0 },
+    Query { what = "BC1 past its last level", texture = 0, u = 0.3, v = 0.7, level = 9.0 },
+    Query { what = "the first texel", texture = 1, u = 0.25, v = 0.25, level = 0.0 },
+    Query { what = "the second texel", texture = 1, u = 0.75, v = 0.25, level = 0.0 },
+    Query { what = "the third texel", texture = 1, u = 0.25, v = 0.75, level = 0.0 },
+    Query { what = "the fourth texel", texture = 1, u = 0.75, v = 0.75, level = 0.0 },
+    Query { what = "repeated past the corner", texture = 1, u = 1.25, v = 1.25, level = 0.0 },
+    Query { what = "clamped across and mirrored down", texture = 2, u = 1.25, v = 1.25, level = 0.0 },
+    Query { what = "past the scene's textures", texture = 3, u = 0.5, v = 0.5, level = 0.0 },
+    Query { what = "the last of the set", texture = 4095, u = 0.5, v = 0.5, level = 0.0 },
+    Query { what = "past the set", texture = 5000, u = 0.5, v = 0.5, level = 0.0 },
+    Query { what = "the greatest index", texture = 4294967295, u = 0.5, v = 0.5, level = 0.0 },
+  ],
+);
+
+Asked = struct { texture: u32, uv: Arr(f32, 2), level: f32 };
+
+Asking = struct { colors: Address(f32), queries: Address(u32) };
+
+sampling () Shader = shader.compute(
+  Asking,
+  [the(u32, 64), 1],
+  Subgroups { size = 1 },
+  lambda (state: State, it: Rep(Invocation), given: Rep(Asking)) {Compute, Scope} => (
+    place = field(it, "index");
+    query = the(Rep(Asked), unpacked(field(given, "queries"), place / 4 * 4));
+    found = sampled_at(field(query, "texture"), field(query, "uv"), field(query, "level"));
+    store(state, writable(field(given, "colors")), place, found[place % 4])
+  ),
+);
+
+byte_of (word: u32) u32 = u32(math.f32_of_bits(word) * 255.0 + 0.5);
+
+flat (parts: Span(Span(u32))) Span(u32) = span.fold(parts, the(Span(u32), span.empty()), span.appended);
+
+main () {IO} = (
+  _ = gpu_open();
+  uploaded(array.span([levels(), bytes(repeat, repeat), bytes(clamp, mirror)]));
+  asked = queries();
+  count = span.len(asked);
+  words = flat(span.map(asked, lambda (it: Query) => array.span([it.texture, math.f32_bits(it.u), math.f32_bits(it.v), math.f32_bits(it.level)])));
+  code = wgsl.written(result.unwrap(schedule.scheduled(sampling())));
+  out = gpu_run(code, array.span([the(u32, 0), 0, u32(4 * count), 0, u32(4 * count), 0, u32(4 * count), 0]), span.appended(span.alloc(4 * count, the(u32, 0)), words), 1);
+  span.each(
+    span.build(count, lambda (index: usize) => index),
+    lambda (index: usize) {IO} => print(fmt("{}: {}\n", asked[index].what, text.joined(span.build(4, lambda (part: usize) => fmt("{}", byte_of(out[4 * index + part]))), " "))),
+  )
+);

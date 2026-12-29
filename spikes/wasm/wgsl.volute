@@ -1,0 +1,414 @@
+# SPIKE: a scheduled compute stage as WGSL. A buffer is a run of words of one
+# storage buffer, the heap, and its address is where its first word is there;
+# push constants are the 64 words of a uniform buffer.
+
+export { written }
+
+import {
+  shader { Value, Node, Op, Ty, Stage, look, carried_of }
+  shader.functions { Kind, Function }
+  shader.nodes { kind_of, shown_ty }
+  shader.schedule { Step, Scheduled }
+  std.hash
+  std.list
+  std.list { List }
+  std.map
+  std.map { Map }
+  std.option
+  std.span
+  std.text
+}
+
+#
+# Public API
+#
+# The WGSL module that runs `it` from its `main`.
+written (it: Scheduled) Text = (
+  size = match (it.stage) {
+    Stage.Compute { size } => size,
+    _ => trap(),
+  };
+  done = all_steps(Writer { lines = list.empty(Text), made = map.empty(), next = 0, width = size[0] }, it.steps);
+  text.joined(
+    span.appended(
+      span.appended(array.span([preamble, if (samples(it.steps)) heap_of_texels else ""]), declared(it.steps)),
+      span.appended(
+        array.span([fmt("@compute @workgroup_size({}, {}) fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wid: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>, @builtin(local_invocation_index) lidx: u32) {{", size[0], size[1])]),
+        span.appended(list.to_span(list.reversed(done.lines)), array.span(["}"])),
+      ),
+    ),
+    "\n",
+  )
+);
+
+preamble = "@group(0) @binding(0) var<storage, read_write> heap: array<u32>;\n@group(0) @binding(1) var<uniform> pushed: array<vec4<u32>, 16>;\nvar<private> opaque_zero: u32 = 0u;\nfn given(i: u32) -> u32 { return pushed[i / 4u][i % 4u]; }\nfn is_nan(x: f32) -> bool { return (bitcast<u32>(x) & 0x7fffffffu) > 0x7f800000u; }\nfn to_u32(x: f32) -> u32 { if (is_nan(x) || x <= 0.0) { return 0u; } if (x >= 4294967296.0) { return 4294967295u; } return u32(x); }\nfn to_i32(x: f32) -> i32 { if (is_nan(x)) { return 0; } if (x >= 2147483648.0) { return 2147483647; } if (x < -2147483648.0) { return bitcast<i32>(2147483648u); } return i32(x); }";
+
+heap_of_texels = include_str("sample.wgsl");
+
+samples (steps: Span(Step)) bool = span.any(
+  steps,
+  lambda (step: Step) => match (step) {
+    Step.Plain { value } => look(value).op == Op.SampleAtLevel,
+    Step.If { then, otherwise } => samples(then) or samples(otherwise),
+    Step.Repeat { body } => samples(body),
+  },
+);
+
+#
+# What is written so far
+#
+# What a value is: an expression; what the stage is given from the byte `at`
+# of its push constants on; or where the stage runs.
+Made = enum { Is { it: Text }, Given { at: usize }, Where };
+
+Writer = struct { lines: List(Text), made: Map(Value, Made), next: u32, width: u32 };
+
+line (writer: Writer, it: Text) Writer = Writer { lines = list.cons(it, writer.lines), made = writer.made, next = writer.next, width = writer.width };
+
+bound (writer: Writer, value: Value, it: Made) Writer = Writer { lines = writer.lines, made = map.put(writer.made, value, it), next = writer.next, width = writer.width };
+
+scoped (writer: Writer, to: Writer) Writer = Writer { lines = writer.lines, made = to.made, next = writer.next, width = writer.width };
+
+# A name that nothing has, and the writer after it.
+Named = struct { writer: Writer, name: Text };
+
+fresh (writer: Writer) Named = Named { writer = Writer { lines = writer.lines, made = writer.made, next = writer.next + 1, width = writer.width }, name = fmt("v{}", writer.next) };
+
+# `value` worked out once, by `expression`.
+once (writer: Writer, value: Value, expression: Text) Writer = (
+  it = fresh(writer);
+  bound(line(it.writer, fmt("let {}: {} = {};", it.name, type_text(look(value).ty), expression)), value, Made.Is { it = it.name })
+);
+
+# `value` as a variable that starts as `whole`, changed by `change` of its name.
+changed (writer: Writer, value: Value, whole: Text, change: Fn (Text) Text) Writer = (
+  it = fresh(writer);
+  bound(line(line(it.writer, fmt("var {}: {} = {};", it.name, type_text(look(value).ty), whole)), change(it.name)), value, Made.Is { it = it.name })
+);
+
+text_of (writer: Writer, value: Value) Text = match (option.unwrap_or(map.get(writer.made, value), Made.Is { it = "MISSING" })) {
+  Made.Is { it } => it,
+  Made.Given { at } => read_text(look(value).ty, false, fmt("{}u", at / 4), 0),
+  Made.Where => "MISSING",
+};
+
+#
+# Types
+#
+kind_text (kind: Kind) Text = match (kind) {
+  Kind.Bool => "bool",
+  Kind.F32 => "f32",
+  Kind.I32 => "i32",
+  _ => "u32",
+};
+
+type_text (ty: Ty) Text = match (ty) {
+  Ty.Scalar { kind } => kind_text(kind),
+  Ty.Vector { kind, count } => fmt("vec{}<{}>", count, kind_text(kind)),
+  Ty.Array { element, count } => fmt("array<{}, {}>", type_text(element[0]), count),
+  _ => fmt("S{}", hash.of_bytes(shown_ty(ty).bytes) % 1000000007),
+};
+
+# Whether a value of `ty` is anything when the shader runs.
+is_held (ty: Ty) bool = match (ty) {
+  Ty.Empty => false,
+  Ty.State => false,
+  Ty.Struct { parts } => span.any(parts, is_held),
+  _ => true,
+};
+
+size_of (ty: Ty) usize = match (ty) {
+  Ty.Scalar { kind } => if (kind == Kind.U64) 8 else 4,
+  Ty.Vector { count } => count * 4,
+  Ty.Array { element, count } => count * size_of(element[0]),
+  Ty.Struct { size } => size,
+  _ => 0,
+};
+
+# Part `index` of a type: what it is, and how many bytes in.
+PartOf = struct { ty: Ty, at: usize };
+
+part_of (ty: Ty, index: usize) PartOf = match (ty) {
+  Ty.Struct { parts, offsets } => PartOf { ty = parts[index], at = offsets[index] },
+  Ty.Array { element } => PartOf { ty = element[0], at = index * size_of(element[0]) },
+  Ty.Vector { kind } => PartOf { ty = Ty.Scalar { kind = kind }, at = index * 4 },
+  _ => trap(),
+};
+
+count_of (ty: Ty) usize = match (ty) {
+  Ty.Struct { parts } => span.len(parts),
+  Ty.Array { count } => count,
+  Ty.Vector { count } => count,
+  _ => 0,
+};
+
+indices (count: usize) Span(usize) = span.build(count, lambda (index: usize) => index);
+
+# The held parts of `ty`, by their places in it.
+held_parts (ty: Ty) Span(usize) = span.fold(indices(count_of(ty)), the(Span(usize), span.empty()), lambda (so_far: Span(usize), index: usize) => if (is_held(part_of(ty, index).ty)) span.appended(so_far, span.only(index)) else so_far);
+
+part_text (whole: Text, ty: Ty, index: usize) Text = match (ty) {
+  Ty.Struct => fmt("{}.p{}", whole, index),
+  _ => fmt("{}[{}]", whole, index),
+};
+
+# The structs that the steps' values are of, each once.
+Structs = struct { seen: Map(Text, bool), lines: Span(Text) };
+
+declared (steps: Span(Step)) Span(Text) = span.fold(steps, Structs { seen = map.empty(), lines = span.empty() }, declared_in).lines;
+
+declared_in (so_far: Structs, step: Step) Structs = match (step) {
+  Step.Plain { value } => declared_of(so_far, value),
+  Step.If { value, then, otherwise } => declared_of(span.fold(otherwise, span.fold(then, so_far, declared_in), declared_in), value),
+  Step.Repeat { value, body } => declared_of(span.fold(body, so_far, declared_in), value),
+};
+
+declared_of (so_far: Structs, value: Value) Structs = declared_type(so_far, look(value).ty);
+
+declared_type (so_far: Structs, ty: Ty) Structs = match (ty) {
+  Ty.Array { element } => declared_type(so_far, element[0]),
+  Ty.Struct { parts } => (
+    name = type_text(ty);
+    if (map.has(so_far.seen, name) or !is_held(ty))
+      so_far
+    else (
+      inner = span.fold(parts, so_far, declared_type);
+      fields = text.joined(span.map(held_parts(ty), lambda (index: usize) => fmt("p{}: {}", index, type_text(parts[index]))), ", ");
+      Structs { seen = map.put(inner.seen, name, true), lines = span.appended(inner.lines, span.only(fmt("struct {} {{ {} }}", name, fields))) }
+    )
+  ),
+  _ => so_far,
+};
+
+#
+# Steps
+#
+all_steps (writer: Writer, steps: Span(Step)) Writer = span.fold(steps, writer, one_step);
+
+one_step (writer: Writer, step: Step) Writer = match (step) {
+  Step.Plain { value } => plain(writer, value),
+  Step.If { value, then, otherwise } => (
+    it = look(value);
+    held = is_held(it.ty);
+    to = fresh(writer);
+    opened = if (held) line(to.writer, fmt("var {}: {};", to.name, type_text(it.ty))) else to.writer;
+    yes = all_steps(line(opened, fmt("if ({}) {{", text_of(writer, it.inputs[0]))), then);
+    given_yes = if (held) line(yes, fmt("{} = {};", to.name, text_of(yes, it.inputs[3]))) else yes;
+    no = all_steps(scoped(line(given_yes, "} else {"), opened), otherwise);
+    given_no = if (held) line(no, fmt("{} = {};", to.name, text_of(no, it.inputs[5]))) else no;
+    bound(scoped(line(given_no, "}"), opened), value, Made.Is { it = to.name })
+  ),
+  Step.Repeat { value, body } => (
+    it = look(value);
+    held = is_held(it.ty);
+    to = fresh(writer);
+    top = fresh(to.writer);
+    opened = if (held) line(top.writer, fmt("var {}: {} = {};", to.name, type_text(it.ty), text_of(writer, it.inputs[1]))) else top.writer;
+    inside = if (held) bound(line(line(opened, "loop {"), fmt("let {} = {};", top.name, to.name)), carried_of(value), Made.Is { it = top.name }) else line(opened, "loop {");
+    done = all_steps(inside, body);
+    stepped = if (held) line(done, fmt("{} = {};", to.name, text_of(done, it.inputs[3]))) else done;
+    ended = line(stepped, fmt("if (!({})) {{ break; }}\n}}", text_of(done, it.inputs[4])));
+    bound(scoped(ended, opened), value, Made.Is { it = to.name })
+  ),
+};
+
+plain (writer: Writer, value: Value) Writer = (
+  it = look(value);
+  match (it.op) {
+    Op.Store => stored(writer, it),
+    _ => if (is_held(it.ty)) worked_out(writer, value, it) else writer,
+  }
+);
+
+worked_out (writer: Writer, value: Value, it: Node) Writer = match (it.op) {
+  Op.Input => bound(writer, value, Made.Where),
+  Op.Pushed => bound(writer, value, Made.Given { at = 0 }),
+  Op.Constant { bits } => bound(writer, value, Made.Is { it = constant_text(kind_of(it.ty), bits) }),
+  Op.Zero => bound(writer, value, Made.Is { it = fmt("{}()", type_text(it.ty)) }),
+  Op.Composite => once(writer, value, fmt("{}({})", type_text(it.ty), text.joined(span.map(held_parts(it.ty), lambda (index: usize) => text_of(writer, it.inputs[index])), ", "))),
+  Op.Part { index } => part(writer, value, it, index),
+  Op.With { index } => changed(writer, value, text_of(writer, it.inputs[0]), lambda (name: Text) => fmt("{} = {};", part_text(name, it.ty, index), text_of(writer, it.inputs[1]))),
+  Op.Replaced => changed(writer, value, text_of(writer, it.inputs[0]), lambda (name: Text) => fmt("{}[{}] = {};", name, text_of(writer, it.inputs[1]), text_of(writer, it.inputs[2]))),
+  Op.Element => element(writer, value, it),
+  Op.Load => loaded(writer, value, it, 0),
+  Op.Read => loaded(writer, value, it, 1),
+  Op.Apply { f } => applied(writer, value, it, f),
+  Op.SampleAtLevel => once(writer, value, fmt("sample_at({}, {}, {})", text_of(writer, it.inputs[0]), text_of(writer, it.inputs[1]), text_of(writer, it.inputs[2]))),
+  _ => line(writer, "UNSUPPORTED"),
+};
+
+part (writer: Writer, value: Value, it: Node, index: usize) Writer = (
+  whole = it.inputs[0];
+  ty = look(whole).ty;
+  match (option.unwrap(map.get(writer.made, whole))) {
+    Made.Is { it = name } => bound(writer, value, Made.Is { it = part_text(name, ty, index) }),
+    Made.Given { at } => (
+      start = at + part_of(ty, index).at;
+      if (count_of(it.ty) > 0) bound(writer, value, Made.Given { at = start }) else once(writer, value, read_text(it.ty, false, fmt("{}u", start / 4), 0))
+    ),
+    Made.Where => once(writer, value, where_text(writer, index)),
+  }
+);
+
+where_text (writer: Writer, index: usize) Text = match (index) {
+  0 => fmt("gid.x + gid.y * groups.x * {}u", writer.width),
+  1 => "gid.xy",
+  2 => "wid.x + groups.x * (wid.y + groups.y * wid.z)",
+  3 => "wid",
+  4 => "lidx",
+  _ => "UNSUPPORTED",
+};
+
+element (writer: Writer, value: Value, it: Node) Writer = (
+  at = text_of(writer, it.inputs[1]);
+  match (option.unwrap(map.get(writer.made, it.inputs[0]))) {
+    Made.Given { at = start } => once(writer, value, read_text(it.ty, false, fmt("({}u + {} * {}u)", start / 4, at, size_of(it.ty) / 4), 0)),
+    _ => (
+      whole = fresh(writer);
+      once(line(whole.writer, fmt("var {} = {};", whole.name, text_of(writer, it.inputs[0]))), value, fmt("{}[{}]", whole.name, at))
+    ),
+  }
+);
+
+#
+# Memory
+#
+# The value of `ty` whose words start `skipped` after `base`, in the heap or
+# in what the stage is given.
+read_text (ty: Ty, from_heap: bool, base: Text, skipped: usize) Text = match (ty) {
+  Ty.Scalar { kind } => (
+    word = if (from_heap) fmt("heap[{} + {}u]", base, skipped) else fmt("given({} + {}u)", base, skipped);
+    if (kind == Kind.F32 or kind == Kind.I32) fmt("bitcast<{}>({})", kind_text(kind), word) else word
+  ),
+  _ => fmt(
+    "{}({})",
+    type_text(ty),
+    text.joined(
+      span.map(
+        held_parts(ty),
+        lambda (index: usize) => (
+          inner = part_of(ty, index);
+          read_text(inner.ty, from_heap, base, skipped + inner.at / 4)
+        ),
+      ),
+      ", ",
+    ),
+  ),
+};
+
+loaded (writer: Writer, value: Value, it: Node, source: usize) Writer = (
+  base = placed(writer, it, source, it.ty);
+  once(base.writer, value, read_text(it.ty, true, base.name, 0))
+);
+
+placed (writer: Writer, it: Node, source: usize, ty: Ty) Named = (
+  base = fresh(writer);
+  Named { writer = line(base.writer, fmt("let {} = {} + {} * {}u;", base.name, text_of(writer, it.inputs[source]), text_of(writer, it.inputs[source + 1]), size_of(ty) / 4)), name = base.name }
+);
+
+stored (writer: Writer, it: Node) Writer = (
+  value = it.inputs[3];
+  base = placed(writer, it, 1, look(value).ty);
+  words_stored(base.writer, look(value).ty, text_of(writer, value), base.name, 0)
+);
+
+words_stored (writer: Writer, ty: Ty, value: Text, base: Text, skipped: usize) Writer = match (ty) {
+  Ty.Scalar { kind } => line(writer, fmt("heap[{} + {}u] = {};", base, skipped, if (kind == Kind.F32 or kind == Kind.I32) fmt("bitcast<u32>({})", value) else value)),
+  _ => span.fold(
+    held_parts(ty),
+    writer,
+    lambda (so_far: Writer, index: usize) => (
+      inner = part_of(ty, index);
+      words_stored(so_far, inner.ty, part_text(value, ty, index), base, skipped + inner.at / 4)
+    ),
+  ),
+};
+
+#
+# Functions of numbers
+#
+constant_text (kind: Kind, bits: u64) Text = match (kind) {
+  Kind.Bool => if (bits == 0) "false" else "true",
+  # WGSL refuses a NaN or an infinity that it can work out beforehand.
+  Kind.F32 => if ((bits >> 23 & 255) == 255) fmt("bitcast<f32>({}u ^ opaque_zero)", bits) else fmt("bitcast<f32>({}u)", bits),
+  Kind.I32 => fmt("bitcast<i32>({}u)", bits),
+  _ => fmt("{}u", bits & 4294967295),
+};
+
+applied (writer: Writer, value: Value, it: Node, f: Function) Writer = (
+  a = text_of(writer, it.inputs[0]);
+  b = if (span.len(it.inputs) > 1) text_of(writer, it.inputs[1]) else "";
+  is_number = match (it.ty) {
+    Ty.Scalar => true,
+    Ty.Vector => true,
+    _ => false,
+  };
+  match (f) {
+    Function.Select => (
+      condition = text_of(writer, it.inputs[2]);
+      if (is_number) once(writer, value, fmt("select({}, {}, {})", b, a, condition)) else changed(writer, value, b, lambda (name: Text) => fmt("if ({}) {{ {} = {}; }}", condition, name, a))
+    ),
+    _ => once(writer, value, function_text(f, kind_of(look(it.inputs[0]).ty), it.ty, a, b)),
+  }
+);
+
+between (a: Text, operator: Text, b: Text) Text = fmt("({} {} {})", a, operator, b);
+
+called (name: Text, a: Text) Text = fmt("{}({})", name, a);
+
+zero_of (kind: Kind) Text = match (kind) {
+  Kind.F32 => "0.0",
+  Kind.U32 => "0u",
+  _ => "0",
+};
+
+function_text (f: Function, kind: Kind, ty: Ty, a: Text, b: Text) Text = match (f) {
+  Function.Add => between(a, "+", b),
+  Function.Sub => between(a, "-", b),
+  Function.Mul => between(a, "*", b),
+  Function.Div => if (kind == Kind.F32) between(a, "/", b) else fmt("select({} / {}, {}, {} == {})", a, b, zero_of(kind), b, zero_of(kind)),
+  # `a - a / b * b` for an i32: NVIDIA's `OpSRem` takes a negative `b` as
+  # unsigned.
+  Function.Rem => if (kind == Kind.I32) fmt("select({} - {} / {} * {}, 0, {} == 0)", a, a, b, b, b) else fmt("select({} % {}, 0u, {} == 0u)", a, b, b),
+  Function.Neg => if (kind == Kind.U32) fmt("(0u - {})", a) else fmt("(-{})", a),
+  Function.Min => if (kind == Kind.F32) fmt("select({}, {}, {} < {})", a, b, b, a) else fmt("min({}, {})", a, b),
+  Function.Max => if (kind == Kind.F32) fmt("select({}, {}, {} < {})", a, b, a, b) else fmt("max({}, {})", a, b),
+  Function.Abs => called("abs", a),
+  Function.Floor => called("floor", a),
+  Function.Sqrt => called("sqrt", a),
+  Function.Exp => called("exp", a),
+  Function.Log => called("log", a),
+  Function.Sin => called("sin", a),
+  Function.Cos => called("cos", a),
+  Function.Tanh => called("tanh", a),
+  Function.Pow => fmt("pow({}, {})", a, b),
+  Function.Lt => between(a, "<", b),
+  Function.Le => between(a, "<=", b),
+  Function.Gt => between(a, ">", b),
+  Function.Ge => between(a, ">=", b),
+  Function.Eq => between(a, "==", b),
+  # An implementation may take it that there is no NaN, but not that there are
+  # no such bits.
+  Function.Ne => if (kind == Kind.F32) fmt("({} != {} || is_nan({}) || is_nan({}))", a, b, a, b) else between(a, "!=", b),
+  Function.Select => trap(),
+  Function.And => between(a, "&", b),
+  Function.Or => between(a, "|", b),
+  Function.Xor => between(a, if (kind == Kind.Bool) "!=" else "^", b),
+  Function.Not => fmt("({}{})", if (kind == Kind.Bool) "!" else "~", a),
+  Function.Shl => fmt("({} << (u32({}) & 31u))", a, b),
+  Function.Shr => fmt("({} >> (u32({}) & 31u))", a, b),
+  Function.LeadingZeros => called("countLeadingZeros", a),
+  Function.Convert { to } => converted(kind, to, a),
+  Function.Bitcast => fmt("bitcast<{}>({})", type_text(ty), a),
+  Function.Dot => fmt("dot({}, {})", a, b),
+  Function.Cross => fmt("cross({}, {})", a, b),
+  Function.Normalize => called("normalize", a),
+  Function.Length => called("length", a),
+};
+
+converted (source: Kind, to: Kind, x: Text) Text = match (to) {
+  Kind.Bool => fmt("({} != {})", x, zero_of(source)),
+  Kind.F32 => called("f32", x),
+  Kind.I32 => if (source == Kind.F32) called("to_i32", x) else called("i32", x),
+  _ => if (source == Kind.F32) called("to_u32", x) else called("u32", x),
+};

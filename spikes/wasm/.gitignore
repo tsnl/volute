@@ -1,0 +1,5 @@
+src/
+pkgs/
+out/
+npm/
+__pycache__/

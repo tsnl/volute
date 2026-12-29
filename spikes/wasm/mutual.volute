@@ -1,0 +1,7 @@
+# Three functions that tail-call one another with different parameters, records and a wide one among them.
+R = struct { a: u64, b: f64, c: u32, d: Text };
+Wide = struct { r: R, s: R, t: Arr(u64, 9) };
+one (n: u64, s: u64) u64 = if (n == 0) s else two(n - 1, R { a = s, b = 0.5, c = 7, d = "x" }, s);
+two (n: u64, r: R, s: u64) u64 = if (n == 0) r.a else three(Wide { r = r, s = r, t = [s, 1, 2, 3, 4, 5, 6, 7, n] }, n - 1);
+three (w: Wide, n: u64) u64 = if (n == 0) w.t[0] else one(n - 1, w.r.a * 31 + w.t[usize(n % 9)] + u64(w.s.c));
+main () {IO} = print(fmt("{}\n", one(30000000, 1)));

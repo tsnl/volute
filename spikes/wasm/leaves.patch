@@ -1,0 +1,93 @@
+--- a/volute/anf.py
++++ b/volute/anf.py
+@@ -177,6 +177,9 @@
+     case_offsets: tuple[tuple[int, ...], ...] = ()
+     tag_size: int = 0
+     nullable_null_tag: int | None = None
++    # SPIKE: `(offset, kind)` of each number or pointer in it, or None where
++    # there are too many or two cases overlap with different kinds.
++    leaves: tuple[tuple[int, str], ...] | None = None
+ 
+     @property
+     def zero_size(self) -> bool:
+--- a/volute/anf_gen.py
++++ b/volute/anf_gen.py
+@@ -203,7 +203,9 @@
+                         if elem.rc is not None
+                         else None
+                     )
+-                    lay = Layout(total, elem.align, None, rc=rc)
++                    lay = Layout(total, elem.align, None, rc=rc, leaves=joined_leaves(
++                        (i * elem.size, elem) for i in range(min(count, MAX_LEAVES + 1))
++                    ))
+             case mono.DataType(decl=mono.DataDecl(kind="extern")):
+                 lay = pointer_layout(RcHandle(0))
+             case mono.DataType(decl=decl):
+@@ -226,7 +228,7 @@
+         match name:
+             case "Span":
+                 sid = self.span_id_of(target)
+-                return Layout(PTR_SIZE * 3, PTR_SIZE, None, rc=RcSpan(0, sid))
++                return Layout(PTR_SIZE * 3, PTR_SIZE, None, rc=RcSpan(0, sid), leaves=((0, "ptr"), (8, "i64"), (16, "ptr")))
+             case "Arc":
+                 bid = self.box_id_of(target)
+                 return pointer_layout(RcArc(0, bid))
+@@ -311,6 +313,16 @@
+             rc=plan,
+             case_offsets=tuple(case_offsets),
+             tag_size=tag_size,
++            leaves=joined_leaves(
++                (
++                    *(((0, Layout(4, 4, "i32", prim="i32")),) if tag_size else ()),
++                    *(
++                        (off, self.layout_of(f.type))
++                        for case, offs in zip(cases, case_offsets, strict=True)
++                        for off, f in zip(offs, case.fields, strict=True)
++                    ),
++                )
++            ),
+         )
+ 
+     def _extern_abi(self, ty: mono.Type, loc: Loc) -> ExternAbi | None:
+@@ -1015,3 +1027,41 @@
+     if len(items) == 1 and items[0][0] == 0:
+         return items[0][1]
+     return RcFields(tuple(items))
++
++
++#
++# SPIKE: the leaves of an aggregate
++#
++
++
++MAX_LEAVES = 16
++LEAF_SIZE = {"bool": 1, "i8": 1, "u8": 1, "i16": 2, "u16": 2, "f16": 2, "bf16": 2, "i32": 4, "f32": 4, "i64": 8, "f64": 8, "ptr": 8}
++LEAF_KIND = {"u32": "i32", "u64": "i64", "usize": "i64"}
++
++
++def leaves_of(lay: Layout) -> tuple[tuple[int, str], ...] | None:
++    if lay.size == 0:
++        return ()
++    if lay.scalar == "ptr":
++        return ((0, "ptr"),)
++    if lay.prim is not None:
++        return ((0, LEAF_KIND.get(lay.prim, lay.prim)),)
++    return lay.leaves
++
++
++def joined_leaves(parts: Iterable[tuple[int, Layout]]) -> tuple[tuple[int, str], ...] | None:
++    found: dict[int, str] = {}
++    for off, lay in parts:
++        inner = leaves_of(lay)
++        if inner is None:
++            return None
++        for at, kind in inner:
++            if found.setdefault(off + at, kind) != kind:
++                return None
++        if len(found) > MAX_LEAVES:
++            return None
++    ordered = sorted(found.items())
++    for (at, kind), (after, _) in zip(ordered, ordered[1:]):
++        if at + LEAF_SIZE[kind] > after:
++            return None
++    return tuple(ordered)
