@@ -1,0 +1,7 @@
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+next () [io: IO] i32 := 3;
+room (n: i32) [io: IO] i32 := (
+  value := next();
+  if (value < n) (value := next(); second := value; value := next(); below(second, n) + value) else 0
+);
+main () i32 := 0;

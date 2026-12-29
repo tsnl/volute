@@ -55,7 +55,7 @@ fn each_primitive_gives_what_it_is_in_the_base() {
 
 const BELOW: &str = "below (i: i32, n: i32) {_: i < n} i32 := n - i;";
 
-/// The kernel would count a literal down by ones if it were asked whether the first of these is the second.
+/// However alike the two are, the compiler says that nothing proves the second, and leaves the kernel nothing to refuse.
 #[test]
 fn what_another_statement_would_have_to_prove_is_not_asked_of_the_kernel() {
     let statements = [

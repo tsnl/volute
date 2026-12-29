@@ -112,9 +112,12 @@ impl<'s> Elaborator<'s> {
         let mut parameters = Vec::new();
         for parameter in signature::parameters(self.known.source, function)? {
             let is_type = self.known.says_a_type(parameter.ty, &self.scope);
-            let stated = match parameter.pack == Pack::Inferred && !is_type {
-                true => Term::Fact(Box::new(Term::Bool(true)), true),
-                false => {
+            let stated = match parameter.pack {
+                Pack::Inferred if !is_type => Term::Fact(Box::new(Term::Bool(true)), true),
+                Pack::Round(_) if !is_type => {
+                    return Err(self.known.mismatch(parameter.ty, &Value::Type));
+                }
+                _ => {
                     let ty = self.parameter_type(&parameter, only_types)?;
                     self.scope.read_back(&ty)
                 }
@@ -136,9 +139,6 @@ impl<'s> Elaborator<'s> {
         }
         if self.known.is_type_of_types(self.known.source, node) {
             return Ok(Value::Type);
-        }
-        if !self.known.says_a_type(node, &self.scope) {
-            return Err(self.known.mismatch(node, &Value::Type));
         }
         let ty = self.ty(node)?;
         let ty = self.value_of(&ty);

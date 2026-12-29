@@ -8,21 +8,17 @@ namespace Volute
 
 universe u
 
-/-!
-`if`, `and` and `or`: what one side of a test may use is a function of the fact that the test came out its way.
-An abbreviation, so that the kernel always evaluates the test. Else it lays two of these side by side and compares the
-tests, and if only one of those has a value it computes that one by counting.
--/
+/-! `if`, `and` and `or`: each side of a test is a function of the fact that the test came out its way. -/
 
-abbrev ite {R : Sort u} (test : Bool) (yes : test = true → R) (no : test = false → R) : R :=
+def ite {R : Sort u} (test : Bool) (yes : test = true → R) (no : test = false → R) : R :=
   @Bool.rec (fun b => test = b → R) no yes test (Eq.refl test)
 
 def bool.eq (a b : Bool) : Bool := @Bool.rec (fun _ => Bool) (Bool.not b) b a
 
 /-!
-Every step of a proof that `src/prove.rs` finds is one of these, applied. The statement of each is in its arguments, as
-the compiler evaluated it, so the kernel only ever compares a statement with what it evaluates to, and never two that
-were written apart.
+Every step of a proof that `src/prove.rs` finds is one of these, or of the last four of `i32`, applied. The statement of
+each is in its arguments, as the compiler evaluated it, so the kernel only ever compares a statement with what it
+evaluates to, and never two that were written apart.
 -/
 
 theorem by_evaluation (a : Bool) : a = a := Eq.refl a
@@ -56,6 +52,11 @@ theorem not_of (a : Bool) (h : a = false) : Bool.not a = true :=
   @Bool.rec (fun x => x = false → Bool.not x = true)
     (fun _ => Eq.refl true) (fun h => Bool.noConfusion h) a h
 
+/-- What is known in an arm that is never taken proves anything. -/
+theorem of_never (a b : Bool) (h : b = Bool.not b) : a = true :=
+  @Bool.rec (fun x => x = Bool.not x → a = true)
+    (fun h => Bool.noConfusion (show false = true from h)) (fun h => Bool.noConfusion (show true = false from h)) b h
+
 /-! Comparisons are of `Nat`s, so these serve every type of integers. -/
 
 theorem lt_of_not_le (a b : Nat) (h : Nat.ble b a = false) : Nat.blt a b = true :=
@@ -85,8 +86,8 @@ namespace i32
 def bits (a : Int32) : Nat := a.toBitVec.toNat
 /-- The value of these bits plus 2147483648, so that the order of keys is the order of signed values. -/
 def key (x : Nat) : Nat := Nat.mod (Nat.add 2147483648 x) 4294967296
-/-- `k` of `n` once `n` is a number, and stuck until then. The cases do not have `k` in them, or the kernel would try
-two that are stuck with 0 for `n`, and `key 0` is a number to count down. -/
+/-- `k` of `n` once `n` is a number, and stuck until then. The cases do not have `k` in them, or the kernel would lay
+those of two that are stuck beside each other, and `k 0` alone, or `k (m + 1)` alone, is enough to make it count. -/
 def known {R : Type} (n : Nat) (k : Nat → R) : R :=
   @Nat.rec (fun _ => (Nat → R) → R) (fun k => k 0) (fun m _ k => k (Nat.succ m)) n k
 def both {R : Type} (a b : Int32) (k : Nat → Nat → R) : R :=

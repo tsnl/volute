@@ -192,7 +192,8 @@ No one writes the proof. The compiler looks for one at the call:
 2. Otherwise it goes through what is known at the call, the nearest first. Those are the facts that the calling
    function asks for itself, and each test that the call is in an arm of. A test is taken apart. If `a and b` is true
    both sides are, and if `a or b` is false neither side is true. If `!a` is true `a` is false. If `n <= i` is false,
-   `i < n` is true, which is the proof in `room`, and a goal `!(n <= i)` is proved where `i < n` is true.
+   `i < n` is true, which is the proof in `room`, and a goal `!(n <= i)` is proved where `i < n` is true. In an arm
+   that is never taken, as that of `if (false and i < n)`, there is a proof of anything.
 3. Otherwise the call is the error `unproved-fact`, which says what was asked for and what is known.
 
 Search does nothing else. It has no arithmetic: `i + 1 < n` is not found where `1 + i < n` is known, nor `a < c` where
@@ -209,13 +210,14 @@ that takes the value as a parameter can test it. [tests/facts.rs](tests/facts.rs
 and that each row of `primitives` gives the number that the kernel computes.
 
 A proof is a term like any other, and stop 7 says who checks it. So search is not trusted: if it takes the wrong fact,
-the kernel refuses the program. But the kernel must also not be asked what it cannot answer. Whether `x + 2000000000`
-is `x * 2000000000` for an unknown `x` it tries to find out by counting, until it is out of stack. So `prove` gives a
-proof only where its own evaluation has shown that it is one. Every step of a proof is a theorem of
-[base/Volute.lean](base/Volute.lean), and is given its statement evaluated, so the kernel is asked to compare what is
-written only with what it evaluates to. On the way it still lays parts of one beside parts of the other, and those can
-be any two terms: `5 - 1` beside `x`, or `1 < 2` beside `x < 5`. So no operator of the base lets it count. Each waits
-until both its operands are numbers, and what it gives is taken apart at once, which makes the kernel compute it.
+the kernel refuses the program. But that is an internal error, which tells a programmer nothing, and the kernel has no
+limit such as `STEPS`: on a statement that needs more it may work for minutes. So `prove` gives a proof only where its
+own evaluation has shown that it is one. Every step of a proof is a theorem of [base/Volute.lean](base/Volute.lean), and
+is given its statement evaluated, so the kernel is asked to compare what is written only with what it evaluates to. On
+the way it still lays parts of one beside parts of the other, and those can be any two terms: `5 - 1` beside `x`, or
+`1 < 2` beside `x < 5`. There it could count a number down by ones, until it is out of stack. So no operator on `i32`
+in the base lets it. Each waits until all its operands are numbers, and what it gives is taken apart at once, which
+makes the kernel compute it.
 
 A fact names no step, since two calls of a program need not give the same. The result of one can be named in a fact
 once a binding gives it a name.
@@ -250,8 +252,8 @@ read on its own: the de Bruijn criterion (Barendregt and Geuvers, "Proof-assista
 
 - [src/lean.rs](src/lean.rs) writes core as Lean's declarations, in Lean's export format. It gives equal nodes one
   number, which the kernel demands.
-- [base/Volute.lean](base/Volute.lean) defines what `if` and some of the operators are to the kernel, where
-  Lean's library has nothing as small.
+- [base/Volute.lean](base/Volute.lean) defines what `if` and the operators are to the kernel, where Lean's
+  library has nothing as small, and the theorems that proofs are made of.
 - [base/roots.txt](base/roots.txt) names what every export starts from, and [base/generate.sh](base/generate.sh) has
   Lean write it.
 - [src/kernel.rs](src/kernel.rs) calls nanoda. A refusal is always a mistake in this compiler.

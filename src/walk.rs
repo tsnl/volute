@@ -659,8 +659,8 @@ impl<'s> Elaborator<'s> {
         let written: Vec<Written> = written.collect();
         let instance = self.scope.here(*instance);
         let mut given = self.given(&written, false)?;
-        let given = (0..written.len()).map(|it| self.placed(node, given.remove(&it).unwrap()));
-        let given = given.collect::<Result<_, _>>()?;
+        let given = (0..written.len()).map(|it| self.scope.placed(given.remove(&it).unwrap()));
+        let given = given.collect();
         let instance = Box::new(self.placed(node, instance)?);
         let function = Term::Field(class, instance, number);
         Ok((Term::Call(Box::new(function), given), result))

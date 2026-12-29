@@ -1,0 +1,7 @@
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+is_checked := false;
+size := 3;
+room (i: i32, n: i32) i32 := if (is_checked and i < n) below(i, n) else 20;
+other (i: i32, n: i32) i32 := if (!is_checked or i >= n) 20 else below(i, n);
+fifth () i32 := if (4 < size) below(4, size) else 2;
+main () i32 := room(1, 45) + other(1, 45) + fifth();

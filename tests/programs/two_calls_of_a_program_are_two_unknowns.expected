@@ -1,2 +1,2 @@
-tests/programs/two_calls_of_a_program_are_two_unknowns.volute:3:42: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `_ < 45`; known here: `_`; each `_` is a value without a name
+tests/programs/two_calls_of_a_program_are_two_unknowns.volute:3:42: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `an unnamed value < 45`; known here: `an unnamed value`
 build exit 1

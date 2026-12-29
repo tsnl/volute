@@ -37,17 +37,19 @@ impl Prover<'_, '_> {
             return Err(format!("which is not worked out in {STEPS} steps"));
         }
         match goal {
-            Value::Bool(false) => Err("which is false here".to_string()),
             Value::Bool(true) => Ok(read_back(&Value::Proof(BY_EVALUATION, vec![goal]), depth)),
             goal => {
                 let mut proofs = self.known().filter_map(|it| self.proof_from(it, &goal));
-                proofs.next().ok_or_else(|| self.not_proved(&goal))
+                proofs.next().ok_or_else(|| match goal {
+                    Value::Bool(_) => "which is false here".to_string(),
+                    goal => self.not_proved(&goal),
+                })
             }
         }
     }
 
     /// The proof of the goal if the statement is the goal, or if the goal is that a test is not so: the statement's own,
-    /// or the reverse of a comparison that is true.
+    /// or the reverse of a comparison that is true. In an arm that is never taken every goal has one.
     fn proof_from(&self, known: Statement, goal: &Value) -> Option<Term> {
         let depth = self.scope.variables.len() + known.before.len();
         let is_so = |test: &Value, outcome| {
@@ -56,6 +58,10 @@ impl Prover<'_, '_> {
         let not = |test, is_false| Value::Proof("Volute.not_of", vec![test, is_false]);
         let proof = match self.operands_of("bool.not", goal) {
             _ if is_so(goal, true) => known.proof.clone(),
+            _ if known.test == Value::Bool(!known.outcome) => {
+                let about = vec![goal.clone(), known.test.clone(), known.proof.clone()];
+                Value::Proof("Volute.of_never", about)
+            }
             Some([test]) if is_so(test, false) => not(known.test.clone(), known.proof.clone()),
             Some([test]) if known.outcome => {
                 let (theorem, reversed, about) = self.reversed(&known)?;
@@ -94,20 +100,13 @@ impl Prover<'_, '_> {
 
     /// Why a goal that looks plain is not worked out.
     fn note_on(&self, goal: &Value) -> String {
-        let is_called = |id: &Id| {
-            let is_it = |it: &Value| matches!(it, Value::Function(other) if other == id);
-            goal.any(&is_it) && self.known.is_opaque(*id)
-        };
-        let mut called = (0..self.known.bindings.len()).map(Id).filter(is_called);
-        let is_unnamed = |it: &Value| matches!(it, Value::Variable(_, name) if &**name == "_");
-        match called.next() {
-            Some(id) => {
-                let name = self.known.name_of(id);
-                format!("; `{name}` is not known to end, so what it gives is not worked out")
-            }
-            None if goal.any(&is_unnamed) => "; each `_` is a value without a name".to_string(),
-            None => String::new(),
-        }
+        let is_called =
+            |id: &Id| goal.any(&|it| *it == Value::Function(*id)) && self.known.is_opaque(*id);
+        let called = (0..self.known.bindings.len()).map(Id).find(is_called);
+        called.map_or(String::new(), |id| {
+            let name = self.known.name_of(id);
+            format!("; `{name}` is not known to end, so what it gives is not worked out")
+        })
     }
 }
 
@@ -288,12 +287,10 @@ impl Work<'_, '_, '_> {
             _ => {
                 let (before, after) = self.prover.scope.variables.split_at(place + 1);
                 let name = before[place].as_ref().map_or("_", |(name, _)| *name);
-                let is_hidden =
-                    name != "_" && after.iter().flatten().any(|(other, _)| *other == name);
-                let written = if is_hidden {
-                    &format!("outer {name}")
-                } else {
-                    name
+                let hiding = after.iter().flatten().filter(|(other, _)| *other == name);
+                let written = match name {
+                    "_" => "an unnamed value".to_string(),
+                    name => "outer ".repeat(hiding.count()) + name,
                 };
                 Value::Variable(place, written.into())
             }
