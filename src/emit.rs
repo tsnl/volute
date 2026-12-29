@@ -21,28 +21,31 @@ pub fn emit(program: &ir::Program) -> Module {
 }
 
 //
-// Constants: each is computed once, into the global of its function's number, after those it uses
+// Constants: each has a global of its number, computed at the start
 //
 
 fn results(program: &ir::Program) -> Vec<ValType> {
-    let functions = program.functions.iter();
-    functions.map(|it| machine_type(it.result)).collect()
+    let constants = program.constants.iter();
+    constants.map(|id| result(program, *id)).collect()
 }
 
 /// Leaves the result of `main` on the stack.
 fn start(program: &ir::Program) -> Function {
-    let main = program.main.0;
-    let constants = (0..program.functions.len()).filter(|index| *index != main);
-    let compute = |index| [call(FunctionId(index)), Instr::GlobalSet(index)];
+    let constants = program.constants.iter().enumerate();
+    let compute = |(global, id): (usize, &FunctionId)| [call(*id), Instr::GlobalSet(global)];
     Function {
         parameters: vec![],
-        results: vec![machine_type(program.functions[main].result)],
+        results: vec![result(program, program.main)],
         locals: vec![],
         body: constants
             .flat_map(compute)
             .chain([call(program.main)])
             .collect(),
     }
+}
+
+fn result(program: &ir::Program, function: FunctionId) -> ValType {
+    machine_type(program.functions[function.0].result)
 }
 
 fn call(function: FunctionId) -> Instr {
@@ -53,11 +56,14 @@ fn call(function: FunctionId) -> Instr {
 // Functions
 //
 
+/// Parameters are the first locals here too.
 fn function(function: &ir::Function) -> Function {
+    let locals: Vec<ValType> = function.locals.iter().copied().map(machine_type).collect();
+    let (parameters, locals) = locals.split_at(function.parameters);
     Function {
-        parameters: vec![],
+        parameters: parameters.to_vec(),
         results: vec![machine_type(function.result)],
-        locals: function.locals.iter().copied().map(machine_type).collect(),
+        locals: locals.to_vec(),
         body: block(&function.body),
     }
 }
@@ -99,7 +105,10 @@ fn compute(value: &Value) -> Vec<Instr> {
             };
             [operands, operation].concat()
         }
-        Value::Constant(function) => vec![Instr::GlobalGet(function.0)],
+        Value::Call(function, arguments) => {
+            arguments.iter().map(get).chain([call(*function)]).collect()
+        }
+        Value::Constant(constant) => vec![Instr::GlobalGet(constant.0)],
     }
 }
 

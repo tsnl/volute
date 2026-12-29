@@ -27,16 +27,20 @@ fn agrees_only_with_the_number_that_main_gives() {
 fn agrees_with_neither_arm_of_an_if_in_the_place_of_the_other() {
     let export = export_of("main () i32 := if (1 < 2) 3 else 4;");
     assert_eq!(kernel::agrees(&export, 3), Ok(()));
-    let mut lines = parsed(&export);
-    let [.., yes, no] = calls_of_main(&lines)[..] else {
-        panic!("`Volute.ite` has fewer arguments")
-    };
-    let yes_arm = lines[yes]["app"]["arg"].take();
-    lines[yes]["app"]["arg"] = lines[no]["app"]["arg"].take();
-    lines[no]["app"]["arg"] = yes_arm;
-    let tampered: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    let tampered = with_the_last_arguments_of_main_swapped(&export);
     let refusal = Refusal::Declaration("user.main".to_string());
     assert_eq!(kernel::agrees(&tampered, 4), Err(refusal));
+}
+
+#[test]
+fn agrees_only_with_the_order_of_a_calls_arguments() {
+    let export =
+        export_of("subtract (a: i32, b: i32) i32 := a - b; main () i32 := subtract(10, 3);");
+    assert_eq!(kernel::agrees(&export, 7), Ok(()));
+    let tampered = with_the_last_arguments_of_main_swapped(&export);
+    assert_eq!(kernel::agrees(&tampered, -7), Ok(()));
+    let refusal = Refusal::Declaration("user.main.result".to_string());
+    assert_eq!(kernel::agrees(&tampered, 7), Err(refusal));
 }
 
 #[test]
@@ -65,6 +69,17 @@ fn parsed(lines: &str) -> Vec<Value> {
     lines
         .map(|line| serde_json::from_str(line).unwrap())
         .collect()
+}
+
+fn with_the_last_arguments_of_main_swapped(export: &str) -> String {
+    let mut lines = parsed(export);
+    let [.., first, second] = calls_of_main(&lines)[..] else {
+        panic!("`main` is a call of fewer than two arguments")
+    };
+    let argument = lines[first]["app"]["arg"].take();
+    lines[first]["app"]["arg"] = lines[second]["app"]["arg"].take();
+    lines[second]["app"]["arg"] = argument;
+    lines.iter().map(|line| format!("{line}\n")).collect()
 }
 
 /// The lines of the calls that `main` is, one for each argument, the first argument's first.

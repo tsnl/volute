@@ -1,0 +1,2 @@
+tests/programs/a_constant_is_not_called.volute:2:16: error[not-yet]: the compiler does not handle this `call_expr` yet
+build exit 1

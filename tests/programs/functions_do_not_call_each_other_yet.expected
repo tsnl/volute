@@ -1,0 +1,2 @@
+tests/programs/functions_do_not_call_each_other_yet.volute:3:48: error[not-yet]: the compiler does not handle a function that reaches itself yet: is_even -> is_odd -> is_even
+build exit 1

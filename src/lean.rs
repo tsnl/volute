@@ -63,6 +63,18 @@ impl Export {
                     .collect();
                 self.apply(PRIMITIVES[operator.0].kernel, &[], &operands)
             }
+            core::Term::Fn(parameters, result) => {
+                self.under(program, "forallE", parameters, result)
+            }
+            core::Term::Lambda(parameters, body) => self.under(program, "lam", parameters, body),
+            core::Term::Call(id, arguments) => {
+                let arguments: Vec<TermNumber> = arguments
+                    .iter()
+                    .map(|argument| self.lower(program, argument))
+                    .collect();
+                let function = kernel_name(&program.definitions[id.0].name);
+                self.apply(&function, &[], &arguments)
+            }
             core::Term::Let { ty, value, body } => {
                 let [ty, value, body] = [ty, value, body].map(|term| self.lower(program, term));
                 self.term(json!({"letE": {
@@ -84,12 +96,31 @@ impl Export {
         }
     }
 
+    /// The kernel's functions take one argument, so there is a binder for each parameter, the last innermost.
+    fn under(
+        &mut self,
+        program: &core::Program,
+        binder: &str,
+        parameters: &[core::Term],
+        body: &core::Term,
+    ) -> TermNumber {
+        let body = self.lower(program, body);
+        parameters.iter().rev().fold(body, |body, ty| {
+            let ty = self.lower(program, ty);
+            self.bind(binder, ty, body)
+        })
+    }
+
     /// A function of the fact that `test` came out as `outcome`.
     fn given(&mut self, test: TermNumber, outcome: bool, body: TermNumber) -> TermNumber {
         let (bool, outcome) = (self.constant("Bool", &[]), self.bool(outcome));
         let fact = self.apply("Eq", &[1], &[bool, test, outcome]);
-        self.term(json!({"lam": {
-            "binderInfo": "default", "body": body, "name": ANONYMOUS, "type": fact,
+        self.bind("lam", fact, body)
+    }
+
+    fn bind(&mut self, binder: &str, ty: TermNumber, body: TermNumber) -> TermNumber {
+        self.term(json!({binder: {
+            "binderInfo": "default", "body": body, "name": ANONYMOUS, "type": ty,
         }}))
     }
 

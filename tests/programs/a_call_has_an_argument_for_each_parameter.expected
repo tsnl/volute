@@ -1,0 +1,2 @@
+tests/programs/a_call_has_an_argument_for_each_parameter.volute:2:16: error[argument-count]: the number of arguments of `add` is 2, not 1
+build exit 1

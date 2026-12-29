@@ -1,0 +1,4 @@
+main () i32 := area(6);
+
+area (side: i32) i32 := product(side, side + 1);
+product (a: i32, b: i32) i32 := a * b;

@@ -1,0 +1,2 @@
+subtract (total: i32, amount: i32) i32 := total - amount;
+main () i32 := subtract(10, 3);

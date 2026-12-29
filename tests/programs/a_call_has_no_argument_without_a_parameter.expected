@@ -1,0 +1,2 @@
+tests/programs/a_call_has_no_argument_without_a_parameter.volute:2:20: error[argument-count]: the number of arguments of `seven` is 0, not 1
+build exit 1

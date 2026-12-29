@@ -1,0 +1,7 @@
+scale := 100;
+grown (x: i32, scale: i32) i32 :=
+( x := x * scale;
+  scale := x + 1;
+  x + scale );
+
+main () i32 := grown(3, 4);

@@ -58,7 +58,8 @@ In the order a program goes through them; `TOUR.md` says more.
     made by a tactic: what a tactic cites would come along.
 -   `build.rs` — compiles the generated parser.
 -   `tests/programs/` — programs, each named for what it shows, with its transcript in the `.expected` file beside
-    it. `programs.rs` builds and runs them, and has the kernel confirm what `main` gave. The programs of
+    it. `programs.rs` builds and runs them, and has the kernel confirm what `main` gave. An internal error of the
+    compiler fails the test and is never a transcript. The programs of
     `at_the_edges_of_i32/` try each operator at the least, -1, 0, 1 and the greatest, with a bit for each result:
     nothing else ties the two columns of `primitives.rs` together.
 -   `tests/` — also `kernel.rs`, what the kernel must refuse; `syntax.rs` with `syntax/every_form.volute` and

@@ -52,6 +52,7 @@ fn transcript(source: &Path) -> String {
         .output()
         .unwrap();
     let (reported, status) = (text(&built.stderr), built.status.code().unwrap());
+    assert_ne!(status, 2, "{}: {reported}", source.display());
     if status != 0 {
         return format!("{reported}build exit {status}\n");
     }

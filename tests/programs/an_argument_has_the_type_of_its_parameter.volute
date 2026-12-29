@@ -1,0 +1,2 @@
+pick (is_first: bool, first: i32, second: i32) i32 := if (is_first) first else second;
+main () i32 := pick(true, 1, 2 < 3);
