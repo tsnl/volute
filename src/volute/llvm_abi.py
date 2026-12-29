@@ -15,7 +15,6 @@ __all__ = [
     "C_SCALAR_TYPES",
     "DATA_LAYOUTS",
     "F32",
-    "HANDLE_RELEASE",
     "HOST_REF_HEADER",
     "HOST_REF_SIZE",
     "I1",
@@ -23,7 +22,6 @@ __all__ = [
     "I32",
     "I64",
     "LINKED",
-    "LP_TY",
     "MUST_TAIL",
     "NULL_PTR",
     "PTR",
@@ -51,9 +49,7 @@ __all__ = [
     "llvm_scalar",
     "load_packed_value",
     "local_scalar",
-    "may_unwind",
     "memory_scalar",
-    "pack_layouts",
     "padded",
     "param_types",
     "primitive",
@@ -208,8 +204,8 @@ C_KEYWORDS: frozenset[str] = frozenset(
 )
 
 # What emitted code calls and does not define: intrinsics of LLVM, and the
-# functions of the runtime, as volute_runtime.h and volute_fiber.h declare
-# them. Each has its result, its parameters, and whether it never unwinds.
+# functions of the runtime, as volute_runtime.h declares them. Each has its
+# result, its parameters, and whether it is marked `nounwind`.
 LINKED: Mapping[str, tuple[ir.Type, tuple[ir.Type, ...], bool]] = {
     "llvm.trap": (VOID, (), False),
     "llvm.memcpy.p0.p0.i64": (VOID, (PTR, PTR, I64, I1), False),
@@ -218,12 +214,6 @@ LINKED: Mapping[str, tuple[ir.Type, tuple[ir.Type, ...], bool]] = {
     "volute_alloc": (PTR, (I64, I64, PTR), True),
     "volute_free": (VOID, (PTR,), True),
     "volute_release_host_ref": (VOID, (PTR,), True),
-    "volute_fiber_suspend": (VOID, (PTR, PTR, PTR), False),
-    "volute_task_start": (PTR, (PTR, I64, I64, I64, PTR, PTR), True),
-    "volute_task_run": (VOID, (PTR,), False),
-    "volute_cont_resume": (VOID, (PTR, PTR, I64, PTR), False),
-    "volute_cont_bind": (PTR, (PTR, PTR, I64, I64, PTR), True),
-    "volute_cont_drop": (VOID, (PTR,), True),
 }
 
 RESERVED_LINK_NAMES: frozenset[str] = frozenset(
@@ -236,8 +226,6 @@ RESERVED_LINK_NAMES: frozenset[str] = frozenset(
         "volute_report_leaks",
         "VoluteHostRef",
         "VoluteSpan",
-        "__gcc_personality_v0",
-        "__gcc_personality_seh0",
     )
 )
 
@@ -247,20 +235,10 @@ RESERVED_LINK_PREFIXES: tuple[str, ...] = (
     "volute_retain_",
     "volute_drop_",
     "volute_ext_",
-    "volute_c_drop_",
-    "volute_task_entry_",
-    "volute_await_thunk_",
 )
-
-# What the runtime lets go of each kind of handle with.
-HANDLE_RELEASE: Mapping[anf.HandleKind, str] = {
-    "host_ref": "volute_release_host_ref",
-    "cont": "volute_cont_drop",
-}
 
 HOST_REF_SIZE = anf.PTR_SIZE * 2
 HOST_REF_HEADER = anf.PTR_SIZE
-LP_TY = ir.LiteralStructType([PTR, I32])
 
 # LLVM refuses a `musttail` call it cannot make in constant stack, where a
 # `tail` call quietly becomes an ordinary one.
@@ -269,20 +247,14 @@ MUST_TAIL = "musttail"
 
 class VoluteFunction(ir.Function):
     """`ir.Function` subclass emitting the attributes that llvmlite has no field
-    for: the target's, and a personality."""
+    for: the target's."""
 
-    personality: str | None = None
     target_attributes: str = ""
 
     def descr_prototype(self, buf: list[str]) -> None:
         super().descr_prototype(buf)
-        if not self.blocks:
-            return
-        extra = self.target_attributes
-        if self.personality:
-            extra += f' personality ptr @"{self.personality}"'
-        if extra:
-            buf[-1] = buf[-1].rstrip("\n") + extra + "\n"
+        if self.blocks and self.target_attributes:
+            buf[-1] = buf[-1].rstrip("\n") + self.target_attributes + "\n"
 
 
 #
@@ -312,11 +284,6 @@ def returns_in_slot(callee: Callee) -> bool:
     if isinstance(callee, anf.ExternFunc):
         return callee.returns_aggregate
     return callee.ret_slot is not None
-
-
-def may_unwind(callee: Callee) -> bool:
-    """Whether a call of `callee` needs a way to unwind: it may suspend its task."""
-    return isinstance(callee, anf.Function) and not callee.never_suspends
 
 
 def param_types(fn: anf.Function) -> list[ir.Type]:
@@ -397,8 +364,8 @@ def function_attributes(config: vocab.BuildConfig) -> str:
     arguments as it returns, but LLVM makes a `tail` call from one to a C
     function such as `volute_free` a jump, after which nothing pops them, and
     its caller finds its locals where its arguments were. LLVM's own passes
-    mark a call `tail` that inlining, or an invoke found never to unwind, leaves
-    last in a function, so no mark on the calls written here rules that out.
+    mark a call `tail` that inlining leaves last in a function, so no mark on
+    the calls written here rules that out.
     """
     probe = "" if config.os == "windows" else ' "probe-stack"="inline-asm"'
     if config.os == "windows" or config.arch == "aarch64":
@@ -536,20 +503,6 @@ def element_ptr(
     return opaque(
         b.gep(base, [b.mul(index, I64(stride))], inbounds=True, source_etype=I8)
     )
-
-
-def pack_layouts(
-    layouts: tuple[anf.Layout, ...],
-) -> tuple[tuple[int, ...], int, int]:
-    offsets: list[int] = []
-    offset, max_align = 0, 1
-    for lay in layouts:
-        offset = anf.align_up(offset, lay.align)
-        offsets.append(offset)
-        offset += lay.size
-        max_align = max(max_align, lay.align)
-    total = anf.align_up(offset, max_align) if offset else 0
-    return tuple(offsets), total, max_align
 
 
 def span_data(b: ir.IRBuilder, span: ir.Value) -> ir.Value:

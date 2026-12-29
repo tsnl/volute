@@ -22,7 +22,6 @@ from .mono import (
     USIZE,
     Array,
     ArrayType,
-    Await,
     Binary,
     Build,
     BuiltinType,
@@ -280,34 +279,6 @@ class Specializer:
                 )
                 return core.MakeValue(type_, 0, (left_val, right_val))
 
-    def await_wrapper(self, callee: Function, cont_index: int) -> Function:
-        """Move `callee`'s continuation parameter last when a run-time context
-        parameter follows it."""
-        if cont_index == len(callee.params) - 1:
-            return callee
-        key = ("await", callee.name, cont_index)
-        found = self.copies.get(key)
-        if found is not None:
-            return found
-        before = callee.params[:cont_index]
-        cont = callee.params[cont_index]
-        after = callee.params[cont_index + 1 :]
-        params = tuple(
-            Local(i, p.name, p.type) for i, p in enumerate((*before, *after, cont))
-        )
-        n_before = len(before)
-        call_args = (*params[:n_before], params[-1], *params[n_before:-1])
-        made = Function(
-            self.unique(f"await {callee.name}"),
-            params,
-            callee.result,
-            callee.loc,
-            body=Call(callee.name, call_args, callee.result),
-        )
-        self.copies[key] = made
-        self.functions.append(made)
-        return made
-
     def unique(self, name: str) -> str:
         candidate, count = name, 1
         while candidate in self.names:
@@ -342,7 +313,7 @@ class Specializer:
         match name, arguments:
             case "Arr", (element, core.Lit(value=int() as length)):
                 return ArrayType(self.type_of(element), length)
-            case "Arc" | "Span" | "Ptr" | "Cont", (target,):
+            case "Arc" | "Span" | "Ptr", (target,):
                 return BuiltinType(name, self.type_of(target))
             case "Phantom", (_, _):
                 return UNIT
@@ -617,8 +588,6 @@ class Body:
             case core.MetaTerm(meta=meta):
                 assert meta.term is not None
                 return self.residual(meta.term, env)
-            case core.Await(function=function, arguments=arguments):
-                return self.await_(self.residual(function, env), arguments, env)
             case _:
                 return self.located(lambda: core_nbe.evaluate(term, env), self.loc)
 
@@ -914,7 +883,6 @@ class Body:
         before: tuple[core.Value, ...],
         arguments: tuple[core.Term, ...],
         env: core.Env,
-        skip_index: int | None = None,
     ) -> tuple[
         tuple[core.Value, ...],
         tuple[Expr, ...],
@@ -933,11 +901,7 @@ class Body:
             callee_env = core_nbe.bind(callee_env, param.name, value)
         params = signature.params[len(before) :]
         arg_iter = iter(arguments)
-        for index, param in enumerate(params):
-            if index == skip_index:
-                raw = None
-                callee_env = core_nbe.bind(callee_env, param.name, runtime(param.name))
-                continue
+        for param in params:
             argument = next(arg_iter, None)
             if argument is None:
                 callee_env = core_nbe.bind(callee_env, param.name, runtime(param.name))
@@ -1175,48 +1139,6 @@ class Body:
                     f"what {name} is asked must be known while compiling",
                 )
 
-    def await_(
-        self, function: Residual, arguments: tuple[core.Term, ...], env: core.Env
-    ) -> Expr:
-        if isinstance(function, Expr):
-            callee = closure_apply(function.type)
-            passed_terms = (
-                arguments[:-1]
-                if len(arguments) == len(callee.params) - 1
-                else arguments
-            )
-            passed = (
-                function,
-                *(self.expr(argument, env) for argument in passed_terms),
-            )
-        else:
-            function = core_nbe.force(function)
-            if isinstance(function, core.PrimValue) and not isinstance(
-                function.primitive, core.TypeFormer
-            ):
-                function = self.specializer.wrapper(
-                    function.primitive, function.arguments
-                )
-            assert isinstance(function, core.LamValue)
-            cont_index = last_round_index(function.node.signature)
-            static, passed, _, _, ctx_shape = self.arguments(
-                function.node.signature,
-                function.env,
-                (),
-                arguments,
-                env,
-                skip_index=cont_index,
-            )
-            callee = self.specializer.copy(
-                function, static, (), depths=self.depths, ctx_shape=ctx_shape
-            )
-        target = self.specializer.await_wrapper(
-            callee, last_cont_param_index(callee.params)
-        )
-        continuation = target.params[-1].type
-        assert isinstance(continuation, BuiltinType)
-        return Await(target.name, passed, continuation.target)
-
 
 #
 # Helpers
@@ -1253,14 +1175,6 @@ def is_static_param(param: core.Param, type_: core.Value) -> bool:
     )
 
 
-def last_round_index(signature: core.Pi) -> int:
-    for index in range(len(signature.params) - 1, -1, -1):
-        param = signature.params[index]
-        if not param.is_square and not param.is_impl:
-            return index
-    raise InternalError("await callee has no continuation parameter")
-
-
 def default_context_shape(type_: core.Value) -> ContextShape:
     return "erased" if core_nbe.is_zero_context(type_) else "runtime"
 
@@ -1278,14 +1192,6 @@ def capture_key(value: core.Value, captured: set[core.Name]) -> object:
             *(capture_key(item, captured) for item in value.fields),
         )
     return core_nbe.key_of(value)
-
-
-def last_cont_param_index(params: tuple[Local, ...]) -> int:
-    for index in range(len(params) - 1, -1, -1):
-        param_type = params[index].type
-        if isinstance(param_type, BuiltinType) and param_type.name == "Cont":
-            return index
-    raise InternalError("await callee has no continuation parameter")
 
 
 def runs_while_compiling(

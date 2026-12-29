@@ -14,7 +14,6 @@ from .source import Loc
 
 __all__ = [
     "ArrayExpr",
-    "AwaitExpr",
     "BinaryExpr",
     "BindPattern",
     "Binding",
@@ -312,12 +311,6 @@ class BinaryExpr:
 
 
 @dataclass(frozen=True, kw_only=True)
-class AwaitExpr:
-    loc: Loc
-    call: CallExpr
-
-
-@dataclass(frozen=True, kw_only=True)
 class FmtExpr:
     """`pieces` are the format's text around its holes, one more than `arguments`."""
 
@@ -357,7 +350,6 @@ type ExprNode = (
     | ArrayExpr
     | UnaryExpr
     | BinaryExpr
-    | AwaitExpr
     | FmtExpr
     | IncludeStrExpr
     | IncludeBytesExpr

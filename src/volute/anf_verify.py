@@ -3,6 +3,7 @@
 from collections import Counter
 
 from .anf import (
+    Call,
     Drop,
     Function,
     If,
@@ -18,7 +19,6 @@ from .anf_ops import (
     RawOwners,
     effect,
     extern_names_of,
-    live_rc_of,
     owning_locals,
     scan_raw_owners,
     stmt_diverges,
@@ -132,10 +132,8 @@ def verify_function(
                     if s not in owning:
                         fail(f"Retain on non-owning local {s}")
                     cur[s] += 1
-                case _ if (held := live_rc_of(stmt)) is not None and (
-                    Counter(held) != cur
-                ):
-                    fail(f"{type(stmt).__name__} live_rc={held} != live={sorted(cur)}")
+                case Call(live_rc=held) if Counter(held) != cur:
+                    fail(f"Call live_rc={held} != live={sorted(cur)}")
                 case _:
                     pass
             if stmt_diverges(stmt):

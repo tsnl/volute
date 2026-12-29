@@ -52,7 +52,6 @@ py_library(
     )
     for name in [
         "test_backend",
-        "test_coro",
         "test_diagnostics",
         "test_formatter",
         "test_parser",

@@ -16,7 +16,6 @@ from .anf import (
     AllocArc,
     ArrayToSpan,
     Assemble,
-    Await,
     Binary,
     BorrowArc,
     BoxDesc,
@@ -24,8 +23,6 @@ from .anf import (
     ConstArc,
     ConstBytes,
     ConstScalar,
-    ContBind,
-    ContResume,
     Convert,
     ExternAbi,
     ExternDirect,
@@ -58,14 +55,11 @@ from .anf import (
     SpanSubspan,
     Stmt,
     Storage,
-    TaskRun,
-    TaskStart,
     Unary,
     Unreachable,
     ValType,
     align_up,
     pointer_layout,
-    statements,
 )
 from .anf_perceus import apply_perceus
 from .excepts import InternalError, UserError
@@ -124,14 +118,10 @@ class Lowerer:
                     "array-too-long",
                     f"array {mono.describe(error.type)} exceeds 64-bit size limit",
                 ) from error
-        suspending = suspending_functions(functions)
         boxes = tuple(self.box_descs[i] for i in range(len(self.box_descs)))
         span_bufs = tuple(self.span_descs[i] for i in range(len(self.span_descs)))
         return Program(
-            functions=tuple(
-                replace(fn, never_suspends=fn.name not in suspending)
-                for fn in functions
-            ),
+            functions=tuple(functions),
             externs=tuple(self.externs),
             boxes=boxes,
             span_bufs=span_bufs,
@@ -215,7 +205,7 @@ class Lowerer:
                     )
                     lay = Layout(total, elem.align, None, rc=rc)
             case mono.DataType(decl=mono.DataDecl(kind="extern")):
-                lay = pointer_layout(RcHandle(0, "host_ref"))
+                lay = pointer_layout(RcHandle(0))
             case mono.DataType(decl=decl):
                 if type_ in self.visiting:
                     raise UserError(
@@ -242,8 +232,6 @@ class Lowerer:
                 return pointer_layout(RcArc(0, bid))
             case "Ptr":
                 return pointer_layout()
-            case "Cont":
-                return pointer_layout(RcHandle(0, "cont"))
 
     def _pack_fields(
         self, field_types: Iterable[mono.Type], *, start: int = 0
@@ -331,11 +319,7 @@ class Lowerer:
             return None
         # A struct whose one counted field is a handle has that field's plan,
         # and is still a struct: only a pointer is a handle.
-        if (
-            lay.scalar == "ptr"
-            and isinstance(lay.rc, RcHandle)
-            and lay.rc.kind == "host_ref"
-        ):
+        if lay.scalar == "ptr" and isinstance(lay.rc, RcHandle):
             return ExternRef(lay.rc.nullable)
         if self._has_forbidden_extern_rc(ty, lay.rc):
             raise UserError(
@@ -354,10 +338,8 @@ class Lowerer:
             # A handle in a struct, an enum or a span goes to C as the address
             # of its `VoluteHostRef`, and comes back as one that
             # `volute_host_ref` made.
-            case None | RcSpan():
+            case None | RcSpan() | RcHandle():
                 return False
-            case RcHandle(kind=kind):
-                return kind != "host_ref"
             case RcArc() | RcReuse():
                 return True
             case RcFields(fields=fields):
@@ -625,15 +607,11 @@ class FnLowerer:
                 self._lower_build(node, dst)
             case mono.Intrinsic():
                 self._lower_intrinsic(node, dst)
-            case (
-                mono.Call(callee=callee, arguments=arguments)
-                | mono.Await(callee=callee, arguments=arguments)
-            ):
-                made = Call if isinstance(node, mono.Call) else Await
+            case mono.Call(callee=callee, arguments=arguments):
                 arg_ids = self._lower_arg_list(arguments)
                 is_never = node.type == mono.NEVER
                 self.emit(
-                    made(
+                    Call(
                         None if is_never else dst,
                         callee,
                         arg_ids,
@@ -982,24 +960,6 @@ class FnLowerer:
                 val = self._lower_val(all_args[2], "$val")
                 sid = self.lowerer.span_id_of(node.type.target)
                 self.emit(SpanSet(dst, src, idx, val, sid))
-            case "task_start":
-                assert dst is not None
-                body_lid = self._lower_val(all_args[0], "$body")
-                stack_lid = self._lower_sized(all_args[1])
-                entry_fn = mono.closure_apply(all_args[0].type).name
-                self.emit(TaskStart(dst, body_lid, stack_lid, entry_fn))
-            case "task_run":
-                task_lid = self._lower_sized(all_args[0])
-                self.emit(TaskRun(task_lid))
-            case "cont_resume":
-                cont_lid = self._lower_sized(all_args[0])
-                val_lid = self._lower_val(all_args[1], "$val")
-                self.emit(ContResume(cont_lid, val_lid))
-            case "cont_bind":
-                assert dst is not None
-                cont_lid = self._lower_sized(all_args[0])
-                val_lid = self._lower_val(all_args[1], "$val")
-                self.emit(ContBind(dst, cont_lid, val_lid))
             case name:
                 raise InternalError(f"unknown intrinsic {name!r}")
 
@@ -1016,29 +976,6 @@ def arc_get_source(node: mono.Expr) -> mono.Expr | None:
             return arc
         case _:
             return None
-
-
-def suspending_functions(functions: Iterable[Function]) -> frozenset[str]:
-    """The functions that may suspend the task they run in: those that
-    `await`, and those that call one that does."""
-    callers: dict[str, set[str]] = {}
-    suspending: set[str] = set()
-    for fn in functions:
-        for stmt in statements(fn.body):
-            match stmt:
-                case Await() | TaskRun() | ContResume():
-                    suspending.add(fn.name)
-                case Call(callee=callee):
-                    callers.setdefault(callee, set()).add(fn.name)
-                case _:
-                    pass
-    pending = list(suspending)
-    while pending:
-        for caller in callers.get(pending.pop(), ()):
-            if caller not in suspending:
-                suspending.add(caller)
-                pending.append(caller)
-    return frozenset(suspending)
 
 
 # The scalar that holds each primitive, its size, and how `struct` writes it:

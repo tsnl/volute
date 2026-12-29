@@ -1,16 +1,14 @@
-"""Function headers, lambdas, calls, pack opening, and `await` elaboration for Core."""
+"""Function headers, lambdas, calls, and pack opening for Core."""
 
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from . import ast, vocab
 from .core import (
-    IO,
     TYPE,
     TYPE_PRIMITIVES,
     UNIT,
     App,
-    Await,
     Data,
     Def,
     Definition,
@@ -25,7 +23,6 @@ from .core import (
     Pi,
     PiValue,
     Prim,
-    PrimValue,
     Split,
     Term,
     Thunk,
@@ -40,7 +37,6 @@ from .core_demand import (
     ContextBinder,
     ParamBinder,
     has_io,
-    is_continuation,
     require_static,
     run_eval,
 )
@@ -91,7 +87,7 @@ __all__ = ["CallElaborator"]
 
 @dataclass
 class CallElaborator:
-    """Elaborates function definitions, `Pi` types, calls, pack inference, and `await`."""
+    """Elaborates function definitions, `Pi` types, calls, and pack inference."""
 
     elaborator: Elaborator
     search: InstanceSearcher
@@ -447,11 +443,11 @@ class CallElaborator:
         type_ = force(type_)
         pending = Pending(ctx, expr.loc)
         while isinstance(type_, PiValue) and not type_.node.has_round_pack:
-            terms, type_, _ = self.open_pack(type_, (), pending, False)
+            terms, type_ = self.open_pack(type_, (), pending)
             function = App(function, as_terms(terms), callee.loc)
             type_ = force(type_)
         if isinstance(type_, PiValue):
-            terms, result, _ = self.open_pack(type_, expr.arguments, pending, False)
+            terms, result = self.open_pack(type_, expr.arguments, pending)
             self.settle(pending, result, expected)
             called = App(function, as_terms(terms), expr.loc)
             if apply_result:
@@ -522,7 +518,7 @@ class CallElaborator:
         expected: Expected | None,
     ) -> tuple[Term, Value]:
         pending = Pending(ctx, loc)
-        terms, result, _ = self.open_pack(type_, arguments, pending, False)
+        terms, result = self.open_pack(type_, arguments, pending)
         self.settle(pending, result, expected)
         called = App(function, as_terms(terms), loc)
         return called, result
@@ -532,41 +528,26 @@ class CallElaborator:
         type_: PiValue,
         arguments: tuple[ast.ExprNode, ...],
         pending: Pending,
-        awaiting: bool,
-    ) -> tuple[list[Term | None], Value, Value | None]:
+    ) -> tuple[list[Term | None], Value]:
         """Check a call's arguments against a function type, leaving in
         `pending` what its square pack does not say and the arguments that
-        wait for it. The answer is a term for each parameter, the result
-        type, and the type of the last round parameter when `awaiting` leaves
-        that one to the task's continuation."""
+        wait for it. The answer is a term for each parameter, and the result
+        type."""
         node, ctx, loc = type_.node, pending.ctx, pending.loc
-        written = sum(not p.is_square and not p.is_impl for p in node.params) - awaiting
+        written = sum(not p.is_square and not p.is_impl for p in node.params)
         if len(arguments) != written:
             raise UserError(
                 loc,
                 "argument-count",
                 f"this takes {written} arguments, and {len(arguments)} are written",
             )
-        cont_index = (
-            max(
-                (
-                    i
-                    for i, p in enumerate(node.params)
-                    if not p.is_square and not p.is_impl
-                ),
-                default=-1,
-            )
-            if awaiting
-            else -1
-        )
         env = type_.env
         terms: list[Term | None] = []
-        continuation: Value | None = None
         remaining = iter(arguments)
         # Register any square meta of type `Type` that appears in a context slot
         # as a context accumulator so callbacks can infer effect sets order-independently.
         ctx_metas = self.context_meta_names(node)
-        for position, param in enumerate(node.params):
+        for param in node.params:
             param_type = run_eval(
                 lambda param=param, env=env: evaluate(param.type, env), loc
             )
@@ -588,14 +569,6 @@ class CallElaborator:
                 )
                 env = bind(env, param.name, MetaValue(meta))
                 continue
-            if awaiting and position == cont_index:
-                continuation = param_type
-                env = bind(
-                    env,
-                    param.name,
-                    NVar(Name(param.name.text), pending=True),
-                )
-                continue
             argument = next(remaining)
             is_static = param.name.is_static or is_static_only(param_type)
             value: Value | Thunk = NVar(Name(param.name.text), pending=True)
@@ -613,7 +586,7 @@ class CallElaborator:
                     value = Thunk(lambda term=term: evaluate(term, ctx.env))
             env = bind(env, param.name, value)
         result = run_eval(lambda: evaluate(node.result, env), loc)
-        return terms, result, continuation
+        return terms, result
 
     def context_meta_names(self, node: Pi) -> set[Name]:
         """Square parameters that appear directly as a context leaf (`{E}` or
@@ -710,45 +683,6 @@ class CallElaborator:
                     NVar(Name(coercion.meta.text), pending=True), coerced
                 )
                 self.search.trail.append(coercion.meta)
-
-    def await_(self, expr: ast.AwaitExpr, ctx: Context) -> tuple[Term, Value]:
-        self.search.find_instance(IO, ctx, expr.loc)
-        call = expr.call
-        callee = call.function
-        function, type_ = self.callee(callee, ctx)
-        type_ = force(type_)
-        pending = Pending(ctx, expr.loc)
-        while isinstance(type_, PiValue) and not type_.node.has_round_pack:
-            terms, type_, _ = self.open_pack(type_, (), pending, False)
-            function = App(function, as_terms(terms), callee.loc)
-            type_ = force(type_)
-        if not isinstance(type_, PiValue) or not any(
-            not p.is_square and not p.is_impl for p in type_.node.params
-        ):
-            raise UserError(
-                callee.loc,
-                "type-mismatch",
-                "`await` calls a function whose last parameter is a `Cont(T)`",
-            )
-        opened, result, continuation = self.open_pack(
-            type_, call.arguments, pending, True
-        )
-        self.settle(pending, result, None)
-        terms = as_terms(opened)
-        assert continuation is not None
-        resumed = force(continuation)
-        if (
-            not isinstance(resumed, PrimValue)
-            or not is_continuation(resumed)
-            or self.search.unify(result, UNIT, expr.loc) is not Verdict.EQUAL
-        ):
-            raise UserError(
-                callee.loc,
-                "type-mismatch",
-                "`await` calls a function whose last parameter is a `Cont(T)`"
-                " and whose result is unit",
-            )
-        return Await(function, terms, expr.loc), resumed.arguments[0]
 
 
 #

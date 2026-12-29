@@ -4,7 +4,7 @@ PairOpt = struct { opt: Option(Arc(i64)), n: i64 };
 
 PairMaybe = struct { m: Maybe, n: i64 };
 
-touch (a: Option(Arc(i64)), b: PairOpt, c: PairMaybe, d: Option(Cont(i32))) i64 = (
+touch (a: Option(Arc(i64)), b: PairOpt, c: PairMaybe) i64 = (
   x = the(
     i64,
     match (a) {
@@ -26,7 +26,6 @@ touch (a: Option(Arc(i64)), b: PairOpt, c: PairMaybe, d: Option(Cont(i32))) i64 
       Maybe.Just { value } => arc.get(value),
     },
   );
-  _ = d;
   x + y + z + b.n + c.n
 );
 
@@ -36,9 +35,8 @@ main () {IO} = (
   a = Option(Arc(i64)).Some { value = arc.new(10) };
   b = PairOpt { opt = a, n = 2 };
   c = PairMaybe { m = Maybe.Just { value = arc.new(30) }, n = 3 };
-  d = Option(Cont(i32)).None;
   e = Option(Arc(i64)).None;
   f = PairOpt { opt = e, n = 1 };
   g = PairMaybe { m = Maybe.Empty, n = 4 };
-  show(touch(a, b, c, d) + touch(e, f, g, d))
+  show(touch(a, b, c) + touch(e, f, g))
 );

@@ -2381,8 +2381,8 @@ class BackendTests(unittest.TestCase):
         )
 
     def test_phase5_optimizations(self) -> None:
-        # 1. Nullable-pointer optimization (`Option(Arc(T))`, `Option(Cont(T))`,
-        #    and custom non-empty-first 2-case enum = 8-byte scalar `"ptr"`).
+        # 1. Nullable-pointer optimization (`Option(Arc(T))` and a custom
+        #    non-empty-first 2-case enum = 8-byte scalar `"ptr"`).
         nullable_decls = textwrap.dedent("""\
             Maybe = enum { Just { value: Arc(i64) }, Empty };
 
@@ -2393,7 +2393,6 @@ class BackendTests(unittest.TestCase):
               a: Option(Arc(i64)),
               b: PairOpt,
               c: PairMaybe,
-              d: Option(Cont(i32)),
             ) i64 => (
               x = the(
                 i64,
@@ -2416,7 +2415,6 @@ class BackendTests(unittest.TestCase):
                   Maybe.Just { value } => arc.get(value),
                 },
               );
-              _ = d;
               x + y + z + b.n + c.n
             );
             """)
@@ -2425,8 +2423,7 @@ class BackendTests(unittest.TestCase):
                 "(a = the(Option(Arc(i64)), Option(Arc(i64)).Some { value = arc.new(10) });"
                 " b = PairOpt { opt = a, n = 2 };"
                 " c = PairMaybe { m = Maybe.Just { value = arc.new(30) }, n = 3 };"
-                " d = the(Option(Cont(i32)), Option(Cont(i32)).None);"
-                " show(touch(a, b, c, d)))",
+                " show(touch(a, b, c)))",
                 nullable_decls,
             )
         )
@@ -2441,10 +2438,6 @@ class BackendTests(unittest.TestCase):
         self.assertEqual((p_layouts[1].size, p_layouts[1].align), (16, 8))
         # `{ m: Maybe, n: i64 }` is 16 bytes (non-empty-first enum also 8 bytes!).
         self.assertEqual((p_layouts[2].size, p_layouts[2].align), (16, 8))
-        # `Option(Cont(i32))` is 8-byte scalar ptr.
-        self.assertEqual(
-            (p_layouts[3].size, p_layouts[3].align, p_layouts[3].scalar), (8, 8, "ptr")
-        )
 
         # 2. Static immortal `ConstArc`, `DropReuse` in-place reuse (unique & shared),
         #    and O(1)-stack box-last-field TRMC (`lmap`, `lfilter`, `lappend`, mutual TRMC) at `-O0`.
@@ -2954,34 +2947,7 @@ class BackendTests(unittest.TestCase):
                 """)
         )
 
-        # 2. `await` on both a direct function and a closure carrying a run-time
-        #    `{Log, IO}` curly pack after `Cont(i32)`.
-        compile_text(
-            textwrap.dedent("""\
-                Log = struct { write: Fn (message: Text) unit };
-                step = lambda (x: i32, k: Cont(i32)) {Log, IO} => (
-                  write("s");
-                  cont.resume(k, x + 1)
-                );
-                via_closure = lambda (cb: Fn (x: i32, k: Cont(i32)) {Log, IO} unit) {Log, IO} i32 =>
-                  await cb(1);
-                main = lambda () {IO} => (
-                  task.run(
-                    task.start(
-                      lambda () {IO} => (
-                        impl _ = Log { write = print };
-                        _ = await step(1);
-                        _ = via_closure(step);
-                        ()
-                      ),
-                      task.default_stack_size,
-                    ),
-                  )
-                );
-                """)
-        )
-
-        # 3. No written result type still rejects using an `{IO}` call in a type.
+        # 2. No written result type still rejects using an `{IO}` call in a type.
         with self.assertRaises(UserError) as raised:
             elaborate_text(
                 textwrap.dedent("""\
@@ -2997,7 +2963,7 @@ class BackendTests(unittest.TestCase):
             )
         self.assertEqual(raised.exception.id, "not-comptime")
 
-        # 4. Mixed static-only capability (`Functor(F)`) beside a run-time handler (`Log`).
+        # 3. Mixed static-only capability (`Functor(F)`) beside a run-time handler (`Log`).
         compile_text(
             textwrap.dedent("""\
                 Log = struct { write: Fn (message: Text) unit };
@@ -3020,7 +2986,7 @@ class BackendTests(unittest.TestCase):
                 """)
         )
 
-        # 5. Pure typeclass leaf beside `IO` can size a type; `IO` leaf beside it cannot.
+        # 4. Pure typeclass leaf beside `IO` can size a type; `IO` leaf beside it cannot.
         sized_header = textwrap.dedent("""\
             Sized = lambda (T: Type) => struct { size: Fn (it: T) usize };
             Tag = struct {};
@@ -3054,7 +3020,7 @@ class BackendTests(unittest.TestCase):
             )
         self.assertEqual(raised.exception.id, "not-comptime")
 
-        # 6. `satisfy_provider_field` preserves stuck `Same` checks on static values.
+        # 5. `satisfy_provider_field` preserves stuck `Same` checks on static values.
         with self.assertRaises(UserError) as raised:
             compile_text(
                 textwrap.dedent("""\
@@ -3069,12 +3035,12 @@ class BackendTests(unittest.TestCase):
             )
         self.assertEqual(raised.exception.id, "type-mismatch")
 
-        # 7. `main` with parameters and a dependent curly pack reports `invalid-entry`.
+        # 6. `main` with parameters and a dependent curly pack reports `invalid-entry`.
         with self.assertRaises(UserError) as raised:
             elaborate_text("main = lambda [T: Type] () {Display(T)} => ();")
         self.assertEqual(raised.exception.id, "invalid-entry")
 
-        # 8. Coercing a function requiring a twice-derived instance over `T` keeps `env`.
+        # 7. Coercing a function requiring a twice-derived instance over `T` keeps `env`.
         compile_text(
             textwrap.dedent("""\
                 show2 = lambda [T: Type] (x: Arc(Arc(T))) {Display(Arc(Arc(T)))} Text => display(x);
@@ -3084,7 +3050,7 @@ class BackendTests(unittest.TestCase):
                 """)
         )
 
-        # 9. `key_of_at` assigns the same key to `Fn () {E} Fn (n: usize) Arr(u8, n)`
+        # 8. `key_of_at` assigns the same key to `Fn () {E} Fn (n: usize) Arr(u8, n)`
         #    at `E = Pure` and `Fn () Fn (n: usize) Arr(u8, n)`.
         key_prog = compile_text(
             textwrap.dedent("""\
@@ -3104,7 +3070,7 @@ class BackendTests(unittest.TestCase):
         id_copies = [fn for fn in key_prog.functions if fn.name.startswith("id_ty")]
         self.assertEqual(len(id_copies), 1)
 
-        # 10. Speculative `record_open_lookup` rolls back when a farther candidate loses.
+        # 9. Speculative `record_open_lookup` rolls back when a farther candidate loses.
         compile_text(
             textwrap.dedent("""\
                 Box = lambda (T: Type) => struct { value: T };
@@ -3123,7 +3089,7 @@ class BackendTests(unittest.TestCase):
                 """)
         )
 
-        # 11. Chained field access `o.eq.eq(a, b)` on a named context works, while
+        # 10. Chained field access `o.eq.eq(a, b)` on a named context works, while
         #     returning `o.eq` as a value is still rejected as `context-escape`.
         compile_text(
             textwrap.dedent("""\
@@ -3137,7 +3103,7 @@ class BackendTests(unittest.TestCase):
             )
         self.assertEqual(raised.exception.id, "context-escape")
 
-        # 12. Failing `And` goals report the failing leaf with its own error kind.
+        # 11. Failing `And` goals report the failing leaf with its own error kind.
         with self.assertRaises(UserError) as raised:
             elaborate_text(
                 textwrap.dedent("""\

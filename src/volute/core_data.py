@@ -34,7 +34,6 @@ from .core_demand import (
     Binder,
     LetBinder,
     ParamBinder,
-    is_continuation,
     require_static,
     run_eval,
 )
@@ -557,13 +556,6 @@ class DataElaborator:
                 for p, t in zip(type_.node.params, params, strict=True)
                 if not p.is_impl
             )
-            if any(map(is_continuation, (*check_types, result))):
-                raise UserError(
-                    expr.type.loc,
-                    "extern-signature",
-                    "an extern cannot take or return a `Cont(T)`: only Volute code"
-                    " resumes a task",
-                )
             if any(
                 run_eval(lambda t=t: is_static_only(t), expr.type.loc)
                 for t in (*check_types, result)

@@ -10,7 +10,6 @@ from . import anf
 from .llvm_abi import (
     DATA_LAYOUTS,
     I8,
-    I32,
     I64,
     LINKED,
     MUST_TAIL,
@@ -76,8 +75,7 @@ class Runtime:
                 params += stack_padding(params, self.program.config)
             ir_fn = self.define(ir.FunctionType(ret, params), self.names[fn.name])
             ir_fn.attributes.add("uwtable")
-            if fn.never_suspends:
-                ir_fn.attributes.add("nounwind")
+            ir_fn.attributes.add("nounwind")
             if fn.returns_never:
                 ir_fn.attributes.add("noreturn")
             if fn.export is None:
@@ -160,20 +158,6 @@ class Runtime:
         kind = "fptosi" if signed else "fptoui"
         result, operand = llvm_scalar(dst), llvm_scalar(src)
         return self.declare_external(f"llvm.{kind}.sat.{dst}.{src}", result, [operand])
-
-    def personality_symbol(self) -> str:
-        return (
-            "__gcc_personality_seh0"
-            if self.program.config.os == "windows"
-            else "__gcc_personality_v0"
-        )
-
-    def personality_fn(self) -> ir.Function:
-        name = self.personality_symbol()
-        if name not in self.extern_decls:
-            fn = ir.Function(self.module, ir.FunctionType(I32, [], var_arg=True), name)
-            self.extern_decls[name] = fn
-        return self.extern_decls[name]
 
     def constant(self, data: bytes, align: int) -> ir.GlobalVariable:
         key = (data, align)

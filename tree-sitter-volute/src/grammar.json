@@ -2259,10 +2259,6 @@
         {
           "type": "SYMBOL",
           "name": "unary_expr"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "await_expr"
         }
       ]
     },
@@ -2296,32 +2292,6 @@
           "content": {
             "type": "SYMBOL",
             "name": "_unary_expr"
-          }
-        }
-      ]
-    },
-    "await_expr": {
-      "type": "SEQ",
-      "members": [
-        {
-          "type": "STRING",
-          "value": "await"
-        },
-        {
-          "type": "FIELD",
-          "name": "call",
-          "content": {
-            "type": "CHOICE",
-            "members": [
-              {
-                "type": "SYMBOL",
-                "name": "call_expr"
-              },
-              {
-                "type": "SYMBOL",
-                "name": "colon_call_expr"
-              }
-            ]
           }
         }
       ]
@@ -4022,10 +3992,6 @@
       {
         "type": "STRING",
         "value": "or"
-      },
-      {
-        "type": "STRING",
-        "value": "await"
       },
       {
         "type": "STRING",

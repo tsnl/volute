@@ -288,8 +288,6 @@ class Formatter:
             case "field_expr":
                 recv = self._format_expr(required_child(node, "receiver"))
                 text = f"{recv}.{field_text(node, 'member')}"
-            case "await_expr":
-                text = f"await {self._format_expr(required_child(node, 'call'))}"
             case "unary_expr":
                 op = field_text(node, "operator")
                 text = f"{op}{self._format_expr(required_child(node, 'operand'))}"

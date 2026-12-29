@@ -82,26 +82,6 @@ pure_fn (x: i32) {Pure} i32 = x + 1;
 
 app_step () {App} unit = write(fmt("t={}\n", now()));
 
-# `await` callee with a run-time `{Log, IO}` curly pack after `Cont(i32)`.
-logged_step (x: i32, k: Cont(i32)) {Log, IO} = (
-  write(fmt("step={}\n", x));
-  cont.resume(k, x + 1)
-);
-
-run_logged_await (prefix: Text) {IO} unit = (
-  impl _ = Log { write (msg) = print(fmt("{}{}", prefix, msg)) };
-  task.run(
-    task.start(
-      lambda () {IO} => (
-        impl _ = Log { write (msg) = print(fmt("{}{}", prefix, msg)) };
-        v = await logged_step(7);
-        write(fmt("got={}\n", v))
-      ),
-      task.default_stack_size,
-    ),
-  )
-);
-
 main () {IO} unit = (
   # 1. Silent handler in pure block, then console handler.
   say = (
@@ -152,7 +132,5 @@ main () {IO} unit = (
   n = console(lambda () => trusted_with_log());
   console(lambda () => show_item(pure_fn(n)));
   # 9. Context alias `App = Log | Clock | IO`.
-  console(lambda () => app_step());
-  # 10. `await` with a run-time `{Log, IO}` curly pack after `Cont(i32)`.
-  run_logged_await("coro:")
+  console(lambda () => app_step())
 );

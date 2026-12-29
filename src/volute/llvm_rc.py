@@ -1,4 +1,4 @@
-"""LLVM Perceus retain/drop/reuse helper and coroutine thunk emitter."""
+"""LLVM Perceus retain/drop/reuse helper emitter."""
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -7,7 +7,6 @@ from llvmlite import ir
 
 from . import anf
 from .llvm_abi import (
-    HANDLE_RELEASE,
     HOST_REF_HEADER,
     I32,
     I64,
@@ -21,8 +20,6 @@ from .llvm_abi import (
     emit_dec_rc,
     emit_inc_rc,
     emit_inc_scalar_rc,
-    load_packed_value,
-    pack_layouts,
     span_box,
 )
 from .llvm_rt import Runtime
@@ -37,7 +34,7 @@ __all__ = ["RcEmitter"]
 
 @dataclass
 class RcEmitter:
-    """Lazily emits and caches Perceus retain/drop/reuse helpers and coroutine thunks."""
+    """Lazily emits and caches Perceus retain/drop/reuse helpers."""
 
     rt: Runtime
     helpers: dict[str, dict[object, ir.Function]] = field(default_factory=dict)
@@ -48,13 +45,10 @@ class RcEmitter:
         key: object,
         params: list[ir.Type],
         body: Callable[[ir.Function, ir.IRBuilder], None],
-        *,
-        tailcc: bool = True,
-        nounwind: bool = True,
     ) -> ir.Function:
         """The function of its `kind` that `body` writes for `key`, made when it
-        is first asked for. The module keeps it to itself; it returns nothing
-        and can be unwound through."""
+        is first asked for. The module keeps it to itself, and it returns
+        nothing."""
         made = self.helpers.setdefault(kind, {})
         if key not in made:
             fn = self.rt.define(
@@ -62,10 +56,8 @@ class RcEmitter:
             )
             fn.linkage = "internal"
             fn.attributes.add("uwtable")
-            if nounwind:
-                fn.attributes.add("nounwind")
-            if tailcc:
-                fn.calling_convention = "tailcc"
+            fn.attributes.add("nounwind")
+            fn.calling_convention = "tailcc"
             made[key] = fn
             body(fn, ir.IRBuilder(fn.append_basic_block("entry")))
         return made[key]
@@ -75,8 +67,8 @@ class RcEmitter:
         match plan:
             case anf.RcArc(box_id=bid):
                 return self.drop_arc_fn(bid)
-            case anf.RcHandle(kind=kind):
-                return self.drop_handle_fn(kind)
+            case anf.RcHandle():
+                return self.drop_handle_fn()
             case anf.RcReuse(box_id=bid):
                 return self.drop_reuse_fn(bid)
             case _:
@@ -240,8 +232,8 @@ class RcEmitter:
 
         return self.helper("drop_span", span_id, [PTR], body)
 
-    def drop_handle_fn(self, kind: anf.HandleKind) -> ir.Function:
-        release_fn = self.rt.linked(HANDLE_RELEASE[kind])
+    def drop_handle_fn(self) -> ir.Function:
+        release_fn = self.rt.linked("volute_release_host_ref")
 
         def body(fn: ir.Function, b: ir.IRBuilder) -> None:
             ctrl = fn.args[0]
@@ -252,7 +244,7 @@ class RcEmitter:
             b.position_at_end(kept_bb)
             b.ret_void()
 
-        return self.helper(f"drop_{kind}", None, [PTR], body)
+        return self.helper("drop_host_ref", None, [PTR], body)
 
     def drop_reuse_fn(self, box_id: int) -> ir.Function:
         header = self.rt.program.boxes[box_id].header
@@ -269,59 +261,6 @@ class RcEmitter:
             b.ret_void()
 
         return self.helper("drop_reuse", header, [PTR], body)
-
-    def c_drop_thunk(self, plan: anf.RcPlan) -> ir.Function:
-        """C-ABI (`ccc`) wrapper around a `tailcc` drop helper for fiber runtime cleanup."""
-
-        def body(fn: ir.Function, b: ir.IRBuilder) -> None:
-            b.call(self.rc_helper(plan, False), [fn.args[0]], cconv="tailcc")
-            b.ret_void()
-
-        return self.helper("c_drop", plan, [PTR], body, tailcc=False)
-
-    def task_entry_thunk(self, entry_fn: str, body_layout: anf.Layout) -> ir.Function:
-        """C-ABI (`ccc`) wrapper that loads `body` from `ptr` and invokes `entry_fn(body)`."""
-
-        def body(fn: ir.Function, b: ir.IRBuilder) -> None:
-            args: list[ir.Value] = []
-            if not body_layout.zero_size:
-                args.append(load_packed_value(b, fn.args[0], body_layout))
-            self.rt.call(b, entry_fn, args)
-            b.ret_void()
-
-        return self.helper(
-            "task_entry",
-            (entry_fn, body_layout),
-            [PTR],
-            body,
-            tailcc=False,
-            nounwind=False,
-        )
-
-    def await_thunk(
-        self, callee: str, arg_layouts: tuple[anf.Layout, ...]
-    ) -> ir.Function:
-        """C-ABI (`ccc`) thunk that unpacks `args` from suspended stack and calls `callee(*args, cont)`."""
-
-        def body(fn: ir.Function, b: ir.IRBuilder) -> None:
-            args_ptr, cont_ptr = fn.args[0], fn.args[1]
-            offsets, _, _ = pack_layouts(arg_layouts)
-            call_args = [
-                load_packed_value(b, byte_gep(b, args_ptr, off), lay)
-                for lay, off in zip(arg_layouts, offsets, strict=True)
-            ]
-            call_args.append(cont_ptr)
-            self.rt.call(b, callee, call_args)
-            b.ret_void()
-
-        return self.helper(
-            "await_thunk",
-            (callee, arg_layouts),
-            [PTR, PTR],
-            body,
-            tailcc=False,
-            nounwind=False,
-        )
 
     def rc_helper(self, plan: anf.RcPlan, retain: bool) -> ir.Function:
         def body(fn: ir.Function, b: ir.IRBuilder) -> None:

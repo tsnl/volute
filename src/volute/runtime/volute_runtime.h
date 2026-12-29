@@ -34,8 +34,8 @@ typedef struct {
  * it is that case's fields, as a struct of them is.
  *
  * One kind of enum is not laid out so: of two cases, one with no field and
- * one whose only field is an `Arc(T)`, a handle or a `Cont(T)`. It is that
- * pointer, and null for the case with no field.
+ * one whose only field is an `Arc(T)` or a handle. It is that pointer, and
+ * null for the case with no field.
  *
  * `Option(T)` and `Result(T, E)` are enums. Name one to use it, since C takes
  * two unions written alike for two types:

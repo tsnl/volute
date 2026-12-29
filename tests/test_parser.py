@@ -232,8 +232,6 @@ class ParserTests(unittest.TestCase):
         self.assertEqual([f.name for f in case.fields], ["head", "tail"])
         elements = expect(parse_expr("[1, 2, 3]"), ast.ArrayExpr).elements
         self.assertEqual(expect(elements[2], ast.LiteralExpr).value, 3)
-        awaited = expect(parse_expr("await ops:add_one(5)"), ast.AwaitExpr)
-        self.assertEqual(name_of(awaited.call.function), "add_one")
 
     def test_precedence_is_the_shape_of_the_grammar(self) -> None:
         shapes = {

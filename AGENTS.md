@@ -11,7 +11,7 @@ Common commands:
 
 -   **Format Python and Volute:** `bazelisk run //bazel:format`
 -   **Lint, format-check, and strict `basedpyright` (no explicit or inferred `Any`):** `bazelisk run //bazel:check`
--   **Fast compiler test suite (5 Python test targets; `test_backend` is 4-way sharded):** `bazelisk test //tests:all`
+-   **Fast compiler test suite (4 Python test targets; `test_backend` is 4-way sharded):** `bazelisk test //tests:all`
 -   **Full test suite** (compiler tests, parser/Vulkan generated-file freshness tests, C-caller test, `tests/programs`,
     and `examples`): `bazelisk test //...`
 -   **Test native programs optimized:** `bazelisk test -c opt //tests/programs/... //examples/...`
@@ -66,7 +66,7 @@ Python 3.14 compiler arranged flat under `src/volute/` with stage-prefixed modul
 -   **Core & Elaboration (`core`):**
     -   `core.py` — dependently-typed core IR (`Term`, `Value`, `Def`, `Meta`, `Env`).
     -   `core_nbe.py` — normalization-by-evaluation (`evaluate`, `quote`), unifier (`unify`), and constant folding.
-    -   `core_demand.py` — demand analysis (static-only checks, IO/effect/never/continuation queries, static eval).
+    -   `core_demand.py` — demand analysis (static-only checks, IO/effect/never queries, static eval).
     -   `core_search.py` — scopes, typing context, implicit/typeclass instance search, deferred goals and coercions.
     -   `core_coerce.py` — implicit and effect wrapper synthesis and coercion composition.
     -   `core_calls.py`, `core_data.py`, `core_ops.py`, `core_match.py` — focused elaborators for calls/`Pi`/lambdas,
@@ -88,7 +88,7 @@ Python 3.14 compiler arranged flat under `src/volute/` with stage-prefixed modul
     -   `llvm_rt.py` — `Runtime` owning the `llvmlite` `ir.Module`, runtime prototypes, and call emission.
     -   `llvm_rc.py` — drop, clone, reuse, and iterative O(1)-stack drop helper emission.
     -   `llvm_ffi.py` — C wrapper (`_ffi.c`) and C ABI header (`.h`) emission.
-    -   `llvm_fn.py` — per-function LLVM IR emission (`tailcc`, `musttail`, coroutines, forced unwind).
+    -   `llvm_fn.py` — per-function LLVM IR emission (`tailcc`, `musttail`).
     -   `llvm_gen.py` — thin `emit` entry point.
 
 ### Standard Library (`src/volute/lib/`)
@@ -97,8 +97,7 @@ Bundled as data of `//src/volute`:
 
 -   `prelude.volute`, implicitly available to every program, re-exporting `prelude/core.volute` (core traits,
     `Option`, `Result`, `Ordering`, `IO`, `print`, `panic`, `trust`), `scalars.volute` (scalar operator `impl`s via
-    `intrinsic`), `arc.volute`, `array.volute`, `span.volute`, `text.volute` (UTF-8 strings and `fmt`),
-    `cont.volute`, and `task.volute`.
+    `intrinsic`), `arc.volute`, `array.volute`, `span.volute`, and `text.volute` (UTF-8 strings and `fmt`).
 -   `std/` — `option`, `result`, `math`, `ascii`, `span`, `text`, `list`, `map`, `hash`, `reflect`, `fs` and
     `process`, each imported by name (`import { std.list }`) and listed in `doc/language.md`.
 
@@ -108,10 +107,6 @@ Single C11 runtime linked into every Volute executable and `volute_cc_library`:
 
 -   `volute_runtime.c`, `volute_runtime.h` — atomic Perceus `Arc`/box allocation, exit-time leak checker, `Span`
     allocation and COW helpers, panic/trap, I/O, and host-ref support.
--   `volute_fiber.c`, `volute_fiber.h` — stackful coroutines (`Task`, `Cont`), guarded fiber stacks, and forced
-    unwind when a continuation is dropped unresumed.
--   `fcontext_x86_64_sysv.S`, `fcontext_x86_64_win.S`, `fcontext_aarch64_aapcs.S`, `fcontext_aarch64_win.S` —
-    context-switch assembly for all 5 supported platforms.
 -   `main.c` — executable entry shim (`//src/volute/runtime:main`) that hands the runtime `argc` and `argv` for
     `std.process` (on Windows the runtime reads the UTF-16 command line instead), calls `volute_run`, and checks for
     leaks.
@@ -206,11 +201,10 @@ library (the prelude and `std`), and the packages listed in its `deps`:
 -   `tests/test_parser.py` — syntax, Zed highlight query validity, and CST/AST lowering tests.
 -   `tests/test_formatter.py` — formatter idempotence and preservation across all repository `.volute` files.
 -   `tests/test_diagnostics.py` — diagnostic error codes, spans, and failure cases.
--   `tests/test_coro.py` — coroutine, fiber, and unwind semantics tests.
 -   `tests/test_backend.py` — end-to-end elaboration, specialization, ANF, LLVM IR, and ABI tests (4-way sharded).
 -   `tests/helpers.py`, `tests/fuzz.py` (`//tests:fuzz`) — shared test helpers and random program fuzzer.
--   `tests/programs/` — end-to-end native `volute_test` programs covering language features, Perceus/TRMC, fibers,
-    packages, and C FFI (`counter.c`, `enum_abi.c`, `guard.c`, `half_floats.c`, `host_ref.c`, `narrow_ints.c`), and
+-   `tests/programs/` — end-to-end native `volute_test` programs covering language features, Perceus/TRMC,
+    packages, and C FFI (`counter.c`, `enum_abi.c`, `half_floats.c`, `host_ref.c`, `narrow_ints.c`), and
     the `volute_error_test` programs listed in its `ERRORS`, each with the diagnostic code it must fail to compile
     with.
 -   `tests/c/` — C-to-Volute interop test (`caller.c` calling `volute_cc_library` target `quotient`).

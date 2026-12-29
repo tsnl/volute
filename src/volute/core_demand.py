@@ -8,7 +8,6 @@ from .core import (
     NEVER,
     TYPE_PRIMITIVES,
     App,
-    Await,
     Data,
     DataValue,
     Def,
@@ -63,7 +62,6 @@ __all__ = [
     "context_leaves",
     "demand",
     "has_io",
-    "is_continuation",
     "is_never",
     "require_static",
     "run_eval",
@@ -109,13 +107,13 @@ def require_static(
 ) -> None:
     """Check that `term` can run at compile time and mark every free binder it
     depends on static."""
-    step = first_step(term, runs_only_in_the_program)
-    if step is not None:
+    call = first_extern_call(term)
+    if call is not None:
         raise UserError(
             loc,
             "not-comptime",
             f"a type depends on this, so it is worked out while compiling,"
-            f" where {step_text(step)} cannot run",
+            f" where {callee_text(call)} cannot run",
         )
     demand_term(binders, term, allow_runtime, loc)
 
@@ -193,11 +191,6 @@ def context_leaves(value: Value) -> list[Value]:
 
 def has_io(value: Value) -> bool:
     return any(is_io(leaf) for leaf in context_leaves(value))
-
-
-def is_continuation(type_: Value) -> bool:
-    type_ = force(type_)
-    return isinstance(type_, PrimValue) and type_.primitive is TYPE_PRIMITIVES["Cont"]
 
 
 def is_never(type_: Value) -> bool:
@@ -281,10 +274,7 @@ def demand_term(
         case Pi(params=params, result=result):
             inner = demand_params(binders, params, bound, loc)
             demand_term(binders, result, inner, loc)
-        case (
-            App(function=function, arguments=arguments)
-            | Await(function=function, arguments=arguments)
-        ):
+        case App(function=function, arguments=arguments):
             demand_term(binders, function, bound, loc)
             for arg in arguments:
                 demand_term(binders, arg, bound, loc)
@@ -355,24 +345,18 @@ def split_root_var(term: Term) -> Name | None:
 
 
 #
-# Runtime step inspection
+# Runtime call inspection
 #
 
 
-# A call or an `await`: what a term does when it is run.
-type Step = App | Await
-
-
-def first_step(term: Term, is_wanted: Callable[[Step], bool]) -> Step | None:
-    """The first step that running `term` takes and `is_wanted` holds for.
-    A function's body runs only when it is called."""
+def first_extern_call(term: Term) -> App | None:
+    """The first call of what the host supplies that running `term` makes,
+    which cannot be made while compiling. A function's body runs only when
+    it is called."""
     match term:
-        case App() | Await() if is_wanted(term):
+        case App(function=function) if is_extern(function):
             return term
-        case (
-            App(function=function, arguments=arguments)
-            | Await(function=function, arguments=arguments)
-        ):
+        case App(function=function, arguments=arguments):
             parts: tuple[Term, ...] = (function, *arguments)
         case Make(type=type_, fields=fields):
             parts = (type_, *fields)
@@ -395,15 +379,9 @@ def first_step(term: Term, is_wanted: Callable[[Step], bool]) -> Step | None:
         case _:
             parts = ()
     return next(
-        (found for p in parts if (found := first_step(p, is_wanted)) is not None),
+        (found for p in parts if (found := first_extern_call(p)) is not None),
         None,
     )
-
-
-def runs_only_in_the_program(step: Step) -> bool:
-    """Whether `step` cannot be taken while compiling: it suspends a task or
-    calls what the host supplies."""
-    return isinstance(step, Await) or is_extern(step.function)
 
 
 def is_extern(function: Term) -> bool:
@@ -417,17 +395,14 @@ def is_extern(function: Term) -> bool:
             return False
 
 
-def step_text(step: Step) -> str:
-    """`step` as an error names it: by the function it calls, where that
-    has a name."""
-    match step:
-        case Await():
-            return "`await`"
-        case App(function=Def(definition=definition)):
+def callee_text(call: App) -> str:
+    """The function `call` calls as an error names it, where it has a name."""
+    match call.function:
+        case Def(definition=definition):
             return definition.name
-        case App(function=Var(name=name)):
+        case Var(name=name):
             return name.text
-        case App(function=Prim(primitive=primitive)):
+        case Prim(primitive=primitive):
             return primitive_name(primitive)
         case _:
             return "this call"

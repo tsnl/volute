@@ -1,1 +1,0 @@
-main () {IO} = task.run(task.start(lambda () {IO} => (), 18446744073709551615));

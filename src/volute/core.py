@@ -24,7 +24,6 @@ __all__ = [
     "USIZE",
     "App",
     "Arm",
-    "Await",
     "Case",
     "Conversion",
     "Data",
@@ -305,16 +304,6 @@ class Let:
 
 
 @dataclass(frozen=True, eq=False, slots=True)
-class Await:
-    """Suspend the running task and call `function` with `arguments` and
-    then the task's continuation."""
-
-    function: Term
-    arguments: tuple[Term, ...]
-    loc: Loc | None = None
-
-
-@dataclass(frozen=True, eq=False, slots=True)
 class Same:
     """A comparison of two types that was stuck where the function was
     checked. Each copy asks it again, with its own values."""
@@ -356,7 +345,6 @@ type Term = (
     | Match
     | If
     | Let
-    | Await
     | Same
     | With
     | MetaTerm
@@ -576,7 +564,6 @@ TYPE_ARITY = {
     "Arc": 1,
     "Span": 1,
     "Ptr": 1,
-    "Cont": 1,
     "Phantom": 2,
     "And": 2,
 }

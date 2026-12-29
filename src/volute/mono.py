@@ -16,7 +16,6 @@ __all__ = [
     "USIZE",
     "Array",
     "ArrayType",
-    "Await",
     "Binary",
     "Build",
     "BuiltinName",
@@ -139,12 +138,12 @@ class ArrayType:
     length: int
 
 
-type BuiltinName = Literal["Arc", "Span", "Ptr", "Cont"]
+type BuiltinName = Literal["Arc", "Span", "Ptr"]
 
 
 @dataclass(frozen=True)
 class BuiltinType:
-    """`Arc(T)`, `Span(T)`, `Ptr(T)` or `Cont(T)`: a type the compiler lays out."""
+    """`Arc(T)`, `Span(T)` or `Ptr(T)`: a type the compiler lays out."""
 
     name: BuiltinName
     target: Type
@@ -275,16 +274,6 @@ class Call:
     type: Type
 
 
-@dataclass(frozen=True)
-class Await:
-    """Suspend the running task and call `callee` with `arguments` and then
-    the task's continuation, which is resumed with a value of `type`."""
-
-    callee: str
-    arguments: tuple[Expr, ...]
-    type: Type
-
-
 Expr = (
     Const
     | Local
@@ -300,7 +289,6 @@ Expr = (
     | Binary
     | Intrinsic
     | Call
-    | Await
 )
 
 
