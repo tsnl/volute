@@ -54,7 +54,7 @@ fn build(path: &Path, directory: &Path) -> Result<(), Box<dyn Error>> {
     let export = lean::export(&program);
     package::write_export(directory, &export)?;
     kernel::check(&export)?;
-    let lowered = specialize::specialize(&program);
+    let lowered = specialize::specialize(&program)?;
     let layouts = layout::layouts(&lowered.types);
     let module = emit::emit(&lowered, &layouts);
     package::write(directory, &wasm::encode(&module))?;

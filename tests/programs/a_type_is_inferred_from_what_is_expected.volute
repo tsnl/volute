@@ -1,0 +1,9 @@
+Option (T: Type) Type := enum { None, Some {value: T} };
+none () {T: Type} Option(T) := Option.None;
+is_none (option: Option(T)) {T: Type} bool :=
+  match (option) { Option.None => true; Option.Some {value} => false; };
+number (option: Option(i32)) i32 := match (option) { Option.None => 40; Option.Some {value} => value; };
+main () i32 := (
+  stated: Option(bool) := none();
+  number(none()) + (if (is_none(stated)) 2 else 0)
+);

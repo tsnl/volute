@@ -1,0 +1,12 @@
+Option (T: Type) Type := enum { None, Some {value: T} };
+sized (T: Type, x: T) T := x;
+none (T: Type) Option(T) := Option.None;
+same (T: Type, one: T, other: T) T := other;
+main () i32 := (
+  option := sized(Option(i32), Option.None);
+  bits: i32 :=
+    (if (sized(bool, true)) 2 else 0)
+    | (match (none(bool)) { Option.None => 8; Option.Some {value} => 0; })
+    | (match (option) { Option.None => 32; Option.Some {value} => 0; });
+  same(i32, sized(i32, 3), bits)
+);

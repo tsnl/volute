@@ -1,0 +1,2 @@
+sized (T: Type, value: T) T := value;
+main () i32 := sized(42, 42);

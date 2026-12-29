@@ -1,0 +1,2 @@
+tests/programs/a_case_alone_does_not_say_its_type.volute:2:25: error[cannot-infer]: nothing says what `T` is in `Option.None`
+build exit 1

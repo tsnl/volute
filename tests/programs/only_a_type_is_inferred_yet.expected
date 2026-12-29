@@ -1,0 +1,2 @@
+tests/programs/only_a_type_is_inferred_yet.volute:1:15: error[not-yet]: the compiler does not handle this `name_expr` yet
+build exit 1

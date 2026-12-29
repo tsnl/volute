@@ -1,0 +1,2 @@
+tests/programs/a_type_is_not_a_generic_argument.volute:2:32: error[type-mismatch]: `i32` is not of a type that fits here
+build exit 1

@@ -1,0 +1,2 @@
+second (one: A, other: B) {A: Type, B: Type} B := one;
+main () i32 := second(1, 2);

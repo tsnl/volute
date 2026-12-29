@@ -1,0 +1,10 @@
+Pair := {first: i32, second: i32};
+say (text: Text, number: i32) [io: IO] i32 := (put(text); number);
+pair (first: i32) [io: IO] Pair := (put("c"); {first := first, second := 6});
+Fields (T: Type) Type := {a: T, b: T, c: T};
+gather (a: T, b: T, c: T) {T: Type} Fields(T) := {a := a, b := b, c := c};
+main () [io: IO] i32 := (
+  zero := 0;
+  it := gather({second := say("a", 1), first := say("b", 2)}, pair(zero + 4), {first := zero, second := say("d\n", 5)});
+  it.a.first * 100 + it.a.second * 10 + it.b.first + it.c.second + it.c.first - 177
+);

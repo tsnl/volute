@@ -1,0 +1,19 @@
+Point := {x: i32, y: i32};
+Only := enum { This {x: i32} };
+Pair (A: Type, B: Type) Type := {first: A, second: B};
+identity (value: T) {T: Type} T := value;
+first (first: A, second: B) {A: Type, B: Type} A := first;
+nothing () unit := ();
+main () i32 := (
+  point := identity(Point {x := 1, y := 2});
+  only := identity(Only.This {x := 4});
+  text := identity("text");
+  unit := identity(nothing());
+  beside := first(Pair {first := unit, second := 8}, text);
+  bits: i32 :=
+    point.x | point.y
+    | (match (only) { Only.This {x} => x; })
+    | first(beside.second, unit)
+    | first(16, text);
+  bits
+);

@@ -1,0 +1,2 @@
+tests/programs/a_statement_says_the_types_it_leaves_out.volute:5:11: error[cannot-infer]: nothing says what `T` is in `Option.None`
+build exit 1

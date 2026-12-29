@@ -1,0 +1,10 @@
+Pair (A: Type, B: Type) Type := {first: A, second: B};
+swapped (it: Pair(A, B)) {A: Type, B: Type} Pair(B, A) := {first := it.second, second := it.first};
+twice (it: Pair(A, B)) {A: Type, B: Type} Pair(A, B) := swapped(swapped(it));
+turned (it: Pair(T, T), times: i32) {T: Type} Pair(T, T) :=
+  if (times == 0) twice(it) else turned(swapped(it), times - 1);
+main () i32 := (
+  odd := turned(Pair {first := 2, second := 42}, 100001);
+  even := turned(Pair {first := true, second := false}, 100000);
+  if (even.first) odd.first else 0
+);

@@ -1,0 +1,2 @@
+tests/programs/two_type_parameters_are_two_types.volute:1:51: error[type-mismatch]: `one` is not of type `B`
+build exit 1

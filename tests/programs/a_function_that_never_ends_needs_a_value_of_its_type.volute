@@ -1,0 +1,2 @@
+loop (n: i32) {T: Type} T := loop(n + 1);
+main () i32 := loop(0);

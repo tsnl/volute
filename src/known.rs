@@ -3,11 +3,13 @@ use std::ptr;
 
 use tree_sitter::Node;
 
-use crate::core::{Builtin, Definition, Definitions, Id, Term, What};
-use crate::eval::{evaluate, fields as field_types, read_back};
+use crate::core::{BUILTIN_TYPES, Builtin, Definition, Definitions, Id, Term, What};
+use crate::eval::{bound, evaluate, fields as field_types, type_name};
 use crate::report::Diagnostic;
-use crate::scope::Form;
+use crate::scope::Scope;
+use crate::signature::Signature;
 use crate::syntax::{Source, field, fields, kind};
+use crate::unify::Unknown;
 use crate::value::Value;
 
 //
@@ -32,34 +34,6 @@ pub struct Known<'s> {
 pub struct Binding<'s> {
     pub source: &'s Source<'s>,
     pub node: Node<'s>,
-}
-
-#[derive(Clone)]
-pub struct Signature<'s> {
-    /// One that is not bound is named `_`, which no expression can say.
-    pub parameters: Vec<(&'s str, Value)>,
-    /// A function that has any is a program.
-    pub handlers: Vec<(&'s str, Value)>,
-    pub result: Value,
-}
-
-impl Signature<'_> {
-    pub fn form(&self) -> Form {
-        match self.handlers.is_empty() {
-            true => Form::Value,
-            false => Form::Run,
-        }
-    }
-
-    /// The parameters' types, the handlers' after them.
-    pub fn taken(&self) -> Vec<Term> {
-        let taken = self.parameters.iter().chain(&self.handlers);
-        taken.map(|(_, ty)| read_back(ty)).collect()
-    }
-
-    pub fn ty(&self) -> Term {
-        Term::Fn(self.taken(), Box::new(self.form().ty(&self.result)))
-    }
 }
 
 impl<'s> Known<'s> {
@@ -90,11 +64,14 @@ impl<'s> Known<'s> {
         };
         let main = self.ids["main"];
         let function = function_type(self.binding(main)).unwrap();
-        if let Some(parameter) = field(function, "round").child_by_field_name("param") {
+        let mut packs = ["round", "inferred"]
+            .iter()
+            .filter_map(|pack| function.child_by_field_name(pack));
+        if let Some(parameter) = packs.find_map(|pack| pack.child_by_field_name("param")) {
             let message = "nothing gives `main` an argument".to_string();
             return Err(self.source.report("main-parameter", parameter, message));
         }
-        let results = [Builtin::I32, Builtin::Unit].map(Value::Builtin);
+        let results = [Builtin::I32, Builtin::Unit].map(Term::Builtin);
         if !results.contains(&signature.result) {
             let message = "`main` gives an `i32` or `unit`".to_string();
             let result = field(function, "result");
@@ -196,14 +173,6 @@ impl<'s> Known<'s> {
 // Which definitions are types or give them, told from the syntax alone, since each is named before it is elaborated
 //
 
-/// The types that need no definition.
-const BUILTIN_TYPES: [(&str, Builtin); 4] = [
-    ("i32", Builtin::I32),
-    ("bool", Builtin::Bool),
-    ("Text", Builtin::Text),
-    ("unit", Builtin::Unit),
-];
-
 pub fn builtin_type(name: &str) -> Option<Builtin> {
     let mut types = BUILTIN_TYPES.iter();
     types.find(|(other, _)| *other == name).map(|(_, it)| *it)
@@ -236,6 +205,10 @@ impl<'s> Known<'s> {
 //
 
 impl Definitions for Known<'_> {
+    fn name(&self, id: Id) -> &str {
+        self.name_of(id)
+    }
+
     fn what(&self, id: Id) -> &What {
         let definition = self.definitions[id.0].as_ref();
         &definition.expect("it is elaborated when it is named").what
@@ -265,7 +238,7 @@ impl<'s> Known<'s> {
         let mut declared = self.cases(id)[case].fields.iter().enumerate();
         let found = declared.find(|(_, field)| field.name == text);
         found
-            .map(|(number, field)| (number, evaluate(self, &field.ty, arguments)))
+            .map(|(number, field)| (number, evaluate(self, &field.ty, &bound(arguments))))
             .ok_or_else(|| self.unknown_field(id, case, name))
     }
 
@@ -274,20 +247,24 @@ impl<'s> Known<'s> {
         let is_wanted = |id: Id| self.data(id).is_some_and(|it| it.kind() == wanted);
         match ty {
             Value::Data(id, _) if is_wanted(*id) => Ok(*id),
+            Value::Unknown(_) => Err(self.cannot_infer(node)),
             _ => {
                 let wanted = if wanted == kind::STRUCT {
                     "a struct"
                 } else {
                     "an enum"
                 };
-                let message = format!("`{}` is not {wanted}", self.name_of_type(ty));
+                let message = format!("`{}` is not {wanted}", type_name(self, ty));
                 Err(self.source.report("type-mismatch", node, message))
             }
         }
     }
 
-    /// A value of the type, of the first case whose fields all have one.
-    pub fn witness(&self, ty: &Value) -> Option<Term> {
+    /// A value of the type: a variable in scope, or else of the first case whose fields all have one.
+    pub fn witness(&self, ty: &Value, scope: &Scope) -> Option<Term> {
+        if let Some(variable) = scope.nearest(ty) {
+            return Some(variable.term);
+        }
         match ty {
             Value::Builtin(Builtin::I32) => Some(Term::Number(0, Builtin::I32)),
             Value::Builtin(Builtin::Bool) => Some(Term::Bool(false)),
@@ -297,12 +274,15 @@ impl<'s> Known<'s> {
                 let mut cases = 0..self.cases(*id).len();
                 cases.find_map(|case| {
                     let fields = field_types(self, ty, case);
-                    let fields = fields.iter().map(|field| self.witness(field));
-                    let of = Box::new(read_back(ty));
+                    let fields = fields.iter().map(|field| self.witness(field, scope));
+                    let of = Box::new(scope.read_back(ty));
                     Some(Term::Make(of, case, fields.collect::<Option<_>>()?))
                 })
             }
-            Value::Type | Value::Builtin(Builtin::Io) => unreachable!("no function gives this"),
+            Value::Variable(..) => None,
+            Value::Type | Value::Unknown(_) | Value::Builtin(Builtin::Io) => {
+                unreachable!("no function gives this")
+            }
         }
     }
 }
@@ -313,9 +293,10 @@ impl<'s> Known<'s> {
 
 impl<'s> Known<'s> {
     pub fn mismatch(&self, node: Node, expected_type: &Value) -> Diagnostic {
-        let (written, expected) = (self.source.text_of(node), self.name_of_type(expected_type));
+        let (written, expected) = (self.source.text_of(node), type_name(self, expected_type));
         let message = match *expected_type {
             Value::Type => format!("`{written}` is not a type"),
+            Value::Unknown(_) => format!("`{written}` is not of a type that fits here"),
             _ => format!("`{written}` is not of type `{expected}`"),
         };
         self.source.report("type-mismatch", node, message)
@@ -325,6 +306,12 @@ impl<'s> Known<'s> {
         let written = self.source.text_of(node);
         let message = format!("nothing says of which type `{written}` is");
         self.source.report("cannot-infer", node, message)
+    }
+
+    pub fn unsolved(&self, unknown: &Unknown) -> Diagnostic {
+        let (parameter, written) = (unknown.parameter, self.source.text_of(unknown.node));
+        let message = format!("nothing says what `{parameter}` is in `{written}`");
+        self.source.report("cannot-infer", unknown.node, message)
     }
 
     pub fn not_applied(&self, node: Node, id: Id) -> Diagnostic {
@@ -371,7 +358,7 @@ impl<'s> Known<'s> {
     }
 
     pub fn may_be_empty(&self, id: Id, result: &Value) -> Diagnostic {
-        let (name, ty) = (self.name_of(id), self.name_of_type(result));
+        let (name, ty) = (self.name_of(id), type_name(self, result));
         let message = format!("nothing says that `{name}` ends, and `{ty}` has no value");
         let node = field(field(self.binding(id), "value"), "result");
         self.source.report("may-be-empty", node, message)
@@ -423,23 +410,6 @@ impl<'s> Known<'s> {
         match self.data(id).map(|it| it.kind()) {
             Some(kind::ENUM) => format!("{of}.{case}"),
             _ => of.to_string(),
-        }
-    }
-
-    pub fn name_of_type(&self, ty: &Value) -> String {
-        match ty {
-            Value::Type => "Type".to_string(),
-            Value::Builtin(builtin) => {
-                let mut types = BUILTIN_TYPES.iter();
-                let found = types.find(|(_, other)| other == builtin);
-                found.expect("no value is a handler").0.to_string()
-            }
-            Value::Data(id, arguments) if arguments.is_empty() => self.name_of(*id).to_string(),
-            Value::Data(id, arguments) => {
-                let arguments = arguments.iter().map(|it| self.name_of_type(it));
-                let arguments: Vec<String> = arguments.collect();
-                format!("{}({})", self.name_of(*id), arguments.join(", "))
-            }
         }
     }
 }

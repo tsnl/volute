@@ -1,0 +1,2 @@
+tests/programs/a_generic_call_has_an_argument_for_each_round_parameter.volute:2:16: error[argument-count]: the number of arguments of `sized` is 2, not 1
+build exit 1

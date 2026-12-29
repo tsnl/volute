@@ -1,0 +1,4 @@
+Option (T: Type) Type := enum { None, Some {value: T} };
+or_else (option: Option(T), fallback: T) {T: Type} T :=
+  match (option) { Option.None => fallback; Option.Some {value} => value; };
+main () i32 := (it := or_else(Option.Some {value := 1}, Option.Some {value := 2}); 0);

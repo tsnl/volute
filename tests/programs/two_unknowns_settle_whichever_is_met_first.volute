@@ -1,0 +1,13 @@
+Option (T: Type) Type := enum { None, Some {value: T} };
+same (one: T, other: T) {T: Type} T := one;
+none () {T: Type} Option(T) := Option.None;
+
+# Neither `none()` nor the `Option.None` before it says what it holds: `y` and then `5` do, in that order.
+main () i32 :=
+  match (Option.None)
+  { Option.None => 3;
+    Option.Some {value} =>
+    ( y := same(Option.None, Option.Some {value := value});
+      z := same(none(), y);
+      w := same(value, value);
+      same(w, 5) ); };

@@ -46,8 +46,10 @@ A `match` has an arm for each case of an enum, which binds the case's fields. Th
 cases it takes. An `if` is a match on a `bool`, as `and` and `or` are, and each arm binds the fact that the test came
 out its way. Nothing uses the fact yet.
 
-A definition is a function if its type is an `Fn`, even one of no parameters, and a constant otherwise. A call names the
-function and has an argument for each of its parameters.
+A definition is a function if its type is an `Fn`, even one of no parameters, and a constant otherwise. Its parameters
+are all bound in one list, whichever brackets they were written in, and each after those that its type names. A binder
+says how a call fills it, and whether the argument is known while compiling, as a type is. A call names the function and
+has an argument for each binder.
 
 An enum is a definition too, of its cases, and a struct is one of a single case. A type is the definition's number, so
 two structs of the same fields are two types. One with parameters is a function from types to a type, and `Option(i32)`
@@ -58,19 +60,23 @@ we run both and compare what comes out. What comes out is a value, of [src/value
 left to do, only structs and enums at their arguments. [src/eval.rs](src/eval.rs) has the two ways across. `evaluate`
 runs a term, with a value for each variable in scope, so that nothing is ever substituted into a term. `read_back`
 writes the term that says a value, which names only structs, enums and what no program defines. One after the other they
-give each type one way to be written, its *normal form*. This is normalization by evaluation (Coquand, "An algorithm for type-checking
-dependent types", 1996; Abel's "Normalization by evaluation: dependent types and impredicativity", 2013, surveys it).
-The elaborator holds types as values, and reads them back where core says a type. A parameter has no value of its own
-yet, since only a struct, an enum or a function that gives a type has one, and none of these compares types.
+give each type one way to be written, its *normal form*. This is normalization by evaluation (Coquand, "An algorithm for
+type-checking dependent types", 1996; Abel's "Normalization by evaluation: dependent types and impredicativity", 2013,
+surveys it). The elaborator holds types as values, and reads them back where core says a type. In the body of
+`identity (value: T) {T: Type} T := value;` nothing says what `T` is, so its value is the variable itself. A value
+counts a variable from the outermost binder and not from where it stands, so it stays the same under more binders, and
+only `read_back` has to know how many there are.
 
 [src/primitives.rs](src/primitives.rs) is the table of what no program can define. Each row says one operation twice: as
 a constant of the kernel's, and as instructions.
 
 ## 4. Filling in what was left out
 
-The elaborator is three files, each of which uses only those before it. [src/scope.rs](src/scope.rs) holds the variables
-in scope, and what is bound in front of a term. [src/known.rs](src/known.rs) says what is known of the program so far:
-its names, its signatures, its types and their cases. It is asked and never elaborates, so it can be read first.
+The elaborator is five files, each of which uses only those before it. [src/scope.rs](src/scope.rs) holds the variables
+in scope, and what is bound in front of a term. [src/signature.rs](src/signature.rs) is what a call needs to know of a
+function, and puts its parameters in the order that core binds them in. [src/unify.rs](src/unify.rs) finds the types that
+a program leaves out. [src/known.rs](src/known.rs) says what is known of the program so far: its names, its signatures,
+its types and their cases. It is asked and never elaborates, so it can be read first.
 
 [src/elab.rs](src/elab.rs) goes through the tree. `infer` finds the type of an expression, and `check` is told the type to
 expect, which goes down to the expression that gives the value. Going between the two is bidirectional typing
@@ -87,7 +93,33 @@ search for strong and biconnected components", 2000; Tarjan's algorithm of 1972 
 would join another definition's group, or that names itself, needs its own value to be computed, which is the error
 `definition-cycle`. So is a function that gives a type, which is run while compiling.
 
-A struct or an enum that reaches itself is an error too, `no-size`: a value of `List := {head: i32, tail: List};` would hold another,
+`or_else(Option.Some {value := 42}, 0)` does not say what `T` is in `or_else (option: Option(T), fallback: T) {T: Type}
+T`. The elaborator puts an *unknown* there, which stands for a type that is still to be found. It is found by comparing.
+To *unify* two types is to find what their unknowns must be for the two to be one type, or that nothing makes them one
+(Robinson, "A machine-oriented logic based on the resolution principle", 1965). `Option(_)` and `Option(i32)` are one
+type
+if the unknown is `i32`, and `Option(_)` and `i32` never are. An unknown is also never a type that it is itself part of,
+which would have no end: that is the *occurs check*. Our types are only names applied to types, so there is one best
+answer, or none. Where types hold functions, finding one is harder (Miller, "A logic programming language with
+lambda-abstraction, function variables, and simple unification", 1991; Kovács's
+[elaboration-zoo](https://github.com/AndrasKovacs/elaboration-zoo) teaches it).
+
+A call is worked out in this order:
+
+1. Each type that the call leaves out becomes an unknown.
+2. The type expected of the call is unified with the one that the function gives.
+3. The arguments are elaborated from left to right, and the type of each is unified with its parameter's. One written
+   `{x := 1, y := 2}` cannot be read before its type is known. If that is still an unknown, it waits until the others
+   are done. It is computed in its turn all the same: its place is kept, as a variable whose value comes later.
+
+A construction is worked out in the same way, with its fields for arguments: so `Option.Some {value := 42}` is an
+`Option(i32)`, though it names only `Option`. An unknown may stay open when its own call is done, as that of
+`Option.None` does in `or_else(Option.None, 0)`, until the `0`. What a statement leaves out, the statement has to say:
+one that is still open at its end is the error `cannot-infer`. The terms made before then have the unknown in them, and
+when a definition is done `fill` writes what was found in its place.
+
+A struct or an enum that reaches itself is an error too, `no-size`: a value of `List := {head: i32, tail: List};` would
+hold another,
 and so on without end. The definitions decide it, whatever the types are applied to. `Grow (T: Type) Type := {next:
 Grow(Pair(T, T))};` would make a new type at each step, and following it would never come back to one already seen, but
 `Grow` names `Grow`, which is seen at once. What is left are types that name only those defined before them. So running
@@ -95,8 +127,7 @@ a type always ends, and so does every walk through what it holds.
 
 A construction may give its fields in any order, and they are computed in that order. So each value is bound to a
 variable, and the struct is made of the variables. Where a construction does not name its struct, the expected type
-does. A case of an enum is made in the same way. `Option.Some {value := 42}` names `Option` and not what it is applied
-to, which is also taken from the expected type. Where none is, it is the error `cannot-infer`.
+does. A case of an enum is made in the same way.
 
 The arms of a `match` are laid against the cases one after another. An arm that finds its case taken can never run, and
 a case that is left when the arms end has none: both are errors, found where the match is put together.
@@ -146,9 +177,11 @@ its arguments one at a time.
 To the kernel a definition is its value: it may put one for the other wherever it likes. If `loop (n: i32) i32 :=
 loop(n) + 1;` were a definition, `loop(0)` would equal `loop(0) + 1`, so `0` would equal `1`, and from that everything
 follows. Nothing here checks that a function ends, so one that reaches itself is *opaque* to the kernel, as Lean's
-`partial` makes it. The kernel is told that there is a function of that type, and is shown one to prove it, which gives
-the same value whatever its arguments are: `0`, `false`, or the first case of an enum whose fields all have such a
-value. That one never runs, and the kernel uses nothing of it but its type. The elaborator finds the value, and a type
+`partial` makes it. The kernel is told that there is a function of that type, and is shown one to prove it. That one
+gives a
+parameter of the type, or else a value that needs none: `0`, `false`, or the first case of an enum whose fields all have
+one. So `loop (x: T) {T: Type} T := loop(x);` is shown to have the type of a function that gives its `x`. That one never
+runs, and the kernel uses nothing of it but its type. The elaborator finds the value, and a type
 without one, as `enum {}` is, is the error `may-be-empty`: else a function that never returns would prove anything. The
 body as written is a second declaration, `user.loop.1`, in which `loop` is the opaque one: so the kernel still checks
 the types of the whole body, and never learns that the function is that body.
@@ -159,8 +192,12 @@ needs no value of its result's type to be shown: the one run will do. What the k
 way: that each step gives what the rest takes, and that a pure function has no step in it. A function of the host's is
 opaque, since there is no body to show. `IO` is opaque too, so that no term but the one `main` is handed is an `IO`.
 
+A type that is a parameter is an ordinary parameter to the kernel, and a type an ordinary argument. It checks the body
+of `or_else` once, for every `T`, and that each call has the types that the elaborator found.
+
 To the kernel an enum is an *inductive type*: each case is a function from its fields to the enum. A struct is one of a
-single case, and the kernel can take a field out again. One with parameters is declared once, and each of its cases takes
+single case, and the kernel can take a field out again. One with parameters is declared once, and each of its cases
+takes
 the type's arguments before the fields. An inductive type is declared with its *recursor*, the one
 function on it that the kernel knows how to compute, and all others are made of it. A recursor takes an arm for each
 case. For a list these are what to give for the empty one, and what to give for a longer one from its head, its tail,
@@ -176,7 +213,8 @@ each arm what it made of the parts, and writing that function once keeps both ou
 [tests/recursors.rs](tests/recursors.rs) has the kernel accept each kind of type.
 
 [tests/kernel.rs](tests/kernel.rs) shows the kernel refusing a wrong type, and the arms of an `if` or a `match`, or the
-arguments of a call, in each other's place, and what one step gives where another's result is wanted. It refuses a step
+arguments of a call, in each other's place, a call at another type than its argument's, and what one step gives where
+another's result is wanted. It refuses a step
 as the value of a pure definition, and to say what a function that reaches itself gives.
 
 ## 7. What a running program needs
@@ -205,8 +243,16 @@ global for each. So making a struct and reading a field only move leaves, and me
 texts.
 
 `Option(i32)` is two leaves and `Option(Text)` is four, so to the machine they are two types. `specialize` enters a type
-in `ir` when something first has it, once for each choice of its arguments, and finds it again by its value: `Twice(i32)`
+in `ir` when something first has it, once for each choice of its arguments, and finds it again by its value:
+`Twice(i32)`
 and `Pair(i32, i32)` are one entry. A function that gives a type is run while compiling, and nothing is left of it.
+
+`or_else` at `i32` and at `Text` takes different leaves, so it is two functions. A function is copied for each choice of
+its type arguments, when a call first asks for that choice, beginning with the constants and `main`. The copy is in the
+table before its body is lowered, so one that calls itself at the same types finds itself there. In the copy each `T` is
+a type like any other, and no parameter is left of it. This is monomorphization. A function that calls itself at a type
+made of its own `T` would be copied without end, which the kernel does not mind and the machine would. So it is the
+error `endless-copies` when a function is copied more than eight times in one chain of calls.
 
 ## 8. Bytes
 
@@ -234,7 +280,9 @@ Start with [hello_world](tests/programs/hello_world.volute) and
 [a_constant_may_call_a_function_that_uses_a_constant](tests/programs/a_constant_may_call_a_function_that_uses_a_constant.volute).
 Structs are in [a_struct_in_a_struct_is_its_leaves](tests/programs/a_struct_in_a_struct_is_its_leaves.volute), and enums
 in [every_case_is_made_and_matched](tests/programs/every_case_is_made_and_matched.volute). A type that takes a type is in
-[a_type_function_makes_a_type_for_each_argument](tests/programs/a_type_function_makes_a_type_for_each_argument.volute).
+[a_type_function_makes_a_type_for_each_argument](tests/programs/a_type_function_makes_a_type_for_each_argument.volute),
+and a function that does in
+[a_type_is_inferred_from_an_argument](tests/programs/a_type_is_inferred_from_an_argument.volute).
 A loop is
 [a_function_calls_itself_in_the_arm_of_an_if](tests/programs/a_function_calls_itself_in_the_arm_of_an_if.volute). Then
 [quotients](tests/programs/at_the_edges_of_i32/quotients.volute), which divides every pair of the numbers where an `i32`

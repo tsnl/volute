@@ -1,2 +1,0 @@
-identity (T: Type, x: T) T := x;
-main () i32 := 0;
