@@ -1,0 +1,82 @@
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use volute::kernel;
+
+/// `BLESS=1 cargo test` writes the transcripts instead of comparing them.
+#[test]
+fn every_program_has_the_transcript_beside_it() {
+    let failures: Vec<String> = programs(Path::new("tests/programs"))
+        .iter()
+        .filter_map(|source| failure(source))
+        .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn programs(directory: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(directory).unwrap();
+    let paths = entries.map(|entry| entry.unwrap().path());
+    paths
+        .flat_map(|path| match path.is_dir() {
+            true => programs(&path),
+            false => vec![path],
+        })
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "volute")
+        })
+        .collect()
+}
+
+fn failure(source: &Path) -> Option<String> {
+    let beside = source.with_extension("expected");
+    let actual = transcript(source);
+    if env::var_os("BLESS").is_some() {
+        fs::write(&beside, &actual).unwrap();
+    }
+    let expected = fs::read_to_string(&beside).unwrap_or_default();
+    let source = source.display();
+    (expected != actual).then(|| format!("{source}\nexpected:\n{expected}\nactual:\n{actual}"))
+}
+
+/// What the compiler reports if it refuses the program, else what the program writes and its exit status.
+fn transcript(source: &Path) -> String {
+    let package = Path::new(env!("CARGO_TARGET_TMPDIR")).join(source.with_extension(""));
+    let mut compiler = Command::new(env!("CARGO_BIN_EXE_volute"));
+    let built = compiler
+        .arg("build")
+        .arg(source)
+        .arg(&package)
+        .output()
+        .unwrap();
+    let (reported, status) = (text(&built.stderr), built.status.code().unwrap());
+    if status != 0 {
+        return format!("{reported}build exit {status}\n");
+    }
+    assert_eq!(reported, "", "{}", source.display());
+    let ran = Command::new("node")
+        .arg(package.join("main.mjs"))
+        .output()
+        .unwrap();
+    let (written, complaint) = (text(&ran.stdout), text(&ran.stderr));
+    let status = ran.status.code().unwrap();
+    if let Some(result) = result_of_main(status, &complaint) {
+        let export = fs::read_to_string(package.with_added_extension("ndjson")).unwrap();
+        kernel::agrees(&export, result).unwrap();
+    }
+    format!("{written}{complaint}exit {status}\n")
+}
+
+/// What `main` gave, where the run says: its exit status, or the number that the runtime found was not one.
+fn result_of_main(status: i32, complaint: &str) -> Option<i32> {
+    match complaint.strip_prefix("main returned ") {
+        Some(rest) => rest.split(',').next()?.parse().ok(),
+        None => complaint.is_empty().then_some(status),
+    }
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8(bytes.to_vec()).unwrap()
+}

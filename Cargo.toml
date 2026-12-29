@@ -16,3 +16,7 @@ cc = "1.2"
 # nanoda's own release profile has this, and Cargo ignores a dependency's profile.
 [profile.release.package.nanoda_lib]
 overflow-checks = true
+
+# `cargo test` checks the whole base for each program.
+[profile.dev.package.nanoda_lib]
+opt-level = 3

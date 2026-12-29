@@ -1,0 +1,2 @@
+tests/programs/a_syntax_error_has_a_place.volute:3:1: error[syntax-error]: this does not parse
+build exit 1
