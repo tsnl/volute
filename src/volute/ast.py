@@ -19,7 +19,6 @@ __all__ = [
     "Binding",
     "CallExpr",
     "CaseDecl",
-    "CfgPredicate",
     "ConstructionExpr",
     "DataPattern",
     "EnumExpr",
@@ -63,8 +62,8 @@ __all__ = [
 
 @dataclass(frozen=True)
 class Program:
-    """An entire parsed, cfg-filtered project: prelude, entry module, and
-    active transitive imports."""
+    """An entire parsed project: prelude, entry module, and
+    transitive imports."""
 
     entry: str
     modules: Mapping[str, File]
@@ -91,13 +90,6 @@ class Export:
 
 
 @dataclass(frozen=True, kw_only=True)
-class CfgPredicate:
-    loc: Loc
-    key: str
-    value: str
-
-
-@dataclass(frozen=True, kw_only=True)
 class Import:
     """The names brought in from a module, or the module itself under its
     last name when `filter_names` is `None`."""
@@ -105,7 +97,6 @@ class Import:
     loc: Loc
     module: str
     filter_names: tuple[str, ...] | None = None
-    cfgs: tuple[CfgPredicate, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -116,7 +107,6 @@ class Binding:
     name: str | None
     value: ExprNode
     is_impl: bool = False
-    cfgs: tuple[CfgPredicate, ...] = ()
 
 
 #

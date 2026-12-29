@@ -1,7 +1,7 @@
-"""Lower concrete syntax trees into cfg-filtered abstract syntax trees (`cst.Program -> ast.Program`)."""
+"""Lower concrete syntax trees into abstract syntax trees (`cst.Program -> ast.Program`)."""
 
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import cast
 
 import tree_sitter
@@ -14,7 +14,6 @@ from .ast import (
     BindPattern,
     CallExpr,
     CaseDecl,
-    CfgPredicate,
     ConstructionExpr,
     DataPattern,
     EnumExpr,
@@ -68,63 +67,14 @@ __all__ = ["lower", "lower_file"]
 
 
 def lower(program: cst.Program) -> Program:
-    """Lower a parsed CST module graph into a cfg-filtered `ast.Program`."""
-    modules = {
-        name: select_file(lower_file(file), program.config)
-        for name, file in program.modules.items()
-    }
+    """Lower a parsed CST module graph into an `ast.Program`."""
+    modules = {name: lower_file(file) for name, file in program.modules.items()}
     return Program(program.entry, modules, program.config)
 
 
 def lower_file(file: cst.File) -> File:
     """Lower one concrete syntax tree into an `ast.File`."""
     return Builder(file.source, file.data).build_file(file.root)
-
-
-#
-# Cfg filtering
-#
-
-
-def select_file(file: File, config: vocab.BuildConfig) -> File:
-    """Validate all `cfg(...)` predicates in `file` and drop inactive imports and bindings."""
-    imports = tuple(imp for imp in file.imports if cfg_matches(imp.cfgs, config))
-    bindings = tuple(b for b in file.bindings if cfg_matches(b.cfgs, config))
-    return replace(file, imports=imports, bindings=bindings)
-
-
-def cfg_matches(cfgs: tuple[CfgPredicate, ...], config: vocab.BuildConfig) -> bool:
-    """Validate every predicate in `cfgs` and return whether all match `config`."""
-    matched = True
-    for pred in cfgs:
-        match pred.key:
-            case "os":
-                if pred.value not in vocab.OSES:
-                    valid = ", ".join(vocab.OSES)
-                    raise UserError(
-                        pred.loc,
-                        "invalid-cfg",
-                        f"unknown cfg os {pred.value!r}; expected one of: {valid}",
-                    )
-                if pred.value != config.os:
-                    matched = False
-            case "arch":
-                if pred.value not in vocab.ARCHES:
-                    valid = ", ".join(vocab.ARCHES)
-                    raise UserError(
-                        pred.loc,
-                        "invalid-cfg",
-                        f"unknown cfg arch {pred.value!r}; expected one of: {valid}",
-                    )
-                if pred.value != config.arch:
-                    matched = False
-            case _:
-                raise UserError(
-                    pred.loc,
-                    "invalid-cfg",
-                    f"unknown cfg key {pred.key!r}; expected 'os' or 'arch'",
-                )
-    return matched
 
 
 #
@@ -158,7 +108,6 @@ class Builder:
                         if (names := g.child_by_field_name("names")) is not None
                         else None
                     ),
-                    cfgs=self._cfgs(g.child_by_field_name("cfg")),
                 )
                 for g in import_node.children_by_field_name("group")
             )
@@ -178,7 +127,6 @@ class Builder:
     def build_bindings(self, node: tree_sitter.Node) -> list[Binding]:
         """The binding `node` writes, then one instance for each class it derives."""
         loc = self.loc(node)
-        cfgs = self._cfgs(node.child_by_field_name("cfg"))
         name_node = required_child(node, "name")
         value = self._definition(node, None)
         binding = Binding(
@@ -186,7 +134,6 @@ class Builder:
             name=node_text(name_node) if name_node.type == "name" else None,
             value=value,
             is_impl=node.type == "impl_binding",
-            cfgs=cfgs,
         )
         seen_classes: set[str] = set()
         derived: list[Binding] = []
@@ -207,24 +154,9 @@ class Builder:
                         name=None,
                         value=derive_instance(class_loc, class_name, binding),
                         is_impl=True,
-                        cfgs=cfgs,
                     )
                 )
         return [binding, *derived]
-
-    def _cfgs(self, node: tree_sitter.Node | None) -> tuple[CfgPredicate, ...]:
-        if node is None:
-            return ()
-        return tuple(
-            CfgPredicate(
-                loc=self.loc(pred),
-                key=field_text(pred, "key"),
-                value=field_text(pred, "value"),
-            )
-            for attr in node.named_children
-            if attr.type == "cfg_attribute"
-            for pred in attr.children_by_field_name("predicate")
-        )
 
     def build_expr(self, node: tree_sitter.Node) -> ExprNode:
         loc = self.loc(node)

@@ -88,7 +88,6 @@
   "export"
   "import"
   "derive"
-  "cfg"
   "fmt"
   "include_str"
   "match"

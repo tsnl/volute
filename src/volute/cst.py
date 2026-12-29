@@ -41,7 +41,7 @@ class File:
 
 @dataclass(frozen=True)
 class Program:
-    """An entire parsed module graph: prelude, entry module, and active
+    """An entire parsed module graph: prelude, entry module, and
     transitive imports as concrete syntax trees."""
 
     entry: str

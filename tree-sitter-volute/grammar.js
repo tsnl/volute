@@ -23,7 +23,7 @@ export default grammar({
 
     reserved: {
         global: _ => [
-            "struct", "enum", "impl", "export", "import", "derive", "cfg", "fmt",
+            "struct", "enum", "impl", "export", "import", "derive", "fmt",
             "include_str", "include_bytes", "match", "and", "or", "if",
             "else", "true", "false", "extern", "intrinsic", "from", "lambda", "Fn",
         ],
@@ -50,7 +50,6 @@ export default grammar({
         // brought in under its last name: `points.Point`.
         import: $ => seq("import", "{", repeat(field("group", $.import_group)), "}"),
         import_group: $ => seq(
-            optional(field("cfg", $.cfg_list)),
             field("module", $.module_path),
             optional(field("names", $.import_names)),
         ),
@@ -66,7 +65,6 @@ export default grammar({
         // instances a typeclass can write itself, from the fields or cases
         // of the struct or enum that the value is.
         binding: $ => seq(
-            optional(field("cfg", $.cfg_list)),
             repeat(field("derive", $.derive_attribute)),
             field("name", $.name),
             $._definition,
@@ -76,7 +74,6 @@ export default grammar({
         // `impl _ = value;` offers a value to instance search everywhere;
         // `impl name = value;` offers it where `name` is in scope.
         impl_binding: $ => seq(
-            optional(field("cfg", $.cfg_list)),
             "impl",
             field("name", choice($.name, $.hole)),
             $._definition,
@@ -102,22 +99,6 @@ export default grammar({
             "(",
             comma1(field("class", $.name)),
             ")",
-        ),
-
-        // `cfg(os = linux, arch = x86_64)` selects a binding for matching builds.
-        cfg_list: $ => repeat1($.cfg_attribute),
-
-        cfg_attribute: $ => seq(
-            "cfg",
-            "(",
-            comma1(field("predicate", $.cfg_predicate)),
-            ")",
-        ),
-
-        cfg_predicate: $ => seq(
-            field("key", $.name),
-            "=",
-            field("value", $.name),
         ),
 
         //

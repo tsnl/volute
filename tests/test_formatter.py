@@ -268,7 +268,7 @@ class FormatterTests(unittest.TestCase):
             }
 
             # Above a binding.
-            cfg(os = linux)
+            derive(Eq)
             Point = struct {
               # The x.
               x: i32, y: i32 };
@@ -319,7 +319,7 @@ class FormatterTests(unittest.TestCase):
             }
 
             # Above a binding.
-            cfg(os = linux)
+            derive(Eq)
             Point = struct {
               # The x.
               x: i32,
@@ -415,31 +415,6 @@ class FormatterTests(unittest.TestCase):
             );
 
             kernel = include_bytes("a.spv");
-            """,
-        )
-
-    def test_cfg_attribute_formatting(self) -> None:
-        self.assert_formats(
-            """
-            import { cfg(os = linux) cfg(arch = x86_64,) host.linux { now } }
-            cfg(os=linux,arch=x86_64) cfg(os = linux)
-            derive(Eq) now = extern Fn () f64 from "linux_now";
-            cfg(os = macos) impl _ = Clock(Mac) {};
-            """,
-            """
-            import {
-              cfg(os = linux) cfg(
-                arch = x86_64,
-              ) host.linux { now }
-            }
-
-            cfg(os = linux, arch = x86_64)
-            cfg(os = linux)
-            derive(Eq)
-            now = extern Fn () f64 from "linux_now";
-
-            cfg(os = macos)
-            impl _ = Clock(Mac) {};
             """,
         )
 
