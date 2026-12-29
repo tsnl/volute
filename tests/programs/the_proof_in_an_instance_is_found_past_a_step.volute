@@ -1,0 +1,12 @@
+Box (T: Type) Type := {value: T};
+Zero (T: Type) Type := {zero: Fn () T, is_low: Fn (T) bool, add: Fn (T, i32) i32};
+Sum (T: Type) Type := {sum: Fn (T, i32) i32};
+impl zero_i32: Zero(i32) := {zero () := 0, is_low (it) := it < 1, add (it, by) := it + by};
+impl zero_box {T: Type, of: Zero(T), _: of.is_low(of.zero())} Zero(Box(T)) :=
+  {zero () := {value := of.zero()}, is_low (it) := of.is_low(it.value), add (it, by) := of.add(it.value, by)};
+impl sum_i32 {of: Zero(i32), _: of.is_low(of.zero())} Sum(i32) := {sum (it, by) := of.add(it, by)};
+ask (n: i32) [io: IO] i32 := (put("asked\n"); n);
+add (it: T, of: Zero(Box(T)), by: i32) {T: Type} i32 := of.add({value := it}, by);
+passed (it: T) [io: IO] {T: Type, of: Zero(T)} i32 := if (of.is_low(of.zero())) add(it, zero_box, ask(5)) else 0;
+called (it: i32) [io: IO] {of: Zero(i32)} i32 := if (of.is_low(of.zero())) sum_i32.sum(it, ask(6)) else 0;
+main () [io: IO] i32 := passed(1) + called(30);

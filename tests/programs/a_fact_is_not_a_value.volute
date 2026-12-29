@@ -1,0 +1,2 @@
+below (i: i32, n: i32) {small: i < n} i32 := if (small) 1 else 0;
+main () i32 := below(3, 4);

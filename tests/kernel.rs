@@ -11,16 +11,14 @@ fn refuses_main_at_a_type_that_its_value_does_not_have() {
     let main = lines.last_mut().unwrap();
     assert_eq!(main["def"]["type"], term_of("Int32"));
     main["def"]["type"] = term_of("Nat");
-    let refusal = Refusal::Declaration("user.main".to_string());
-    assert_eq!(kernel::check(&written(&lines)), Err(refusal));
+    assert_eq!(kernel::check(&written(&lines)), refused("user.main"));
 }
 
 #[test]
 fn agrees_only_with_the_number_that_main_gives() {
     let export = export_of("main () i32 := 42;");
     assert_eq!(kernel::agrees(&export, 42), Ok(()));
-    let refusal = Refusal::Declaration("user.main.result".to_string());
-    assert_eq!(kernel::agrees(&export, 43), Err(refusal));
+    assert_eq!(kernel::agrees(&export, 43), refused("user.main.result"));
 }
 
 #[test]
@@ -28,8 +26,7 @@ fn agrees_with_neither_arm_of_an_if_in_the_place_of_the_other() {
     let export = export_of("main () i32 := if (1 < 2) 3 else 4;");
     assert_eq!(kernel::agrees(&export, 3), Ok(()));
     let tampered = with_two_arguments_of_main_swapped(&export, 2, 3);
-    let refusal = Refusal::Declaration("user.main".to_string());
-    assert_eq!(kernel::agrees(&tampered, 4), Err(refusal));
+    assert_eq!(kernel::agrees(&tampered, 4), refused("user.main"));
 }
 
 #[test]
@@ -42,8 +39,7 @@ fn agrees_only_with_each_arm_of_a_match_at_its_case() {
     // The first argument is the type of the result.
     let tampered = with_two_arguments_of_main_swapped(&export, 1, 2);
     assert_eq!(kernel::agrees(&tampered, 3), Ok(()));
-    let refusal = Refusal::Declaration("user.main.result".to_string());
-    assert_eq!(kernel::agrees(&tampered, 4), Err(refusal));
+    assert_eq!(kernel::agrees(&tampered, 4), refused("user.main.result"));
 }
 
 #[test]
@@ -53,8 +49,7 @@ fn agrees_only_with_the_order_of_a_calls_arguments() {
     assert_eq!(kernel::agrees(&export, 7), Ok(()));
     let tampered = with_two_arguments_of_main_swapped(&export, 0, 1);
     assert_eq!(kernel::agrees(&tampered, -7), Ok(()));
-    let refusal = Refusal::Declaration("user.main.result".to_string());
-    assert_eq!(kernel::agrees(&tampered, 7), Err(refusal));
+    assert_eq!(kernel::agrees(&tampered, 7), refused("user.main.result"));
 }
 
 /// A row of `primitives` is only a claim, so the wrong constant of the right type is found by what `main` gives.
@@ -62,18 +57,16 @@ fn agrees_only_with_the_order_of_a_calls_arguments() {
 fn agrees_only_with_what_an_extern_of_the_compilers_is_in_the_base() {
     let export = export_of("main () i32 := if (2 < 2) 3 else 4;");
     assert_eq!(kernel::agrees(&export, 4), Ok(()));
-    let tampered = with_two_constants_swapped(&export, "Volute.i32.lt", "Volute.i32.le");
+    let tampered = with_two_values_swapped(&export, "prelude.i32_lt", "prelude.i32_le");
     assert_eq!(kernel::agrees(&tampered, 3), Ok(()));
-    let refusal = Refusal::Declaration("user.main.result".to_string());
-    assert_eq!(kernel::agrees(&tampered, 4), Err(refusal));
+    assert_eq!(kernel::agrees(&tampered, 4), refused("user.main.result"));
 }
 
 #[test]
 fn refuses_an_extern_of_the_compilers_at_another_type_than_the_bases() {
     let export = export_of("main () i32 := 0;");
-    let tampered = with_two_constants_swapped(&export, "Volute.i32.lt", "Volute.i32.add");
-    let refusal = Refusal::Declaration("prelude.i32_add".to_string());
-    assert_eq!(kernel::check(&tampered), Err(refusal));
+    let tampered = with_two_values_swapped(&export, "prelude.i32_lt", "prelude.i32_add");
+    assert_eq!(kernel::check(&tampered), refused("prelude.i32_add"));
 }
 
 /// Search is not trusted, but another instance of the same class has the right type.
@@ -89,8 +82,7 @@ fn agrees_only_with_the_instance_that_a_call_is_given() {
     assert_eq!(kernel::agrees(&export, 12), Ok(()));
     let tampered = with_two_constants_swapped(&export, "user.one", "user.two");
     assert_eq!(kernel::agrees(&tampered, 21), Ok(()));
-    let refusal = Refusal::Declaration("user.main.result".to_string());
-    assert_eq!(kernel::agrees(&tampered, 12), Err(refusal));
+    assert_eq!(kernel::agrees(&tampered, 12), refused("user.main.result"));
 }
 
 /// A construction binds each value before it makes the struct of the variables.
@@ -109,8 +101,7 @@ fn agrees_only_with_the_fields_that_a_construction_gives() {
     lines[y]["letE"]["value"] = value;
     let tampered = written(&lines);
     assert_eq!(kernel::agrees(&tampered, 3), Ok(()));
-    let refusal = Refusal::Declaration("user.main.result".to_string());
-    assert_eq!(kernel::agrees(&tampered, 7), Err(refusal));
+    assert_eq!(kernel::agrees(&tampered, 7), refused("user.main.result"));
 }
 
 const COUNT: &str = "count (n: i32) i32 := if (n == 0) 0 else 1 + count(n - 1);";
@@ -130,8 +121,7 @@ fn accepts_functions_that_reach_themselves() {
 #[test]
 fn does_not_know_what_a_function_that_reaches_itself_gives() {
     let export = export_of(&format!("{COUNT} main () i32 := count(0);"));
-    let refusal = Refusal::Declaration("user.main.result".to_string());
-    assert_eq!(kernel::agrees(&export, 0), Err(refusal));
+    assert_eq!(kernel::agrees(&export, 0), refused("user.main.result"));
 }
 
 #[test]
@@ -146,8 +136,7 @@ fn refuses_a_body_at_a_type_that_it_does_not_have() {
     };
     assert_ne!(lines[count]["def"]["type"], lines[is_even]["def"]["type"]);
     lines[count]["def"]["type"] = lines[is_even]["def"]["type"].clone();
-    let refusal = Refusal::Declaration("user.count.1".to_string());
-    assert_eq!(kernel::check(&written(&lines)), Err(refusal));
+    assert_eq!(kernel::check(&written(&lines)), refused("user.count.1"));
 }
 
 #[test]
@@ -158,8 +147,7 @@ fn refuses_what_one_step_gives_in_the_place_of_what_another_does() {
     );
     assert_eq!(kernel::check(&export), Ok(()));
     let tampered = with_two_constants_swapped(&export, "user.count", "user.test");
-    let refusal = Refusal::Declaration("user.main".to_string());
-    assert_eq!(kernel::check(&tampered), Err(refusal));
+    assert_eq!(kernel::check(&tampered), refused("user.main"));
 }
 
 #[test]
@@ -175,8 +163,7 @@ fn refuses_a_case_at_another_argument_than_its_types() {
     let is_at_int32 = |line: &Value| line["app"] == at_int32;
     let case = lines.iter().position(is_at_int32).unwrap();
     lines[case]["app"]["arg"] = term_of("Bool");
-    let refusal = Refusal::Declaration("user.main".to_string());
-    assert_eq!(kernel::check(&written(&lines)), Err(refusal));
+    assert_eq!(kernel::check(&written(&lines)), refused("user.main"));
 }
 
 #[test]
@@ -187,8 +174,7 @@ fn refuses_a_call_at_another_type_than_its_argument_has() {
     let at_a_type = calls_of_main(&lines)[0];
     assert_eq!(lines[at_a_type]["app"]["arg"], term_of("Int32"));
     lines[at_a_type]["app"]["arg"] = term_of("Bool");
-    let refusal = Refusal::Declaration("user.main".to_string());
-    assert_eq!(kernel::check(&written(&lines)), Err(refusal));
+    assert_eq!(kernel::check(&written(&lines)), refused("user.main"));
 }
 
 /// Else a pure function could give what a run gives, which may differ from one run to the next.
@@ -205,8 +191,61 @@ fn refuses_a_step_as_the_value_of_a_pure_definition() {
     ty["ie"] = json!(terms.max().unwrap() + 1);
     main["def"]["type"] = ty["ie"].clone();
     lines.extend([ty, main]);
-    let refusal = Refusal::Declaration("user.main".to_string());
-    assert_eq!(kernel::check(&written(&lines)), Err(refusal));
+    assert_eq!(kernel::check(&written(&lines)), refused("user.main"));
+}
+
+const BELOW: &str = "below (i: i32, n: i32) {_: i < n} i32 := n - i;";
+
+/// Search is not trusted: these are the mistakes that it could make.
+#[test]
+fn refuses_the_proof_of_one_fact_as_that_of_another() {
+    let export = export_of(&format!(
+        "{BELOW} room (a: i32, b: i32, c: i32) i32 :=
+          if (a < b) (if (b < c) below(a, b) + below(b, c) else 0) else 0;
+        main () i32 := room(1, 2, 3);"
+    ));
+    assert_eq!(kernel::check(&export), Ok(()));
+    let lines = parsed(&export);
+    let [one, two] = calls_of(&lines, "Volute.as_evaluated", 3)[..] else {
+        panic!("the program has two proofs")
+    };
+    let whole = with_argument_for_another(&lines, &lines[one]["ie"], &lines[two]["ie"]);
+    assert_eq!(kernel::check(&whole), refused("user.room"));
+    let mut hypothesis = lines.clone();
+    hypothesis[two]["app"]["arg"] = lines[one]["app"]["arg"].clone();
+    assert_eq!(kernel::check(&written(&hypothesis)), refused("user.room"));
+}
+
+#[test]
+fn refuses_each_lemma_of_comparisons_in_the_place_of_the_other() {
+    let export = export_of(&format!(
+        "{BELOW} up_to (i: i32, n: i32) {{_: i <= n}} i32 := n - i;
+        room (i: i32, n: i32) i32 := if (n <= i) 0 else below(i, n);
+        other (i: i32, n: i32) i32 := if (n < i) 0 else up_to(i, n);
+        main () i32 := room(1, 2) + other(1, 2);"
+    ));
+    assert_eq!(kernel::check(&export), Ok(()));
+    let [one, other] = ["Volute.i32.lt_of_not_le", "Volute.i32.le_of_not_lt"];
+    let tampered = with_two_constants_swapped(&export, one, other);
+    assert_eq!(kernel::check(&tampered), refused("user.room"));
+}
+
+#[test]
+fn refuses_a_proof_by_evaluation_of_what_is_false_or_not_known() {
+    let export = export_of(&format!("{BELOW} main () i32 := below(3, 45);"));
+    assert_eq!(kernel::check(&export), Ok(()));
+    let tampered = with_two_arguments_of_main_swapped(&export, 0, 1);
+    assert_eq!(kernel::check(&tampered), refused("user.main"));
+    let export = export_of(&format!(
+        "{BELOW} main () i32 := below(3, 45) + room(3, 45);
+        room (i: i32, n: i32) i32 := below(3, 45) + (if (i < n) below(i, n) else 0);"
+    ));
+    assert_eq!(kernel::check(&export), Ok(()));
+    let lines = parsed(&export);
+    let evaluated = &lines[calls_of(&lines, "Volute.by_evaluation", 1)[0]]["ie"];
+    let found = &lines[calls_of(&lines, "Volute.as_evaluated", 3)[0]]["ie"];
+    let tampered = with_argument_for_another(&lines, evaluated, found);
+    assert_eq!(kernel::check(&tampered), refused("user.room"));
 }
 
 /// `Volute.IO` is opaque, so nothing but what `main` is handed is an `IO`.
@@ -217,8 +256,7 @@ fn refuses_the_value_of_unit_as_an_io() {
     let mut lines = parsed(&export);
     let call = lines.iter().rposition(|line| line["app"].is_object());
     lines[call.unwrap()]["app"]["arg"] = term_of("Unit.unit");
-    let refusal = Refusal::Declaration("user.main".to_string());
-    assert_eq!(kernel::check(&written(&lines)), Err(refusal));
+    assert_eq!(kernel::check(&written(&lines)), refused("user.main"));
 }
 
 /// No program can look into a text yet, so none shows what the kernel is told of its bytes.
@@ -238,6 +276,33 @@ fn a_text_is_its_length_and_its_bytes_with_the_first_lowest() {
 #[test]
 fn the_base_stays_under_two_megabytes() {
     assert!(lean::BASE.len() < 2_000_000);
+}
+
+fn refused(name: &str) -> Result<(), Refusal> {
+    Err(Refusal::Declaration(name.to_string()))
+}
+
+/// The lines of the calls of a constant with this many arguments.
+fn calls_of(lines: &[Value], name: &str, count: usize) -> Vec<usize> {
+    let all = [parsed(lean::BASE), lines.to_vec()].concat();
+    let name = name_in(&all, name);
+    let line_of = |term: &Value| all.iter().find(|line| line["ie"] == *term);
+    let is_call = |line: &Value| {
+        let function = |line: &&Value| line_of(line.get("app")?.get("fn")?);
+        let spine: Vec<&Value> = successors(Some(line), function).collect();
+        spine.len() == count + 1 && spine[count]["const"]["name"] == name
+    };
+    (0..lines.len())
+        .filter(|line| is_call(&lines[*line]))
+        .collect()
+}
+
+/// The first call that is given `other` is given this argument.
+fn with_argument_for_another(lines: &[Value], argument: &Value, other: &Value) -> String {
+    let mut lines = lines.to_vec();
+    let given = lines.iter_mut().find(|line| line["app"]["arg"] == *other);
+    given.unwrap()["app"]["arg"] = argument.clone();
+    written(&lines)
 }
 
 fn export_of(program: &str) -> String {
@@ -267,6 +332,20 @@ fn with_two_arguments_of_main_swapped(export: &str, first: usize, second: usize)
     let argument = lines[first]["app"]["arg"].take();
     lines[first]["app"]["arg"] = lines[second]["app"]["arg"].take();
     lines[second]["app"]["arg"] = argument;
+    written(&lines)
+}
+
+/// Each of the two definitions has the value of the other.
+fn with_two_values_swapped(export: &str, one: &str, other: &str) -> String {
+    let mut lines = parsed(export);
+    let [one, other] = [one, other].map(|name| {
+        let name = name_in(&lines, name);
+        let is_its = |line: &Value| line["def"]["name"] == name;
+        lines.iter().position(is_its).unwrap()
+    });
+    let value = lines[one]["def"]["value"].take();
+    lines[one]["def"]["value"] = lines[other]["def"]["value"].take();
+    lines[other]["def"]["value"] = value;
     written(&lines)
 }
 

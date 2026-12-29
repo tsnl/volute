@@ -1,0 +1,2 @@
+tests/programs/a_false_and_teaches_nothing.volute:2:59: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `i < n`; known here: `!(n <= i and i < 9)`
+build exit 1

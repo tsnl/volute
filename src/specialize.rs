@@ -2,7 +2,7 @@ use std::iter::successors;
 use std::mem;
 
 use crate::core::{self, Definitions, What};
-use crate::eval::{self, type_name};
+use crate::eval::{self, written};
 use crate::ir::{
     Block, Body, ConstantId, Data, DataId, Function, FunctionId, Local, Program, Statement, Type,
     Value,
@@ -107,12 +107,24 @@ fn known_in(program: &core::Program, term: &core::Term, scope: &[Variable]) -> v
     )
 }
 
-/// Whether what has this type is known while compiling.
-fn is_known(program: &core::Program, ty: &core::Term) -> bool {
+/// When what has a type is there.
+#[derive(PartialEq)]
+enum Time {
+    /// A type, or an instance.
+    Compiling,
+    Running,
+    /// A proof.
+    Never,
+}
+
+fn time(program: &core::Program, ty: &core::Term) -> Time {
     match ty {
-        core::Term::Type => true,
-        core::Term::Global(_) | core::Term::Call(..) => program.is_class(ty.global()),
-        _ => false,
+        core::Term::Type => Time::Compiling,
+        core::Term::Fact(..) => Time::Never,
+        core::Term::Global(_) | core::Term::Call(..) if program.is_class(ty.global()) => {
+            Time::Compiling
+        }
+        _ => Time::Running,
     }
 }
 
@@ -198,9 +210,10 @@ impl Made<'_> {
         let (mut scope, mut parameters) = (Vec::new(), Vec::new());
         let mut known = known.iter();
         for ty in taken {
-            let variable = match is_known(self.program, ty) {
-                true => Variable::Known(known.next().unwrap().clone()),
-                false => {
+            let variable = match time(self.program, ty) {
+                Time::Compiling => Variable::Known(known.next().unwrap().clone()),
+                Time::Never => Variable::Fact,
+                Time::Running => {
                     parameters.push(self.run_time(ty, &scope));
                     Variable::Local(Local(parameters.len() - 1))
                 }
@@ -258,7 +271,7 @@ impl Made<'_> {
         let types: Vec<String> = copy
             .known
             .iter()
-            .map(|ty| type_name(self.program, ty))
+            .map(|ty| written(self.program, ty))
             .collect();
         match types.is_empty() {
             true => format!("`{name}`"),
@@ -288,7 +301,7 @@ impl Made<'_> {
         let (parameters, result) = (copy.parameters.len(), copy.result);
         let (locals, body) = match copy.of {
             Origin::Field(instance, number) => {
-                self.body(id, &instance_fields(self.program, instance)[number])
+                self.body(id, &self.program.instance_fields(instance)[number])
             }
             Origin::Definition(definition) => match self.program.what(definition) {
                 What::Value { value, .. } => self.body(id, value),
@@ -335,17 +348,6 @@ fn signature(program: &core::Program, id: core::Id) -> (&[core::Term], &core::Te
         },
         What::Data { .. } => unreachable!("a type is not there at run time"),
     }
-}
-
-/// The functions that an `impl` makes its instance of, under what it takes.
-fn instance_fields(program: &core::Program, id: core::Id) -> &[core::Term] {
-    if let What::Value { value, .. } = program.what(id)
-        && let core::Term::Lambda(_, body) = value
-        && let core::Term::Make(_, _, fields) = &**body
-    {
-        return fields;
-    }
-    unreachable!("evaluating it gave an instance")
 }
 
 struct Lowering<'f, 'p> {
@@ -485,9 +487,12 @@ impl Lowering<'_, '_> {
                 let subject = self.term(subject);
                 self.field(subject, 0, *number)
             }
-            core::Term::Type | core::Term::Builtin(_) | core::Term::Fn(..) | core::Term::Run(_) => {
-                unreachable!("a type is not there at run time")
-            }
+            core::Term::Type
+            | core::Term::Builtin(_)
+            | core::Term::Fn(..)
+            | core::Term::Run(_)
+            | core::Term::Fact(..)
+            | core::Term::Proof(_) => unreachable!("no type and no proof is there at run time"),
             core::Term::Unknown { .. } => unreachable!("the elaborator solves each"),
             core::Term::SomeRun(_) => unreachable!("a witness is not run"),
             core::Term::Lambda(..) => unreachable!("a function is only defined and called"),
@@ -507,9 +512,10 @@ impl Lowering<'_, '_> {
                 let (taken, _) = signature(program, function.global());
                 let (mut known, mut locals) = (Vec::new(), Vec::new());
                 for (ty, argument) in taken.iter().zip(arguments) {
-                    match is_known(program, ty) {
-                        true => known.push(known_in(program, argument, &self.scope)),
-                        false => locals.push(self.term(argument)),
+                    match time(program, ty) {
+                        Time::Compiling => known.push(known_in(program, argument, &self.scope)),
+                        Time::Running => locals.push(self.term(argument)),
+                        Time::Never => {}
                     }
                 }
                 (Origin::Definition(function.global()), known, locals)
@@ -533,19 +539,18 @@ impl Lowering<'_, '_> {
         let value::Value::Instance(id, known) = known_in(program, instance, &self.scope) else {
             unreachable!("only an `impl` makes an instance")
         };
-        let core::Term::Lambda(own, body) = &instance_fields(program, id)[number] else {
+        let core::Term::Lambda(own, body) = &program.instance_fields(id)[number] else {
             unreachable!("an instance holds only functions")
         };
         if let core::Term::Call(function, arguments) = &**body
             && let core::Term::Global(called) = **function
         {
-            let given = signature(program, called).0.iter().zip(arguments);
-            let (of_known, passed): (Vec<_>, Vec<_>) =
-                given.partition(|it| is_known(program, it.0));
+            let given = || signature(program, called).0.iter().zip(arguments);
+            let at = |when| given().filter(move |it| time(program, it.0) == when);
+            let (of_known, passed) = (at(Time::Compiling), at(Time::Running));
             let own_locals = (0..own.len()).rev().map(core::Term::Local);
-            if passed.iter().map(|it| it.1.clone()).eq(own_locals) {
+            if passed.map(|it| it.1.clone()).eq(own_locals) {
                 let variable = |index: usize| eval::bound(&known)(index - own.len());
-                let of_known = of_known.iter();
                 let of_known = of_known.map(|it| eval::evaluate(program, it.1, &variable));
                 return (Origin::Definition(called), of_known.collect());
             }

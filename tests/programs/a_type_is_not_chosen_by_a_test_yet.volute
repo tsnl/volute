@@ -1,0 +1,2 @@
+f () (if (1 < 2) i32 else bool) := 1;
+main () i32 := f();

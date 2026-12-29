@@ -1,0 +1,3 @@
+least (x: T, y: T) {T: Type, order: Ord(T), _: x <= y} T := x;
+room (x: T, y: T) {T: Type, order: Ord(T)} T := if (x < y) x else least(x, y);
+main () i32 := room(1, 2);

@@ -1,0 +1,2 @@
+tests/programs/one_fact_does_not_follow_from_two_others.volute:2:59: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `a < c`; known here: `a < b`, `b < c`
+build exit 1

@@ -1,0 +1,3 @@
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+count (n: i32) i32 := if (n == 0) 0 else 1 + count(n - 1);
+main () i32 := if (count(3) < 45) below(count(3), 45) else 0;

@@ -1,0 +1,2 @@
+Less (T: Type) Type := {less: Fn (a: T, b: T) {_: 1 < 2} bool};
+main () i32 := 0;

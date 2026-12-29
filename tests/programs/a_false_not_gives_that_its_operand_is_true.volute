@@ -1,0 +1,3 @@
+opened (is_open: bool) {_: is_open} i32 := 42;
+room (is_open: bool) i32 := if (!is_open) 0 else opened(is_open);
+main () i32 := room(false) + room(true);

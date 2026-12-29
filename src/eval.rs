@@ -1,5 +1,8 @@
-use crate::core::{BUILTIN_TYPES, Definitions, Id, Term, What};
-use crate::value::Value;
+use std::cell::Cell;
+
+use crate::core::{BUILTIN_TYPES, Builtin, Definitions, Id, Proof, Term, What};
+use crate::primitives::PRIMITIVES;
+use crate::value::{Arm, Value};
 
 //
 // Public API
@@ -12,26 +15,12 @@ pub fn evaluate(
     ty: &Term,
     variable: &dyn Fn(usize) -> Value,
 ) -> Value {
-    match ty {
-        Term::Type => Value::Type,
-        Term::Builtin(builtin) => Value::Builtin(*builtin),
-        Term::Local(index) => variable(*index),
-        Term::Global(id) => apply(definitions, *id, &[]),
-        Term::Fn(taken, result) => {
-            let under =
-                |before: usize, ty| evaluate(definitions, ty, &|index| variable(index - before));
-            let types = taken
-                .iter()
-                .enumerate()
-                .map(|(before, ty)| under(before, ty));
-            Value::Fn(types.collect(), Box::new(under(taken.len(), result)))
-        }
-        Term::Call(function, given) => {
-            let given = given.iter().map(|it| evaluate(definitions, it, variable));
-            apply(definitions, function.global(), &given.collect::<Vec<_>>())
-        }
-        _ => unreachable!("this is not known while compiling"),
-    }
+    let evaluation = Evaluation {
+        definitions,
+        steps: None,
+        keeps_proofs: false,
+    };
+    evaluation.value(ty, variable)
 }
 
 /// The variables whose values these are, the outermost first.
@@ -39,9 +28,25 @@ pub fn bound(values: &[Value]) -> impl Fn(usize) -> Value {
     |index| values[values.len() - 1 - index].clone()
 }
 
-/// The term that evaluates to this value under `depth` variables, and names only variables, structs, enums and what no
-/// program defines.
+/// The term that evaluates to this value under `depth` variables, and names only variables, structs, enums and what
+/// evaluation does not look into.
 pub fn read_back(value: &Value, depth: usize) -> Term {
+    read_back_where(value, depth, &[])
+}
+
+/// The same, where what an arm binds stands outside of it, and is this instead.
+pub fn read_back_where(value: &Value, depth: usize, bound: &[(usize, Value)]) -> Term {
+    let boxed = |value: &Value| Box::new(read_back_where(value, depth, bound));
+    let each = |values: &[Value]| {
+        let terms = values.iter().map(|it| read_back_where(it, depth, bound));
+        terms.collect::<Vec<_>>()
+    };
+    let under = |Arm { first, count, body }: &Arm| {
+        let variable = |number| Value::Variable(depth + number, "_".into());
+        let own = (0..*count).map(|number| (first + number, variable(number)));
+        let bound: Vec<(usize, Value)> = bound.iter().cloned().chain(own).collect();
+        read_back_where(body, depth + count, &bound)
+    };
     match value {
         Value::Type => Term::Type,
         Value::Builtin(builtin) => Term::Builtin(*builtin),
@@ -51,14 +56,51 @@ pub fn read_back(value: &Value, depth: usize) -> Term {
         }
         Value::Data(id, arguments) if arguments.is_empty() => Term::Global(*id),
         Value::Data(id, arguments) | Value::Instance(id, arguments) => {
-            let arguments = arguments.iter().map(|it| read_back(it, depth));
-            Term::Call(Box::new(Term::Global(*id)), arguments.collect())
+            Term::Call(Box::new(Term::Global(*id)), each(arguments))
         }
         Value::Variable(before, _) => Term::Local(depth - 1 - before),
         Value::Unknown(number) => Term::Unknown {
             number: *number,
             depth,
         },
+        Value::Fact => Term::Proof(Proof {
+            theorem: "",
+            arguments: Vec::new(),
+        }),
+        Value::Number(number, ty) => Term::Number(*number, *ty),
+        Value::Bool(value) => Term::Bool(*value),
+        Value::Text(text) => Term::Text(text.to_string()),
+        Value::Unit => Term::Unit,
+        Value::Make(of, case, fields) => Term::Make(boxed(of), *case, each(fields)),
+        Value::Field(id, subject, number) => Term::Field(*id, boxed(subject), *number),
+        Value::Call(function, arguments) => Term::Call(boxed(function), each(arguments)),
+        Value::Function(id) => Term::Global(*id),
+        Value::Match {
+            subject,
+            of,
+            arms,
+            rest,
+            result,
+        } => Term::Match {
+            subject: boxed(subject),
+            of: boxed(of),
+            arms: arms.iter().map(|arm| arm.as_ref().map(under)).collect(),
+            rest: rest.as_ref().map(|rest| boxed(rest)),
+            result: boxed(result),
+        },
+        Value::Bound(number) => {
+            let mut inward = bound.iter().rev();
+            let (_, value) = inward.find(|(other, _)| other == number).unwrap();
+            read_back_where(value, depth, bound)
+        }
+        Value::Proof(theorem, arguments) => Term::Proof(Proof {
+            theorem,
+            arguments: each(arguments),
+        }),
+        Value::Given(test, outcome, arm) => Term::Lambda(
+            vec![Term::Fact(boxed(test), *outcome)],
+            Box::new(under(arm)),
+        ),
     }
 }
 
@@ -68,35 +110,6 @@ pub fn read_back_each(types: &[Value], depth: usize) -> Vec<Term> {
     types
         .map(|(before, ty)| read_back(ty, depth + before))
         .collect()
-}
-
-/// The type as a program writes it, with `_` for what is unknown.
-pub fn type_name(definitions: &impl Definitions, ty: &Value) -> String {
-    match ty {
-        Value::Type => "Type".to_string(),
-        Value::Builtin(builtin) => {
-            let mut types = BUILTIN_TYPES.iter();
-            let found = types.find(|(_, other)| other == builtin);
-            found.expect("no value is a handler").0.to_string()
-        }
-        Value::Fn(taken, result) => {
-            let (taken, result) = (listed(definitions, taken), type_name(definitions, result));
-            format!("Fn ({taken}) {result}")
-        }
-        Value::Data(id, arguments) | Value::Instance(id, arguments) => {
-            match (definitions.name(*id), arguments.is_empty()) {
-                (name, true) => name.to_string(),
-                (name, false) => format!("{name}({})", listed(definitions, arguments)),
-            }
-        }
-        Value::Variable(_, name) => name.to_string(),
-        Value::Unknown(_) => "_".to_string(),
-    }
-}
-
-fn listed(definitions: &impl Definitions, types: &[Value]) -> String {
-    let types = types.iter().map(|it| type_name(definitions, it));
-    types.collect::<Vec<_>>().join(", ")
 }
 
 /// The types of the fields of a case, in a struct or an enum at its arguments.
@@ -109,19 +122,321 @@ pub fn fields(definitions: &impl Definitions, of: &Value, case: usize) -> Vec<Va
 }
 
 //
-// Application
+// Evaluation: what the kernel would make of a term too, and never more. An operator waits until all its operands are
+// known, as it does in the base, and a function that is opaque there is not looked into
 //
 
-fn apply(definitions: &impl Definitions, id: Id, arguments: &[Value]) -> Value {
-    match definitions.what(id) {
-        What::Data { .. } => Value::Data(id, arguments.to_vec()),
-        What::Value { value, .. } => match value {
-            Term::Lambda(_, body) if matches!(**body, Term::Make(..)) => {
-                Value::Instance(id, arguments.to_vec())
+/// How much is worked out for one statement. The kernel does it all again, and must not run out of stack.
+pub const STEPS: usize = 10_000;
+
+/// The proof that a test came out as its value.
+pub const BY_EVALUATION: &str = "Volute.by_evaluation";
+
+pub struct Evaluation<'d, D> {
+    definitions: &'d D,
+    /// How many are left, for a statement. Where there is no count, values that run are not worked out.
+    steps: Option<Cell<usize>>,
+    keeps_proofs: bool,
+}
+
+impl<'d, D: Definitions> Evaluation<'d, D> {
+    /// Proofs are only kept in what is sent to the kernel, since they may be large and no statement differs by one.
+    pub fn of_a_statement(definitions: &'d D, keeps_proofs: bool) -> Self {
+        Evaluation {
+            definitions,
+            steps: Some(Cell::new(STEPS)),
+            keeps_proofs,
+        }
+    }
+
+    /// Then nothing that it gave is to be used.
+    pub fn is_spent(&self) -> bool {
+        self.steps.as_ref().is_some_and(|left| left.get() == 0)
+    }
+
+    /// Each term is a step, and so is each part of what a variable stands for, so that no value is larger than the
+    /// number of steps that made it.
+    pub fn value(&self, term: &Term, variable: &dyn Fn(usize) -> Value) -> Value {
+        self.pay(1);
+        if self.is_spent() {
+            return Value::Unit;
+        }
+        let boxed = |term: &Term| Box::new(self.value(term, variable));
+        let each = |terms: &[Term]| terms.iter().map(|it| self.value(it, variable)).collect();
+        let under = |inner: &[Value], term: &Term| {
+            let variable = |index: usize| match index < inner.len() {
+                true => bound(inner)(index),
+                false => variable(index - inner.len()),
+            };
+            self.value(term, &variable)
+        };
+        let arm = |count, body: &Term| {
+            let first = self.pay(count);
+            let own: Vec<Value> = (first..first + count).map(Value::Bound).collect();
+            let body = under(&own, body);
+            Arm { first, count, body }
+        };
+        match term {
+            Term::Type => Value::Type,
+            Term::Builtin(builtin) => Value::Builtin(*builtin),
+            Term::Local(index) => {
+                let value = variable(*index);
+                self.pay(value.size());
+                value
             }
-            Term::Lambda(_, body) => evaluate(definitions, body, &bound(arguments)),
-            constant => evaluate(definitions, constant, &bound(&[])),
+            Term::Unknown { number, .. } => Value::Unknown(*number),
+            Term::Global(id) => self.apply(*id, vec![]),
+            Term::Fn(taken, result) => {
+                let under = |before: usize, ty| self.value(ty, &|index| variable(index - before));
+                let types = taken.iter().enumerate();
+                let types = types.map(|(before, ty)| under(before, ty)).collect();
+                Value::Fn(types, Box::new(under(taken.len(), result)))
+            }
+            Term::Call(function, given) => match &**function {
+                Term::Field(class, instance, number) => {
+                    self.apply_field(*class, *boxed(instance), *number, each(given))
+                }
+                function => self.apply(function.global(), each(given)),
+            },
+            Term::Fact(..) => Value::Fact,
+            Term::Proof(_) if !self.keeps_proofs => Value::Fact,
+            Term::Proof(Proof { theorem, arguments }) => Value::Proof(theorem, each(arguments)),
+            Term::Number(number, ty) => Value::Number(*number, *ty),
+            Term::Bool(value) => Value::Bool(*value),
+            Term::Text(text) => Value::Text(text.as_str().into()),
+            Term::Unit => Value::Unit,
+            Term::Let { value, body, .. } => under(&[self.value(value, variable)], body),
+            Term::Make(of, case, fields) => Value::Make(boxed(of), *case, each(fields)),
+            Term::Field(id, subject, number) => match *boxed(subject) {
+                Value::Make(_, _, mut fields) => fields.swap_remove(*number),
+                subject => Value::Field(*id, Box::new(subject), *number),
+            },
+            Term::Match {
+                subject,
+                of,
+                arms,
+                rest,
+                result,
+            } => {
+                let subject = self.value(subject, variable);
+                let (case, bound) = match &subject {
+                    Value::Bool(value) => {
+                        let fact = Value::Proof(BY_EVALUATION, vec![subject.clone()]);
+                        (*value as usize, vec![fact])
+                    }
+                    Value::Make(_, case, fields) => (*case, fields.clone()),
+                    _ => {
+                        let arms = arms.iter().enumerate();
+                        let arms = arms.map(|(case, body)| {
+                            let count = self.count_of_bound(of, case);
+                            body.as_ref().map(|body| arm(count, body))
+                        });
+                        return Value::Match {
+                            subject: Box::new(subject),
+                            of: boxed(of),
+                            arms: arms.collect(),
+                            rest: rest.as_ref().map(|rest| boxed(rest)),
+                            result: boxed(result),
+                        };
+                    }
+                };
+                match &arms[case] {
+                    Some(arm) => under(&bound, arm),
+                    None => self.value(rest.as_ref().unwrap(), variable),
+                }
+            }
+            Term::Lambda(taken, body) => match &taken[..] {
+                [Term::Fact(test, outcome)] => {
+                    Value::Given(boxed(test), *outcome, Box::new(arm(1, body)))
+                }
+                _ => unreachable!("only an `impl` holds a function"),
+            },
+            Term::Run(_) | Term::Done { .. } | Term::Then { .. } | Term::SomeRun(_) => {
+                unreachable!("no type and no statement has a step in it")
+            }
+        }
+    }
+
+    /// The count that is left is of steps that no one has taken, so those just taken have numbers of their own.
+    fn pay(&self, steps: usize) -> usize {
+        self.steps.as_ref().map_or(0, |left| {
+            left.set(left.get().saturating_sub(steps));
+            left.get()
+        })
+    }
+
+    fn count_of_bound(&self, of: &Term, case: usize) -> usize {
+        match of {
+            Term::Builtin(_) => 1,
+            of => self.definitions.cases(of.global())[case].fields.len(),
+        }
+    }
+
+    fn apply(&self, id: Id, given: Vec<Value>) -> Value {
+        if self.steps.is_some() && self.definitions.is_opaque(id) {
+            return Value::Call(Box::new(Value::Function(id)), given);
+        }
+        match self.definitions.what(id) {
+            What::Data { .. } => Value::Data(id, given),
+            What::Value { value, .. } => match value {
+                Term::Lambda(_, body) => match &**body {
+                    Term::Make(of, ..) if self.definitions.is_class(of.global()) => {
+                        Value::Instance(id, given)
+                    }
+                    body => self.value(body, &bound(&given)),
+                },
+                constant => self.value(constant, &bound(&[])),
+            },
+            What::Primitive { ty, row } => match given.iter().map(literal).collect() {
+                Some(operands) => operate(*row, ty, operands),
+                None => Value::Call(Box::new(Value::Function(id)), given),
+            },
+            What::Extern { .. } => unreachable!("one is opaque, and gives no type"),
+        }
+    }
+
+    fn apply_field(&self, class: Id, of: Value, number: usize, given: Vec<Value>) -> Value {
+        match of {
+            Value::Instance(id, known) => match &self.definitions.instance_fields(id)[number] {
+                Term::Lambda(_, body) => self.value(body, &bound(&[known, given].concat())),
+                _ => unreachable!("an instance holds only functions"),
+            },
+            of => Value::Call(Box::new(Value::Field(class, Box::new(of), number)), given),
+        }
+    }
+}
+
+fn literal(value: &Value) -> Option<i32> {
+    match value {
+        Value::Number(number, _) => Some(*number as i32),
+        Value::Bool(value) => Some(*value as i32),
+        _ => None,
+    }
+}
+
+fn operate(row: usize, ty: &Term, operands: Vec<i32>) -> Value {
+    let second = operands.get(1).copied().unwrap_or(0);
+    let given = (PRIMITIVES[row].gives)(operands[0], second);
+    match ty {
+        Term::Fn(_, result) if **result == Term::Builtin(Builtin::Bool) => Value::Bool(given != 0),
+        _ => Value::Number(given.into(), Builtin::I32),
+    }
+}
+
+//
+// A value as a program writes it
+//
+
+/// With `_` for what is unknown or has no name, and a call without what no one writes in one.
+pub fn written(definitions: &impl Definitions, value: &Value) -> String {
+    let written = |value: &Value| written(definitions, value);
+    let operand = |value: &Value| match value {
+        Value::Call(function, _) if operator(definitions, function).is_some() => {
+            format!("({})", written(value))
+        }
+        Value::Match { .. } => format!("({})", written(value)),
+        value => written(value),
+    };
+    let first = |value: &Value| match value {
+        Value::Match { .. } => operand(value),
+        value => written(value),
+    };
+    let last = |value: &Value, outcome| match value.sides(outcome) {
+        Some(_) => written(value),
+        None => first(value),
+    };
+    match value {
+        Value::Type => "Type".to_string(),
+        Value::Builtin(builtin) => {
+            let mut types = BUILTIN_TYPES.iter();
+            let found = types.find(|(_, other)| other == builtin);
+            found.expect("no value is a handler").0.to_string()
+        }
+        Value::Fn(taken, result) => {
+            format!("Fn ({}) {}", listed(definitions, taken), written(result))
+        }
+        Value::Function(id) => definitions.name(*id).to_string(),
+        Value::Data(id, arguments) | Value::Instance(id, arguments) => {
+            match (definitions.name(*id), arguments.is_empty()) {
+                (name, true) => name.to_string(),
+                (name, false) => format!("{name}({})", listed(definitions, arguments)),
+            }
+        }
+        Value::Variable(_, name) => name.to_string(),
+        Value::Number(number, _) => number.to_string(),
+        Value::Bool(value) => value.to_string(),
+        Value::Text(text) => format!("{text:?}"),
+        Value::Make(of, case, parts) => {
+            let id = of.data().0;
+            let (all, made) = (definitions.cases(id), &definitions.cases(id)[*case]);
+            let fields = made.fields.iter().zip(parts);
+            let fields = fields.map(|(it, part)| format!("{} := {}", it.name, written(part)));
+            let fields: Vec<String> = fields.collect();
+            let name = match all.len() == 1 && made.name == definitions.name(id) {
+                true => made.name.clone(),
+                false => format!("{}.{}", definitions.name(id), made.name),
+            };
+            match fields.is_empty() {
+                true => name,
+                false => format!("{name} {{{}}}", fields.join(", ")),
+            }
+        }
+        Value::Field(id, subject, number) => {
+            let field = &definitions.cases(*id)[0].fields[*number].name;
+            format!("{}.{field}", operand(subject))
+        }
+        Value::Call(function, given) => match (operator(definitions, function), &given[..]) {
+            (Some(symbol), [one]) => format!("{symbol}{}", operand(one)),
+            (Some(symbol), [one, other]) => {
+                format!("{} {symbol} {}", operand(one), operand(other))
+            }
+            _ => {
+                let is_written = |it: &&Value| {
+                    !matches!(
+                        it,
+                        Value::Type
+                            | Value::Builtin(_)
+                            | Value::Data(..)
+                            | Value::Instance(..)
+                            | Value::Fact
+                            | Value::Proof(..)
+                    )
+                };
+                let given: Vec<Value> = given.iter().filter(is_written).cloned().collect();
+                format!("{}({})", written(function), listed(definitions, &given))
+            }
         },
-        What::Primitive { .. } | What::Extern { .. } => unreachable!("this gives no type"),
+        Value::Match { subject, .. } => match (value.sides(true), value.sides(false)) {
+            (Some((left, right)), _) => {
+                format!("{} and {}", first(left), last(&right.body, true))
+            }
+            (_, Some((left, right))) => {
+                format!("{} or {}", first(left), last(&right.body, false))
+            }
+            _ => match value.choice() {
+                Some((test, arms)) => {
+                    let [no, yes] = arms.map(|arm| written(&arm.body));
+                    format!("if ({}) {yes} else {no}", written(test))
+                }
+                None => format!("match ({}) {{...}}", written(subject)),
+            },
+        },
+        Value::Unit => "()".to_string(),
+        _ => "_".to_string(),
+    }
+}
+
+fn listed(definitions: &impl Definitions, values: &[Value]) -> String {
+    let values = values.iter().map(|it| written(definitions, it));
+    values.collect::<Vec<_>>().join(", ")
+}
+
+fn operator(definitions: &impl Definitions, function: &Value) -> Option<&'static str> {
+    match function {
+        Value::Function(id) if !definitions.is_opaque(*id) => match definitions.what(*id) {
+            What::Primitive { row, .. } => Some(PRIMITIVES[*row].symbol),
+            _ => None,
+        },
+        _ => None,
     }
 }

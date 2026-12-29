@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use num_bigint::BigUint;
 use serde_json::{Value, json};
 
-use crate::core::{self, Definition, Definitions, What};
+use crate::core::{self, Definition, Definitions, Proof, What};
 use crate::primitives::PRIMITIVES;
 use crate::recursor::{self, Case, Data, Level, Recursor, Recursors, Rule, recursors};
 
@@ -235,6 +235,13 @@ impl Export {
             core::Term::Fn(parameters, result) => {
                 self.under(program, "forallE", parameters, result)
             }
+            core::Term::Fact(test, outcome) => {
+                let test = self.lower(program, test);
+                self.fact(test, *outcome)
+            }
+            core::Term::Proof(Proof { theorem, arguments }) => {
+                self.applied(program, theorem, &all(arguments))
+            }
             core::Term::Lambda(parameters, body) => self.under(program, "lam", parameters, body),
             core::Term::Call(function, arguments) => {
                 let function = self.lower(program, function);
@@ -313,7 +320,8 @@ impl Export {
         let result = self.lower(program, result);
         let [no, yes] = [false, true].map(|outcome| {
             let arm = self.lower(program, arms[outcome as usize].as_ref().unwrap());
-            self.given(subject, outcome, arm)
+            let fact = self.fact(subject, outcome);
+            self.bind("lam", fact, arm)
         });
         self.apply("Volute.ite", &[Level::One], &[result, subject, yes, no])
     }
@@ -376,11 +384,10 @@ impl Export {
         })
     }
 
-    /// A function of the fact that `test` came out as `outcome`.
-    fn given(&mut self, test: TermNumber, outcome: bool, body: TermNumber) -> TermNumber {
+    /// The type of the proofs that `test` came out as `outcome`.
+    fn fact(&mut self, test: TermNumber, outcome: bool) -> TermNumber {
         let (bool, outcome) = (self.constant("Bool", &[]), self.bool(outcome));
-        let fact = self.apply("Eq", &[Level::One], &[bool, test, outcome]);
-        self.bind("lam", fact, body)
+        self.apply("Eq", &[Level::One], &[bool, test, outcome])
     }
 
     fn bind(&mut self, binder: &str, ty: TermNumber, body: TermNumber) -> TermNumber {

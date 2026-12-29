@@ -1,0 +1,2 @@
+tests/programs/a_fact_about_another_variable_is_not_found.volute:2:49: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `j < n`; known here: `i < n`
+build exit 1

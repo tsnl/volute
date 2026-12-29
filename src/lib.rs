@@ -10,6 +10,7 @@ pub mod layout;
 pub mod lean;
 pub mod package;
 pub mod primitives;
+mod prove;
 pub mod recursor;
 pub mod report;
 mod scope;

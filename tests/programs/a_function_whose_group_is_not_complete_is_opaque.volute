@@ -1,0 +1,4 @@
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+one (n: i32) i32 := if (n < 0) below(two(1), 45) else two(n);
+two (n: i32) i32 := if (n < 100) 3 else one(n);
+main () i32 := one(3);

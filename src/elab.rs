@@ -18,7 +18,8 @@ use crate::value::Value;
 /// The program's definitions come after the prelude's.
 pub fn elaborate(source: &Source) -> Result<Program, Diagnostic> {
     let prelude = syntax::parse(Path::new("prelude.volute"), PRELUDE)?;
-    let mut elaborator = Elaborator::new(Known::before_any(&prelude, source)?);
+    let known = Known::before_any(&prelude, source)?;
+    let mut elaborator = Elaborator::new(known, Elaborator::define, Elaborator::read_facts);
     elaborator.read_signatures()?;
     for index in 0..elaborator.known.bindings.len() {
         if elaborator.known.definitions[index].is_none() {
@@ -76,7 +77,7 @@ impl<'s> Elaborator<'s> {
             false => self.type_of_value(result)?,
         };
         let result = self.scope.read_back(&result);
-        Ok(Signature { parameters, result })
+        Ok(signature_of(parameters, result))
     }
 
     /// An `impl` is a function from what it asks for to the instance, also where it asks for nothing.
@@ -99,10 +100,10 @@ impl<'s> Elaborator<'s> {
             }
         }
         let result = self.scope.read_back(&ty);
-        Ok(Signature { parameters, result })
+        Ok(signature_of(parameters, result))
     }
 
-    /// Leaves the parameters in scope.
+    /// Leaves the parameters in scope. What a fact says is read later.
     fn parameters(
         &mut self,
         function: Node<'s>,
@@ -110,9 +111,19 @@ impl<'s> Elaborator<'s> {
     ) -> Result<Vec<(Parameter<'s>, Term)>, Diagnostic> {
         let mut parameters = Vec::new();
         for parameter in signature::parameters(self.known.source, function)? {
-            let ty = self.parameter_type(&parameter, only_types)?;
-            parameters.push((parameter, self.scope.read_back(&ty)));
-            self.scope.variables.push(Some((parameter.name, ty)));
+            let is_type = self.known.says_a_type(parameter.ty, &self.scope);
+            let stated = match parameter.pack {
+                Pack::Inferred if !is_type => Term::Fact(Box::new(Term::Bool(true)), true),
+                Pack::Round(_) if !is_type => {
+                    return Err(self.known.mismatch(parameter.ty, &Value::Type));
+                }
+                _ => {
+                    let ty = self.parameter_type(&parameter, only_types)?;
+                    self.scope.read_back(&ty)
+                }
+            };
+            self.enter_parameter(&parameter, &stated);
+            parameters.push((parameter, stated));
         }
         Ok(parameters)
     }
@@ -151,5 +162,15 @@ impl<'s> Elaborator<'s> {
                 Err(self.known.source.not_yet(node))
             }
         }
+    }
+}
+
+fn signature_of<'s>(parameters: Vec<(Parameter<'s>, Term)>, result: Term) -> Signature<'s> {
+    let mut stated = parameters.iter().map(|(_, stated)| stated);
+    let is_whole = !stated.any(|it| matches!(it, Term::Fact(..)));
+    Signature {
+        parameters,
+        result,
+        is_whole,
     }
 }

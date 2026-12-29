@@ -1,0 +1,2 @@
+tests/programs/a_statement_is_not_found_with_its_operands_in_another_order.volute:2:45: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `(i + 1) < n`; known here: `(1 + i) < n`
+build exit 1

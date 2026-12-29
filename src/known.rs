@@ -4,11 +4,11 @@ use std::ptr;
 use tree_sitter::Node;
 
 use crate::core::{BUILTIN_TYPES, Builtin, Definition, Definitions, Id, Term, What};
-use crate::eval::{bound, evaluate, fields as field_types, read_back_each, type_name};
+use crate::eval::{bound, evaluate, fields as field_types, read_back_each, written};
 use crate::report::Diagnostic;
 use crate::scope::Scope;
 use crate::signature::{Parameter, Signature};
-use crate::syntax::{Source, field, fields, kind};
+use crate::syntax::{Source, field, fields, kind, unparenthesised};
 use crate::unify::Unknown;
 use crate::value::Value;
 
@@ -29,6 +29,14 @@ pub struct Known<'s> {
     pub signatures: Vec<Option<Signature<'s>>>,
     /// Each at the index of its binding, once it is elaborated.
     pub definitions: Vec<Option<Definition>>,
+    /// The groups that a definition still being elaborated may join, the innermost last.
+    pub open: Vec<Group>,
+}
+
+/// The definitions that are known so far to reach each other, or one alone.
+pub struct Group {
+    pub members: Vec<Id>,
+    pub reaches_itself: bool,
 }
 
 /// A binding at the top of a file, and the file.
@@ -51,6 +59,7 @@ impl<'s> Known<'s> {
             with_steps: HashSet::new(),
             signatures: bindings.iter().map(|_| None).collect(),
             definitions: bindings.iter().map(|_| None).collect(),
+            open: Vec::new(),
             bindings,
         };
         for binding in known.bindings.clone() {
@@ -123,8 +132,8 @@ impl<'s> Known<'s> {
         own.or(self.of_the_prelude.get(name)).copied()
     }
 
-    /// The class of an operator is the prelude's, whatever a program names so.
-    pub fn class(&self, name: &str) -> Id {
+    /// The prelude's own, whatever a program names so.
+    pub fn in_the_prelude(&self, name: &str) -> Id {
         self.of_the_prelude[name]
     }
 
@@ -156,10 +165,10 @@ impl<'s> Known<'s> {
         self.binding(id).kind() == kind::IMPL
     }
 
+    /// Those whose signature is read. The others are not there yet for the types in signatures.
     pub fn impls(&self) -> impl Iterator<Item = Id> {
-        (0..self.bindings.len())
-            .map(Id)
-            .filter(|id| self.is_impl(*id))
+        let ids = (0..self.bindings.len()).map(Id);
+        ids.filter(|id| self.is_impl(*id) && self.signature(*id).is_some())
     }
 
     pub fn value(&self, id: Id) -> Node<'s> {
@@ -231,6 +240,44 @@ impl<'s> Known<'s> {
         function_type(node).is_some_and(|it| self.is_type_of_types(source, field(it, "result")))
     }
 
+    /// Whether this is written for a type, where it may also be for a fact.
+    pub fn says_a_type(&self, node: Node<'s>, scope: &Scope) -> bool {
+        let (mut source, mut node) = (self.source, node);
+        // One that is only a name of another says what that does. Those in a cycle are reported when they are defined.
+        for _ in 0..self.bindings.len() {
+            node = unparenthesised(node);
+            let head = match node.kind() {
+                kind::CALL => field(node, "function"),
+                kind::FIELD => field(node, "receiver"),
+                kind::IF => {
+                    node = field(node, "consequence");
+                    continue;
+                }
+                _ => node,
+            };
+            if head.kind() != kind::NAME {
+                return [kind::FN, kind::STRUCT, kind::ENUM].contains(&node.kind());
+            }
+            let name = source.text_of(head);
+            if let Some((_, ty)) = scope.local(name).filter(|_| ptr::eq(source, self.source)) {
+                return ty == Value::Type;
+            }
+            let Some(id) = self.named(name) else {
+                return true;
+            };
+            let binding = self.binding(id);
+            if function_type(binding).is_some() {
+                return self.gives_a_type(id);
+            }
+            source = self.bindings[id.0].source;
+            if let Some(stated) = binding.child_by_field_name("type") {
+                return self.is_type_of_types(source, stated);
+            }
+            node = self.value(id);
+        }
+        true
+    }
+
     pub fn is_type_of_types(&self, source: &Source, node: Node) -> bool {
         source.text_of(node) == "Type" && self.named("Type").is_none()
     }
@@ -248,6 +295,13 @@ impl Definitions for Known<'_> {
     fn what(&self, id: Id) -> &What {
         let definition = self.definitions[id.0].as_ref();
         &definition.expect("it is elaborated when it is named").what
+    }
+
+    /// One in a group that is not complete reaches itself, though it is not marked so yet: only what is being elaborated
+    /// joins a group with it.
+    fn is_opaque(&self, id: Id) -> bool {
+        let mut open = self.open.iter().flat_map(|group| &group.members);
+        open.any(|member| *member == id) || self.what(id).is_opaque()
     }
 }
 
@@ -323,7 +377,7 @@ impl<'s> Known<'s> {
                 } else {
                     "an enum"
                 };
-                let message = format!("`{}` is not {wanted}", type_name(self, ty));
+                let message = format!("`{}` is not {wanted}", written(self, ty));
                 Err(self.source.report("type-mismatch", node, message))
             }
         }
@@ -359,9 +413,7 @@ impl<'s> Known<'s> {
                 Some(Term::Lambda(types, Box::new(result?)))
             }
             Value::Variable(..) => None,
-            Value::Type | Value::Instance(..) | Value::Unknown(_) | Value::Builtin(Builtin::Io) => {
-                unreachable!("no function gives this")
-            }
+            _ => unreachable!("no function gives this"),
         }
     }
 }
@@ -372,7 +424,7 @@ impl<'s> Known<'s> {
 
 impl<'s> Known<'s> {
     pub fn mismatch(&self, node: Node, expected_type: &Value) -> Diagnostic {
-        let (written, expected) = (self.source.text_of(node), type_name(self, expected_type));
+        let (written, expected) = (self.source.text_of(node), written(self, expected_type));
         let message = match *expected_type {
             Value::Type => format!("`{written}` is not a type"),
             Value::Unknown(_) => format!("`{written}` is not of a type that fits here"),
@@ -409,15 +461,23 @@ impl<'s> Known<'s> {
         Err(self.source.report(id, node, message))
     }
 
+    /// `why` says what came of looking for the proof.
+    pub fn unproved(&self, node: Node, id: Id, fact: &Parameter, why: &str) -> Diagnostic {
+        let (name, source) = (self.name_of(id), self.bindings[id.0].source);
+        let fact = source.text_of(fact.ty);
+        let message = format!("`{name}` asks for `{fact}`, {why}");
+        self.source.report("unproved-fact", node, message)
+    }
+
     pub fn not_a_class(&self, stated: Node, ty: &Value) -> Diagnostic {
-        let message = format!("`{}` is not a typeclass", type_name(self, ty));
+        let message = format!("`{}` is not a typeclass", written(self, ty));
         self.source.report("type-mismatch", stated, message)
     }
 
     pub fn foreign_impl(&self, stated: Node, class: &Value) -> Diagnostic {
         let message = format!(
             "`{}` is the prelude's to give, since its class is, and the types it is for",
-            type_name(self, class)
+            written(self, class)
         );
         self.source.report("foreign-impl", stated, message)
     }
@@ -434,10 +494,10 @@ impl<'s> Known<'s> {
         let (_, arguments) = class.data();
         let operands = arguments.iter().take(2);
         let mut operands: Vec<_> = operands
-            .map(|ty| format!("`{}`", type_name(self, ty)))
+            .map(|ty| format!("`{}`", written(self, ty)))
             .collect();
         operands.dedup();
-        let (operands, class) = (operands.join(" and "), type_name(self, class));
+        let (operands, class) = (operands.join(" and "), written(self, class));
         let message = format!("`{symbol}` does not take {operands}: no `impl` gives `{class}`");
         self.source.report("no-instance", node, message)
     }
@@ -498,7 +558,7 @@ impl<'s> Known<'s> {
     }
 
     pub fn may_be_empty(&self, id: Id, result: &Value) -> Diagnostic {
-        let (name, ty) = (self.name_of(id), type_name(self, result));
+        let (name, ty) = (self.name_of(id), written(self, result));
         let message = format!("nothing says that `{name}` ends, and `{ty}` has no value");
         let result = self.value(id).child_by_field_name("result");
         let node = result.unwrap_or_else(|| field(self.binding(id), "type"));
@@ -542,7 +602,14 @@ impl<'s> Known<'s> {
             true => String::new(),
             false => format!(", in a cycle with {}", others.join(", ")),
         };
-        let message = format!("`{}` needs itself{cycle}", self.name_of(needed));
+        let name = self.name_of(needed);
+        // A function may reach itself, but not in a fact that it asks for.
+        let message = match self.signature(needed) {
+            Some(it) if !it.is_whole => {
+                format!("a fact that `{name}` asks for needs `{name}` itself{cycle}")
+            }
+            _ => format!("`{name}` needs itself{cycle}"),
+        };
         self.source.report("definition-cycle", node, message)
     }
 

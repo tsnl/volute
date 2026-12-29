@@ -44,7 +44,7 @@ dummies", 1972).
 
 A `match` has an arm for each case of an enum, which binds the case's fields. The arm `_` is kept once, for all the
 cases it takes. An `if` is a match on a `bool`, as `and` and `or` are, and each arm binds the fact that the test came
-out its way. Nothing uses the fact yet.
+out its way. Stop 5 is about facts.
 
 A definition is a function if its type is an `Fn`, even one of no parameters, and a constant otherwise. Its parameters
 are all bound in one list, whichever brackets they were written in, and each after those that its type names. A binder
@@ -71,18 +71,18 @@ What is known while compiling is not only types. A function may also take a stru
 type is a *typeclass*. Stop 4 says how one is found. Its value is the `impl` that made it, with what that `impl` was
 given.
 
-[src/primitives.rs](src/primitives.rs) is the table of what no program can define. Each row says one operation twice: as
-a constant of the kernel's, and as instructions. Only [prelude.volute](prelude.volute) names a row, in an `extern` from
-`"volute"`, which also says its type.
+[src/primitives.rs](src/primitives.rs) is the table of what no program can define. Each row says one operation three
+times: as a constant of the kernel's, as instructions, and as what `evaluate` makes of two numbers. Only
+[prelude.volute](prelude.volute) names a row, in an `extern` from `"volute"`, which also says its type.
 
 ## 4. Filling in what was left out
 
-The elaborator is eight files, each of which uses only those before it. [src/scope.rs](src/scope.rs) holds the variables
+The elaborator is nine files, each of which uses only those before it. [src/scope.rs](src/scope.rs) holds the variables
 in scope, and what is bound in front of a term. [src/signature.rs](src/signature.rs) is what a call needs to know of a
 function, and puts its parameters in the order that core binds them in. [src/unify.rs](src/unify.rs) finds the types that
 a program leaves out. [src/known.rs](src/known.rs) says what is known of the program so far: its names, its signatures,
 its types and their cases. It is asked and never elaborates, so it can be read first. [src/search.rs](src/search.rs)
-finds instances.
+finds instances, and [src/prove.rs](src/prove.rs) proofs.
 
 [src/fill.rs](src/fill.rs) writes what a call leaves out, an operator's instance too. It is given the arguments
 elaborated already.
@@ -171,7 +171,58 @@ for. Search is not trusted: what it found stands in core as an argument, whose t
 
 A form that the compiler does not handle yet is the diagnostic `not-yet`.
 
-## 5. What a program does
+## 5. Facts
+
+```volute
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+room (i: i32, n: i32) i32 := if (i >= n) 0 else below(i, n);
+```
+
+`below` asks for a *fact*: that `i < n`. A `bool` that stands for a type is the statement that it is `true`. So a
+statement is a type, and what has that type is a proof of it. A statement that is false is a type without values. This
+is called propositions as types (Howard, "The formulae-as-types notion of construction", written in 1969 and printed in
+1980), and it is why a checker of types can check proofs. Here it means that a function which asks for a fact is a
+function with one more parameter, and that no call of `below` is made without a proof that `i < n`. When the program
+runs nothing is left of a proof: it has no leaves, and adds no copy.
+
+No one writes the proof. The compiler looks for one at the call:
+
+1. It evaluates the statement, with what the call is given for `i` and `n`. If that gives `true`, evaluation is the
+   proof. `below(3, 45)` needs nothing more.
+2. Otherwise it goes through what is known at the call, the nearest first. Those are the facts that the calling
+   function asks for itself, and each test that the call is in an arm of. A test is taken apart. If `a and b` is true
+   both sides are, and if `a or b` is false neither side is true. If `!a` is true `a` is false. If `n <= i` is false,
+   `i < n` is true, which is the proof in `room`, and a goal `!(n <= i)` is proved where `i < n` is true. In an arm
+   that is never taken, as that of `if (false and i < n)`, there is a proof of anything.
+3. Otherwise the call is the error `unproved-fact`, which says what was asked for and what is known.
+
+Search does nothing else. It has no arithmetic: `i + 1 < n` is not found where `1 + i < n` is known, nor `a < c` where
+`a < b` and `b < c` are. Nor does it put a goal `a and b` together from its sides, so a function asks for two facts
+instead, as `{_: a, _: b}`. And `a and b and c` is made as `a and (b and c)`: it gives `b and c`, but not `a and b`,
+which takes parentheses. What it cannot find, a program can test with an `if`.
+
+Two statements are one when they evaluate to the same term. For this `evaluate` runs values too, and not only types.
+What it does not know stays in the term: `x + 1` waits for `x`, and a `match` on an unknown value is kept with each of
+its arms evaluated. A function that calls itself is not looked into, since the kernel does not know what it gives
+either. So whatever `evaluate` finds, the kernel finds too. The work for one statement has a limit, `STEPS`, and a goal
+that needs more is not proved, not even by a test of the same locals, since a local is what it is bound to. A function
+that takes the value as a parameter can test it. [tests/facts.rs](tests/facts.rs) shows that the kernel can do as much,
+and that each row of `primitives` gives the number that the kernel computes.
+
+A proof is a term like any other, and stop 7 says who checks it. So search is not trusted: if it takes the wrong fact,
+the kernel refuses the program. But that is an internal error, which tells a programmer nothing, and the kernel has no
+limit such as `STEPS`: on a statement that needs more it may work for minutes. So `prove` gives a proof only where its
+own evaluation has shown that it is one. Every step of a proof is a theorem of [base/Volute.lean](base/Volute.lean), and
+is given its statement evaluated, so the kernel is asked to compare what is written only with what it evaluates to. On
+the way it still lays parts of one beside parts of the other, and those can be any two terms: `5 - 1` beside `x`, or
+`1 < 2` beside `x < 5`. There it could count a number down by ones, until it is out of stack. So no operator on `i32`
+in the base lets it. Each waits until all its operands are numbers, and what it gives is taken apart at once, which
+makes the kernel compute it.
+
+A fact names no step, since two calls of a program need not give the same. The result of one can be named in a fact
+once a binding gives it a name.
+
+## 6. What a program does
 
 A pure function is its result. `put` is not: what matters of it is that it ran, once, and after the call before it. A
 function that acts so on the world asks for a *handler*, in square brackets: `[io: IO]`. We call it a program. `main`
@@ -188,9 +239,11 @@ and nowhere else. The two make `Run` a *monad*, which Moggi found to be the shap
 The programmer writes neither. In `digits(n, next(), 3)` the elaborator takes the call of `next` out in front, as a
 `Then`, and puts the variable it binds where the call stood. What stands to the left of a step is computed before it, so
 it is bound in front too, with a `Let`. An `if` or a `match` with a step in an arm becomes a run as a whole, and the
-step stays in the arm. So core has the steps in the order written, and both ways out of core read that order there.
+step stays in the arm. Nothing is known of what a run gives, so a test `a and next()` is made again of `a` and the
+result once the run is done, and its arms know both. So core has the steps in the order written, and both ways out of
+core read that order there.
 
-## 6. Who checks the checker
+## 7. Who checks the checker
 
 An elaborator grows large, so no proof rests on it. What it makes is handed to a kernel, a checker small enough to be
 read on its own: the de Bruijn criterion (Barendregt and Geuvers, "Proof-assistants using dependent type systems",
@@ -199,8 +252,8 @@ read on its own: the de Bruijn criterion (Barendregt and Geuvers, "Proof-assista
 
 - [src/lean.rs](src/lean.rs) writes core as Lean's declarations, in Lean's export format. It gives equal nodes one
   number, which the kernel demands.
-- [base/Volute.lean](base/Volute.lean) defines what `if` and some of the operators are to the kernel, where
-  Lean's library has nothing as small.
+- [base/Volute.lean](base/Volute.lean) defines what `if` and the operators are to the kernel, where Lean's
+  library has nothing as small, and the theorems that proofs are made of.
 - [base/roots.txt](base/roots.txt) names what every export starts from, and [base/generate.sh](base/generate.sh) has
   Lean write it.
 - [src/kernel.rs](src/kernel.rs) calls nanoda. A refusal is always a mistake in this compiler.
@@ -249,10 +302,11 @@ each arm what it made of the parts, and writing that function once keeps both ou
 
 [tests/kernel.rs](tests/kernel.rs) shows the kernel refusing a wrong type, and the arms of an `if` or a `match`, or the
 arguments of a call, in each other's place, a call at another type than its argument's, and what one step gives where
-another's result is wanted. It refuses one instance in another's place, where what they give differs. It refuses a step
-as the value of a pure definition, and to say what a function that reaches itself gives.
+another's result is wanted. It refuses one instance in another's place, where what they give differs. It refuses the
+proof of one fact for another, and a proof by evaluation of what is false. It refuses a step as the value of a pure
+definition, and to say what a function that reaches itself gives.
 
-## 7. What a running program needs
+## 8. What a running program needs
 
 [src/ir.rs](src/ir.rs) and [src/specialize.rs](src/specialize.rs). Every intermediate result gets a name, which is
 A-normal form (Flanagan, Sabry, Duba and Felleisen, "The essence of compiling with continuations", 1993). Facts are
@@ -295,7 +349,7 @@ An instance is known while compiling too, so a function is copied for each insta
 passes on what it takes, as `{add := i32_add}` does, `held` gives the one that it calls: so `1 + 2` is one instruction, as
 if there were no classes.
 
-## 8. Bytes
+## 9. Bytes
 
 - [src/wasm.rs](src/wasm.rs): a module as data, then its bytes.
 - [src/emit.rs](src/emit.rs): `ir` as such a module. It also writes the two functions that divide without trapping.
@@ -305,7 +359,7 @@ if there were no classes.
   leaves. JavaScript's numbers are floats, so `emit` writes a function around each import that makes an address or a
   length one, and back. `put` is handed an address and a length, and reads the bytes out of the module's memory.
 
-## 9. Worked examples
+## 10. Worked examples
 
 Each program in [tests/programs](tests/programs) has a claim for a name, and its whole transcript beside it.
 [tests/programs.rs](tests/programs.rs) builds and runs them all. Where `main` gives a number, it also asks the kernel
@@ -331,4 +385,6 @@ has its own `+` in
 [a_function_calls_itself_in_the_arm_of_an_if](tests/programs/a_function_calls_itself_in_the_arm_of_an_if.volute). Then
 [quotients](tests/programs/at_the_edges_of_i32/quotients.volute), which divides every pair of the numbers where an `i32`
 goes wrong. The order of steps is in
-[calls_run_in_the_order_written](tests/programs/calls_run_in_the_order_written.volute).
+[calls_run_in_the_order_written](tests/programs/calls_run_in_the_order_written.volute). For facts, begin with
+[the_else_arm_knows_the_test_failed](tests/programs/the_else_arm_knows_the_test_failed.volute) and
+[an_unproved_fact_prints_its_goal_and_scope](tests/programs/an_unproved_fact_prints_its_goal_and_scope.volute).

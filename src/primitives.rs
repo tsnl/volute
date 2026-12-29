@@ -1,5 +1,6 @@
-//! What the compiler itself supplies. A row says one operation twice, once for the kernel and once for the machine,
-//! and nothing but the programs in `tests/programs` shows that the two agree.
+//! What the compiler itself supplies. A row says one operation three times: for the kernel, for the machine, and for the
+//! compiler, which works statements out. The programs in `tests/programs` show that the first two agree, and
+//! `tests/facts.rs` that the first and the last do.
 
 use crate::wasm::Instr;
 use Code::{Call, Inline};
@@ -11,8 +12,12 @@ use Code::{Call, Inline};
 pub struct Primitive {
     /// What an extern of the prelude's from `"volute"` calls it. The extern states its type.
     pub name: &'static str,
+    /// The operator that a message writes it with.
+    pub symbol: &'static str,
     /// The constant of the base that it is to the kernel, which compares that constant's type with the one stated.
     pub kernel: &'static str,
+    /// What it gives for its operands, where a `bool` is 0 or 1. One that takes a single operand ignores the second.
+    pub gives: fn(i32, i32) -> i32,
     pub code: Code,
 }
 
@@ -34,34 +39,36 @@ pub enum Helper {
 //
 
 macro_rules! primitives {
-    ($($name:literal = $kernel:literal, $code:expr;)*) => {
+    ($($name:literal $symbol:literal = $kernel:literal, $gives:expr, $code:expr;)*) => {
         pub static PRIMITIVES: &[Primitive] = &[$(Primitive {
             name: $name,
+            symbol: $symbol,
             kernel: $kernel,
+            gives: $gives,
             code: $code,
         }),*];
     };
 }
 
 primitives! {
-    "i32.add" = "Volute.i32.add", Inline(&[Instr::I32Add]);
-    "i32.sub" = "Volute.i32.sub", Inline(&[Instr::I32Sub]);
-    "i32.mul" = "Volute.i32.mul", Inline(&[Instr::I32Mul]);
-    "i32.quo" = "Int32.div", Call(Helper::Quotient);
-    "i32.rem" = "Int32.mod", Call(Helper::Remainder);
-    "i32.neg" = "Int32.neg", Inline(&[Instr::I32Const(-1), Instr::I32Mul]);
+    "i32.add" "+" = "Volute.i32.add", i32::wrapping_add, Inline(&[Instr::I32Add]);
+    "i32.sub" "-" = "Volute.i32.sub", i32::wrapping_sub, Inline(&[Instr::I32Sub]);
+    "i32.mul" "*" = "Volute.i32.mul", i32::wrapping_mul, Inline(&[Instr::I32Mul]);
+    "i32.quo" "/" = "Volute.i32.quo", |a, b| if b == 0 { 0 } else { a.wrapping_div(b) }, Call(Helper::Quotient);
+    "i32.rem" "%" = "Volute.i32.rem", |a, b| if b == 0 { a } else { a.wrapping_rem(b) }, Call(Helper::Remainder);
+    "i32.neg" "-" = "Volute.i32.neg", |a, _| a.wrapping_neg(), Inline(&[Instr::I32Const(-1), Instr::I32Mul]);
 
-    "i32.lt" = "Volute.i32.lt", Inline(&[Instr::I32LtS]);
-    "i32.le" = "Volute.i32.le", Inline(&[Instr::I32LeS]);
-    "i32.eq" = "Volute.i32.eq", Inline(&[Instr::I32Eq]);
+    "i32.lt" "<"  = "Volute.i32.lt", |a, b| (a < b).into(),  Inline(&[Instr::I32LtS]);
+    "i32.le" "<=" = "Volute.i32.le", |a, b| (a <= b).into(), Inline(&[Instr::I32LeS]);
+    "i32.eq" "==" = "Volute.i32.eq", |a, b| (a == b).into(), Inline(&[Instr::I32Eq]);
 
-    "i32.and" = "Volute.i32.and", Inline(&[Instr::I32And]);
-    "i32.or"  = "Volute.i32.or",  Inline(&[Instr::I32Or]);
-    "i32.xor" = "Volute.i32.xor", Inline(&[Instr::I32Xor]);
-    "i32.not" = "Volute.i32.not", Inline(&[Instr::I32Const(-1), Instr::I32Xor]);
-    "i32.shl" = "Volute.i32.shl", Inline(&[Instr::I32Shl]);
-    "i32.shr" = "Volute.i32.shr", Inline(&[Instr::I32ShrS]);
+    "i32.and" "&"  = "Volute.i32.and", |a, b| a & b, Inline(&[Instr::I32And]);
+    "i32.or"  "|"  = "Volute.i32.or",  |a, b| a | b, Inline(&[Instr::I32Or]);
+    "i32.xor" "^"  = "Volute.i32.xor", |a, b| a ^ b, Inline(&[Instr::I32Xor]);
+    "i32.not" "~"  = "Volute.i32.not", |a, _| !a,    Inline(&[Instr::I32Const(-1), Instr::I32Xor]);
+    "i32.shl" "<<" = "Volute.i32.shl", |a, b| a << (b & 31), Inline(&[Instr::I32Shl]);
+    "i32.shr" ">>" = "Volute.i32.shr", |a, b| a >> (b & 31), Inline(&[Instr::I32ShrS]);
 
-    "bool.eq"  = "Volute.bool.eq", Inline(&[Instr::I32Eq]);
-    "bool.not" = "Bool.not",       Inline(&[Instr::I32Eqz]);
+    "bool.eq"  "==" = "Volute.bool.eq", |a, b| (a == b).into(), Inline(&[Instr::I32Eq]);
+    "bool.not" "!"  = "Bool.not",       |a, _| (a == 0).into(), Inline(&[Instr::I32Eqz]);
 }

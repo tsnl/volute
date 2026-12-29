@@ -1,0 +1,5 @@
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+is_wanted (n: i32) [io: IO] bool := (put("asked\n"); n < 40);
+room (i: i32, n: i32) [io: IO] i32 := if ((i < n and is_wanted(i)) and n < 50) below(i, n) else 0;
+other (i: i32, n: i32) [io: IO] i32 := if (!(i >= n or is_wanted(i))) below(i, n) else 0;
+main () [io: IO] i32 := room(5, 45) + other(43, 45);

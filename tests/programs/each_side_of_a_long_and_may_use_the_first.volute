@@ -1,0 +1,7 @@
+get (i: i32, n: i32) {_: i < n} i32 := if (i <= 0) 7 else if (i - 1 < n) get(i - 1, n) else 0;
+room (i: i32, n: i32) i32 :=
+  if (i < n and get(i, n) != 0 and get(i, n) != 1 and get(i, n) != 2 and get(i, n) != 3 and get(i, n) != 4
+    and get(i, n) != 5 and get(i, n) != 6 and get(i, n) < 8 and i < 9)
+    get(i, n)
+  else 0;
+main () i32 := room(1, 5) * 6;

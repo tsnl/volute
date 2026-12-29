@@ -1,0 +1,4 @@
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+room (i: i32, n: i32) i32 := (after := i + 1; if (i + 1 < n) below(after, n) else 0);
+other (i: i32, n: i32) i32 := (after := i + 1; is_less := after < n; if (is_less) below(i + 1, n) else 0);
+main () i32 := room(2, 24) + other(2, 24);

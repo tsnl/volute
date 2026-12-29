@@ -1,0 +1,3 @@
+next () [io: IO] i32 := 3;
+below (i: i32) [io: IO] {_: i < next()} i32 := i;
+main () i32 := 0;

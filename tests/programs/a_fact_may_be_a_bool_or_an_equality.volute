@@ -1,0 +1,4 @@
+opened (is_open: bool) {_: is_open} i32 := 40;
+same (a: i32, b: i32) {_: a == b} i32 := a - b + 2;
+room (is_open: bool, a: i32, b: i32) i32 := if (is_open and a == b) opened(is_open) + same(a, b) else 0;
+main () i32 := room(true, 7, 7) + room(false, 7, 7) + room(true, 7, 8);

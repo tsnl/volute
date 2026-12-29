@@ -1,0 +1,6 @@
+get (i: i32, n: i32) {_: i < n} i32 := if (i <= 0) 7 else if (i - 1 < n) get(i - 1, n) else 0;
+is_seven (i: i32, n: i32) {_: i < n, _: get(i, n) == 7} i32 := get(i, n);
+one (i: i32, n: i32) i32 := (ok := i < n and get(i, n) == 7; m := n; if (ok and m < 9) is_seven(i, m) else 0);
+other (i: i32, n: i32) i32 := if (n <= i) 0 else if (!(get(i, n) == 7)) 1 else is_seven(i, n);
+third (i: i32, n: i32) i32 := if (!(i >= n or get(i, n) != 7) and n < 9) is_seven(i, n) else 0;
+main () i32 := (one(1, 5) + other(1, 5) + third(1, 5)) * 2;

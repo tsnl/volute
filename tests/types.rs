@@ -32,6 +32,21 @@ fn one_copy_is_made_for_each_type() {
 }
 
 #[test]
+fn a_proof_is_no_parameter_and_makes_no_copy() {
+    let program = specialized(
+        "Size (T: Type) Type := {size: Fn (T) i32};
+        impl size_i32 {_: 1 < 2} Size(i32) := {size (it) := it};
+        below (i: T, n: i32) {T: Type, by: Size(T), _: by.size(i) < n} i32 := n;
+        room (i: i32) i32 := if (i < 9) below(i, 9) else if (!(i >= 10)) below(i, 10) else below(3, 4);
+        main () i32 := room(1);",
+    );
+    let taken = program.functions.iter().map(|function| function.parameters);
+    let mut taken: Vec<usize> = taken.collect();
+    taken.sort();
+    assert_eq!(taken, [0, 1, 2]);
+}
+
+#[test]
 fn an_operator_on_numbers_is_an_instruction_and_no_function() {
     let program = specialized("main () i32 := if (1 + 2 * 3 != 7) 1 else 0;");
     assert_eq!(program.functions.len(), 1);

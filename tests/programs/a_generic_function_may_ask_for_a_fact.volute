@@ -1,0 +1,4 @@
+gap (x: T, y: T) {T: Type, order: Ord(T), minus: Sub(T, T, i32), _: x < y} i32 := y - x;
+either (x: T, y: T) {T: Type, order: Ord(T), minus: Sub(T, T, i32)} i32 := if (x < y) gap(x, y) else 0;
+room (i: i32, n: i32) i32 := if (n <= i) 0 else gap(i, n);
+main () i32 := gap(3, 10) + either(3, 20) + either(20, 3) + room(2, 20);

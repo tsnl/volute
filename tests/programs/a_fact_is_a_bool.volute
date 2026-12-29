@@ -1,0 +1,2 @@
+below (i: i32) {_: i + 1} i32 := i;
+main () i32 := below(3);

@@ -1,0 +1,7 @@
+apart (i: i32, n: i32) {_: !(i < n), _: !(i <= n - 1)} i32 := i - n;
+room (i: i32, n: i32) i32 := if (n <= i and i > n - 1) apart(i, n) else 0;
+below (i: i32, n: i32) {_: !(i >= n)} i32 := n - i;
+other (i: i32, n: i32) {_: i < n} i32 := below(i, n);
+late (i: i32, n: i32) {_: i < n, _: !(below(i, n) <= 5)} i32 := below(i, n);
+third (i: i32, n: i32) i32 := if (i < n and below(i, n) > 5) late(i, n) else 0;
+main () i32 := room(45, 44) + room(3, 4) + other(4, 35) + third(1, 11) + third(1, 2);

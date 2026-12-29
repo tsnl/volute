@@ -1,0 +1,2 @@
+exit 5
+not compared: main reaches an opaque function

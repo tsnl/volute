@@ -1,0 +1,2 @@
+tests/programs/a_class_function_asks_for_no_fact_yet.volute:1:47: error[not-yet]: the compiler does not handle this `inferred_pack` yet
+build exit 1

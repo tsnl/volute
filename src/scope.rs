@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::mem;
 
 use crate::core::Term;
@@ -22,8 +23,24 @@ pub struct Scope<'s> {
     pub variables: Vec<Variable<'s>>,
     /// The instances that search may find here, each by how many variables were in scope before it.
     pub offered: Vec<usize>,
+    /// What is known of variables, each by how many were in scope before it. A term is under those.
+    pub learned: BTreeMap<usize, Learned>,
     /// Each binds the innermost variable of the scope as it was then.
     before: Vec<Bound>,
+}
+
+/// What a proof may use of a variable.
+pub enum Learned {
+    /// It is this, since a `Let` binds it.
+    Is(Term),
+    /// It is a proof that this test came out so.
+    Came(Term, bool),
+}
+
+/// The variables taken out of scope while one that was reserved is elaborated, and what is known of them.
+pub struct Taken<'s> {
+    variables: Vec<Variable<'s>>,
+    learned: BTreeMap<usize, Learned>,
 }
 
 /// What a term is not under, while it is elaborated under variables of its own.
@@ -48,6 +65,7 @@ impl Reserved {
 }
 
 /// A term, and how many variables were in scope where it was elaborated.
+#[derive(Clone)]
 pub struct Operand {
     pub term: Term,
     depth: usize,
@@ -99,6 +117,8 @@ impl<'s> Scope<'s> {
     pub fn leave(&mut self, outer: Outer, body: Term, result: &Value) -> Term {
         let first = self.variables.len() - self.before.len();
         self.variables.truncate(outer.variables);
+        self.offered.retain(|place| *place < outer.variables);
+        let _ = self.learned.split_off(&outer.variables);
         let before = mem::replace(&mut self.before, outer.before).into_iter();
         before.enumerate().rfold(body, |body, (number, bound)| {
             bound.in_front_of(body, result, first + number)
@@ -107,6 +127,9 @@ impl<'s> Scope<'s> {
 
     pub fn bind(&mut self, name: Option<&'s str>, form: Form, (term, ty): Typed) -> Typed {
         self.variables.push(name.map(|name| (name, ty.clone())));
+        if let Form::Value = form {
+            self.learn(Learned::Is(term.clone()));
+        }
         let result = (Term::Local(0), ty.clone());
         let term = Some(term);
         self.before.push(Bound { form, term, ty });
@@ -126,15 +149,33 @@ impl<'s> Scope<'s> {
     }
 
     /// Takes the reserved variable out of scope, and those bound after it.
-    pub fn go_back_to(&mut self, reserved: &Reserved) -> Vec<Variable<'s>> {
-        self.variables.split_off(reserved.place)
+    pub fn go_back_to(&mut self, reserved: &Reserved) -> Taken<'s> {
+        Taken {
+            learned: self.learned.split_off(&reserved.place),
+            variables: self.variables.split_off(reserved.place),
+        }
     }
 
     /// Gives the reserved variable, the first of those taken out, its term, and puts them back.
-    pub fn return_with(&mut self, taken: Vec<Variable<'s>>, term: Term) {
-        let index = self.before.len() - taken.len();
+    pub fn return_with(&mut self, taken: Taken<'s>, term: Term) {
+        let index = self.before.len() - taken.variables.len();
         self.before[index].term = Some(term);
-        self.variables.extend(taken);
+        self.variables.extend(taken.variables);
+        self.learned.extend(taken.learned);
+    }
+
+    /// Of the innermost variable.
+    pub fn learn(&mut self, learned: Learned) {
+        self.learned.insert(self.variables.len() - 1, learned);
+    }
+
+    /// The tests that came out some way, the nearest first, each with the place of its proof.
+    pub fn tests(&self) -> impl Iterator<Item = (usize, &Term, bool)> {
+        let inward = self.learned.iter().rev();
+        inward.filter_map(|(place, learned)| match learned {
+            Learned::Came(test, outcome) => Some((*place, test, *outcome)),
+            Learned::Is(_) => None,
+        })
     }
 
     /// One that `goes_first` is bound, so that it is computed before what comes after it. A variable already is.
@@ -147,13 +188,19 @@ impl<'s> Scope<'s> {
         self.here(term)
     }
 
+    /// Whether variables were bound since the operand was elaborated.
+    pub fn is_further_in(&self, operand: &Operand) -> bool {
+        self.variables.len() > operand.depth
+    }
+
     /// The operand here, under the variables bound since. If there are any, it is a variable itself, or an instance.
     pub fn placed(&self, operand: Operand) -> Term {
         under(operand.term, self.variables.len() - operand.depth)
     }
 }
 
-/// An instance under this many more variables. What it is made of is types, variables and other instances.
+/// An instance under this many more variables. What it is made of is types, variables, other instances, and proofs, which
+/// stay as they are, to be found again.
 fn under(term: Term, more: usize) -> Term {
     match term {
         Term::Local(index) => Term::Local(index + more),
