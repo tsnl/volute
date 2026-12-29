@@ -35,7 +35,17 @@ impl<'s> Source<'s> {
         Diagnostic { id, place, message }
     }
 
-    fn place(&self, node: Node) -> Place {
+    pub fn not_yet(&self, node: Node) -> Diagnostic {
+        let message = format!("the compiler does not handle this `{}` yet", node.kind());
+        self.report("not-yet", node, message)
+    }
+
+    pub fn duplicate(&self, name: Node) -> Diagnostic {
+        let message = format!("`{}` is already defined", self.text_of(name));
+        self.report("duplicate-name", name, message)
+    }
+
+    pub fn place(&self, node: Node) -> Place {
         let start = node.start_position();
         let line_start = node.start_byte() - start.column;
         Place {
@@ -44,6 +54,15 @@ impl<'s> Source<'s> {
             column: self.text[line_start..node.start_byte()].chars().count() + 1,
         }
     }
+}
+
+pub fn field<'t>(node: Node<'t>, name: &str) -> Node<'t> {
+    node.child_by_field_name(name).unwrap()
+}
+
+pub fn fields<'t>(node: Node<'t>, name: &str) -> Vec<Node<'t>> {
+    node.children_by_field_name(name, &mut node.walk())
+        .collect()
 }
 
 pub fn language() -> Language {
@@ -66,6 +85,7 @@ macro_rules! kinds {
 kinds! {
     BINDING = "binding",
     FUNCTION = "function_definition",
+    STRUCT = "struct_expr",
     NAME = "name_expr",
     INT = "int_expr",
     BOOL = "bool_expr",
@@ -74,6 +94,9 @@ kinds! {
     IF = "if_expr",
     BLOCK = "block_expr",
     CALL = "call_expr",
+    CONSTRUCTION = "construction_expr",
+    RECORD = "record_expr",
+    FIELD = "field_expr",
     LOCAL = "local_binding",
     DISCARD = "discard",
 }

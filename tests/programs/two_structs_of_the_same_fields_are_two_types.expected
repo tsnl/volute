@@ -1,0 +1,2 @@
+tests/programs/two_structs_of_the_same_fields_are_two_types.volute:4:51: error[type-mismatch]: `p` is not of type `Size`
+build exit 1

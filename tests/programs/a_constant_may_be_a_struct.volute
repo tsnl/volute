@@ -1,0 +1,6 @@
+total := corner.x + corner.y + 100;
+corner := Point {x := origin.y, y := side};
+side := 5;
+origin: Point := {x := 1, y := 2};
+Point := {x: i32, y: i32};
+main () i32 := total * 100 + corner.x * 10 + corner.y - origin.x;

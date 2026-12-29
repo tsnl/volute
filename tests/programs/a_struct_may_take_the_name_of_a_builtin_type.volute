@@ -1,0 +1,2 @@
+bool := {value: i32};
+main () i32 := bool {value := 42}.value;

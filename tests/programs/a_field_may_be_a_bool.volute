@@ -1,0 +1,4 @@
+Entry := {before: i32, is_set: bool, after: i32};
+value (entry: Entry) i32 := if (entry.is_set) entry.before else entry.after;
+main () i32 :=
+  value({before := 4, is_set := true, after := 5}) * 10 + value({before := 6, is_set := false, after := 7});

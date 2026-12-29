@@ -1,0 +1,2 @@
+tests/programs/a_struct_has_no_parameters_yet.volute:1:9: error[not-yet]: the compiler does not handle this `name_expr` yet
+build exit 1

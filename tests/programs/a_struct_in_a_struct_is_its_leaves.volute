@@ -1,0 +1,14 @@
+Line := {start: Point, width: i32, end: Point};
+Point := {x: i32, y: i32};
+Drawing := {id: i32, line: Line, last: i32};
+
+middle (before: i32, drawing: Drawing, after: i32) i32 :=
+  before * 10000 + drawing.line.width * 1000 + drawing.line.end.x * 100 + drawing.line.end.y * 10 + after;
+ends (drawing: Drawing) i32 :=
+  drawing.id * 1000 + drawing.line.start.x * 100 + drawing.line.start.y * 10 + drawing.last;
+
+main () i32 := (
+  line := Line {start := {x := 2, y := 3}, width := 4, end := {x := 5, y := 6}};
+  drawing := Drawing {id := 1, line := line, last := 7};
+  (if (middle(8, drawing, 9) == 84569) 1 else 0) | (if (ends(drawing) == 1237) 2 else 0)
+);

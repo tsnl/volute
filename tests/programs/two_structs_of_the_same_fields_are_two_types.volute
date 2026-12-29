@@ -1,0 +1,4 @@
+Point := {x: i32, y: i32};
+Size := {x: i32, y: i32};
+area (size: Size) i32 := size.x * size.y;
+main () i32 := (p := Point {x := 6, y := 7}; area(p));

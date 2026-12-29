@@ -12,7 +12,7 @@ pub struct Diagnostic {
 }
 
 /// Lines and columns count from one, and columns count characters.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Place {
     pub path: PathBuf,
     pub line: usize,

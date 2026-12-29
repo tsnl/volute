@@ -1,0 +1,8 @@
+State := {left: i32, is_odd: bool, sum: i32};
+run (state: State, step: i32) State :=
+  if (state.left == 0) state
+  else run({left := state.left - 1, is_odd := !state.is_odd, sum := state.sum + step}, step);
+main () i32 := (
+  end := run({left := 1000001, is_odd := false, sum := 0}, 2);
+  (if (end.left == 0) 1 else 0) | (if (end.is_odd) 2 else 0) | (if (end.sum == 2000002) 4 else 0)
+);

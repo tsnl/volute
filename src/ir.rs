@@ -1,12 +1,24 @@
 //! What is left to run: every type is known, every function is first-order, and every result has a name.
 
 use crate::primitives::Primitive;
+use crate::report::Place;
 
 pub struct Program {
+    pub structs: Vec<Struct>,
     pub functions: Vec<Function>,
     /// Functions of no parameters that are called once, when the program starts. Each comes after those it reaches.
     pub constants: Vec<FunctionId>,
     pub main: FunctionId,
+}
+
+/// An index into a program's structs.
+#[derive(Clone, Copy, PartialEq)]
+pub struct StructId(pub usize);
+
+pub struct Struct {
+    pub name: String,
+    pub place: Place,
+    pub fields: Vec<Type>,
 }
 
 /// An index into a program's functions.
@@ -29,6 +41,7 @@ pub struct Function {
 pub enum Type {
     I32,
     Bool,
+    Struct(StructId),
 }
 
 pub type Block = Vec<Statement>;
@@ -54,4 +67,8 @@ pub enum Value {
     Call(FunctionId, Vec<Local>),
     /// What a constant's function gave when the program started.
     Constant(ConstantId),
+    /// A struct, whose type is its local's, of its fields.
+    Make(Vec<Local>),
+    /// The field of this number.
+    Field(Local, usize),
 }

@@ -54,6 +54,26 @@ fn agrees_only_with_the_comparison_that_main_makes() {
     assert_eq!(kernel::agrees(&tampered, 4), Err(refusal));
 }
 
+/// A construction binds each value before it makes the struct of the variables.
+#[test]
+fn agrees_only_with_the_fields_that_a_construction_gives() {
+    let export = export_of("P := {x: i32, y: i32}; main () i32 := P {x := 7, y := 3}.x;");
+    assert_eq!(kernel::agrees(&export, 7), Ok(()));
+    let mut lines = parsed(&export);
+    let is_bound = |line: &usize| lines[*line]["letE"].is_object();
+    let bound: Vec<usize> = (0..lines.len()).filter(is_bound).collect();
+    let [y, x] = bound[..] else {
+        panic!("a value is bound for each field")
+    };
+    let value = lines[x]["letE"]["value"].take();
+    lines[x]["letE"]["value"] = lines[y]["letE"]["value"].take();
+    lines[y]["letE"]["value"] = value;
+    let tampered = written(&lines);
+    assert_eq!(kernel::agrees(&tampered, 3), Ok(()));
+    let refusal = Refusal::Declaration("user.main.result".to_string());
+    assert_eq!(kernel::agrees(&tampered, 7), Err(refusal));
+}
+
 const COUNT: &str = "count (n: i32) i32 := if (n == 0) 0 else 1 + count(n - 1);";
 const IS_EVEN: &str = "is_even (n: i32) bool := if (n == 0) true else is_odd(n - 1);
     is_odd (n: i32) bool := if (n == 0) false else is_even(n - 1);";

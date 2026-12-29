@@ -1,0 +1,2 @@
+tests/programs/only_a_field_that_the_struct_has_is_read.volute:2:39: error[unknown-field]: `Point` has no field `z`
+build exit 1
