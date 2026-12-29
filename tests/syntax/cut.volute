@@ -1,0 +1,47 @@
+# What the language cut. Each line below is a file that does not parse.
+
+# Indexing in square brackets: write `xs(0)`.
+main () unit := ( xs[0]; );
+# A function defined in a block.
+main () unit := ( go (n: i32) i32 := n; go(1) );
+# A trailing comma.
+p := Vec2 {x := 1.0, y := 2.0,};
+# An `impl` without a name.
+impl _: Eq(unit) := {eq (a, b) := true};
+# A construction without fields, and empty braces.
+m := Marker {};
+e := {};
+# A lambda that states its result, or has an inferred pack.
+f := lambda (x: i32) i32 => x;
+f := lambda (x) {T: Type} => x;
+# An export list, and named imports.
+export { a }
+import { m { a } }
+# Chaining with a colon.
+y := x:f(a);
+# A last arm without its semicolon.
+a (s: Shape) f64 := match (s) { Shape.Empty => 0.0 };
+# A definition without its result type, or without a parameter's type.
+square (x: f64) := x * x;
+f (x) i32 := x;
+# A literal or a struct as a pattern, and a case through its type applied.
+a (n: i32) i32 := match (n) { 0 => 1; _ => 2; };
+a (p: Vec2) f32 := match (p) { Vec2 {x} => x; };
+a (o: Option(i32)) i32 := match (o) { Option(i32).Some {value} => value; _ => 0; };
+# A binding to a hole.
+g () i32 := ( _ := f(); 1 );
+# A function type without its round pack.
+T := Fn {T: Type} Display(T);
+# An extern named by one text.
+x := extern Fn () unit from "one";
+# A struct type in a block.
+v := (s := {x: f32}; 1);
+# `using` outside a block, and `impl` in one.
+using a := b;
+main () unit := ( impl a: T := b; );
+# A span literal as an operand.
+b := a == [1];
+# `if` without `else`.
+k := if (c) 1;
+# A bare equals sign.
+answer = 42;

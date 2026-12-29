@@ -1,0 +1,94 @@
+# Every form of the language, those that the compiler does not take yet among them.
+import { span, text, geo.shapes }
+
+answer := 42;
+origin: Vec2 := {x := 0.0, y := 0.0};
+
+Vec2 := {x: f32, y: f32};
+Box (T: Type) Type := {value: T};
+Below (n: usize) Type := {value: usize, small: value < n};
+Ord (T: Type) Type := {impl eq: Eq(T), lt: Fn (T, T) bool, le: Fn (T, T) bool};
+
+Shape := enum { Circle {radius: f64}, Rect {width: f64, height: f64}, Empty };
+Option (T: Type) Type := enum { None, Some {value: T} };
+Tag := enum {};
+Vec (T: Type, n: Nat) Type := enum { Nil: Vec(T, 0), Cons {m: Nat, head: T, tail: Vec(T, m)}: Vec(T, m + 1) };
+
+Buffer := extern struct;
+put := extern Fn (text: Text) [IO] unit from "host" "put";
+sqrt := extern Fn (x: f64) f64 from "math" "sqrt";
+len := extern Fn (xs: Span(T)) {T: Type} usize from "volute" "span.len";
+
+double (x: i32) i32 := x * 2;
+identity (value: T) {T: Type} T := value;
+show (value: T) {T: Type, d: Display(T)} Text := d.display(value);
+greet (name: Text) [log: Log] unit := log.write(name);
+get (xs: Span(T), i: usize) {T: Type, _: i < len(xs)} T := span.get(xs, i);
+map (items: Span(A), f: Fn (A) [E...] B) [E...] {A: Type, B: Type, E: Effects} Span(B) :=
+  span.build(len(items), lambda (index: usize) [E...] => f(items(index)));
+each (names: Span(Text), f: Fn (name: Text) [Log, Read(4), E...] unit) [log: Log, _: Read(4), E...] {E: Effects} unit := ();
+apply (f: Fn (n: usize, T) {T: Type} Span(T), g: Fn () Fn (i32) i32) unit := ();
+none () {T: Type} Option(T) := Option.None;
+trap () {T: Type, _: Inhabited(T)} T := stop();
+fold (xs: Span(A), seed: B, f: Fn (B, A) [E...] B) [div: Div, E...] {A: Type, B: Type, E: Effects} B := go(xs, 0, seed, f);
+bump () [s: State(T)] {T: Type, a: Add(T)} unit := s.put(a.add(s.get(), s.get()));
+greeting () [div: Div] Text := (using log: Log := {write (text) := ()}; greet("Ada"); "done");
+
+# Second names.
+List := list.List;
+map := span.map;
+Maybe := Option(i32);
+prepend (x: i32, rest: List(i32)) List(i32) := List.Cons {head := x, tail := rest};
+
+Index (C: Type, K: Type, T: Type) Type := {index: Fn (C, K) T};
+
+impl area_square: Area(Square) := {area (it) := it.side * it.side};
+impl area_box {T: Type, a: Area(T)} Area(Box(T)) := {area (it) := a.area(it.value)};
+impl eq_tree: Eq(Tree) := {eq := tree_eq};
+impl eq_json: Eq(Json) := {eq (a, b) := trust(lambda () [div: Div] => json_eq(a, b))};
+impl add_text: Add(Text) := {add (a, b) := text.join([a, b])};
+impl index_span {T: Type, _: Inhabited(T)} Index(Span(T), usize, T) := {index := span.at};
+impl voice_loud: Voice(Loud) := {speak (_, line) [out] := out.write(line), hush (it: Loud) [_: Write, E...] := ()};
+
+area (shape: Shape) f64 :=
+  match (shape)
+  { Shape.Circle {radius} => 3.14159 * radius * radius;
+    Shape.Rect {width, height := h} => width * h;
+    shapes.Shape.Empty => 0.0;
+    _ => 0.0; };
+
+absurd (tag: Tag) {T: Type} T := match (tag) {};
+
+scaled (v: Vec2, k: f32) Vec2 :=
+{ x := v.x * k
+, y := v.y * k };
+
+sum (xs: Span(i32), i: usize, s: i32) [div: Div] i32 :=
+  if (i >= span.len(xs)) s else sum(xs, i + 1, s + span.get(xs, i));
+
+main () [io: IO] unit :=
+( using out: Write := {write (line) := put(line)};
+  using w := rw.write;
+  using _: Scope := {here := top};
+  using rw: Rw := {read := r, write := w};
+  shapes := [Shape.Circle {radius := 1.0}, Shape.Rect {width := 2.0, height := 3.0}];
+  empty: Span(i32) := [];
+  n: usize := 0;
+  add_one := lambda (x: i32) => x + 1;
+  each(names, lambda (name) [log] => log.write(name));
+  each(names, lambda (name: Text) [log: Log, _, E...] => ());
+  both := lambda (x) => [x, x];
+  boxed := Box {value := 7};
+  far := shapes.Vec2 {x := 1.0, y := 2.0};
+  first := xs(0);
+  second := h(x)(1);
+  size := usize(0) + i64(n);
+  f(x);
+  g(x)(0);
+  ok := a < b and !(c >= d) or e == f;
+  small := 0 < span.len(xs);
+  same(Vec2 {x := 1.0, y := 0.0}, {x := 1.0, y := 0.0});
+  bits := x & 255 | y << 8 ^ ~z;
+  total := trust(lambda () [div: Div] => sum(xs, 0, 0));
+  flag := if (ok) (f(x); 1) else -1;
+  print("total " + show(total) + "\n") );

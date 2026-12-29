@@ -8,6 +8,9 @@
 (param
   name: (name) @variable.parameter)
 
+(handler_param
+  name: (name) @variable.parameter)
+
 (field_decl
   name: (name) @property)
 
@@ -26,22 +29,16 @@
     (function_definition)
     (lambda_expr)
     (extern_expr)
-    (intrinsic_expr)
   ])
 
 (local_binding
   name: (name) @function
-  value: [
-    (function_definition)
-    (lambda_expr)
-    (extern_expr)
-    (intrinsic_expr)
-  ])
+  value: (lambda_expr))
 
 (field_init
   name: (name) @function
   value: [
-    (function_definition)
+    (field_function)
     (lambda_expr)
   ])
 
@@ -53,9 +50,6 @@
   function: (field_expr
     member: (name) @function))
 
-(colon_call_expr
-  function: (name) @function.method)
-
 ; A type is a value like any other, so only its name tells it apart: the
 ; builtin ones are known, and the rest begin with a capital by convention.
 ((name) @type
@@ -63,8 +57,8 @@
 
 ((name) @type.builtin
   (#any-of? @type.builtin
-    "i8" "i16" "i32" "i64" "u8" "u16" "u32" "u64" "usize" "f16" "bf16" "f32" "f64"
-    "bool" "unit" "never" "Type" "Arr" "Arc" "Span" "Ptr" "Phantom"))
+    "i32" "i64" "u8" "u32" "u64" "usize" "f32" "f64"
+    "bool" "unit" "Type" "Effects" "Span" "IO" "Div" "Inhabited"))
 
 (comment) @comment
 
@@ -80,23 +74,19 @@
   "false"
 ] @boolean
 
-; The grammar's reserved words but the booleans, and the two glyphs.
+; The grammar's reserved words but the booleans.
 [
   "struct"
   "enum"
   "impl"
-  "export"
+  "using"
   "import"
-  "derive"
-  "fmt"
-  "include_str"
   "match"
   "and"
   "or"
   "if"
   "else"
   "extern"
-  "intrinsic"
   "from"
   "lambda"
   "Fn"
@@ -121,8 +111,9 @@
   "|"
   "!"
   "~"
-  "="
+  ":="
   "=>"
+  "..."
 ] @operator
 
 [

@@ -11,8 +11,10 @@ pieces from outside that the compiler is built on, each with a test:
 - **The kernel**, [nanoda](https://github.com/ammkrn/nanoda_lib): a checker for
   Lean 4's logic. A proof will rest on it, and not on the compiler.
 
-The language still parses as the previous compiler had it. That compiler, its
-libraries and its language reference are on the branch `archive/main-v9`.
+The parser takes the new language whole:
+[`tests/syntax/every_form.volute`](tests/syntax/every_form.volute) has one of
+each form. The previous compiler, its libraries and its language reference are
+on the branch `archive/main-v9`.
 
 ## Build and test
 
