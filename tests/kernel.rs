@@ -1,5 +1,6 @@
 use std::iter::successors;
 use std::path::Path;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use volute::kernel::{self, Refusal};
@@ -26,6 +27,20 @@ fn names_the_first_of_the_declarations_that_it_refuses() {
         *ty = wrong.clone();
     }
     assert_eq!(kernel::check(&written(&lines)), refused("user.a"));
+}
+
+/// To find what `main` gives takes 2^40 steps.
+#[test]
+fn names_the_declaration_that_it_has_no_answer_on() {
+    let twice = (1..=40).map(|n| format!("f{n} (x: i32) i32 := f{0}(f{0}(x));", n - 1));
+    let functions: String = twice.collect();
+    let export = export_of(&format!(
+        "f0 (x: i32) i32 := x * 3 + 1; {functions} main () i32 := f40(1);"
+    ));
+    let asked = [&*export, &lean::main_gives(&export, 1)].concat();
+    let refusal = Refusal::NoAnswerOn("user.main.result".to_string());
+    let second = Duration::from_secs(1);
+    assert_eq!(kernel::check_within(second, &asked), Err(refusal));
 }
 
 #[test]
