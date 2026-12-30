@@ -1,0 +1,11 @@
+import { arc }
+
+List (T: Type) Type := enum { Nil, Cons {head: T, tail: Arc(List(T))} };
+cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons {head := head, tail := arc.new(tail)};
+sum (xs: List(i32)) i32 := (
+  all := xs;
+  match (all)
+  { List.Nil => 0;
+    List.Cons {head, tail := box} => (rest := arc.get(box); others := rest; head + sum(others)); }
+);
+main () i32 := sum(cons(20, cons(22, List.Nil)));

@@ -29,9 +29,10 @@ pub enum Value {
     Bool(bool),
     Text(Rc<str>),
     Unit,
-    Make(Box<Value>, usize, Vec<Value>),
+    /// Shared, so that a long list is not copied each time that it is named.
+    Make(Rc<Value>, usize, Rc<[Value]>),
     /// The field of what is not known to be made of its fields, or of an instance that is not known.
-    Field(Id, Box<Value>, usize),
+    Field(Box<Value>, Box<Value>, usize),
     /// A function that is not looked into, or an operator that waits for an operand.
     Call(Box<Value>, Vec<Value>),
     Function(Id),
@@ -104,13 +105,14 @@ impl Value {
         1 + self.parts().map(Value::size).sum::<usize>()
     }
 
-    fn parts(&self) -> impl Iterator<Item = &Value> {
+    pub fn parts(&self) -> impl Iterator<Item = &Value> {
         let (one, other, parts): (Option<&Value>, Option<&Value>, &[Value]) = match self {
             Value::Fn(taken, result) => (Some(result), None, taken),
             Value::Data(_, parts) | Value::Instance(_, parts) | Value::Proof(_, parts) => {
                 (None, None, parts)
             }
-            Value::Make(one, _, parts) | Value::Call(one, parts) => (Some(one), None, parts),
+            Value::Make(one, _, parts) => (Some(one), None, parts),
+            Value::Call(one, parts) => (Some(one), None, parts),
             Value::Field(_, one, _) => (Some(one), None, &[]),
             Value::Match { subject, rest, .. } => (Some(subject), rest.as_deref(), &[]),
             Value::Given(test, _, arm) => (Some(test), Some(&arm.body), &[]),

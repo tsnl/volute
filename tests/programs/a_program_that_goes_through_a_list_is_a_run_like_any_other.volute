@@ -1,0 +1,14 @@
+import { arc }
+
+List := enum { Nil, Cons {head: Text, tail: Arc(List)} };
+cons (head: Text, tail: List) List := List.Cons {head := head, tail := arc.new(tail)};
+# This one is on a part at each call, and the other at each but one. Of a run nothing is known, whichever it is.
+put_each (xs: List) [io: IO] unit :=
+  match (xs)
+  { List.Nil => ();
+    List.Cons {head, tail} => (put(head); put_each(arc.get(tail))); };
+put_again (xs: List, times: i32) [io: IO] unit :=
+  match (xs)
+  { List.Nil => ();
+    List.Cons {head, tail} => (put(head); if (times == 0) put_again(arc.get(tail), 1) else put_again(xs, times - 1)); };
+main () [io: IO] unit := (words := cons("one\n", cons("two\n", List.Nil)); put_each(words); put_again(words, 1););

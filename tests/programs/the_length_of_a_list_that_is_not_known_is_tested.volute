@@ -1,0 +1,11 @@
+import { arc }
+
+List (T: Type) Type := enum { Nil, Cons {head: T, tail: Arc(List(T))} };
+cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons {head := head, tail := arc.new(tail)};
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+length (xs: List(T)) {T: Type} i32 :=
+  match (xs)
+  { List.Nil => 0;
+    List.Cons {tail} => 1 + length(arc.get(tail)); };
+room (xs: List(i32)) i32 := if (length(cons(0, xs)) < 45) below(1 + length(xs), 45) else 0;
+main () i32 := room(cons(7, cons(8, List.Nil)));

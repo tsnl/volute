@@ -1,11 +1,13 @@
 use std::collections::HashMap;
+use std::ops::Range;
+use std::{mem, slice};
 
-use num_bigint::BigUint;
-use serde_json::{Value, json};
-
-use crate::core::{self, Definition, Definitions, Proof, What};
+use crate::core::{self, Definition, Definitions, Proof, Recursion, What};
+use crate::eval::{self, evaluate, read_back, unboxed};
+use crate::export::{Binder, Export, Kind, TermNumber, recursor_name};
 use crate::primitives::PRIMITIVES;
-use crate::recursor::{self, Case, Data, Level, Recursor, Recursors, Rule, recursors};
+use crate::recursor::{self, Case, Data, Level};
+use crate::value;
 
 //
 // Public API
@@ -16,19 +18,19 @@ pub const BASE: &str = include_str!("../base/base.ndjson");
 
 /// The program's declarations in Lean's export format, as the lines that follow the base.
 pub fn export(program: &core::Program) -> String {
-    let mut export = Export::after(BASE);
     let mut declared: Vec<Vec<Data>> = Vec::new();
+    let mut lowering = Lowering::after(program, BASE);
     for group in &program.groups {
         let types = data(program, group);
         match types.is_empty() {
-            true => export.values(program, group),
+            true => lowering.values(group),
             false => {
-                export.types(&types, &declared);
+                lowering.to.types(&types, &declared);
                 declared.push(types);
             }
         }
     }
-    export.lines
+    lowering.to.lines
 }
 
 /// The declaration of a group of types, as the lines that follow a program's.
@@ -51,19 +53,28 @@ pub fn main_gives(program: &str, result: i32) -> String {
     export.lines
 }
 
+/// The equations that each function which calls itself on parts gives what its body does as it is written, as the lines that
+/// follow a program's. To see that, the kernel may have to compute what a body only mentions, so only the tests ask.
+pub fn are_their_bodies(program: &core::Program, export: &str) -> String {
+    let mut lowering = Lowering::after(program, &[BASE, export].concat());
+    let ids = (0..program.definitions.len()).map(core::Id);
+    ids.filter_map(|id| itself(program, id))
+        .for_each(|itself| lowering.is_its_body(itself));
+    lowering.to.lines
+}
+
 //
-// Core as kernel terms. A binder of core is one binder there, so an index stays as it is
+// Names. A module's is a single part of a name, as `user/geo/shapes` is, so nothing of one module is ever under a name of
+// another. No name of the base begins with such a part
 //
 
-/// A module's name is a single part of it, as `user/geo/shapes` is, so nothing of one module is ever under a name of
-/// another. No name of the base begins with such a part.
 fn kernel_name(Definition { module, name, .. }: &Definition) -> String {
     format!("{module}.{name}")
 }
 
 // What the compiler adds to a binding is under a number, since no name in a source is one.
 
-/// The body of a function that reaches itself is a declaration apart.
+/// The body of a function that is not known to end is a declaration apart, and so are the equations of one that is.
 fn body_name(definition: &Definition) -> String {
     format!("{}.1", kernel_name(definition))
 }
@@ -73,9 +84,541 @@ fn case_name(name: &str, case: &core::Case) -> String {
     format!("{name}.0.{}", case.name)
 }
 
-fn match_name(name: &str) -> String {
-    format!("{name}.1")
+//
+// Core as kernel terms. The kernel too names a variable by the binders between it and its own. But a function that calls
+// itself is put together anew, so what is kept of a variable is what does not change then: its *place*, the number of
+// binders outside of its own
+//
+
+struct Lowering<'p> {
+    program: &'p core::Program,
+    to: Export,
+    /// The place of each variable of core that is in scope, the innermost last.
+    scope: Vec<usize>,
+    /// The binders around what is being written, the innermost last.
+    around: Vec<Binder>,
+    /// The function being written, and the arm of the recursor that this is.
+    within: Option<(Itself<'p>, Arm)>,
+    /// Whether what is being written is what the definition returns, and not only something on the way to that.
+    is_returned: bool,
 }
+
+impl<'p> Lowering<'p> {
+    fn after(program: &'p core::Program, lines: &str) -> Self {
+        Lowering {
+            program,
+            to: Export::after(lines),
+            scope: Vec::new(),
+            around: Vec::new(),
+            within: None,
+            is_returned: true,
+        }
+    }
+
+    fn values(&mut self, group: &[core::Id]) {
+        let program = self.program;
+        let definitions = || group.iter().map(|id| (*id, &program.definitions[id.0]));
+        for (_, definition) in definitions() {
+            if let What::Extern { ty, witness, .. }
+            | What::Value {
+                ty,
+                recursion: Some(Recursion::Unknown(witness)),
+                ..
+            } = &definition.what
+            {
+                self.hide(&kernel_name(definition), ty, witness);
+            }
+        }
+        for (id, definition) in definitions() {
+            if let What::Primitive { ty, row } = &definition.what {
+                let ty = self.lower(ty);
+                let value = self.to.constant(PRIMITIVES[*row].kernel, &[]);
+                self.to.define(&kernel_name(definition), ty, value);
+            } else if let Some(itself) = itself(program, id) {
+                self.recursive(itself);
+            } else if let What::Value {
+                ty,
+                value,
+                recursion,
+            } = &definition.what
+            {
+                let name = match recursion {
+                    Some(_) => body_name(definition),
+                    None => kernel_name(definition),
+                };
+                let [ty, value] = [ty, value].map(|term| self.lower(term));
+                self.to.define(&name, ty, value);
+            }
+        }
+    }
+
+    /// Declares a function that is not known to end, or one of the host's. The witness has the type of what it gives.
+    fn hide(&mut self, name: &str, ty: &core::Term, witness: &core::Term) {
+        let core::Term::Fn(parameters, _) = ty else {
+            unreachable!("a constant does not reach itself")
+        };
+        let ty = self.lower(ty);
+        let value = self.under("lam", parameters, witness);
+        self.to.hide(name, ty, value);
+    }
+
+    /// A term on the way to what the one around it gives: an argument, a test, a type.
+    fn lower(&mut self, term: &core::Term) -> TermNumber {
+        let is_returned = mem::take(&mut self.is_returned);
+        let number = self.lower_in_place(term);
+        self.is_returned = is_returned;
+        number
+    }
+
+    /// A term that gives what the one around it gives: what follows a binding, or an arm.
+    fn lower_in_place(&mut self, term: &core::Term) -> TermNumber {
+        let term = unboxed(self.program, term);
+        match term {
+            core::Term::Local(_) => {
+                let place = self.place(term).unwrap();
+                self.variable(place)
+            }
+            core::Term::Global(id) => {
+                let name = kernel_name(&self.program.definitions[id.0]);
+                self.to.constant(&name, &[])
+            }
+            core::Term::Type | core::Term::Builtin(_) => self.to.tree(&type_of(self.program, term)),
+            core::Term::Unknown { .. } => unreachable!("the elaborator solves each"),
+            core::Term::Number(number, _) => self.to.int32(*number as i32),
+            core::Term::Bool(value) => self.to.bool(*value),
+            core::Term::Text(text) => self.to.text(text),
+            core::Term::Unit => self.to.constant("Unit.unit", &[]),
+            core::Term::Fn(parameters, result) => self.under("forallE", parameters, result),
+            core::Term::Fact(test, outcome) => {
+                let test = self.lower(test);
+                self.to.fact(test, *outcome)
+            }
+            core::Term::Proof(Proof { theorem, arguments }) => self.applied(theorem, arguments),
+            core::Term::Lambda(parameters, body) => self.under("lam", parameters, body),
+            core::Term::Call(function, given) => self.call(function, given),
+            core::Term::Let { ty, value, body } => self.closed(|it| {
+                // A second name of a variable is that variable.
+                let place = it.place(value).unwrap_or_else(|| {
+                    let [ty, value] = [ty, value].map(|term| it.lower(term));
+                    it.open(Binder::Let(ty, value))
+                });
+                it.with([place], body)
+            }),
+            core::Term::Run(result) => self.applied("Volute.Run", [&**result]),
+            core::Term::Done { ty, value } => self.applied("Volute.Run.done", [&**ty, value]),
+            core::Term::Then {
+                ty,
+                result,
+                step,
+                rest,
+            } => {
+                let run = self.applied("Volute.Run.bind", [&**ty, result, step]);
+                let rest = self.under("lam", slice::from_ref(ty), rest);
+                self.to.call(run, &[rest])
+            }
+            core::Term::SomeRun(result) => self.applied("Volute.Run.mk", [&**result]),
+            core::Term::Match {
+                subject,
+                of,
+                arms,
+                rest,
+                result,
+            } => match (self.settled(subject), &**of) {
+                (Some(arm), _) => match &arms[arm.case] {
+                    Some(body) => self.with(arm.fields, body),
+                    None => self.with([], rest.as_deref().unwrap()),
+                },
+                (None, core::Term::Builtin(_)) => self.if_else(subject, arms, result),
+                (None, of) => self.match_on(of, subject, arms, rest.as_deref(), result),
+            },
+            core::Term::Make(of, case, fields) => {
+                let fields = self.each(fields);
+                self.case_of(of, *case, &fields)
+            }
+            core::Term::Field(of, subject, number) => {
+                // nanoda lays the subjects of two such fields beside each other as they are written, and where only one of them
+                // is a `let` it works the other out, however long that is. So each is one.
+                let subject = self.closed(|it| {
+                    let [ty, value] = [of, subject].map(|term| it.lower(term));
+                    let place = it.open(Binder::Let(ty, value));
+                    it.variable(place)
+                });
+                let ty = kernel_name(&self.program.definitions[head(of).0.0]);
+                self.to.field(&ty, *number, subject)
+            }
+        }
+    }
+
+    fn each<'t>(&mut self, terms: impl IntoIterator<Item = &'t core::Term>) -> Vec<TermNumber> {
+        terms.into_iter().map(|term| self.lower(term)).collect()
+    }
+
+    /// A constant that is declared at no levels, applied to arguments of core.
+    fn applied<'t>(
+        &mut self,
+        name: &str,
+        given: impl IntoIterator<Item = &'t core::Term>,
+    ) -> TermNumber {
+        let given = self.each(given);
+        self.to.apply(name, &[], &given)
+    }
+
+    /// In an arm of the recursor that a function is, a call of itself is what the recursor gave for the part.
+    fn call(&mut self, function: &core::Term, given: &[core::Term]) -> TermNumber {
+        let (function, given) = match self.within.clone() {
+            Some((itself, arm)) if *function == core::Term::Global(itself.id) => {
+                let part = self.place(&given[itself.on]).unwrap();
+                let (_, proof) = self.number(itself.id);
+                let others = self.each(itself.others().map(|number| &given[number]));
+                let given = [vec![proof], others].concat();
+                (self.variable(arm.gave[&part]), given)
+            }
+            _ => (self.lower(function), self.each(given)),
+        };
+        self.to.call(function, &given)
+    }
+
+    fn case_of(&mut self, of: &core::Term, case: usize, fields: &[TermNumber]) -> TermNumber {
+        let (id, arguments) = head(of);
+        let name = kernel_name(&self.program.definitions[id.0]);
+        let case = self.applied(&case_name(&name, &self.program.cases(id)[case]), arguments);
+        self.to.call(case, fields)
+    }
+
+    fn if_else(
+        &mut self,
+        subject: &core::Term,
+        arms: &[Option<core::Term>],
+        result: &core::Term,
+    ) -> TermNumber {
+        let [subject, result] = [subject, result].map(|term| self.lower(term));
+        let [no, yes] = [false, true].map(|outcome| {
+            self.closed(|it| {
+                let fact = it.to.fact(subject, outcome);
+                let place = it.open(Binder::Takes("lam", fact));
+                it.with([place], arms[outcome as usize].as_ref().unwrap())
+            })
+        });
+        let given = [result, subject, yes, no];
+        self.to.apply("Volute.ite", &[Level::One], &given)
+    }
+
+    fn match_on(
+        &mut self,
+        of: &core::Term,
+        subject: &core::Term,
+        arms: &[Option<core::Term>],
+        rest: Option<&core::Term>,
+        result: &core::Term,
+    ) -> TermNumber {
+        self.closed(|it| {
+            // What several cases take is written once, bound in front.
+            let rest = rest.map(|rest| {
+                let (ty, rest) = (it.lower(result), it.with([], rest));
+                it.open(Binder::Let(ty, rest))
+            });
+            let gives = |it: &mut Self, _| it.lower(result);
+            let body = |it: &mut Self, arm: &Arm| match &arms[arm.case] {
+                Some(body) => it.with(arm.fields.clone(), body),
+                None => it.variable(rest.unwrap()),
+            };
+            let function = it.recursor(of, &gives, &body);
+            let subject = it.lower(subject);
+            it.to.call(function, &[subject])
+        })
+    }
+
+    /// The arm that is being written, if a `match` on this subject is returned and the subject is the parameter, which is
+    /// bound after all that the arm binds.
+    fn settled(&self, subject: &core::Term) -> Option<Arm> {
+        let (_, arm) = self.within.as_ref().filter(|_| self.is_returned)?;
+        let whole = arm.fields.end + arm.gave.len();
+        (self.place(subject) == Some(whole)).then(|| arm.clone())
+    }
+
+    /// The function that has an arm for each case of a type. `gives` writes the type of what it gives for the value at a
+    /// place.
+    fn recursor(
+        &mut self,
+        of: &core::Term,
+        gives: &dyn Fn(&mut Self, usize) -> TermNumber,
+        body: &dyn Fn(&mut Self, &Arm) -> TermNumber,
+    ) -> TermNumber {
+        let (id, arguments) = head(of);
+        let mut given = self.each(arguments);
+        let ty = self.lower(of);
+        given.push(self.closed(|it| {
+            let subject = it.open(Binder::Takes("lam", ty));
+            gives(it, subject)
+        }));
+        for case in 0..self.program.cases(id).len() {
+            given.push(self.closed(|it| {
+                let arm = it.arm("lam", of, case, gives);
+                body(it, &arm)
+            }));
+        }
+        let name = recursor_name(&kernel_name(&self.program.definitions[id.0]));
+        self.to.apply(&name, &[], &given)
+    }
+
+    /// Opens a binder for each field of a case, and then one for what is given for each that is a part.
+    fn arm(
+        &mut self,
+        kind: Kind,
+        of: &core::Term,
+        case: usize,
+        gives: &dyn Fn(&mut Self, usize) -> TermNumber,
+    ) -> Arm {
+        let types = self.field_types(of, case);
+        let fields = self.around.len()..self.around.len() + types.len();
+        for ty in &types {
+            let ty = self.lower(ty);
+            let _ = self.open(Binder::Takes(kind, ty));
+        }
+        let part = |(place, ty)| (unboxed(self.program, ty) == of).then_some(place);
+        let parts: Vec<usize> = fields.clone().zip(&types).filter_map(part).collect();
+        let gave = parts.into_iter().map(|part| {
+            let ty = gives(self, part);
+            (part, self.open(Binder::Takes(kind, ty)))
+        });
+        Arm {
+            case,
+            fields,
+            gave: gave.collect(),
+        }
+    }
+
+    /// The type of each field of a case, for a type that stands here.
+    fn field_types(&self, of: &core::Term, case: usize) -> Vec<core::Term> {
+        let depth = self.scope.len();
+        let variable = |index| value::Value::Variable(depth - 1 - index, "_".into());
+        let fields = eval::fields(self.program, &evaluate(self.program, of, &variable), case);
+        fields.iter().map(|ty| read_back(ty, depth)).collect()
+    }
+}
+
+/// What an arm of a recursor binds: the fields of its case, and then what the recursor gives for each that is a part.
+#[derive(Clone)]
+struct Arm {
+    case: usize,
+    /// Their places.
+    fields: Range<usize>,
+    /// For the place of each part, that of what the recursor gives for it.
+    gave: HashMap<usize, usize>,
+}
+
+/// The struct or the enum that a type is, and its arguments.
+fn head(of: &core::Term) -> (core::Id, &[core::Term]) {
+    match of {
+        core::Term::Global(id) => (*id, &[]),
+        core::Term::Call(function, arguments) => (function.global(), arguments),
+        _ => unreachable!("only a struct and an enum have cases"),
+    }
+}
+
+//
+// Variables and binders
+//
+
+impl Lowering<'_> {
+    /// The place of a variable, also where a box in it is read.
+    fn place(&self, term: &core::Term) -> Option<usize> {
+        match unboxed(self.program, term) {
+            core::Term::Local(index) => Some(self.scope[self.scope.len() - 1 - index]),
+            _ => None,
+        }
+    }
+
+    fn variable(&mut self, place: usize) -> TermNumber {
+        self.to.variable(self.around.len() - 1 - place)
+    }
+
+    fn variables(&mut self, places: impl IntoIterator<Item = usize>) -> Vec<TermNumber> {
+        places.into_iter().map(|it| self.variable(it)).collect()
+    }
+
+    /// The same as `lower_in_place`, where the innermost variables of the term are those at these places.
+    fn with(&mut self, places: impl IntoIterator<Item = usize>, term: &core::Term) -> TermNumber {
+        self.closed(|it| {
+            it.scope.extend(places);
+            it.lower_in_place(term)
+        })
+    }
+
+    /// The kernel's functions take one argument, so there is a binder for each parameter, the last innermost. The type of
+    /// each is a term under those before it.
+    fn under(&mut self, kind: Kind, taken: &[core::Term], body: &core::Term) -> TermNumber {
+        self.closed(|it| {
+            it.take(kind, taken);
+            it.lower(body)
+        })
+    }
+
+    fn take(&mut self, kind: Kind, taken: &[core::Term]) {
+        for ty in taken {
+            let ty = self.lower(ty);
+            let place = self.open(Binder::Takes(kind, ty));
+            self.scope.push(place);
+        }
+    }
+
+    /// What this writes, under each binder that it opens, whose variables are then out of scope.
+    fn closed(&mut self, write: impl FnOnce(&mut Self) -> TermNumber) -> TermNumber {
+        let (variables, binders) = (self.scope.len(), self.around.len());
+        let term = write(self);
+        self.scope.truncate(variables);
+        let inward = self.around.split_off(binders).into_iter();
+        inward.rfold(term, |body, binder| self.to.bind(binder, body))
+    }
+
+    /// What is written from here on is under one more binder, whose variable has this place.
+    fn open(&mut self, binder: Binder) -> usize {
+        self.around.push(binder);
+        self.around.len() - 1
+    }
+}
+
+//
+// A function that calls itself on parts of a parameter is the recursor of that parameter's type. What the recursor gives
+// is a function of the other parameters, since they may change from call to call. In the arm for a case a call of the
+// function is what the recursor gave for the part, and a `match` on the parameter that is returned is the arm that it has
+// there. Anywhere else the parameter is a variable: were the kernel told which case it is, it would go on where `eval` waits
+//
+
+#[derive(Clone, Copy)]
+struct Itself<'p> {
+    id: core::Id,
+    taken: &'p [core::Term],
+    result: &'p core::Term,
+    body: &'p core::Term,
+    /// The number of the parameter that the function goes through, and its type.
+    on: usize,
+    of: &'p core::Term,
+}
+
+fn itself(program: &core::Program, id: core::Id) -> Option<Itself<'_>> {
+    match program.what(id) {
+        What::Value {
+            ty: core::Term::Fn(taken, result),
+            value: core::Term::Lambda(_, body),
+            recursion: Some(Recursion::OnAPart(on)),
+        } => Some(Itself {
+            id,
+            taken,
+            result,
+            body,
+            on: *on,
+            of: unboxed(program, &taken[*on]),
+        }),
+        _ => None,
+    }
+}
+
+impl Itself<'_> {
+    /// The parameters that may change from call to call.
+    fn others(&self) -> impl Iterator<Item = usize> {
+        let is_type = |number: &usize| self.taken[*number] == core::Term::Type;
+        (0..self.taken.len()).filter(move |number| *number != self.on && !is_type(number))
+    }
+}
+
+impl<'p> Lowering<'p> {
+    fn recursive(&mut self, itself: Itself<'p>) {
+        let value = self.closed(|it| {
+            it.take("lam", itself.taken);
+            // The parameter's type is under those before it.
+            it.scope.truncate(itself.on);
+            let gives = |it: &mut Self, whole| it.gives(itself, whole);
+            let function = it.recursor(itself.of, &gives, &|it, arm| {
+                it.take_in_a_case("lam", itself, arm);
+                it.within = Some((itself, arm.clone()));
+                let body = it.lower_in_place(itself.body);
+                it.within = None;
+                body
+            });
+            let (_, proof) = it.number(itself.id);
+            let subject = it.variable(itself.on);
+            let given = [vec![subject, proof], it.variables(itself.others())].concat();
+            it.to.call(function, &given)
+        });
+        let ty = self.under("forallE", itself.taken, itself.result);
+        let name = kernel_name(&self.program.definitions[itself.id.0]);
+        self.to.define(&name, ty, value);
+    }
+
+    /// An equation for each case of the parameter, both sides of which compute to the same.
+    fn is_its_body(&mut self, itself: Itself<'p>) {
+        let own = (0..itself.taken.len()).rev().map(core::Term::Local);
+        let call = core::Term::Call(Box::new(core::Term::Global(itself.id)), own.collect());
+        for case in 0..self.program.cases(head(itself.of).0).len() {
+            let mut equation = |kind, equality, given: &[&core::Term]| {
+                self.closed(|it| {
+                    it.take(kind, itself.taken);
+                    it.scope.truncate(itself.on);
+                    let gives = |it: &mut Self, whole| it.gives(itself, whole);
+                    let arm = it.arm(kind, itself.of, case, &gives);
+                    it.take_in_a_case(kind, itself, &arm);
+                    let given = it.each(given.iter().copied());
+                    it.to.apply(equality, &[Level::One], &given)
+                })
+            };
+            let statement = equation("forallE", "Eq", &[itself.result, &call, itself.body]);
+            let proof = equation("lam", "Eq.refl", &[itself.result, &call]);
+            let name = body_name(&self.program.definitions[itself.id.0]);
+            self.to.prove(&format!("{name}.{case}"), statement, proof);
+        }
+    }
+
+    /// The type of what the recursor gives for the value at this place.
+    fn gives(&mut self, itself: Itself<'p>, whole: usize) -> TermNumber {
+        self.closed(|it| {
+            it.take_anew("forallE", itself, whole);
+            it.lower(itself.result)
+        })
+    }
+
+    /// Takes the parameters in an arm, where the one that the function goes through is given the arm's case.
+    fn take_in_a_case(&mut self, kind: Kind, itself: Itself<'p>, arm: &Arm) {
+        let fields = self.variables(arm.fields.clone());
+        let ty = self.lower(itself.of);
+        let made = self.case_of(itself.of, arm.case, &fields);
+        let whole = self.open(Binder::Given(ty, made));
+        self.take_anew(kind, itself, whole);
+    }
+
+    /// Takes the parameters again, where the one that the function goes through is the variable at `whole`. Those that may
+    /// change from call to call have binders of their own, after one for the function's number.
+    fn take_anew(&mut self, kind: Kind, itself: Itself<'p>, whole: usize) {
+        let (is_itself, _) = self.number(itself.id);
+        let _ = self.open(Binder::Takes(kind, is_itself));
+        for (number, ty) in itself.taken.iter().enumerate() {
+            let place = match ty {
+                _ if number == itself.on => whole,
+                core::Term::Type => number,
+                ty => {
+                    let ty = self.lower(ty);
+                    self.open(Binder::Takes(kind, ty))
+                }
+            };
+            self.scope.push(place);
+        }
+    }
+
+    /// That a function's number is itself, and the proof. The kernel may lay two functions beside each other that wait for
+    /// one value, and there may be more than it can compute in the facts that they ask for and in their arms. So the number
+    /// stands before those facts in the type of what the recursor gives, and after the arms in a call: from whichever end
+    /// the kernel compares the two, it comes to the numbers first.
+    fn number(&mut self, id: core::Id) -> (TermNumber, TermNumber) {
+        let (nat, number) = (self.to.constant("Nat", &[]), self.to.natural(&id.0.into()));
+        let is_itself = self.to.apply("Eq", &[Level::One], &[nat, number, number]);
+        let proof = self.to.apply("Eq.refl", &[Level::One], &[nat, number]);
+        (is_itself, proof)
+    }
+}
+
+//
+// Types, as the recursors are made of them
+//
 
 /// The types of a group, where it is not one of values. The kernel is told nothing of `Arc`: a box is what it holds, so
 /// a type that holds a box of itself is there one that holds itself.
@@ -108,8 +651,7 @@ fn case(
     case: &core::Case,
 ) -> Case {
     let fields = case.fields.iter().enumerate();
-    let own = |before| move |index| recursor::Term::Bound(index + before);
-    let fields = fields.map(|(before, field)| type_at(program, &field.ty, &own(before)));
+    let fields = fields.map(|(before, it)| recursor::under(&type_of(program, &it.ty), before));
     let taken: Vec<recursor::Term> = parameters.iter().cloned().chain(fields).collect();
     let own = (0..parameters.len()).map(|index| recursor::Term::Bound(taken.len() - 1 - index));
     let own: Vec<recursor::Term> = own.collect();
@@ -120,17 +662,11 @@ fn case(
 }
 
 fn type_of(program: &core::Program, ty: &core::Term) -> recursor::Term {
-    type_at(program, ty, &recursor::Term::Bound)
-}
-
-/// A type where it stands under other binders than it was made under. `variable` says what one of its own is there.
-fn type_at(
-    program: &core::Program,
-    ty: &core::Term,
-    variable: &dyn Fn(usize) -> recursor::Term,
-) -> recursor::Term {
-    let constant = |id: &core::Id| recursor::constant(&kernel_name(&program.definitions[id.0]));
-    match ty {
+    let each = |types: &[core::Term]| {
+        let types = types.iter().map(|ty| type_of(program, ty));
+        types.collect::<Vec<_>>()
+    };
+    match unboxed(program, ty) {
         core::Term::Type => recursor::Term::Sort(Level::One),
         core::Term::Builtin(builtin) => recursor::constant(match builtin {
             core::Builtin::I32 => "Int32",
@@ -139,524 +675,12 @@ fn type_at(
             core::Builtin::Unit => "Unit",
             core::Builtin::Io => "Volute.IO",
         }),
-        core::Term::Local(index) => variable(*index),
-        core::Term::Global(id) => constant(id),
-        core::Term::Call(of, held) if program.is_box(of.global()) => {
-            type_at(program, &held[0], variable)
+        core::Term::Local(index) => recursor::Term::Bound(*index),
+        core::Term::Global(id) => recursor::constant(&kernel_name(&program.definitions[id.0])),
+        core::Term::Call(function, given) => {
+            recursor::call(&type_of(program, function), &each(given))
         }
-        core::Term::Call(function, arguments) => {
-            let arguments = arguments.iter().map(|it| type_at(program, it, variable));
-            recursor::call(
-                &constant(&function.global()),
-                &arguments.collect::<Vec<_>>(),
-            )
-        }
-        core::Term::Fn(taken, result) => {
-            let at = |before, ty| {
-                let variable = |index: usize| recursor::under(&variable(index - before), before);
-                type_at(program, ty, &variable)
-            };
-            let types = taken.iter().enumerate().map(|(before, ty)| at(before, ty));
-            recursor::function(&types.collect::<Vec<_>>(), at(taken.len(), result))
-        }
+        core::Term::Fn(taken, result) => recursor::function(&each(taken), type_of(program, result)),
         _ => unreachable!("this is not a type"),
     }
 }
-
-/// The type of each field of a case, for a type at its arguments, under `before` more binders and the fields before it.
-fn field_types(
-    program: &core::Program,
-    (id, arguments): (core::Id, &[core::Term]),
-    case: usize,
-    before: usize,
-) -> Vec<recursor::Term> {
-    let fields = program.cases(id)[case].fields.iter().enumerate();
-    let types = fields.map(|(number, field)| {
-        let outside = |index| recursor::Term::Bound(index + before + number);
-        let argument = |index| type_at(program, &arguments[arguments.len() - 1 - index], &outside);
-        type_at(program, &field.ty, &argument)
-    });
-    types.collect()
-}
-
-/// The struct or the enum that a type is, and its arguments.
-fn head(of: &core::Term) -> (core::Id, &[core::Term]) {
-    match of {
-        core::Term::Global(id) => (*id, &[]),
-        core::Term::Call(function, arguments) => (function.global(), arguments),
-        _ => unreachable!("only a struct and an enum have cases"),
-    }
-}
-
-impl Export {
-    fn values(&mut self, program: &core::Program, group: &[core::Id]) {
-        let definitions = || group.iter().map(|id| &program.definitions[id.0]);
-        for definition in definitions() {
-            if let What::Extern { ty, witness, .. }
-            | What::Value {
-                ty,
-                witness: Some(witness),
-                ..
-            } = &definition.what
-            {
-                self.hide(program, &kernel_name(definition), ty, witness);
-            }
-        }
-        for definition in definitions() {
-            if let What::Primitive { ty, row } = &definition.what {
-                let ty = self.lower(program, ty);
-                let value = self.constant(PRIMITIVES[*row].kernel, &[]);
-                self.define(&kernel_name(definition), &[], ty, value);
-            }
-            if let What::Value { ty, value, witness } = &definition.what {
-                let name = match witness {
-                    Some(_) => body_name(definition),
-                    None => kernel_name(definition),
-                };
-                let [ty, value] = [ty, value].map(|term| self.lower(program, term));
-                self.define(&name, &[], ty, value);
-            }
-        }
-    }
-
-    /// Declares a function that reaches itself, or one of the host's, as a constant of which the kernel knows the type
-    /// and nothing more. The witness is there to show that the type has a value.
-    fn hide(&mut self, program: &core::Program, name: &str, ty: &core::Term, witness: &core::Term) {
-        let core::Term::Fn(parameters, _) = ty else {
-            unreachable!("a constant does not reach itself")
-        };
-        let ty = self.lower(program, ty);
-        let value = self.under(program, "lam", parameters, witness);
-        let mut opaque = self.declaration(name, &[], ty, value);
-        opaque["isUnsafe"] = json!(false);
-        self.write(json!({"opaque": opaque}));
-    }
-
-    fn lower(&mut self, program: &core::Program, term: &core::Term) -> TermNumber {
-        match term {
-            core::Term::Local(index) => self.term(json!({"bvar": index})),
-            core::Term::Global(id) => self.constant(&kernel_name(&program.definitions[id.0]), &[]),
-            core::Term::Type | core::Term::Builtin(_) => self.tree(&type_of(program, term)),
-            core::Term::Unknown { .. } => unreachable!("the elaborator solves each"),
-            core::Term::Number(number, _) => self.int32(*number as i32),
-            core::Term::Bool(value) => self.bool(*value),
-            core::Term::Text(text) => self.text(text),
-            core::Term::Unit => self.constant("Unit.unit", &[]),
-            core::Term::Fn(parameters, result) => {
-                self.under(program, "forallE", parameters, result)
-            }
-            core::Term::Fact(test, outcome) => {
-                let test = self.lower(program, test);
-                self.fact(test, *outcome)
-            }
-            core::Term::Proof(Proof { theorem, arguments }) => {
-                self.applied(program, theorem, &all(arguments))
-            }
-            core::Term::Lambda(parameters, body) => self.under(program, "lam", parameters, body),
-            core::Term::Call(of, held) if matches!(**of, core::Term::Global(id) if program.is_box(id)) => {
-                self.lower(program, &held[0])
-            }
-            core::Term::Call(function, arguments) => {
-                let function = self.lower(program, function);
-                let arguments = arguments.iter().map(|it| self.lower(program, it));
-                let arguments: Vec<TermNumber> = arguments.collect();
-                self.call(function, &arguments)
-            }
-            core::Term::Let { ty, value, body } => {
-                let [ty, value, body] = [ty, value, body].map(|term| self.lower(program, term));
-                self.term(json!({"letE": {
-                    "body": body, "name": ANONYMOUS, "nondep": false, "type": ty, "value": value,
-                }}))
-            }
-            core::Term::Run(result) => self.applied(program, "Volute.Run", &[result]),
-            core::Term::Done { ty, value } => {
-                self.applied(program, "Volute.Run.done", &[ty, value])
-            }
-            core::Term::Then {
-                ty,
-                result,
-                step,
-                rest,
-            } => {
-                let run = self.applied(program, "Volute.Run.bind", &[ty, result, step]);
-                let rest = self.under(program, "lam", [&**ty], rest);
-                self.term(json!({"app": {"fn": run, "arg": rest}}))
-            }
-            core::Term::SomeRun(result) => self.applied(program, "Volute.Run.mk", &[result]),
-            core::Term::Match {
-                subject,
-                of,
-                arms,
-                rest,
-                result,
-            } => {
-                let subject = self.lower(program, subject);
-                match **of {
-                    core::Term::Builtin(_) => self.if_else(program, subject, arms, result),
-                    _ => self.match_on(program, of, subject, arms, rest.as_deref(), result),
-                }
-            }
-            core::Term::Make(of, case, fields) => {
-                let (id, arguments) = head(of);
-                let name = kernel_name(&program.definitions[id.0]);
-                let case = case_name(&name, &program.cases(id)[*case]);
-                self.applied(program, &case, &[all(arguments), all(fields)].concat())
-            }
-            core::Term::Field(id, subject, number) => {
-                let subject = self.lower(program, subject);
-                let ty = self.name(&kernel_name(&program.definitions[id.0]));
-                self.term(json!({"proj": {"idx": number, "struct": subject, "typeName": ty}}))
-            }
-        }
-    }
-
-    /// A constant that is declared at no levels, applied to arguments of core.
-    fn applied(
-        &mut self,
-        program: &core::Program,
-        name: &str,
-        arguments: &[&core::Term],
-    ) -> TermNumber {
-        let arguments = arguments.iter();
-        let arguments = arguments.map(|it| self.lower(program, it));
-        let arguments: Vec<TermNumber> = arguments.collect();
-        self.apply(name, &[], &arguments)
-    }
-
-    fn if_else(
-        &mut self,
-        program: &core::Program,
-        subject: TermNumber,
-        arms: &[Option<core::Term>],
-        result: &core::Term,
-    ) -> TermNumber {
-        let result = self.lower(program, result);
-        let [no, yes] = [false, true].map(|outcome| {
-            let arm = self.lower(program, arms[outcome as usize].as_ref().unwrap());
-            let fact = self.fact(subject, outcome);
-            self.bind("lam", fact, arm)
-        });
-        self.apply("Volute.ite", &[Level::One], &[result, subject, yes, no])
-    }
-
-    /// The type's own `match` takes an arm for each case, so `rest` is made one that ignores the fields.
-    fn match_on(
-        &mut self,
-        program: &core::Program,
-        of: &core::Term,
-        subject: TermNumber,
-        arms: &[Option<core::Term>],
-        rest: Option<&core::Term>,
-        result: &core::Term,
-    ) -> TermNumber {
-        let (id, arguments) = head(of);
-        let rest = rest.map(|rest| self.lower(program, rest));
-        let types = arguments.iter().chain([result]);
-        let mut given: Vec<TermNumber> = types.map(|ty| self.lower(program, ty)).collect();
-        for (case, arm) in arms.iter().enumerate() {
-            let fields = |before| field_types(program, (id, arguments), case, before);
-            given.push(match arm {
-                Some(arm) => {
-                    let arm = self.lower(program, arm);
-                    self.function_of(&fields(0), arm)
-                }
-                None => {
-                    let first = self.term(json!({"bvar": fields(1).len()}));
-                    let ignoring = self.function_of(&fields(1), first);
-                    let result = self.lower(program, result);
-                    let ignoring = self.bind("lam", result, ignoring);
-                    self.term(json!({"app": {"fn": ignoring, "arg": rest.unwrap()}}))
-                }
-            });
-        }
-        given.push(subject);
-        let name = kernel_name(&program.definitions[id.0]);
-        self.apply(&match_name(&name), &[Level::One], &given)
-    }
-
-    fn function_of(&mut self, fields: &[recursor::Term], body: TermNumber) -> TermNumber {
-        fields.iter().rfold(body, |body, ty| {
-            let ty = self.tree(ty);
-            self.bind("lam", ty, body)
-        })
-    }
-
-    /// The kernel's functions take one argument, so there is a binder for each parameter, the last innermost. The type
-    /// of each is a term under those before it.
-    fn under<'t>(
-        &mut self,
-        program: &core::Program,
-        binder: &str,
-        parameters: impl IntoIterator<Item = &'t core::Term, IntoIter: DoubleEndedIterator>,
-        body: &core::Term,
-    ) -> TermNumber {
-        let body = self.lower(program, body);
-        parameters.into_iter().rfold(body, |body, ty| {
-            let ty = self.lower(program, ty);
-            self.bind(binder, ty, body)
-        })
-    }
-
-    /// The type of the proofs that `test` came out as `outcome`.
-    fn fact(&mut self, test: TermNumber, outcome: bool) -> TermNumber {
-        let (bool, outcome) = (self.constant("Bool", &[]), self.bool(outcome));
-        self.apply("Eq", &[Level::One], &[bool, test, outcome])
-    }
-
-    fn bind(&mut self, binder: &str, ty: TermNumber, body: TermNumber) -> TermNumber {
-        self.term(json!({binder: {
-            "binderInfo": "default", "body": body, "name": ANONYMOUS, "type": ty,
-        }}))
-    }
-
-    fn bool(&mut self, value: bool) -> TermNumber {
-        self.constant(if value { "Bool.true" } else { "Bool.false" }, &[])
-    }
-
-    fn int32(&mut self, number: i32) -> TermNumber {
-        let bits = self.natural(&(number as u32).into());
-        self.apply("Int32.ofNat", &[], &[bits])
-    }
-
-    /// Its bytes are the digits of one number, so that a long text is no deeper a term than a short one.
-    fn text(&mut self, text: &str) -> TermNumber {
-        let length = self.natural(&text.len().into());
-        let length = self.apply("UInt64.ofNat", &[], &[length]);
-        let digits = self.natural(&BigUint::from_bytes_le(text.as_bytes()));
-        let bytes = self.apply("Volute.Span.bytes", &[], &[length, digits]);
-        self.apply("Volute.Text.mk", &[], &[bytes])
-    }
-
-    fn natural(&mut self, number: &BigUint) -> TermNumber {
-        self.term(json!({"natVal": number.to_string()}))
-    }
-}
-
-fn all(terms: &[core::Term]) -> Vec<&core::Term> {
-    terms.iter().collect()
-}
-
-//
-// Types: a declaration is the types of a group, their cases, and their recursors, which the kernel makes too and
-// compares. After it comes the function for each type that a `match` on it calls
-//
-
-impl Export {
-    fn types(&mut self, group: &[Data], containers: &[Vec<Data>]) {
-        let made = recursors(group, containers);
-        let own = || group.iter().zip(&made.recursors);
-        let all: Vec<u64> = group.iter().map(|data| self.name(&data.name)).collect();
-        let types: Vec<Value> = group
-            .iter()
-            .map(|data| self.type_line(data, &all, &made))
-            .collect();
-        let cases: Vec<Value> = own()
-            .flat_map(|(data, recursor)| self.case_lines(data, recursor, made.parameters))
-            .collect();
-        let recursors: Vec<Value> = made
-            .recursors
-            .iter()
-            .map(|recursor| self.recursor_line(recursor, &all, &made))
-            .collect();
-        self.write(json!({"inductive": {"ctors": cases, "recs": recursors, "types": types}}));
-        for (data, made) in group.iter().zip(&made.matches) {
-            let level = self.name(LEVEL_PARAMETER);
-            let [ty, value] = [&made.ty, &made.value].map(|term| self.tree(term));
-            self.define(&match_name(&data.name), &[level], ty, value);
-        }
-    }
-
-    fn type_line(&mut self, data: &Data, all: &[u64], made: &Recursors) -> Value {
-        let cases = data.cases.iter();
-        let cases: Vec<u64> = cases.map(|case| self.name(&case.name)).collect();
-        json!({
-            "all": all, "ctors": cases, "isRec": made.is_recursive, "isReflexive": false, "isUnsafe": false,
-            "levelParams": [], "name": self.name(&data.name), "numIndices": 0,
-            "numNested": made.recursors.len() - all.len(), "numParams": made.parameters, "type": self.tree(&data.ty),
-        })
-    }
-
-    fn case_lines(&mut self, data: &Data, recursor: &Recursor, parameters: usize) -> Vec<Value> {
-        let cases = data.cases.iter().zip(&recursor.rules).enumerate();
-        let line = |(number, (case, rule)): (usize, (&Case, &Rule))| {
-            json!({
-                "cidx": number, "induct": self.name(&data.name), "isUnsafe": false, "levelParams": [],
-                "name": self.name(&case.name), "numFields": rule.fields, "numParams": parameters,
-                "type": self.tree(&case.ty),
-            })
-        };
-        cases.map(line).collect()
-    }
-
-    fn recursor_line(&mut self, recursor: &Recursor, all: &[u64], made: &Recursors) -> Value {
-        let rule = |rule: &Rule| {
-            let (case, value) = (self.name(&rule.case), self.tree(&rule.value));
-            json!({"ctor": case, "nfields": rule.fields, "rhs": value})
-        };
-        let rules: Vec<Value> = recursor.rules.iter().map(rule).collect();
-        let arms: usize = made.recursors.iter().map(|it| it.rules.len()).sum();
-        json!({
-            "all": all, "isUnsafe": false, "k": false, "levelParams": [self.name(LEVEL_PARAMETER)],
-            "name": self.name(&recursor.name), "numIndices": 0, "numMinors": arms,
-            "numMotives": made.recursors.len(), "numParams": made.parameters, "rules": rules,
-            "type": self.tree(&recursor.ty),
-        })
-    }
-
-    fn tree(&mut self, term: &recursor::Term) -> TermNumber {
-        match term {
-            recursor::Term::Bound(index) => self.term(json!({"bvar": index})),
-            recursor::Term::Variable(..) => unreachable!("a variable is outside its binder"),
-            recursor::Term::Sort(level) => {
-                let level = self.level(*level);
-                self.term(json!({"sort": level}))
-            }
-            recursor::Term::Constant(name, levels) => self.constant(name, levels),
-            recursor::Term::Call(function, argument) => {
-                let [function, argument] = [function, argument].map(|term| self.tree(term));
-                self.term(json!({"app": {"fn": function, "arg": argument}}))
-            }
-            recursor::Term::Lambda(ty, body) => {
-                let [ty, body] = [ty, body].map(|term| self.tree(term));
-                self.bind("lam", ty, body)
-            }
-            recursor::Term::Pi(ty, body) => {
-                let [ty, body] = [ty, body].map(|term| self.tree(term));
-                self.bind("forallE", ty, body)
-            }
-        }
-    }
-}
-
-//
-// The export format, version 3.1: a line gives a name, a level or a term its number, or declares something by
-// those numbers
-//
-
-type TermNumber = u64;
-
-/// The kernel ignores the names of variables, so none is given one.
-const ANONYMOUS: u64 = 0;
-
-const LEVEL_PARAMETER: &str = "u";
-
-struct Export {
-    numbers: HashMap<String, u64>,
-    next: HashMap<&'static str, u64>,
-    height: u64,
-    lines: String,
-}
-
-impl Export {
-    fn after(lines: &str) -> Export {
-        let mut export = Export {
-            numbers: HashMap::new(),
-            next: HashMap::new(),
-            height: 0,
-            lines: String::new(),
-        };
-        for line in lines.lines() {
-            export.remember(serde_json::from_str(line).unwrap());
-        }
-        export
-    }
-
-    fn remember(&mut self, mut line: Value) {
-        for table in [NAME, LEVEL, TERM] {
-            if let Some(number) = line.as_object_mut().unwrap().remove(table) {
-                let number = number.as_u64().unwrap();
-                self.numbers.insert(line.to_string(), number);
-                self.next.insert(table, number + 1);
-            }
-        }
-        let height = line["def"]["hints"]["regular"].as_u64();
-        self.height = self.height.max(height.unwrap_or(0));
-    }
-
-    /// Of two definitions, the kernel unfolds the higher first. One is always higher than those it uses.
-    fn define(&mut self, name: &str, levels: &[u64], ty: TermNumber, value: TermNumber) {
-        self.height += 1;
-        let mut definition = self.declaration(name, levels, ty, value);
-        definition["hints"] = json!({"regular": self.height});
-        definition["safety"] = json!("safe");
-        self.write(json!({"def": definition}));
-    }
-
-    fn prove(&mut self, name: &str, statement: TermNumber, proof: TermNumber) {
-        let theorem = self.declaration(name, &[], statement, proof);
-        self.write(json!({"thm": theorem}));
-    }
-
-    fn declaration(
-        &mut self,
-        name: &str,
-        levels: &[u64],
-        ty: TermNumber,
-        value: TermNumber,
-    ) -> Value {
-        let name = self.name(name);
-        json!({"all": [name], "levelParams": levels, "name": name, "type": ty, "value": value})
-    }
-
-    fn name(&mut self, name: &str) -> u64 {
-        name.split('.').fold(0, |prefix, part| {
-            let node = match part.parse::<u64>() {
-                Ok(number) => json!({"num": {"i": number, "pre": prefix}}),
-                Err(_) => json!({"str": {"pre": prefix, "str": part}}),
-            };
-            self.number(NAME, node)
-        })
-    }
-
-    fn level(&mut self, level: Level) -> u64 {
-        let node = match level {
-            Level::One => json!({"succ": 0}),
-            Level::Parameter => json!({"param": self.name(LEVEL_PARAMETER)}),
-        };
-        self.number(LEVEL, node)
-    }
-
-    /// A constant applied to arguments.
-    fn apply(&mut self, name: &str, levels: &[Level], arguments: &[TermNumber]) -> TermNumber {
-        let function = self.constant(name, levels);
-        self.call(function, arguments)
-    }
-
-    fn call(&mut self, function: TermNumber, arguments: &[TermNumber]) -> TermNumber {
-        arguments.iter().fold(function, |function, argument| {
-            self.term(json!({"app": {"fn": function, "arg": argument}}))
-        })
-    }
-
-    /// A declared name, at the universe levels it is used at.
-    fn constant(&mut self, name: &str, levels: &[Level]) -> TermNumber {
-        let levels: Vec<u64> = levels.iter().map(|level| self.level(*level)).collect();
-        let name = self.name(name);
-        self.term(json!({"const": {"name": name, "us": levels}}))
-    }
-
-    fn term(&mut self, node: Value) -> TermNumber {
-        self.number(TERM, node)
-    }
-
-    /// nanoda ends the process when a node is written twice, so a node keeps the number it was first given.
-    fn number(&mut self, table: &'static str, mut node: Value) -> u64 {
-        if let Some(number) = self.numbers.get(&node.to_string()) {
-            return *number;
-        }
-        let number = self.next[table];
-        node[table] = json!(number);
-        self.write(node.clone());
-        self.remember(node);
-        number
-    }
-
-    fn write(&mut self, line: Value) {
-        self.lines += &format!("{line}\n");
-    }
-}
-
-/// The key of a line that adds to each of the three tables.
-const NAME: &str = "in";
-const LEVEL: &str = "il";
-const TERM: &str = "ie";

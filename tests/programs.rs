@@ -6,7 +6,7 @@ use std::process::Command;
 use std::thread;
 
 use serde_json::{Value, json};
-use volute::core::{Builtin, Term, What};
+use volute::core::{Builtin, Program, Term, What};
 use volute::{elab, lean, modules};
 
 /// `BLESS=1 cargo test` writes the transcripts instead of comparing them.
@@ -83,28 +83,38 @@ fn transcript(source: &Path) -> String {
     let status = ran.status.code().unwrap();
     let export = fs::read_to_string(package.with_added_extension("ndjson")).unwrap();
     let ending = format!("{written}{complaint}exit {status}\n");
-    if let Some(reason) = reason_not_to_compare(source, &export) {
-        return format!("{ending}not compared: {reason}\n");
-    }
-    let result = lean::main_gives(&export, result_of_main(status, &complaint));
-    let asked = package.with_added_extension("asked.ndjson");
-    fs::write(&asked, export + &result).unwrap();
-    let mut kernel = Command::new(env!("CARGO_BIN_EXE_volute"));
-    let checked = kernel.arg("check").arg(&asked).output().unwrap();
-    let refusal = text(&checked.stderr);
-    assert!(checked.status.success(), "{}: {refusal}", source.display());
-    ending
-}
-
-fn reason_not_to_compare(source: &Path, export: &str) -> Option<&'static str> {
     let text = fs::read_to_string(source).unwrap();
     let program = elab::elaborate(&modules::read(source, &text).unwrap()).unwrap();
+    let reason = reason_not_to_compare(&program, &export);
+    let mut asked = lean::are_their_bodies(&program, &export);
+    if reason.is_none() {
+        let result = result_of_main(status, &complaint);
+        asked += &lean::main_gives(&[&*export, &asked].concat(), result);
+    }
+    assert_accepted(source, &package, &(export + &asked));
+    match reason {
+        Some(reason) => format!("{ending}not compared: {reason}\n"),
+        None => ending,
+    }
+}
+
+/// nanoda is asked through the compiler, in another process, so that the program is named where that dies.
+fn assert_accepted(source: &Path, package: &Path, asked: &str) {
+    let export = package.with_added_extension("asked.ndjson");
+    fs::write(&export, asked).unwrap();
+    let mut kernel = Command::new(env!("CARGO_BIN_EXE_volute"));
+    let checked = kernel.arg("check").arg(&export).output().unwrap();
+    let refusal = text(&checked.stderr);
+    assert!(checked.status.success(), "{}: {refusal}", source.display());
+}
+
+fn reason_not_to_compare(program: &Program, export: &str) -> Option<&'static str> {
     let What::Value {
         ty: Term::Fn(handlers, result),
         ..
     } = &program.definitions[program.main.0].what
     else {
-        panic!("{}: `main` is the host's", source.display())
+        panic!("`main` is the host's")
     };
     if !handlers.is_empty() {
         return Some("main has a handler");

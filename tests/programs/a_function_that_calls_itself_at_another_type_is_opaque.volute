@@ -1,0 +1,9 @@
+import { arc }
+
+List (T: Type) Type := enum { Nil, Cons {head: T, tail: Arc(List(T))} };
+cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons {head := head, tail := arc.new(tail)};
+length (xs: List(i32), so_far: i32, last: T) {T: Type} i32 :=
+  match (xs)
+  { List.Nil => so_far;
+    List.Cons {tail} => length(arc.get(tail), so_far + 1, true); };
+main () i32 := length(cons(7, cons(8, List.Nil)), 40, 0);

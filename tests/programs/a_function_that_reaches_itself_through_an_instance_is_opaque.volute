@@ -1,0 +1,13 @@
+import { arc }
+
+List (T: Type) Type := enum { Nil, Cons {head: T, tail: Arc(List(T))} };
+cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons {head := head, tail := arc.new(tail)};
+# `same` is opaque, since its `==` on the tails is itself. Were it called by its name there, it would be known.
+same (xs: List(T), ys: List(T)) {T: Type, e: Eq(T)} bool :=
+  match (xs)
+  { List.Nil => match (ys) { List.Nil => true; _ => false; };
+    List.Cons {head, tail} => match (ys)
+    { List.Nil => false;
+      List.Cons {head := other, tail := others} => head == other and arc.get(tail) == arc.get(others); }; };
+impl eq_list {T: Type, e: Eq(T)} Eq(List(T)) := {eq := same};
+main () i32 := if (cons(1, List.Nil) == cons(1, List.Nil)) 42 else 0;

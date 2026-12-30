@@ -1,0 +1,16 @@
+import { arc }
+
+List (T: Type) Type := enum { Nil, Cons {head: T, tail: Arc(List(T))} };
+cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons {head := head, tail := arc.new(tail)};
+sum (xs: List(i32), so_far: i32) i32 :=
+  match (xs)
+  { List.Nil => so_far;
+    List.Cons {head, tail} => sum(arc.get(tail), so_far * 10 + head); };
+merged (xs: List(i32), ys: List(i32)) List(i32) :=
+  match (xs)
+  { List.Nil => ys;
+    List.Cons {head := x, tail := others} => match (ys)
+    { List.Nil => xs;
+      List.Cons {head := y, tail := more} =>
+        if (x <= y) cons(x, merged(arc.get(others), ys)) else cons(y, merged(xs, arc.get(more))); }; };
+main () i32 := sum(merged(cons(1, cons(4, List.Nil)), cons(2, List.Nil)), 0);

@@ -1,0 +1,6 @@
+import { arc }
+
+List := enum { Nil, Cons {tail: Arc(List)} };
+# The `match` gives one less than the function does.
+length (xs: List) i32 := 1 + (match (xs) { List.Nil => 0; List.Cons {tail} => length(arc.get(tail)); });
+main () i32 := 40 + length(List.Cons {tail := arc.new(List.Nil)});

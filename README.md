@@ -105,11 +105,38 @@ sum (list: List(i32), total: i32) i32 :=
 main () i32 := sum(upto(1000000, List.Nil), 0) - 1784293622;
 ```
 
-The first of these becomes an npm package that exits with what `main` gives, 42, where that is
-an exit status (0 to 255). A `main` that gives `unit` exits with 0. Arithmetic
-wraps and never traps: `x / 0` is `0`, and `x % 0` is `x`. Functions may call
-themselves and each other, and a call that is a function's result uses no stack,
-so a loop is written as one. On the way, a kernel for Lean 4's logic,
+A function is known to end if it returns a `match` on one of its parameters and
+calls itself only on parts of that one, at the same types, as `length` does here
+on the tail of its list. So a fact may be about what it gives, and `first` asks
+for a list that is not empty:
+
+```volute
+import { arc }
+
+List (T: Type) Type := enum { Nil, Cons {head: T, tail: Arc(List(T))} };
+
+length (list: List(T)) {T: Type} i32 :=
+  match (list)
+  { List.Nil => 0;
+    List.Cons {tail} => 1 + length(arc.get(tail)); };
+
+first (list: List(i32)) {_: 0 < length(list)} i32 :=
+  match (list)
+  { List.Nil => 0;
+    List.Cons {head} => head; };
+
+main () i32 := first(List.Cons {head := 42, tail := arc.new(List.Nil)});
+```
+
+Any other function may call itself too, as `upto` does, but nothing is known of
+what it gives until a program tests it.
+
+Each of these programs becomes an npm package that exits with what `main` gives,
+42 in all but the first, where that is an exit status (0 to 255). A `main` that
+gives `unit`, as the first does, exits with 0. Arithmetic wraps and never traps:
+`x / 0` is `0`, and `x % 0` is `x`. Functions may call themselves and each other,
+and a call that is a function's result uses no stack, so a loop is written as
+one. On the way, a kernel for Lean 4's logic,
 [nanoda](https://github.com/ammkrn/nanoda_lib), checks what the compiler made of
 it, so that a proof rests on the kernel and not on the compiler.
 

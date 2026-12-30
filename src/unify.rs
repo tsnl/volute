@@ -130,7 +130,8 @@ impl<'s> Unknowns<'s> {
                 self.fill(of);
                 self.fill_all(fields);
             }
-            Term::Field(_, part, _) | Term::Run(part) | Term::Fact(part, _) => self.fill(part),
+            Term::Field(of, part, _) => self.fill_all([of, part].map(|it| &mut **it)),
+            Term::Run(part) | Term::Fact(part, _) => self.fill(part),
             Term::Proof(proof) => self.fill_all(&mut proof.arguments),
             Term::Done { ty, value } => self.fill_all([ty, value].map(|it| &mut **it)),
             Term::Let { ty, value, body } => {

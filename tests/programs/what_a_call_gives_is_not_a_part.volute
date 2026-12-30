@@ -1,0 +1,10 @@
+import { arc }
+
+List (T: Type) Type := enum { Nil, Cons {head: T, tail: Arc(List(T))} };
+cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons {head := head, tail := arc.new(tail)};
+# The outer call is on what the inner one gives for the tail, and that may be longer than the tail.
+zeros (xs: List(i32)) List(i32) :=
+  match (xs)
+  { List.Nil => List.Nil;
+    List.Cons {tail} => cons(0, zeros(zeros(arc.get(tail)))); };
+main () i32 := match (zeros(cons(7, cons(8, List.Nil)))) { List.Nil => 0; List.Cons {head} => head + 42; };

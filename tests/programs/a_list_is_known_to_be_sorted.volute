@@ -1,0 +1,16 @@
+import { arc }
+
+List (T: Type) Type := enum { Nil, Cons {head: T, tail: Arc(List(T))} };
+cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons {head := head, tail := arc.new(tail)};
+sorted (xs: List(i32)) bool :=
+  match (xs)
+  { List.Nil => true;
+    List.Cons {head, tail} => match (arc.get(tail))
+    { List.Nil => true;
+      List.Cons {head := next} => head <= next and sorted(arc.get(tail)); }; };
+insert (x: i32, xs: List(i32)) List(i32) :=
+  match (xs)
+  { List.Nil => cons(x, List.Nil);
+    List.Cons {head, tail} => if (x <= head) cons(x, xs) else cons(head, insert(x, arc.get(tail))); };
+least (xs: List(i32)) {_: sorted(xs)} i32 := match (xs) { List.Nil => 0; List.Cons {head} => head; };
+main () i32 := least(insert(5, insert(42, insert(50, List.Nil)))) + least(cons(37, List.Nil));

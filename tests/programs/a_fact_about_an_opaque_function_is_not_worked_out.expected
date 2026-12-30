@@ -1,2 +1,2 @@
-tests/programs/a_fact_about_an_opaque_function_is_not_worked_out.volute:3:16: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `count(3) < 45`; nothing is known here; `count` is not known to end, so what it gives is not worked out
+tests/programs/a_fact_about_an_opaque_function_is_not_worked_out.volute:3:16: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `count(3) < 45`; nothing is known here; `count` reaches itself, and is worked out only if it is a function that returns a `match` on a parameter and calls itself only by its name, at the same types, with a field from that `match` in the parameter's place
 build exit 1
