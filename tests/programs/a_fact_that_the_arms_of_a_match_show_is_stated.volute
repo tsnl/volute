@@ -1,0 +1,7 @@
+Side := enum { Left {by: i32}, Right };
+same (by: i32) (true or by < 5) := ();
+main () [io: IO] unit :=
+( match (Side.Left {by := 1})
+  { Side.Left {by} => (put("left\n"); same(by));
+    Side.Right => (put("right\n"); same(2)); };
+  put("done\n"); );

@@ -1,0 +1,19 @@
+import { laws }
+
+halfway (low: i32, high: i32) {_: low <= high} i32 := (low + high + 1) / 2;
+# With what each name stands for in its place, what the last lemma says would be some 2,000 times as long as what the first
+# does.
+raised (low: i32, high: i32) i32 :=
+  if (low < high) (laws.lt_le(low, high); a := halfway(low, high);
+  if (a < high) (small: (a <= high) := laws.lt_le(a, high); b := halfway(a, high);
+  if (b < high) (laws.lt_le(b, high); c := halfway(b, high);
+  if (c < high) (small: (c <= high) := laws.lt_le(c, high); d := halfway(c, high);
+  if (d < high) (laws.lt_le(d, high); e := halfway(d, high);
+  if (e < high) (small: (e <= high) := laws.lt_le(e, high); f := halfway(e, high);
+  if (f < high) (laws.lt_le(f, high); g := halfway(f, high);
+  if (g < high) (small: (g <= high) := laws.lt_le(g, high); h := halfway(g, high);
+  if (h < high) (laws.lt_le(h, high); i := halfway(h, high);
+  if (i < high) (small: (i <= high) := laws.lt_le(i, high); j := halfway(i, high);
+  if (j < high) (laws.lt_le(j, high); k := halfway(j, high);
+  k) else j) else i) else h) else g) else f) else e) else d) else c) else b) else a) else low;
+main () i32 := raised(0, 42);

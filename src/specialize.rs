@@ -49,7 +49,7 @@ pub fn specialize(program: &core::Program) -> Result<Program, Diagnostic> {
 fn constants(program: &core::Program) -> impl Iterator<Item = core::Id> {
     let ids = program.groups.iter().flatten().copied();
     ids.filter(|id| match program.what(*id) {
-        What::Value { ty, .. } => !matches!(ty, core::Term::Fn(..) | core::Term::Type),
+        What::Value { ty, .. } => time(program, ty) == Time::Running,
         What::Primitive { .. } | What::Extern { .. } | What::Data { .. } => false,
     })
 }
@@ -134,7 +134,7 @@ fn known_in(program: &core::Program, term: &core::Term, scope: &[Variable]) -> v
 /// When what has a type is there.
 #[derive(PartialEq)]
 enum Time {
-    /// A type, or an instance.
+    /// A type, an instance, or what is only called.
     Compiling,
     Running,
     /// A proof.
@@ -143,7 +143,7 @@ enum Time {
 
 fn time(program: &core::Program, ty: &core::Term) -> Time {
     match ty {
-        core::Term::Type => Time::Compiling,
+        core::Term::Type | core::Term::Fn(..) => Time::Compiling,
         core::Term::Fact(..) => Time::Never,
         core::Term::Global(_) | core::Term::Call(..) if program.is_class(ty.global()) => {
             Time::Compiling
@@ -407,19 +407,20 @@ enum Target {
 impl Lowering<'_, '_> {
     fn put(&mut self, term: &core::Term, target: Target) {
         match (term, target) {
-            (core::Term::Let { value, body, .. }, _)
+            (core::Term::Let { ty, value, body }, _)
             | (
                 core::Term::Then {
+                    ty,
                     step: value,
                     rest: body,
                     ..
                 },
                 _,
-            ) => match gives_what_it_binds(body) {
+            ) => match gives(body, 0) {
                 true => self.put(value, target),
                 false => {
-                    let value = self.term(value);
-                    self.under([Variable::Local(value)], |inner| inner.put(body, target));
+                    let variable = self.variable(ty, value);
+                    self.under([variable], |inner| inner.put(body, target));
                 }
             },
             (core::Term::Done { value, .. }, _) => self.put(value, target),
@@ -486,14 +487,15 @@ impl Lowering<'_, '_> {
                 self.name(Type::Text, Value::Text(start..self.made.data.len()))
             }
             core::Term::Unit => self.name(Type::Unit, Value::Unit),
-            core::Term::Let { value, body, .. }
+            core::Term::Let { ty, value, body }
             | core::Term::Then {
+                ty,
                 step: value,
                 rest: body,
                 ..
             } => {
-                let value = self.term(value);
-                self.under([Variable::Local(value)], |inner| inner.term(body))
+                let variable = self.variable(ty, value);
+                self.under([variable], |inner| inner.term(body))
             }
             core::Term::Done { value, .. } => self.term(value),
             core::Term::Match { result, .. } => {
@@ -520,6 +522,14 @@ impl Lowering<'_, '_> {
             core::Term::Unknown { .. } => unreachable!("the elaborator solves each"),
             core::Term::SomeRun(_) => unreachable!("a witness is not run"),
             core::Term::Lambda(..) => unreachable!("a function is only defined and called"),
+        }
+    }
+
+    /// What a binding of a value of this type binds. A proof is not made.
+    fn variable(&mut self, ty: &core::Term, value: &core::Term) -> Variable {
+        match time(self.made.program, ty) {
+            Time::Never => Variable::Fact,
+            _ => Variable::Local(self.term(value)),
         }
     }
 
@@ -667,11 +677,15 @@ impl Lowering<'_, '_> {
     }
 }
 
-/// Then what is bound has the target of the whole, and a call may be the last thing done.
-fn gives_what_it_binds(body: &core::Term) -> bool {
+/// Whether a body gives the variable at an index. Then what is bound to it has the target of the whole, and a call may be
+/// the last thing done.
+fn gives(body: &core::Term, variable: usize) -> bool {
     match body {
-        core::Term::Local(index) => *index == 0,
-        core::Term::Done { value, .. } => gives_what_it_binds(value),
+        core::Term::Local(index) => *index == variable,
+        core::Term::Done { value, .. } => gives(value, variable),
+        core::Term::Let { ty, body, .. } if matches!(**ty, core::Term::Fact(..)) => {
+            gives(body, variable + 1)
+        }
         _ => false,
     }
 }

@@ -1,0 +1,2 @@
+tests/programs/what_a_lemma_says_must_be_shown.volute:1:52: error[unproved-fact]: a fact is to be shown, and nothing proves `(i + 1) <= n`; known here: `i < n`
+build exit 1

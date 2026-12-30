@@ -1,0 +1,3 @@
+size (n: i32) i32 := (claim(n); n);
+claim (n: i32) (size(n) == size(n)) := ();
+main () i32 := size(42);

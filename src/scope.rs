@@ -87,6 +87,11 @@ impl<'s> Scope<'s> {
         Value::Variable(before, named.expect("a type has a name").0.into())
     }
 
+    /// Each variable, the outermost first.
+    pub fn all(&self) -> Vec<Term> {
+        (0..self.variables.len()).rev().map(Term::Local).collect()
+    }
+
     /// The term for a type that stands here.
     pub fn read_back(&self, ty: &Value) -> Term {
         read_back(ty, self.variables.len())
@@ -126,9 +131,13 @@ impl<'s> Scope<'s> {
     }
 
     pub fn bind(&mut self, name: Option<&'s str>, form: Form, (term, ty): Typed) -> Typed {
+        let outside = self.variables.len();
         self.variables.push(name.map(|name| (name, ty.clone())));
         if let Form::Value = form {
-            self.learn(Learned::Is(term.clone()));
+            self.learn(match &ty {
+                Value::Holds(test) => Learned::Came(read_back(test, outside), true),
+                _ => Learned::Is(term.clone()),
+            });
         }
         let result = (Term::Local(0), ty.clone());
         let term = Some(term);
@@ -159,11 +168,11 @@ impl<'s> Scope<'s> {
     /// Gives the reserved variable, the first of those taken out, its term, and puts them back.
     pub fn return_with(&mut self, taken: Taken<'s>, term: Term) {
         let index = self.before.len() - taken.variables.len();
-        if let Form::Value = self.before[index].form {
-            let known = Learned::Is(term.clone());
-            self.learned.insert(self.variables.len(), known);
+        let bound = &mut self.before[index];
+        bound.term = Some(term.clone());
+        if let Form::Value = bound.form {
+            self.learned.insert(self.variables.len(), Learned::Is(term));
         }
-        self.before[index].term = Some(term);
         self.variables.extend(taken.variables);
         self.learned.extend(taken.learned);
     }

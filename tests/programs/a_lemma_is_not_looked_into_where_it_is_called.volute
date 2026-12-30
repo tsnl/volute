@@ -1,0 +1,17 @@
+# To go through the proof of the last goes through that of the first 4096 times.
+l0 (a: i32, b: i32) {_: a < b} (a < b) := ();
+l1 (a: i32, b: i32) {_: a < b} (a < b) := (l0(a, b); l0(a, b));
+l2 (a: i32, b: i32) {_: a < b} (a < b) := (l1(a, b); l1(a, b));
+l3 (a: i32, b: i32) {_: a < b} (a < b) := (l2(a, b); l2(a, b));
+l4 (a: i32, b: i32) {_: a < b} (a < b) := (l3(a, b); l3(a, b));
+l5 (a: i32, b: i32) {_: a < b} (a < b) := (l4(a, b); l4(a, b));
+l6 (a: i32, b: i32) {_: a < b} (a < b) := (l5(a, b); l5(a, b));
+l7 (a: i32, b: i32) {_: a < b} (a < b) := (l6(a, b); l6(a, b));
+l8 (a: i32, b: i32) {_: a < b} (a < b) := (l7(a, b); l7(a, b));
+l9 (a: i32, b: i32) {_: a < b} (a < b) := (l8(a, b); l8(a, b));
+l10 (a: i32, b: i32) {_: a < b} (a < b) := (l9(a, b); l9(a, b));
+l11 (a: i32, b: i32) {_: a < b} (a < b) := (l10(a, b); l10(a, b));
+l12 (a: i32, b: i32) {_: a < b} (a < b) := (l11(a, b); l11(a, b));
+between (a: i32, b: i32) {_: a < b} i32 := (l12(a, b); b - a);
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+main () i32 := below(between(3, 6), 45);

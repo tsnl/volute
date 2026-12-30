@@ -23,8 +23,6 @@ pub struct Search<'k, 's> {
     node: Node<'s>,
     /// The `impl`s whose own parameters are being filled, each with the type that it was chosen for.
     path: Vec<(Id, Value)>,
-    /// Every `impl` that the instances found so far are made of.
-    pub used: Vec<Id>,
 }
 
 impl<'k, 's> Search<'k, 's> {
@@ -40,7 +38,6 @@ impl<'k, 's> Search<'k, 's> {
             unknowns,
             node,
             path: Vec::new(),
-            used: Vec::new(),
         }
     }
 
@@ -85,7 +82,6 @@ impl<'k, 's> Search<'k, 's> {
             });
         }
         self.path.pop();
-        self.used.push(id);
         Ok(Term::Call(Box::new(Term::Global(id)), arguments))
     }
 }

@@ -117,10 +117,13 @@ pub enum Recursion {
 }
 
 impl What {
-    /// Whether the kernel is told its type alone, and not that it is its body.
+    /// Whether the kernel is told its type alone, and not that it is its body. A lemma counts as such: the kernel is told
+    /// both, but any two proofs of a fact are equal to it.
     pub fn is_opaque(&self) -> bool {
         match self {
-            What::Value { recursion, .. } => matches!(recursion, Some(Recursion::Unknown(_))),
+            What::Value { ty, recursion, .. } => {
+                ty.is_of_a_lemma() || matches!(recursion, Some(Recursion::Unknown(_)))
+            }
             What::Extern { .. } => true,
             What::Primitive { .. } | What::Data { .. } => false,
         }
@@ -221,6 +224,14 @@ impl PartialEq for Proof {
 }
 
 impl Term {
+    /// Whether this type is a fact, or that of a function that gives one.
+    pub fn is_of_a_lemma(&self) -> bool {
+        match self {
+            Term::Fn(_, result) => result.is_of_a_lemma(),
+            ty => matches!(ty, Term::Fact(..)),
+        }
+    }
+
     /// The definition that this names, or is a call of.
     pub fn global(&self) -> Id {
         match self {

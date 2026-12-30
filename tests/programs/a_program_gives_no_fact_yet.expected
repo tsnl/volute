@@ -1,0 +1,2 @@
+tests/programs/a_program_gives_no_fact_yet.volute:1:33: error[not-yet]: the compiler does not handle this `block_expr` yet
+build exit 1

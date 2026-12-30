@@ -5,7 +5,7 @@ use crate::fill::Elaborator;
 use crate::known::{Binding, Known, function_type};
 use crate::report::Diagnostic;
 use crate::scope::Scope;
-use crate::signature::{self, Pack, Parameter, Signature};
+use crate::signature::{self, Pack, Parameter, Signature, unread};
 use crate::syntax::{Source, field, kind};
 use crate::value::Value;
 
@@ -16,7 +16,7 @@ use crate::value::Value;
 /// The definitions of all the modules, of which the last is the program's own.
 pub fn elaborate(modules: &[Source]) -> Result<Program, Diagnostic> {
     let known = Known::before_any(modules)?;
-    let mut elaborator = Elaborator::new(known, Elaborator::define, Elaborator::read_facts);
+    let mut elaborator = Elaborator::new(known, Elaborator::define);
     elaborator.read_signatures()?;
     for index in 0..elaborator.known.bindings.len() {
         if elaborator.known.definitions[index].is_none() {
@@ -67,12 +67,20 @@ impl<'s> Elaborator<'s> {
             return Err(source.not_yet(unsupported));
         }
         let parameters = self.parameters(function, gives_a_type)?;
-        let result = match gives_a_type {
-            true => Value::Type,
-            false => self.type_of_value(result)?,
+        let result = match self.known.says_a_type(result, &self.scope) {
+            _ if gives_a_type => Term::Type,
+            true => {
+                let result = self.type_of_value(result)?;
+                self.scope.read_back(&result)
+            }
+            // A run is of a type, which a fact is not to the kernel.
+            false if function.child_by_field_name("handlers").is_some() => {
+                self.has_no_effect(result, "fact")?;
+                return Err(source.not_yet(result));
+            }
+            false => unread(),
         };
-        let result = self.scope.read_back(&result);
-        Ok(signature_of(parameters, result))
+        Ok(Signature { parameters, result })
     }
 
     /// An `impl` is a function from what it asks for to the instance, also where it asks for nothing.
@@ -95,7 +103,7 @@ impl<'s> Elaborator<'s> {
             }
         }
         let result = self.scope.read_back(&ty);
-        Ok(signature_of(parameters, result))
+        Ok(Signature { parameters, result })
     }
 
     /// Leaves the parameters in scope. What a fact says is read later.
@@ -108,7 +116,7 @@ impl<'s> Elaborator<'s> {
         for parameter in signature::parameters(self.known.source, function)? {
             let is_type = self.known.says_a_type(parameter.ty, &self.scope);
             let stated = match parameter.pack {
-                Pack::Inferred if !is_type => Term::Fact(Box::new(Term::Bool(true)), true),
+                Pack::Inferred if !is_type => unread(),
                 Pack::Round(_) if !is_type => {
                     return Err(self.known.mismatch(parameter.ty, &Value::Type));
                 }
@@ -158,15 +166,5 @@ impl<'s> Elaborator<'s> {
                 Err(source.not_yet(node))
             }
         }
-    }
-}
-
-fn signature_of<'s>(parameters: Vec<(Parameter<'s>, Term)>, result: Term) -> Signature<'s> {
-    let mut stated = parameters.iter().map(|(_, stated)| stated);
-    let is_whole = !stated.any(|it| matches!(it, Term::Fact(..)));
-    Signature {
-        parameters,
-        result,
-        is_whole,
     }
 }

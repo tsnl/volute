@@ -1,2 +1,2 @@
-tests/programs/a_type_mentions_no_call_of_a_program.volute:2:29: error[effect-in-type]: a type mentions no handler and no call that needs one
+tests/programs/a_type_mentions_no_call_of_a_program.volute:2:29: error[effect-in-type]: a fact mentions no handler and no call that needs one
 build exit 1

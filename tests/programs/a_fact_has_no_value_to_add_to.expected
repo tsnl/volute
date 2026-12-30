@@ -1,0 +1,2 @@
+tests/programs/a_fact_has_no_value_to_add_to.volute:2:36: error[type-mismatch]: `x` is a fact, which proofs use without its name, and not a value
+build exit 1

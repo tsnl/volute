@@ -131,9 +131,8 @@ impl<'p> Lowering<'p> {
         }
         for (id, definition) in definitions() {
             if let What::Primitive { ty, row } = &definition.what {
-                let ty = self.lower(ty);
                 let value = self.to.constant(PRIMITIVES[*row].kernel, &[]);
-                self.to.define(&kernel_name(definition), ty, value);
+                self.declare(&kernel_name(definition), ty, value);
             } else if let Some(itself) = itself(program, id) {
                 self.recursive(itself);
             } else if let What::Value {
@@ -146,9 +145,18 @@ impl<'p> Lowering<'p> {
                     Some(_) => body_name(definition),
                     None => kernel_name(definition),
                 };
-                let [ty, value] = [ty, value].map(|term| self.lower(term));
-                self.to.define(&name, ty, value);
+                let value = self.lower(value);
+                self.declare(&name, ty, value);
             }
+        }
+    }
+
+    /// A lemma is a theorem.
+    fn declare(&mut self, name: &str, ty: &core::Term, value: TermNumber) {
+        let stated = self.lower(ty);
+        match ty.is_of_a_lemma() {
+            true => self.to.prove(name, stated, value),
+            false => self.to.define(name, stated, value),
         }
     }
 
@@ -291,6 +299,10 @@ impl<'p> Lowering<'p> {
         arms: &[Option<core::Term>],
         result: &core::Term,
     ) -> TermNumber {
+        let level = match result {
+            core::Term::Fact(..) => Level::Zero,
+            _ => Level::One,
+        };
         let [subject, result] = [subject, result].map(|term| self.lower(term));
         let [no, yes] = [false, true].map(|outcome| {
             self.closed(|it| {
@@ -300,7 +312,7 @@ impl<'p> Lowering<'p> {
             })
         });
         let given = [result, subject, yes, no];
-        self.to.apply("Volute.ite", &[Level::One], &given)
+        self.to.apply("Volute.ite", &[level], &given)
     }
 
     fn match_on(

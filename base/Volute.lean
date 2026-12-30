@@ -133,6 +133,20 @@ theorem not_lt_of_le (a b : Int32) (h : le b a = true) : lt a b = false :=
   (lt_is a b).trans (Volute.not_lt_of_le (key (bits a)) (key (bits b)) ((le_is b a).symm.trans h))
 theorem not_le_of_lt (a b : Int32) (h : lt b a = true) : le a b = false :=
   (le_is a b).trans (Volute.not_le_of_lt (key (bits a)) (key (bits b)) ((lt_is b a).symm.trans h))
+
+/-! The laws of `i32` that a program's lemmas start from, in `library/laws.volute`. -/
+
+theorem le_of_lt (a b : Int32) (h : lt a b = true) : le a b = true :=
+  (le_is a b).trans (Nat.ble_eq_true_of_le (Nat.le_of_lt (Nat.le_of_ble_eq_true ((lt_is a b).symm.trans h))))
+theorem le_trans (a b c : Int32) (h : le a b = true) (k : le b c = true) : le a c = true :=
+  (le_is a c).trans (Nat.ble_eq_true_of_le (Nat.le_trans
+    (Nat.le_of_ble_eq_true ((le_is a b).symm.trans h)) (Nat.le_of_ble_eq_true ((le_is b c).symm.trans k))))
+theorem lt_of_lt_of_le (a b c : Int32) (h : lt a b = true) (k : le b c = true) : lt a c = true :=
+  (lt_is a c).trans (Nat.ble_eq_true_of_le (Nat.lt_of_lt_of_le
+    (Nat.le_of_ble_eq_true ((lt_is a b).symm.trans h)) (Nat.le_of_ble_eq_true ((le_is b c).symm.trans k))))
+theorem lt_of_le_of_lt (a b c : Int32) (h : le a b = true) (k : lt b c = true) : lt a c = true :=
+  (lt_is a c).trans (Nat.ble_eq_true_of_le (Nat.lt_of_le_of_lt
+    (Nat.le_of_ble_eq_true ((le_is a b).symm.trans h)) (Nat.le_of_ble_eq_true ((lt_is b c).symm.trans k))))
 end i32
 
 /-! A span is a length and a function from the indices below it, and a text is the span of its bytes. -/

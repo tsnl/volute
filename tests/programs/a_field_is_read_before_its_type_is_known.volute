@@ -1,0 +1,6 @@
+Option (T: Type) Type := enum { None, Some {value: T} };
+Entry (T: Type) Type := {found: Option(T), tries: i32};
+missing (tries: i32) {T: Type} Entry(T) := {found := Option.None, tries := tries};
+either (one: Option(T), other: Option(T), last: T) {T: Type} T :=
+  match (one) { Option.Some {value} => value; Option.None => match (other) { Option.Some {value} => value; Option.None => last; }; };
+main () i32 := either(missing(3).found, Option.Some {value := 42}, 7);

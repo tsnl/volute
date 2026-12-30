@@ -302,7 +302,7 @@ impl<'s> Known<'s> {
         function_type(node).is_some_and(|it| self.is_type_of_types(source, field(it, "result")))
     }
 
-    /// Whether this is written for a type, where it may also be for a fact.
+    /// Whether this is written for a type, where it may also be for a fact. A number is for no fact.
     pub fn says_a_type(&self, node: Node<'s>, scope: &Scope) -> bool {
         let (mut source, mut node, mut scope) = (self.source, node, Some(scope));
         // One that is only a name of another says what that does. Those in a cycle are reported when they are defined.
@@ -318,7 +318,7 @@ impl<'s> Known<'s> {
                 _ => node,
             };
             if !self.is_name(source, head) {
-                return [kind::FN, kind::STRUCT, kind::ENUM].contains(&node.kind());
+                return [kind::FN, kind::STRUCT, kind::ENUM, kind::INT].contains(&node.kind());
             }
             let path = path(head);
             if let Some((_, ty)) = scope.and_then(|it| it.local(source.text_of(path[0]))) {
@@ -459,7 +459,9 @@ impl<'s> Known<'s> {
     /// it holds, so a value of either is one of the other.
     pub fn witness(&self, ty: &Value, scope: &mut Scope, inside: &[Value]) -> Option<Term> {
         let ty = self.unboxed(ty);
-        if let Some(variable) = scope.nearest(|other| self.unboxed(other) == ty) {
+        // A fact in scope is no proof of another.
+        let is_one = |other: &Value| *ty != Value::Fact && self.unboxed(other) == ty;
+        if let Some(variable) = scope.nearest(is_one) {
             return Some(variable.term);
         }
         match ty {
@@ -489,7 +491,7 @@ impl<'s> Known<'s> {
                 scope.variables.truncate(outside);
                 Some(Term::Lambda(types, Box::new(result?)))
             }
-            Value::Variable(..) => None,
+            Value::Variable(..) | Value::Fact => None,
             _ => unreachable!("no function gives this"),
         }
     }
@@ -511,6 +513,7 @@ impl<'s> Known<'s> {
         let (written, expected) = (self.source.text_of(node), written(self, expected_type));
         let message = match *expected_type {
             Value::Type => format!("`{written}` is not a type"),
+            Value::Holds(_) => format!("`{written}` shows no fact, and one is to be shown here"),
             Value::Unknown(_) => format!("`{written}` is not of a type that fits here"),
             _ => format!("`{written}` is not of type `{expected}`"),
         };
@@ -551,6 +554,17 @@ impl<'s> Known<'s> {
         let fact = source.text_of(fact.ty);
         let message = format!("`{name}` asks for `{fact}`, {why}");
         self.source.report("unproved-fact", node, message)
+    }
+
+    pub fn unshown(&self, node: Node, why: &str) -> Diagnostic {
+        let message = format!("a fact is to be shown, {why}");
+        self.source.report("unproved-fact", node, message)
+    }
+
+    pub fn unstated(&self, node: Node) -> Diagnostic {
+        let call = self.source.text_of(node);
+        let message = format!("nothing states the fact that the arm or block with `{call}` shows");
+        self.source.report("cannot-infer", node, message)
     }
 
     pub fn not_a_class(&self, stated: Node, ty: &Value) -> Diagnostic {
@@ -654,7 +668,11 @@ impl<'s> Known<'s> {
 
     pub fn may_be_empty(&self, id: Id, result: &Value) -> Diagnostic {
         let (name, ty) = (self.name_of(id), written(self, result));
-        let message = format!("nothing says that `{name}` ends, and `{ty}` has no value");
+        let why = match result {
+            Value::Fact => "so it proves nothing".to_string(),
+            _ => format!("and `{ty}` has no value"),
+        };
+        let message = format!("nothing says that `{name}` ends, {why}");
         let result = self.value(id).child_by_field_name("result");
         let node = result.unwrap_or_else(|| field(self.binding(id), "type"));
         self.source.report("may-be-empty", node, message)
@@ -704,10 +722,10 @@ impl<'s> Known<'s> {
             false => format!(", in a cycle with {}", others.join(", ")),
         };
         let name = self.name_of(needed);
-        // A function may reach itself, but not in a fact that it asks for.
+        // A function may reach itself, but not in a fact that it asks for or gives.
         let message = match self.signature(needed) {
-            Some(it) if !it.is_whole => {
-                format!("a fact that `{name}` asks for needs `{name}` itself{cycle}")
+            Some(it) if !it.is_whole() => {
+                format!("a fact in the type of `{name}` needs `{name}` itself{cycle}")
             }
             _ => format!("`{name}` needs itself{cycle}"),
         };

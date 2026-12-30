@@ -1,0 +1,2 @@
+tests/programs/a_lemma_is_called_only_with_what_it_asks_for.volute:3:31: error[unproved-fact]: `laws.lt_le` asks for `a < b`, and nothing proves `i < n`; nothing is known here
+build exit 1

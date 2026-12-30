@@ -1,0 +1,9 @@
+import { laws }
+
+# What it gives is not known, so a statement about it keeps the call, and the proof that the call was given.
+held (is_open: bool, k: i32) {_: is_open} i32 := if (k < 1) k else held(is_open, k - 1);
+at_most (is_open: bool, k: i32) {_: is_open, _: held(is_open, k) < 5} (held(is_open, k) <= 5) := laws.lt_le(held(is_open, k), 5);
+up_to (i: i32, n: i32) {_: i <= n} i32 := n - i;
+room (is_open: bool, k: i32) i32 :=
+  if (is_open and held(is_open, k) < 5) (at_most(is_open, k); up_to(held(is_open, k), 5)) else 0;
+main () i32 := room(true, 3);

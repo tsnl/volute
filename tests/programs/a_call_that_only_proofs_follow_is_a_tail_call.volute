@@ -1,0 +1,4 @@
+same (i: i32) (true or i < 5) := ();
+count (n: i32, so_far: i32) i32 :=
+  if (n == 0) so_far else (all := count(n - 1, so_far + 1); same(all); step: (true or all == 3) := (); all);
+main () i32 := count(1000000, 0) - 999958;

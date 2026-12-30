@@ -1,0 +1,2 @@
+claim (x: i32) {_: x < 5} (x == 2) := claim(x);
+main () i32 := 0;

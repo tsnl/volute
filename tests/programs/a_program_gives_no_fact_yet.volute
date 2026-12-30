@@ -1,0 +1,2 @@
+claim (i: i32, n: i32) [io: IO] (i < n) := claim(i, n);
+main () i32 := 0;

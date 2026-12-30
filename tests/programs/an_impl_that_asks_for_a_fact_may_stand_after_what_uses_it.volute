@@ -1,0 +1,5 @@
+# `main` finds `eq_box` before anything has read what that asks for.
+main () i32 := if (Box {held := 42} == Box {held := 42}) 42 else 1;
+Box (T: Type) Type := {held: T};
+impl eq_box {T: Type, e: Eq(T), _: is_small(2)} Eq(Box(T)) := {eq (a, b) := a.held == b.held};
+is_small (n: i32) bool := n < 5;

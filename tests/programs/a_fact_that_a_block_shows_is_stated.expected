@@ -1,0 +1,2 @@
+tests/programs/a_fact_that_a_block_shows_is_stated.volute:2:26: error[cannot-infer]: nothing states the fact that the arm or block with `within(x, 2)` shows
+build exit 1

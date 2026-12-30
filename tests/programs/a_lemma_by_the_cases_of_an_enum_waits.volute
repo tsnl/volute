@@ -1,0 +1,3 @@
+Side := enum { Left, Right };
+same (side: Side) (1 < 2) := match (side) { Side.Left => (); Side.Right => (); };
+main () i32 := 0;

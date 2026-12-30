@@ -1,0 +1,8 @@
+# Nothing is known of what it gives, so a fact about it holds the proof that it was given.
+held (is_open: bool, k: i32) {_: is_open} i32 := if (k < 1) k else held(is_open, k - 1);
+shown (is_open: bool, is_late: bool, k: i32) {_: is_open} i32 := (step: (is_open) := if (is_late) () else (); held(is_open, k));
+again (is_open: bool, is_late: bool, k: i32) {_: is_open} i32 := shown(is_open, is_late, k);
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+room (is_open: bool, is_late: bool, k: i32) {_: is_open} i32 :=
+  if (again(is_open, is_late, k) < 45) below(shown(is_open, is_late, k), 45) else 0;
+main () i32 := room(true, false, 3);

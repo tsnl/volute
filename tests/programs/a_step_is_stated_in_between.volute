@@ -1,0 +1,7 @@
+import { laws }
+
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+# What the law says is known only inside the step.
+room (i: i32, n: i32, m: i32) i32 :=
+  if (i < n and n <= m) (step: (i < m) := (laws.lt_le_lt(i, n, m); ); below(i, m)) else 0;
+main () i32 := room(3, 4, 45);

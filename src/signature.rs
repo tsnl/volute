@@ -17,11 +17,15 @@ pub struct Signature<'s> {
     pub parameters: Vec<(Parameter<'s>, Term)>,
     /// Under all of the parameters.
     pub result: Term,
-    /// Before it is, each fact asked for is only that `true` is `true`: reading a fact takes the signatures of others.
-    pub is_whole: bool,
 }
 
 impl Signature<'_> {
+    /// Whether every fact in it is read.
+    pub fn is_whole(&self) -> bool {
+        let mut taken = self.parameters.iter().map(|(_, ty)| ty);
+        self.result != unread() && taken.all(|ty| *ty != unread())
+    }
+
     /// A function that asks for a handler is a program.
     pub fn form(&self) -> Form {
         let mut parameters = self.parameters.iter();
@@ -48,6 +52,11 @@ impl Signature<'_> {
         let result = self.form().ty(self.result.clone());
         Term::Fn(self.taken(), Box::new(result))
     }
+}
+
+/// What stands for a fact until it is read, which takes the signatures of others. No fact is about a type.
+pub fn unread() -> Term {
+    Term::Fact(Box::new(Term::Type), true)
 }
 
 /// A parameter as it is written.

@@ -305,9 +305,11 @@ pub enum Term {
     Pi(Rc<Term>, Rc<Term>),
 }
 
-/// The universe of a type. `One` is that of the types of values, and a declaration has one parameter at most.
+/// The universe of a type. `Zero` is that of facts and `One` that of the types of values, and a declaration has one
+/// parameter at most.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Level {
+    Zero,
     One,
     Parameter,
 }

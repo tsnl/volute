@@ -1,0 +1,2 @@
+two_and_two: (2 + 2 == 4) := ();
+main () i32 := (two_and_two; 42);
