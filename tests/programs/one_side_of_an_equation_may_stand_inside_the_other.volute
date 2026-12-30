@@ -1,0 +1,4 @@
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+halved (i: i32) i32 := if (i < 2) i else halved(i / 2);
+room (i: i32, n: i32) i32 := if (halved(i) == i and i < n) below(halved(halved(halved(i))), n) else 0;
+main () i32 := room(1, 43);

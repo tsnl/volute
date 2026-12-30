@@ -1,336 +1,547 @@
-use std::cell::OnceCell;
+//! Finds proofs, and is not trusted: the kernel checks each.
+
+use std::cell::Cell;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::mem;
 use std::rc::Rc;
 
-use crate::core::{Builtin, Definitions, Term, What};
-use crate::eval::{BY_EVALUATION, Evaluation, Extent, STEPS, read_back, read_back_where, written};
+use crate::core::{Definitions, Line, Proof, Reason, Recursion, Term, Theorem, What};
+use crate::eval::{
+    BY_EVALUATION, Evaluation, Extent, STEPS, bound, primitive, read_back, read_back_each,
+    work_out, written,
+};
 use crate::known::Known;
-use crate::primitives::PRIMITIVES;
-use crate::scope::{Learned, Scope};
+use crate::same::Same;
+use crate::scope::Scope;
 use crate::unify::Unknowns;
-use crate::value::Value;
+use crate::value::{Arm, Value};
 
 //
 // Public API
 //
 
-/// Finds proofs, and is not trusted: the kernel checks each. But the kernel must not be asked about a statement that it
-/// cannot settle, so a proof is only given where evaluation shows that it is one.
-pub struct Prover<'k, 's> {
-    pub known: &'k Known<'s>,
-    pub scope: &'k Scope<'s>,
-    pub unknowns: &'k Unknowns<'s>,
-    /// How far the goal and what is known are worked out.
-    pub extent: Extent,
+/// What a proof may use where it is asked for.
+pub struct Here<'p, 's> {
+    pub known: &'p Known<'s>,
+    pub scope: &'p Scope<'s>,
+    pub unknowns: &'p Unknowns<'s>,
 }
 
-impl Prover<'_, '_> {
-    /// The proof of a fact that is under a variable for each of these arguments. If there is none, what a message says
-    /// of it.
-    pub fn proof(&self, fact: &Term, arguments: &[Term]) -> Result<Term, String> {
-        let depth = self.scope.variables.len();
-        let too_long = || format!("which is not worked out in {STEPS} steps");
-        let goal = self.test(self.work(false, self.extent), fact, arguments);
-        let goal = goal.ok_or_else(too_long)?;
-        match goal {
-            Value::Bool(true) => Ok(read_back(&Value::Proof(BY_EVALUATION, vec![goal]), depth)),
-            goal => {
-                let stated = || self.stated(fact, arguments);
-                let known = self.known();
-                let mut proofs = known.filter_map(|it| self.proof_from(it, &goal, &stated));
-                proofs.next().ok_or_else(|| match goal {
-                    Value::Bool(_) => "which is false here".to_string(),
-                    goal => self.not_proved(&goal),
+impl<'s> Here<'_, 's> {
+    /// What a fact says as it is written, if that is not too long.
+    pub fn said(&self, fact: &Term) -> Option<Value> {
+        let said = |by: &_| self.value(by, fact, self.depth());
+        work_out(self.known, Extent::AsWritten, &Cell::new(0), said)
+    }
+
+    /// The proof of a fact. If there is none, what a message says of it. What is asked for and what is known are nodes as what
+    /// they come to. If that is not enough, they are nodes in their own words too.
+    pub fn proof(&self, fact: &Term) -> Result<Term, String> {
+        let mut search = Search {
+            here: self,
+            steps: Cell::new(0),
+            has_given_up: Cell::new(false),
+            facts: BTreeMap::new(),
+            same: Same::default(),
+            written: HashMap::new(),
+            looked_at: HashSet::new(),
+            alike: HashMap::new(),
+        };
+        let found = search.proof(Extent::Locked, fact);
+        found.or_else(|why| search.proof(Extent::SameWords, fact).map_err(|_| why))
+    }
+
+    /// The value of a term that stands under this many of the variables in scope. A name is a word there, but what is bound
+    /// and has none gives way to what it is.
+    fn value(&self, by: &Evaluation<Known<'s>>, term: &Term, depth: usize) -> Value {
+        let mut term = term.clone();
+        self.unknowns.fill(&mut term);
+        by.value(&term, &|index| {
+            let place = depth - 1 - index;
+            match self.scope.bound_to(place) {
+                Some(term) if self.scope.variables[place].0 == "_" => self.value(by, term, place),
+                _ => self.scope.unknown(place),
+            }
+        })
+    }
+
+    fn depth(&self) -> usize {
+        self.scope.variables.len()
+    }
+}
+
+//
+// The search: what is asked for and what is known are nodes, which are joined until the goal is `true`
+//
+
+struct Search<'p, 's> {
+    here: &'p Here<'p, 's>,
+    /// How many were taken so far, in all that was evaluated and written.
+    steps: Cell<usize>,
+    /// Whether something was more than can be worked out.
+    has_given_up: Cell<bool>,
+    /// What is known: how each test came out, by the place of the proof.
+    facts: BTreeMap<usize, (Value, bool)>,
+    same: Same,
+    /// The line of each value.
+    written: HashMap<Term, usize>,
+    /// The nodes that were looked at, each with the classes that its parts had.
+    looked_at: HashSet<(usize, Vec<usize>)>,
+    /// The first `if` whose test is of this class, and whose arms are these, with its test.
+    alike: HashMap<(usize, Two), (usize, usize)>,
+}
+
+/// In all, for one search. A list of 200, one of them unknown, takes half as many.
+const MOST_STEPS: usize = 300 * STEPS;
+
+type Two = [usize; 2];
+
+impl Search<'_, '_> {
+    fn proof(&mut self, extent: Extent, fact: &Term) -> Result<Term, String> {
+        let (depth, scope) = (self.here.depth(), self.here.scope);
+        let goal = self.stated(extent, fact, depth);
+        let (goal, _) = goal.ok_or_else(|| format!("which is not worked out in {STEPS} steps"))?;
+        let stated = |(place, fact)| Some((place, self.stated(extent, fact, place)?));
+        self.facts = scope.facts().filter_map(stated).collect();
+        let (goal, bools) = (self.line(goal), self.bools());
+        // The nearest first.
+        for (place, (test, outcome)) in self.facts.clone().into_iter().rev() {
+            let [test, proof] = [test, scope.unknown(place)].map(|it| self.line(it));
+            let (ty, outcome) = (self.same.nodes[&test].ty, bools[outcome as usize]);
+            (self.same).join(test, outcome, "as_evaluated", &[ty, test, outcome, proof]);
+        }
+        match self.follows(goal) {
+            true => Ok(read_back(&self.theorem(goal, bools[1]), depth)),
+            false => Err(self.not_proved(fact, goal)),
+        }
+    }
+
+    /// Looks at each node until that writes nothing. A value is written before its parts, so what is known of the whole goes
+    /// down to them in one round, through all that is written on the way, and that they are the same as others goes up after
+    /// it.
+    fn follows(&mut self, goal: usize) -> bool {
+        let mut before = 0;
+        while before < self.same.lines.len() {
+            before = self.same.lines.len();
+            let mut next = 0;
+            while let Some((&node, _)) = self.same.nodes.range(next..).next() {
+                self.look(node, goal);
+                next = node + 1;
+            }
+            let nodes: Vec<usize> = self.same.nodes.keys().copied().collect();
+            nodes.iter().rev().for_each(|node| self.look(*node, goal));
+        }
+        self.is_shown(goal)
+    }
+
+    /// Where `true` is `false`, anything is so.
+    fn is_shown(&mut self, goal: usize) -> bool {
+        let ([no, yes], ty) = (self.bools(), self.same.nodes[&goal].ty);
+        self.since([yes, no], [goal, yes], "of_never", &[ty, goal, yes]);
+        self.same.are_one(goal, yes)
+    }
+
+    /// Where the first two are the same, so are the others, by a theorem of the base about these.
+    fn since(&mut self, [a, b]: Two, [one, other]: Two, theorem: &'static str, about: &[usize]) {
+        if self.same.are_one(a, b) && !self.same.are_one(one, other) {
+            let step = self.same.step(a, b);
+            (self.same).join(one, other, theorem, &[about, &[step]].concat());
+        }
+    }
+
+    fn look(&mut self, node: usize, goal: usize) {
+        if self.steps.get() < MOST_STEPS && !self.is_shown(goal) {
+            self.work_out(node);
+            self.use_what_is_known(node);
+        }
+    }
+}
+
+//
+// What a node comes to
+//
+
+impl Search<'_, '_> {
+    /// A node is what it comes to where each part is what speaks for its class. If that is the node itself, it may be a call
+    /// that waits behind a lock.
+    fn work_out(&mut self, node: usize) {
+        let it = self.same.nodes[&node].clone();
+        let (ty, form, parts) = (it.ty, it.form, it.parts);
+        let classes = parts.iter().map(|it| self.same.nodes[it].class).collect();
+        if !self.looked_at.insert((node, classes)) {
+            return;
+        }
+        let other = self.evaluated(&form).map_or(node, |it| self.line(it));
+        if other == node {
+            return self.look_into(node);
+        }
+        let (mut theorem, mut about) = (BY_EVALUATION, vec![ty, other]);
+        for &part in parts.iter().rev() {
+            let (taken, class) = (self.same.nodes[&part].ty, self.same.nodes[&part].class);
+            if class != part {
+                let function = self.as_function_of(&form, part);
+                let line = self.same.by(theorem, &about);
+                let is_class = self.same.step(part, class);
+                theorem = "with_same";
+                about = vec![taken, ty, function, part, class, other, is_class, line];
+            }
+        }
+        self.same.join(node, other, theorem, &about);
+    }
+
+    /// The form as a function of one of its parts, where those before it are what speaks for their classes already.
+    fn as_function_of(&mut self, form: &Value, part: usize) -> usize {
+        let body = form.clone().but(&mut |it| match it {
+            Value::Variable(place, _) => {
+                let line = place.checked_sub(self.here.depth())?;
+                Some(match line.cmp(&part) {
+                    Ordering::Less => self.same.plain(line),
+                    Ordering::Equal => Value::Bound(0),
+                    Ordering::Greater => self.same.value(line),
                 })
             }
-        }
-    }
-
-    /// The test that such a fact is about, as it is written, with these arguments and with its proofs.
-    pub fn stated(&self, fact: &Term, arguments: &[Term]) -> Option<Value> {
-        self.test(self.work(true, Extent::AsWritten), fact, arguments)
-    }
-
-    /// The test, if it can be evaluated in so many steps.
-    fn test(&self, work: Work, fact: &Term, arguments: &[Term]) -> Option<Value> {
-        let Term::Fact(test, _) = fact else {
-            unreachable!("only a fact is proved")
-        };
-        let depth = self.scope.variables.len();
-        let given: Vec<OnceCell<Value>> = arguments.iter().map(|_| OnceCell::new()).collect();
-        let goal = work.evaluation.value(test, &|index| {
-            let place = arguments.len() - 1 - index;
-            let value = || work.value(&arguments[place], depth);
-            given[place].get_or_init(value).clone()
+            _ => None,
         });
-        work.evaluation.pay_for(&goal);
-        (!work.evaluation.is_spent()).then_some(goal)
+        let (first, count) = (0, 1);
+        let taken = self.same.value(self.same.nodes[&part].ty);
+        self.function(taken, Arm { first, count, body })
     }
 
-    /// The proof of the goal if the statement is the goal, or if the goal is that a test is not so: the statement's own,
-    /// or the reverse of a comparison that is true. In an arm that is never taken every goal has one.
-    fn proof_from(
-        &self,
-        known: Statement,
-        goal: &Value,
-        stated: &dyn Fn() -> Option<Value>,
-    ) -> Option<Term> {
-        let depth = self.scope.variables.len() + known.before.len();
-        let is_so = |test: &Value, outcome| {
-            known.outcome == outcome && known.read_back(depth) == read_back(test, depth)
-        };
-        let not = |test, is_false| Value::Proof("Volute.not_of", vec![test, is_false]);
-        let proof = match self.operands_of("bool.not", goal) {
-            _ if is_so(goal, true) => known.proof.clone(),
-            _ if known.test == Value::Bool(!known.outcome) => {
-                // The kernel compares this goal with what is asked for, so the proofs in it are kept. It is as
-                // written, since what is asked for in an arm that is never taken need not be worked out.
-                let about = vec![stated()?, known.test.clone(), known.proof.clone()];
-                Value::Proof("Volute.of_never", about)
-            }
-            Some([test]) if is_so(test, false) => not(known.test.clone(), known.proof.clone()),
-            Some([test]) if known.outcome => {
-                let (theorem, reversed, about) = self.reversed(&known)?;
-                if read_back_where(&reversed, depth, &known.bound) != read_back(test, depth) {
-                    return None;
-                }
-                let is_false = Value::Proof(theorem, [about, vec![known.proof.clone()]].concat());
-                not(reversed, is_false)
-            }
-            _ => return None,
-        };
-        let proof = read_back_where(&proof, depth, &known.bound);
-        let before = known.before.iter().rev();
-        Some(before.fold(proof, |body, bound| {
-            let (ty, value) = (**bound).clone();
-            let [ty, value, body] = [ty, value, body].map(Box::new);
-            Term::Let { ty, value, body }
-        }))
-    }
-
-    fn not_proved(&self, goal: &Value) -> String {
-        let last = self.known().filter(|it| self.parts(it).is_empty());
-        let last = last.map(|it| self.written(it));
-        let is_too_long = |it| self.statement(it).is_none();
-        let too_long = self.scope.tests().any(is_too_long);
-        let too_long = too_long.then(|| format!("a test not worked out in {STEPS} steps"));
-        let known: Vec<String> = last.chain(too_long).collect();
-        let known = match known.is_empty() {
-            true => "nothing is known here".to_string(),
-            false => format!("known here: {}", known.join(", ")),
-        };
-        let note = self.note_on(goal);
-        let goal = written(self.known, goal);
-        format!("and nothing proves `{goal}`; {known}{note}")
-    }
-
-    /// Why a goal that looks plain is not worked out.
-    fn note_on(&self, goal: &Value) -> String {
-        let is_opaque = |it: &Value| matches!(it, Value::Function(id) if self.known.is_opaque(*id));
-        let Some(Value::Function(id)) = goal.find(&is_opaque) else {
-            return String::new();
-        };
-        let name = self.known.name_of(*id);
-        match self.known.is_open(*id) {
-            true => format!("; `{name}` is not worked out before its definition is complete"),
-            false => format!(
-                "; `{name}` reaches itself, and is worked out only if it is a function that returns a `match` on a parameter and calls itself only by its name, at the same types, with a field from that `match` in the parameter's place"
-            ),
-        }
-    }
-}
-
-//
-// What is known: each test in scope that came out some way, and what follows from it
-//
-
-/// That a test came out so, evaluated.
-#[derive(Clone)]
-struct Statement {
-    test: Value,
-    outcome: bool,
-    proof: Value,
-    /// The types and the proofs of statements that this follows from, each bound in front of the proof of this one and
-    /// of those after it, so that none is written twice.
-    before: Vec<Rc<(Term, Term)>>,
-    /// Which of those variables stands for what an arm binds, in what was its body: the right side of an `and` may use
-    /// the proof of the left.
-    bound: Vec<(usize, Value)>,
-}
-
-impl Statement {
-    fn read_back(&self, depth: usize) -> Term {
-        read_back_where(&self.test, depth, &self.bound)
-    }
-
-    /// Binds the proof of this statement, where this many variables are in scope without those before it.
-    fn bind(&mut self, outside: usize) {
-        let depth = outside + self.before.len();
-        let ty = Term::Fact(Box::new(self.read_back(depth)), self.outcome);
-        let proof = read_back_where(&self.proof, depth, &self.bound);
-        self.before.push(Rc::new((ty, proof)));
-        self.proof = Value::Variable(depth, "_".into());
-    }
-}
-
-impl Prover<'_, '_> {
-    /// The nearest first, and each before its parts.
-    fn known(&self) -> impl Iterator<Item = Statement> {
-        let known = self.scope.tests().filter_map(|it| self.statement(it));
-        known.flat_map(|it| self.with_parts(it))
-    }
-
-    /// That of a variable in scope, if it can be evaluated in so many steps.
-    fn statement(&self, (place, test, outcome): (usize, &Term, bool)) -> Option<Statement> {
-        let work = self.work(true, self.extent);
-        let test = work.value(test, place);
-        work.evaluation.pay_for(&test);
-        let variable = Value::Variable(place, "_".into());
-        let stated = vec![test.clone(), Value::Bool(outcome), variable];
-        (!work.evaluation.is_spent()).then(|| Statement {
-            test,
-            outcome,
-            proof: Value::Proof("Volute.as_evaluated", stated),
-            before: Vec::new(),
-            bound: Vec::new(),
-        })
-    }
-
-    fn with_parts(&self, statement: Statement) -> Vec<Statement> {
-        let parts = self.parts(&statement).into_iter();
-        let parts: Vec<Statement> = parts.flat_map(|it| self.with_parts(it)).collect();
-        [statement].into_iter().chain(parts).collect()
-    }
-
-    /// What follows at once: both sides of an `and` that is true, or of an `or` that is false, what a `!` negates, and
-    /// for a comparison that is false the one that is true.
-    fn parts(&self, whole: &Statement) -> Vec<Statement> {
-        let outside = self.scope.variables.len();
-        let mut bound = whole.clone();
-        bound.bind(outside);
-        let part = |test: &Value, outcome, theorem, about: Vec<Value>| Statement {
-            test: test.clone(),
-            outcome,
-            proof: Value::Proof(theorem, [about, vec![bound.proof.clone()]].concat()),
-            ..bound.clone()
-        };
-        let Statement { test, outcome, .. } = whole;
-        if let Some((left, arm)) = test.sides(*outcome) {
-            let given = Value::Given(Box::new(left.clone()), *outcome, Box::new(arm.clone()));
-            let about = vec![left.clone(), given];
-            let [of_left, of_right] = match outcome {
-                true => ["Volute.and_left", "Volute.and_right"],
-                false => ["Volute.or_left", "Volute.or_right"],
-            };
-            let left = part(left, *outcome, of_left, about.clone());
-            let mut right = part(&arm.body, *outcome, of_right, about);
-            let mut bound = left.clone();
-            bound.bind(outside);
-            right.before = bound.before;
-            right.bound.push((arm.first, bound.proof));
-            return vec![left, right];
-        }
-        if let Some([negated]) = self.operands_of("bool.not", test) {
-            let theorem = match outcome {
-                true => "Volute.of_not",
-                false => "Volute.of_not_not",
-            };
-            return vec![part(negated, !outcome, theorem, vec![negated.clone()])];
-        }
-        let reversed = self.reversed(whole).filter(|_| !outcome).into_iter();
-        let reversed = reversed.map(|(theorem, test, about)| part(&test, true, theorem, about));
-        reversed.collect()
-    }
-
-    /// `b <= a` came out the other way than `a < b`, and `b < a` than `a <= b`: the theorem, that test and what the
-    /// theorem is about.
-    fn reversed(&self, known: &Statement) -> Option<(&'static str, Value, Vec<Value>)> {
-        #[rustfmt::skip]
-        let rows = [
-            ("i32.lt", "i32_le", ["Volute.i32.le_of_not_lt", "Volute.i32.not_le_of_lt"]),
-            ("i32.le", "i32_lt", ["Volute.i32.lt_of_not_le", "Volute.i32.not_lt_of_le"]),
-        ];
-        rows.iter().find_map(|(row, other, theorems)| {
-            let operands = self.operands_of(row, &known.test)?;
-            let operands: Vec<Value> = operands.iter().rev().cloned().collect();
-            let other = Box::new(Value::Function(self.known.in_the_prelude(other)));
-            let test = Value::Call(other, operands.clone());
-            Some((theorems[known.outcome as usize], test, operands))
-        })
-    }
-
-    /// Those of an operator that waits for one of them, if the value is a call of this row of `primitives`.
-    fn operands_of<'v>(&self, name: &str, value: &'v Value) -> Option<&'v [Value]> {
-        if let Value::Call(function, operands) = value
+    /// A function that calls itself is behind a lock, but that it gives what its body does for a case is a theorem.
+    fn look_into(&mut self, node: usize) {
+        let value = self.same.value(node);
+        if let Value::Call(function, given) = &value
             && let Value::Function(id) = **function
-            && !self.known.is_opaque(id)
-            && let What::Primitive { row, .. } = self.known.what(id)
+            && value.names_a_variable()
+            && !self.here.known.is_opaque(id)
+            && let What::Value {
+                value: Term::Lambda(_, body),
+                recursion: Some(Recursion::OnAPart(place)),
+                ..
+            } = self.here.known.what(id)
+            && let Value::Make(_, case, fields) = &given[*place]
+            && let Some(body) = self.gives(Extent::Locked, &|by| by.value(body, &bound(given)))
         {
-            return (PRIMITIVES[*row].name == name).then_some(operands);
+            let given = [&given[..*place], fields, &given[place + 1..]].concat();
+            let given: Vec<usize> = given.into_iter().map(|it| self.line(it)).collect();
+            let body = self.line(body);
+            self.same.join(node, body, Reason::Case(id, *case), &given);
         }
-        None
     }
 
-    fn written(&self, statement: Statement) -> String {
-        let not = || Box::new(Value::Function(self.known.in_the_prelude("bool_not")));
-        let stated = match statement.outcome {
-            true => statement.test,
-            false => Value::Call(not(), vec![statement.test]),
-        };
-        format!("`{}`", written(self.known, &stated))
+    /// The value of a form where each part is what speaks for its class, and a name gives way to what it is bound to.
+    fn evaluated(&self, form: &Value) -> Option<Value> {
+        let depth = self.here.depth();
+        let all = depth + self.same.lines.len();
+        let form = read_back(form, all);
+        self.gives(Extent::Locked, &|by| {
+            by.value(&form, &|index| {
+                let place = all - 1 - index;
+                match (place.checked_sub(depth), self.here.scope.bound_to(place)) {
+                    (Some(line), _) => self.same.plain(line),
+                    (None, Some(term)) => self.here.value(by, term, place),
+                    (None, None) => self.here.scope.unknown(place),
+                }
+            })
+        })
+    }
+
+    /// The test that a fact is about, and how it came out.
+    fn stated(&self, extent: Extent, fact: &Term, depth: usize) -> Option<(Value, bool)> {
+        match self.gives(extent, &|by| self.here.value(by, fact, depth))? {
+            Value::Came(test, outcome) => Some((*test, outcome)),
+            _ => unreachable!("only a fact is known, or asked for"),
+        }
+    }
+
+    /// What this gives as far as that is to be worked out. If it is too long, it is what it gives in words, but that a call goes
+    /// on where what it is given stays as it is. Where the locks are open it is nothing, or the kernel would work out the rest.
+    fn gives(&self, extent: Extent, work: &dyn Fn(&Evaluation<Known>) -> Value) -> Option<Value> {
+        let made = work_out(self.here.known, extent, &self.steps, work);
+        self.has_given_up.update(|it| it || made.is_none());
+        if made.is_some() || extent == Extent::Open {
+            return made;
+        }
+        let words = work_out(self.here.known, Extent::SameWords, &self.steps, work)?;
+        let called = work_out(self.here.known, extent, &self.steps, |by| by.called(&words));
+        called.or(Some(words))
     }
 }
 
 //
-// One evaluation, which works out what a `Let` binds when it first meets the variable
+// What follows at once from what is known of a node and of its parts
 //
 
-struct Work<'p, 'k, 's> {
-    prover: &'p Prover<'k, 's>,
-    evaluation: Evaluation<'k, Known<'s>>,
-    /// What each variable in scope is.
-    variables: Vec<OnceCell<Value>>,
-}
-
-impl<'k, 's> Prover<'k, 's> {
-    fn work(&self, keeps_proofs: bool, extent: Extent) -> Work<'_, 'k, 's> {
-        let variables = self.scope.variables.iter();
-        Work {
-            prover: self,
-            evaluation: Evaluation::of_a_statement(self.known, keeps_proofs, extent),
-            variables: variables.map(|_| OnceCell::new()).collect(),
-        }
-    }
-}
-
-impl Work<'_, '_, '_> {
-    /// The value of a term that stands under this many of the variables in scope.
-    fn value(&self, term: &Term, depth: usize) -> Value {
-        let mut term = term.clone();
-        self.prover.unknowns.fill(&mut term);
-        let variable = |index| self.variable(depth - 1 - index);
-        self.evaluation.value(&term, &variable)
-    }
-
-    /// A local without a name always gives way: an operand is bound in front of its call alone, and what the call of a
-    /// lemma says of one is known after it.
-    fn variable(&self, place: usize) -> Value {
-        let bool = Value::Builtin(Builtin::Bool);
-        let named = self.prover.scope.variables[place].as_ref();
-        let by_name = self.evaluation.extent <= Extent::ByName;
-        let is_word = by_name && named.is_some_and(|(_, ty)| *ty != bool);
-        let value = || match self.prover.scope.learned.get(&place) {
-            Some(Learned::Is(term)) if !is_word => self.value(term, place),
-            _ => {
-                let (before, after) = self.prover.scope.variables.split_at(place + 1);
-                let name = before[place].as_ref().map_or("_", |(name, _)| *name);
-                let hiding = after.iter().flatten().filter(|(other, _)| *other == name);
-                let written = match name {
-                    "_" => "an unnamed value".to_string(),
-                    name => "outer ".repeat(hiding.count()) + name,
-                };
-                Value::Variable(place, written.into())
+impl Search<'_, '_> {
+    fn use_what_is_known(&mut self, node: usize) {
+        let (value, class) = (self.same.value(node), self.same.nodes[&node].class);
+        let [no, yes] = self.bools();
+        match &value {
+            // `==` says of two numbers that they are not the same.
+            Value::Number(..) if class != node => {
+                self.since([node, class], [no, yes], "i32.eq_of_same", &[node, class]);
             }
+            Value::Call(function, given)
+                if let Some(operator) = primitive(self.here.known, function) =>
+            {
+                let given: Vec<usize> = given.iter().map(|it| self.line(it.clone())).collect();
+                match (operator.name, &given[..]) {
+                    ("bool.not", &[a]) => {
+                        self.since([node, no], [a, yes], "of_not", &[a, no]);
+                        self.since([node, yes], [a, no], "of_not", &[a, yes]);
+                    }
+                    ("i32.eq", &[a, b]) => {
+                        self.since([a, b], [node, yes], "i32.eq_of_same", &[a, b]);
+                        self.since([node, yes], [a, b], "i32.same_of_eq", &[a, b]);
+                    }
+                    ("i32.lt", &[a, b]) => {
+                        self.since([a, b], [node, no], "i32.lt_of_same", &[a, b]);
+                    }
+                    ("i32.le", &[a, b]) => {
+                        // `b < a` is what it says is not so.
+                        let turned = [b, a].map(|it| self.same.value(it)).to_vec();
+                        let less = self.line(self.call("i32_lt", turned));
+                        let not = self.line(self.call("bool_not", vec![value]));
+                        self.same.join(less, not, "i32.lt_is_not", &[b, a]);
+                    }
+                    _ => {}
+                }
+            }
+            value if let Some((test, arms)) = value.choice() => self.choose(node, test, arms),
+            _ => {}
+        }
+    }
+
+    /// `a and b` is `if (a) b else false`, and `a or b` is `if (a) true else b`.
+    fn choose(&mut self, node: usize, test: &Value, arms: [&Arm; 2]) {
+        let (ty, bools) = (self.same.nodes[&node].ty, self.bools());
+        let [no, yes] = [false, true].map(|outcome| {
+            let fact = Value::Came(Box::new(test.clone()), outcome);
+            self.function(fact, arms[outcome as usize].clone())
+        });
+        let test = self.line(test.clone());
+        let same_arms = arms.map(|arm| self.function(Value::Unit, arm.clone()));
+        let key = (self.same.nodes[&test].class, same_arms);
+        let (other, its_test) = *self.alike.entry(key).or_insert((node, test));
+        let about = [ty, test, its_test, yes, no];
+        self.since([test, its_test], [node, other], "ite_same", &about);
+        // What an arm gives that does not use the fact that the test came out so.
+        let given = arms.map(|arm| arm.body.is_closed().then(|| self.line(arm.body.clone())));
+        for (came, gave) in bools.into_iter().enumerate() {
+            if given[1 - came] == Some(bools[1 - came]) {
+                let (theorem, arm) = [("or_left", no), ("and_left", yes)][came];
+                self.since([node, gave], [test, gave], theorem, &[test, arm]);
+            }
+            if self.same.are_one(test, gave) && self.looked_at.insert((node, vec![test, gave])) {
+                let arm = given[came].unwrap_or_else(|| {
+                    let fact = self.theorem(test, gave);
+                    self.line(arms[came].given(&fact))
+                });
+                let theorem = ["ite_false", "ite_true"][came];
+                self.since([test, gave], [node, arm], theorem, &[ty, test, yes, no]);
+            }
+        }
+        if let [Some(no), Some(yes)] = given {
+            self.since([no, yes], [node, yes], "either", &[ty, test, yes, no]);
+        }
+    }
+}
+
+//
+// The proof that two nodes are the same is a theorem of its own, about any values such as those that its lines name
+//
+
+impl Search<'_, '_> {
+    fn theorem(&mut self, one: usize, other: usize) -> Value {
+        let (last, mut taken) = (self.same.step(one, other), Vec::new());
+        let mut lines = Vec::new();
+        for (number, line) in self.same.proof(last) {
+            lines.push((number, line.map(|it| self.closed(&it, &mut taken))));
+        }
+        let (arguments, types): (Vec<Value>, Vec<Value>) = taken.into_iter().unzip();
+        let term = |value| read_back(&value, arguments.len());
+        let lines = lines.into_iter().map(|(at, it)| (at, it.map(term)));
+        let (taken, lines) = (read_back_each(&types, 0), lines.collect());
+        let theorem = Rc::new(Theorem { taken, lines });
+        Value::Proof(Proof { theorem, arguments })
+    }
+
+    /// The value with a variable of the theorem's own for each variable, and for each type that is not known yet. What is
+    /// taken for it has a type, and comes after what that names.
+    fn closed(&self, value: &Value, taken: &mut Vec<(Value, Value)>) -> Value {
+        value.clone().but(&mut |it| {
+            if !matches!(it, Value::Variable(..) | Value::Unknown(_)) {
+                return None;
+            }
+            let place = taken.iter().position(|(other, _)| other == it);
+            let place = place.unwrap_or_else(|| {
+                let ty = self.closed(&self.type_of(it).unwrap(), taken);
+                taken.push((it.clone(), ty));
+                taken.len() - 1
+            });
+            Some(Value::Variable(place, "".into()))
+        })
+    }
+}
+
+//
+// Values as lines. Those of the running program are nodes
+//
+
+impl Search<'_, '_> {
+    /// The lines of `false` and `true`.
+    fn bools(&mut self) -> Two {
+        [false, true].map(|it| self.line(Value::Bool(it)))
+    }
+
+    fn function(&mut self, taken: Value, arm: Arm) -> usize {
+        self.line(Value::Lambda(Box::new(taken), Box::new(arm)))
+    }
+
+    /// The line of a value, after that of its type. Any two proofs are equal, whatever they are of, so each has a line of its
+    /// own.
+    fn line(&mut self, value: Value) -> usize {
+        let term = read_back(&value, self.here.depth());
+        if !matches!(value, Value::Proof(_))
+            && let Some(line) = self.written.get(&term)
+        {
+            return *line;
+        }
+        self.steps.update(|it| it + value.size());
+        let ty = self.runs(&value).map(|ty| self.line(ty));
+        let line = self.same.write(Line::Of(Rc::new(value.clone())));
+        self.written.insert(term, line);
+        if let Some(ty) = ty {
+            self.make_a_node(line, ty, value);
+        }
+        line
+    }
+
+    /// What names no variable is what it comes to with every lock open, and its parts are of no use then.
+    fn make_a_node(&mut self, line: usize, ty: usize, value: Value) {
+        if let Some(made) = self.opened(&value) {
+            self.same.add(line, ty, value, BTreeSet::new());
+            let made = self.line(made);
+            return (self.same).join(line, made, Reason::Opening, &[ty, line, made]);
+        }
+        let is_a_fact =
+            |it: &Value| matches!(it, Value::Variable(it, _) if self.facts.contains_key(it));
+        let (is_free, mut parts) = (!value.any(&is_a_fact), BTreeSet::new());
+        let form = self.form(value, false, is_free, &mut parts);
+        self.same.add(line, ty, form, parts);
+    }
+
+    fn opened(&self, value: &Value) -> Option<Value> {
+        if value.names_a_variable() {
+            return None;
+        }
+        let (term, outside) = (read_back(value, 0), |_| unreachable!("it names none"));
+        let made = self.gives(Extent::Open, &|by| by.value(&term, &outside));
+        made.filter(Value::is_made)
+    }
+
+    /// The value with a hole for each of its parts, the largest values in it that name nothing bound in it and for which others
+    /// can stand. A hole is a variable after those in scope, by the line of the part. Of what `stays` the parts are the
+    /// variables, if no proof there rests on a fact about them that is known outside: they go everywhere at once. But a proof
+    /// about a name may rest on what the name is bound to.
+    fn form(
+        &mut self,
+        mut value: Value,
+        stays: bool,
+        is_free: bool,
+        parts: &mut BTreeSet<usize>,
+    ) -> Value {
+        let all = value.parts_mut().len();
+        let stay: Vec<bool> = (0..all).map(|it| stays || self.stays(&value, it)).collect();
+        for (place, stays) in value.parts_mut().into_iter().zip(stay) {
+            let part = mem::replace(place, Value::Unit);
+            let goes_everywhere = match part {
+                Value::Variable(place, _) => is_free && self.here.scope.bound_to(place).is_none(),
+                _ => false,
+            };
+            *place = match self.runs(&part) {
+                Some(_) if !stays || goes_everywhere => {
+                    let line = self.line(part);
+                    parts.insert(line);
+                    Value::Variable(self.here.depth() + line, "".into())
+                }
+                _ => self.form(part, stays, is_free, parts),
+            };
+        }
+        value
+    }
+
+    /// What a proof is about stays, in a call and in a test that an arm uses: with another there, the proof would not fit. And
+    /// until a function is complete it calls itself only on a part, so what the part is of stays too.
+    fn stays(&self, value: &Value, number: usize) -> bool {
+        let is_open =
+            |it: &Value| matches!(it, Value::Function(id) if self.here.known.is_open(*id));
+        match value {
+            Value::Proof(_) => true,
+            Value::Match { .. } => number == 0 && (value.uses_its_test() || value.any(&is_open)),
+            Value::Call(function, _) if let Value::Function(id) = **function => {
+                self.here.known.is_in_a_fact(id, number)
+            }
+            _ => false,
+        }
+    }
+
+    /// The type of a value of the running program, if the value names nothing that is bound around it.
+    fn runs(&self, value: &Value) -> Option<Value> {
+        let ty = value.is_closed().then(|| self.type_of(value)).flatten()?;
+        let is_other = matches!(ty, Value::Type | Value::Fact | Value::Came(..));
+        (!is_other && !self.here.known.holds_a_function(&ty)).then_some(ty)
+    }
+
+    fn type_of(&self, value: &Value) -> Option<Value> {
+        let Here { known, scope, .. } = self.here;
+        known.type_of(value, &|place| match self.facts.get(&place) {
+            Some((test, outcome)) => Value::Came(Box::new(test.clone()), *outcome),
+            None => (self.here.unknowns).solved(&scope.variables[place].1),
+        })
+    }
+
+    /// A call of a function of the prelude's.
+    fn call(&self, name: &str, given: Vec<Value>) -> Value {
+        let function = Value::Function(self.here.known.in_the_prelude(name));
+        Value::Call(Box::new(function), given)
+    }
+}
+
+//
+// Where there is no proof, what a message says
+//
+
+impl Search<'_, '_> {
+    fn not_proved(&self, fact: &Term, goal: usize) -> String {
+        let quoted = |value: &Value| format!("`{}`", written(self.here.known, value));
+        let in_words = |fact, depth| match self.stated(Extent::SameWords, fact, depth) {
+            Some((test, true)) => quoted(&test),
+            Some((test, false)) => quoted(&self.call("bool_not", vec![test])),
+            None => "a test".to_string(),
         };
-        self.variables[place].get_or_init(value).clone()
+        let goal = self.same.plain(goal);
+        // Its names give way to what they are bound to.
+        let goal = self.evaluated(&goal).unwrap_or(goal);
+        if goal == Value::Bool(false) {
+            return "which is false here".to_string();
+        }
+        let has_given_up = self.has_given_up.get() || self.steps.get() >= MOST_STEPS;
+        let note = match has_given_up {
+            true => format!("; some of it is not worked out in {STEPS} steps"),
+            false => self.here.known.note_on(&goal),
+        };
+        let goal = match (in_words(fact, self.here.depth()), quoted(&goal)) {
+            (asked, goal) if asked == goal => goal,
+            (asked, goal) => format!("{asked}, which is {goal} here"),
+        };
+        let facts = self.here.scope.facts();
+        let facts: Vec<String> = facts.map(|(place, it)| in_words(it, place)).collect();
+        let known = match facts.is_empty() {
+            true => "nothing is known here".to_string(),
+            false => format!("known here: {}", facts.join(", ")),
+        };
+        format!("and nothing proves {goal}; {known}{note}")
     }
 }

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::mem;
 
-use crate::core::Term;
+use crate::core::{Proof, Term};
 use crate::eval::read_back;
 use crate::value::Value;
 
@@ -12,8 +12,8 @@ use crate::value::Value;
 /// A term and its type.
 pub type Typed = (Term, Value);
 
-/// The type is `None` for a variable that no name reaches.
-pub type Variable<'s> = Option<(&'s str, Value)>;
+/// Its name, which is `_` where it has none, and its type.
+pub type Variable<'s> = (&'s str, Value);
 
 /// The variables in scope, and what stands in front of the term being elaborated, up to the binder or the body it is
 /// under.
@@ -23,24 +23,17 @@ pub struct Scope<'s> {
     pub variables: Vec<Variable<'s>>,
     /// The instances that search may find here, each by how many variables were in scope before it.
     pub offered: Vec<usize>,
-    /// What is known of variables, each by how many were in scope before it. A term is under those.
-    pub learned: BTreeMap<usize, Learned>,
+    /// What is known of variables, each by how many were in scope before it: the value that it is bound to, or the fact that
+    /// it is a proof of. A term is under those.
+    pub learned: BTreeMap<usize, Term>,
     /// Each binds the innermost variable of the scope as it was then.
     before: Vec<Bound>,
-}
-
-/// What a proof may use of a variable.
-pub enum Learned {
-    /// It is this, since a `Let` binds it.
-    Is(Term),
-    /// It is a proof that this test came out so.
-    Came(Term, bool),
 }
 
 /// The variables taken out of scope while one that was reserved is elaborated, and what is known of them.
 pub struct Taken<'s> {
     variables: Vec<Variable<'s>>,
-    learned: BTreeMap<usize, Learned>,
+    learned: BTreeMap<usize, Term>,
 }
 
 /// What a term is not under, while it is elaborated under variables of its own.
@@ -74,22 +67,40 @@ pub struct Operand {
 impl<'s> Scope<'s> {
     pub fn local(&self, name: &str) -> Option<Typed> {
         let mut outward = self.variables.iter().rev().enumerate();
-        outward.find_map(|(index, variable)| match variable {
-            Some((other, ty)) if *other == name => Some((Term::Local(index), ty.clone())),
-            _ => None,
-        })
+        let found = outward.find(|(_, (other, _))| *other == name);
+        found.map(|(index, (_, ty))| (Term::Local(index), ty.clone()))
     }
 
     /// What the variable at an index is to a type that names it.
     pub fn variable(&self, index: usize) -> Value {
-        let before = self.variables.len() - 1 - index;
-        let named = self.variables[before].as_ref();
-        Value::Variable(before, named.expect("a type has a name").0.into())
+        let place = self.variables.len() - 1 - index;
+        Value::Variable(place, self.variables[place].0.into())
     }
 
-    /// Each variable, the outermost first.
-    pub fn all(&self) -> Vec<Term> {
-        (0..self.variables.len()).rev().map(Term::Local).collect()
+    /// What the variable at a place is to a statement, if nothing more is known of it. Messages tell it from those that hide
+    /// it.
+    pub fn unknown(&self, place: usize) -> Value {
+        let name = self.variables[place].0;
+        let further_in = self.variables[place + 1..].iter();
+        let hiding = further_in.filter(|(other, _)| *other == name);
+        let written = match name {
+            "_" => "an unnamed value".to_string(),
+            name => "outer ".repeat(hiding.count()) + name,
+        };
+        Value::Variable(place, written.into())
+    }
+
+    /// The value that a variable is bound to, if it is to one.
+    pub fn bound_to(&self, place: usize) -> Option<&Term> {
+        let learned = self.learned.get(&place);
+        learned.filter(|it| !matches!(it, Term::Fact(..)))
+    }
+
+    /// The facts that are known, the nearest first, each with the place of its proof.
+    pub fn facts(&self) -> impl Iterator<Item = (usize, &Term)> {
+        let inward = self.learned.iter().rev();
+        let facts = inward.filter(|(_, it)| matches!(it, Term::Fact(..)));
+        facts.map(|(place, fact)| (*place, fact))
     }
 
     /// The term for a type that stands here.
@@ -100,8 +111,8 @@ impl<'s> Scope<'s> {
     /// The nearest variable of such a type.
     pub fn nearest(&self, is_so: impl Fn(&Value) -> bool) -> Option<Operand> {
         let mut outward = self.variables.iter().rev();
-        let is_wanted = |it: &Variable| it.as_ref().is_some_and(|(_, ty)| is_so(ty));
-        Some(self.here(Term::Local(outward.position(is_wanted)?)))
+        let index = outward.position(|(_, ty)| is_so(ty))?;
+        Some(self.here(Term::Local(index)))
     }
 
     pub fn here(&self, term: Term) -> Operand {
@@ -132,11 +143,11 @@ impl<'s> Scope<'s> {
 
     pub fn bind(&mut self, name: Option<&'s str>, form: Form, (term, ty): Typed) -> Typed {
         let outside = self.variables.len();
-        self.variables.push(name.map(|name| (name, ty.clone())));
+        self.variables.push((name.unwrap_or("_"), ty.clone()));
         if let Form::Value = form {
             self.learn(match &ty {
-                Value::Holds(test) => Learned::Came(read_back(test, outside), true),
-                _ => Learned::Is(term.clone()),
+                Value::Came(..) => read_back(&ty, outside),
+                _ => term.clone(),
             });
         }
         let result = (Term::Local(0), ty.clone());
@@ -148,7 +159,7 @@ impl<'s> Scope<'s> {
     /// Binds what is computed here, in its turn, and elaborated later.
     pub fn reserve(&mut self, form: Form, ty: Value) -> Reserved {
         let place = self.variables.len();
-        self.variables.push(None);
+        self.variables.push(("_", ty.clone()));
         self.before.push(Bound {
             form,
             term: None,
@@ -171,24 +182,15 @@ impl<'s> Scope<'s> {
         let bound = &mut self.before[index];
         bound.term = Some(term.clone());
         if let Form::Value = bound.form {
-            self.learned.insert(self.variables.len(), Learned::Is(term));
+            self.learned.insert(self.variables.len(), term);
         }
         self.variables.extend(taken.variables);
         self.learned.extend(taken.learned);
     }
 
     /// Of the innermost variable.
-    pub fn learn(&mut self, learned: Learned) {
+    pub fn learn(&mut self, learned: Term) {
         self.learned.insert(self.variables.len() - 1, learned);
-    }
-
-    /// The tests that came out some way, the nearest first, each with the place of its proof.
-    pub fn tests(&self) -> impl Iterator<Item = (usize, &Term, bool)> {
-        let inward = self.learned.iter().rev();
-        inward.filter_map(|(place, learned)| match learned {
-            Learned::Came(test, outcome) => Some((*place, test, *outcome)),
-            Learned::Is(_) => None,
-        })
     }
 
     /// One that `goes_first` is bound, so that it is computed before what comes after it. A variable already is.
@@ -201,30 +203,27 @@ impl<'s> Scope<'s> {
         self.here(term)
     }
 
-    /// Whether variables were bound since the operand was elaborated.
-    pub fn is_further_in(&self, operand: &Operand) -> bool {
-        self.variables.len() > operand.depth
-    }
-
     /// The operand here, under the variables bound since. If there are any, it is a variable itself, or an instance.
     pub fn placed(&self, operand: Operand) -> Term {
         under(operand.term, self.variables.len() - operand.depth)
     }
 }
 
-/// An instance under this many more variables. What it is made of is types, variables, other instances, and proofs, which
-/// stay as they are, to be found again.
+/// An instance under this many more variables. What it is made of is types, variables, other instances, and proofs, each
+/// a theorem at such as these.
 fn under(term: Term, more: usize) -> Term {
+    let each = |terms: Vec<Term>| terms.into_iter().map(|it| under(it, more)).collect();
     match term {
         Term::Local(index) => Term::Local(index + more),
         Term::Unknown { number, depth } => Term::Unknown {
             number,
             depth: depth + more,
         },
-        Term::Call(function, arguments) if more > 0 => {
-            let arguments = arguments.into_iter().map(|it| under(it, more));
-            Term::Call(function, arguments.collect())
-        }
+        Term::Call(function, arguments) if more > 0 => Term::Call(function, each(arguments)),
+        Term::Proof(Proof { theorem, arguments }) => Term::Proof(Proof {
+            theorem,
+            arguments: each(arguments),
+        }),
         term => term,
     }
 }

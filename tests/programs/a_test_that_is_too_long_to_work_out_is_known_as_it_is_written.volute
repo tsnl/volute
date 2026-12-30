@@ -1,0 +1,12 @@
+import { arc }
+List := enum { Nil, Cons {head: i32, tail: Arc(List)} };
+cons (head: i32, tail: List) List := List.Cons {head := head, tail := arc.new(tail)};
+onto (xs: List, ys: List) List := match (xs) { List.Nil => ys; List.Cons {head, tail} => onto(arc.get(tail), cons(head, ys)); };
+twice (xs: List) List := onto(xs, xs);
+long () List := twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(cons(1, List.Nil)))))))))))))))));
+first (xs: List, other: i32) i32 := match (xs) { List.Nil => other; List.Cons {head} => head; };
+second (a: i32, b: i32) i32 := b;
+pick (i: i32) i32 := if (i == 1) first(long(), 3) else second(9, first(long(), i));
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+room (i: i32, j: i32) i32 := if (i == j and pick(i) < 43) below(pick(j), 43) else 0;
+main () i32 := room(1, 1);

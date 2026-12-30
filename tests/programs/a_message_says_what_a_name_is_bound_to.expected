@@ -1,0 +1,2 @@
+tests/programs/a_message_says_what_a_name_is_bound_to.volute:3:51: error[unproved-fact]: `at_most` asks for `i <= n`, and nothing proves `least <= a`, which is `(if (a <= b) a else b) <= a` here; nothing is known here
+build exit 1

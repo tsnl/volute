@@ -48,6 +48,16 @@ impl Signature<'_> {
         self.parameters.iter().map(|(_, ty)| ty.clone()).collect()
     }
 
+    /// A fact that it asks for, or the one that it gives, about what it takes in a call.
+    pub fn about(&self, fact: &Term, given: &[Term]) -> Term {
+        let Term::Fact(test, outcome) = fact else {
+            unreachable!("only a fact is about values")
+        };
+        let taken = self.taken()[..given.len()].to_vec();
+        let test = Term::Call(Box::new(Term::Lambda(taken, test.clone())), given.to_vec());
+        Term::Fact(Box::new(test), *outcome)
+    }
+
     pub fn ty(&self) -> Term {
         let result = self.form().ty(self.result.clone());
         Term::Fn(self.taken(), Box::new(result))

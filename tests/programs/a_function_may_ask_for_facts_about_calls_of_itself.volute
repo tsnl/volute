@@ -1,0 +1,24 @@
+import { arc }
+List := enum { Nil, Cons {head: i32, tail: Arc(List)} };
+Way := enum { Here, There {far: i32} };
+cons (head: i32, tail: List) List := List.Cons {head := head, tail := arc.new(tail)};
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+equal (xs: List, n: i32) i32 := match (xs)
+  { List.Nil => n;
+    List.Cons {head, tail} =>
+      ( rest := equal(arc.get(tail), n);
+        if (rest == head and head < 5) below(equal(arc.get(tail), n), 5) else rest ); };
+tested (xs: List, n: i32) i32 := match (xs)
+  { List.Nil => n;
+    List.Cons {head, tail} =>
+      if (tested(arc.get(tail), n) < 5 and below(tested(arc.get(tail), n), 5) < 9)
+        below(below(tested(arc.get(tail), n), 5), 9)
+      else head; };
+matched (xs: List, way: Way) i32 := match (xs)
+  { List.Nil => 1;
+    List.Cons {tail} =>
+      ( found := match (way)
+          { Way.Here => 0;
+            Way.There {far} => if (matched(arc.get(tail), way) < far) below(matched(arc.get(tail), way), far) else 1; };
+        found + 1 ); };
+main () i32 := equal(cons(3, List.Nil), 3) + tested(cons(7, cons(1, List.Nil)), 2) + matched(cons(1, cons(2, List.Nil)), Way.There {far := 9}) + 31;

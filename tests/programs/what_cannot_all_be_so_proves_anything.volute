@@ -1,0 +1,7 @@
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+turned (i: i32, n: i32) i32 := if (i < n) (if (n <= i) below(n, i) else 40) else 0;
+numbers (i: i32) i32 := if (i == 3) (if (i == 4) below(4, 3) else 1) else 0;
+through (i: i32, j: i32) i32 := if (i == j) (if (i + 1 == j + 1) 1 else below(1, 0)) else 0;
+count (n: i32) i32 := if (n == 0) 0 else count(n - 1);
+calls (i: i32, j: i32) i32 := if (count(i) == 3 and count(j) == 4 and i == j) below(5, 2) else 0;
+main () i32 := turned(3, 45) + numbers(3) + through(5, 5);

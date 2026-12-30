@@ -8,6 +8,32 @@ namespace Volute
 
 universe u
 
+/-!
+A function that calls itself is behind a lock, or the kernel would run it wherever it met it. Every definition and every
+theorem of a program is about any key, and knows of none that it is the one that turns.
+-/
+
+structure Key : Type where
+  turns : Bool
+  does : true = turns
+
+def Key.master : Key := ⟨true, Eq.refl true⟩
+
+/-- `it`, for whoever has the key that turns. The kernel cannot look into it with any other. -/
+def locked {R : Sort u} (key : Key) (it : R) : R := @Eq.rec Bool true (fun _ _ => R) it key.turns key.does
+
+theorem with_any (P : Key → Prop) (h : P Key.master) (key : Key) : P key :=
+  @Key.rec P (fun turns does => @Eq.rec Bool true (fun t d => P ⟨t, d⟩) h turns does) key
+
+/-- Two values that are the same with the key that turns are the same with any. -/
+theorem by_opening {T : Key → Type} (a b : (key : Key) → T key) (h : a Key.master = b Key.master) (key : Key) :
+    a key = b key :=
+  with_any (fun key => a key = b key) h key
+
+/-- What is so of a value is so of it behind a lock. -/
+theorem unlocked {R : Sort u} (key : Key) (it : R) (P : R → Prop) (h : P it) : P (locked key it) :=
+  with_any (fun key => P (locked key it)) h key
+
 /-! `if`, `and` and `or`: each side of a test is a function of the fact that the test came out its way. -/
 
 def ite {R : Sort u} (test : Bool) (yes : test = true → R) (no : test = false → R) : R :=
@@ -16,60 +42,57 @@ def ite {R : Sort u} (test : Bool) (yes : test = true → R) (no : test = false 
 def bool.eq (a b : Bool) : Bool := @Bool.rec (fun _ => Bool) (Bool.not b) b a
 
 /-!
-Every step of a proof that `src/prove.rs` finds is one of these, or of the last four of `i32`, applied. The statement of
-each is in its arguments, as the compiler evaluated it, so the kernel only ever compares a statement with what it
-evaluates to, and never two that were written apart.
+Every line of a proof that `src/prove.rs` finds is one of these, or `lt_is_not`, `same_of_eq` or `eq_of_same` of `i32`, applied
+to lines before it. Each says that two values are the same, and its arguments say which two. So the kernel only has to
+compute where one is said to evaluate to the other: for `by_evaluation`, and for what `as_evaluated` is given.
 -/
 
-theorem by_evaluation (a : Bool) : a = a := Eq.refl a
-theorem as_evaluated (a b : Bool) (h : a = b) : a = b := h
+theorem by_evaluation (T : Type) (a : T) : a = a := Eq.refl a
+theorem as_evaluated (T : Type) (a b : T) (h : a = b) : a = b := h
+theorem turned (T : Type) (a b : T) (h : a = b) : b = a := h.symm
+theorem then_same (T : Type) (a b c : T) (h : a = b) (k : b = c) : a = c := h.trans k
+theorem with_same (T R : Type) (f : T → R) (a b : T) (c : R) (h : a = b) (k : f b = c) : f a = c := (congrArg f h).trans k
+
+theorem ite_true (R : Type) (a : Bool) (yes : a = true → R) (no : a = false → R) (h : a = true) : ite a yes no = yes h :=
+  @Bool.rec (fun x => (yes : x = true → R) → (no : x = false → R) → (h : x = true) → ite x yes no = yes h)
+    (fun _ _ h => Bool.noConfusion h) (fun yes _ h => Eq.refl (yes h)) a yes no h
+
+theorem ite_false (R : Type) (a : Bool) (yes : a = true → R) (no : a = false → R) (h : a = false) : ite a yes no = no h :=
+  @Bool.rec (fun x => (yes : x = true → R) → (no : x = false → R) → (h : x = false) → ite x yes no = no h)
+    (fun _ no h => Eq.refl (no h)) (fun _ _ h => Bool.noConfusion h) a yes no h
+
+/-- Two proofs of one fact are the same, so the arms on the right are those on the left. -/
+theorem ite_same (R : Type) (a b : Bool) (yes : a = true → R) (no : a = false → R) (h : a = b) :
+    ite a yes no = ite b (fun k => yes (h.trans k)) (fun k => no (h.trans k)) :=
+  @Eq.rec Bool a (fun x e => ite a yes no = ite x (fun k => yes (e.trans k)) (fun k => no (e.trans k))) (Eq.refl _) b h
+
+theorem either (R : Type) (a : Bool) (yes no : R) (h : no = yes) : ite a (fun _ => yes) (fun _ => no) = yes :=
+  @Bool.rec (fun x => ite x (fun _ => yes) (fun _ => no) = yes) h (Eq.refl yes) a
 
 theorem and_left (a : Bool) (b : a = true → Bool) (h : ite a b (fun _ => false) = true) : a = true :=
   @Bool.rec (fun x => (b : x = true → Bool) → ite x b (fun _ => false) = true → x = true)
     (fun _ h => h) (fun _ _ => Eq.refl true) a b h
 
-theorem and_right (a : Bool) (b : a = true → Bool) (h : ite a b (fun _ => false) = true) : b (and_left a b h) = true :=
-  @Bool.rec (fun x => (b : x = true → Bool) → (h : ite x b (fun _ => false) = true) → b (and_left x b h) = true)
-    (fun _ h => Bool.noConfusion (show false = true from h)) (fun _ h => h) a b h
-
 theorem or_left (a : Bool) (b : a = false → Bool) (h : ite a (fun _ => true) b = false) : a = false :=
   @Bool.rec (fun x => (b : x = false → Bool) → ite x (fun _ => true) b = false → x = false)
     (fun _ _ => Eq.refl false) (fun _ h => h) a b h
 
-theorem or_right (a : Bool) (b : a = false → Bool) (h : ite a (fun _ => true) b = false) : b (or_left a b h) = false :=
-  @Bool.rec (fun x => (b : x = false → Bool) → (h : ite x (fun _ => true) b = false) → b (or_left x b h) = false)
-    (fun _ h => h) (fun _ h => Bool.noConfusion (show true = false from h)) a b h
+theorem of_not (a b : Bool) (h : Bool.not a = b) : a = Bool.not b :=
+  (@Bool.rec (fun x => x = Bool.not (Bool.not x)) (Eq.refl false) (Eq.refl true) a).trans (congrArg Bool.not h)
 
-theorem of_not (a : Bool) (h : Bool.not a = true) : a = false :=
-  @Bool.rec (fun x => Bool.not x = true → x = false)
-    (fun _ => Eq.refl false) (fun h => Bool.noConfusion (show false = true from h)) a h
+/-- Where what is known cannot all be so, anything is. -/
+theorem of_never (T : Type) (a b : T) (h : true = false) : a = b := Bool.noConfusion h
 
-theorem of_not_not (a : Bool) (h : Bool.not a = false) : a = true :=
-  @Bool.rec (fun x => Bool.not x = false → x = true)
-    (fun h => Bool.noConfusion (show true = false from h)) (fun _ => Eq.refl true) a h
-
-theorem not_of (a : Bool) (h : a = false) : Bool.not a = true :=
-  @Bool.rec (fun x => x = false → Bool.not x = true)
-    (fun _ => Eq.refl true) (fun h => Bool.noConfusion h) a h
-
-/-- What is known in an arm that is never taken proves anything. -/
-theorem of_never (a b : Bool) (h : b = Bool.not b) : a = true :=
-  @Bool.rec (fun x => x = Bool.not x → a = true)
-    (fun h => Bool.noConfusion (show false = true from h)) (fun h => Bool.noConfusion (show true = false from h)) b h
-
-/-! Comparisons are of `Nat`s, so these serve every type of integers. -/
+/-! Comparisons are of `Nat`s, so this serves every type of integers. -/
 
 theorem lt_of_not_le (a b : Nat) (h : Nat.ble b a = false) : Nat.blt a b = true :=
   Nat.ble_eq_true_of_le (Nat.lt_of_not_le fun r => Bool.noConfusion ((Nat.ble_eq_true_of_le r).symm.trans h))
 
-theorem le_of_not_lt (a b : Nat) (h : Nat.blt b a = false) : Nat.ble a b = true :=
-  Nat.ble_eq_true_of_le (Nat.le_of_not_lt fun r => Bool.noConfusion ((Nat.ble_eq_true_of_le r).symm.trans h))
-
 theorem not_lt_of_le (a b : Nat) (h : Nat.ble b a = true) : Nat.blt a b = false :=
   Bool.eq_false_of_ne_true fun r => Nat.not_lt_of_le (Nat.le_of_ble_eq_true h) (Nat.le_of_ble_eq_true r)
 
-theorem not_le_of_lt (a b : Nat) (h : Nat.blt b a = true) : Nat.ble a b = false :=
-  Bool.eq_false_of_ne_true fun r => Nat.not_le_of_lt (Nat.le_of_ble_eq_true h) (Nat.le_of_ble_eq_true r)
+theorem lt_is_not (a b : Nat) : Nat.blt a b = Bool.not (Nat.ble b a) :=
+  @Bool.rec (fun x => Nat.ble b a = x → Nat.blt a b = Bool.not x) (lt_of_not_le a b) (not_lt_of_le a b) (Nat.ble b a) (Eq.refl _)
 
 /-!
 Arithmetic, comparisons, bits and shifts are over `Nat`, whose operations the kernel computes itself on numbers.
@@ -125,14 +148,22 @@ theorem lt_is (a b : Int32) : lt a b = Nat.blt (key (bits a)) (key (bits b)) :=
 theorem le_is (a b : Int32) : le a b = Nat.ble (key (bits a)) (key (bits b)) :=
   (both_is a b fun x y => whether (Nat.ble (key x) (key y))).trans (whether_is _)
 
-theorem lt_of_not_le (a b : Int32) (h : le b a = false) : lt a b = true :=
-  (lt_is a b).trans (Volute.lt_of_not_le (key (bits a)) (key (bits b)) ((le_is b a).symm.trans h))
-theorem le_of_not_lt (a b : Int32) (h : lt b a = false) : le a b = true :=
-  (le_is a b).trans (Volute.le_of_not_lt (key (bits a)) (key (bits b)) ((lt_is b a).symm.trans h))
-theorem not_lt_of_le (a b : Int32) (h : le b a = true) : lt a b = false :=
-  (lt_is a b).trans (Volute.not_lt_of_le (key (bits a)) (key (bits b)) ((le_is b a).symm.trans h))
-theorem not_le_of_lt (a b : Int32) (h : lt b a = true) : le a b = false :=
-  (le_is a b).trans (Volute.not_le_of_lt (key (bits a)) (key (bits b)) ((lt_is b a).symm.trans h))
+theorem lt_is_not (a b : Int32) : lt a b = Bool.not (le b a) :=
+  (lt_is a b).trans ((Volute.lt_is_not (key (bits a)) (key (bits b))).trans (congrArg Bool.not (le_is b a).symm))
+
+theorem eq_is (a b : Int32) : eq a b = Nat.beq (bits a) (bits b) :=
+  (both_is a b fun x y => whether (Nat.beq x y)).trans (whether_is _)
+theorem of_bits (a : Int32) : Int32.ofNat (bits a) = a :=
+  congrArg (fun f : Fin (2 ^ 32) => Int32.ofUInt32 (UInt32.ofBitVec (BitVec.ofFin f)))
+    (Fin.eq_of_val_eq (Nat.mod_eq_of_lt a.toUInt32.toBitVec.toFin.isLt))
+/-- `==` on numbers says that they are the same, and of two that are the same it says so. -/
+theorem same_of_eq (a b : Int32) (h : eq a b = true) : a = b :=
+  (of_bits a).symm.trans
+    ((congrArg Int32.ofNat (Nat.eq_of_beq_eq_true ((eq_is a b).symm.trans h))).trans (of_bits b))
+theorem eq_of_same (a b : Int32) (h : a = b) : eq a b = true :=
+  (congrArg (eq a) h.symm).trans ((eq_is a a).trans (Nat.beq_refl (bits a)))
+theorem lt_of_same (a b : Int32) (h : a = b) : lt a b = false :=
+  (congrArg (lt a) h.symm).trans ((lt_is a a).trans (not_lt_of_le _ _ (Nat.ble_eq_true_of_le (Nat.le_refl (key (bits a))))))
 
 /-! The laws of `i32` that a program's lemmas start from, in `library/laws.volute`. -/
 

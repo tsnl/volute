@@ -1,2 +1,2 @@
-tests/programs/a_fact_is_worked_out_in_a_limited_number_of_steps.volute:18:16: error[unproved-fact]: `below` asks for `i < n`, which is not worked out in 10000 steps
+tests/programs/a_fact_is_worked_out_in_a_limited_number_of_steps.volute:18:16: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `d15(0) < 100000`; nothing is known here; some of it is not worked out in 10000 steps
 build exit 1

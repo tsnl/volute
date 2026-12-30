@@ -1,0 +1,16 @@
+import { arc }
+List := enum { Nil, Cons {head: i32, tail: Arc(List)} };
+cons (head: i32, tail: List) List := List.Cons {head := head, tail := arc.new(tail)};
+append (xs: List, ys: List) List := match (xs)
+  { List.Nil => ys; List.Cons {head, tail} => cons(head, append(arc.get(tail), ys)); };
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+# The innermost `match` is on a variable that is bound as deep as `xs` is in the arm where the fact is asked for.
+walk (xs: List) i32 := match (xs)
+  { List.Nil => 0;
+    List.Cons {tail} => below(match (append(cons(0, cons(1, cons(2, List.Nil))), List.Nil))
+      { List.Nil => 0;
+        List.Cons {tail} => match (arc.get(tail))
+          { List.Nil => 0;
+            List.Cons {tail} => match (arc.get(tail)) { List.Nil => 0; List.Cons {head} => head; }; }; }, 23)
+      + walk(arc.get(tail)); };
+main () i32 := walk(cons(3, cons(5, List.Nil)));

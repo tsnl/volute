@@ -1,0 +1,5 @@
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+least (a: i32, b: i32) i32 := if (a <= b) a else b;
+room (a: i32, b: i32, n: i32) i32 :=
+  if (a <= b) (if (a < n) below(least(a, b), n) else 0) else if (b < n) below(least(a, b), n) else 0;
+main () i32 := room(3, 9, 24) + room(9, 3, 24);

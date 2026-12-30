@@ -119,10 +119,10 @@ sum (list: List(i32), total: i32) i32 :=
 main () i32 := sum(upto(1000000, List.Nil), 0) - 1784293622;
 ```
 
-A function is known to end if it returns a `match` on one of its parameters and
-calls itself only on parts of that one, at the same types, as `length` does here
-on the tail of its list. So a fact may be about what it gives, and `first` asks
-for a list that is not empty:
+A function is known to end if it calls itself only on parts of one of its
+parameters, which a `match` binds, at the same types, as `length` does here on
+the tail of its list. So a fact may be about what it gives, and `first` asks for
+a list that is not empty:
 
 ```volute
 import { arc }

@@ -1,0 +1,4 @@
+outside (low: i32, i: i32, high: i32) {_: i < low or high <= i} i32 := if (i < low) low - i else i - high;
+left (i: i32) i32 := if (i < 10) outside(10, i, 20) else 0;
+right (i: i32) i32 := if (20 <= i) outside(10, i, 20) else 0;
+main () i32 := left(3) + right(55);
