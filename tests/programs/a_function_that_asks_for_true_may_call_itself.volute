@@ -1,0 +1,2 @@
+down (n: i32) {_: true} i32 := if (n < 1) 42 else down(n - 1);
+main () i32 := down(3);

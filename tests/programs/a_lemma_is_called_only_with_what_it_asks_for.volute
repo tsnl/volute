@@ -1,0 +1,4 @@
+import { laws }
+
+room (i: i32, n: i32) i32 := (laws.lt_le(i, n); n - i);
+main () i32 := room(3, 45);

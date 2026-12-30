@@ -1,9 +1,7 @@
-use std::mem;
-
 use tree_sitter::Node;
 
 use crate::core::{Builtin, Id, Term};
-use crate::eval::{evaluate, fields as field_types, read_back_each};
+use crate::eval::{Extent, evaluate, fields as field_types, read_back_each};
 use crate::known::{Group, Known};
 use crate::prove::Prover;
 use crate::report::Diagnostic;
@@ -25,25 +23,20 @@ pub struct Elaborator<'s> {
     pub groups: Vec<Vec<Id>>,
     pub scope: Scope<'s>,
     pub unknowns: Unknowns<'s>,
-    /// The definitions that search found for the one being elaborated, and where, which come before it.
-    pub used: Vec<(Id, Node<'s>)>,
-    /// These go through the tree of a definition, or of the facts that it asks for. They are `walk`'s.
-    pub define: Elaborate<'s>,
-    pub read_facts: Elaborate<'s>,
+    /// This goes through the tree of a definition. It is `walk`'s.
+    define: Define<'s>,
 }
 
-type Elaborate<'s> = fn(&mut Elaborator<'s>, Id) -> Result<(), Diagnostic>;
+type Define<'s> = fn(&mut Elaborator<'s>, Id) -> Result<(), Diagnostic>;
 
 impl<'s> Elaborator<'s> {
-    pub fn new(known: Known<'s>, define: Elaborate<'s>, read_facts: Elaborate<'s>) -> Self {
+    pub fn new(known: Known<'s>, define: Define<'s>) -> Self {
         Elaborator {
             known,
             groups: Vec::new(),
             scope: Scope::default(),
             unknowns: Unknowns::default(),
-            used: Vec::new(),
             define,
-            read_facts,
         }
     }
 
@@ -57,17 +50,12 @@ impl<'s> Elaborator<'s> {
         }
     }
 
-    pub fn reach_what_is_used(&mut self) -> Result<(), Diagnostic> {
-        let mut used = mem::take(&mut self.used).into_iter();
-        used.try_for_each(|(id, node)| self.reach(id, node))
-    }
-
     /// Makes one group of the open ones from `start` on. Only structs and enums, and functions that give values, may
-    /// reach themselves. And no fact that a function asks for may be about that function.
+    /// reach themselves. And no fact that a function asks for or gives may be about that function.
     fn join(&mut self, start: usize, node: Node) -> Result<(), Diagnostic> {
         let joined = self.known.open.drain(start..);
         let members: Vec<Id> = joined.flat_map(|group| group.members).collect();
-        let is_unread = |id| self.known.signature(id).is_some_and(|it| !it.is_whole);
+        let is_unread = |id| self.known.signature(id).is_some_and(|it| !it.is_whole());
         let needs_a_value = |id: &&Id| {
             let is_second_name = self.known.gives_a_type(**id) && self.known.data(**id).is_none();
             self.known.is_constant(**id) || is_second_name || is_unread(**id)
@@ -84,7 +72,9 @@ impl<'s> Elaborator<'s> {
 
     /// A value of the type that the function gives, under its parameters. Nothing is in scope yet.
     pub fn witness(&mut self, id: Id, signature: &Signature<'s>) -> Result<Term, Diagnostic> {
-        self.enter(signature);
+        for (parameter, stated) in &signature.parameters {
+            self.enter_parameter(parameter, stated);
+        }
         let result = self.value_of(&signature.result);
         let found = self.known.witness(&result, &mut self.scope, &[]);
         found.ok_or_else(|| self.known.may_be_empty(id, &result))
@@ -98,13 +88,6 @@ impl<'s> Elaborator<'s> {
 impl<'s> Elaborator<'s> {
     pub fn value_of(&self, ty: &Term) -> Value {
         evaluate(&self.known, ty, &|index| self.scope.variable(index))
-    }
-
-    /// Adds the parameters to a scope that is empty.
-    pub fn enter(&mut self, signature: &Signature<'s>) {
-        for (parameter, stated) in &signature.parameters {
-            self.enter_parameter(parameter, stated);
-        }
     }
 
     /// Search finds the instances that a function asks it for, and proofs start from the facts.
@@ -249,8 +232,6 @@ impl<'s> Elaborator<'s> {
     ) -> Result<Term, Diagnostic> {
         let mut search = Search::new(&self.known, &self.scope, &mut self.unknowns, node);
         let instance = find(&mut search)?;
-        let used = search.used.into_iter().map(|id| (id, node));
-        self.used.extend(used);
         self.with_proofs(node, instance)
     }
 
@@ -264,11 +245,12 @@ impl<'s> Elaborator<'s> {
         }
     }
 
-    /// The instance with the proof of each fact that an `impl` in it asks for.
+    /// The instance, once each `impl` in it is elaborated, with the proof of each fact that they ask for.
     fn with_proofs(&mut self, node: Node<'s>, instance: Term) -> Result<Term, Diagnostic> {
         let Term::Call(function, given) = instance else {
             return Ok(instance);
         };
+        self.reach(function.global(), node)?;
         let mut arguments = Vec::new();
         for argument in given {
             arguments.push(match argument {
@@ -280,28 +262,6 @@ impl<'s> Elaborator<'s> {
             });
         }
         Ok(Term::Call(function, arguments))
-    }
-
-    /// The proof of the fact that a definition asks for after these arguments. The fact may call what is not
-    /// elaborated yet.
-    fn proof(&mut self, node: Node<'s>, id: Id, arguments: &[Term]) -> Result<Term, Diagnostic> {
-        (self.read_facts)(self, id)?;
-        self.reach_what_is_used()?;
-        let signature = self.known.signature(id).unwrap();
-        let (fact, Term::Fact(test, _)) = &signature.parameters[arguments.len()] else {
-            unreachable!("a proof is of a fact")
-        };
-        let prover = |as_written, by_name| Prover {
-            known: &self.known,
-            scope: &self.scope,
-            unknowns: &self.unknowns,
-            as_written,
-            by_name,
-        };
-        let found = prover(true, true).proof(test, arguments);
-        let found = found.or_else(|_| prover(true, false).proof(test, arguments));
-        let found = found.or_else(|_| prover(false, false).proof(test, arguments));
-        found.map_err(|why| self.known.unproved(node, id, fact, &why))
     }
 
     /// A function that is named where one of type `ty` is asked for: the function that passes on what it takes.
@@ -332,13 +292,66 @@ impl<'s> Elaborator<'s> {
                 )),
             );
             let _ = inner.expect(node, Some(&ty), &own)?;
-            inner.used.push((id, node));
+            inner.reach(id, node)?;
             let given = |_: &mut Self, number| Ok(Term::Local(taken.len() - 1 - number));
             let call = inner.applied(node, id, &signature, &types, given)?;
             Ok((call, (**result).clone()))
         })?;
         let types = read_back_each(taken, self.scope.variables.len());
         Ok((Term::Lambda(types, Box::new(body)), ty))
+    }
+}
+
+//
+// Facts: what a lemma's call says, and the proofs that no one wrote
+//
+
+impl<'s> Elaborator<'s> {
+    /// The value of a type that stands here. A fact stays as it is written: only `prove` works one out.
+    pub fn stated(&self, node: Node<'s>, ty: &Term) -> Result<Value, Diagnostic> {
+        match ty {
+            Term::Fact(..) => self.said(node, ty, &self.scope.all()),
+            ty => Ok(self.value_of(ty)),
+        }
+    }
+
+    /// What a fact that is under a variable for each of these says of them, as that of a lemma does where it is called.
+    pub fn said(&self, node: Node<'s>, fact: &Term, given: &[Term]) -> Result<Value, Diagnostic> {
+        let test = self.prover(Extent::AsWritten).stated(fact, given);
+        let too_much = "which says too much, with the proofs in it: name the value that it is about in a step before";
+        let test = test.ok_or_else(|| self.known.unshown(node, too_much))?;
+        Ok(Value::Holds(Box::new(test)))
+    }
+
+    /// The proof of a fact, from what is known here.
+    pub fn search(&self, node: Node<'s>, goal: &Value) -> Result<Typed, Diagnostic> {
+        let found = self.prove(&self.scope.read_back(goal), &self.scope.all());
+        let found = found.map_err(|why| self.known.unshown(node, &why))?;
+        Ok((found, goal.clone()))
+    }
+
+    /// The proof of the fact that a definition asks for after these arguments.
+    fn proof(&self, node: Node<'s>, id: Id, arguments: &[Term]) -> Result<Term, Diagnostic> {
+        let signature = self.known.signature(id).unwrap();
+        let (parameter, fact) = &signature.parameters[arguments.len()];
+        let found = self.prove(fact, arguments);
+        found.map_err(|why| self.known.unproved(node, id, parameter, &why))
+    }
+
+    /// Looks for a test in the same words first, since there may be more to it than can be worked out.
+    fn prove(&self, fact: &Term, arguments: &[Term]) -> Result<Term, String> {
+        let proof = |extent| self.prover(extent).proof(fact, arguments);
+        let found = proof(Extent::ByName).or_else(|_| proof(Extent::SameWords));
+        found.or_else(|_| proof(Extent::All))
+    }
+
+    fn prover(&self, extent: Extent) -> Prover<'_, 's> {
+        Prover {
+            known: &self.known,
+            scope: &self.scope,
+            unknowns: &self.unknowns,
+            extent,
+        }
     }
 }
 

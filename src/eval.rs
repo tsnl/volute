@@ -21,7 +21,7 @@ pub fn evaluate(
         definitions,
         steps: None,
         keeps_proofs: false,
-        as_written: false,
+        extent: Extent::All,
     };
     evaluation.value(ty, variable)
 }
@@ -66,6 +66,7 @@ pub fn read_back_where(value: &Value, depth: usize, bound: &[(usize, Value)]) ->
             number: *number,
             depth,
         },
+        Value::Holds(test) => Term::Fact(boxed(test), true),
         Value::Fact => Term::Proof(Proof {
             theorem: "",
             arguments: Vec::new(),
@@ -167,18 +168,29 @@ pub struct Evaluation<'d, D> {
     /// How many are left, for a statement. Where there is no count, values that run are not worked out.
     steps: Option<Cell<usize>>,
     keeps_proofs: bool,
-    /// Then no function but an `impl`'s is looked into, and no `match` taken apart, however little is left to do.
-    as_written: bool,
+    pub extent: Extent,
+}
+
+/// How far a statement is worked out, each further than the one before.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+pub enum Extent {
+    /// Not at all, and a name stands for itself, unless it is that of a test.
+    AsWritten,
+    /// No function but an `impl`'s is looked into, and no `match` taken apart, however little is left to do.
+    ByName,
+    /// The same, but that a name gives way to what it is bound to.
+    SameWords,
+    All,
 }
 
 impl<'d, D: Definitions> Evaluation<'d, D> {
     /// Proofs are only kept in what is sent to the kernel, since they may be large and no statement differs by one.
-    pub fn of_a_statement(definitions: &'d D, keeps_proofs: bool, as_written: bool) -> Self {
+    pub fn of_a_statement(definitions: &'d D, keeps_proofs: bool, extent: Extent) -> Self {
         Evaluation {
             definitions,
             steps: Some(Cell::new(STEPS)),
             keeps_proofs,
-            as_written,
+            extent,
         }
     }
 
@@ -194,6 +206,8 @@ impl<'d, D: Definitions> Evaluation<'d, D> {
         if self.is_spent() {
             return Value::Unit;
         }
+        let [is_as_written, is_whole] =
+            [Extent::AsWritten, Extent::All].map(|it| it == self.extent);
         let boxed = |term: &Term| Box::new(self.value(term, variable));
         let each = |terms: &[Term]| terms.iter().map(|it| self.value(it, variable)).collect();
         let under = |inner: &[Value], term: &Term| {
@@ -239,13 +253,14 @@ impl<'d, D: Definitions> Evaluation<'d, D> {
                 },
                 function => self.apply(function.global(), each(given)),
             },
+            Term::Fact(test, _) if self.keeps_proofs => Value::Holds(boxed(test)),
             Term::Fact(..) => Value::Fact,
             Term::Proof(Proof { theorem, arguments }) if self.keeps_proofs => {
                 Value::Proof(theorem, each(arguments))
             }
             Term::Proof(Proof { arguments, .. }) => {
                 // The kernel compares two proofs by what they say, so that is gone through too.
-                if self.steps.is_some() && !self.as_written {
+                if self.steps.is_some() && is_whole {
                     let _: Vec<Value> = each(arguments);
                 }
                 Value::Fact
@@ -259,7 +274,7 @@ impl<'d, D: Definitions> Evaluation<'d, D> {
                 Value::Make(self.value(of, variable).into(), *case, each(fields).into())
             }
             Term::Field(of, subject, number) => match *boxed(subject) {
-                Value::Make(_, _, fields) => fields[*number].clone(),
+                Value::Make(_, _, fields) if !is_as_written => fields[*number].clone(),
                 subject => Value::Field(boxed(of), Box::new(subject), *number),
             },
             Term::Match {
@@ -271,11 +286,11 @@ impl<'d, D: Definitions> Evaluation<'d, D> {
             } => {
                 let subject = self.value(subject, variable);
                 let (case, bound): (usize, Rc<[Value]>) = match &subject {
-                    Value::Bool(value) if !self.as_written => {
+                    Value::Bool(value) if is_whole => {
                         let fact = Value::Proof(BY_EVALUATION, vec![subject.clone()]);
                         (*value as usize, [fact].into())
                     }
-                    Value::Make(_, case, fields) if !self.as_written => (*case, fields.clone()),
+                    Value::Make(_, case, fields) if is_whole => (*case, fields.clone()),
                     _ => {
                         let arms = arms.iter().enumerate();
                         let arms = arms.map(|(case, body)| {
@@ -330,6 +345,7 @@ impl<'d, D: Definitions> Evaluation<'d, D> {
         }
         match self.definitions.what(id) {
             What::Data { .. } => Value::Data(id, given),
+            _ if self.extent == Extent::AsWritten => call(given),
             // A recursor waits for the case.
             What::Value {
                 recursion: Some(Recursion::OnAPart(place)),
@@ -340,7 +356,7 @@ impl<'d, D: Definitions> Evaluation<'d, D> {
                     Term::Make(of, ..) if self.definitions.is_class(of.global()) => {
                         Value::Instance(id, given)
                     }
-                    _ if self.as_written => call(given),
+                    _ if self.extent != Extent::All => call(given),
                     body => self.value(body, &bound(&given)),
                 },
                 constant => self.value(constant, &bound(&[])),
@@ -485,6 +501,7 @@ pub fn written(definitions: &impl Definitions, value: &Value) -> String {
             },
         },
         Value::Unit => "()".to_string(),
+        Value::Holds(_) => "a fact".to_string(),
         _ => "_".to_string(),
     }
 }

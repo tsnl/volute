@@ -1,0 +1,2 @@
+tests/programs/what_a_lemma_asks_for_is_no_proof_of_what_it_says.volute:1:27: error[may-be-empty]: nothing says that `claim` ends, so it proves nothing
+build exit 1

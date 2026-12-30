@@ -1,0 +1,3 @@
+# Nothing uses what the call gives, so to the kernel the statement is `1 < 2`, and the function makes no call of itself.
+half (is_even: bool, n: i32) i32 := if (is_even) n / 2 else (small: (m := half(is_even, n); 1 < 2) := (); n);
+main () i32 := half(true, 84);

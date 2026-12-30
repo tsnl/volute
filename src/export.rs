@@ -277,6 +277,7 @@ impl Export {
 
     fn level(&mut self, level: Level) -> u64 {
         let node = match level {
+            Level::Zero => return 0,
             Level::One => json!({"succ": 0}),
             Level::Parameter => json!({"param": self.name(LEVEL_PARAMETER)}),
         };

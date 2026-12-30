@@ -1,0 +1,2 @@
+within (i: i32, n: i32) {_: i < n} (i < n) := 5;
+main () i32 := 0;

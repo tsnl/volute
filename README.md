@@ -12,7 +12,7 @@ is pure: it gives equal results for equal arguments.
 Volute is being rewritten from scratch in Rust. The compiler handles that
 program, arithmetic on `i32` and `bool`, `if`, blocks, constants, functions,
 structs, enums, `match`, types and functions that take types, typeclasses,
-facts, modules, and types that hold themselves so far.
+facts, lemmas, modules, and types that hold themselves so far.
 Nothing can be done with a text yet but print it and pass it on:
 
 ```volute
@@ -63,6 +63,20 @@ that `i >= n` came out false. Without the `if` the program does not compile:
 ```volute
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 room (i: i32, n: i32) i32 := if (i >= n) 0 else below(i, n);
+main () i32 := room(3, 45);
+```
+
+Where the compiler finds no proof by itself, a program can help. A lemma is a
+function that gives a fact. It is never run, and a call of it makes known what
+it says. `laws` is a module of the library, with four lemmas about the order of
+numbers:
+
+```volute
+import { laws }
+
+within (i: i32, n: i32) {_: i < n} (i <= n) := laws.lt_le(i, n);
+at_most (i: i32, n: i32) {_: i <= n} i32 := n - i;
+room (i: i32, n: i32) i32 := if (i < n) (within(i, n); at_most(i, n)) else 0;
 main () i32 := room(3, 45);
 ```
 

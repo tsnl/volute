@@ -4,7 +4,7 @@ use std::mem;
 use tree_sitter::Node;
 
 use crate::core::{Builtin, Case, Definition, Definitions, Field, Id, Recursion, Term, What};
-use crate::eval::{bound, evaluate, read_back_each};
+use crate::eval::{evaluate, read_back_each};
 use crate::fill::Elaborator;
 use crate::known::{Binding, Group, builtin_type, function_type};
 use crate::primitives::PRIMITIVES;
@@ -23,7 +23,6 @@ use crate::value::Value;
 impl<'s> Elaborator<'s> {
     /// A group is complete when its first member is.
     pub fn define(&mut self, id: Id) -> Result<(), Diagnostic> {
-        self.read_facts(id)?;
         self.known.open.push(Group {
             members: vec![id],
             reaches_itself: false,
@@ -46,41 +45,6 @@ impl<'s> Elaborator<'s> {
         });
     }
 
-    /// The facts that a function or an `impl` asks for, once its signature is needed whole. A definition that they reach
-    /// may not reach this one, since its type is not known until they are.
-    pub fn read_facts(&mut self, id: Id) -> Result<(), Diagnostic> {
-        let signature = self.known.signature(id);
-        let Some(mut signature) = signature.filter(|it| !it.is_whole).cloned() else {
-            return Ok(());
-        };
-        let is_member = |group: &&Group| group.members.contains(&id);
-        if let Some(group) = self.known.open.iter().find(is_member) {
-            let name = field(self.known.binding(id), "name");
-            let members = group.members.clone();
-            return self.apart(id, |inner| Err(inner.known.cycle(name, id, &members)));
-        }
-        self.known.open.push(Group {
-            members: vec![id],
-            reaches_itself: false,
-        });
-        let parameters = mem::take(&mut signature.parameters);
-        signature.parameters = self.apart(id, |inner| {
-            let read = parameters.into_iter().map(|(parameter, stated)| {
-                let stated = match stated {
-                    Term::Fact(..) => inner.fact(parameter.ty)?,
-                    stated => stated,
-                };
-                inner.enter_parameter(&parameter, &stated);
-                Ok((parameter, stated))
-            });
-            read.collect()
-        })?;
-        signature.is_whole = true;
-        self.known.signatures[id.0] = Some(signature);
-        self.known.open.pop();
-        Ok(())
-    }
-
     /// Elaborates what is a definition's, in its own file and with nothing in scope.
     fn apart<T>(
         &mut self,
@@ -88,18 +52,16 @@ impl<'s> Elaborator<'s> {
         elaborate: impl FnOnce(&mut Self) -> Result<T, Diagnostic>,
     ) -> Result<T, Diagnostic> {
         let outer_scope = mem::take(&mut self.scope);
-        let outer_used = mem::take(&mut self.used);
         let outer_source = mem::replace(&mut self.known.source, self.known.bindings[id.0].source);
         let elaborated = elaborate(self)?;
         self.known.source = outer_source;
         self.scope = outer_scope;
-        self.used = outer_used;
         Ok(elaborated)
     }
 
     fn what(&mut self, id: Id) -> Result<What, Diagnostic> {
         let is_extern = self.known.value(id).kind() == kind::EXTERN;
-        let signature = self.known.signature(id).cloned();
+        let signature = self.whole_signature(id)?;
         match (self.known.data(id), signature) {
             (Some(node), signature) => self.data(id, node, signature),
             (None, Some(signature)) if is_extern => self.supplied(id, signature),
@@ -107,6 +69,26 @@ impl<'s> Elaborator<'s> {
             (None, Some(signature)) => self.function(id, signature),
             (None, None) => self.constant(id),
         }
+    }
+
+    /// Leaves the parameters in scope. The facts that a function or an `impl` asks for, and the one that a lemma gives, are
+    /// read here. What they reach may not reach this definition, since its type is not known before.
+    fn whole_signature(&mut self, id: Id) -> Result<Option<Signature<'s>>, Diagnostic> {
+        let Some(mut signature) = self.known.signature(id).cloned() else {
+            return Ok(None);
+        };
+        for (parameter, stated) in &mut signature.parameters {
+            if let Term::Fact(..) = stated {
+                *stated = self.fact(parameter.ty)?;
+            }
+            self.enter_parameter(parameter, stated);
+        }
+        if let Term::Fact(..) = signature.result {
+            let function = function_type(self.known.binding(id)).unwrap();
+            signature.result = self.fact(field(function, "result"))?;
+        }
+        self.known.signatures[id.0] = Some(signature.clone());
+        Ok(Some(signature))
     }
 
     fn complete(&mut self, group: Group) -> Result<(), Diagnostic> {
@@ -145,8 +127,7 @@ impl<'s> Elaborator<'s> {
 
     fn function(&mut self, id: Id, signature: Signature<'s>) -> Result<What, Diagnostic> {
         let body = field(self.known.value(id), "body");
-        self.enter(&signature);
-        let result = self.value_of(&signature.result);
+        let result = self.stated(body, &signature.result)?;
         let form = signature.form();
         let (body, _) = self.whole(|inner| inner.elaborate(body, Some(&result), form))?;
         Ok(What::Value {
@@ -159,7 +140,6 @@ impl<'s> Elaborator<'s> {
     /// An `impl` is where an instance is made. One that only names another is that one.
     fn instance_of(&mut self, id: Id, signature: Signature<'s>) -> Result<What, Diagnostic> {
         let value = self.known.value(id);
-        self.enter(&signature);
         let class = self.value_of(&signature.result);
         let (made, _) = self.whole(|inner| match value.kind() {
             kind::RECORD | kind::CONSTRUCTION => {
@@ -231,11 +211,20 @@ impl<'s> Elaborator<'s> {
         })
     }
 
-    /// The value of `name := value;` or `name: Type := value;`, at the top of a file or in a block.
+    /// The value of `name := value;` or `name: Type := value;`, at the top of a file or in a block. The type may be a
+    /// fact, and the value is then its proof.
     fn bound_value(&mut self, binding: Node<'s>) -> Result<Typed, Diagnostic> {
-        let stated = binding.child_by_field_name("type");
-        let stated = stated.map(|ty| self.type_of_value(ty)).transpose()?;
-        self.term(field(binding, "value"), stated.as_ref())
+        let value = field(binding, "value");
+        let stated = match binding.child_by_field_name("type") {
+            Some(ty) if self.known.says_a_type(ty, &self.scope) => Some(self.type_of_value(ty)?),
+            Some(ty) => {
+                self.has_no_effect(value, "proof")?;
+                let fact = self.fact(ty)?;
+                Some(self.stated(ty, &fact)?)
+            }
+            None => None,
+        };
+        self.term(value, stated.as_ref())
     }
 
     /// The value of a definition, with nothing left out of it.
@@ -244,7 +233,6 @@ impl<'s> Elaborator<'s> {
         elaborate: impl FnOnce(&mut Self) -> Result<Typed, Diagnostic>,
     ) -> Result<Typed, Diagnostic> {
         let (mut term, ty) = self.settled(|inner| inner.under([], elaborate))?;
-        self.reach_what_is_used()?;
         self.unknowns.fill(&mut term);
         Ok((term, ty))
     }
@@ -277,7 +265,7 @@ impl<'s> Elaborator<'s> {
         Ok(Term::Fact(Box::new(test), true))
     }
 
-    fn has_no_effect(&self, node: Node<'s>, what: &str) -> Result<(), Diagnostic> {
+    pub fn has_no_effect(&self, node: Node<'s>, what: &str) -> Result<(), Diagnostic> {
         if self.known.has_step(node) || self.names_a_handler(node) {
             let message = format!("a {what} mentions no handler and no call that needs one");
             return Err(self.known.source.report("effect-in-type", node, message));
@@ -318,8 +306,17 @@ impl<'s> Elaborator<'s> {
         form: Form,
     ) -> Result<Typed, Diagnostic> {
         match form {
-            Form::Value => self.term(node, expected),
+            Form::Value => self.ending(node, expected),
             Form::Run => self.run(node, expected),
+        }
+    }
+
+    /// What an arm or a block ends in. The fact that this shows is stated outside of them, since a lemma's call may say
+    /// something of a variable of their own.
+    fn ending(&mut self, node: Node<'s>, expected: Option<&Value>) -> Result<Typed, Diagnostic> {
+        match (expected, self.term(node, expected)?) {
+            (None, (_, Value::Holds(_))) => Err(self.known.unstated(node)),
+            (_, ending) => Ok(ending),
         }
     }
 
@@ -332,7 +329,7 @@ impl<'s> Elaborator<'s> {
             if inner.known.is_step(node) {
                 return inner.call(node, expected);
             }
-            let (value, ty) = inner.term(node, expected)?;
+            let (value, ty) = inner.ending(node, expected)?;
             Ok((inner.give(Form::Run, value, &ty), ty))
         })?;
         Ok((run.0, self.expect(node, expected, &run.1)?))
@@ -356,9 +353,12 @@ impl<'s> Elaborator<'s> {
     /// there.
     fn term(&mut self, node: Node<'s>, expected: Option<&Value>) -> Result<Typed, Diagnostic> {
         let node = unparenthesised(node);
+        if let Some(goal @ Value::Holds(_)) = expected {
+            return self.show(node, goal);
+        }
         let is_known_there = self.is_known_there(node, expected);
         let (term, ty) = match node.kind() {
-            // It says a fact, and only an inferred pack asks for one yet.
+            // It says a fact, which no value has in it yet.
             kind::UNARY | kind::BINARY if expected == Some(&Value::Type) => {
                 return Err(self.known.source.not_yet(node));
             }
@@ -408,6 +408,22 @@ impl<'s> Elaborator<'s> {
         Ok((term, self.expect(node, expected, &ty)?))
     }
 
+    /// The proof of a fact. What stands there may show another: that is then known, and search goes on from it.
+    fn show(&mut self, node: Node<'s>, goal: &Value) -> Result<Typed, Diagnostic> {
+        self.under([], |inner| match node.kind() {
+            kind::IF | kind::BLOCK => inner.binding_form(node, Some(goal), Form::Value),
+            kind::MATCH => Err(inner.known.source.not_yet(node)),
+            _ => {
+                let given = inner.infer(node)?;
+                if !matches!(given.1, Value::Holds(_)) {
+                    return Err(inner.known.mismatch(node, goal));
+                }
+                let _ = inner.scope.bind(None, Form::Value, given);
+                inner.search(node, goal)
+            }
+        })
+    }
+
     fn binding_form(
         &mut self,
         node: Node<'s>,
@@ -455,7 +471,7 @@ impl<'s> Elaborator<'s> {
                 let message = format!("`{name}` is a handler, which is handed on unwritten");
                 return Err(self.known.source.report("type-mismatch", node, message));
             }
-            Some((_, Value::Fact)) => {
+            Some((_, Value::Fact | Value::Holds(_))) => {
                 let message = format!(
                     "`{name}` is a fact, which proofs use without its name, and not a value"
                 );
@@ -490,7 +506,7 @@ impl<'s> Elaborator<'s> {
                 let What::Value { ty, .. } = self.known.what(id) else {
                     unreachable!("a constant is a value")
                 };
-                Ok((Term::Global(id), evaluate(&self.known, ty, &bound(&[]))))
+                Ok((Term::Global(id), self.stated(node, ty)?))
             }
             (None, Some(builtin)) => Ok((Term::Builtin(builtin), Value::Type)),
             (None, None) => Err(self.known.unknown_name(path)),
@@ -573,9 +589,10 @@ impl<'s> Elaborator<'s> {
                 }
             }
         }
-        match node.child_by_field_name("result") {
-            Some(result) => self.elaborate(result, expected, form),
-            None => {
+        match (node.child_by_field_name("result"), expected) {
+            (Some(result), _) => self.elaborate(result, expected, form),
+            (None, Some(goal @ Value::Holds(_))) => self.search(node, goal),
+            (None, _) => {
                 let unit = Value::Builtin(Builtin::Unit);
                 Ok((self.give(form, Term::Unit, &unit), unit))
             }
@@ -645,7 +662,14 @@ impl<'s> Elaborator<'s> {
         let mut given = self.given(&written, false)?;
         self.reach(id, function)?;
         let given = |inner: &mut Self, number| inner.placed(node, given.remove(&number).unwrap());
-        Ok((self.applied(node, id, &signature, &types, given)?, result))
+        let called = self.applied(node, id, &signature, &types, given)?;
+        let result = match (result, &called) {
+            (Value::Fact, Term::Call(_, given)) => {
+                self.said(node, &self.known.signature(id).unwrap().result, given)?
+            }
+            (result, _) => result,
+        };
+        Ok((called, result))
     }
 
     /// `a.area(it)`, a call of a function that an instance holds.
@@ -819,7 +843,6 @@ impl<'s> Elaborator<'s> {
         signature: Option<Signature<'s>>,
     ) -> Result<What, Diagnostic> {
         let parameters = signature.as_ref().map_or(vec![], Signature::taken);
-        signature.iter().for_each(|it| self.enter(it));
         let binding = self.known.binding(id);
         if let Some(stated) = binding.child_by_field_name("type") {
             return Err(self.known.source.not_yet(stated));

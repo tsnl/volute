@@ -1,0 +1,2 @@
+tests/programs/a_lemma_by_the_cases_of_an_enum_waits.volute:2:30: error[not-yet]: the compiler does not handle this `match_expr` yet
+build exit 1

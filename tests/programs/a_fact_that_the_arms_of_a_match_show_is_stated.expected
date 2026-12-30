@@ -1,0 +1,2 @@
+tests/programs/a_fact_that_the_arms_of_a_match_show_is_stated.volute:5:39: error[cannot-infer]: nothing states the fact that the arm or block with `same(by)` shows
+build exit 1

@@ -73,7 +73,7 @@ impl<D: Definitions> Uses<'_, D> {
     }
 
     /// A term that gives what the one around it gives: what follows a binding, or an arm. Proofs are left out, since they
-    /// only repeat calls that the body makes.
+    /// only repeat calls that the body makes, or that it states something of.
     fn visit_in_place(&mut self, term: &Term) {
         match unboxed(self.definitions, term) {
             Term::Call(function, given) => {
@@ -85,8 +85,9 @@ impl<D: Definitions> Uses<'_, D> {
                 }
             }
             Term::Make(_, _, fields) => fields.iter().for_each(|it| self.visit(it)),
-            Term::Field(_, subject, _) => self.visit(subject),
-            Term::Let { value, body, .. } => {
+            Term::Field(_, part, _) | Term::Fact(part, _) => self.visit(part),
+            Term::Let { ty, value, body } => {
+                self.visit(ty);
                 self.visit(value);
                 self.visit_under(1, self.is(value), body);
             }
@@ -98,8 +99,9 @@ impl<D: Definitions> Uses<'_, D> {
                 ..
             } => {
                 self.visit(subject);
+                let is_bool = matches!(**of, Term::Builtin(_));
                 let bound = match self.is(subject) {
-                    Is::Parameter(place) if self.is_returned => {
+                    Is::Parameter(place) if self.is_returned && !is_bool => {
                         self.matched.push(place);
                         Is::PartOf(place)
                     }

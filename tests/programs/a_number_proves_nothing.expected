@@ -1,0 +1,2 @@
+tests/programs/a_number_proves_nothing.volute:1:47: error[type-mismatch]: `5` shows no fact, and one is to be shown here
+build exit 1

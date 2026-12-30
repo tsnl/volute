@@ -286,6 +286,47 @@ fn refuses_the_proof_of_one_fact_as_that_of_another() {
 }
 
 #[test]
+fn refuses_a_lemma_at_another_statement_than_its_proofs() {
+    let export = export_of(
+        "import { laws }
+        strict (i: i32, n: i32) {_: i < n} (i < n) := ();
+        at_most (i: i32, n: i32) {_: i < n} (i <= n) := laws.lt_le(i, n);
+        main () i32 := 0;",
+    );
+    assert_eq!(kernel::check(&export), Ok(()));
+    let tampered = with_the_statement_of(&export, "user.strict", "user.at_most");
+    assert_eq!(kernel::check(&tampered), refused("user.at_most"));
+}
+
+#[test]
+fn refuses_a_law_at_another_statement_than_the_bases() {
+    let export = export_of("import { laws } main () i32 := 0;");
+    let tampered = with_the_statement_of(&export, "user/laws.le_le_le", "user/laws.lt_le_lt");
+    assert_eq!(kernel::check(&tampered), refused("user/laws.lt_le_lt"));
+}
+
+/// The compiler finds that each of these is `true`. Were that all that the kernel is told, it would believe a compiler that
+/// adds wrong, or reads the wrong field.
+#[test]
+fn works_out_what_a_program_states_by_itself() {
+    let sum = "sum: (1234 + 1 == 1235) := (); main () i32 := 0;";
+    let step = "main () i32 := (sum: (1234 + 1 == 1235) := (); 0);";
+    let field = "Pair := {x: i32, y: i32};
+        main () i32 := (y: (Pair {x := 1, y := 2}.y == 2) := (); 0);";
+    let (number, other) = ("\"1235\"", "\"1236\"");
+    for (program, said, tampered, name) in [
+        (sum, number, other, "user.sum"),
+        (step, number, other, "user.main"),
+        (field, "\"idx\":1", "\"idx\":0", "user.main"),
+    ] {
+        let export = export_of(program);
+        assert_eq!(kernel::check(&export), Ok(()));
+        let tampered = export.replace(said, tampered);
+        assert_eq!(kernel::check(&tampered), refused(name));
+    }
+}
+
+#[test]
 fn refuses_each_lemma_of_comparisons_in_the_place_of_the_other() {
     let export = export_of(&format!(
         "{BELOW} up_to (i: i32, n: i32) {{_: i <= n}} i32 := n - i;
@@ -401,6 +442,18 @@ fn with_two_arguments_of_main_swapped(export: &str, first: usize, second: usize)
     let argument = lines[first]["app"]["arg"].take();
     lines[first]["app"]["arg"] = lines[second]["app"]["arg"].take();
     lines[second]["app"]["arg"] = argument;
+    written(&lines)
+}
+
+/// The later of the two theorems says what the earlier one does.
+fn with_the_statement_of(export: &str, earlier: &str, later: &str) -> String {
+    let mut lines = parsed(export);
+    let [earlier, later] = [earlier, later].map(|name| {
+        let name = name_in(&lines, name);
+        let is_its = |line: &Value| line["thm"]["name"] == name;
+        lines.iter().position(is_its).unwrap()
+    });
+    lines[later]["thm"]["type"] = lines[earlier]["thm"]["type"].clone();
     written(&lines)
 }
 

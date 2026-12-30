@@ -1,0 +1,4 @@
+two_and_two: (2 + 2 == 4) := ();
+again (i: i32, n: i32) {_: i < n and i != 7} (i < n) := ();
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+main () i32 := (a := 3; small: (a < 45) := (); again(a, 45); below(a, 45));

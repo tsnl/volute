@@ -1,0 +1,2 @@
+tests/programs/a_lemma_that_may_not_end_proves_nothing.volute:1:13: error[may-be-empty]: nothing says that `nonsense` ends, so it proves nothing
+build exit 1

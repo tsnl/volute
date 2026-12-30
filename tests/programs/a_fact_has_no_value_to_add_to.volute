@@ -1,0 +1,2 @@
+within (i: i32, n: i32) {_: i < n} (i < n) := ();
+main () i32 := (x := within(1, 2); x + 1);

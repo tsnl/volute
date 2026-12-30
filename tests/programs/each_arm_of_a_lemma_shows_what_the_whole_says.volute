@@ -1,0 +1,7 @@
+import { laws }
+
+# If `a < a` is true a law says the rest, and if it is false that says it.
+at_most_itself (a: i32) (a <= a) := if (a < a) laws.lt_le(a, a) else ();
+at_most (i: i32, n: i32) {_: i <= n} i32 := n - i;
+none (a: i32) i32 := (at_most_itself(a); at_most(a, a));
+main () i32 := none(3) + 42;

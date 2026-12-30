@@ -76,6 +76,12 @@ primitives! {
     "bool.eq"  "==" = "Volute.bool.eq", |a, b| (a == b).into() => Inline(&[Instr::I32Eq]);
     "bool.not" "!"  = "Bool.not",       |a, _| (a == 0).into() => Inline(&[Instr::I32Eqz]);
 
+    // Theorems, which are not run.
+    "i32.le_of_lt" = "Volute.i32.le_of_lt" => Inline(&[]);
+    "i32.le_trans" = "Volute.i32.le_trans" => Inline(&[]);
+    "i32.lt_of_lt_of_le" = "Volute.i32.lt_of_lt_of_le" => Inline(&[]);
+    "i32.lt_of_le_of_lt" = "Volute.i32.lt_of_le_of_lt" => Inline(&[]);
+
     "arc.new" = "Volute.arc.new" => Code::Box;
     "arc.get" = "Volute.arc.get" => Code::Unbox;
 }

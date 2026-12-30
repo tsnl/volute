@@ -81,8 +81,9 @@ given.
 
 [src/primitives.rs](src/primitives.rs) is the table of what no program can define. Each row says one operation three
 times: as a constant of the kernel's, as instructions, and as what `evaluate` makes of two numbers. The two rows that
-make a box and read one have no third form: to `evaluate` a box is what it holds. Only
-[prelude.volute](prelude.volute) and the library name a row, in an `extern` from `"volute"`, which also says its type.
+make a box and read one have no third form: to `evaluate` a box is what it holds. Four more are theorems, for which
+there is nothing to run. Only [prelude.volute](prelude.volute) and the library name a row, in an `extern` from
+`"volute"`, which also says its type.
 
 ## 4. Filling in what was left out
 
@@ -212,21 +213,63 @@ is called propositions as types (Howard, "The formulae-as-types notion of constr
 function with one more parameter, and that no call of `below` is made without a proof that `i < n`. When the program
 runs nothing is left of a proof: it has no leaves, and adds no copy.
 
-No one writes the proof. The compiler looks for one at the call:
+At a call of `below` no one writes the proof. The compiler looks for one:
 
 1. It evaluates the statement, with what the call is given for `i` and `n`. If that gives `true`, evaluation is the
    proof. `below(3, 45)` needs nothing more.
 2. Otherwise it goes through what is known at the call, the nearest first. Those are the facts that the calling
-   function asks for itself, and each test that the call is in an arm of. A test is taken apart. If `a and b` is true
-   both sides are, and if `a or b` is false neither side is true. If `!a` is true `a` is false. If `n <= i` is false,
-   `i < n` is true, which is the proof in `room`, and a goal `!(n <= i)` is proved where `i < n` is true. In an arm
-   that is never taken, as that of `if (false and i < n)`, there is a proof of anything.
+   function asks for itself, each test that the call is in an arm of, and what the lemmas called in front of it say (see
+   below). A test is taken apart. If `a and b` is true both sides are, and if `a or b` is false neither side is true. If
+   `!a` is true `a` is false. If `n <= i` is false, `i < n` is true, which is the proof in `room`, and a goal
+   `!(n <= i)` is proved where `i < n` is true. In an arm that is never taken, as that of `if (false and i < n)`, there
+   is a proof of anything.
 3. Otherwise the call is the error `unproved-fact`, which says what was asked for and what is known.
 
 Search does nothing else. It has no arithmetic: `i + 1 < n` is not found where `1 + i < n` is known, nor `a < c` where
-`a < b` and `b < c` are. Nor does it put a goal `a and b` together from its sides, so a function asks for two facts
-instead, as `{_: a, _: b}`. And `a and b and c` is made as `a and (b and c)`: it gives `b and c`, but not `a and b`,
-which takes parentheses. What it cannot find, a program can test with an `if`.
+`a < b` and `b < c` are, nor even `a == a`. Nor does it put a goal `a and b` together from its sides, so a function asks
+for two facts instead, as `{_: a, _: b}`. And `a and b and c` is made as `a and (b and c)`: it gives `b and c`, but not
+`a and b`, which takes parentheses. Nor does it show `a or b` by one side, or put what it knows into a goal: with
+`min (a: i32, b: i32) i32 := if (a < b) a else b;` it does not find `min(a, b) == a` where `a < b` is known. What it
+cannot find, a program can test with an `if`, or prove where lemmas lead to it.
+
+```volute
+import { laws }
+
+within (i: i32, n: i32) {_: i < n} (i <= n) := laws.lt_le(i, n);
+at_most (i: i32, n: i32) {_: i <= n} i32 := n - i;
+space (i: i32, n: i32) i32 := if (i < n) (within(i, n); at_most(i, n)) else 0;
+```
+
+`within` is a *lemma*, a function that gives a fact. Its type says what is true, and its body shows why. It takes any
+`i` and any `n`, so what it gives is so for all of them, and it takes a proof that `i < n`. So its type says: for every
+`i` and `n`, if `i < n` then `i <= n`. This is the other half of propositions as types. A function from values to proofs
+is a "for every" (Martin-Löf, "An intuitionistic theory of types", 1972), and one from proofs to proofs is an "if". So a
+theorem is a function here, and one that is never run: a call of it is there to make known what it says, from there to
+the end of the block. That is how search finds `i <= n` for `at_most` in `space`. (Dafny calls lemmas in the same way:
+Leino, "Automating induction with an SMT solver", 2012.)
+
+The body of a lemma is made of what every body is made of:
+
+- A call of another lemma makes known what that one says.
+- `small: (a < b) := ();` states a fact in between, which is then known too. Outside `{...}` a statement with an
+  operator takes parentheses.
+- `()`, a block that says nothing more, stands for "the rest follows": search finds the proof from what is known there.
+- An `if` shows the whole in each of its arms, which know how the test came out. So `a <= a` has the proof
+  `if (a < a) laws.lt_le(a, a) else ()`: that `a < a` is false says as much.
+
+So a proof is never used by its name. A program says which facts to use, and search finds the proof in them. All of
+this may stand in any other function too, in front of the call that needs the fact. An `if`, or a block inside another,
+has to be told what it is to show, as in `small: (a < b) := if (..) .. else ..;`: what its parts show by themselves may
+be about variables that end with them.
+
+No program can look into an `i32`, so what the order of numbers is comes from the base.
+[library/laws.volute](library/laws.volute) names four theorems of it, each by what it asks for and then by what it
+gives: `lt_le`, `le_le_le`, `lt_le_lt` and `le_lt_lt`. So `laws.lt_le_lt(a, b, c)` makes `a < c` known where `a < b`
+and `b <= c` are.
+
+A `match` proves nothing yet, and nor does a lemma that calls itself, which is the error `may-be-empty`. For a function
+that is not known to end the kernel is shown one of the same type that does (stop 7), and for a lemma that one would be
+a proof of what it says.
 
 Two statements are one when they evaluate to the same term. For this `evaluate` runs values too, and not only types.
 What it does not know stays in the term: `x + 1` waits for `x`, and a `match` on an unknown value is kept with each of
@@ -242,27 +285,34 @@ that reaches itself, by its name or through another, stays as it is, and `unprov
 never finds more than the kernel does.
 
 The work for one statement has a limit, `STEPS`, and a goal that needs more is not proved. But often the test in front
-of a call says in the same words what the call asks for. So the two are first compared as they are written: an operator
-gives way to what its `impl` holds, but no other function is looked into and no `match` taken apart, so it does not
-matter how long that would take. At first a name is one of those words. If that finds nothing, it gives way to what it
-is bound to, and the text can then be more than the limit, where each of many locals names the one before it twice.
-[tests/facts.rs](tests/facts.rs) shows that the kernel can do as much as `STEPS` allows, and that each row of
-`primitives` gives the number that the kernel computes.
+of a call says in the same words what the call asks for. So the two are compared by their words first: an operator gives
+way to what its `impl` holds, but no other function is looked into and no `match` taken apart, so it does not matter how
+long that would take. At first a name is one of those words, unless it is that of a test. If that finds nothing, it
+gives way to what it is bound to, and the text can then be more than the limit, where each of many locals names the one
+before it twice. Only then is everything worked out. [tests/facts.rs](tests/facts.rs) shows that the kernel can do as
+much as `STEPS` allows, and that each row of `primitives` gives the number that the kernel computes.
+
+What is stated goes to the kernel as it was written, and not as `evaluate` works it out. `2 + 2 == 4` comes to `true`,
+but if the kernel were told no more than that `true` is `true`, it would believe a compiler that adds wrong. So there is
+a fourth `Extent`: nothing is worked out, and a name is one of the words, as at first. This is how what a lemma says is
+found for what a call gives it. It is worked out where search uses it or has to prove it, and nowhere else, so a lemma
+may be about more than anyone can work out. Only its text has the limit too, with the proofs that stand in it. A proof
+that was taken out of a long test is long itself, and then a name for the value that it stands in makes the text short.
 
 A proof is a term like any other, and stop 7 says who checks it. So search is not trusted: if it takes the wrong fact,
 the kernel refuses the program. But that is an internal error, which tells a programmer nothing, and the kernel has no
 limit such as `STEPS`: on a statement that needs more it may work for minutes. So `prove` gives a proof only where its
-own evaluation has shown that it is one. Every step of a proof is a theorem of [base/Volute.lean](base/Volute.lean), and
-is given its statement evaluated, so the kernel is asked to compare what is written only with what it evaluates to. On
-the way it still lays parts of one beside parts of the other, and those can be any two terms: `5 - 1` beside `x`, or
-`1 < 2` beside `x < 5`. There it could count a number down by ones, until it is out of stack. So no operator on `i32`
-in the base lets it. Each waits until all its operands are numbers, and what it gives is taken apart at once, which
-makes the kernel compute it. Two proofs in a statement are another such pair, and the kernel compares what they say. So
-`evaluate` goes through that too, and then drops it. And two functions that wait for one list are a third, with arms
-that `evaluate` has not gone through. Stop 7 says what is done about those.
+own evaluation has shown that it is one. Every step of such a proof is a theorem of
+[base/Volute.lean](base/Volute.lean), and is given its statement evaluated, so the kernel is asked to compare what is
+written only with what it evaluates to. On the way it still lays parts of one beside parts of the other, and those can
+be any two terms: `5 - 1` beside `x`, or `1 < 2` beside `x < 5`. There it could count a number down by ones, until it is
+out of stack. So no operator on `i32` in the base lets it. Each waits until all its operands are numbers, and what it
+gives is taken apart at once, which makes the kernel compute it. Two proofs in a statement are another such pair, and
+the kernel compares what they say. So `evaluate` goes through that too, and then drops it. And two functions that wait
+for one list are a third, with arms that `evaluate` has not gone through. Stop 7 says what is done about those.
 
-A fact names no step, since two calls of a program need not give the same. The result of one can be named in a fact
-once a binding gives it a name.
+A fact names no step, since two calls of a program need not give the same. The result of one can be named in a fact once
+a binding gives it a name. And a proof has no step in it, since it is not run.
 
 ## 6. What a program does
 
@@ -335,18 +385,30 @@ opaque, since there is no body to show. `IO` is opaque too, so that no term but 
 A type that is a parameter is an ordinary parameter to the kernel, and a type an ordinary argument. It checks the body
 of `or_else` once, for every `T`, and that each call has the types that the elaborator found.
 
+A lemma is a theorem to the kernel, and its proof is a function. Here is `within`, but for the steps that give a fact
+its statement evaluated. `known` is what no program writes, the proof that a call hands to it, and it hands that on:
+
+```lean
+theorem user.within (i n : Int32) (known : lt i n = true) : le i n = true := laws.lt_le i n known
+```
+
+Its type is `∀ (i n : Int32), lt i n = true → le i n = true`, where `∀` and `→` are the type of a function. A law of the
+library is a theorem too, whose proof is the constant of the base in its row. The kernel keeps statements apart from the
+types of values, in `Prop`, and any two proofs of one statement are equal to it (de Bruijn, "A survey of the project
+Automath", 1980). So it does not matter which proof search finds.
+
 To the kernel an enum is an *inductive type*: each case is a function from its fields to the enum. A struct is one of a
 single case, and the kernel can take a field out again. One with parameters is declared once, and each of its cases
-takes the type's arguments before the fields. A typeclass is a struct like any other there, an `impl` is a function
-from what it asks for to that struct, and what search found is an argument. An extern of `"volute"` is a definition:
-its type is what the prelude says, and its value the constant of the base in its row, so the kernel compares the two.
-An inductive type is declared with its *recursor*, the one function on it that the kernel knows how to compute, and all
-others are made of it. A recursor takes an arm for each case. For a list these are what to give for the empty one, and
-what to give for a longer one from its head, its tail, and what the recursor gave for the tail. It is recursion on the
-parts of a value, which always ends, and proof by induction is the same function giving a proof. Such types as the
-kernel has them are Coquand and Paulin's ("Inductively defined types", 1990), and Dybjer worked out what the recursor of
-any of them is ("Inductive families", 1994). The kernel works it out as well, and compares. It wants the recursor sent
-so that an export says everything that a proof may use.
+takes the type's arguments before the fields. A typeclass is a struct like any other there, an `impl` is a function from
+what it asks for to that struct, and what search found is an argument. An extern of `"volute"` that is no law is a
+definition: its type is what the prelude or the library says, and its value the constant of the base in its row, so the
+kernel compares the two. An inductive type is declared with its *recursor*, the one function on it that the kernel knows
+how to compute, and all others are made of it. A recursor takes an arm for each case. For a list these are what to give
+for the empty one, and what to give for a longer one from its head, its tail, and what the recursor gave for the tail.
+It is recursion on the parts of a value, which always ends, and proof by induction is the same function giving a proof.
+Such types as the kernel has them are Coquand and Paulin's ("Inductively defined types", 1990), and Dybjer worked out
+what the recursor of any of them is ("Inductive families", 1994). The kernel works it out as well, and compares. It
+wants the recursor sent so that an export says everything that a proof may use.
 
 A box is nothing to the kernel: it is told that `Arc(T)` is `T`, and that `arc.new` and `arc.get` give back what they
 take. Who else holds a value is no property of the value. So a list there is a type that holds itself directly, which is
@@ -394,7 +456,7 @@ lays parts of them beside each other, as stop 5 has it, and computes both as far
   stops there. All that it may come to before the numbers, the other arguments and what the proofs among them say,
   `evaluate` has gone through.
 
-This does not close every way into such a loop. [AGENTS.md](AGENTS.md) names three that are left.
+This does not close every way into such a loop. [AGENTS.md](AGENTS.md) names those that are left.
 
 How such a function is put together is clever enough to be wrong, and a proof would then be about another function than
 the one that runs. So the tests ask the kernel to prove of each, in every program, that it gives what its body gives as
@@ -404,9 +466,9 @@ it the kernel may have to run what the body only mentions.
 [tests/kernel.rs](tests/kernel.rs) shows the kernel refusing a wrong type, and the arms of an `if` or a `match`, or the
 arguments of a call, in each other's place, a call at another type than its argument's, and what one step gives where
 another's result is wanted. It refuses one instance in another's place, where what they give differs. It refuses the
-proof of one fact for another, and a proof by evaluation of what is false. It refuses a step as the value of a pure
-definition, and to say what a function that is not known to end gives. And of one that calls itself on parts, it refuses
-the equation with a body that is not its own.
+proof of one fact for another, a proof by evaluation of what is false, and a lemma, or a law of the library, at another
+statement than its proof's. It refuses a step as the value of a pure definition, and to say what a function that is not
+known to end gives. And of one that calls itself on parts, it refuses the equation with a body that is not its own.
 
 ## 8. What a running program needs
 
@@ -549,6 +611,8 @@ and one box that two lists share in
 [a_shared_tail_is_counted_twice_and_freed_once](tests/programs/a_shared_tail_is_counted_twice_and_freed_once.volute).
 For facts, begin with
 [the_else_arm_knows_the_test_failed](tests/programs/the_else_arm_knows_the_test_failed.volute) and
-[an_unproved_fact_prints_its_goal_and_scope](tests/programs/an_unproved_fact_prints_its_goal_and_scope.volute). A fact
-about a list is in [a_list_is_known_to_be_sorted](tests/programs/a_list_is_known_to_be_sorted.volute), and the edge of what
-is known in [a_part_of_a_part_is_not_a_part](tests/programs/a_part_of_a_part_is_not_a_part.volute).
+[an_unproved_fact_prints_its_goal_and_scope](tests/programs/an_unproved_fact_prints_its_goal_and_scope.volute), and for
+lemmas with [a_lemma_gives_its_callers_a_fact](tests/programs/a_lemma_gives_its_callers_a_fact.volute) and
+[each_arm_of_a_lemma_shows_what_the_whole_says](tests/programs/each_arm_of_a_lemma_shows_what_the_whole_says.volute).
+A fact about a list is in [a_list_is_known_to_be_sorted](tests/programs/a_list_is_known_to_be_sorted.volute), and the
+edge of what is known in [a_part_of_a_part_is_not_a_part](tests/programs/a_part_of_a_part_is_not_a_part.volute).

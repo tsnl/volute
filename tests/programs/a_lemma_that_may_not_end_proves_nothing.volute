@@ -1,0 +1,2 @@
+nonsense () (1 == 2) := nonsense();
+main () i32 := 0;

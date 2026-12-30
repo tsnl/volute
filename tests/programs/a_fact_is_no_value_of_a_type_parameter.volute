@@ -1,0 +1,3 @@
+within (i: i32, n: i32) {_: i < n} (i < n) := ();
+same (it: T) {T: Type} T := it;
+main () i32 := (it := same(within(1, 2)); 0);

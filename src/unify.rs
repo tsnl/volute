@@ -174,9 +174,10 @@ impl<'s> Unknowns<'s> {
     // Solving
     //
 
-    /// A type that held itself would have no end. An unknown is the type of some value, so it is not `Type`.
+    /// A type that held itself would have no end. An unknown is the type of some value, so it is no fact and not `Type`.
     fn solve(&mut self, number: usize, ty: Value) -> bool {
-        let fits = ty != Value::Type && !holds(&ty, number);
+        let is_of_values = !matches!(ty, Value::Type | Value::Fact | Value::Holds(_));
+        let fits = is_of_values && !holds(&ty, number);
         if fits {
             self.all[number].solution = Some(ty);
             self.solved.push(number);

@@ -1,0 +1,2 @@
+tests/programs/a_lemma_gives_no_number_to_add_to.volute:2:16: error[no-instance]: `+` does not take `a fact` and `i32`: no `impl` gives `Add(a fact, i32, _)`
+build exit 1

@@ -1,0 +1,2 @@
+within (i: i32, n: i32) {_: i < n} (i < n) := ();
+main () [io: IO] unit := (small: (3 < 4) := (put("not run\n"); within(3, 4)); put("run\n"));

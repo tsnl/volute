@@ -22,6 +22,8 @@ pub enum Value {
     Unknown(usize),
     /// The type of a proof, or a proof that is not kept.
     Fact,
+    /// The type of the proofs that a test is `true`, where it is said which test.
+    Holds(Box<Value>),
     //
     // What only a statement has in it
     //
@@ -113,7 +115,7 @@ impl Value {
             }
             Value::Make(one, _, parts) => (Some(one), None, parts),
             Value::Call(one, parts) => (Some(one), None, parts),
-            Value::Field(_, one, _) => (Some(one), None, &[]),
+            Value::Field(_, one, _) | Value::Holds(one) => (Some(one), None, &[]),
             Value::Match { subject, rest, .. } => (Some(subject), rest.as_deref(), &[]),
             Value::Given(test, _, arm) => (Some(test), Some(&arm.body), &[]),
             _ => (None, None, &[]),

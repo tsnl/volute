@@ -1,0 +1,3 @@
+two_and_two: (2 + 2 == 4) := ();
+same (it: T) {T: Type} T := it;
+main () i32 := (it := same(two_and_two); 0);

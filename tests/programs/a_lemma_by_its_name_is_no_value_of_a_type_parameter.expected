@@ -1,0 +1,2 @@
+tests/programs/a_lemma_by_its_name_is_no_value_of_a_type_parameter.volute:3:28: error[type-mismatch]: `two_and_two` is not of a type that fits here
+build exit 1

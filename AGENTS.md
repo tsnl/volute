@@ -49,7 +49,7 @@ In the order a program goes through them; `TOUR.md` says more.
 -   `prelude.volute` — what every module may name without a prefix: `Arc`, and the class of each operator with its
     instances for `i32` and `bool`. It is elaborated before all of them.
 -   `library/` — the modules that a program may import without having a file for them, embedded in the compiler:
-    `arc.volute`, which makes a box and reads one.
+    `arc.volute`, which makes a box and reads one, and `laws.volute`, the lemmas about `i32` that the base proves.
 -   `src/core.rs` — the elaborator's terms, definitions, and the groups of definitions that reach each other.
 -   `src/value.rs` — what a type, an instance or a statement evaluates to.
 -   `src/eval.rs` — a type, an instance or a statement evaluated, and a value read back as a term. A statement is worked
@@ -63,9 +63,11 @@ In the order a program goes through them; `TOUR.md` says more.
 -   `src/known.rs` — what the elaborator knows of a program so far: its bindings, signatures, steps and types, and the
     diagnostics that say so.
 -   `src/search.rs` — the instance of a typeclass that a call or an operator leaves out, found by its type.
--   `src/prove.rs` — the proof of a fact that a call leaves out, found by evaluation or in what is known there.
+-   `src/prove.rs` — the proof of a fact that a call leaves out or that a lemma gives, found by evaluation or in what is
+    known there.
 -   `src/recursion.rs` — whether a function that calls itself does so only on parts of one parameter, and so ends.
--   `src/fill.rs` — what a call or an operator leaves out, written once its arguments are elaborated.
+-   `src/fill.rs` — what a call or an operator leaves out, written once its arguments are elaborated, and what a lemma's
+    call says.
 -   `src/walk.rs` — each definition and each expression to core, with the calls that act on the world bound in the order
     written.
 -   `src/elab.rs` — a syntax tree to core: the signatures, and then every definition.
@@ -105,14 +107,17 @@ In the order a program goes through them; `TOUR.md` says more.
     nothing else ties the kernel's constant in a row of `primitives.rs` to its instructions.
 -   `tests/` — also `kernel.rs`, what the kernel must refuse; `recursors.rs`, that it accepts what `recursor.rs` makes
     of containers that no program can write yet, and which types it must never be sent; `counts.rs`, that a release or a
-    retain left out is seen, and how many blocks a program takes; `facts.rs`, that what the compiler evaluates and proves the kernel does
-    too, and what the kernel must not be asked; `order.rs`, the order of pure calls, which no program can show yet;
-    `unknowns.rs`, that the kernel refuses at once to compute with a number it does not know;
-    `types.rs`, how many types and copies are left at run time, and where a value's leaves lie in memory;
-    `syntax.rs` with `syntax/every_form.volute` and
-    `syntax/cut.volute`, the forms the parser takes and refuses; and `tour.rs`, that the files `TOUR.md` links exist.
+    retain left out is seen, and how many blocks a program takes; `facts.rs`, that what the compiler evaluates and
+    proves the kernel does too, and what the kernel must not be asked; `order.rs`, the order of pure calls, which no
+    program can show yet; `unknowns.rs`, that the kernel refuses at once to compute with a number it does not know;
+    `types.rs`, how many types and copies are left at run time, and where a value's leaves lie in memory; `syntax.rs`
+    with `syntax/every_form.volute` and `syntax/cut.volute`, the forms the parser takes and refuses; and `tour.rs`, that
+    the files `TOUR.md` links exist and that its programs are right.
 -   `tree-sitter-volute/` — `grammar.js`, and in `src/` the parser generated from it.
 -   `editors/zed/` — the Zed extension: its grammar's pin, highlights and snippets.
+
+What a program states is sent to the kernel as it was written (`Extent::AsWritten` in `eval.rs`), and not as our own
+evaluation works it out, or a mistake there would be believed.
 
 The kernel must never be asked to compare two terms that it cannot settle, since it may count until its stack ends. So
 a proof is only written where our own evaluation shows that it is one, `eval.rs` works out nothing that the base does
@@ -126,11 +131,11 @@ compute both. So it should come to nothing there that our own evaluation has not
     function returns is taken for its arm.
 -   A function that waits for a value has a number (`number` in `lean.rs`). nanoda meets it before the facts that the
     function asks for and before its arms.
--   What a test says in the same words as a fact our evaluation has not gone through at all. nanoda finds the two equal
-    part by part, but the subjects of two fields it compares as they are written, and works out the one that is no `let`.
-    So each is one (`Field` in `lean.rs`).
+-   What a test or a lemma says in the same words as a fact our evaluation has not gone through at all. nanoda finds the
+    two equal part by part, but the subjects of two fields it compares as they are written, and works out the one that
+    is no `let`. So each is one (`Field` in `lean.rs`).
 
-Four ways are left to lead nanoda into a loop that is too long for it:
+Five ways are left to lead nanoda into a loop that is too long for it:
 
 -   An `enum` with one case that does not hold itself: a `match` on a value of it goes on in nanoda also where nothing
     more is known of the value, and waits in our evaluation. The fields of a struct wait in both.
@@ -140,6 +145,9 @@ Four ways are left to lead nanoda into a loop that is too long for it:
     their arms.
 -   A field of a call, where a constant or an `impl` stands for that field or for a struct made of it, and the statement
     beside it has the field itself: nanoda works out the call.
+-   A lemma whose statement holds a proof, called at a value that is more than the kernel can compute: nanoda checks
+    that proof once more there, and our evaluation went through what it says only for the lemma's own parameters. So it
+    is with a fact that holds a proof and is found in the words of a test.
 
 nanoda is pinned to a commit in `Cargo.toml` and reads export format 3.1. `src/kernel.rs` says how it refuses an
 export.

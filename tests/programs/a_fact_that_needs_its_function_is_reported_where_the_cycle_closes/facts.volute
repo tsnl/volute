@@ -1,0 +1,6 @@
+import { sizes }
+
+# To prove what `small` asks for, search finds the `impl` in `main.volute`, and that passes `small` on. This file has
+# no such line.
+small (n: i32) {_: is_small()} i32 := n;
+is_small () bool := sizes.sized(2) == 2;
