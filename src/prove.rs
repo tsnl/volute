@@ -1,7 +1,7 @@
 use std::cell::OnceCell;
 use std::rc::Rc;
 
-use crate::core::{Definitions, Id, Term, What};
+use crate::core::{Builtin, Definitions, Term, What};
 use crate::eval::{BY_EVALUATION, Evaluation, STEPS, read_back, read_back_where, written};
 use crate::known::Known;
 use crate::primitives::PRIMITIVES;
@@ -19,6 +19,10 @@ pub struct Prover<'k, 's> {
     pub known: &'k Known<'s>,
     pub scope: &'k Scope<'s>,
     pub unknowns: &'k Unknowns<'s>,
+    /// Whether to look for a test in the same words, of what may be more than can be worked out.
+    pub as_written: bool,
+    /// Whether a name is one of those words, and not what it is bound to. That of a test is never one.
+    pub by_name: bool,
 }
 
 impl Prover<'_, '_> {
@@ -26,20 +30,15 @@ impl Prover<'_, '_> {
     /// none, what a message says of it.
     pub fn proof(&self, test: &Term, arguments: &[Term]) -> Result<Term, String> {
         let depth = self.scope.variables.len();
-        let work = self.work(false);
-        let given: Vec<OnceCell<Value>> = arguments.iter().map(|_| OnceCell::new()).collect();
-        let goal = work.evaluation.value(test, &|index| {
-            let place = arguments.len() - 1 - index;
-            let value = || work.value(&arguments[place], depth);
-            given[place].get_or_init(value).clone()
-        });
-        if work.evaluation.is_spent() {
-            return Err(format!("which is not worked out in {STEPS} steps"));
-        }
+        let too_long = || format!("which is not worked out in {STEPS} steps");
+        let goal = self.goal(self.work(false, self.as_written), test, arguments);
+        let goal = goal.ok_or_else(too_long)?;
         match goal {
             Value::Bool(true) => Ok(read_back(&Value::Proof(BY_EVALUATION, vec![goal]), depth)),
             goal => {
-                let mut proofs = self.known().filter_map(|it| self.proof_from(it, &goal));
+                let stated = || self.goal(self.work(true, true), test, arguments);
+                let known = self.known();
+                let mut proofs = known.filter_map(|it| self.proof_from(it, &goal, &stated));
                 proofs.next().ok_or_else(|| match goal {
                     Value::Bool(_) => "which is false here".to_string(),
                     goal => self.not_proved(&goal),
@@ -48,9 +47,27 @@ impl Prover<'_, '_> {
         }
     }
 
+    /// The test of these arguments, if it can be evaluated in so many steps.
+    fn goal(&self, work: Work, test: &Term, arguments: &[Term]) -> Option<Value> {
+        let depth = self.scope.variables.len();
+        let given: Vec<OnceCell<Value>> = arguments.iter().map(|_| OnceCell::new()).collect();
+        let goal = work.evaluation.value(test, &|index| {
+            let place = arguments.len() - 1 - index;
+            let value = || work.value(&arguments[place], depth);
+            given[place].get_or_init(value).clone()
+        });
+        work.evaluation.pay_for(&goal);
+        (!work.evaluation.is_spent()).then_some(goal)
+    }
+
     /// The proof of the goal if the statement is the goal, or if the goal is that a test is not so: the statement's own,
     /// or the reverse of a comparison that is true. In an arm that is never taken every goal has one.
-    fn proof_from(&self, known: Statement, goal: &Value) -> Option<Term> {
+    fn proof_from(
+        &self,
+        known: Statement,
+        goal: &Value,
+        stated: &dyn Fn() -> Option<Value>,
+    ) -> Option<Term> {
         let depth = self.scope.variables.len() + known.before.len();
         let is_so = |test: &Value, outcome| {
             known.outcome == outcome && known.read_back(depth) == read_back(test, depth)
@@ -59,7 +76,9 @@ impl Prover<'_, '_> {
         let proof = match self.operands_of("bool.not", goal) {
             _ if is_so(goal, true) => known.proof.clone(),
             _ if known.test == Value::Bool(!known.outcome) => {
-                let about = vec![goal.clone(), known.test.clone(), known.proof.clone()];
+                // The kernel compares this goal with the one that the call asks for, so the proofs in it are kept. It is
+                // as written, since what is asked for in an arm that is never taken need not be worked out.
+                let about = vec![stated()?, known.test.clone(), known.proof.clone()];
                 Value::Proof("Volute.of_never", about)
             }
             Some([test]) if is_so(test, false) => not(known.test.clone(), known.proof.clone()),
@@ -100,13 +119,17 @@ impl Prover<'_, '_> {
 
     /// Why a goal that looks plain is not worked out.
     fn note_on(&self, goal: &Value) -> String {
-        let is_called =
-            |id: &Id| goal.any(&|it| *it == Value::Function(*id)) && self.known.is_opaque(*id);
-        let called = (0..self.known.bindings.len()).map(Id).find(is_called);
-        called.map_or(String::new(), |id| {
-            let name = self.known.name_of(id);
-            format!("; `{name}` is not known to end, so what it gives is not worked out")
-        })
+        let is_opaque = |it: &Value| matches!(it, Value::Function(id) if self.known.is_opaque(*id));
+        let Some(Value::Function(id)) = goal.find(&is_opaque) else {
+            return String::new();
+        };
+        let name = self.known.name_of(*id);
+        match self.known.is_open(*id) {
+            true => format!("; `{name}` is not worked out before its definition is complete"),
+            false => format!(
+                "; `{name}` reaches itself, and is worked out only if it is a function that returns a `match` on a parameter and calls itself only by its name, at the same types, with a field from that `match` in the parameter's place"
+            ),
+        }
     }
 }
 
@@ -152,8 +175,9 @@ impl Prover<'_, '_> {
 
     /// That of a variable in scope, if it can be evaluated in so many steps.
     fn statement(&self, (place, test, outcome): (usize, &Term, bool)) -> Option<Statement> {
-        let work = self.work(true);
+        let work = self.work(true, self.as_written);
         let test = work.value(test, place);
+        work.evaluation.pay_for(&test);
         let variable = Value::Variable(place, "_".into());
         let stated = vec![test.clone(), Value::Bool(outcome), variable];
         (!work.evaluation.is_spent()).then(|| Statement {
@@ -262,11 +286,11 @@ struct Work<'p, 'k, 's> {
 }
 
 impl<'k, 's> Prover<'k, 's> {
-    fn work(&self, keeps_proofs: bool) -> Work<'_, 'k, 's> {
+    fn work(&self, keeps_proofs: bool, as_written: bool) -> Work<'_, 'k, 's> {
         let variables = self.scope.variables.iter();
         Work {
             prover: self,
-            evaluation: Evaluation::of_a_statement(self.known, keeps_proofs),
+            evaluation: Evaluation::of_a_statement(self.known, keeps_proofs, as_written),
             variables: variables.map(|_| OnceCell::new()).collect(),
         }
     }
@@ -282,8 +306,11 @@ impl Work<'_, '_, '_> {
     }
 
     fn variable(&self, place: usize) -> Value {
+        let bool = Value::Builtin(Builtin::Bool);
+        let named = self.prover.scope.variables[place].as_ref();
+        let is_word = self.prover.by_name && named.is_some_and(|(_, ty)| *ty != bool);
         let value = || match self.prover.scope.learned.get(&place) {
-            Some(Learned::Is(term)) => self.value(term, place),
+            Some(Learned::Is(term)) if !is_word => self.value(term, place),
             _ => {
                 let (before, after) = self.prover.scope.variables.split_at(place + 1);
                 let name = before[place].as_ref().map_or("_", |(name, _)| *name);

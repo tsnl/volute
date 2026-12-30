@@ -1,0 +1,12 @@
+import { arc }
+
+List (T: Type) Type := enum { Nil, Cons {head: T, tail: Arc(List(T))} };
+cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons {head := head, tail := arc.new(tail)};
+Tree := {value: i32, children: Arc(List(Tree))};
+sum (tree: Tree) i32 := tree.value + sums(arc.get(tree.children));
+sums (trees: List(Tree)) i32 :=
+  match (trees)
+  { List.Nil => 0;
+    List.Cons {head, tail} => sum(head) + sums(arc.get(tail)); };
+leaf (value: i32) Tree := Tree {value := value, children := arc.new(List.Nil)};
+main () i32 := sum(Tree {value := 2, children := arc.new(cons(leaf(18), cons(leaf(22), List.Nil)))});

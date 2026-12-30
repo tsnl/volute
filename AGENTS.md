@@ -64,15 +64,17 @@ In the order a program goes through them; `TOUR.md` says more.
     diagnostics that say so.
 -   `src/search.rs` — the instance of a typeclass that a call or an operator leaves out, found by its type.
 -   `src/prove.rs` — the proof of a fact that a call leaves out, found by evaluation or in what is known there.
+-   `src/recursion.rs` — whether a function that calls itself does so only on parts of one parameter, and so ends.
 -   `src/fill.rs` — what a call or an operator leaves out, written once its arguments are elaborated.
 -   `src/walk.rs` — each definition and each expression to core, with the calls that act on the world bound in the order
     written.
 -   `src/elab.rs` — a syntax tree to core: the signatures, and then every definition.
--   `src/lean.rs` — core as declarations in Lean's export format, after those of the base. A function that reaches
-    itself is opaque there, and its body a declaration apart. One of the host's is opaque too, and has no body. A box is
-    what it holds.
--   `src/recursor.rs` — the recursors that the kernel wants with a group of types, and beside each a function for
-    `match`. It takes types that hold themselves or each other, also inside a container, whose own group then joins
+-   `src/lean.rs` — core as Lean's declarations, after those of the base. A function that calls itself on parts is a
+    recursor there. Any other that reaches itself is opaque, and its body a declaration apart. One of the host's is
+    opaque too, and has no body. A box is what it holds.
+-   `src/export.rs` — Lean's export format, in which those declarations are lines, and equal terms have one number.
+-   `src/recursor.rs` — the recursors that the kernel wants with a group of types, and beside each the same for one type
+    alone. It takes types that hold themselves or each other, also inside a container, whose own group then joins
     theirs.
 -   `src/kernel.rs` — an export checked by nanoda.
 -   `src/ir.rs` — the first-order form that is left to run.
@@ -93,13 +95,12 @@ In the order a program goes through them; `TOUR.md` says more.
     in `roots.txt` and embedded in the compiler. They are Lean's own, and those of `Volute.lean`, where no proof may be
     made by a tactic: what a tactic cites would come along. `shell.nix` names the Lean that writes them.
 -   `build.rs` — compiles the generated parser.
--   `tests/programs/` — programs, each named for what it shows, with its transcript in the `.expected` file beside
-    it. A program of several files is a directory with a `main.volute`, a `main.expected` and its modules.
-    `programs.rs` builds and runs them, and has the kernel confirm what `main` gave. Where `main` has a
-    handler, gives no number or reaches an opaque function it is not asked, and the transcript says so: a transcript
-    that gains such a line lost a check. An
-    internal error of the compiler, or a box that is still held when a program ends, fails the test and is never a
-    transcript. The programs of
+-   `tests/programs/` — programs, each named for what it shows, with its transcript in the `.expected` file beside it. A
+    program of several files is a directory with a `main.volute`, a `main.expected` and its modules. `programs.rs`
+    builds and runs them, and has the kernel confirm what `main` gave, and that each function which calls itself on
+    parts is its body. Where `main` has a handler, gives no number or reaches an opaque function it is not asked what
+    `main` gives, and the transcript says so: a transcript that gains such a line lost a check. An internal error of the
+    compiler, or a box that is still held when a program ends, fails the test and is never a transcript. The programs of
     `at_the_edges_of_i32/` try each operator at the least, -1, 0, 1 and the greatest, with a bit for each result:
     nothing else ties the kernel's constant in a row of `primitives.rs` to its instructions.
 -   `tests/` — also `kernel.rs`, what the kernel must refuse; `recursors.rs`, that it accepts what `recursor.rs` makes
@@ -114,9 +115,31 @@ In the order a program goes through them; `TOUR.md` says more.
 -   `editors/zed/` — the Zed extension: its grammar's pin, highlights and snippets.
 
 The kernel must never be asked to compare two terms that it cannot settle, since it may count until its stack ends. So
-a proof is only written where our own evaluation shows that it is one, `eval.rs` works out nothing that the base does not,
-and an operator or a comparison that is added to the base is written as those of `i32` are, with `both` and with `wrap`
-or `whether`. Even to accept two terms, nanoda may first lay any part of one beside any part of the other.
+a proof is only written where our own evaluation shows that it is one, `eval.rs` works out nothing that the base does
+not, and an operator or a comparison that is added to the base is written as those of `i32` are, with `both` and with
+`wrap` or `whether`. Even to accept two terms, nanoda may first lay any part of one beside any part of the other, and
+compute both. So it should come to nothing there that our own evaluation has not gone through:
+
+-   Our evaluation goes through what the proofs in a goal say, since nanoda compares two proofs by that.
+-   The kernel is told no more of a value than our evaluation knows, or it goes on where that waits. So the parameter
+    that a function goes through is a variable in the function's own arms (`Binder::Given`), and only a `match` that the
+    function returns is taken for its arm.
+-   A function that waits for a value has a number (`number` in `lean.rs`). nanoda meets it before the facts that the
+    function asks for and before its arms.
+-   What a test says in the same words as a fact our evaluation has not gone through at all. nanoda finds the two equal
+    part by part, but the subjects of two fields it compares as they are written, and works out the one that is no `let`.
+    So each is one (`Field` in `lean.rs`).
+
+Four ways are left to lead nanoda into a loop that is too long for it:
+
+-   An `enum` with one case that does not hold itself: a `match` on a value of it goes on in nanoda also where nothing
+    more is known of the value, and waits in our evaluation. The fields of a struct wait in both.
+-   An instance whose functions hold a loop, beside another, or beside one that is not known: nanoda looks into it to
+    compare them, and our evaluation does not where it is only handed on.
+-   One function at two types, where no other parameter has the type in it: both have one number, so nanoda compares
+    their arms.
+-   A field of a call, where a constant or an `impl` stands for that field or for a struct made of it, and the statement
+    beside it has the field itself: nanoda works out the call.
 
 nanoda is pinned to a commit in `Cargo.toml` and reads export format 3.1. `src/kernel.rs` says how it refuses an
 export.

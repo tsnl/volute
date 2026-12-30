@@ -122,8 +122,8 @@ fn agrees_only_with_the_fields_that_a_construction_gives() {
     let mut lines = parsed(&export);
     let is_bound = |line: &usize| lines[*line]["letE"].is_object();
     let bound: Vec<usize> = (0..lines.len()).filter(is_bound).collect();
-    let [y, x] = bound[..] else {
-        panic!("a value is bound for each field")
+    let [y, x, _] = bound[..] else {
+        panic!("a value is bound for each field, and then the struct that one is read of")
     };
     let value = lines[x]["letE"]["value"].take();
     lines[x]["letE"]["value"] = lines[y]["letE"]["value"].take();
@@ -148,9 +148,49 @@ fn accepts_functions_that_reach_themselves() {
 
 /// Else a function that never returns could prove anything.
 #[test]
-fn does_not_know_what_a_function_that_reaches_itself_gives() {
+fn does_not_know_what_a_function_that_may_not_end_gives() {
     let export = export_of(&format!("{COUNT} main () i32 := count(0);"));
     assert_eq!(kernel::agrees(&export, 0), refused("user.main.result"));
+}
+
+const CHAIN: &str = "import { arc } Chain := enum { End, Link {n: i32, rest: Arc(Chain)} };
+    link (n: i32, rest: Chain) Chain := Chain.Link {n := n, rest := arc.new(rest)};
+    sum (it: Chain) i32 :=
+      match (it) { Chain.End => 0; Chain.Link {n, rest} => n + sum(arc.get(rest)); };
+    difference (it: Chain) i32 :=
+      match (it) { Chain.End => 0; Chain.Link {n, rest} => n - difference(arc.get(rest)); };";
+
+#[test]
+fn agrees_only_with_what_a_function_that_calls_itself_on_a_part_gives() {
+    let main = "main () i32 := difference(link(7, link(3, Chain.End)));";
+    let export = export_of(&format!("{CHAIN} {main}"));
+    assert_eq!(kernel::agrees(&export, 4), Ok(()));
+    assert_eq!(kernel::agrees(&export, 10), refused("user.main.result"));
+}
+
+/// Such a function is put together anew for the kernel, so the tests ask it whether each is its body. This one has the value
+/// of another.
+#[test]
+fn refuses_a_function_that_calls_itself_on_a_part_and_is_not_its_body() {
+    let program = format!("{CHAIN} main () i32 := 0;");
+    let modules = modules::read(Path::new("main.volute"), &program).unwrap();
+    let program = elab::elaborate(&modules).unwrap();
+    let export = lean::export(&program);
+    let bodies = lean::are_their_bodies(&program, &export);
+    assert_eq!(kernel::check(&[&*export, &bodies].concat()), Ok(()));
+    let mut lines = parsed(&export);
+    let [sum, difference] = ["user.sum", "user.difference"].map(|name| {
+        let name = name_in(&lines, name);
+        let is_its = |line: &Value| line["def"]["name"] == name;
+        lines.iter().position(is_its).unwrap()
+    });
+    let mut wrong = lines[difference].clone();
+    wrong["def"]["name"] = lines[sum]["def"]["name"].clone();
+    wrong["def"]["all"] = lines[sum]["def"]["all"].clone();
+    lines.push(wrong);
+    lines.remove(sum);
+    let tampered = [written(&lines), bodies].concat();
+    assert_eq!(kernel::check(&tampered), refused("user.sum.1.1"));
 }
 
 #[test]

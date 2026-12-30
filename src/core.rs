@@ -88,8 +88,8 @@ pub enum What {
     Value {
         ty: Term,
         value: Term,
-        /// For a function that reaches itself, a value of the type that it gives.
-        witness: Option<Term>,
+        /// For a function that reaches itself.
+        recursion: Option<Recursion>,
     },
     /// A function that the compiler supplies, by its row in `primitives`.
     Primitive { ty: Term, row: usize },
@@ -108,11 +108,19 @@ pub enum What {
     },
 }
 
+/// What is known of a function that reaches itself.
+pub enum Recursion {
+    /// Every call of itself is on a part of the parameter at this place, so it ends.
+    OnAPart(usize),
+    /// Nothing says that it ends. This is a value of the type that it gives.
+    Unknown(Term),
+}
+
 impl What {
     /// Whether the kernel is told its type alone, and not that it is its body.
     pub fn is_opaque(&self) -> bool {
         match self {
-            What::Value { witness, .. } => witness.is_some(),
+            What::Value { recursion, .. } => matches!(recursion, Some(Recursion::Unknown(_))),
             What::Extern { .. } => true,
             What::Primitive { .. } | What::Data { .. } => false,
         }
@@ -194,8 +202,8 @@ pub enum Term {
     },
     /// The case of this number of a type, of the values of its fields in the order it declares them.
     Make(Box<Term>, usize, Vec<Term>),
-    /// The field of this number of a value of the struct.
-    Field(Id, Box<Term>, usize),
+    /// The field of this number, of a value of a struct of this type.
+    Field(Box<Term>, Box<Term>, usize),
 }
 
 /// A theorem of the base, applied to what it is about and to the proofs that it starts from.

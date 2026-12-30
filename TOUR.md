@@ -81,17 +81,18 @@ given.
 
 [src/primitives.rs](src/primitives.rs) is the table of what no program can define. Each row says one operation three
 times: as a constant of the kernel's, as instructions, and as what `evaluate` makes of two numbers. The two rows that
-make a box and read one have no third form: `evaluate` leaves a call of them as it is. Only
+make a box and read one have no third form: to `evaluate` a box is what it holds. Only
 [prelude.volute](prelude.volute) and the library name a row, in an `extern` from `"volute"`, which also says its type.
 
 ## 4. Filling in what was left out
 
-The elaborator is nine files, each of which uses only those before it. [src/scope.rs](src/scope.rs) holds the variables
+The elaborator is ten files, each of which uses only those before it. [src/scope.rs](src/scope.rs) holds the variables
 in scope, and what is bound in front of a term. [src/signature.rs](src/signature.rs) is what a call needs to know of a
 function, and puts its parameters in the order that core binds them in. [src/unify.rs](src/unify.rs) finds the types that
 a program leaves out. [src/known.rs](src/known.rs) says what is known of the program so far: its names, its signatures,
 its types and their cases. It is asked and never elaborates, so it can be read first. [src/search.rs](src/search.rs)
-finds instances, and [src/prove.rs](src/prove.rs) proofs.
+finds instances, and [src/prove.rs](src/prove.rs) proofs. [src/recursion.rs](src/recursion.rs) tells whether a function
+that calls itself ends, which stop 5 is about.
 
 [src/fill.rs](src/fill.rs) writes what a call leaves out, an operator's instance too. It is given the arguments
 elaborated already.
@@ -229,11 +230,24 @@ which takes parentheses. What it cannot find, a program can test with an `if`.
 
 Two statements are one when they evaluate to the same term. For this `evaluate` runs values too, and not only types.
 What it does not know stays in the term: `x + 1` waits for `x`, and a `match` on an unknown value is kept with each of
-its arms evaluated. A function that calls itself is not looked into, since the kernel does not know what it gives
-either. So whatever `evaluate` finds, the kernel finds too. The work for one statement has a limit, `STEPS`, and a goal
-that needs more is not proved, not even by a test of the same locals, since a local is what it is bound to. A function
-that takes the value as a parameter can test it. [tests/facts.rs](tests/facts.rs) shows that the kernel can do as much,
-and that each row of `primitives` gives the number that the kernel computes.
+its arms evaluated.
+
+A function that calls itself is looked into only if it is known to end, and then only as far as the value that it goes
+through is known. With `length` of a list, `length(cons(0, xs))` is `1 + length(xs)`, and there it stays.
+[src/recursion.rs](src/recursion.rs) says which functions are known to end: those that return a `match` on one of their
+parameters, be it after a binding or in an arm, and give every call of themselves a *part* of it in its place, a field
+that the `match` binds. A value is made of values that were there before it, so going from part to part comes to an end.
+The types that the function takes stay the same from call to call, and all else may change. A call of any other function
+that reaches itself, by its name or through another, stays as it is, and `unproved-fact` says so. In all this `evaluate`
+never finds more than the kernel does.
+
+The work for one statement has a limit, `STEPS`, and a goal that needs more is not proved. But often the test in front
+of a call says in the same words what the call asks for. So the two are first compared as they are written: an operator
+gives way to what its `impl` holds, but no other function is looked into and no `match` taken apart, so it does not
+matter how long that would take. At first a name is one of those words. If that finds nothing, it gives way to what it
+is bound to, and the text can then be more than the limit, where each of many locals names the one before it twice.
+[tests/facts.rs](tests/facts.rs) shows that the kernel can do as much as `STEPS` allows, and that each row of
+`primitives` gives the number that the kernel computes.
 
 A proof is a term like any other, and stop 7 says who checks it. So search is not trusted: if it takes the wrong fact,
 the kernel refuses the program. But that is an internal error, which tells a programmer nothing, and the kernel has no
@@ -243,7 +257,9 @@ is given its statement evaluated, so the kernel is asked to compare what is writ
 the way it still lays parts of one beside parts of the other, and those can be any two terms: `5 - 1` beside `x`, or
 `1 < 2` beside `x < 5`. There it could count a number down by ones, until it is out of stack. So no operator on `i32`
 in the base lets it. Each waits until all its operands are numbers, and what it gives is taken apart at once, which
-makes the kernel compute it.
+makes the kernel compute it. Two proofs in a statement are another such pair, and the kernel compares what they say. So
+`evaluate` goes through that too, and then drops it. And two functions that wait for one list are a third, with arms
+that `evaluate` has not gone through. Stop 7 says what is done about those.
 
 A fact names no step, since two calls of a program need not give the same. The result of one can be named in a fact
 once a binding gives it a name.
@@ -276,8 +292,8 @@ read on its own: the de Bruijn criterion (Barendregt and Geuvers, "Proof-assista
 2001). Ours is [nanoda](https://github.com/ammkrn/nanoda_lib), which implements the logic of Lean 4. Chris Bailey's
 [Type Checking in Lean 4](https://ammkrn.github.io/type_checking_in_lean4/) explains it.
 
-- [src/lean.rs](src/lean.rs) writes core as Lean's declarations, in Lean's export format. It gives equal nodes one
-  number, which the kernel demands.
+- [src/lean.rs](src/lean.rs) says what core is as Lean's declarations. [src/export.rs](src/export.rs) writes them in
+  Lean's export format, and gives equal nodes one number, which the kernel demands.
 - [base/Volute.lean](base/Volute.lean) defines what `if` and the operators are to the kernel, where Lean's
   library has nothing as small, and the theorems that proofs are made of.
 - [base/roots.txt](base/roots.txt) names what every export starts from, and [base/generate.sh](base/generate.sh) has
@@ -299,8 +315,8 @@ its arguments one at a time.
 
 To the kernel a definition is its value: it may put one for the other wherever it likes. If `loop (n: i32) i32 :=
 loop(n) + 1;` were a definition, `loop(0)` would equal `loop(0) + 1`, so `0` would equal `1`, and from that everything
-follows. Nothing here checks that a function ends, so one that reaches itself is *opaque* to the kernel, as Lean's
-`partial` makes it. The kernel is told that there is a function of that type, and is shown one to prove it. That one
+follows. So one that reaches itself, and does not call itself on parts, is *opaque* to the kernel, as Lean's `partial`
+makes it. The kernel is told that there is a function of that type, and is shown one to prove it. That one
 gives a
 parameter of the type, or else a value that needs none: `0`, `false`, or the first case of an enum whose fields all have
 one. So `loop (x: T) {T: Type} T := loop(x);` is shown to have the type of a function that gives its `x`. That one never
@@ -327,9 +343,10 @@ its type is what the prelude says, and its value the constant of the base in its
 An inductive type is declared with its *recursor*, the one function on it that the kernel knows how to compute, and all
 others are made of it. A recursor takes an arm for each case. For a list these are what to give for the empty one, and
 what to give for a longer one from its head, its tail, and what the recursor gave for the tail. It is recursion on the
-parts of a value, which always ends, and proof by induction is the same function giving a proof. Dybjer worked out what
-the recursor of any such type is ("Inductive families", 1994). The kernel works it out as well, and compares. It wants
-the recursor sent so that an export says everything that a proof may use.
+parts of a value, which always ends, and proof by induction is the same function giving a proof. Such types as the
+kernel has them are Coquand and Paulin's ("Inductively defined types", 1990), and Dybjer worked out what the recursor of
+any of them is ("Inductive families", 1994). The kernel works it out as well, and compares. It wants the recursor sent
+so that an export says everything that a proof may use.
 
 A box is nothing to the kernel: it is told that `Arc(T)` is `T`, and that `arc.new` and `arc.get` give back what they
 take. Who else holds a value is no property of the value. So a list there is a type that holds itself directly, which is
@@ -338,17 +355,58 @@ the form that the kernel knows.
 [src/recursor.rs](src/recursor.rs) makes recursors, also for types that hold themselves or each other. In `Tree :=
 {children: Arc(List(Tree))}` the tree holds itself inside a *container*, and to go through a tree is to go through such
 lists too. So the kernel makes one group of the tree and the container at that argument, with all the types that the
-container is declared with, and so does `members`. Beside each recursor it makes the function that a `match` calls,
-which takes an arm for each case of that type alone: a recursor also wants arms for the other types of its group, and
-gives each arm what it made of the parts, and writing that function once keeps both out of every `match`.
-[tests/recursors.rs](tests/recursors.rs) has the kernel accept containers that no program can write yet, and refuse
-what it must.
+container is declared with, and so does `members`. Beside each recursor it makes the same for that type alone, `T.1`,
+which is what a `match` calls: a recursor also wants arms for the other types of its group, and writing this function
+once keeps them out of every `match`. [tests/recursors.rs](tests/recursors.rs) has the kernel accept containers that no
+program can write yet, and refuse what it must.
+
+A function that calls itself on parts is the recursor of the type that it goes through (Giménez, "Codifying guarded
+definitions with recursive schemes", 1995), and `recursive` in `lean` writes it so. The arm for a case is the whole body
+with two things put in: for a `match` on the parameter, where the function returns it, the arm that it has for this
+case, and for a call of the function what the recursor gave for the part. What the recursor gives is itself a function,
+of the other parameters, since those may change. In front of its arms a recursor takes the type of what it gives, as a
+function of the value, since the type may name it: a fact that the function asks for may be about the list. This is
+called its *motive* (McBride, "Elimination with a motive", 2002). Here is `length`, which has no parameter that may
+change. `add` is `+`, and `length_tail` is what the recursor gave for the tail:
+
+```lean
+def user.length (T : Type) (xs : List T) : Int32 :=
+  user.List.1 T (fun xs => 17 = 17 → Int32)
+    (nil := (fun xs _ => 0) List.Nil)
+    (cons := fun head tail length_tail => (fun xs _ => add 1 (length_tail rfl)) (List.Cons head tail))
+    xs rfl
+```
+
+Two things in it are of no use to the function, and are there for the kernel. To find out whether two terms are equal it
+lays parts of them beside each other, as stop 5 has it, and computes both as far as they go. If it came to a part that
+`evaluate` has not gone through, that could be a loop that nobody ever asked it to run, and too long for it.
+
+- **The parameter is a variable in the arm**, which is given its case only from outside. In the body of a function that
+  goes through `xs`, `evaluate` does not know which list that is, so another call there, `price(xs)`, waits. If the
+  kernel knew, it would go on, into the arms of `price`. So it is told no more of a value than `evaluate` knows. This is
+  also why only a `match` that the function returns is taken for its arm. Any other may be what a test or a fact is
+  about, where it stays a `match`, and the kernel would have to see that the two are one. So a function that gives
+  `1 + (match (xs) {..})`, and calls itself in there, is opaque.
+- **17 is 17.** The kernel may lay `length(xs)` beside another function of `xs` that waits as well, and `evaluate` has
+  been in the arms of neither. So each function has a number of its own. The type of what its recursor gives begins with
+  it, before the facts that the function asks for, and each call hands on a proof that the number is itself. From
+  whichever end the kernel compares what the two are given, it comes to the numbers before those facts and the arms, and
+  stops there. All that it may come to before the numbers, the other arguments and what the proofs among them say,
+  `evaluate` has gone through.
+
+This does not close every way into such a loop. [AGENTS.md](AGENTS.md) names three that are left.
+
+How such a function is put together is clever enough to be wrong, and a proof would then be about another function than
+the one that runs. So the tests ask the kernel to prove of each, in every program, that it gives what its body gives as
+it is written, with an equation for each case of the parameter (`are_their_bodies`). A build does not ask, since to see
+it the kernel may have to run what the body only mentions.
 
 [tests/kernel.rs](tests/kernel.rs) shows the kernel refusing a wrong type, and the arms of an `if` or a `match`, or the
 arguments of a call, in each other's place, a call at another type than its argument's, and what one step gives where
 another's result is wanted. It refuses one instance in another's place, where what they give differs. It refuses the
 proof of one fact for another, and a proof by evaluation of what is false. It refuses a step as the value of a pure
-definition, and to say what a function that reaches itself gives.
+definition, and to say what a function that is not known to end gives. And of one that calls itself on parts, it refuses
+the equation with a body that is not its own.
 
 ## 8. What a running program needs
 
@@ -491,4 +549,6 @@ and one box that two lists share in
 [a_shared_tail_is_counted_twice_and_freed_once](tests/programs/a_shared_tail_is_counted_twice_and_freed_once.volute).
 For facts, begin with
 [the_else_arm_knows_the_test_failed](tests/programs/the_else_arm_knows_the_test_failed.volute) and
-[an_unproved_fact_prints_its_goal_and_scope](tests/programs/an_unproved_fact_prints_its_goal_and_scope.volute).
+[an_unproved_fact_prints_its_goal_and_scope](tests/programs/an_unproved_fact_prints_its_goal_and_scope.volute). A fact
+about a list is in [a_list_is_known_to_be_sorted](tests/programs/a_list_is_known_to_be_sorted.volute), and the edge of what
+is known in [a_part_of_a_part_is_not_a_part](tests/programs/a_part_of_a_part_is_not_a_part.volute).

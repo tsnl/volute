@@ -2,7 +2,7 @@ use std::path::Path;
 
 use volute::{elab, kernel, lean, modules};
 
-/// A function that calls itself is opaque to the kernel, so what it gives is a number the kernel does not know. Asked
+/// A function that counts down is opaque to the kernel, so what it gives is a number the kernel does not know. Asked
 /// to compute with one, the kernel says no at once. Before the base's operators waited for their operands, it
 /// counted a literal down by ones and ran out of stack, which nothing can catch.
 #[test]

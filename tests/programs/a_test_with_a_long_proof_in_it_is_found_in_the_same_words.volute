@@ -1,0 +1,20 @@
+import { arc }
+
+List := enum { Nil, Cons {head: i32, tail: Arc(List)} };
+cons (head: i32, tail: List) List := List.Cons {head := head, tail := arc.new(tail)};
+onto (xs: List, ys: List) List :=
+  match (xs) { List.Nil => ys; List.Cons {head, tail} => onto(arc.get(tail), cons(head, ys)); };
+x4 (xs: List) List := (x2 := onto(xs, xs); onto(x2, x2));
+sum (xs: List, so_far: i32) i32 :=
+  match (xs) { List.Nil => so_far; List.Cons {head, tail} => sum(arc.get(tail), so_far + head); };
+many () i32 := sum(x4(x4(x4(x4(x4(cons(1, List.Nil)))))), 0);
+
+kept (i: i32) {_: i < 45} i32 := i;
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+# The proof that `kept` is given here goes through each part of the long test.
+room (i: i32, a: i32) {_: i < 45, _: kept(i) < many()} i32 :=
+  if (a < 1 and a < 2 and a < 3 and a < 4 and a < 5 and a < 6 and a < 7 and a < 8 and a < 9 and a < 10 and a < 11 and a < 12
+    and a < 13 and a < 14 and a < 15 and i < 45)
+    below(kept(i), many())
+  else 0;
+main () i32 := 0;

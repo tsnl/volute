@@ -159,6 +159,10 @@ impl<'s> Scope<'s> {
     /// Gives the reserved variable, the first of those taken out, its term, and puts them back.
     pub fn return_with(&mut self, taken: Taken<'s>, term: Term) {
         let index = self.before.len() - taken.variables.len();
+        if let Form::Value = self.before[index].form {
+            let known = Learned::Is(term.clone());
+            self.learned.insert(self.variables.len(), known);
+        }
         self.before[index].term = Some(term);
         self.variables.extend(taken.variables);
         self.learned.extend(taken.learned);

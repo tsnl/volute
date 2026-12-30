@@ -27,8 +27,9 @@ pub struct Recursors {
     pub parameters: usize,
     /// One for each type of the group, and then for each container at what it holds of them.
     pub recursors: Vec<Recursor>,
-    /// One for each type of the group.
-    pub matches: Vec<Match>,
+    /// For each type of the group what `alone` makes, by which every `match` on it is written, and every function that calls
+    /// itself on parts of it.
+    pub alone: Vec<Definition>,
 }
 
 pub struct Recursor {
@@ -44,8 +45,7 @@ pub struct Rule {
     pub value: Term,
 }
 
-/// A function that takes an arm for each case of one type alone, and an arm takes the fields and no parts.
-pub struct Match {
+pub struct Definition {
     pub ty: Term,
     pub value: Term,
 }
@@ -72,9 +72,9 @@ pub fn recursors(group: &[Data], containers: &[Vec<Data>]) -> Recursors {
         recursors: made
             .map(|(member, arms)| recursor(member, arms, &taken, fresh))
             .collect(),
-        matches: members[..group.len()]
+        alone: group
             .iter()
-            .map(|member| match_on(member, &parameters, &members, &arms, fresh))
+            .map(|data| alone(data, &parameters, &members, &arms, fresh))
             .collect(),
     }
 }
@@ -96,7 +96,7 @@ fn rule(arm: &Arm, taken: &[Term]) -> Rule {
         let given = [taken, slice(&part.value)].concat();
         lambda(
             &part.taken,
-            call(&at_a_level(&part.member.recursor), &given),
+            call(&at(Level::Parameter, &part.member.recursor), &given),
         )
     });
     let given: Vec<Term> = fields.iter().cloned().chain(results).collect();
@@ -107,46 +107,53 @@ fn rule(arm: &Arm, taken: &[Term]) -> Rule {
     }
 }
 
-/// The recursor, where every other member gives the one value of the unit type, `PUnit`.
-fn match_on(
-    member: &Member,
+/// The recursor for one type alone, where every other of its group gives the one value of the unit type, `PUnit`.
+fn alone(
+    data: &Data,
     parameters: &[Term],
     members: &[Member],
     arms: &[Vec<Arm>],
     fresh: &mut Fresh,
-) -> Match {
-    let result = fresh.variable(Term::Sort(Level::Parameter));
-    let result_of = |other: &Member| match other.ty == member.ty {
-        true => result.clone(),
-        false => at_a_level("PUnit"),
-    };
-    let cases = member.cases.iter();
+) -> Definition {
+    let mut own = member(data, parameters, format!("{}.rec", data.name), fresh);
+    let subject = fresh.variable(own.ty.clone());
+    own.motive = fresh.variable(pi(slice(&subject), Term::Sort(Level::One)));
+    let cases = own.cases.iter();
     let own_arms: Vec<Term> = cases
-        .map(|case| fresh.variable(pi(&case.fields, result.clone())))
+        .map(|case| arm(&own, case, slice(&own), fresh).variable)
         .collect();
-    let subject = fresh.variable(member.ty.clone());
-
-    let motive = |other: &Member| lambda(&[fresh.variable(other.ty.clone())], result_of(other));
-    let mut given: Vec<Term> = members.iter().map(motive).collect();
+    let is_own = |other: &Member| other.ty == own.ty;
+    let motive = |other: &Member| match is_own(other) {
+        true => own.motive.clone(),
+        false => Term::Lambda(Rc::new(other.ty.clone()), Rc::new(at(Level::One, "PUnit"))),
+    };
+    let mut given = parameters.to_vec();
+    given.extend(members.iter().map(motive));
     for (other, arms) in members.iter().zip(arms) {
-        for (number, arm) in arms.iter().enumerate() {
-            let parts = arm.parts.iter();
-            let parts = parts.map(|it| fresh.variable(pi(&it.taken, result_of(it.member))));
-            let taken: Vec<Term> = arm.case.fields.iter().cloned().chain(parts).collect();
-            let value = match other.ty == member.ty {
-                true => call(&own_arms[number], &arm.case.fields),
-                false => at_a_level("PUnit.unit"),
+        for (case, arm) in arms.iter().enumerate() {
+            let result = |it: &Part| {
+                let ty = call(&motive(it.member), slice(&it.value));
+                fresh.variable(pi(&it.taken, ty))
             };
-            given.push(lambda(&taken, value));
+            let results: Vec<Term> = arm.parts.iter().map(result).collect();
+            let fields = &arm.case.fields;
+            let value = match is_own(other) {
+                true => {
+                    let own = arm.parts.iter().zip(&results);
+                    let own = own.filter(|(it, _)| is_own(it.member));
+                    let given = fields.iter().chain(own.map(|(_, result)| result));
+                    call(&own_arms[case], &given.cloned().collect::<Vec<_>>())
+                }
+                false => at(Level::One, "PUnit.unit"),
+            };
+            given.push(lambda(&[&fields[..], &results].concat(), value));
         }
     }
-
-    let taken = [parameters, slice(&result), &own_arms, slice(&subject)].concat();
-    let given = [parameters, &given, slice(&subject)].concat();
-    let value = call(&at_a_level(&member.recursor), &given);
-    Match {
-        ty: pi(&taken, result),
-        value: lambda(&taken, value),
+    given.push(subject.clone());
+    let taken = [parameters, slice(&own.motive), &own_arms, slice(&subject)].concat();
+    Definition {
+        ty: pi(&taken, call(&own.motive, slice(&subject))),
+        value: lambda(&taken, call(&at(Level::One, &own.recursor), &given)),
     }
 }
 
@@ -309,9 +316,9 @@ pub fn constant(name: &str) -> Term {
     Term::Constant(name.to_string(), Vec::new())
 }
 
-/// A constant that is declared at every level, at the declaration's own.
-fn at_a_level(name: &str) -> Term {
-    Term::Constant(name.to_string(), vec![Level::Parameter])
+/// A constant that is declared at every level, at this one.
+fn at(level: Level, name: &str) -> Term {
+    Term::Constant(name.to_string(), vec![level])
 }
 
 /// The type of a function whose result's type is the same for all arguments.
@@ -420,6 +427,6 @@ impl Fresh {
     }
 }
 
-fn slice(term: &Term) -> &[Term] {
-    std::slice::from_ref(term)
+fn slice<T>(one: &T) -> &[T] {
+    std::slice::from_ref(one)
 }

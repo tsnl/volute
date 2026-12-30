@@ -3,11 +3,12 @@ use std::mem;
 
 use tree_sitter::Node;
 
-use crate::core::{Builtin, Case, Definition, Definitions, Field, Id, Term, What};
+use crate::core::{Builtin, Case, Definition, Definitions, Field, Id, Recursion, Term, What};
 use crate::eval::{bound, evaluate, read_back_each};
 use crate::fill::Elaborator;
 use crate::known::{Binding, Group, builtin_type, function_type};
 use crate::primitives::PRIMITIVES;
+use crate::recursion::on_a_part;
 use crate::report::Diagnostic;
 use crate::scope::{Form, Learned, Operand, Typed, Variable};
 use crate::signature::{Signature, bound_types};
@@ -124,12 +125,17 @@ impl<'s> Elaborator<'s> {
             }
             if let Some(signature) = signature.cloned() {
                 let found = match signature.form() {
-                    Form::Run => Term::SomeRun(Box::new(signature.result)),
-                    Form::Value => self.apart(*id, |inner| inner.witness(*id, &signature))?,
+                    Form::Run => Recursion::Unknown(Term::SomeRun(Box::new(signature.result))),
+                    Form::Value => match on_a_part(&self.known, &group.members) {
+                        Some(place) => Recursion::OnAPart(place),
+                        None => Recursion::Unknown(
+                            self.apart(*id, |inner| inner.witness(*id, &signature))?,
+                        ),
+                    },
                 };
                 let definition = self.known.definitions[id.0].as_mut();
-                if let Some(What::Value { witness, .. }) = definition.map(|it| &mut it.what) {
-                    *witness = Some(found);
+                if let Some(What::Value { recursion, .. }) = definition.map(|it| &mut it.what) {
+                    *recursion = Some(found);
                 }
             }
         }
@@ -146,7 +152,7 @@ impl<'s> Elaborator<'s> {
         Ok(What::Value {
             ty: signature.ty(),
             value: Term::Lambda(signature.taken(), Box::new(body)),
-            witness: None,
+            recursion: None,
         })
     }
 
@@ -164,7 +170,7 @@ impl<'s> Elaborator<'s> {
         Ok(What::Value {
             ty: signature.ty(),
             value: Term::Lambda(signature.taken(), Box::new(made)),
-            witness: None,
+            recursion: None,
         })
     }
 
@@ -221,7 +227,7 @@ impl<'s> Elaborator<'s> {
         Ok(What::Value {
             ty: self.scope.read_back(&ty),
             value,
-            witness: None,
+            recursion: None,
         })
     }
 
@@ -674,11 +680,12 @@ impl<'s> Elaborator<'s> {
         let written = arguments.into_iter().zip(taken).enumerate();
         let written = written.map(|(number, (argument, ty))| (number, argument, ty));
         let written: Vec<Written> = written.collect();
-        let instance = self.scope.here(*instance);
+        let [class, instance] = [class, instance].map(|it| self.scope.here(*it));
         let mut given = self.given(&written, false)?;
         let given = (0..written.len()).map(|it| self.scope.placed(given.remove(&it).unwrap()));
         let given = given.collect();
         let instance = Box::new(self.placed(node, instance)?);
+        let class = Box::new(self.scope.placed(class));
         let function = Term::Field(class, instance, number);
         Ok((Term::Call(Box::new(function), given), result))
     }
@@ -956,9 +963,10 @@ impl<'s> Elaborator<'s> {
         if ty == Value::Type {
             return Err(self.second_name(node, receiver, kind::ENUM, (subject, ty)));
         }
-        let id = self.known.data_of(&ty, kind::STRUCT, receiver)?;
+        let _ = self.known.data_of(&ty, kind::STRUCT, receiver)?;
+        let of = Box::new(self.scope.read_back(&ty));
         let (number, ty) = self.known.member(&ty, 0, field(node, "member"))?;
-        Ok((Term::Field(id, Box::new(subject), number), ty))
+        Ok((Term::Field(of, Box::new(subject), number), ty))
     }
 }
 

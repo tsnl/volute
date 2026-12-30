@@ -1,0 +1,15 @@
+import { arc }
+
+Numbers := enum { Nil, Cons {head: i32, tail: Arc(Numbers)} };
+sure (it: bool) {_: it} i32 := 42;
+# `eq` goes through a list, tail by tail. Were it a function of its own that `eq_numbers` is given, it would be known.
+impl eq_numbers: Eq(Numbers) := {
+  eq (xs, ys) :=
+    match (xs)
+    { Numbers.Nil => match (ys) { Numbers.Nil => true; _ => false; };
+      Numbers.Cons {head, tail} => match (ys)
+      { Numbers.Nil => false;
+        Numbers.Cons {head := other, tail := others} =>
+          head == other and eq_numbers.eq(arc.get(tail), arc.get(others)); }; }
+};
+main () i32 := sure(Numbers.Nil == Numbers.Nil);

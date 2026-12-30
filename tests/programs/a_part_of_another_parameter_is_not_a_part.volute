@@ -1,0 +1,12 @@
+import { arc }
+
+List := enum { Nil, Cons {head: i32, tail: Arc(List)} };
+cons (head: i32, tail: List) List := List.Cons {head := head, tail := arc.new(tail)};
+# Each gets shorter, but at each call the two change places, so neither place has a part of what it had.
+crossed (xs: List, ys: List, so_far: i32) i32 :=
+  match (xs)
+  { List.Nil => so_far;
+    List.Cons {head, tail} => match (ys)
+    { List.Nil => so_far;
+      List.Cons {tail := others} => crossed(arc.get(others), arc.get(tail), so_far * 10 + head); }; };
+main () i32 := crossed(cons(4, cons(9, List.Nil)), cons(9, cons(2, List.Nil)), 0);

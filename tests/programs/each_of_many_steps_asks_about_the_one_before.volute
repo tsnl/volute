@@ -1,0 +1,34 @@
+halfway (low: i32, high: i32) {_: low < high} i32 := (low + high + 1) / 2;
+# With what each name stands for in its place, and the proof that each step took, the last test would be some 4,000 times as
+# long as the first.
+raised (low: i32, high: i32) i32 :=
+  if (low < high) (a := halfway(low, high);
+  if (a < high) (b := halfway(a, high);
+  if (b < high) (c := halfway(b, high);
+  if (c < high) (d := halfway(c, high);
+  if (d < high) (e := halfway(d, high);
+  if (e < high) (f := halfway(e, high);
+  if (f < high) (g := halfway(f, high);
+  if (g < high) (h := halfway(g, high);
+  if (h < high) (i := halfway(h, high);
+  if (i < high) (j := halfway(i, high);
+  if (j < high) (k := halfway(j, high);
+  if (k < high) halfway(k, high)
+  else k) else j) else i) else h) else g) else f) else e) else d) else c) else b) else a) else low;
+State := {place: i32, end: i32};
+is_open (it: State) bool := 0 <= it.place and it.place < it.end;
+moved (it: State, by: State) {_: is_open(it)} State := {place := it.place + by.place, end := it.end};
+# The name of a test is what it says, and so is what stands before a record and has no name.
+walked (a: State) i32 := (
+  t := is_open(a); if (!t) 0 else (b := moved({place := a.place, end := a.end}, {place := 1, end := 0});
+  t := is_open(b); if (!t) 1 else (c := moved(b, {place := 1, end := 0});
+  t := is_open(c); if (!t) 2 else (d := moved(c, {place := 1, end := 0});
+  t := is_open(d); if (!t) 3 else (e := moved(d, {place := 1, end := 0});
+  t := is_open(e); if (!t) 4 else (f := moved(e, {place := 1, end := 0});
+  t := is_open(f); if (!t) 5 else (g := moved(f, {place := 1, end := 0});
+  t := is_open(g); if (!t) 6 else (h := moved(g, {place := 1, end := 0});
+  t := is_open(h); if (!t) 7 else (i := moved(h, {place := 1, end := 0});
+  t := is_open(i); if (!t) 8 else (j := moved(i, {place := 1, end := 0});
+  t := is_open(j); if (!t) 9 else moved(j, {place := 1, end := 0}).place)))))))))
+);
+main () i32 := raised(0, 42) + walked({place := 0, end := 10}) - 10;

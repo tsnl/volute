@@ -1,0 +1,35 @@
+import { arc }
+
+List := enum { Nil, Cons {head: i32, tail: Arc(List)} };
+cons (head: i32, tail: List) List := List.Cons {head := head, tail := arc.new(tail)};
+onto (xs: List, ys: List) List :=
+  match (xs) { List.Nil => ys; List.Cons {head, tail} => onto(arc.get(tail), cons(head, ys)); };
+x4 (xs: List) List := (x2 := onto(xs, xs); onto(x2, x2));
+# These are more numbers than the kernel can add.
+many () List := x4(x4(x4(x4(x4(x4(x4(x4(x4(x4(cons(1, List.Nil)))))))))));
+
+Pair (A: Type, B: Type) Type := {name: A, sum: B};
+added (xs: List, so_far: i32, to: Pair(i32, i32)) Pair(i32, i32) :=
+  match (xs)
+  { List.Nil => {name := to.name, sum := to.sum + so_far};
+    List.Cons {head, tail} => added(arc.get(tail), so_far + head, to); };
+impl by_sum: Ord(Pair(i32, i32)) := {lt (one, other) := one.sum < other.sum, le (one, other) := one.sum <= other.sum};
+
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+has_room (it: Pair(i32, i32)) {_: it.sum < 45} i32 := 45 - it.sum;
+is_less (one: Pair(i32, i32), other: Pair(i32, i32)) {_: one < other} i32 := other.sum;
+
+# A record follows `many()`, which is therefore bound in front of the call. So the field is read of a `let`.
+once () i32 :=
+  if (added(many(), 0, {name := 7, sum := 0}).sum < 45) below(added(many(), 0, {name := 7, sum := 0}).sum, 45) else 0;
+by_name () i32 := (
+  all := added(many(), 0, {name := 7, sum := 0});
+  if (all.sum < 45) below(all.sum, 45) + has_room(all) else 0
+);
+in_the_fact () i32 :=
+  if (added(many(), 0, {name := 7, sum := 0}).sum < 45) has_room(added(many(), 0, {name := 7, sum := 0})) else 0;
+in_an_impl (most: Pair(i32, i32)) i32 :=
+  if (added(many(), 0, {name := 7, sum := 0}) < most) is_less(added(many(), 0, {name := 7, sum := 0}), most) else 0;
+in_a_block (to: Pair(i32, i32)) i32 :=
+  if ((xs := many(); added(xs, 0, to)).sum < 45) has_room((xs := many(); added(xs, 0, to))) else 0;
+main () i32 := 42;

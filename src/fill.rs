@@ -291,12 +291,16 @@ impl<'s> Elaborator<'s> {
         let (fact, Term::Fact(test, _)) = &signature.parameters[arguments.len()] else {
             unreachable!("a proof is of a fact")
         };
-        let prover = Prover {
+        let prover = |as_written, by_name| Prover {
             known: &self.known,
             scope: &self.scope,
             unknowns: &self.unknowns,
+            as_written,
+            by_name,
         };
-        let found = prover.proof(test, arguments);
+        let found = prover(true, true).proof(test, arguments);
+        let found = found.or_else(|_| prover(true, false).proof(test, arguments));
+        let found = found.or_else(|_| prover(false, false).proof(test, arguments));
         found.map_err(|why| self.known.unproved(node, id, fact, &why))
     }
 
@@ -388,10 +392,12 @@ impl<'s> Elaborator<'s> {
             return Err(self.known.no_operator(node, &wanted));
         }
         let instance = self.found(node, |search| search.instance(&wanted))?;
-        let types = field_types(&self.known, &self.unknowns.solved(&wanted), 0);
+        let wanted = self.unknowns.solved(&wanted);
+        let types = field_types(&self.known, &wanted, 0);
         let Value::Fn(_, result) = &types[function] else {
             unreachable!("an operator is a function of its class")
         };
+        let class = Box::new(self.scope.read_back(&wanted));
         let function = Term::Field(class, Box::new(instance), function);
         Ok((Term::Call(Box::new(function), operands), (**result).clone()))
     }

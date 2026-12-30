@@ -1,0 +1,10 @@
+import { arc }
+
+List := enum { Nil, Cons {head: i32, tail: Arc(List)} };
+# To the kernel a box is what it holds.
+raised (xs: Arc(List)) Arc(List) :=
+  arc.new(match (arc.get(xs))
+  { List.Nil => List.Nil;
+    List.Cons {head, tail} => List.Cons {head := head + 1, tail := raised(tail)}; });
+sum (xs: Arc(List)) i32 := match (arc.get(xs)) { List.Nil => 0; List.Cons {head, tail} => head + sum(tail); };
+main () i32 := sum(raised(arc.new(List.Cons {head := 19, tail := arc.new(List.Cons {head := 21, tail := arc.new(List.Nil)})})));

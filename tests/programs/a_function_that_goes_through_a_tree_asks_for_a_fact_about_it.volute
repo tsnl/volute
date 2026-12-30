@@ -1,0 +1,18 @@
+import { arc }
+
+Tree := enum { Leaf {value: i32}, Fork {left: Arc(Tree), right: Arc(Tree)} };
+leaf (value: i32) Arc(Tree) := arc.new(Tree.Leaf {value := value});
+fork (left: Arc(Tree), right: Arc(Tree)) Arc(Tree) := arc.new(Tree.Fork {left := left, right := right});
+leaves (it: Tree) i32 :=
+  match (it)
+  { Tree.Leaf => 1;
+    Tree.Fork {left, right} => leaves(arc.get(left)) + leaves(arc.get(right)); };
+# Counted from the left.
+at (it: Tree, i: i32) {_: i < leaves(it)} i32 :=
+  match (it)
+  { Tree.Leaf {value} => value;
+    Tree.Fork {left, right} =>
+      if (i < leaves(arc.get(left))) at(arc.get(left), i)
+      else if (i - leaves(arc.get(left)) < leaves(arc.get(right))) at(arc.get(right), i - leaves(arc.get(left)))
+      else 0; };
+main () i32 := at(arc.get(fork(fork(leaf(7), leaf(8)), fork(leaf(42), leaf(9)))), 2);
