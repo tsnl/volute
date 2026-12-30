@@ -284,7 +284,8 @@ read on its own: the de Bruijn criterion (Barendregt and Geuvers, "Proof-assista
   Lean write it.
 - [src/kernel.rs](src/kernel.rs) calls nanoda, on every thread of the machine, since it checks each declaration by
   itself. A refusal is always a mistake in this compiler. A build leaves its export beside the package and has
-  `volute check` read it, in a process of its own: nanoda has no limit, and where its stack ends its process does too.
+  `volute check` read it, in a process of its own: nanoda has no limit, and where its stack ends its process does too. It is
+  given up on when it has had no answer to anything for ten seconds, or longer for a large program.
 
 To the kernel all modules are one list of names, and one that is declared twice ends the compiler. A name there has
 parts, and what comes with a definition is under its name: the recursor of a type `T`, which is explained below, is
