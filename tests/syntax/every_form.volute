@@ -12,7 +12,7 @@ Ord (T: Type) Type := {impl eq: Eq(T), lt: Fn (T, T) bool, le: Fn (T, T) bool};
 Shape := enum { Circle {radius: f64}, Rect {width: f64, height: f64}, Empty };
 Option (T: Type) Type := enum { None, Some {value: T} };
 Tag := enum {};
-Vec (T: Type, n: Nat) Type := enum { Nil: Vec(T, 0), Cons {m: Nat, head: T, tail: Vec(T, m)}: Vec(T, m + 1) };
+Vec (T: Type, n: i32) Type := enum { Nil {is: n = 0}, Cons {m: i32, head: T, tail: Arc(Vec(T, m)), is: n = m + 1} };
 
 Buffer := extern struct;
 put := extern Fn (text: Text) [IO] unit from "host" "put";
@@ -58,6 +58,11 @@ area (shape: Shape) f64 :=
     _ => 0.0; };
 
 absurd (tag: Tag) {T: Type} T := match (tag) {};
+
+chain (a: T, b: T, c: T) {T: Type, _: a = b, _: b = c} (a = c) := ();
+less (a: i32, b: i32) (a < b = !(b <= a)) := ();
+between (a: i32, b: i32, c: i32) {_: a < b, _: b < c} (a <= c) := (_: (a < c) := laws.lt_lt_lt(a, b, c); small: (a <= b) := (); ());
+Monoid (T: Type) Type := {op: Fn (T, T) T, assoc: Fn (a: T, b: T, c: T) (op(op(a, b), c) = op(a, op(b, c)))};
 
 scaled (v: Vec2, k: f32) Vec2 :=
 { x := v.x * k

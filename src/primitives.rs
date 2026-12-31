@@ -79,8 +79,10 @@ primitives! {
     // Theorems, which are not run.
     "i32.le_of_lt" = "Volute.i32.le_of_lt" => Inline(&[]);
     "i32.le_trans" = "Volute.i32.le_trans" => Inline(&[]);
-    "i32.lt_of_lt_of_le" = "Volute.i32.lt_of_lt_of_le" => Inline(&[]);
-    "i32.lt_of_le_of_lt" = "Volute.i32.lt_of_le_of_lt" => Inline(&[]);
+    "i32.same_of_le" = "Volute.i32.same_of_le" => Inline(&[]);
+    "i32.zero_add" = "Volute.i32.zero_add" => Inline(&[]);
+    "i32.add_comm" = "Volute.i32.add_comm" => Inline(&[]);
+    "i32.add_assoc" = "Volute.i32.add_assoc" => Inline(&[]);
 
     "arc.new" = "Volute.arc.new" => Code::Box;
     "arc.get" = "Volute.arc.get" => Code::Unbox;

@@ -1,0 +1,2 @@
+odd (a: i32, b: bool) {_: a = b} i32 := 0;
+main () i32 := 0;

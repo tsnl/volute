@@ -69,8 +69,8 @@ main () i32 := room(3, 45);
 
 Where the compiler finds no proof by itself, a program can help. A lemma is a
 function that gives a fact. It is never run, and a call of it makes known what
-it says. `laws` is a module of the library, with four lemmas about the order of
-numbers:
+it says. `laws` is a module of the library, with lemmas about the order of
+numbers and about `+`:
 
 ```volute
 import { laws }
@@ -81,10 +81,37 @@ room (i: i32, n: i32) i32 := if (i < n) (within(i, n); at_most(i, n)) else 0;
 main () i32 := room(3, 45);
 ```
 
+A fact may also be that two values of any type are one, `a = b`. Three signs
+look alike:
+
+| | | |
+|---|---|---|
+| `x := e` | defines | `x` is a name for `e` from here on |
+| `a == b` | tests | a `bool` that the program works out. What it means is up to the type's `Eq` |
+| `a = b` | states | the two are one value, so either may be put for the other |
+
+A proof may state one on its way to another, as in `_: (a = b) := ();`. Below,
+`chain` holds for every type, also for one without an `==`. That the two sums of
+`exchanged` are one takes a law at each step, since the compiler does no
+arithmetic with numbers that it does not know:
+
+```volute
+import { laws }
+
+chain (a: T, b: T, c: T) {T: Type, _: a = b, _: b = c} (a = c) := ();
+exchanged (a: i32, b: i32, c: i32) (a + (b + c) = b + (a + c)) :=
+  (laws.add_assoc(a, b, c); laws.add_comm(a, b); laws.add_assoc(b, a, c));
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+room (a: i32, b: i32, c: i32, n: i32) i32 :=
+  if (b + (a + c) < n) (exchanged(a, b, c); below(a + (b + c), n)) else 0;
+main () i32 := room(1, 1, 1, 45);
+```
+
 A program may be several files. `import { geometry }` reads `geometry.volute`,
-beside the file that is built, and `import { geo.shapes }` reads
-`geo/shapes.volute`. What a module binds is named through it, but an
-`impl` is found in whichever module of the program it stands. With
+beside the file that is built, and `import { geo.shapes, laws }` reads
+`geo/shapes.volute` and the library's `laws`. What a module binds is named
+through it, but an `impl` is found in whichever module of the program it stands.
+With
 
 ```volute
 Size := {width: i32, height: i32};

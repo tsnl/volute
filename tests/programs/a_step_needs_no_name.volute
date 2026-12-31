@@ -1,0 +1,13 @@
+import { laws }
+
+at_most (i: i32, n: i32) {_: i <= n} i32 := n - i;
+room (a: i32, b: i32, c: i32, d: i32) i32 :=
+  if (a < b and b <= c and c < d)
+    (_: (a < c) := laws.lt_le_lt(a, b, c);
+     _: (c <= d) := laws.lt_le(c, d);
+     _: (a < d) := laws.lt_le_lt(a, c, d);
+     _: (a <= d) := laws.lt_le(a, d);
+     _: i32 := a + b;
+     at_most(a, d))
+  else 0;
+main () i32 := room(3, 5, 7, 45);

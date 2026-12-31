@@ -43,5 +43,10 @@ main () unit := ( impl a: T := b; );
 b := a == [1];
 # `if` without `else`.
 k := if (c) 1;
-# A bare equals sign.
+# A bare equals sign, and one after a type.
 answer = 42;
+answer: i32 = 42;
+# A statement as a result, without its parentheses.
+same (a: i32, b: i32) {_: a == b} a = b := ();
+# A case that states its type.
+Vec (T: Type, n: i32) Type := enum { Nil: Vec(T, 0) };

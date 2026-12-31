@@ -1,0 +1,4 @@
+Option (T: Type) Type := enum { None, Some {value: T} };
+never (o: Option(i32), x: i32) {_: o = Option.None, _: o = Option.Some {value := x}} (1 = 2) := ();
+apart (x: i32) {_: 3 = 4} (x < x) := ();
+main () i32 := 42;

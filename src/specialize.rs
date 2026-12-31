@@ -144,7 +144,7 @@ enum Time {
 fn time(program: &core::Program, ty: &core::Term) -> Time {
     match ty {
         core::Term::Type | core::Term::Fn(..) => Time::Compiling,
-        core::Term::Fact(..) => Time::Never,
+        core::Term::Same(_) => Time::Never,
         core::Term::Global(_) | core::Term::Call(..) if program.is_class(ty.global()) => {
             Time::Compiling
         }
@@ -517,7 +517,7 @@ impl Lowering<'_, '_> {
             | core::Term::Builtin(_)
             | core::Term::Fn(..)
             | core::Term::Run(_)
-            | core::Term::Fact(..)
+            | core::Term::Same(_)
             | core::Term::Proof(_) => unreachable!("no type and no proof is there at run time"),
             core::Term::Unknown { .. } => unreachable!("the elaborator solves each"),
             core::Term::SomeRun(_) => unreachable!("a witness is not run"),
@@ -683,7 +683,7 @@ fn gives(body: &core::Term, variable: usize) -> bool {
     match body {
         core::Term::Local(index) => *index == variable,
         core::Term::Done { value, .. } => gives(value, variable),
-        core::Term::Let { ty, body, .. } if matches!(**ty, core::Term::Fact(..)) => {
+        core::Term::Let { ty, body, .. } if matches!(**ty, core::Term::Same(_)) => {
             gives(body, variable + 1)
         }
         _ => false,

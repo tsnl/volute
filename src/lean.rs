@@ -206,9 +206,9 @@ impl<'p> Lowering<'p> {
             core::Term::Text(text) => self.to.text(text),
             core::Term::Unit => self.to.constant("Unit.unit", &[]),
             core::Term::Fn(parameters, result) => self.under("forallE", parameters, result),
-            core::Term::Fact(test, outcome) => {
-                let test = self.lower(test);
-                self.to.fact(test, *outcome)
+            core::Term::Same(sides) => {
+                let sides = self.each(&**sides);
+                self.to.apply("Eq", &[Level::One], &sides)
             }
             core::Term::Proof(proof) => self.proof(proof),
             core::Term::Lambda(parameters, body) => self.under("lam", parameters, body),
@@ -371,7 +371,7 @@ impl<'p> Lowering<'p> {
         result: &core::Term,
     ) -> TermNumber {
         let level = match result {
-            core::Term::Fact(..) => Level::Zero,
+            core::Term::Same(_) => Level::Zero,
             _ => Level::One,
         };
         let [subject, result] = [subject, result].map(|term| self.lower(term));

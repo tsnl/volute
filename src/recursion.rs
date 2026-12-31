@@ -73,7 +73,8 @@ impl<D: Definitions> Uses<'_, D> {
                 }
             }
             Term::Make(_, _, fields) => fields.iter().for_each(|it| self.visit(it)),
-            Term::Field(_, part, _) | Term::Fact(part, _) => self.visit(part),
+            Term::Same(sides) => sides.iter().for_each(|it| self.visit(it)),
+            Term::Field(_, part, _) => self.visit(part),
             Term::Let { ty, value, body } => {
                 self.visit_under(1, self.is(value), body);
                 self.visit(value);

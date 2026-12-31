@@ -1,0 +1,2 @@
+tests/programs/the_sides_of_a_statement_have_one_type.volute:1:31: error[type-mismatch]: `b` is not of type `i32`
+build exit 1

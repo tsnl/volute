@@ -1,0 +1,4 @@
+asked (it: bool) {_: it} i32 := 42;
+room (p: bool, q: bool) i32 := if (p == q and p) asked(q) else 0;
+turned (p: bool, q: bool) {_: p = q} (q == p) := ();
+main () i32 := room(true, true);

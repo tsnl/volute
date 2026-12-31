@@ -42,10 +42,10 @@ def ite {R : Sort u} (test : Bool) (yes : test = true → R) (no : test = false 
 def bool.eq (a b : Bool) : Bool := @Bool.rec (fun _ => Bool) (Bool.not b) b a
 
 /-!
-Every step of a proof that `src/prove.rs` finds is one of these, or `lt_is_not`, `lt_of_same`, `same_of_eq`, `eq_of_same` or
-`eq_turned` of `i32`, applied to lines before it. Or it opens a lock: `by_opening`, or what `src/lean.rs` proves of a function
-for a case. Each says that two values are the same, and its arguments say which two. So the kernel only has to compute where
-one is said to evaluate to the other: for `by_evaluation`, `by_opening`, and for what `as_evaluated` is given.
+Every step of a proof that `src/prove.rs` finds is one of these theorems or one about an operator below, applied to lines before
+it. Or it opens a lock: `by_opening`, or what `src/lean.rs` proves of a function for a case. Each says that two values are the
+same, and its arguments say which two. So the kernel only has to compute where one is said to evaluate to the other: for
+`by_evaluation`, `by_opening`, and for what `as_evaluated` is given.
 -/
 
 theorem by_evaluation (T : Type) (a : T) : a = a := Eq.refl a
@@ -83,6 +83,17 @@ theorem of_not (a b : Bool) (h : Bool.not a = b) : a = Bool.not b :=
 
 /-- Where what is known cannot all be so, anything is. -/
 theorem of_never (T : Type) (a b : T) (h : true = false) : a = b := Bool.noConfusion h
+
+/-! `==` on `bool`, and below on `i32`, says that the two are the same, and of two that are the same it says so. -/
+
+theorem bool.eq_of_same (a b : Bool) (h : a = b) : bool.eq a b = true :=
+  (congrArg (bool.eq a) h.symm).trans (@Bool.rec (fun x => bool.eq x x = true) (Eq.refl true) (Eq.refl true) a)
+theorem bool.same_of_eq (a b : Bool) (h : bool.eq a b = true) : a = b :=
+  @Bool.rec (fun x => bool.eq x b = true → x = b) (fun h => (of_not b true h).symm) (fun h => h.symm) a h
+theorem bool.eq_turned (a b : Bool) : bool.eq a b = bool.eq b a :=
+  @Bool.rec (fun x => bool.eq x b = bool.eq b x)
+    (@Bool.rec (fun y => bool.eq false y = bool.eq y false) (Eq.refl true) (Eq.refl false) b)
+    (@Bool.rec (fun y => bool.eq true y = bool.eq y true) (Eq.refl false) (Eq.refl true) b) a
 
 /-! Comparisons are of `Nat`s, so this serves every type of integers. -/
 
@@ -154,19 +165,19 @@ theorem lt_is_not (a b : Int32) : lt a b = Bool.not (le b a) :=
 
 theorem eq_is (a b : Int32) : eq a b = Nat.beq (bits a) (bits b) :=
   (both_is a b fun x y => whether (Nat.beq x y)).trans (whether_is _)
+theorem bits_lt (a : Int32) : bits a < 4294967296 := a.toUInt32.toBitVec.toFin.isLt
 theorem of_bits (a : Int32) : Int32.ofNat (bits a) = a :=
   congrArg (fun f : Fin (2 ^ 32) => Int32.ofUInt32 (UInt32.ofBitVec (BitVec.ofFin f)))
-    (Fin.eq_of_val_eq (Nat.mod_eq_of_lt a.toUInt32.toBitVec.toFin.isLt))
-/-- `==` on numbers says that they are the same, and of two that are the same it says so. -/
+    (Fin.eq_of_val_eq (Nat.mod_eq_of_lt (bits_lt a)))
+theorem same_of_bits (a b : Int32) (h : bits a = bits b) : a = b :=
+  (of_bits a).symm.trans ((congrArg Int32.ofNat h).trans (of_bits b))
 theorem same_of_eq (a b : Int32) (h : eq a b = true) : a = b :=
-  (of_bits a).symm.trans
-    ((congrArg Int32.ofNat (Nat.eq_of_beq_eq_true ((eq_is a b).symm.trans h))).trans (of_bits b))
+  same_of_bits a b (Nat.eq_of_beq_eq_true ((eq_is a b).symm.trans h))
 theorem eq_of_same (a b : Int32) (h : a = b) : eq a b = true :=
   (congrArg (eq a) h.symm).trans ((eq_is a a).trans (Nat.beq_refl (bits a)))
 theorem eq_turned (a b : Int32) : eq a b = eq b a :=
-  have never (h : eq a b = false) (k : eq b a = true) : false = true := h.symm.trans (eq_of_same a b (same_of_eq b a k).symm)
   @Bool.rec (fun x => eq a b = x → x = eq b a)
-    (fun h => @Bool.rec (fun y => eq b a = y → false = y) (fun _ => Eq.refl false) (never h) (eq b a) (Eq.refl _))
+    (fun h => (Bool.eq_false_of_ne_true fun k => Bool.noConfusion (h.symm.trans (eq_of_same a b (same_of_eq b a k).symm))).symm)
     (fun h => (eq_of_same b a (same_of_eq a b h).symm).symm) (eq a b) (Eq.refl _)
 theorem lt_of_same (a b : Int32) (h : a = b) : lt a b = false :=
   (congrArg (lt a) h.symm).trans ((lt_is a a).trans (not_lt_of_le _ _ (Nat.ble_eq_true_of_le (Nat.le_refl (key (bits a))))))
@@ -178,12 +189,32 @@ theorem le_of_lt (a b : Int32) (h : lt a b = true) : le a b = true :=
 theorem le_trans (a b c : Int32) (h : le a b = true) (k : le b c = true) : le a c = true :=
   (le_is a c).trans (Nat.ble_eq_true_of_le (Nat.le_trans
     (Nat.le_of_ble_eq_true ((le_is a b).symm.trans h)) (Nat.le_of_ble_eq_true ((le_is b c).symm.trans k))))
-theorem lt_of_lt_of_le (a b c : Int32) (h : lt a b = true) (k : le b c = true) : lt a c = true :=
-  (lt_is a c).trans (Nat.ble_eq_true_of_le (Nat.lt_of_lt_of_le
-    (Nat.le_of_ble_eq_true ((lt_is a b).symm.trans h)) (Nat.le_of_ble_eq_true ((le_is b c).symm.trans k))))
-theorem lt_of_le_of_lt (a b c : Int32) (h : le a b = true) (k : lt b c = true) : lt a c = true :=
-  (lt_is a c).trans (Nat.ble_eq_true_of_le (Nat.lt_of_le_of_lt
-    (Nat.le_of_ble_eq_true ((le_is a b).symm.trans h)) (Nat.le_of_ble_eq_true ((lt_is b c).symm.trans k))))
+/-- `key` turns itself around: twice 2147483648 is a whole turn. -/
+theorem key_key (a : Int32) : key (key (bits a)) = bits a :=
+  (Nat.add_mod_mod 2147483648 (Nat.add 2147483648 (bits a)) 4294967296).trans
+    ((congrArg (fun n => Nat.mod n 4294967296) (Nat.add_assoc 2147483648 2147483648 (bits a)).symm).trans
+      ((Nat.add_mod_left 4294967296 (bits a)).trans (Nat.mod_eq_of_lt (bits_lt a))))
+theorem same_of_le (a b : Int32) (h : le a b = true) (k : le b a = true) : a = b :=
+  same_of_bits a b ((key_key a).symm.trans ((congrArg key (Nat.le_antisymm
+    (Nat.le_of_ble_eq_true ((le_is a b).symm.trans h)) (Nat.le_of_ble_eq_true ((le_is b a).symm.trans k)))).trans (key_key b)))
+
+theorem add_is (a b : Int32) : add a b = Int32.ofNat (Nat.mod (Nat.add (bits a) (bits b)) 4294967296) :=
+  (both_is a b fun x y => wrap (Nat.add x y)).trans (known_is _ Int32.ofNat)
+theorem zero_add (a : Int32) : add (Int32.ofNat 0) a = a :=
+  (add_is (Int32.ofNat 0) a).trans
+    ((congrArg Int32.ofNat ((congrArg (fun n => Nat.mod n 4294967296) (Nat.zero_add (bits a))).trans (Nat.mod_eq_of_lt (bits_lt a)))).trans (of_bits a))
+theorem add_comm (a b : Int32) : add a b = add b a :=
+  (add_is a b).trans ((congrArg (fun n => Int32.ofNat (Nat.mod n 4294967296)) (Nat.add_comm (bits a) (bits b))).trans (add_is b a).symm)
+theorem add_add_is (a b c : Int32) :
+    add (add a b) c = Int32.ofNat (Nat.mod (Nat.add (Nat.add (bits a) (bits b)) (bits c)) 4294967296) :=
+  (add_is (add a b) c).trans (congrArg Int32.ofNat
+    ((congrArg (fun v => Nat.mod (Nat.add (bits v) (bits c)) 4294967296) (add_is a b)).trans
+      ((Nat.mod_add_mod (Nat.mod (Nat.add (bits a) (bits b)) 4294967296) 4294967296 (bits c)).trans
+        (Nat.mod_add_mod (Nat.add (bits a) (bits b)) 4294967296 (bits c)))))
+theorem add_assoc (a b c : Int32) : add (add a b) c = add a (add b c) :=
+  (add_add_is a b c).trans ((congrArg (fun n => Int32.ofNat (Nat.mod n 4294967296))
+    ((Nat.add_assoc (bits a) (bits b) (bits c)).trans (Nat.add_comm (bits a) (Nat.add (bits b) (bits c))))).trans
+      ((add_add_is b c a).symm.trans (add_comm (add b c) a)))
 end i32
 
 /-! A span is a length and a function from the indices below it, and a text is the span of its bytes. -/

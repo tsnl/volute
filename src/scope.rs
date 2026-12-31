@@ -93,13 +93,13 @@ impl<'s> Scope<'s> {
     /// The value that a variable is bound to, if it is to one.
     pub fn bound_to(&self, place: usize) -> Option<&Term> {
         let learned = self.learned.get(&place);
-        learned.filter(|it| !matches!(it, Term::Fact(..)))
+        learned.filter(|it| !matches!(it, Term::Same(_)))
     }
 
     /// The facts that are known, the nearest first, each with the place of its proof.
     pub fn facts(&self) -> impl Iterator<Item = (usize, &Term)> {
         let inward = self.learned.iter().rev();
-        let facts = inward.filter(|(_, it)| matches!(it, Term::Fact(..)));
+        let facts = inward.filter(|(_, it)| matches!(it, Term::Same(_)));
         facts.map(|(place, fact)| (*place, fact))
     }
 
@@ -146,7 +146,7 @@ impl<'s> Scope<'s> {
         self.variables.push((name.unwrap_or("_"), ty.clone()));
         if let Form::Value = form {
             self.learn(match &ty {
-                Value::Came(..) => read_back(&ty, outside),
+                Value::Same(_) => read_back(&ty, outside),
                 _ => term.clone(),
             });
         }

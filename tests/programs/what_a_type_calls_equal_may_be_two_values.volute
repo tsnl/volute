@@ -1,0 +1,5 @@
+Clock := {hour: i32, minute: i32};
+impl eq_clock: Eq(Clock) := {eq (a, b) := a.hour == b.hour};
+hours (a: Clock, b: Clock) {_: a == b} (a.hour = b.hour) := ();
+clocks (a: Clock, b: Clock) {_: a == b} (a = b) := ();
+main () i32 := 0;

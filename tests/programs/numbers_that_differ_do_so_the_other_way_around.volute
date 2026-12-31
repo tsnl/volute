@@ -1,0 +1,3 @@
+apart (i: i32, j: i32) {_: i != j} i32 := i - j;
+room (i: i32, j: i32) i32 := if (j != i) apart(i, j) else 0;
+main () i32 := room(45, 3);

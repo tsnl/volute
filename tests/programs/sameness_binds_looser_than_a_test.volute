@@ -1,0 +1,4 @@
+less (a: i32, b: i32) (a < b = !(b <= a)) := ();
+turned (a: i32, b: i32) (a == b = b == a) := ();
+or_turned (a: bool, b: bool) ((a or b) = (b or a)) := if (a) (if (b) () else ()) else (if (b) () else ());
+main () i32 := 42;

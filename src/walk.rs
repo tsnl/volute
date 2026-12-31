@@ -78,12 +78,12 @@ impl<'s> Elaborator<'s> {
             return Ok(None);
         };
         for (parameter, stated) in &mut signature.parameters {
-            if let Term::Fact(..) = stated {
+            if let Term::Same(_) = stated {
                 *stated = self.fact(parameter.ty)?;
             }
             self.enter_parameter(parameter, stated);
         }
-        if let Term::Fact(..) = signature.result {
+        if let Term::Same(_) = signature.result {
             let function = function_type(self.known.binding(id)).unwrap();
             signature.result = self.fact(field(function, "result"))?;
         }
@@ -257,12 +257,28 @@ impl<'s> Elaborator<'s> {
         self.check(node, &Value::Type)
     }
 
-    /// The fact that this `bool` is `true`.
+    /// The fact that `a = b`, or that this `bool` is `true`.
     fn fact(&mut self, node: Node<'s>) -> Result<Term, Diagnostic> {
         self.has_no_effect(node, "fact")?;
-        let bool = Value::Builtin(Builtin::Bool);
-        let (test, _) = self.whole(|inner| inner.term(node, Some(&bool)))?;
-        Ok(Term::Fact(Box::new(test), true))
+        let node = unparenthesised(node);
+        let is_sameness = node.kind() == kind::BINARY
+            && self.known.source.text_of(field(node, "operator")) == "=";
+        let (fact, _) = self.whole(|inner| {
+            let fact = match is_sameness {
+                true => {
+                    let ty = inner.unknowns.add("the type", node);
+                    let one = inner.check(field(node, "left"), &ty)?;
+                    let other = inner.check(field(node, "right"), &ty)?;
+                    Term::Same(Box::new([inner.scope.read_back(&ty), one, other]))
+                }
+                false => {
+                    let bool = Value::Builtin(Builtin::Bool);
+                    Term::came(inner.check(node, &bool)?, true)
+                }
+            };
+            Ok((fact, Value::Fact))
+        })?;
+        Ok(fact)
     }
 
     pub fn has_no_effect(&self, node: Node<'s>, what: &str) -> Result<(), Diagnostic> {
@@ -315,7 +331,7 @@ impl<'s> Elaborator<'s> {
     /// something of a variable of their own.
     fn ending(&mut self, node: Node<'s>, expected: Option<&Value>) -> Result<Typed, Diagnostic> {
         match (expected, self.term(node, expected)?) {
-            (None, (_, Value::Came(..))) => Err(self.known.unstated(node)),
+            (None, (_, Value::Same(_))) => Err(self.known.unstated(node)),
             (_, ending) => Ok(ending),
         }
     }
@@ -353,7 +369,7 @@ impl<'s> Elaborator<'s> {
     /// there.
     fn term(&mut self, node: Node<'s>, expected: Option<&Value>) -> Result<Typed, Diagnostic> {
         let node = unparenthesised(node);
-        if let Some(goal @ Value::Came(..)) = expected {
+        if let Some(goal @ Value::Same(_)) = expected {
             return self.show(node, goal);
         }
         let is_known_there = self.is_known_there(node, expected);
@@ -415,7 +431,7 @@ impl<'s> Elaborator<'s> {
             kind::MATCH => Err(inner.known.source.not_yet(node)),
             _ => {
                 let given = inner.infer(node)?;
-                if !matches!(given.1, Value::Came(..)) {
+                if !matches!(given.1, Value::Same(_)) {
                     return Err(inner.known.mismatch(node, goal));
                 }
                 let _ = inner.scope.bind(None, Form::Value, given);
@@ -471,7 +487,7 @@ impl<'s> Elaborator<'s> {
                 let message = format!("`{name}` is a handler, which is handed on unwritten");
                 return Err(self.known.source.report("type-mismatch", node, message));
             }
-            Some((_, Value::Fact | Value::Came(..))) => {
+            Some((_, Value::Fact | Value::Same(_))) => {
                 let message = format!(
                     "`{name}` is a fact, which proofs use without its name, and not a value"
                 );
@@ -532,8 +548,7 @@ impl<'s> Elaborator<'s> {
         elaborate: impl FnOnce(&mut Self) -> Result<Typed, Diagnostic>,
     ) -> Result<Typed, Diagnostic> {
         self.under([("_", Value::Fact)], |inner| {
-            let fact = Term::Fact(Box::new(test.clone()), outcome);
-            inner.scope.learn(fact);
+            inner.scope.learn(Term::came(test.clone(), outcome));
             elaborate(inner)
         })
     }
@@ -592,7 +607,7 @@ impl<'s> Elaborator<'s> {
         }
         match (node.child_by_field_name("result"), expected) {
             (Some(result), _) => self.elaborate(result, expected, form),
-            (None, Some(goal @ Value::Came(..))) => self.search(node, goal),
+            (None, Some(goal @ Value::Same(_))) => self.search(node, goal),
             (None, _) => {
                 let unit = Value::Builtin(Builtin::Unit);
                 Ok((self.give(form, Term::Unit, &unit), unit))
@@ -668,7 +683,7 @@ impl<'s> Elaborator<'s> {
         let result = match (result, &called) {
             (Value::Fact, Term::Call(_, given)) => {
                 let signature = self.known.signature(id).unwrap();
-                self.stated(node, &signature.about(&signature.result, given))?
+                self.said(node, &signature.about(&signature.result, given))?
             }
             (result, _) => result,
         };
@@ -862,9 +877,6 @@ impl<'s> Elaborator<'s> {
         };
         let mut cases: Vec<Case> = Vec::new();
         for (node, case) in written {
-            if let Some(stated) = case.child_by_field_name("type") {
-                return Err(self.known.source.not_yet(stated));
-            }
             let name = self.known.source.text_of(node).to_string();
             if cases.iter().any(|other| other.name == name) {
                 return Err(self.known.source.duplicate(node));
@@ -1131,6 +1143,7 @@ impl<'s> Elaborator<'s> {
                 let (equal, ty) = self.operate(node, "==", &[left, right], None)?;
                 self.call_operator(node, "!", vec![equal], vec![ty], None)?
             }
+            "=" => return Err(self.known.no_test(node)),
             operator => self.operate(node, operator, &[left, right], expected)?,
         };
         Ok((self.give(form, value, &ty), ty))

@@ -1,0 +1,4 @@
+nth (it: T, T: Type, n: i32) T := if (n <= 0) it else nth(it, T, n - 1);
+twice (it: T) {T: Type} T := nth(nth(it, T, 1), T, 1);
+same (a: T, b: T) {T: Type} (twice(a) = b) := ();
+main () i32 := 0;

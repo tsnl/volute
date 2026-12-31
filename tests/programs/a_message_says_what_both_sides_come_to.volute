@@ -1,0 +1,4 @@
+Option (T: Type) Type := enum { None, Some {value: T} };
+some (x: i32) Option(i32) := Option.Some {value := x};
+later (o: Option(i32), x: i32) {_: o = some(x)} (o = some(x + 1)) := ();
+main () i32 := 0;

@@ -1,0 +1,2 @@
+tests/programs/a_message_does_not_turn_an_equation_around.volute:1:47: error[unproved-fact]: a fact is to be shown, and nothing proves `a == b`; known here: `a <= b`
+build exit 1

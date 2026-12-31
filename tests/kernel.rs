@@ -277,7 +277,7 @@ fn refuses_a_step_as_the_value_of_a_pure_definition() {
 const BELOW: &str = "below (i: i32, n: i32) {_: i < n} i32 := n - i;";
 
 /// Search is not trusted. Here it proves two things alike, each by a step with this theorem. Then in the last such step the
-/// argument of this number is that of the first: what the step rests on, or for `lt_is_not` what it is about. The step by
+/// argument of this number is that of the first: what the step rests on, or for some what it is about. The step by
 /// evaluation is the last argument of `with_same`.
 #[test]
 fn refuses_a_step_of_a_proof_that_rests_on_what_another_does() {
@@ -304,6 +304,9 @@ fn refuses_a_step_of_a_proof_that_rests_on_what_another_does() {
         ("i32.same_of_eq", 3, "A == B and A < 9", "B < 9"),
         ("i32.eq_of_same", 3, "A == B", "A + 1 == B + 1"),
         ("i32.eq_turned", 2, "A != B", "B != A"),
+        ("bool.same_of_eq", 3, "A < 9 == B < 9 and A < 9", "B < 9"),
+        ("bool.eq_of_same", 3, "A == B", "A < 9 == B < 9"),
+        ("bool.eq_turned", 2, "A < 9 != B < 9", "B < 9 != A < 9"),
     ];
     for (theorem, count, known, goal) in steps {
         let export = export_of(&format!(
@@ -343,6 +346,18 @@ fn refuses_a_lemma_at_another_statement_than_its_proofs() {
     assert_eq!(kernel::check(&export), Ok(()));
     let tampered = with_the_statement_of(&export, "user.strict", "user.at_most");
     assert_eq!(kernel::check(&tampered), refused("user.at_most"));
+}
+
+#[test]
+fn refuses_a_statement_with_its_sides_changed() {
+    let export = export_of(
+        "handed_on (a: T, b: T) {T: Type, _: a = b} (a = b) := ();
+        turned (a: T, b: T) {T: Type, _: a = b} (b = a) := ();
+        main () i32 := 0;",
+    );
+    assert_eq!(kernel::check(&export), Ok(()));
+    let tampered = with_the_statement_of(&export, "user.handed_on", "user.turned");
+    assert_eq!(kernel::check(&tampered), refused("user.turned"));
 }
 
 #[test]

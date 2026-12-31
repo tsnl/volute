@@ -165,7 +165,8 @@ export default grammar({
         extern_struct_expr: _ => seq("extern", "struct"),
 
         ...tier("or", "or", "and"),
-        ...tier("and", "and", "equality"),
+        ...tier("and", "and", "sameness"),
+        ...tier("sameness", "=", "equality"),
         ...tier("equality", choice("==", "!="), "relational"),
         ...tier("relational", choice("<", "<=", ">", ">="), "bit_or"),
         ...tier("bit_or", "|", "bit_xor"),
@@ -239,7 +240,6 @@ export default grammar({
         case_decl: $ => seq(
             field("name", $.name),
             optional(seq("{", comma1(field("field", $.field_decl)), "}")),
-            optional(seq(":", field("type", $._expr))),
         ),
 
         field_decl: $ => seq(
@@ -285,8 +285,10 @@ export default grammar({
         ),
 
         local_binding: $ => seq(
-            field("name", $.name),
-            optional(seq(":", field("type", $._type))),
+            choice(
+                seq(field("name", $.name), optional(seq(":", field("type", $._type)))),
+                seq(field("name", $.hole), ":", field("type", $._type)),
+            ),
             ":=",
             field("value", $._expr),
             ";",

@@ -1,0 +1,2 @@
+cast (it: T) {T: Type, U: Type, _: T = U} U := it;
+main () i32 := 0;

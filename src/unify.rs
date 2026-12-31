@@ -130,7 +130,8 @@ impl<'s> Unknowns<'s> {
                 self.fill(of);
                 self.fill_all(fields);
             }
-            Term::Field(_, part, _) | Term::Run(part) | Term::Fact(part, _) => self.fill(part),
+            Term::Field(_, part, _) | Term::Run(part) => self.fill(part),
+            Term::Same(sides) => self.fill_all(sides.iter_mut()),
             Term::Proof(proof) => self.fill_all(&mut proof.arguments),
             Term::Done { ty, value } => self.fill_all([ty, value].map(|it| &mut **it)),
             Term::Let { ty, value, body } => {
@@ -175,7 +176,7 @@ impl<'s> Unknowns<'s> {
 
     /// A type that held itself would have no end. An unknown is the type of some value, so it is no fact and not `Type`.
     fn solve(&mut self, number: usize, ty: Value) -> bool {
-        let is_of_values = !matches!(ty, Value::Type | Value::Fact | Value::Came(..));
+        let is_of_values = !matches!(ty, Value::Type | Value::Fact | Value::Same(_));
         let fits = is_of_values && !holds(&ty, number);
         if fits {
             self.all[number].solution = Some(ty);

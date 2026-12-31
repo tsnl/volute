@@ -49,7 +49,7 @@ In the order a program goes through them; `TOUR.md` says more.
 -   `prelude.volute` — what every module may name without a prefix: `Arc`, and the class of each operator with its
     instances for `i32` and `bool`. It is elaborated before all of them.
 -   `library/` — the modules that a program may import without having a file for them, embedded in the compiler:
-    `arc.volute`, which makes a box and reads one, and `laws.volute`, the lemmas about `i32` that the base proves.
+    `arc.volute`, which makes a box and reads one, and `laws.volute`, lemmas about the order and the `+` of `i32`.
 -   `src/core.rs` — the elaborator's terms, definitions, and the groups of definitions that reach each other.
 -   `src/value.rs` — what a type, an instance or a statement evaluates to.
 -   `src/eval.rs` — a type, an instance or a statement evaluated, and a value read back as a term. A statement is worked

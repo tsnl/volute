@@ -50,12 +50,9 @@ impl Signature<'_> {
 
     /// A fact that it asks for, or the one that it gives, about what it takes in a call.
     pub fn about(&self, fact: &Term, given: &[Term]) -> Term {
-        let Term::Fact(test, outcome) = fact else {
-            unreachable!("only a fact is about values")
-        };
         let taken = self.taken()[..given.len()].to_vec();
-        let test = Term::Call(Box::new(Term::Lambda(taken, test.clone())), given.to_vec());
-        Term::Fact(Box::new(test), *outcome)
+        let of_any = Term::Lambda(taken, Box::new(fact.clone()));
+        Term::Call(Box::new(of_any), given.to_vec())
     }
 
     pub fn ty(&self) -> Term {
@@ -66,7 +63,7 @@ impl Signature<'_> {
 
 /// What stands for a fact until it is read, which takes the signatures of others. No fact is about a type.
 pub fn unread() -> Term {
-    Term::Fact(Box::new(Term::Type), true)
+    Term::came(Term::Type, true)
 }
 
 /// A parameter as it is written.
