@@ -1,11 +1,11 @@
-A := {a: i32};
-B := {b: i32};
-C := {c: i32};
-D := {d: i32};
+A := { a: i32 };
+B := { b: i32 };
+C := { c: i32 };
+D := { d: i32 };
 
 # Each call hands the first argument to the back, so the eighth copy calls the first again.
 turn (one: T1, two: T2, three: T3, four: T4, five: T5, six: T6, seven: T7, eight: T8, turns: i32)
   {T1: Type, T2: Type, T3: Type, T4: Type, T5: Type, T6: Type, T7: Type, T8: Type} i32 :=
   if (turns == 0) 0 else 1 + turn(two, three, four, five, six, seven, eight, one, turns - 1);
 
-main () i32 := turn(1, true, "three", (), A {a := 5}, B {b := 6}, C {c := 7}, D {d := 8}, 20);
+main () i32 := turn(1, true, "three", (), A { a := 5 }, B { b := 6 }, C { c := 7 }, D { d := 8 }, 20);

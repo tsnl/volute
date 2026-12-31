@@ -1,6 +1,6 @@
-Area (T: Type) Type := {area: Fn (it: T) i32};
-Square := {side: i32};
-impl area_square: Area(Square) := {area (it) := it.side * it.side};
-Strip := {length: i32};
-impl area_strip {T: Type} Area(Strip) := {area (it) := it.length};
+Area (T: Type) Type := { area: Fn (it: T) i32 };
+Square := { side: i32 };
+impl area_square: Area(Square) := { area (it) := it.side * it.side };
+Strip := { length: i32 };
+impl area_strip {T: Type} Area(Strip) := { area (it) := it.length };
 main () i32 := 0;

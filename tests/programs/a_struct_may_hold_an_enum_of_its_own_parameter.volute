@@ -1,8 +1,8 @@
-Pair (A: Type, B: Type) Type := {first: A, second: B};
-Option (T: Type) Type := enum { None, Some {value: T} };
-Search (Key: Type, Found: Type) Type := {key: Key, found: Option(Pair(Found, Key))};
+Pair (A: Type, B: Type) Type := { first: A, second: B };
+Option (T: Type) Type := enum { None, Some { value: T } };
+Search (Key: Type, Found: Type) Type := { key: Key, found: Option(Pair(Found, Key)) };
 result (search: Search(bool, i32)) i32 :=
   match (search.found)
   { Option.None => 0;
-    Option.Some {value} => if (value.second and search.key) value.first else 1; };
-main () i32 := result({key := true, found := Option.Some {value := {first := 42, second := true}}});
+    Option.Some { value } => if (value.second and search.key) value.first else 1; };
+main () i32 := result({ key := true, found := Option.Some { value := { first := 42, second := true } } });

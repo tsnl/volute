@@ -1,5 +1,5 @@
-Version := {major: i32, minor: i32};
-impl eq_version: Eq(Version) := {eq (a, b) := a.major == b.major and a.minor == b.minor};
+Version := { major: i32, minor: i32 };
+impl eq_version: Eq(Version) := { eq (a, b) := a.major == b.major and a.minor == b.minor };
 impl ord_version: Ord(Version) := {
   lt (a, b) := a.major < b.major or a.major == b.major and a.minor < b.minor,
   le (a, b) := a.major < b.major or a.major == b.major and a.minor <= b.minor
@@ -8,7 +8,7 @@ bit (test: bool, value: i32) i32 := if (test) value else 0;
 bits (a: Version, b: Version) i32 :=
   bit(a == b, 1) + bit(a != b, 2) + bit(a < b, 4) + bit(a <= b, 8) + bit(a > b, 16) + bit(a >= b, 32);
 main () i32 := (
-  old := Version {major := 1, minor := 9};
-  new := Version {major := 2, minor := 0};
+  old := Version { major := 1, minor := 9 };
+  new := Version { major := 2, minor := 0 };
   bits(old, new) * 10000 + bits(new, old) * 100 + bits(new, new)
 );

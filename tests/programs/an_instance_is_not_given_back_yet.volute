@@ -1,5 +1,5 @@
-Area (T: Type) Type := {area: Fn (it: T) i32};
-Square := {side: i32};
-impl area_square: Area(Square) := {area (it) := it.side * it.side};
+Area (T: Type) Type := { area: Fn (it: T) i32 };
+Square := { side: i32 };
+impl area_square: Area(Square) := { area (it) := it.side * it.side };
 pick () Area(Square) := area_square;
 main () i32 := 0;

@@ -1,5 +1,5 @@
-Option (T: Type) Type := enum { None, Some {value: T} };
+Option (T: Type) Type := enum { None, Some { value: T } };
 or_else (option: Option(T), fallback: T) {T: Type} T :=
   match (option)
   { Option.None => fallback;
-    Option.Some {value} => value; };
+    Option.Some { value } => value; };

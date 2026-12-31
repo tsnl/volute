@@ -1,6 +1,6 @@
-Point := {x: i32, y: i32};
+Point := { x: i32, y: i32 };
 limit := 6;
 half: (limit = 3 + 3) := ();
-impl neg_point {_: limit = 6} Neg(Point) := {neg (p) := {x := -p.x, y := -p.y}};
+impl neg_point {_: limit = 6} Neg(Point) := { neg (p) := { x := -p.x, y := -p.y } };
 at (p: Point, x: i32) {_: p.x = x} (p.x + 1 = x + 1) := ();
-main () i32 := (p := -Point {x := 1, y := 2}; step: (p.x = -1) := (); at(p, -1); 42);
+main () i32 := (p := -Point { x := 1, y := 2 }; step: (p.x = -1) := (); at(p, -1); 42);

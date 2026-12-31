@@ -1,2 +1,2 @@
-Point := {x: i32, x: i32};
+Point := { x: i32, x: i32 };
 main () i32 := 0;

@@ -1,9 +1,9 @@
-Area (T: Type) Type := {area: Fn (it: T) i32};
-Square := {side: i32};
-Box (T: Type) Type := {value: T};
-impl area_square: Area(Square) := {area (it) := it.side * it.side};
-impl area_box {T: Type, a: Area(T)} Area(Box(T)) := {area (it) := 1 + a.area(it.value)};
+Area (T: Type) Type := { area: Fn (it: T) i32 };
+Square := { side: i32 };
+Box (T: Type) Type := { value: T };
+impl area_square: Area(Square) := { area (it) := it.side * it.side };
+impl area_box {T: Type, a: Area(T)} Area(Box(T)) := { area (it) := 1 + a.area(it.value) };
 said (n: i32) [io: IO] i32 := (put("said "); n);
 by (it: T, a: Area(T), n: i32) {T: Type} i32 := a.area(it) + n;
-through (it: T) [io: IO] {T: Type, a: Area(T)} i32 := by(Box {value := it}, area_box, said(2)) + a.area(it);
-main () [io: IO] i32 := through(Square {side := 3}) + area_square.area({side := said(1)});
+through (it: T) [io: IO] {T: Type, a: Area(T)} i32 := by(Box { value := it }, area_box, said(2)) + a.area(it);
+main () [io: IO] i32 := through(Square { side := 3 }) + area_square.area({ side := said(1) });

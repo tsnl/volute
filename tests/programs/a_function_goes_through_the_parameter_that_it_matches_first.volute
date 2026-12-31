@@ -1,14 +1,14 @@
 import { arc }
 
-List (T: Type) Type := enum { Nil, Cons {head: T, tail: Arc(List(T))} };
-cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons {head := head, tail := arc.new(tail)};
+List (T: Type) Type := enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
+cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := arc.new(tail) };
 sure (it: bool) {_: it} i32 := 21;
 # Every call of itself is on a part of both. It waits for `prefix`, so nothing need be known of `xs`.
 starts_with (xs: List(i32), prefix: List(i32)) bool :=
   match (prefix)
   { List.Nil => true;
-    List.Cons {head, tail} => match (xs)
+    List.Cons { head, tail } => match (xs)
     { List.Nil => false;
-      List.Cons {head := other, tail := others} => other == head and starts_with(arc.get(others), arc.get(tail)); }; };
+      List.Cons { head := other, tail := others } => other == head and starts_with(arc.get(others), arc.get(tail)); }; };
 room (xs: List(i32)) i32 := sure(starts_with(xs, List.Nil));
 main () i32 := room(List.Nil) + room(cons(7, List.Nil));

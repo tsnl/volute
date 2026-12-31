@@ -1,13 +1,13 @@
 import { arc }
 
-Pair := {left: Arc(i32), right: Arc(i32)};
-Option (T: Type) Type := enum { None, Some {value: T} };
+Pair := { left: Arc(i32), right: Arc(i32) };
+Option (T: Type) Type := enum { None, Some { value: T } };
 
 shared: Arc(i32) := arc.new(21);
-both: Pair := {left := shared, right := arc.new(0)};
-unused := Option.Some {value := both};
+both: Pair := { left := shared, right := arc.new(0) };
+unused := Option.Some { value := both };
 
-twice () Pair := {left := shared, right := shared};
+twice () Pair := { left := shared, right := shared };
 
 main () i32 := (
   pair := twice();

@@ -1,6 +1,6 @@
-Option (T: Type) Type := enum { None, Some {value: T} };
-Pair (A: Type, B: Type) Type := {first: A, second: B};
+Option (T: Type) Type := enum { None, Some { value: T } };
+Pair (A: Type, B: Type) Type := { first: A, second: B };
 first_or (option: Option(Pair(T, i32)), fallback: T) {T: Type} T :=
-  match (option) { Option.None => fallback; Option.Some {value} => value.first; };
+  match (option) { Option.None => fallback; Option.Some { value } => value.first; };
 main () i32 :=
-  if (first_or(Option.Some {value := Pair {first := true, second := 7}}, false)) 42 else 0;
+  if (first_or(Option.Some { value := Pair { first := true, second := 7 } }, false)) 42 else 0;

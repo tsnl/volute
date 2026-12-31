@@ -1,3 +1,3 @@
-Point := {x: i32, y: i32};
-impl ord_point: Ord(Point) := {lt (a, b) := a.x < b.x};
+Point := { x: i32, y: i32 };
+impl ord_point: Ord(Point) := { lt (a, b) := a.x < b.x };
 main () i32 := 0;

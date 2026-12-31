@@ -1,8 +1,8 @@
 import { arc }
 
-List := enum { Nil, Cons {tail: Arc(List)} };
+List := enum { Nil, Cons { tail: Arc(List) } };
 # The `match` gives one less than the function does.
-length (xs: List) i32 := 1 + (match (xs) { List.Nil => 0; List.Cons {tail} => length(arc.get(tail)); });
+length (xs: List) i32 := 1 + (match (xs) { List.Nil => 0; List.Cons { tail } => length(arc.get(tail)); });
 sure (it: bool) {_: it} i32 := 40;
-room (xs: List) i32 := sure(length(List.Cons {tail := arc.new(xs)}) == 1 + length(xs));
-main () i32 := room(List.Nil) + length(List.Cons {tail := arc.new(List.Nil)});
+room (xs: List) i32 := sure(length(List.Cons { tail := arc.new(xs) }) == 1 + length(xs));
+main () i32 := room(List.Nil) + length(List.Cons { tail := arc.new(List.Nil) });

@@ -1,6 +1,6 @@
-Shape := enum { Square {side: i32}, Rect {width: i32, height: i32} };
+Shape := enum { Square { side: i32 }, Rect { width: i32, height: i32 } };
 code (shape: Shape) i32 :=
   match (shape)
-  { Shape.Square {side := width} => width;
-    Shape.Rect {width := height, height := width} => 10 * width + height; };
-main () i32 := 100 * code(Shape.Square {side := 2}) + code(Shape.Rect {width := 3, height := 4});
+  { Shape.Square { side := width } => width;
+    Shape.Rect { width := height, height := width } => 10 * width + height; };
+main () i32 := 100 * code(Shape.Square { side := 2 }) + code(Shape.Rect { width := 3, height := 4 });

@@ -1,6 +1,6 @@
-main () i32 := (like(Point {x := 1}, Point {x := 1}); ordered({x := 1}, {x := 2}); 42);
+main () i32 := (like(Point { x := 1 }, Point { x := 1 }); ordered({ x := 1 }, { x := 2 }); 42);
 like (a: T, b: T) {T: Type, e: Eq(T)} (true or a == b) := ();
 ordered (a: Point, b: Point) (true or a.x == b.x) := if (a < b) () else ();
-Point := {x: i32};
-impl eq_point: Eq(Point) := {eq (a, b) := a.x == b.x};
-impl ord_point: Ord(Point) := {lt (a, b) := a.x < b.x, le (a, b) := a.x <= b.x};
+Point := { x: i32 };
+impl eq_point: Eq(Point) := { eq (a, b) := a.x == b.x };
+impl ord_point: Ord(Point) := { lt (a, b) := a.x < b.x, le (a, b) := a.x <= b.x };

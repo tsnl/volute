@@ -1,7 +1,7 @@
-Pair := {left: i32, right: i32};
+Pair := { left: i32, right: i32 };
 get (i: i32, n: i32) {_: i < n} i32 := if (n == 9) 3 else get(i, n);
 safe (i: i32, n: i32) i32 := if (i < n) get(i, n) else 0;
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 # In what `safe` comes to there is a proof about `p.left`, so nothing takes its place there.
 room (p: Pair, i: i32, n: i32) i32 := if (p.left == i and safe(i, n) < 45) below(safe(p.left, n), 45) else 0;
-main () i32 := room({left := 3, right := 4}, 3, 9);
+main () i32 := room({ left := 3, right := 4 }, 3, 9);

@@ -1,2 +1,2 @@
-tests/programs/a_type_holds_itself_only_at_its_own_parameters/a_type_that_grows_in_a_box.volute:2:31: error[changed-parameters]: `Grow` holds `Grow(Pair(T, T))`: a type holds itself, or one that holds it back, only at its own parameters
+tests/programs/a_type_holds_itself_only_at_its_own_parameters/a_type_that_grows_in_a_box.volute:2:32: error[changed-parameters]: `Grow` holds `Grow(Pair(T, T))`: a type holds itself, or one that holds it back, only at its own parameters
 build exit 1

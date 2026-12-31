@@ -1,7 +1,7 @@
-Point := {x: i32, y: i32};
-impl add_point: Add(Point, Point, Point) := {add (a, b) := {x := a.x + b.x, y := a.y + b.y}};
-impl neg_point: Neg(Point) := {neg (it) := {x := -it.x, y := -it.y}};
+Point := { x: i32, y: i32 };
+impl add_point: Add(Point, Point, Point) := { add (a, b) := { x := a.x + b.x, y := a.y + b.y } };
+impl neg_point: Neg(Point) := { neg (it) := { x := -it.x, y := -it.y } };
 main () i32 := (
-  sum := Point {x := 1, y := 2} + Point {x := 30, y := 40} + -Point {x := 1, y := 0};
+  sum := Point { x := 1, y := 2 } + Point { x := 30, y := 40 } + -Point { x := 1, y := 0 };
   sum.x + sum.y
 );

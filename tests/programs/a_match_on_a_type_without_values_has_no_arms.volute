@@ -1,4 +1,4 @@
 Never := enum {};
-Result := enum { Done {value: i32}, Failed {never: Never} };
+Result := enum { Done { value: i32 }, Failed { never: Never } };
 absurd (never: Never) i32 := match (never) {};
-main () i32 := match (Result.Done {value := 42}) { Result.Done {value} => value; Result.Failed {never} => absurd(never); };
+main () i32 := match (Result.Done { value := 42 }) { Result.Done { value } => value; Result.Failed { never } => absurd(never); };

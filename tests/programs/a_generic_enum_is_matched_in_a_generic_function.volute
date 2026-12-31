@@ -1,21 +1,21 @@
-Tree (A: Type, B: Type) Type := enum { Leaf, One {value: A}, Both {left: A, middle: B, right: A}, Other {value: B} };
+Tree (A: Type, B: Type) Type := enum { Leaf, One { value: A }, Both { left: A, middle: B, right: A }, Other { value: B } };
 right_or (tree: Tree(A, B), fallback: A) {A: Type, B: Type} A :=
   match (tree)
-  { Tree.Both {left, middle, right} => right;
-    Tree.One {value} => value;
+  { Tree.Both { left, middle, right } => right;
+    Tree.One { value } => value;
     _ => fallback; };
 middle_or (tree: Tree(A, B), fallback: B) {A: Type, B: Type} B :=
-  match (tree) { Tree.Both {left, middle, right} => middle; Tree.Other {value} => value; _ => fallback; };
+  match (tree) { Tree.Both { left, middle, right } => middle; Tree.Other { value } => value; _ => fallback; };
 main () i32 := (
-  both := Tree.Both {left := 1, middle := true, right := 2};
+  both := Tree.Both { left := 1, middle := true, right := 2 };
   leaf: Tree(i32, bool) := Tree.Leaf;
-  one: Tree(i32, bool) := Tree.One {value := 8};
-  other: Tree(Text, bool) := Tree.Other {value := false};
+  one: Tree(i32, bool) := Tree.One { value := 8 };
+  other: Tree(Text, bool) := Tree.Other { value := false };
   bits: i32 :=
     right_or(both, 0)
     | right_or(one, 0)
     | (if (middle_or(both, false)) 32 else 0)
     | (if (middle_or(one, false)) 1 else 0)
     | (if (middle_or(other, true)) 4 else 0);
-  bits + right_or(leaf, 0) + right_or(Tree.Other {value := both}, 0)
+  bits + right_or(leaf, 0) + right_or(Tree.Other { value := both }, 0)
 );

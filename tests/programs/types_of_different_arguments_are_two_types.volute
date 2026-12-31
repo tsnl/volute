@@ -1,3 +1,3 @@
-Option (T: Type) Type := enum { None, Some {value: T} };
-or_zero (option: Option(i32)) i32 := match (option) { Option.None => 0; Option.Some {value} => value; };
-main () i32 := (some: Option(bool) := Option.Some {value := true}; or_zero(some));
+Option (T: Type) Type := enum { None, Some { value: T } };
+or_zero (option: Option(i32)) i32 := match (option) { Option.None => 0; Option.Some { value } => value; };
+main () i32 := (some: Option(bool) := Option.Some { value := true }; or_zero(some));

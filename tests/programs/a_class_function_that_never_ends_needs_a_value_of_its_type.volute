@@ -1,4 +1,4 @@
-Give (T: Type) Type := {give: Fn (i32) T};
+Give (T: Type) Type := { give: Fn (i32) T };
 Never := enum {};
-impl give_never: Give(Never) := {give (n) := give_never.give(n)};
+impl give_never: Give(Never) := { give (n) := give_never.give(n) };
 main () i32 := 42;

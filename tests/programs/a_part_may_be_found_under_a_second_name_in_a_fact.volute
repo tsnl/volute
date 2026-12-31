@@ -1,18 +1,18 @@
 import { arc }
-List := enum { Nil, Cons {head: i32, tail: Arc(List)} };
-cons (head: i32, tail: List) List := List.Cons {head := head, tail := arc.new(tail)};
+List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
+cons (head: i32, tail: List) List := List.Cons { head := head, tail := arc.new(tail) };
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 one () i32 := 1;
 # Inside of itself a function is what it gives for a part of `xs`, so nothing takes the place of that in the `match`, or of
 # the part in a call.
 least (xs: List) i32 := (
   ys := xs;
-  if (match (ys) { List.Nil => 1; List.Cons {tail} => least(arc.get(tail)); } < 43)
-    below(match (xs) { List.Nil => one(); List.Cons {tail} => least(arc.get(tail)); }, 43)
+  if (match (ys) { List.Nil => 1; List.Cons { tail } => least(arc.get(tail)); } < 43)
+    below(match (xs) { List.Nil => one(); List.Cons { tail } => least(arc.get(tail)); }, 43)
   else 0
 );
 last (xs: List) i32 := match (xs) {
   List.Nil => 1;
-  List.Cons {tail} => (rest := arc.get(tail); if (last(rest) < 43) below(last(arc.get(tail)), 43) else 0);
+  List.Cons { tail } => (rest := arc.get(tail); if (last(rest) < 43) below(last(arc.get(tail)), 43) else 0);
 };
 main () i32 := least(cons(3, cons(5, List.Nil))) + last(cons(3, cons(5, List.Nil))) - 1;

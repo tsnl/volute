@@ -1,9 +1,9 @@
 import { arc }
 
-List (T: Type) Type := enum { Nil, Cons {head: T, tail: Arc(List(T))} };
-cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons {head := head, tail := arc.new(tail)};
+List (T: Type) Type := enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
+cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := arc.new(tail) };
 sum (xs: Arc(List(i32))) i32 :=
   match (arc.get(xs))
   { List.Nil => 0;
-    List.Cons {head, tail} => head + sum(tail); };
+    List.Cons { head, tail } => head + sum(tail); };
 main () i32 := sum(arc.new(cons(20, cons(22, List.Nil))));

@@ -1,7 +1,7 @@
-Zero (T: Type) Type := {zero: Fn () T, is_low: Fn (T) bool};
-impl zero_i32: Zero(i32) := {zero () := 0, is_low (it) := it < 1};
-Box (T: Type) Type := {value: T};
+Zero (T: Type) Type := { zero: Fn () T, is_low: Fn (T) bool };
+impl zero_i32: Zero(i32) := { zero () := 0, is_low (it) := it < 1 };
+Box (T: Type) Type := { value: T };
 impl zero_box {T: Type, of: Zero(T), _: of.is_low(of.zero())} Zero(Box(T)) :=
-  {zero () := {value := of.zero()}, is_low (it) := of.is_low(it.value)};
+  { zero () := { value := of.zero() }, is_low (it) := of.is_low(it.value) };
 low (it: T) {T: Type, of: Zero(T), _: of.is_low(it)} i32 := 42;
-main () i32 := low(Box {value := Box {value := 0}});
+main () i32 := low(Box { value := Box { value := 0 } });

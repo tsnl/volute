@@ -1,11 +1,11 @@
 import { arc }
 
-List := enum { Nil, Cons {head: i32, tail: Arc(List)} };
-cons (head: i32, tail: List) List := List.Cons {head := head, tail := arc.new(tail)};
-length (xs: List) i32 := match (xs) { List.Nil => 0; List.Cons {tail} => 1 + length(arc.get(tail)); };
+List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
+cons (head: i32, tail: List) List := List.Cons { head := head, tail := arc.new(tail) };
+length (xs: List) i32 := match (xs) { List.Nil => 0; List.Cons { tail } => 1 + length(arc.get(tail)); };
 table () List := cons(3, cons(40, List.Nil));
 last (xs: List, other: i32) {_: 0 < length(table())} i32 :=
-  match (xs) { List.Nil => other; List.Cons {head, tail} => last(arc.get(tail), head); };
+  match (xs) { List.Nil => other; List.Cons { head, tail } => last(arc.get(tail), head); };
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 # Nothing in the call is unknown but the proof, which is the test's.
 main () i32 := if (0 < length(table())) below(last(table(), 0), 82) else 0;

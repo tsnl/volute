@@ -1,11 +1,11 @@
-Shape := enum { Empty, Circle {radius: i32}, Rect {width: i32, height: i32} };
-unit_circle := Shape.Circle {radius := 1};
-page: Shape := Shape.Rect {width := unit, height := 3};
+Shape := enum { Empty, Circle { radius: i32 }, Rect { width: i32, height: i32 } };
+unit_circle := Shape.Circle { radius := 1 };
+page: Shape := Shape.Rect { width := unit, height := 3 };
 nothing := Shape.Empty;
-unit := match (unit_circle) { Shape.Circle {radius} => radius + 1; _ => 0; };
+unit := match (unit_circle) { Shape.Circle { radius } => radius + 1; _ => 0; };
 code (shape: Shape) i32 :=
   match (shape)
   { Shape.Empty => 4;
-    Shape.Circle {radius} => radius;
-    Shape.Rect {width, height} => 10 * width + height; };
+    Shape.Circle { radius } => radius;
+    Shape.Rect { width, height } => 10 * width + height; };
 main () i32 := 100 * code(page) + 10 * code(unit_circle) + code(nothing);

@@ -3,8 +3,8 @@ import { trees, trees.Tree, user, prelude, Int32 }
 # If the kernel's name of a thing were its module's name and then its own, each of these would share it with another: a
 # type's recursor with the `rec` of a module that is named as the type is, here and in `trees`, and `Int32.add` with
 # Lean's.
-Leaf := {size: i32};
+Leaf := { size: i32 };
 main () i32 := (
-  leaf := Leaf {size := 1};
+  leaf := Leaf { size := 1 };
   leaf.size + trees.sum() + Tree.rec() + user.main() + prelude.i32_add(8, 8) + Int32.add(16, 16)
 );

@@ -7,21 +7,21 @@ Arc (T: Type) Type := enum {};
 # The class of each operator, `and` and `or` apart. That of a binary one takes the types of both operands and of the
 # result. `a != b` is `!(a == b)`, `a > b` is `b < a`, and `a >= b` is `b <= a`.
 
-Add (A: Type, B: Type, C: Type) Type := {add: Fn (A, B) C};
-Sub (A: Type, B: Type, C: Type) Type := {sub: Fn (A, B) C};
-Mul (A: Type, B: Type, C: Type) Type := {mul: Fn (A, B) C};
-Quo (A: Type, B: Type, C: Type) Type := {quo: Fn (A, B) C};
-Rem (A: Type, B: Type, C: Type) Type := {rem: Fn (A, B) C};
-BitAnd (A: Type, B: Type, C: Type) Type := {bit_and: Fn (A, B) C};
-BitOr (A: Type, B: Type, C: Type) Type := {bit_or: Fn (A, B) C};
-BitXor (A: Type, B: Type, C: Type) Type := {bit_xor: Fn (A, B) C};
-Shl (A: Type, B: Type, C: Type) Type := {shl: Fn (A, B) C};
-Shr (A: Type, B: Type, C: Type) Type := {shr: Fn (A, B) C};
-Neg (T: Type) Type := {neg: Fn (T) T};
-Not (T: Type) Type := {not: Fn (T) T};
-BitNot (T: Type) Type := {bit_not: Fn (T) T};
-Eq (T: Type) Type := {eq: Fn (T, T) bool};
-Ord (T: Type) Type := {lt: Fn (T, T) bool, le: Fn (T, T) bool};
+Add (A: Type, B: Type, C: Type) Type := { add: Fn (A, B) C };
+Sub (A: Type, B: Type, C: Type) Type := { sub: Fn (A, B) C };
+Mul (A: Type, B: Type, C: Type) Type := { mul: Fn (A, B) C };
+Quo (A: Type, B: Type, C: Type) Type := { quo: Fn (A, B) C };
+Rem (A: Type, B: Type, C: Type) Type := { rem: Fn (A, B) C };
+BitAnd (A: Type, B: Type, C: Type) Type := { bit_and: Fn (A, B) C };
+BitOr (A: Type, B: Type, C: Type) Type := { bit_or: Fn (A, B) C };
+BitXor (A: Type, B: Type, C: Type) Type := { bit_xor: Fn (A, B) C };
+Shl (A: Type, B: Type, C: Type) Type := { shl: Fn (A, B) C };
+Shr (A: Type, B: Type, C: Type) Type := { shr: Fn (A, B) C };
+Neg (T: Type) Type := { neg: Fn (T) T };
+Not (T: Type) Type := { not: Fn (T) T };
+BitNot (T: Type) Type := { bit_not: Fn (T) T };
+Eq (T: Type) Type := { eq: Fn (T, T) bool };
+Ord (T: Type) Type := { lt: Fn (T, T) bool, le: Fn (T, T) bool };
 
 # `i32`
 
@@ -41,25 +41,25 @@ i32_eq := extern Fn (i32, i32) bool from "volute" "i32.eq";
 i32_lt := extern Fn (i32, i32) bool from "volute" "i32.lt";
 i32_le := extern Fn (i32, i32) bool from "volute" "i32.le";
 
-impl add_i32: Add(i32, i32, i32) := {add := i32_add};
-impl sub_i32: Sub(i32, i32, i32) := {sub := i32_sub};
-impl mul_i32: Mul(i32, i32, i32) := {mul := i32_mul};
-impl quo_i32: Quo(i32, i32, i32) := {quo := i32_quo};
-impl rem_i32: Rem(i32, i32, i32) := {rem := i32_rem};
-impl bit_and_i32: BitAnd(i32, i32, i32) := {bit_and := i32_and};
-impl bit_or_i32: BitOr(i32, i32, i32) := {bit_or := i32_or};
-impl bit_xor_i32: BitXor(i32, i32, i32) := {bit_xor := i32_xor};
-impl shl_i32: Shl(i32, i32, i32) := {shl := i32_shl};
-impl shr_i32: Shr(i32, i32, i32) := {shr := i32_shr};
-impl neg_i32: Neg(i32) := {neg := i32_neg};
-impl bit_not_i32: BitNot(i32) := {bit_not := i32_not};
-impl eq_i32: Eq(i32) := {eq := i32_eq};
-impl ord_i32: Ord(i32) := {lt := i32_lt, le := i32_le};
+impl add_i32: Add(i32, i32, i32) := { add := i32_add };
+impl sub_i32: Sub(i32, i32, i32) := { sub := i32_sub };
+impl mul_i32: Mul(i32, i32, i32) := { mul := i32_mul };
+impl quo_i32: Quo(i32, i32, i32) := { quo := i32_quo };
+impl rem_i32: Rem(i32, i32, i32) := { rem := i32_rem };
+impl bit_and_i32: BitAnd(i32, i32, i32) := { bit_and := i32_and };
+impl bit_or_i32: BitOr(i32, i32, i32) := { bit_or := i32_or };
+impl bit_xor_i32: BitXor(i32, i32, i32) := { bit_xor := i32_xor };
+impl shl_i32: Shl(i32, i32, i32) := { shl := i32_shl };
+impl shr_i32: Shr(i32, i32, i32) := { shr := i32_shr };
+impl neg_i32: Neg(i32) := { neg := i32_neg };
+impl bit_not_i32: BitNot(i32) := { bit_not := i32_not };
+impl eq_i32: Eq(i32) := { eq := i32_eq };
+impl ord_i32: Ord(i32) := { lt := i32_lt, le := i32_le };
 
 # `bool`
 
 bool_eq := extern Fn (bool, bool) bool from "volute" "bool.eq";
 bool_not := extern Fn (bool) bool from "volute" "bool.not";
 
-impl eq_bool: Eq(bool) := {eq := bool_eq};
-impl not_bool: Not(bool) := {not := bool_not};
+impl eq_bool: Eq(bool) := { eq := bool_eq };
+impl not_bool: Not(bool) := { not := bool_not };

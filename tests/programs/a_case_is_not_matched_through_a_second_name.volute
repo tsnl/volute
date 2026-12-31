@@ -1,4 +1,4 @@
-Option (T: Type) Type := enum { None, Some {value: T} };
+Option (T: Type) Type := enum { None, Some { value: T } };
 Maybe := Option(i32);
-or_zero (option: Maybe) i32 := match (option) { Maybe.Some {value} => value; _ => 0; };
+or_zero (option: Maybe) i32 := match (option) { Maybe.Some { value } => value; _ => 0; };
 main () i32 := 0;

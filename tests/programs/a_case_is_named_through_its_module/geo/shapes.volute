@@ -1,1 +1,1 @@
-Shape := enum { Circle {radius: i32}, Rect {width: i32, height: i32}, Empty };
+Shape := enum { Circle { radius: i32 }, Rect { width: i32, height: i32 }, Empty };

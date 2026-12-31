@@ -1,9 +1,9 @@
 import { arc }
-List := enum { Nil, Cons {head: i32, tail: Arc(List)} };
-cons (head: i32, tail: List) List := List.Cons {head := head, tail := arc.new(tail)};
-length (xs: List) i32 := match (xs) { List.Nil => 0; List.Cons {tail} => 1 + length(arc.get(tail)); };
+List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
+cons (head: i32, tail: List) List := List.Cons { head := head, tail := arc.new(tail) };
+length (xs: List) i32 := match (xs) { List.Nil => 0; List.Cons { tail } => 1 + length(arc.get(tail)); };
 second (a: i32, b: i32) i32 := b;
-greater (xs: List, k: i32) i32 := match (xs) { List.Nil => 0; List.Cons {head} => if (k <= head) head else k; };
+greater (xs: List, k: i32) i32 := match (xs) { List.Nil => 0; List.Cons { head } => if (k <= head) head else k; };
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 room (xs: List, ys: List, n: i32) i32 :=
   if (length(ys) == n and greater(xs, length(ys)) < 45) below(greater(xs, second(9, n)), 45) else 0;

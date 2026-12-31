@@ -1,2 +1,2 @@
-tests/programs/a_construction_waits_for_nothing.volute:2:28: error[cannot-infer]: nothing says of which type `{x := 1}` is
+tests/programs/a_construction_waits_for_nothing.volute:2:28: error[cannot-infer]: nothing says of which type `{ x := 1 }` is
 build exit 1

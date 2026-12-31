@@ -1,11 +1,11 @@
-Marker := {place: unit, number: i32};
+Marker := { place: unit, number: i32 };
 nothing: unit := (1; 2;);
 same (it: unit) unit := it;
 quiet () [_: IO] unit := (put("a"); put("b"););
 main () [io: IO] i32 :=
 ( quiet();
   given := quiet();
-  marker := Marker {place := given, number := 3};
+  marker := Marker { place := given, number := 3 };
   same(marker.place);
   same(nothing);
   put("\n");

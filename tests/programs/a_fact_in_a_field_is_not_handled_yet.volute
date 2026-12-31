@@ -1,2 +1,2 @@
-Below := {value: i32, small: value < 3};
+Below := { value: i32, small: value < 3 };
 main () i32 := 0;

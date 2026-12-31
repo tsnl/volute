@@ -10,13 +10,13 @@ use volute::{elab, modules, specialize};
 #[test]
 fn a_type_is_there_once_for_each_choice_of_its_arguments() {
     let program = specialized(
-        "Pair (A: Type, B: Type) Type := {first: A, second: B};
+        "Pair (A: Type, B: Type) Type := { first: A, second: B };
         Twice (T: Type) Type := Pair(T, T);
         Pixels := Pair(i32, i32);
         sum (one: Pixels, two: Twice(i32), three: Pair(i32, i32)) i32 := one.first;
         other (pair: Twice(bool)) bool := pair.first;
-        it: Pixels := {first := 1, second := 2};
-        main () i32 := if (other({first := true, second := true})) sum(it, it, it) else 0;",
+        it: Pixels := { first := 1, second := 2 };
+        main () i32 := if (other({ first := true, second := true })) sum(it, it, it) else 0;",
     );
     assert_eq!(program.types.len(), 2);
 }
@@ -35,8 +35,8 @@ fn one_copy_is_made_for_each_type() {
 #[test]
 fn a_proof_is_no_parameter_and_makes_no_copy() {
     let program = specialized(
-        "Size (T: Type) Type := {size: Fn (T) i32};
-        impl size_i32 {_: 1 < 2} Size(i32) := {size (it) := it};
+        "Size (T: Type) Type := { size: Fn (T) i32 };
+        impl size_i32 {_: 1 < 2} Size(i32) := { size (it) := it };
         below (i: T, n: i32) {T: Type, by: Size(T), _: by.size(i) < n} i32 := n;
         room (i: i32) i32 := if (i < 9) below(i, 9) else if (!(i >= 10)) below(i, 10) else below(3, 4);
         main () i32 := room(1);",
@@ -53,11 +53,11 @@ fn an_operator_on_numbers_is_an_instruction_and_no_function() {
     assert_eq!(program.functions.len(), 1);
 }
 
-const LIST: &str = "List (T: Type) Type := enum { Nil, Cons {head: T, tail: Arc(List(T))} };";
+const LIST: &str = "List (T: Type) Type := enum { Nil, Cons { head: T, tail: Arc(List(T)) } };";
 
 #[test]
 fn a_type_that_holds_itself_is_entered_once() {
-    let main = "main () i32 := match (List.Nil) { List.Nil => 0; List.Cons {head} => head; };";
+    let main = "main () i32 := match (List.Nil) { List.Nil => 0; List.Cons { head } => head; };";
     let program = specialized(&[LIST, main].concat());
     assert_eq!((program.types.len(), program.arcs.len()), (1, 1));
 }
@@ -65,15 +65,15 @@ fn a_type_that_holds_itself_is_entered_once() {
 /// But for the tag, C has no enum with fields. It is here a struct of the tag and the leaves that the cases share.
 #[test]
 fn a_value_lies_in_memory_as_c_lays_it_out() {
-    let types = "Tree := enum { Leaf, Node {left: Arc(Tree), value: i32, right: Arc(Tree)} };
-        Token := enum { End, Word {text: Text}, Mark {line: i32, column: i32, bold: bool} };
-        Narrow := enum { None, Flag {on: bool}, Both {on: bool, count: i32} };
-        Inner := {wide: i32, narrow: bool};
-        Outer := {first: bool, inner: Inner, last: bool, only: Only};
-        Only := enum { Only {on: bool, nothing: unit} };
-        All := {list: List(i32), tree: Tree, token: Token, narrow: Narrow, outer: Outer};
+    let types = "Tree := enum { Leaf, Node { left: Arc(Tree), value: i32, right: Arc(Tree) } };
+        Token := enum { End, Word { text: Text }, Mark { line: i32, column: i32, bold: bool } };
+        Narrow := enum { None, Flag { on: bool }, Both { on: bool, count: i32 } };
+        Inner := { wide: i32, narrow: bool };
+        Outer := { first: bool, inner: Inner, last: bool, only: Only };
+        Only := enum { Only { on: bool, nothing: unit } };
+        All := { list: List(i32), tree: Tree, token: Token, narrow: Narrow, outer: Outer };
         main () i32 := all(Option.None);
-        Option := enum { None, Some {value: All} };
+        Option := enum { None, Some { value: All } };
         all (option: Option) i32 := 0;";
     let program = specialized(&[LIST, types].concat());
     let layouts = layouts(&program).unwrap();

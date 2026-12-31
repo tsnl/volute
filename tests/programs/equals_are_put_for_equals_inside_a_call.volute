@@ -1,7 +1,7 @@
 import { arc }
-List := enum { Nil, Cons {head: i32, tail: Arc(List)} };
-cons (head: i32, tail: List) List := List.Cons {head := head, tail := arc.new(tail)};
-length (xs: List) i32 := match (xs) { List.Nil => 0; List.Cons {tail} => 1 + length(arc.get(tail)); };
+List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
+cons (head: i32, tail: List) List := List.Cons { head := head, tail := arc.new(tail) };
+length (xs: List) i32 := match (xs) { List.Nil => 0; List.Cons { tail } => 1 + length(arc.get(tail)); };
 rest (xs: List, i: i32) {_: i < length(xs)} i32 := length(xs) - i;
 last (xs: List, i: i32, n: i32) i32 := if (length(xs) == n and i < n) rest(xs, i) else 0;
 main () i32 := last(cons(5, cons(6, List.Nil)), 1, 2) + 41;

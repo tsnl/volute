@@ -1,4 +1,4 @@
 Never := enum {};
-Option (T: Type) Type := enum { Some {value: T}, None };
+Option (T: Type) Type := enum { Some { value: T }, None };
 search (n: i32) Option(Never) := if (n == 0) Option.None else search(n - 1);
-main () i32 := match (search(9)) { Option.None => 42; Option.Some {value} => match (value) {}; };
+main () i32 := match (search(9)) { Option.None => 42; Option.Some { value } => match (value) {}; };

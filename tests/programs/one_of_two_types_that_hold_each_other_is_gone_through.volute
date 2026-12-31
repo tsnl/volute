@@ -1,13 +1,13 @@
 import { arc }
 
-Expression := enum { Number {value: i32}, Sum {left: Arc(Expression), right: Arc(Expression)}, Block {body: Arc(Body)} };
-Body := enum { End, Then {first: Arc(Expression), others: Arc(Body)} };
+Expression := enum { Number { value: i32 }, Sum { left: Arc(Expression), right: Arc(Expression) }, Block { body: Arc(Body) } };
+Body := enum { End, Then { first: Arc(Expression), others: Arc(Body) } };
 sums (it: Expression) i32 :=
   match (it)
-  { Expression.Sum {left, right} => 1 + sums(arc.get(left)) + sums(arc.get(right));
+  { Expression.Sum { left, right } => 1 + sums(arc.get(left)) + sums(arc.get(right));
     _ => 0; };
-number (value: i32) Arc(Expression) := arc.new(Expression.Number {value := value});
+number (value: i32) Arc(Expression) := arc.new(Expression.Number { value := value });
 main () i32 := sums(Expression.Sum {
   left := number(1),
-  right := arc.new(Expression.Sum {left := number(2), right := arc.new(Expression.Block {body := arc.new(Body.End)})})
+  right := arc.new(Expression.Sum { left := number(2), right := arc.new(Expression.Block { body := arc.new(Body.End) }) })
 }) + 40;

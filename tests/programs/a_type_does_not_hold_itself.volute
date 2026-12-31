@@ -1,6 +1,6 @@
-Option (T: Type) Type := enum { None, Some {value: T} };
-Pair (A: Type, B: Type) Type := {first: A, second: B};
-nested (value: T) {T: Type} Pair(Option(T), Option(Option(T))) := {first := Option.None, second := Option.None};
+Option (T: Type) Type := enum { None, Some { value: T } };
+Pair (A: Type, B: Type) Type := { first: A, second: B };
+nested (value: T) {T: Type} Pair(Option(T), Option(Option(T))) := { first := Option.None, second := Option.None };
 none () {T: Type} Option(T) := Option.None;
 take (pair: Pair(S, S)) {S: Type} i32 := 0;
 main () i32 := take(nested(none()));

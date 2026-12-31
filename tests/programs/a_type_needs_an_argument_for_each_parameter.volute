@@ -1,2 +1,2 @@
-Pair (A: Type, B: Type) Type := {first: A, second: B};
-main () i32 := (pair: Pair(i32) := {first := 1, second := 2}; 0);
+Pair (A: Type, B: Type) Type := { first: A, second: B };
+main () i32 := (pair: Pair(i32) := { first := 1, second := 2 }; 0);

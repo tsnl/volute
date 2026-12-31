@@ -1,4 +1,4 @@
-Size (T: Type) Type := {size: Fn (T) i32};
+Size (T: Type) Type := { size: Fn (T) i32 };
 size_of (it: T) {T: Type, s: Size(T)} i32 := s.size(it);
 again (it: T, by: Size(T)) {T: Type} i32 := size_of(it);
 main () i32 := 0;

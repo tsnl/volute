@@ -1,14 +1,14 @@
-Point := {x: i32, y: i32};
-Line := {start: Point, end: Point};
+Point := { x: i32, y: i32 };
+Line := { start: Point, end: Point };
 
 digits (p: Point) i32 := p.x * 10 + p.y;
-a_result () Point := {x := 1, y := 2};
-an_arm (first: bool) Point := if (first) {x := 3, y := 4} else {x := 5, y := 6};
-a_field () Line := {start := {x := 7, y := 8}, end := {x := 9, y := 1}};
+a_result () Point := { x := 1, y := 2 };
+an_arm (first: bool) Point := if (first) { x := 3, y := 4 } else { x := 5, y := 6 };
+a_field () Line := { start := { x := 7, y := 8 }, end := { x := 9, y := 1 } };
 
 main () i32 := (
-  an_argument := digits({x := 2, y := 3});
-  a_binding: Point := {x := 4, y := 5};
+  an_argument := digits({ x := 2, y := 3 });
+  a_binding: Point := { x := 4, y := 5 };
   bits: i32 :=
     (if (an_argument == 23) 1 else 0)
     | (if (digits(a_binding) == 45) 2 else 0)

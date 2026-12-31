@@ -1,2 +1,2 @@
-tests/programs/a_type_holds_itself_only_at_its_own_parameters/two_types_at_unlike_parameters.volute:2:48: error[changed-parameters]: `Odd` holds `Even(A)`: a type holds itself, or one that holds it back, only at its own parameters
+tests/programs/a_type_holds_itself_only_at_its_own_parameters/two_types_at_unlike_parameters.volute:2:49: error[changed-parameters]: `Odd` holds `Even(A)`: a type holds itself, or one that holds it back, only at its own parameters
 build exit 1

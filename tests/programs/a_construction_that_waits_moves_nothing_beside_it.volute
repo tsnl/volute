@@ -1,13 +1,13 @@
-Pair := {first: i32, second: i32};
+Pair := { first: i32, second: i32 };
 difference (one: i32, other: i32) i32 := one - other;
 same (one: T, other: T) {T: Type} T := one;
 offset (by: i32, one: T, other: T) {T: Type} i32 := by;
 main () i32 := (
   forty := 40;
   three := 3;
-  known := Pair {first := 7, second := 9};
-  a := offset(difference(forty, three), {first := 1, second := 2}, known);
-  b := difference(difference(forty, three), same({first := 1, second := 2}, known).first);
-  c := difference(forty, three) - same({first := 1, second := 2}, known).second;
+  known := Pair { first := 7, second := 9 };
+  a := offset(difference(forty, three), { first := 1, second := 2 }, known);
+  b := difference(difference(forty, three), same({ first := 1, second := 2 }, known).first);
+  c := difference(forty, three) - same({ first := 1, second := 2 }, known).second;
   (if (a == 37) 2 else 0) | (if (b == 36) 8 else 0) | (if (c == 35) 32 else 0)
 );

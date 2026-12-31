@@ -473,7 +473,7 @@ pub fn written(definitions: &impl Definitions, value: &Value) -> String {
             };
             match fields.is_empty() {
                 true => name,
-                false => format!("{name} {{{}}}", fields.join(", ")),
+                false => format!("{name} {{ {} }}", fields.join(", ")),
             }
         }
         Value::Field(id, subject, number) => {

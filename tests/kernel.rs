@@ -101,9 +101,9 @@ fn refuses_an_extern_of_the_compilers_at_another_type_than_the_bases() {
 #[test]
 fn agrees_only_with_the_instance_that_a_call_is_given() {
     let export = export_of(
-        "Size (T: Type) Type := {size: Fn (T) i32};
-        impl one: Size(i32) := {size (it) := it + 1};
-        impl two: Size(i32) := {size (it) := it + 2};
+        "Size (T: Type) Type := { size: Fn (T) i32 };
+        impl one: Size(i32) := { size (it) := it + 1 };
+        impl two: Size(i32) := { size (it) := it + 2 };
         size (it: T, by: Size(T)) {T: Type} i32 := by.size(it);
         main () i32 := size(0, one) * 10 + size(0, two);",
     );
@@ -116,7 +116,7 @@ fn agrees_only_with_the_instance_that_a_call_is_given() {
 /// A construction binds each value before it makes the struct of the variables.
 #[test]
 fn agrees_only_with_the_fields_that_a_construction_gives() {
-    let export = export_of("P := {x: i32, y: i32}; main () i32 := P {x := 7, y := 3}.x;");
+    let export = export_of("P := { x: i32, y: i32 }; main () i32 := P { x := 7, y := 3 }.x;");
     assert_eq!(kernel::agrees(&export, 7), Ok(()));
     let mut lines = parsed(&export);
     let is_bound = |line: &usize| lines[*line]["letE"].is_object();
@@ -152,12 +152,12 @@ fn does_not_know_what_a_function_that_may_not_end_gives() {
     assert_eq!(kernel::agrees(&export, 0), refused("user.main.result"));
 }
 
-const CHAIN: &str = "import { arc } Chain := enum { End, Link {n: i32, rest: Arc(Chain)} };
-    link (n: i32, rest: Chain) Chain := Chain.Link {n := n, rest := arc.new(rest)};
+const CHAIN: &str = "import { arc } Chain := enum { End, Link { n: i32, rest: Arc(Chain) } };
+    link (n: i32, rest: Chain) Chain := Chain.Link { n := n, rest := arc.new(rest) };
     sum (it: Chain) i32 :=
-      match (it) { Chain.End => 0; Chain.Link {n, rest} => n + sum(arc.get(rest)); };
+      match (it) { Chain.End => 0; Chain.Link { n, rest } => n + sum(arc.get(rest)); };
     difference (it: Chain) i32 :=
-      match (it) { Chain.End => 0; Chain.Link {n, rest} => n - difference(arc.get(rest)); };";
+      match (it) { Chain.End => 0; Chain.Link { n, rest } => n - difference(arc.get(rest)); };";
 
 #[test]
 fn agrees_only_with_what_a_function_that_calls_itself_on_a_part_gives() {
@@ -229,7 +229,7 @@ fn refuses_what_one_step_gives_in_the_place_of_what_another_does() {
 #[test]
 fn refuses_a_case_at_another_argument_than_its_types() {
     let export = export_of(
-        "Option (T: Type) Type := enum { None, Some {value: T} };
+        "Option (T: Type) Type := enum { None, Some { value: T } };
         main () i32 := (option: Option(i32) := Option.None; 42);",
     );
     assert_eq!(kernel::check(&export), Ok(()));
@@ -373,8 +373,8 @@ fn refuses_a_law_at_another_statement_than_the_bases() {
 fn works_out_what_a_program_states_by_itself() {
     let sum = "sum: (1234 + 1 == 1235) := (); main () i32 := 0;";
     let step = "main () i32 := (sum: (1234 + 1 == 1235) := (); 0);";
-    let field = "Pair := {x: i32, y: i32};
-        main () i32 := (y: (Pair {x := 1, y := 2}.y == 2) := (); 0);";
+    let field = "Pair := { x: i32, y: i32 };
+        main () i32 := (y: (Pair { x := 1, y := 2 }.y == 2) := (); 0);";
     let (number, other) = ("\"1235\"", "\"1236\"");
     for (program, said, tampered, name) in [
         (sum, number, other, "user.sum"),

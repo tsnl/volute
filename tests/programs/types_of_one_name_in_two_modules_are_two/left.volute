@@ -1,2 +1,2 @@
-Shape := {side: i32};
+Shape := { side: i32 };
 side (it: Shape) i32 := it.side;

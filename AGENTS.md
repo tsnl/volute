@@ -284,6 +284,9 @@ Before splitting or fusing compiler logic, classify the data dependency between 
 
 -   `cargo fmt` decides formatting, and `cargo clippy` runs with warnings as errors.
 
+-   (Volute) Pad the braces of a struct type, a case, a construction and a pattern with one space: `{ x: i32 }`,
+    `Some { value: T }`, `Point { x := 1 }`. A pack stays tight: `{T: Type}`.
+
 ## Changing the Parser
 
 -   `tree-sitter-volute/src` is generated. Change `grammar.js`, run `tree-sitter-volute/generate.sh`, and commit both.

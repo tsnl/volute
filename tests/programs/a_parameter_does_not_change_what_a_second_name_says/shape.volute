@@ -1,1 +1,1 @@
-Shape := {side: i32};
+Shape := { side: i32 };

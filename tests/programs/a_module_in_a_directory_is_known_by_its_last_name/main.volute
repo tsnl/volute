@@ -1,4 +1,4 @@
 import { geo.solids, geo.shapes }
 
 # Every import starts from the directory of this file, also those of `geo/solids.volute`.
-main () i32 := solids.volume({base := shapes.square(4), height := 2});
+main () i32 := solids.volume({ base := shapes.square(4), height := 2 });

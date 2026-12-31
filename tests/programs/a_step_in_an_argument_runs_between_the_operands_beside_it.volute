@@ -1,5 +1,5 @@
 Side := enum { Left, Right };
-Point := {x: i32, y: i32};
+Point := { x: i32, y: i32 };
 digits (a: i32, b: i32, c: i32) i32 := a * 100 + b * 10 + c;
 next (text: Text, n: i32) [io: IO] i32 := (put(text); n + 1);
 shown (a: i32, b: i32, c: i32) [io: IO] i32 := (put("shown "); digits(a, b, c));
@@ -7,7 +7,7 @@ main () [io: IO] i32 :=
 ( n := 1;
   first := digits(n * 2, next("a ", n), n * 4) == 224;
   second := digits(n + next("b ", n), n, next("c ", n) + n * 2) == 314;
-  third := shown(Point {x := n, y := 7}.x, next("e ", next("d ", n)), -next("f ", n)) == 128;
+  third := shown(Point { x := n, y := 7 }.x, next("e ", next("d ", n)), -next("f ", n)) == 128;
   fourth := digits(1, if (next("g ", n) > n) next("h ", 5) else 0, n) == 161;
   fifth := digits(1, match (Side.Right) { Side.Left => 0; Side.Right => next("i ", 6); }, n) == 171;
   sixth := digits(3, (m := next("j ", n); put("k "); m * n), n) == 321;

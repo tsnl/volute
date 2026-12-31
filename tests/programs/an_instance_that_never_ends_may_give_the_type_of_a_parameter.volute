@@ -1,4 +1,4 @@
-Same (T: Type) Type := {same: Fn (T) T};
+Same (T: Type) Type := { same: Fn (T) T };
 Never := enum {};
-impl same_never: Same(Never) := {same (it) := same_never.same(it)};
+impl same_never: Same(Never) := { same (it) := same_never.same(it) };
 main () i32 := 42;

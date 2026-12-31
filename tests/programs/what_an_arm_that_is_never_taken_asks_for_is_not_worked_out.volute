@@ -1,10 +1,10 @@
 import { arc }
 
-List := enum { Nil, Cons {head: i32, tail: Arc(List)} };
-cons (head: i32, tail: List) List := List.Cons {head := head, tail := arc.new(tail)};
-onto (xs: List, ys: List) List := match (xs) { List.Nil => ys; List.Cons {head, tail} => onto(arc.get(tail), cons(head, ys)); };
+List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
+cons (head: i32, tail: List) List := List.Cons { head := head, tail := arc.new(tail) };
+onto (xs: List, ys: List) List := match (xs) { List.Nil => ys; List.Cons { head, tail } => onto(arc.get(tail), cons(head, ys)); };
 twice (xs: List) List := onto(xs, xs);
-sum (xs: List, so_far: i32) i32 := match (xs) { List.Nil => so_far; List.Cons {head, tail} => sum(arc.get(tail), so_far + head); };
+sum (xs: List, so_far: i32) i32 := match (xs) { List.Nil => so_far; List.Cons { head, tail } => sum(arc.get(tail), so_far + head); };
 table := twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(cons(1, List.Nil)))))))))))));
 at (i: i32) {_: i < sum(table, 0)} i32 := i;
 below (i: i32, n: i32) {_: i < n} i32 := n - i;

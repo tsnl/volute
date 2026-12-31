@@ -1,19 +1,19 @@
 import { arc }
 
-List (T: Type) Type := enum { Nil, Cons {head: T, tail: Arc(List(T))} };
-cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons {head := head, tail := arc.new(tail)};
+List (T: Type) Type := enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
+cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := arc.new(tail) };
 length (xs: List(T)) {T: Type} i32 :=
   match (xs)
   { List.Nil => 0;
-    List.Cons {tail} => 1 + length(arc.get(tail)); };
+    List.Cons { tail } => 1 + length(arc.get(tail)); };
 insert (x: i32, xs: List(i32)) List(i32) :=
   match (xs)
   { List.Nil => cons(x, List.Nil);
-    List.Cons {head, tail} => if (x <= head) cons(x, xs) else cons(head, insert(x, arc.get(tail))); };
+    List.Cons { head, tail } => if (x <= head) cons(x, xs) else cons(head, insert(x, arc.get(tail))); };
 sort (xs: List(i32)) List(i32) :=
   match (xs)
   { List.Nil => List.Nil;
-    List.Cons {head, tail} => insert(head, sort(arc.get(tail))); };
+    List.Cons { head, tail } => insert(head, sort(arc.get(tail))); };
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 falling (n: i32, xs: List(i32)) List(i32) := cons(n + 4, cons(n + 3, cons(n + 2, cons(n + 1, cons(n, xs)))));
 # To sort these takes more steps than a statement has.

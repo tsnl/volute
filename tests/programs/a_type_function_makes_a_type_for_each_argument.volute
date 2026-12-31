@@ -1,16 +1,16 @@
-Option (T: Type) Type := enum { None, Some {value: T} };
-Point := {x: i32, y: i32};
+Option (T: Type) Type := enum { None, Some { value: T } };
+Point := { x: i32, y: i32 };
 or_zero (option: Option(i32)) i32 :=
   match (option)
   { Option.None => 0;
-    Option.Some {value} => value; };
+    Option.Some { value } => value; };
 sum_or_one (option: Option(Point)) i32 :=
   match (option)
   { Option.None => 1;
-    Option.Some {value} => value.x * 10 + value.y; };
+    Option.Some { value } => value.x * 10 + value.y; };
 main () i32 := (
-  some: Option(i32) := Option.Some {value := 42};
+  some: Option(i32) := Option.Some { value := 42 };
   none: Option(i32) := Option.None;
-  point: Option(Point) := Option.Some {value := {x := 3, y := 4}};
+  point: Option(Point) := Option.Some { value := { x := 3, y := 4 } };
   or_zero(some) * 1000 + sum_or_one(point) * 10 + or_zero(none) + sum_or_one(Option.None)
 );

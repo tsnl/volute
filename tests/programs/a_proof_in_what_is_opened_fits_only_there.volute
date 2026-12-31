@@ -1,13 +1,13 @@
 import { arc }
-List := enum { Nil, Cons {head: i32, tail: Arc(List)} };
-Option := enum { None, Some {value: i32} };
-cons (head: i32, tail: List) List := List.Cons {head := head, tail := arc.new(tail)};
-length (xs: List) i32 := match (xs) { List.Nil => 0; List.Cons {tail} => 1 + length(arc.get(tail)); };
+List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
+Option := enum { None, Some { value: i32 } };
+cons (head: i32, tail: List) List := List.Cons { head := head, tail := arc.new(tail) };
+length (xs: List) i32 := match (xs) { List.Nil => 0; List.Cons { tail } => 1 + length(arc.get(tail)); };
 # It counts, so nothing is known of what it gives.
 count (n: i32) {_: 0 < n} i32 := if (n == 1) 0 else count(1);
-or_zero (o: Option) i32 := match (o) { Option.None => 0; Option.Some {value} => value; };
+or_zero (o: Option) i32 := match (o) { Option.None => 0; Option.Some { value } => value; };
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 two () List := cons(1, cons(2, List.Nil));
 # That `0 < length(two())` is no proof of `0 < 2` where `length` is behind its lock.
-room (n: i32) i32 := if (or_zero(Option.Some {value := count(length(two()))}) < n) below(count(2), n) else 0;
+room (n: i32) i32 := if (or_zero(Option.Some { value := count(length(two())) }) < n) below(count(2), n) else 0;
 main () i32 := 42;

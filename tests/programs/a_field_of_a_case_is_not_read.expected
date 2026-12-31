@@ -1,2 +1,2 @@
-tests/programs/a_field_of_a_case_is_not_read.volute:2:54: error[type-mismatch]: `Shape` is not a struct
+tests/programs/a_field_of_a_case_is_not_read.volute:2:56: error[type-mismatch]: `Shape` is not a struct
 build exit 1

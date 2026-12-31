@@ -1,2 +1,2 @@
-Named := {name: Text, ty: Type};
+Named := { name: Text, ty: Type };
 main () i32 := 0;

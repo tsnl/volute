@@ -1,2 +1,2 @@
-tests/programs/a_construction_needs_a_type.volute:2:22: error[cannot-infer]: nothing says of which type `{x := 1, y := 2}` is
+tests/programs/a_construction_needs_a_type.volute:2:22: error[cannot-infer]: nothing says of which type `{ x := 1, y := 2 }` is
 build exit 1

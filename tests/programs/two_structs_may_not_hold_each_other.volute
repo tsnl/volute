@@ -1,5 +1,5 @@
-Page := {number: i32, book: Book};
-Book := {year: i32, cover: Cover};
-Cover := {front: Page};
-Option := enum { None, Some {value: Page} };
-main () i32 := match (Option.None) { Option.Some {value} => 1; Option.None => 0; };
+Page := { number: i32, book: Book };
+Book := { year: i32, cover: Cover };
+Cover := { front: Page };
+Option := enum { None, Some { value: Page } };
+main () i32 := match (Option.None) { Option.Some { value } => 1; Option.None => 0; };

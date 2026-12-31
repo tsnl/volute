@@ -1,4 +1,4 @@
-Point := {x: i32, y: i32};
+Point := { x: i32, y: i32 };
 first (at: Point) {_: at.x < at.y} i32 := at.y - at.x;
-room (x: i32, at: Point) i32 := if (x < at.x) first({x := x, y := at.x}) else if (at.x < at.y) first(at) else 0;
-main () i32 := room(3, {x := 24, y := 0}) + room(9, {x := 3, y := 24});
+room (x: i32, at: Point) i32 := if (x < at.x) first({ x := x, y := at.x }) else if (at.x < at.y) first(at) else 0;
+main () i32 := room(3, { x := 24, y := 0 }) + room(9, { x := 3, y := 24 });
