@@ -1,2 +1,2 @@
-tests/programs/a_construction_gives_only_fields_that_the_struct_has.volute:2:31: error[unknown-field]: `Point` has no field `z`
+tests/programs/a_construction_gives_only_fields_that_the_struct_has.volute:2:32: error[unknown-field]: `Point` has no field `z`
 build exit 1

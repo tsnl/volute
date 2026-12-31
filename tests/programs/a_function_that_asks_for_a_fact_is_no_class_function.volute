@@ -1,4 +1,4 @@
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
-Less (T: Type) Type := {less: Fn (T, T) i32};
-impl less_i32: Less(i32) := {less := below};
+Less (T: Type) Type := { less: Fn (T, T) i32 };
+impl less_i32: Less(i32) := { less := below };
 main () i32 := less_i32.less(1, 2);

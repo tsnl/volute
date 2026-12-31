@@ -1,8 +1,8 @@
-Pair (A: Type, B: Type) Type := {first: A, second: B};
+Pair (A: Type, B: Type) Type := { first: A, second: B };
 second_type_first (pair: Pair(B, A), b: B, a: A) {A: Type, B: Type} Pair(A, B) :=
-  {first := pair.second, second := b};
+  { first := pair.second, second := b };
 number_first (x: T, T: Type) T := x;
 main () i32 := (
-  pair := second_type_first({first := false, second := 40}, true, 1);
+  pair := second_type_first({ first := false, second := 40 }, true, 1);
   pair.first + (if (pair.second) number_first(2, i32) else 0)
 );

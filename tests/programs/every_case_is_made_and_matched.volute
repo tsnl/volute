@@ -1,11 +1,11 @@
 # A digit for each case, and one for each field.
-Shape := enum { Circle {radius: i32}, Rect {width: i32, height: i32}, Empty };
+Shape := enum { Circle { radius: i32 }, Rect { width: i32, height: i32 }, Empty };
 digits (shape: Shape) i32 :=
   match (shape)
   { Shape.Empty => 9;
-    Shape.Rect {width, height} => 100 * width + 10 * height + 2;
-    Shape.Circle {radius} => 10 * radius + 1; };
+    Shape.Rect { width, height } => 100 * width + 10 * height + 2;
+    Shape.Circle { radius } => 10 * radius + 1; };
 main () i32 :=
-  10000 * digits(Shape.Rect {width := 3, height := 4})
-  + 10 * digits(Shape.Circle {radius := 5})
+  10000 * digits(Shape.Rect { width := 3, height := 4 })
+  + 10 * digits(Shape.Circle { radius := 5 })
   + digits(Shape.Empty);

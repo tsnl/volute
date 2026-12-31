@@ -1,8 +1,8 @@
-Option (T: Type) Type := enum { None, Some {value: T} };
+Option (T: Type) Type := enum { None, Some { value: T } };
 or_else (option: Option(T), fallback: T) {T: Type} T :=
-  match (option) { Option.None => fallback; Option.Some {value} => value; };
+  match (option) { Option.None => fallback; Option.Some { value } => value; };
 same (one: T, other: T) {T: Type} T := one;
 main () i32 := (
-  some := same(Option.None, Option.Some {value := 1});
+  some := same(Option.None, Option.Some { value := 1 });
   or_else(Option.None, 40) + or_else(some, 2)
 );

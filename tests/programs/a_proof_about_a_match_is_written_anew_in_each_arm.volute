@@ -1,14 +1,14 @@
 import { arc }
-List := enum { Nil, One {head: i32, tail: Arc(List)}, Two {head: i32, tail: Arc(List)} };
+List := enum { Nil, One { head: i32, tail: Arc(List) }, Two { head: i32, tail: Arc(List) } };
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 # The proof in `first` is about the `match`, and that is another in each arm of `walk`.
 walk (xs: List) i32 := (
-  first := if (match (xs) { List.Nil => 1; List.One {head} => head; List.Two {head} => 2 * head; } < 9)
-    below(match (xs) { List.Nil => 1; List.One {head} => head; List.Two {head} => 2 * head; }, 9) else 0;
+  first := if (match (xs) { List.Nil => 1; List.One { head } => head; List.Two { head } => 2 * head; } < 9)
+    below(match (xs) { List.Nil => 1; List.One { head } => head; List.Two { head } => 2 * head; }, 9) else 0;
   match (xs) {
     List.Nil => first;
-    List.One {tail} => first + walk(arc.get(tail));
-    List.Two {tail} => first + walk(arc.get(tail));
+    List.One { tail } => first + walk(arc.get(tail));
+    List.Two { tail } => first + walk(arc.get(tail));
   }
 );
-main () i32 := walk(List.One {head := 1, tail := arc.new(List.Two {head := 3, tail := arc.new(List.Nil)})});
+main () i32 := walk(List.One { head := 1, tail := arc.new(List.Two { head := 3, tail := arc.new(List.Nil) }) });

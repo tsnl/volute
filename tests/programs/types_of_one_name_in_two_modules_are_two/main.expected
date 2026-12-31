@@ -1,2 +1,2 @@
-tests/programs/types_of_one_name_in_two_modules_are_two/main.volute:3:51: error[type-mismatch]: `right.made` is not of type `left.Shape`
+tests/programs/types_of_one_name_in_two_modules_are_two/main.volute:3:53: error[type-mismatch]: `right.made` is not of type `left.Shape`
 build exit 1

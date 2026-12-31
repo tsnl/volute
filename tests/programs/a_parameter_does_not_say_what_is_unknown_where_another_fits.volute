@@ -1,6 +1,6 @@
-Point := {x: i32, y: i32};
-impl each: Mul(Point, Point, Point) := {mul (a, b) := {x := a.x * b.x, y := a.y * b.y}};
-impl dot: Mul(Point, Point, i32) := {mul (a, b) := a.x * b.x + a.y * b.y};
+Point := { x: i32, y: i32 };
+impl each: Mul(Point, Point, Point) := { mul (a, b) := { x := a.x * b.x, y := a.y * b.y } };
+impl dot: Mul(Point, Point, i32) := { mul (a, b) := a.x * b.x + a.y * b.y };
 # Either parameter fits `it * it`, and the order they are written in does not choose.
 square (it: A) {A: Type, B: Type, far: Mul(A, A, A), near: Mul(A, A, B)} B := (found := it * it; found);
-main () i32 := square(Point {x := 1, y := 6});
+main () i32 := square(Point { x := 1, y := 6 });

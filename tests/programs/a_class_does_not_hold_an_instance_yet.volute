@@ -1,2 +1,2 @@
-Order (T: Type) Type := {impl eq: Eq(T), before: Fn (T, T) bool};
+Order (T: Type) Type := { impl eq: Eq(T), before: Fn (T, T) bool };
 main () i32 := 0;

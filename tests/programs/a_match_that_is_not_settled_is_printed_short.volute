@@ -1,5 +1,5 @@
-Side := enum { Left, Right {by: i32} };
+Side := enum { Left, Right { by: i32 } };
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 room (side: Side, i: i32) i32 :=
-  if (match (side) { Side.Left => false; Side.Right {by} => by < i; }) 0 else below(if (i < 0) 0 else i, 9);
+  if (match (side) { Side.Left => false; Side.Right { by } => by < i; }) 0 else below(if (i < 0) 0 else i, 9);
 main () i32 := room(Side.Left, 3);

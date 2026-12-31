@@ -1,8 +1,8 @@
-Option (T: Type) Type := enum { None, Some {value: T} };
-Pair := {left: i32, right: Option(i32)};
-some (value: T) {T: Type} Option(T) := Option.Some {value := value};
+Option (T: Type) Type := enum { None, Some { value: T } };
+Pair := { left: i32, right: Option(i32) };
+some (value: T) {T: Type} Option(T) := Option.Some { value := value };
 held (x: T, y: T) {T: Type, _: some(x) = some(y)} (x = y) := ();
-within (p: Pair, x: i32, y: i32) {_: p = Pair {left := x, right := some(y)}, _: p = Pair {left := 3, right := some(x)}} (y = 3) := ();
+within (p: Pair, x: i32, y: i32) {_: p = Pair { left := x, right := some(y) }, _: p = Pair { left := 3, right := some(x) }} (y = 3) := ();
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 room (x: i32, y: i32, n: i32) {_: some(x) = some(y)} i32 := if (x < n) below(y, n) else 0;
 main () i32 := (held(true, true); room(3, 3, 45));

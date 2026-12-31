@@ -1,11 +1,11 @@
-Option (T: Type) Type := enum { None, Some {value: T} };
+Option (T: Type) Type := enum { None, Some { value: T } };
 said (text: Text, value: T) [io: IO] {T: Type} T := (put(text); value);
 or_said (option: Option(T), fallback: T) [io: IO] {T: Type} T :=
   match (option)
   { Option.None => said("none\n", fallback);
-    Option.Some {value} => said("some\n", value); };
+    Option.Some { value } => said("some\n", value); };
 main () [io: IO] i32 := (
   line := or_said(Option.None, "a line\n");
   put(line);
-  if (or_said(Option.Some {value := true}, false)) said("done\n", 42) else 0
+  if (or_said(Option.Some { value := true }, false)) said("done\n", 42) else 0
 );

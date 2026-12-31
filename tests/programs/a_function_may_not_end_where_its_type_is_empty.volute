@@ -1,4 +1,4 @@
 Never := enum {};
-Pair (A: Type, B: Type) Type := {first: A, second: B};
+Pair (A: Type, B: Type) Type := { first: A, second: B };
 search (n: i32) Pair(Never, i32) := search(n + 1);
 main () i32 := search(0).second;

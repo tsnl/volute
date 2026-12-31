@@ -1,2 +1,2 @@
-tests/programs/a_field_is_declared_once.volute:1:19: error[duplicate-name]: `x` is already defined
+tests/programs/a_field_is_declared_once.volute:1:20: error[duplicate-name]: `x` is already defined
 build exit 1

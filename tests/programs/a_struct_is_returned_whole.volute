@@ -1,4 +1,4 @@
-Point := {x: i32, y: i32};
-flip (p: Point) Point := {x := p.y, y := p.x};
+Point := { x: i32, y: i32 };
+flip (p: Point) Point := { x := p.y, y := p.x };
 twice (p: Point) Point := flip(flip(p));
-main () i32 := flip({x := 2, y := 40}).x + twice({x := 2, y := 40}).x;
+main () i32 := flip({ x := 2, y := 40 }).x + twice({ x := 2, y := 40 }).x;

@@ -1,13 +1,13 @@
-Shape := enum { Circle {radius: i32}, Rect {width: i32, height: i32}, Line, Empty };
+Shape := enum { Circle { radius: i32 }, Rect { width: i32, height: i32 }, Line, Empty };
 code (a: i32, shape: Shape, b: i32) i32 := (
   c := a + b;
   match (shape)
-  { Shape.Circle {radius} => 1000 * a + 100 * b + 10 * c + radius;
-    Shape.Rect {width, height} => (d := width - height; 1000 * a + 100 * b + 10 * c + d);
+  { Shape.Circle { radius } => 1000 * a + 100 * b + 10 * c + radius;
+    Shape.Rect { width, height } => (d := width - height; 1000 * a + 100 * b + 10 * c + d);
     _ => 1000 * a + 100 * b + 10 * c + (match (shape) { Shape.Line => 6; _ => 7; }); }
 );
 main () i32 :=
-  (code(1, Shape.Circle {radius := 4}, 2) - 1000) * 1000000
-  + (code(1, Shape.Rect {width := 9, height := 4}, 2) - 1230) * 100
+  (code(1, Shape.Circle { radius := 4 }, 2) - 1000) * 1000000
+  + (code(1, Shape.Rect { width := 9, height := 4 }, 2) - 1230) * 100
   + (code(1, Shape.Line, 2) - 1230) * 10
   + (code(1, Shape.Empty, 2) - 1230);

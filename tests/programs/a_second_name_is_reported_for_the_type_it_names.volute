@@ -1,4 +1,4 @@
-Option (T: Type) Type := enum { None, Some {value: T} };
+Option (T: Type) Type := enum { None, Some { value: T } };
 Color := enum { Red, Blue };
 Hue := Color;
 first (option: Option(i32)) i32 := match (option) { Hue.Red => 1; _ => 2; };

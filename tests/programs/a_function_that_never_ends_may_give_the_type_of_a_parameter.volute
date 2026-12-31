@@ -1,7 +1,7 @@
-Option (T: Type) Type := enum { None, Some {value: T} };
-Pair (A: Type, B: Type) Type := {first: A, second: B};
+Option (T: Type) Type := enum { None, Some { value: T } };
+Pair (A: Type, B: Type) Type := { first: A, second: B };
 loop (x: T) {T: Type} T := loop(x);
-beside (n: i32, x: T) {T: Type} Pair(i32, T) := if (n > 40) {first := n, second := x} else beside(n + 1, x);
+beside (n: i32, x: T) {T: Type} Pair(i32, T) := if (n > 40) { first := n, second := x } else beside(n + 1, x);
 never (n: i32) {T: Type} Option(T) := never(n);
 main () i32 := (
   pair := beside(0, true);

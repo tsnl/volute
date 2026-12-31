@@ -1,2 +1,2 @@
-tests/programs/a_function_field_names_each_parameter_once.volute:1:35: error[duplicate-name]: `a` is already defined
+tests/programs/a_function_field_names_each_parameter_once.volute:1:36: error[duplicate-name]: `a` is already defined
 build exit 1

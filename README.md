@@ -16,19 +16,19 @@ facts, lemmas, modules, and types that hold themselves so far.
 Nothing can be done with a text yet but print it and pass it on:
 
 ```volute
-Size := {width: i32, height: i32};
+Size := { width: i32, height: i32 };
 limit: i32 := 6;
-Shape := enum { Rect {size: Size}, Square {side: i32}, Empty };
+Shape := enum { Rect { size: Size }, Square { side: i32 }, Empty };
 area (shape: Shape) i32 :=
   match (shape)
-  { Shape.Rect {size} => size.width * size.height;
-    Shape.Square {side} => side * side;
+  { Shape.Rect { size } => size.width * size.height;
+    Shape.Square { side } => side * side;
     Shape.Empty => 0; };
 sum_to (n: i32, sum: i32) i32 := if (n == 0) sum else sum_to(n - 1, sum + n);
 main () i32 := (
   x := limit;
   y := x + 1;
-  if (y > x) area(Shape.Rect {size := {width := x, height := y}}) else sum_to(x, 0)
+  if (y > x) area(Shape.Rect { size := { width := x, height := y } }) else sum_to(x, 0)
 );
 ```
 
@@ -37,12 +37,12 @@ may a function. What it takes in `{...}` no call writes, since it follows from
 the arguments or from the type expected of the call:
 
 ```volute
-Option (T: Type) Type := enum { None, Some {value: T} };
+Option (T: Type) Type := enum { None, Some { value: T } };
 or_else (option: Option(T), fallback: T) {T: Type} T :=
   match (option)
   { Option.None => fallback;
-    Option.Some {value} => value; };
-main () i32 := or_else(Option.Some {value := 42}, 0);
+    Option.Some { value } => value; };
+main () i32 := or_else(Option.Some { value := 42 }, 0);
 ```
 
 A typeclass is a struct of functions, and an `impl` makes one for a type. What
@@ -50,10 +50,10 @@ asks for it in `{...}` is given the one that fits. An operator is a function of
 such a class, so a program may say what `+` is for a type of its own:
 
 ```volute
-Point := {x: i32, y: i32};
-impl add_point: Add(Point, Point, Point) := {add (a, b) := {x := a.x + b.x, y := a.y + b.y}};
+Point := { x: i32, y: i32 };
+impl add_point: Add(Point, Point, Point) := { add (a, b) := { x := a.x + b.x, y := a.y + b.y } };
 twice (it: T) {T: Type, a: Add(T, T, T)} T := it + it;
-main () i32 := twice(Point {x := 1, y := 21}).y + twice(0);
+main () i32 := twice(Point { x := 1, y := 21 }).y + twice(0);
 ```
 
 A function may also ask for a fact in `{...}`, and the compiler has to prove it
@@ -114,7 +114,7 @@ through it, but an `impl` is found in whichever module of the program it stands.
 With
 
 ```volute
-Size := {width: i32, height: i32};
+Size := { width: i32, height: i32 };
 area (size: Size) i32 := size.width * size.height;
 ```
 
@@ -123,7 +123,7 @@ in `geometry.volute`, this gives 42:
 ```volute
 import { geometry }
 
-main () i32 := geometry.area({width := 6, height := 7});
+main () i32 := geometry.area({ width := 6, height := 7 });
 ```
 
 A type may hold itself through an `Arc`, a box that counts who holds it.
@@ -134,15 +134,15 @@ loop and adds them up in another, each in constant stack:
 ```volute
 import { arc }
 
-List (T: Type) Type := enum { Nil, Cons {head: T, tail: Arc(List(T))} };
+List (T: Type) Type := enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
 
 upto (n: i32, list: List(i32)) List(i32) :=
-  if (n == 0) list else upto(n - 1, List.Cons {head := n, tail := arc.new(list)});
+  if (n == 0) list else upto(n - 1, List.Cons { head := n, tail := arc.new(list) });
 
 sum (list: List(i32), total: i32) i32 :=
   match (list)
   { List.Nil => total;
-    List.Cons {head, tail} => sum(arc.get(tail), total + head); };
+    List.Cons { head, tail } => sum(arc.get(tail), total + head); };
 
 main () i32 := sum(upto(1000000, List.Nil), 0) - 1784293622;
 ```
@@ -155,19 +155,19 @@ a list that is not empty:
 ```volute
 import { arc }
 
-List (T: Type) Type := enum { Nil, Cons {head: T, tail: Arc(List(T))} };
+List (T: Type) Type := enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
 
 length (list: List(T)) {T: Type} i32 :=
   match (list)
   { List.Nil => 0;
-    List.Cons {tail} => 1 + length(arc.get(tail)); };
+    List.Cons { tail } => 1 + length(arc.get(tail)); };
 
 first (list: List(i32)) {_: 0 < length(list)} i32 :=
   match (list)
   { List.Nil => 0;
-    List.Cons {head} => head; };
+    List.Cons { head } => head; };
 
-main () i32 := first(List.Cons {head := 42, tail := arc.new(List.Nil)});
+main () i32 := first(List.Cons { head := 42, tail := arc.new(List.Nil) });
 ```
 
 Any other function may call itself too, as `upto` does, but nothing is known of

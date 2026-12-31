@@ -1,7 +1,7 @@
-Count (T: Type) Type := {count: Fn (T) i32};
-Steps := {left: i32};
+Count (T: Type) Type := { count: Fn (T) i32 };
+Steps := { left: i32 };
 count_of (it: T) {T: Type, c: Count(T)} i32 := c.count(it);
 impl count_steps: Count(Steps) := {
-  count (it) := if (it.left == 0) 0 else 1 + count_of(Steps {left := it.left - 1})
+  count (it) := if (it.left == 0) 0 else 1 + count_of(Steps { left := it.left - 1 })
 };
-main () i32 := count_of(Steps {left := 42});
+main () i32 := count_of(Steps { left := 42 });

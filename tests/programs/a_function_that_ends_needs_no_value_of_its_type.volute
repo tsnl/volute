@@ -1,8 +1,8 @@
 import { arc }
 
-Filled (T: Type) Type := enum { One {value: T}, More {value: T, rest: Arc(Filled(T))} };
+Filled (T: Type) Type := enum { One { value: T }, More { value: T, rest: Arc(Filled(T)) } };
 last (it: Filled(T)) {T: Type} T :=
   match (it)
-  { Filled.One {value} => value;
-    Filled.More {rest} => last(arc.get(rest)); };
-main () i32 := last(Filled.More {value := 7, rest := arc.new(Filled.One {value := 42})});
+  { Filled.One { value } => value;
+    Filled.More { rest } => last(arc.get(rest)); };
+main () i32 := last(Filled.More { value := 7, rest := arc.new(Filled.One { value := 42 }) });

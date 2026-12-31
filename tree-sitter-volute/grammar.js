@@ -206,7 +206,7 @@ export default grammar({
             field("member", $.name),
         ),
 
-        // `Vec2 {x := 1.0, y := 2.0}`, `Shape.Circle {radius := 2.0}`.
+        // `Vec2 { x := 1.0, y := 2.0 }`, `Shape.Circle { radius := 2.0 }`.
         construction_expr: $ => seq(
             field("type", choice($.name_expr, $.field_expr)),
             "{",
@@ -214,7 +214,7 @@ export default grammar({
             "}",
         ),
 
-        // `{x := 1.0, y := 2.0}`: a construction whose type is expected.
+        // `{ x := 1.0, y := 2.0 }`: a construction whose type is expected.
         record_expr: $ => seq("{", comma1(field("field", $.field_init)), "}"),
 
         field_init: $ => seq(

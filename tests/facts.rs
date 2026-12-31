@@ -165,17 +165,17 @@ fn the_kernel_may_lay_any_two_numbers_beside_each_other() {
             "seek (n: i32) Option := if (n == 0) Option.None else seek(n - 1);
             last (o: Option, n: i32) i32 := match (o) {{
               Option.None => 0;
-              Option.Some {{value}} => match (seek(n)) {{ Option.None => 1; Option.Some {{value}} => value; }};
+              Option.Some {{ value }} => match (seek(n)) {{ Option.None => 1; Option.Some {{ value }} => value; }};
             }};
             room (x: i32) i32 :=
-              if (last(Option.Some {{value := {one}}}, {other}) < 9)
-                below(last(Option.Some {{value := {one}}}, {other}), 9)
+              if (last(Option.Some {{ value := {one} }}, {other}) < 9)
+                below(last(Option.Some {{ value := {one} }}, {other}), 9)
               else 0;"
         ));
         checks(&format!(
-            "Pair := {{a: i32, b: i32}};
-            walk (a: i32, b: i32) Pair := if (a == 0) Pair {{a := a, b := b}} else walk(a - 1, b);
-            step (x: i32) Pair := Pair {{a := {one}, b := walk({other}, 1).b}};
+            "Pair := {{ a: i32, b: i32 }};
+            walk (a: i32, b: i32) Pair := if (a == 0) Pair {{ a := a, b := b }} else walk(a - 1, b);
+            step (x: i32) Pair := Pair {{ a := {one}, b := walk({other}, 1).b }};
             room (x: i32) i32 := if (step(x).b < 9) below(step(x).b, 9) else 0;"
         ));
     }
@@ -184,9 +184,9 @@ fn the_kernel_may_lay_any_two_numbers_beside_each_other() {
 fn checks(room: &str) {
     let program = format!(
         "{BELOW} first (a: i32, b: i32) i32 := a;
-        Option := enum {{ None, Some {{value: i32}} }};
+        Option := enum {{ None, Some {{ value: i32 }} }};
         pick (o: Option, other: i32) i32 :=
-          match (o) {{ Option.None => other; Option.Some {{value}} => value; }};
+          match (o) {{ Option.None => other; Option.Some {{ value }} => value; }};
         {room} main () i32 := 0;"
     );
     let checked = kernel::check(&export_of(&program).unwrap());
@@ -277,12 +277,12 @@ fn the_kernel_works_out_all_that_the_compiler_does() {
 const GREATEST: i32 = i32::MAX;
 
 const LISTS: &str = "import { arc }
-    List (T: Type) Type := enum { Nil, Cons {head: T, tail: Arc(List(T))} };
-    cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons {head := head, tail := arc.new(tail)};
+    List (T: Type) Type := enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
+    cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := arc.new(tail) };
     sum (xs: List(i32), so_far: i32) i32 :=
-      match (xs) { List.Nil => so_far; List.Cons {head, tail} => sum(arc.get(tail), so_far + head); };
+      match (xs) { List.Nil => so_far; List.Cons { head, tail } => sum(arc.get(tail), so_far + head); };
     onto (xs: List(T), ys: List(T)) {T: Type} List(T) :=
-      match (xs) { List.Nil => ys; List.Cons {head, tail} => onto(arc.get(tail), cons(head, ys)); };
+      match (xs) { List.Nil => ys; List.Cons { head, tail } => onto(arc.get(tail), cons(head, ys)); };
     twice (xs: List(T)) {T: Type} List(T) := onto(xs, xs);";
 
 /// Before the kernel finds that two terms differ, it lays their parts beside each other: as what `swap` is given, and
@@ -295,8 +295,8 @@ fn the_kernel_runs_no_loop_by_itself() {
         let long = long("1");
         format!(
             "{name} (xs: List(i32)) i32 :=
-              match (xs) {{ List.Nil => sum({long}, {number}); List.Cons {{tail}} => 1 + {name}(arc.get(tail)); }};
-            impl {name}_size: Size := {{size (it) := sum({long}, {number})}};"
+              match (xs) {{ List.Nil => sum({long}, {number}); List.Cons {{ tail }} => 1 + {name}(arc.get(tail)); }};
+            impl {name}_size: Size := {{ size (it) := sum({long}, {number}) }};"
         )
     };
     let waiting = [
@@ -304,18 +304,18 @@ fn the_kernel_runs_no_loop_by_itself() {
         BELOW,
         "One := enum { Only };
         only (o: One) List(i32) := match (o) { One.Only => List.Nil; };
-        Size := {size: Fn (i32) i32};
+        Size := { size: Fn (i32) i32 };
         sized (n: i32, by: Size) i32 := if (n == 0) by.size(0) else sized(n - 1, by);
-        Pair := {left: i32, right: i32};
-        pair (n: i32, right: i32) Pair := if (n == 0) {left := sum(xs(), n), right := right} else pair(n - 1, right);
+        Pair := { left: i32, right: i32 };
+        pair (n: i32, right: i32) Pair := if (n == 0) { left := sum(xs(), n), right := right } else pair(n - 1, right);
         none (T: Type) List(T) := List.Nil;
         length (xs: List(T), so_far: i32) {T: Type} i32 :=
-          match (xs) { List.Nil => so_far; List.Cons {tail} => length(arc.get(tail), so_far + 1); };",
+          match (xs) { List.Nil => so_far; List.Cons { tail } => length(arc.get(tail), so_far + 1); };",
         &format!("xs () List(i32) := {};", long("1")),
         &format!(
             "sizes (T: Type, xs: List(i32)) i32 := match (xs) {{
               List.Nil => length({}, 0);
-              List.Cons {{tail}} => 1 + sizes(T, arc.get(tail));
+              List.Cons {{ tail }} => 1 + sizes(T, arc.get(tail));
             }};",
             long("none(T)")
         ),
@@ -332,18 +332,18 @@ fn the_kernel_runs_no_loop_by_itself() {
     ];
     let rooms = [
         ("swap(cons(1, ys), A, B)", "swap(ys, B, A)"),
-        ("turned(Two.Some {a := A, b := B})", "found(seek(B, A))"),
+        ("turned(Two.Some { a := A, b := B })", "found(seek(B, A))"),
     ];
     for (one, other) in ways {
         for (told, asked) in rooms {
             let [told, asked] = [told, asked].map(|it| it.replace('A', one).replace('B', other));
             let program = format!(
-                "{} Two := enum {{ None, Some {{a: i32, b: i32}} }};
+                "{} Two := enum {{ None, Some {{ a: i32, b: i32 }} }};
                 swap (xs: List(i32), a: i32, b: i32) i32 :=
-                  match (xs) {{ List.Nil => a - b; List.Cons {{tail}} => swap(arc.get(tail), b, a); }};
+                  match (xs) {{ List.Nil => a - b; List.Cons {{ tail }} => swap(arc.get(tail), b, a); }};
                 seek (a: i32, b: i32) Two := if (a == 0) Two.None else seek(a - 1, b);
-                found (it: Two) i32 := match (it) {{ Two.None => 0; Two.Some {{a}} => a; }};
-                turned (it: Two) i32 := match (it) {{ Two.None => 0; Two.Some {{a, b}} => found(seek(b, a)); }};
+                found (it: Two) i32 := match (it) {{ Two.None => 0; Two.Some {{ a }} => a; }};
+                turned (it: Two) i32 := match (it) {{ Two.None => 0; Two.Some {{ a, b }} => found(seek(b, a)); }};
                 room (ys: List(i32), o: One, n: i32) i32 := if ({told} < 45) below({asked}, 45) else 0;
                 main () i32 := 0;",
                 waiting.concat()
@@ -391,8 +391,8 @@ fn a_long_list_may_be_known_but_for_a_part() {
         let program = format!(
             "{LISTS} {BELOW}
             append (xs: List(i32), ys: List(i32)) List(i32) :=
-              match (xs) {{ List.Nil => ys; List.Cons {{head, tail}} => cons(head, append(arc.get(tail), ys)); }};
-            total (xs: List(i32)) i32 := match (xs) {{ List.Nil => 0; List.Cons {{head, tail}} => head + total(arc.get(tail)); }};
+              match (xs) {{ List.Nil => ys; List.Cons {{ head, tail }} => cons(head, append(arc.get(tail), ys)); }};
+            total (xs: List(i32)) i32 := match (xs) {{ List.Nil => 0; List.Cons {{ head, tail }} => head + total(arc.get(tail)); }};
             room (xs: List(i32), n: i32) i32 := if ({known} < n) below({asked}, n) else 0;
             main () i32 := 0;"
         );
@@ -406,7 +406,7 @@ fn what_is_too_long_to_compute_is_known_in_other_words() {
     let long = nested("twice", 20, "cons(1, List.Nil)");
     let functions = format!(
         "long (xs: List(i32), n: i32) i32 :=
-          match (xs) {{ List.Nil => sum({long}, n); List.Cons {{tail}} => long(arc.get(tail), n); }};
+          match (xs) {{ List.Nil => sum({long}, n); List.Cons {{ tail }} => long(arc.get(tail), n); }};
         size (n: i32) i32 := long(List.Nil, n);"
     );
     let exported = |told| {
@@ -415,7 +415,7 @@ fn what_is_too_long_to_compute_is_known_in_other_words() {
     };
     let told = [
         "size(0)",
-        "(match (List.Cons {head := 1, tail := arc.new(List.Nil)}) { List.Nil => 0; _ => long(List.Nil, 0); })",
+        "(match (List.Cons { head := 1, tail := arc.new(List.Nil) }) { List.Nil => 0; _ => long(List.Nil, 0); })",
         "(if (true) long(List.Nil, 0) else 0)",
     ];
     for told in told {

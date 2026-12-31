@@ -1,2 +1,2 @@
-tests/programs/an_impl_makes_only_functions_that_its_class_has.volute:3:68: error[unknown-field]: `Area` has no field `size`
+tests/programs/an_impl_makes_only_functions_that_its_class_has.volute:3:69: error[unknown-field]: `Area` has no field `size`
 build exit 1

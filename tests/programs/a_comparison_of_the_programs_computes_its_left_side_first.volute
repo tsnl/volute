@@ -1,10 +1,10 @@
-Version := {major: i32, minor: i32};
-impl eq_version: Eq(Version) := {eq (a, b) := a.major == b.major and a.minor == b.minor};
+Version := { major: i32, minor: i32 };
+impl eq_version: Eq(Version) := { eq (a, b) := a.major == b.major and a.minor == b.minor };
 impl ord_version: Ord(Version) := {
   lt (a, b) := a.major < b.major or a.major == b.major and a.minor < b.minor,
   le (a, b) := a.major < b.major or a.major == b.major and a.minor <= b.minor
 };
-made (name: Text, major: i32) [io: IO] Version := (put(name); Version {major := major, minor := 0});
+made (name: Text, major: i32) [io: IO] Version := (put(name); Version { major := major, minor := 0 });
 said (test: bool) [io: IO] unit := put(if (test) " yes\n" else " no\n");
 main () [io: IO] unit := (
   said(made("a", 1) == made("b", 2));

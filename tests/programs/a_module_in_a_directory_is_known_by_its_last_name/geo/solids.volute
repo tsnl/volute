@@ -1,4 +1,4 @@
 import { geo.shapes }
 
-Prism := {base: shapes.Shape, height: i32};
+Prism := { base: shapes.Shape, height: i32 };
 volume (it: Prism) i32 := shapes.area(it.base) * it.height;

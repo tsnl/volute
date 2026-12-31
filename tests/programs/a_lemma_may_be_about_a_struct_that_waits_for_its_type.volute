@@ -1,5 +1,5 @@
-Point := {x: i32};
-impl eq_point: Eq(Point) := {eq (a, b) := a.x == b.x};
+Point := { x: i32 };
+impl eq_point: Eq(Point) := { eq (a, b) := a.x == b.x };
 alike (a: T, b: T) {T: Type, e: Eq(T), _: a == b} (a == b) := ();
 weight (a: T, b: T) {T: Type, e: Eq(T), _: a == b} i32 := 42;
-main () i32 := (alike({x := 1}, Point {x := 1}); weight({x := 1}, Point {x := 1}));
+main () i32 := (alike({ x := 1 }, Point { x := 1 }); weight({ x := 1 }, Point { x := 1 }));

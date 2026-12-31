@@ -1,2 +1,2 @@
-tests/programs/a_box_is_not_what_it_holds/a_value_is_not_a_box.volute:2:53: error[type-mismatch]: `List.Nil` is not of type `Arc(List)`
+tests/programs/a_box_is_not_what_it_holds/a_value_is_not_a_box.volute:2:54: error[type-mismatch]: `List.Nil` is not of type `Arc(List)`
 build exit 1

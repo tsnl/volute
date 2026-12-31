@@ -1,2 +1,2 @@
-tests/programs/a_fact_that_needs_its_function_is_reported_where_the_cycle_closes/main.volute:9:46: error[definition-cycle]: a fact in the type of `facts.small` needs `facts.small` itself, in a cycle with `facts.is_small`, `size_unit`
+tests/programs/a_fact_that_needs_its_function_is_reported_where_the_cycle_closes/main.volute:9:47: error[definition-cycle]: a fact in the type of `facts.small` needs `facts.small` itself, in a cycle with `facts.is_small`, `size_unit`
 build exit 1

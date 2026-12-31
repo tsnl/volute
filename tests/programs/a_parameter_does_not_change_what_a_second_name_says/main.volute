@@ -3,4 +3,4 @@ import { shape }
 Shape := shape.Shape;
 # The parameter hides the module here, and not where `Shape` is defined.
 sum (shape: Shape, other: Shape) i32 := shape.side + other.side;
-main () i32 := sum({side := 40}, {side := 2});
+main () i32 := sum({ side := 40 }, { side := 2 });

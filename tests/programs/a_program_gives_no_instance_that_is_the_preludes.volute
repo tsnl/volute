@@ -1,2 +1,2 @@
-impl add_bool: Add(bool, bool, bool) := {add (a, b) := a or b};
+impl add_bool: Add(bool, bool, bool) := { add (a, b) := a or b };
 main () i32 := 0;

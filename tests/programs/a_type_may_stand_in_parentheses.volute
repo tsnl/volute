@@ -1,3 +1,3 @@
-Point := {x: (i32)};
+Point := { x: (i32) };
 least (a: (T), b: T) {T: Type, order: (Ord(T))} T := if (a < b) a else b;
-main () i32 := least((Point {x := 42}).x, 45);
+main () i32 := least((Point { x := 42 }).x, 45);

@@ -1,3 +1,3 @@
-Tagged (Tag: Type, _: Type) Type := {value: i32};
-meters (n: i32) Tagged(bool, Text) := {value := n};
+Tagged (Tag: Type, _: Type) Type := { value: i32 };
+meters (n: i32) Tagged(bool, Text) := { value := n };
 main () i32 := meters(42).value;

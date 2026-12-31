@@ -1,4 +1,4 @@
-Area (T: Type) Type := {area: Fn (it: T) i32};
-Square := {side: i32};
-impl area_square: Area(Square) := {area (it) := it.side == 1};
+Area (T: Type) Type := { area: Fn (it: T) i32 };
+Square := { side: i32 };
+impl area_square: Area(Square) := { area (it) := it.side == 1 };
 main () i32 := 0;

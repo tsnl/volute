@@ -1,17 +1,17 @@
 import { arc }
 
-Option (T: Type) Type := enum { None, Some {value: T} };
-Tree (T: Type) Type := {value: T, left: Option(Arc(Tree(T))), right: Option(Arc(Tree(T)))};
+Option (T: Type) Type := enum { None, Some { value: T } };
+Tree (T: Type) Type := { value: T, left: Option(Arc(Tree(T))), right: Option(Arc(Tree(T))) };
 
-leaf (value: T) {T: Type} Tree(T) := {value := value, left := Option.None, right := Option.None};
+leaf (value: T) {T: Type} Tree(T) := { value := value, left := Option.None, right := Option.None };
 node (left: Tree(T), value: T, right: Tree(T)) {T: Type} Tree(T) := {
-  value := value, left := Option.Some {value := arc.new(left)}, right := Option.Some {value := arc.new(right)}
+  value := value, left := Option.Some { value := arc.new(left) }, right := Option.Some { value := arc.new(right) }
 };
 
 sum (tree: Tree(i32)) i32 := tree.value + sum_of(tree.left) + sum_of(tree.right);
 sum_of (side: Option(Arc(Tree(i32)))) i32 :=
   match (side)
   { Option.None => 0;
-    Option.Some {value} => sum(arc.get(value)); };
+    Option.Some { value } => sum(arc.get(value)); };
 
 main () i32 := sum(node(node(leaf(1), 2, leaf(4)), 8, leaf(27)));

@@ -3,12 +3,12 @@ import { arc }
 Side := enum { Left, Right };
 # `Side` is named here first, so the kernel looks into a list before it looks into a `match` on a side.
 other (side: Side) Side := match (side) { Side.Left => Side.Right; Side.Right => Side.Left; };
-List (T: Type) Type := enum { Nil, Cons {head: T, tail: Arc(List(T))} };
-cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons {head := head, tail := arc.new(tail)};
+List (T: Type) Type := enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
+cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := arc.new(tail) };
 sum (xs: List(i32), so_far: i32) i32 :=
-  match (xs) { List.Nil => so_far; List.Cons {head, tail} => sum(arc.get(tail), so_far + head); };
+  match (xs) { List.Nil => so_far; List.Cons { head, tail } => sum(arc.get(tail), so_far + head); };
 onto (xs: List(i32), ys: List(i32)) List(i32) :=
-  match (xs) { List.Nil => ys; List.Cons {head, tail} => onto(arc.get(tail), cons(head, ys)); };
+  match (xs) { List.Nil => ys; List.Cons { head, tail } => onto(arc.get(tail), cons(head, ys)); };
 twice (xs: List(i32)) List(i32) := onto(xs, xs);
 sixteen (xs: List(i32)) List(i32) := twice(twice(twice(twice(xs))));
 # These are more than the kernel can add, so it must not come to that.

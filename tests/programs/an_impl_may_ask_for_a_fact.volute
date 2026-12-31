@@ -1,5 +1,5 @@
 limit := 9;
-Size (T: Type) Type := {size: Fn (T) i32};
-impl size_i32 {_: limit < 10} Size(i32) := {size (it) := it + limit};
+Size (T: Type) Type := { size: Fn (T) i32 };
+impl size_i32 {_: limit < 10} Size(i32) := { size (it) := it + limit };
 size (it: T) {T: Type, by: Size(T)} i32 := by.size(it);
 main () i32 := size(33);

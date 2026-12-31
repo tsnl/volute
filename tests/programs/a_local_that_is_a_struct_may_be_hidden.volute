@@ -1,8 +1,8 @@
-Point := {x: i32, y: i32};
+Point := { x: i32, y: i32 };
 main () i32 := (
-  p := Point {x := 1, y := 2};
+  p := Point { x := 1, y := 2 };
   outer := p.x * 10 + p.y;
-  p := Point {x := p.y + 1, y := p.x + 3};
+  p := Point { x := p.y + 1, y := p.x + 3 };
   p := p.x * 10 + p.y;
   outer * 100 + p
 );

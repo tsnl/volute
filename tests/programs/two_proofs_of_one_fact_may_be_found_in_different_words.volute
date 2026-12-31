@@ -1,19 +1,19 @@
 import { arc }
-List := enum { Nil, Cons {head: i32, tail: Arc(List)} };
-one (head: i32) List := List.Cons {head := head, tail := arc.new(List.Nil)};
+List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
+one (head: i32) List := List.Cons { head := head, tail := arc.new(List.Nil) };
 onto (xs: List, ys: List) List := match (xs)
-  { List.Nil => ys; List.Cons {head, tail} => onto(arc.get(tail), List.Cons {head := head, tail := arc.new(ys)}); };
+  { List.Nil => ys; List.Cons { head, tail } => onto(arc.get(tail), List.Cons { head := head, tail := arc.new(ys) }); };
 twice (xs: List) List := onto(xs, xs);
-total (xs: List, so_far: i32) i32 := match (xs) { List.Nil => so_far; List.Cons {head, tail} => total(arc.get(tail), so_far + head); };
+total (xs: List, so_far: i32) i32 := match (xs) { List.Nil => so_far; List.Cons { head, tail } => total(arc.get(tail), so_far + head); };
 # Neither the compiler nor the kernel can work this out.
 long () i32 := total(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(one(1))))))))))))))))))))))), 0);
-Way := enum { Here, There {far: i32} };
+Way := enum { Here, There { far: i32 } };
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 kept (i: i32, n: i32) {_: i < 40} i32 := if (n == 9) i else kept(i, n);
 room (way: Way, n: i32) i32 :=
-  if (match (way) { Way.Here => (if (false) 3 else 7); Way.There {far} => far; } < 40)
-    (if (kept(match (way) { Way.Here => (if (false) 3 else 7); Way.There {far} => far; }, n) < 9)
-      below(kept(match (way) { Way.Here => (if (1 < 0) long() else 7); Way.There {far} => far; }, n), 9)
+  if (match (way) { Way.Here => (if (false) 3 else 7); Way.There { far } => far; } < 40)
+    (if (kept(match (way) { Way.Here => (if (false) 3 else 7); Way.There { far } => far; }, n) < 9)
+      below(kept(match (way) { Way.Here => (if (1 < 0) long() else 7); Way.There { far } => far; }, n), 9)
      else 1)
   else 0;
-main () i32 := 41 + room(Way.There {far := 8}, 9);
+main () i32 := 41 + room(Way.There { far := 8 }, 9);

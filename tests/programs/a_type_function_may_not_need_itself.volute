@@ -1,4 +1,4 @@
-Pair (A: Type, B: Type) Type := {first: A, second: B};
+Pair (A: Type, B: Type) Type := { first: A, second: B };
 Stream (T: Type) Type := Pair(T, More(T));
 More (T: Type) Type := Stream(T);
 main () i32 := 0;

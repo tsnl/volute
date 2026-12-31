@@ -47,7 +47,7 @@ fn refuses_a_recursor_whose_arms_are_in_each_others_place() {
     );
 }
 
-/// So the elaborator must never send one. `Grow (T: Type) Type := {next: Grow(i32)};`
+/// So the elaborator must never send one. `Grow (T: Type) Type := { next: Grow(i32) };`
 #[test]
 fn refuses_a_type_at_other_than_its_own_parameters() {
     let grow = |of| call(&constant("user.Grow"), &[of]);
@@ -64,7 +64,7 @@ fn refuses_a_type_at_other_than_its_own_parameters() {
 // Types with a parameter
 //
 
-/// `Chain (T: Type) Type := enum { Nil, Cons {head: T, tail: Chain(T)} };`
+/// `Chain (T: Type) Type := enum { Nil, Cons { head: T, tail: Chain(T) } };`
 fn chain() -> Data {
     let chain = |parameter| call(&constant("user.Chain"), &[Term::Bound(parameter)]);
     let nil = function(&[a_type()], chain(0));
@@ -75,7 +75,7 @@ fn chain() -> Data {
     }
 }
 
-/// A length and a function to the elements, as spans will be: `Span (T: Type) Type := {len: i32, get: Fn (i32) T};`
+/// A length and a function to the elements, as spans will be: `Span (T: Type) Type := { len: i32, get: Fn (i32) T };`
 fn span() -> Data {
     let get = function(&[int32()], Term::Bound(2));
     let of = call(&constant("user.Span"), &[Term::Bound(2)]);

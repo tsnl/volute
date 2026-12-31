@@ -1,3 +1,3 @@
-Option (T: Type) Type := enum { None, Some {value: T} };
+Option (T: Type) Type := enum { None, Some { value: T } };
 size (option: Option) i32 := 0;
 main () i32 := 0;

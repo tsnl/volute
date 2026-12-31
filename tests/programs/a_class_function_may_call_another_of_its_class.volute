@@ -1,4 +1,4 @@
-Parity (T: Type) Type := {is_even: Fn (T) bool, is_odd: Fn (T) bool};
+Parity (T: Type) Type := { is_even: Fn (T) bool, is_odd: Fn (T) bool };
 even (it: T) {T: Type, p: Parity(T)} bool := p.is_even(it);
 impl parity_i32: Parity(i32) := {
   is_even (n) := n == 0 or parity_i32.is_odd(n - 1),

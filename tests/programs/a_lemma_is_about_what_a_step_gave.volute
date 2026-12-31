@@ -1,11 +1,11 @@
-Point := {x: i32};
-impl eq_point: Eq(Point) := {eq (a, b) := a.x == b.x};
+Point := { x: i32 };
+impl eq_point: Eq(Point) := { eq (a, b) := a.x == b.x };
 two () [io: IO] i32 := (put("two\n"); 2);
 like (a: T, b: T) {T: Type, e: Eq(T)} (true or a == b) := ();
 within (i: i32, n: i32) {_: i < n} (i < n) := ();
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 main () [io: IO] i32 :=
 ( like(two(), 3);
-  like({x := two()}, Point {x := 2});
+  like({ x := two() }, Point { x := 2 });
   n := two();
   if (n < 44) (within(n, 44); below(n, 44)) else 0 );

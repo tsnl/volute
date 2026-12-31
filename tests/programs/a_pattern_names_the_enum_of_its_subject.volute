@@ -1,3 +1,3 @@
-Shape := enum { Circle {radius: i32}, Rect {width: i32, height: i32}, Empty };
+Shape := enum { Circle { radius: i32 }, Rect { width: i32, height: i32 }, Empty };
 Side := enum { Empty };
 main () i32 := match (Shape.Empty) { Side.Empty => 1; _ => 2; };

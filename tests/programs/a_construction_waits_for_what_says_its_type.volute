@@ -1,9 +1,9 @@
-Pair := {first: i32, second: i32};
-Twice (T: Type) Type := {one: T, other: T};
-subtracted (one: T, other: T, subtract: Pair) {T: Type} Twice(T) := {one := one, other := other};
+Pair := { first: i32, second: i32 };
+Twice (T: Type) Type := { one: T, other: T };
+subtracted (one: T, other: T, subtract: Pair) {T: Type} Twice(T) := { one := one, other := other };
 main () i32 := (
-  known := Pair {first := 30, second := 4};
-  given := subtracted({first := 1, second := 2}, known, known);
-  made := Twice {one := {second := 3, first := 5}, other := known};
+  known := Pair { first := 30, second := 4 };
+  given := subtracted({ first := 1, second := 2 }, known, known);
+  made := Twice { one := { second := 3, first := 5 }, other := known };
   given.one.first + given.one.second + given.other.first + given.other.second + made.one.first
 );

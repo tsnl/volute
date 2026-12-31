@@ -1,10 +1,10 @@
 import { arc }
 
-List := enum { Nil, Cons {tail: Arc(List)} };
-Tree := enum { Leaf, Fork {left: Arc(Tree), right: Arc(Tree)} };
-both (it: Tree) Tree := Tree.Fork {left := arc.new(it), right := arc.new(it)};
+List := enum { Nil, Cons { tail: Arc(List) } };
+Tree := enum { Leaf, Fork { left: Arc(Tree), right: Arc(Tree) } };
+both (it: Tree) Tree := Tree.Fork { left := arc.new(it), right := arc.new(it) };
 many (it: Tree) Tree := both(both(both(both(it))));
-seen (xs: List, it: Tree) bool := match (xs) { List.Nil => true; List.Cons {tail} => seen(arc.get(tail), it); };
+seen (xs: List, it: Tree) bool := match (xs) { List.Nil => true; List.Cons { tail } => seen(arc.get(tail), it); };
 so (it: bool) {_: it} i32 := 0;
 # A tree of one tree twice, and so on fourteen times over, is made in a few steps.
 room (xs: List, other: bool) i32 := if (seen(xs, many(many(many(both(both(Tree.Leaf))))))) so(other) else 0;

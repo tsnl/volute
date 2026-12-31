@@ -1,10 +1,10 @@
-Shape := enum { Point, Box {width: i32, height: i32, depth: i32} };
+Shape := enum { Point, Box { width: i32, height: i32, depth: i32 } };
 code (shape: Shape, width: i32) i32 :=
   match (shape)
   { Shape.Point => 1;
-    Shape.Box {depth, height := h} => 100 * width + 10 * h + depth; };
+    Shape.Box { depth, height := h } => 100 * width + 10 * h + depth; };
 is_box (shape: Shape) i32 := match (shape) { Shape.Box => 1; Shape.Point => 0; };
 main () i32 := (
-  box := Shape.Box {width := 3, height := 4, depth := 5};
+  box := Shape.Box { width := 3, height := 4, depth := 5 };
   code(box, 7) + 1000 * is_box(box) + 10 * is_box(Shape.Point)
 );

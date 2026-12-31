@@ -1,6 +1,6 @@
-Area (T: Type) Type := {area: Fn (it: T) i32};
-Square := {side: i32};
-impl area_square: Area(Square) := {area (it) := it.side * it.side};
-impl other: Area(Square) := {area (it) := 0};
+Area (T: Type) Type := { area: Fn (it: T) i32 };
+Square := { side: i32 };
+impl area_square: Area(Square) := { area (it) := it.side * it.side };
+impl other: Area(Square) := { area (it) := 0 };
 by (it: T, a: Area(T)) {T: Type} i32 := a.area(it);
-main () i32 := by(Square {side := 1}, if (1 < 2) area_square else other);
+main () i32 := by(Square { side := 1 }, if (1 < 2) area_square else other);

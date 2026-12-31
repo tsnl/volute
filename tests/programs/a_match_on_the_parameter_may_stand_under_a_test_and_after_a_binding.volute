@@ -1,17 +1,17 @@
 import { arc }
 
-List (T: Type) Type := enum { Nil, Cons {head: T, tail: Arc(List(T))} };
-cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons {head := head, tail := arc.new(tail)};
+List (T: Type) Type := enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
+cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := arc.new(tail) };
 # Under a test, after a binding, in an arm of another, and in one of its own.
 picked (xs: List(i32), n: i32) i32 :=
   if (n == 0) 0
   else (
     twice := n * 2;
-    first := match (xs) { List.Nil => 1; List.Cons {head} => head; };
+    first := match (xs) { List.Nil => 1; List.Cons { head } => head; };
     match (cons(n, List.Nil))
     { List.Nil => 0;
       _ => match (xs)
       { List.Nil => twice;
-        _ => match (xs) { List.Cons {tail} => first * 100 + picked(arc.get(tail), n - 1); _ => 0; }; }; }
+        _ => match (xs) { List.Cons { tail } => first * 100 + picked(arc.get(tail), n - 1); _ => 0; }; }; }
   );
 main () i32 := picked(cons(1, cons(2, cons(3, List.Nil))), 2) + picked(cons(4, List.Nil), 9);

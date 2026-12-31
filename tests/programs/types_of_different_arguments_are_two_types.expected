@@ -1,2 +1,2 @@
-tests/programs/types_of_different_arguments_are_two_types.volute:3:76: error[type-mismatch]: `some` is not of type `Option(i32)`
+tests/programs/types_of_different_arguments_are_two_types.volute:3:78: error[type-mismatch]: `some` is not of type `Option(i32)`
 build exit 1

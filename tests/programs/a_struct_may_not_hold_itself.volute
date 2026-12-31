@@ -1,4 +1,4 @@
-Option := enum { None, Some {value: List} };
-main () i32 := match (Option.None) { Option.Some {value} => head(value); Option.None => 0; };
+Option := enum { None, Some { value: List } };
+main () i32 := match (Option.None) { Option.Some { value } => head(value); Option.None => 0; };
 head (list: List) i32 := list.head;
-List := {head: i32, tail: List};
+List := { head: i32, tail: List };

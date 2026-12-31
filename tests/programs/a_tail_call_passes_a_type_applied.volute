@@ -1,4 +1,4 @@
-Pair (A: Type, B: Type) Type := {first: A, second: B};
+Pair (A: Type, B: Type) Type := { first: A, second: B };
 fibonacci (n: i32, last: Pair(i32, i32)) Pair(i32, i32) :=
-  if (n == 0) last else fibonacci(n - 1, Pair {first := last.second, second := last.first + last.second});
-main () i32 := fibonacci(1000010, {first := 0, second := 1}).first % 256;
+  if (n == 0) last else fibonacci(n - 1, Pair { first := last.second, second := last.first + last.second });
+main () i32 := fibonacci(1000010, { first := 0, second := 1 }).first % 256;

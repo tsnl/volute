@@ -1,5 +1,5 @@
-Option := enum { None, Some {value: i32} };
+Option := enum { None, Some { value: i32 } };
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 room (value: i32, n: i32, other: Option) i32 :=
-  if (value < n) match (other) { Option.None => 0; Option.Some {value} => below(value, n); } else 0;
-main () i32 := room(1, 2, Option.Some {value := 3});
+  if (value < n) match (other) { Option.None => 0; Option.Some { value } => below(value, n); } else 0;
+main () i32 := room(1, 2, Option.Some { value := 3 });

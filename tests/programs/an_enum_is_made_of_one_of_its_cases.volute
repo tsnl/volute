@@ -1,2 +1,2 @@
-Shape := enum { Circle {radius: i32}, Rect {width: i32, height: i32}, Empty };
-main () i32 := (shape := Shape {radius := 1}; 0);
+Shape := enum { Circle { radius: i32 }, Rect { width: i32, height: i32 }, Empty };
+main () i32 := (shape := Shape { radius := 1 }; 0);

@@ -1,10 +1,10 @@
 Side := enum { Left, Right, Neither };
-Move := enum { Stay, Go {side: Side, count: i32} };
+Move := enum { Stay, Go { side: Side, count: i32 } };
 subtract (a: i32, b: i32) i32 := a - b;
 main () i32 := (
-  move := Move.Go {side := Side.Right, count := 9};
+  move := Move.Go { side := Side.Right, count := 9 };
   subtract(
-    match (move) { Move.Stay => 0; Move.Go {count} => count; },
-    match (match (move) { Move.Go {side} => side; Move.Stay => Side.Neither; })
+    match (move) { Move.Stay => 0; Move.Go { count } => count; },
+    match (match (move) { Move.Go { side } => side; Move.Stay => Side.Neither; })
     { Side.Left => 1; Side.Right => 2; Side.Neither => 3; })
 );

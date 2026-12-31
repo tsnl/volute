@@ -1,9 +1,9 @@
-Option (T: Type) Type := enum { None, Some {value: T} };
-or_else (option: Option(i32), other: i32) i32 := match (option) { Option.None => other; Option.Some {value} => value; };
+Option (T: Type) Type := enum { None, Some { value: T } };
+or_else (option: Option(i32), other: i32) i32 := match (option) { Option.None => other; Option.Some { value } => value; };
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 room (option: Option(i32), n: i32) i32 := if (or_else(option, 0) < n) below(or_else(option, 0), n) else 0;
 other (option: Option(i32), n: i32) i32 := (
-  i := match (option) { Option.Some {value} => value; _ => 0; };
+  i := match (option) { Option.Some { value } => value; _ => 0; };
   if (i < n and n < 90) below(i, n) else 0
 );
-main () i32 := room(Option.Some {value := 24}, 45) + other(Option.Some {value := 24}, 45);
+main () i32 := room(Option.Some { value := 24 }, 45) + other(Option.Some { value := 24 }, 45);

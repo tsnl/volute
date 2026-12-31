@@ -1,8 +1,8 @@
-Shape (T: Type) Type := {area: Fn (T) i32, around: Fn (T) i32};
-Rect := {width: i32, height: i32};
+Shape (T: Type) Type := { area: Fn (T) i32, around: Fn (T) i32 };
+Rect := { width: i32, height: i32 };
 impl shape_rect: Shape(Rect) := {
   around (it) := 2 * (it.width + it.height),
   area (it) := it.width * it.height
 };
 both (it: T) {T: Type, s: Shape(T)} i32 := s.area(it) * 10 + s.around(it);
-main () i32 := both(Rect {width := 2, height := 5});
+main () i32 := both(Rect { width := 2, height := 5 });

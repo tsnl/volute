@@ -1,5 +1,5 @@
 import { sizes }
 
-Point := {x: i32, y: i32};
-start: Point := {x := 20, y := 1};
-impl size_point: sizes.Size(Point) := {size (it) := it.x + it.y};
+Point := { x: i32, y: i32 };
+start: Point := { x := 20, y := 1 };
+impl size_point: sizes.Size(Point) := { size (it) := it.x + it.y };

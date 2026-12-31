@@ -1,2 +1,2 @@
-Point := {x: i32, y: i32};
+Point := { x: i32, y: i32 };
 taxicab (it: Point) i32 := it.x + it.y;

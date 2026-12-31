@@ -1,3 +1,3 @@
-impl eq_unit: Eq(Unit) := {eq (a, a) := true};
-Unit := {unit: unit};
+impl eq_unit: Eq(Unit) := { eq (a, a) := true };
+Unit := { unit: unit };
 main () i32 := 0;

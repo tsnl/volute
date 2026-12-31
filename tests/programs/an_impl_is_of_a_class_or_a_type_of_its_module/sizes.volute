@@ -1,1 +1,1 @@
-Size (T: Type) Type := {size: Fn (T) i32};
+Size (T: Type) Type := { size: Fn (T) i32 };

@@ -1,15 +1,15 @@
 import { arc }
 
-List := enum { Nil, Cons {tail: Arc(List)} };
-Side (A: Type, B: Type) Type := enum { Left {it: A}, Right {it: B} };
+List := enum { Nil, Cons { tail: Arc(List) } };
+Side (A: Type, B: Type) Type := enum { Left { it: A }, Right { it: B } };
 is_left (it: Side(A, B)) {A: Type, B: Type} bool := match (it) { Side.Left => true; Side.Right => false; };
 turned (it: Side(A, B)) {A: Type, B: Type} Side(B, A) :=
-  match (it) { Side.Left {it} => Side.Right {it := it}; Side.Right {it} => Side.Left {it := it}; };
+  match (it) { Side.Left { it } => Side.Right { it := it }; Side.Right { it } => Side.Left { it := it }; };
 turns_left (xs: List, it: Side(A, B)) {A: Type, B: Type} bool :=
   match (xs)
   { List.Nil => is_left(it);
-    List.Cons {tail} => turns_left(arc.get(tail), turned(it)); };
+    List.Cons { tail } => turns_left(arc.get(tail), turned(it)); };
 main () i32 := (
-  right: Side(i32, bool) := Side.Right {it := true};
-  if (turns_left(List.Cons {tail := arc.new(List.Nil)}, right)) 42 else 0
+  right: Side(i32, bool) := Side.Right { it := true };
+  if (turns_left(List.Cons { tail := arc.new(List.Nil) }, right)) 42 else 0
 );

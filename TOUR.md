@@ -118,15 +118,14 @@ search for strong and biconnected components", 2000; Tarjan's algorithm of 1972 
 would join another definition's group, or that names itself, needs its own value to be computed, which is the error
 `definition-cycle`. So is a function that gives a type, which is run while compiling.
 
-`or_else(Option.Some {value := 42}, 0)` does not say what `T` is in `or_else (option: Option(T), fallback: T) {T: Type}
-T`. The elaborator puts an *unknown* there, which stands for a type that is still to be found. It is found by comparing.
-To *unify* two types is to find what their unknowns must be for the two to be one type, or that nothing makes them one
-(Robinson, "A machine-oriented logic based on the resolution principle", 1965). `Option(_)` and `Option(i32)` are one
-type
-if the unknown is `i32`, and `Option(_)` and `i32` never are. An unknown is also never a type that it is itself part of,
-which would have no end: that is the *occurs check*. Our types are only names applied to types, so there is one best
-answer, or none. Where types hold functions, finding one is harder (Miller, "A logic programming language with
-lambda-abstraction, function variables, and simple unification", 1991; Kovács's
+`or_else(Option.Some { value := 42 }, 0)` does not say what `T` is in `or_else (option: Option(T), fallback: T) {T:
+Type} T`. The elaborator puts an *unknown* there, which stands for a type that is still to be found. It is found by
+comparing. To *unify* two types is to find what their unknowns must be for the two to be one type, or that nothing makes
+them one (Robinson, "A machine-oriented logic based on the resolution principle", 1965). `Option(_)` and `Option(i32)`
+are one type if the unknown is `i32`, and `Option(_)` and `i32` never are. An unknown is also never a type that it is
+itself part of, which would have no end: that is the *occurs check*. Our types are only names applied to types, so there
+is one best answer, or none. Where types hold functions, finding one is harder (Miller, "A logic programming language
+with lambda-abstraction, function variables, and simple unification", 1991; Kovács's
 [elaboration-zoo](https://github.com/AndrasKovacs/elaboration-zoo) teaches it).
 
 A call is worked out in this order:
@@ -134,26 +133,26 @@ A call is worked out in this order:
 1. Each type that the call leaves out becomes an unknown.
 2. The type expected of the call is unified with the one that the function gives.
 3. The arguments are elaborated from left to right, and the type of each is unified with its parameter's. One written
-   `{x := 1, y := 2}` cannot be read before its type is known. If that is still an unknown, it waits until the others
+   `{ x := 1, y := 2 }` cannot be read before its type is known. If that is still an unknown, it waits until the others
    are done. It is computed in its turn all the same: its place is kept, as a variable whose value comes later.
 
 4. Each instance that the call leaves out is searched for by its type.
 
-A construction is worked out in the same way, with its fields for arguments: so `Option.Some {value := 42}` is an
+A construction is worked out in the same way, with its fields for arguments: so `Option.Some { value := 42 }` is an
 `Option(i32)`, though it names only `Option`. An unknown may stay open when its own call is done, as that of
 `Option.None` does in `or_else(Option.None, 0)`, until the `0`. What a statement leaves out, the statement has to say:
 one that is still open at its end is the error `cannot-infer`. The terms made before then have the unknown in them, and
 when a definition is done `fill` writes what was found in its place.
 
-A struct or an enum may reach itself, as `List (T: Type) Type := enum { Nil, Cons {head: T, tail: Arc(List(T))} };`
+A struct or an enum may reach itself, as `List (T: Type) Type := enum { Nil, Cons { head: T, tail: Arc(List(T)) } };`
 does. The definition is entered without its cases before its fields are read, so that they can name it. `Arc(T)` is a
 *box*, which holds a `T` somewhere else in memory. The prelude declares it, as an enum without cases, so to the
 elaborator it is a type like any other, and `List(i32)` and `Arc(List(i32))` are two types. Four places ask `is_box` for
 what no declaration can say. Whether a value of a type that reaches itself would have an end is not decided here: stop 8
 finds it, where the value's parts are counted.
 
-A type holds itself, or a type that holds it back, only at its own parameters. `Grow (T: Type) Type := {next:
-Arc(Grow(Pair(T, T)))};` would be a new type at each step, and following it would never come back to one already seen.
+A type holds itself, or a type that holds it back, only at its own parameters. `Grow (T: Type) Type := { next:
+Arc(Grow(Pair(T, T))) };` would be a new type at each step, and following it would never come back to one already seen.
 The kernel does not take such a type either, and it is the error `changed-parameters`. So every walk through what a type
 holds ends.
 
@@ -166,8 +165,9 @@ a case that is left when the arms end has none: both are errors, found where the
 
 How does a generic function add two values, when it does not know their type? It asks for the function that does.
 
-- A **typeclass** is a struct whose fields are functions, for some type: `Area (T: Type) Type := {area: Fn (it: T) i32};`.
-- An **instance** is a value of that struct, and `impl area_square: Area(Square) := {area (it) := it.side * it.side};`
+- A **typeclass** is a struct whose fields are functions, for some type: `Area (T: Type) Type := { area: Fn (it: T) i32
+  };`.
+- An **instance** is a value of that struct, and `impl area_square: Area(Square) := { area (it) := it.side * it.side };`
   makes one and offers it to search. A function asks for one in its inferred pack, as
   `twice (it: T) {T: Type, a: Area(T)} i32` does, and calls `a.area(it)`.
 - **Search** finds the instance that a call leaves out, by its type alone. The instances that the calling function itself
@@ -421,7 +421,7 @@ the recursor sent so that an export says everything that a proof may use. A box 
 value. So a list there is a type that holds itself directly, which is the form that the kernel knows.
 
 [src/recursor.rs](src/recursor.rs) makes recursors, also for types that hold themselves or each other. In
-`Tree := {children: Arc(List(Tree))}` the tree holds itself inside a *container*, and to go through a tree is to go
+`Tree := { children: Arc(List(Tree)) }` the tree holds itself inside a *container*, and to go through a tree is to go
 through such lists too. So the kernel makes one group of the tree and the container at that argument, and so does
 `members`. Beside each recursor it makes the same for that type alone, `T.1`, which is what a `match` calls: a recursor
 also wants arms for the other types of its group. [tests/recursors.rs](tests/recursors.rs) has the kernel accept
@@ -520,7 +520,7 @@ where there are two cases. A type of one case needs no tag, which is why a struc
 WebAssembly local for each leaf, a call takes and gives leaves, and a constant is a global for each. So making a struct
 and reading a field only move leaves. Memory holds the bytes of texts, and what is in a box.
 
-A value of `List := {head: i32, tail: List};` would be its head, and then all the leaves of another list, without end.
+A value of `List := { head: i32, tail: List };` would be its head, and then all the leaves of another list, without end.
 `layout` meets such a type while it lists its leaves, and that is the error `no-size`. With `tail: Arc(List)` the walk
 stops at the box. A type that nothing in the running program holds is not laid out, so its size is not asked for.
 
@@ -543,8 +543,8 @@ shrink. A comparison of a pair in a pair may go as deep as the type does.
 
 An instance is known while compiling too, so a function is copied for each instance as for each type. In a copy `a` is an
 `impl`, and `a.area(it)` calls the function that the `impl` holds, directly. `held` finds it. Where that function only
-passes on what it takes, as `{add := i32_add}` does, `held` gives the one that it calls: so `1 + 2` is one instruction, as
-if there were no classes.
+passes on what it takes, as `{ add := i32_add }` does, `held` gives the one that it calls: so `1 + 2` is one
+instruction, as if there were no classes.
 
 ## 9. Who frees memory
 
@@ -562,7 +562,7 @@ it, which takes it over. So the pass goes through a block backward, with the set
 needs:
 
 - A use that takes a local over is its last if nothing later needs it, and then no count moves. Otherwise the local is
-  retained first. In `{left := box, right := box}` the box is retained once.
+  retained first. In `{ left := box, right := box }` the box is retained once.
 - Reading a field, or what is in a box, gives a value that something else holds. It is retained if it is needed, and what
   it was read from is released if that was the last use.
 - What only one arm of a `Switch` uses, every other arm releases first.

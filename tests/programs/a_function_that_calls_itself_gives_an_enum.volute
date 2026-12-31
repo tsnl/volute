@@ -1,13 +1,13 @@
 # The kernel is shown a value of `Found`, which cannot be of its first case, since nothing is a `Never`.
 Never := enum {};
-Found := enum { Impossible {never: Never}, Nothing, At {place: i32, is_even: bool} };
+Found := enum { Impossible { never: Never }, Nothing, At { place: i32, is_even: bool } };
 find (root: i32, square: i32) Found :=
-  if (root * root == square) Found.At {place := root, is_even := root % 2 == 0}
+  if (root * root == square) Found.At { place := root, is_even := root % 2 == 0 }
   else if (root * root > square) Found.Nothing
   else find(root + 1, square);
 code (found: Found) i32 :=
   match (found)
-  { Found.At {place, is_even} => 10 * place + (if (is_even) 1 else 2);
+  { Found.At { place, is_even } => 10 * place + (if (is_even) 1 else 2);
     Found.Nothing => 5;
     Found.Impossible => 6; };
 main () i32 := 10 * code(find(0, 144)) + code(find(0, 145));

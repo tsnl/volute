@@ -1,11 +1,11 @@
 import { arc }
 
-List (T: Type) Type := enum { Nil, Cons {head: T, tail: Arc(List(T))} };
-cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons {head := head, tail := arc.new(tail)};
+List (T: Type) Type := enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
+cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := arc.new(tail) };
 # Each call of itself is on the tail, also the one that is an argument of the other, and the one in the test.
 climb (xs: List(i32), n: i32) i32 :=
   match (xs)
   { List.Nil => n;
-    List.Cons {head, tail} =>
+    List.Cons { head, tail } =>
       if (climb(arc.get(tail), 0) < 3) climb(arc.get(tail), climb(arc.get(tail), n) * head) else climb(arc.get(tail), n); };
 main () i32 := climb(cons(5, cons(4, cons(3, List.Nil))), 1);

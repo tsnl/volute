@@ -1,2 +1,2 @@
-tests/programs/a_class_function_asks_for_no_handler_yet.volute:1:36: error[not-yet]: the compiler does not handle this `handler_pack` yet
+tests/programs/a_class_function_asks_for_no_handler_yet.volute:1:37: error[not-yet]: the compiler does not handle this `handler_pack` yet
 build exit 1

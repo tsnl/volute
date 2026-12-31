@@ -7,12 +7,12 @@ use volute::ir::{Block, Body, Local, Program, Statement};
 use volute::{elab, emit, layout, modules, package, perceus, specialize, wasm};
 
 const LIST: &str = "import { arc }
-    List := enum { Nil, Cons {head: i32, tail: Arc(List)} };
+    List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
     upto (n: i32, list: List) List :=
-      if (n == 0) list else upto(n - 1, List.Cons {head := n, tail := arc.new(list)});
+      if (n == 0) list else upto(n - 1, List.Cons { head := n, tail := arc.new(list) });
     sum (list: List, total: i32) i32 := match (list) {
       List.Nil => total;
-      List.Cons {head, tail} => sum(arc.get(tail), total + head);
+      List.Cons { head, tail } => sum(arc.get(tail), total + head);
     };";
 
 /// The one left out is of `tail`, once `sum` has read what is in it.
@@ -28,8 +28,8 @@ fn a_release_left_out_is_a_leak() {
 #[test]
 fn a_retain_left_out_is_a_trap() {
     let twin = "import { arc }
-        Pair := {left: Arc(i32), right: Arc(i32)};
-        twin (box: Arc(i32)) Pair := {left := box, right := box};
+        Pair := { left: Arc(i32), right: Arc(i32) };
+        twin (box: Arc(i32)) Pair := { left := box, right := box };
         main () i32 := (pair := twin(arc.new(1)); 0);";
     let (complaint, status) = run("trap", twin, |it| matches!(it, Statement::Retain(_)));
     assert!(
@@ -41,8 +41,8 @@ fn a_retain_left_out_is_a_trap() {
 
 #[test]
 fn a_box_is_one_block() {
-    let main = "Size := {width: i32, height: i32, name: Text};
-        main () i32 := arc.get(arc.new(Size {width := 1, height := 2, name := \"\"})).width;";
+    let main = "Size := { width: i32, height: i32, name: Text };
+        main () i32 := arc.get(arc.new(Size { width := 1, height := 2, name := \"\" })).width;";
     assert_eq!(
         memory_of("a_block", &[LIST, main].concat()),
         "1 blocks, 1 pages\n"

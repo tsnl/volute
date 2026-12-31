@@ -1,8 +1,8 @@
-Point := {x: i32, y: i32};
-impl scale: Mul(Point, i32, Point) := {mul (a, k) := {x := a.x * k, y := a.y * k}};
-impl scaled: Mul(i32, Point, Point) := {mul (k, a) := a * (k + 1)};
+Point := { x: i32, y: i32 };
+impl scale: Mul(Point, i32, Point) := { mul (a, k) := { x := a.x * k, y := a.y * k } };
+impl scaled: Mul(i32, Point, Point) := { mul (k, a) := a * (k + 1) };
 main () i32 := (
-  right := Point {x := 1, y := 2} * 10;
-  left := 10 * Point {x := 1, y := 2};
+  right := Point { x := 1, y := 2 } * 10;
+  left := 10 * Point { x := 1, y := 2 };
   right.y + left.y
 );

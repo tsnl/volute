@@ -1,12 +1,12 @@
 import { arc }
-List := enum { Nil, Cons {head: i32, tail: Arc(List)} };
-cons (head: i32, tail: List) List := List.Cons {head := head, tail := arc.new(tail)};
-onto (xs: List, ys: List) List := match (xs) { List.Nil => ys; List.Cons {head, tail} => onto(arc.get(tail), cons(head, ys)); };
+List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
+cons (head: i32, tail: List) List := List.Cons { head := head, tail := arc.new(tail) };
+onto (xs: List, ys: List) List := match (xs) { List.Nil => ys; List.Cons { head, tail } => onto(arc.get(tail), cons(head, ys)); };
 again (xs: List) List := onto(xs, xs);
 eight_times (xs: List) List := again(again(again(xs)));
 # Four million elements.
 long () List := again(eight_times(eight_times(eight_times(eight_times(eight_times(eight_times(eight_times(cons(1, List.Nil)))))))));
-copied (xs: List) List := match (xs) { List.Nil => List.Nil; List.Cons {head, tail} => cons(head, copied(arc.get(tail))); };
+copied (xs: List) List := match (xs) { List.Nil => List.Nil; List.Cons { head, tail } => cons(head, copied(arc.get(tail))); };
 seek (xs: List, n: i32) i32 := if (n == 0) 1 else seek(xs, n);
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 # That `copied(cons(4, long()))` begins with 4 is plain to see, but with the locks open the kernel would work out the rest.
