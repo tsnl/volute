@@ -266,8 +266,9 @@ So a proof is a small theorem of its own, about any `i`, `j` and `n`, and at the
 Search knows nothing else. It has no arithmetic: `i + 1 < n` is not found where `1 + i < n` is known, nor `a < c` where
 `a < b` and `b < c` are. The `==` of a program's own type says nothing of what is the same, since its `impl` compares as
 it likes. And where a call took a proof, as `below(i, n)` did, nothing takes the place of `i` alone, or the proof would
-not fit. What search does not find, a program can test with an `if`, or prove by lemmas. Or else the call is the error
-`unproved-fact`, which says what was asked for, what that comes to, and what is known.
+not fit. So of `final(append(xs, ys))`, where `final` calls itself and asks for a list that is not empty, search does
+not see what the `append` comes to. What search does not find, a program can test with an `if`, or prove by lemmas. Or
+else the call is the error `unproved-fact`, which says what was asked for, what that comes to, and what is known.
 
 ```volute
 import { laws }
@@ -302,8 +303,8 @@ a program need not give the same. What one gave can stand in a fact once it has 
 
 At first the statements are nodes as what they come to, and if that is not enough, in their own words too. These may
 show what evaluation hides: `safe(p.x, n)` is `safe(j, n)` where `p.x` is `j`, but in
-`if (p.x < n) below(p.x, n) else 0`, which it comes to, a proof is about `p.x`. One that is too long to work out is its
-words alone.
+`if (p.x < n) below(p.x, n) else 0`, which it comes to, a proof is about `p.x`. And a name that they speak of is what it
+is bound to, in the words of that. One that is too long to work out is its words alone.
 
 Each statement goes to the kernel as the program has it, or it would believe a compiler that adds wrong. And it refuses
 the program where search takes a wrong step. But that is an internal error, which tells a programmer nothing. So our own
@@ -349,7 +350,8 @@ read on its own: the de Bruijn criterion (Barendregt and Geuvers, "Proof-assista
 - [src/kernel.rs](src/kernel.rs) calls nanoda, which checks each declaration by itself, on every thread of the machine.
   A refusal is always a mistake in this compiler. A build has `volute check` read the export in a process of its own,
   since where nanoda's stack ends its process does too. It is given up on when it had no answer for ten seconds, or
-  longer for a large program.
+  longer for a large program. Both are for what no lock, explained below, helps against: of thirty functions that each
+  call the one before twice, none calls itself, and yet the last takes a billion calls.
 
 To the kernel all modules are one list of names, and one that is declared twice ends the compiler. What comes with a
 definition is under its name: the recursor of a type `T` of the module `a`, explained below, ends in `T.rec`. So that no
@@ -418,10 +420,12 @@ def user.length.1 (key : Key) (T : Type) (xs : List T) : Int32 :=
 def user.length (key : Key) : (T : Type) → List T → Int32 := locked key (user.length.1 key)
 ```
 
-The second is what all others name. It is behind a *lock* because of how the kernel works. To find out whether two terms
-are equal it lays parts of them beside each other, also parts that are not equal, and to see that they differ it
-computes both, without a limit. If it could look into every function, it would sooner or later meet a loop that nobody
-asked it to run. So it cannot look into one that calls itself:
+The second is what all others name. It is behind a *lock*, because the kernel computes more than it is asked to. To find
+out whether two terms are equal it lays parts of them beside each other, also parts that are not equal, and to see that
+they differ it works both out, without a limit. That `length` ends is no help: on a list of a million it ends after a
+million steps, and a function that calls itself twice may take longer than anybody waits. No one asked for the result,
+only the two stood beside each other. So the kernel cannot look into a function that calls itself, unless a proof opens
+the lock:
 
 ```lean
 structure Key where
@@ -436,8 +440,10 @@ and not something that the kernel computes, since a `match` on a variable has no
 definition of a program is a function of a key, and hands it on to all that it names. So whatever an export says, it
 says of any key at all, and every lock in it stays shut.
 
-Two theorems of the base open one. By `unlocked`, what is so of a value is so of it behind a lock. With it `recursive`
-in `lean` proves of each such function what it gives for each case:
+Who opens a lock, and when? It is done in two places, each by a theorem of the base.
+
+The first is where such a function is declared. By `unlocked`, what is so of a value is so of it behind a lock. With it
+`recursive` in `lean` proves once what the function gives for each case. The locks in its body stay shut:
 
 ```lean
 theorem user.length.1.1 (key : Key) (T : Type) (head : T) (tail : List T) :
@@ -448,12 +454,16 @@ theorem user.length.1.1 (key : Key) (T : Type) (head : T) (tail : List T) :
 This is the *case* of stop 5, by which a proof goes on where a list is known but for its end. On its right is the body
 as written: how such a function is put together is clever enough to be wrong, and here the kernel says that it is not.
 
-By `by_opening`, two values that are the same with the key that turns are the same with any. With it a proof has the
-kernel run a loop: that the length of a table is 25 is
+The second is a line of a proof, the *open lock* of stop 5, and it opens every lock in one value. By `by_opening`, two
+values that are the same with the key that turns are the same with any. That the length of a table is 25 is
 `by_opening (fun key => user.length key T table) (fun key => 25) rfl key`, and the `rfl` says that with the key that
-turns the one computes to the other. The search writes this only of a value that names no variable, and only once
-`evaluate` has come to its end. So the kernel runs no loop but one that is known to end within `STEPS`, and
-[tests/facts.rs](tests/facts.rs) puts a loop wherever a program can.
+turns the one computes to the other. Here, and nowhere else, the kernel runs a loop. The search writes such a line only
+of a value that names no variable, and only once our own evaluation has come to its end within `STEPS`.
+[tests/facts.rs](tests/facts.rs) puts a loop wherever a program can, and sees that the kernel does not run it.
+
+A function that does not call itself has no lock, and one hole is left there. Of some twenty such functions, each of
+which calls the one before it twice, the last makes a million calls. In a fact it can send the kernel out of its stack,
+and that is an internal error where there should be an `unproved-fact`.
 
 To keep a definition from the checker until a proof asks for it is not new. Gonthier's SSReflect, for Coq, has it as
 `locked_with`, whose key is of the type `unit`. In "Controlling unfolding in type theory" (Gratzer, Sterling, Angiuli,

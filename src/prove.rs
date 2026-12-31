@@ -43,7 +43,12 @@ impl<'s> Here<'_, 's> {
             steps: Cell::new(0),
             has_given_up: Cell::new(false),
             facts: BTreeMap::new(),
-            same: Same::default(),
+            same: Same {
+                names: (0..self.depth())
+                    .filter(|it| self.scope.bound_to(*it).is_some())
+                    .collect(),
+                ..Same::default()
+            },
             written: HashMap::new(),
             looked_at: HashSet::new(),
             alike: HashMap::new(),
@@ -105,15 +110,37 @@ impl Search<'_, '_> {
         let stated = |(place, fact)| Some((place, self.stated(extent, fact, place)?));
         self.facts = scope.facts().filter_map(stated).collect();
         let (goal, bools) = (self.line(goal), self.bools());
-        // The nearest first.
+        // The nearest first, and often it is all that is needed.
         for (place, (test, outcome)) in self.facts.clone().into_iter().rev() {
+            if self.is_shown(goal) {
+                break;
+            }
             let [test, proof] = [test, scope.unknown(place)].map(|it| self.line(it));
             let (ty, outcome) = (self.same.nodes[&test].ty, bools[outcome as usize]);
             (self.same).join(test, outcome, "as_evaluated", &[ty, test, outcome, proof]);
         }
+        if extent == Extent::SameWords {
+            // The last first, since what it is bound to speaks only of those before it.
+            (0..depth).rev().for_each(|place| self.spell_out(place));
+        }
         match self.follows(goal) {
             true => Ok(read_back(&self.theorem(goal, bools[1]), depth)),
             false => Err(self.not_proved(fact, goal)),
+        }
+    }
+
+    /// A name that is spoken of is what it is bound to, in the words of that.
+    fn spell_out(&mut self, place: usize) {
+        let (scope, depth) = (self.here.scope, self.here.depth());
+        let name = read_back(&scope.unknown(place), depth);
+        if let Some(term) = scope.bound_to(place)
+            && let Some(&name) = self.written.get(&name)
+            && let Some(ty) = self.same.nodes.get(&name).map(|it| it.ty)
+            && let Some(words) =
+                self.gives(Extent::SameWords, &|by| self.here.value(by, term, place))
+        {
+            let words = self.line(words);
+            self.same.join(name, words, BY_EVALUATION, &[ty, words]);
         }
     }
 
@@ -213,7 +240,6 @@ impl Search<'_, '_> {
         let value = self.same.value(node);
         if let Value::Call(function, given) = &value
             && let Value::Function(id) = **function
-            && value.names_a_variable()
             && !self.here.known.is_opaque(id)
             && let What::Value {
                 value: Term::Lambda(_, body),
@@ -221,6 +247,7 @@ impl Search<'_, '_> {
                 ..
             } = self.here.known.what(id)
             && let Value::Make(_, case, fields) = &given[*place]
+            && (value.names_a_variable() || self.opened(&value).is_some_and(|it| self.waits(&it)))
             && let Some(body) = self.gives(Extent::Locked, &|by| by.value(body, &bound(given)))
         {
             let given = [&given[..*place], fields, &given[place + 1..]].concat();
@@ -288,12 +315,15 @@ impl Search<'_, '_> {
                 let given: Vec<usize> = given.iter().map(|it| self.line(it.clone())).collect();
                 match (operator.name, &given[..]) {
                     ("bool.not", &[a]) => {
-                        self.since([node, no], [a, yes], "of_not", &[a, no]);
-                        self.since([node, yes], [a, no], "of_not", &[a, yes]);
+                        let not = self.line(self.call("bool_not", vec![self.same.value(class)]));
+                        self.since([node, class], [a, not], "of_not", &[a, class]);
                     }
                     ("i32.eq", &[a, b]) => {
                         self.since([a, b], [node, yes], "i32.eq_of_same", &[a, b]);
                         self.since([node, yes], [a, b], "i32.same_of_eq", &[a, b]);
+                        let turned = [b, a].map(|it| self.same.value(it)).to_vec();
+                        let turned = self.line(self.call("i32_eq", turned));
+                        self.same.join(node, turned, "i32.eq_turned", &[a, b]);
                     }
                     ("i32.lt", &[a, b]) => {
                         self.since([a, b], [node, no], "i32.lt_of_same", &[a, b]);
@@ -418,12 +448,16 @@ impl Search<'_, '_> {
         line
     }
 
-    /// What names no variable is what it comes to with every lock open, and its parts are of no use then.
+    /// What names no variable is what it comes to with every lock open, and its parts are of no use then. But where something
+    /// still waits there, the kernel would lay it beside what has not come so far, and go on from what the two are given.
     fn make_a_node(&mut self, line: usize, ty: usize, value: Value) {
-        if let Some(made) = self.opened(&value) {
-            self.same.add(line, ty, value, BTreeSet::new());
+        if let Some(made) = self.opened(&value).filter(|it| !self.waits(it)) {
+            let calls = made.any(&|it| matches!(it, Value::Call(..)));
             let made = self.line(made);
-            return (self.same).join(line, made, Reason::Opening, &[ty, line, made]);
+            if made != line || !calls {
+                self.same.add(line, ty, value, BTreeSet::new());
+                return (self.same).join(line, made, Reason::Opening, &[ty, line, made]);
+            }
         }
         let is_a_fact =
             |it: &Value| matches!(it, Value::Variable(it, _) if self.facts.contains_key(it));
@@ -432,13 +466,26 @@ impl Search<'_, '_> {
         self.same.add(line, ty, form, parts);
     }
 
+    /// Whether anything in it waits but for what an opaque function gives, which is as far as the kernel comes too. A proof
+    /// beside a call would fit only where the locks are open.
+    fn waits(&self, value: &Value) -> bool {
+        let known = self.here.known;
+        value.any(&|it| match it {
+            Value::Call(function, given) => {
+                let is_opaque = matches!(**function, Value::Function(id) if known.is_opaque(id));
+                let is_at_its_end = is_opaque || primitive(known, function).is_some();
+                !is_at_its_end || given.iter().any(|it| matches!(it, Value::Proof(_)))
+            }
+            it => matches!(it, Value::Match { .. }),
+        })
+    }
+
     fn opened(&self, value: &Value) -> Option<Value> {
         if value.names_a_variable() {
             return None;
         }
         let (term, outside) = (read_back(value, 0), |_| unreachable!("it names none"));
-        let made = self.gives(Extent::Open, &|by| by.value(&term, &outside));
-        made.filter(Value::is_made)
+        self.gives(Extent::Open, &|by| by.value(&term, &outside))
     }
 
     /// The value with a hole for each of its parts, the largest values in it that name nothing bound in it and for which others
@@ -516,32 +563,43 @@ impl Search<'_, '_> {
 impl Search<'_, '_> {
     fn not_proved(&self, fact: &Term, goal: usize) -> String {
         let quoted = |value: &Value| format!("`{}`", written(self.here.known, value));
-        let in_words = |fact, depth| match self.stated(Extent::SameWords, fact, depth) {
+        let said = |stated: Option<(Value, bool)>| match stated {
             Some((test, true)) => quoted(&test),
             Some((test, false)) => quoted(&self.call("bool_not", vec![test])),
             None => "a test".to_string(),
         };
+        let in_words = |fact, depth| said(self.stated(Extent::SameWords, fact, depth));
+        let with_what_it_is = |asked: String, here: String| match asked == here {
+            true => here,
+            false => format!("{asked}, which is {here} here"),
+        };
         let goal = self.same.plain(goal);
         // Its names give way to what they are bound to.
         let goal = self.evaluated(&goal).unwrap_or(goal);
-        if goal == Value::Bool(false) {
-            return "which is false here".to_string();
-        }
         let has_given_up = self.has_given_up.get() || self.steps.get() >= MOST_STEPS;
         let note = match has_given_up {
             true => format!("; some of it is not worked out in {STEPS} steps"),
             false => self.here.known.note_on(&goal),
         };
-        let goal = match (in_words(fact, self.here.depth()), quoted(&goal)) {
-            (asked, goal) if asked == goal => goal,
-            (asked, goal) => format!("{asked}, which is {goal} here"),
+        let is_false = goal == Value::Bool(false);
+        let (asked, goal) = (in_words(fact, self.here.depth()), quoted(&goal));
+        let goal = match is_false {
+            true if asked == goal => return "which is false here".to_string(),
+            true => format!("{asked} is false here"),
+            false => format!("nothing proves {}", with_what_it_is(asked, goal)),
         };
         let facts = self.here.scope.facts();
-        let facts: Vec<String> = facts.map(|(place, it)| in_words(it, place)).collect();
+        let known = |(place, fact)| match self.facts.get(&place) {
+            Some(stated) if !has_given_up => {
+                with_what_it_is(in_words(fact, place), said(Some(stated.clone())))
+            }
+            _ => in_words(fact, place),
+        };
+        let facts: Vec<String> = facts.map(known).collect();
         let known = match facts.is_empty() {
             true => "nothing is known here".to_string(),
             false => format!("known here: {}", facts.join(", ")),
         };
-        format!("and nothing proves {goal}; {known}{note}")
+        format!("and {goal}; {known}{note}")
     }
 }

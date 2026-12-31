@@ -283,7 +283,7 @@ const BELOW: &str = "below (i: i32, n: i32) {_: i < n} i32 := n - i;";
 fn refuses_a_step_of_a_proof_that_rests_on_what_another_does() {
     let steps = [
         ("as_evaluated", 4, "A < B", "A < B"),
-        ("turned", 4, "A == B", "B == A"),
+        ("turned", 4, "B == A and B < 9", "A < 9"),
         ("then_same", 5, "A == B and A < 9", "B < 9"),
         ("then_same", 6, "A == B and A < 9", "B < 9"),
         ("with_same", 7, "A == B and A < 9", "B < 9"),
@@ -303,6 +303,7 @@ fn refuses_a_step_of_a_proof_that_rests_on_what_another_does() {
         ("i32.lt_is_not", 2, "A < B", "!(B <= A)"),
         ("i32.same_of_eq", 3, "A == B and A < 9", "B < 9"),
         ("i32.eq_of_same", 3, "A == B", "A + 1 == B + 1"),
+        ("i32.eq_turned", 2, "A != B", "B != A"),
     ];
     for (theorem, count, known, goal) in steps {
         let export = export_of(&format!(

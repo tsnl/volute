@@ -42,9 +42,10 @@ def ite {R : Sort u} (test : Bool) (yes : test = true → R) (no : test = false 
 def bool.eq (a b : Bool) : Bool := @Bool.rec (fun _ => Bool) (Bool.not b) b a
 
 /-!
-Every line of a proof that `src/prove.rs` finds is one of these, or `lt_is_not`, `same_of_eq` or `eq_of_same` of `i32`, applied
-to lines before it. Each says that two values are the same, and its arguments say which two. So the kernel only has to
-compute where one is said to evaluate to the other: for `by_evaluation`, and for what `as_evaluated` is given.
+Every step of a proof that `src/prove.rs` finds is one of these, or `lt_is_not`, `lt_of_same`, `same_of_eq`, `eq_of_same` or
+`eq_turned` of `i32`, applied to lines before it. Or it opens a lock: `by_opening`, or what `src/lean.rs` proves of a function
+for a case. Each says that two values are the same, and its arguments say which two. So the kernel only has to compute where
+one is said to evaluate to the other: for `by_evaluation`, `by_opening`, and for what `as_evaluated` is given.
 -/
 
 theorem by_evaluation (T : Type) (a : T) : a = a := Eq.refl a
@@ -162,6 +163,11 @@ theorem same_of_eq (a b : Int32) (h : eq a b = true) : a = b :=
     ((congrArg Int32.ofNat (Nat.eq_of_beq_eq_true ((eq_is a b).symm.trans h))).trans (of_bits b))
 theorem eq_of_same (a b : Int32) (h : a = b) : eq a b = true :=
   (congrArg (eq a) h.symm).trans ((eq_is a a).trans (Nat.beq_refl (bits a)))
+theorem eq_turned (a b : Int32) : eq a b = eq b a :=
+  have never (h : eq a b = false) (k : eq b a = true) : false = true := h.symm.trans (eq_of_same a b (same_of_eq b a k).symm)
+  @Bool.rec (fun x => eq a b = x → x = eq b a)
+    (fun h => @Bool.rec (fun y => eq b a = y → false = y) (fun _ => Eq.refl false) (never h) (eq b a) (Eq.refl _))
+    (fun h => (eq_of_same b a (same_of_eq a b h).symm).symm) (eq a b) (Eq.refl _)
 theorem lt_of_same (a b : Int32) (h : a = b) : lt a b = false :=
   (congrArg (lt a) h.symm).trans ((lt_is a a).trans (not_lt_of_le _ _ (Nat.ble_eq_true_of_le (Nat.le_refl (key (bits a))))))
 

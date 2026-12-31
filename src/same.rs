@@ -20,6 +20,8 @@ pub struct Same {
     pub lines: Vec<Line<Rc<Value>>>,
     /// Each value of the running program that is in a line.
     pub nodes: BTreeMap<usize, Node>,
+    /// The places of the variables that are names for a value.
+    pub names: BTreeSet<usize>,
 }
 
 #[derive(Clone)]
@@ -91,10 +93,21 @@ impl Same {
         }
         let (ty, line) = (self.nodes[&one].ty, self.by(reason, about));
         let turned = self.by("turned", &[ty, one, other, line]);
-        match plainness(&self.plain(one)) < plainness(&self.plain(other)) {
+        match self.plainness(one) < self.plainness(other) {
             true => self.move_class(other, one, turned),
             false => self.move_class(one, other, line),
         }
+    }
+
+    /// The plainest value of a class is a made one, and then the smallest. A name is less plain than what is bound before it,
+    /// since that may be a part of what it stands for.
+    fn plainness(&self, node: usize) -> (bool, usize, usize) {
+        let value = self.plain(node);
+        let place = match value {
+            Value::Variable(place, _) if self.names.contains(&place) => place,
+            _ => 0,
+        };
+        (!value.is_made(), value.size(), place)
     }
 
     /// Each node of the class of the one is what spoke for that, which is the one, which is the other, which is what speaks
@@ -138,9 +151,4 @@ impl Same {
         }
         lines
     }
-}
-
-/// The plainest value is a made one, and then the smallest.
-fn plainness(value: &Value) -> (bool, usize) {
-    (!value.is_made(), value.size())
 }

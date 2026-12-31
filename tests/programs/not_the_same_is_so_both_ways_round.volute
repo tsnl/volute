@@ -1,0 +1,3 @@
+divide (a: i32, b: i32) {_: b != 0} i32 := a / b;
+share (all: i32, count: i32) i32 := if (0 == count) 0 else divide(all, count);
+main () i32 := share(84, 2);

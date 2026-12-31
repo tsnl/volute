@@ -1,5 +1,4 @@
 use std::cell::Cell;
-use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::core::{
@@ -190,18 +189,11 @@ pub const BY_EVALUATION: &str = "by_evaluation";
 /// That a test which is known came out as it did.
 fn by_evaluation(test: bool) -> Value {
     let [ty, test] = [Term::Builtin(Builtin::Bool), Term::Bool(test)];
-    let theorem = Theorem {
-        taken: Vec::new(),
-        lines: BTreeMap::from([
-            (0, Line::Of(ty)),
-            (1, Line::Of(test)),
-            (2, Line::By(BY_EVALUATION.into(), vec![0, 1])),
-        ]),
-    };
-    Value::Proof(Proof {
-        theorem: Rc::new(theorem),
-        arguments: Vec::new(),
-    })
+    let is_so = Line::By(BY_EVALUATION.into(), vec![0, 1]);
+    let lines = (0..).zip([Line::Of(ty), Line::Of(test), is_so]).collect();
+    let (taken, arguments) = (Vec::new(), Vec::new());
+    let theorem = Rc::new(Theorem { taken, lines });
+    Value::Proof(Proof { theorem, arguments })
 }
 
 pub struct Evaluation<'d, D> {

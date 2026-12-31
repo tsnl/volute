@@ -29,7 +29,7 @@ Volute.bool.eq
 Volute.by_evaluation Volute.as_evaluated Volute.turned Volute.then_same Volute.with_same
 Volute.ite_true Volute.ite_false Volute.ite_same Volute.either
 Volute.and_left Volute.or_left Volute.of_not Volute.of_never
-Volute.i32.lt_is_not Volute.i32.lt_of_same Volute.i32.same_of_eq Volute.i32.eq_of_same
+Volute.i32.lt_is_not Volute.i32.lt_of_same Volute.i32.same_of_eq Volute.i32.eq_of_same Volute.i32.eq_turned
 Volute.i32.add Volute.i32.sub Volute.i32.mul Volute.i32.quo Volute.i32.rem Volute.i32.neg
 Volute.i32.lt Volute.i32.le Volute.i32.eq
 Volute.i32.and Volute.i32.or Volute.i32.xor Volute.i32.not Volute.i32.shl Volute.i32.shr

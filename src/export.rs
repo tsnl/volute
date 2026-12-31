@@ -181,7 +181,7 @@ const ANONYMOUS: u64 = 0;
 impl Export {
     /// The variable of the binder that is this many further out than the innermost.
     pub fn variable(&mut self, index: usize) -> TermNumber {
-        self.term(json!({"bvar": index}))
+        self.number(TERM, format!(r#"{{"bvar":{index}}}"#))
     }
 
     /// The field of this number, of a value of the struct of this name.
@@ -198,7 +198,6 @@ impl Export {
 
     pub fn call(&mut self, function: TermNumber, arguments: &[TermNumber]) -> TermNumber {
         arguments.iter().fold(function, |function, argument| {
-            // Most nodes are these, so they are written without `json`.
             let node = format!(r#"{{"app":{{"arg":{argument},"fn":{function}}}}}"#);
             self.number(TERM, node)
         })
@@ -208,7 +207,10 @@ impl Export {
     pub fn constant(&mut self, name: &str, levels: &[Level]) -> TermNumber {
         let levels: Vec<u64> = levels.iter().map(|level| self.level(*level)).collect();
         let name = self.name(name);
-        self.term(json!({"const": {"name": name, "us": levels}}))
+        // The nodes that there are most of are written without `json`.
+        let levels = json!(levels);
+        let node = format!(r#"{{"const":{{"name":{name},"us":{levels}}}}}"#);
+        self.number(TERM, node)
     }
 
     pub fn bind(&mut self, binder: Binder, body: TermNumber) -> TermNumber {

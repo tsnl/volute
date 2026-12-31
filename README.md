@@ -57,8 +57,9 @@ main () i32 := twice(Point {x := 1, y := 21}).y + twice(0);
 ```
 
 A function may also ask for a fact in `{...}`, and the compiler has to prove it
-at each call, from the numbers or from the tests around the call. Here it knows
-that `i >= n` came out false. Without the `if` the program does not compile:
+at each call, from the numbers or from the tests around the call. After a test
+`a == b` of two numbers it takes either for the other. Here it knows that
+`i >= n` came out false. Without the `if` the program does not compile:
 
 ```volute
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
