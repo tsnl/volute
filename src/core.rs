@@ -1,5 +1,9 @@
 //! What the elaborator produces: one kind of term for values and types, with nothing left to infer.
 
+use std::collections::BTreeMap;
+use std::hash::{Hash, Hasher};
+use std::rc::Rc;
+
 use crate::modules::PRELUDE;
 use crate::report::Place;
 
@@ -71,7 +75,7 @@ impl Definitions for Program {
 
 /// An index into a program's definitions. Two types of the same fields are different types: a type is its `Id`, and
 /// what it is applied to.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Id(pub usize);
 
 pub struct Definition {
@@ -142,7 +146,7 @@ pub struct Field {
     pub ty: Term,
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub enum Term {
     /// A de Bruijn index: how many binders lie between the variable and its own.
     Local(usize),
@@ -162,7 +166,7 @@ pub enum Term {
     Unit,
     /// The statement that a `bool` is `true`, or `false`. It is the type of its proofs, which are erased.
     Fact(Box<Term>, bool),
-    Proof(Proof),
+    Proof(Proof<Term>),
     /// The type of a function: the type of each parameter, under those before it, and its result's, under all of them.
     /// A type or an instance is known while compiling, and the function is copied for each.
     Fn(Vec<Term>, Box<Term>),
@@ -205,21 +209,70 @@ pub enum Term {
     },
     /// The case of this number of a type, of the values of its fields in the order it declares them.
     Make(Box<Term>, usize, Vec<Term>),
-    /// The field of this number, of a value of a struct of this type.
-    Field(Box<Term>, Box<Term>, usize),
+    /// The field of this number of a value of the struct.
+    Field(Id, Box<Term>, usize),
 }
 
-/// A theorem of the base, applied to what it is about and to the proofs that it starts from.
+/// A theorem, applied to the values that it is about and to proofs of the facts that it starts from.
 #[derive(Clone)]
-pub struct Proof {
-    pub theorem: &'static str,
-    pub arguments: Vec<Term>,
+pub struct Proof<T> {
+    pub theorem: Rc<Theorem>,
+    pub arguments: Vec<T>,
 }
 
 /// Two proofs of one statement are equal to the kernel, so a term that has the one is a term that has the other.
-impl PartialEq for Proof {
-    fn eq(&self, _: &Proof) -> bool {
+impl<T> PartialEq for Proof<T> {
+    fn eq(&self, _: &Self) -> bool {
         true
+    }
+}
+
+impl<T> Eq for Proof<T> {}
+
+impl<T> Hash for Proof<T> {
+    fn hash<H: Hasher>(&self, _: &mut H) {}
+}
+
+/// That a test comes out some way, for any values of these types of which these facts hold. It names nothing of the place
+/// that it was found for.
+pub struct Theorem {
+    /// The types and the facts, each under a variable for each of those before it.
+    pub taken: Vec<Term>,
+    /// These are under all of them.
+    pub lines: BTreeMap<usize, Line<Term>>,
+}
+
+/// A proof is written in numbered lines, and the last is what it shows.
+#[derive(Clone)]
+pub enum Line<T> {
+    /// What a theorem of the base is about: a value, a type, a function, or one of the facts that are taken.
+    Of(T),
+    /// A theorem, applied to the lines of these numbers.
+    By(Reason, Vec<usize>),
+}
+
+#[derive(Clone, Copy)]
+pub enum Reason {
+    /// The theorem of the base that has this name.
+    Base(&'static str),
+    /// That a function which calls itself gives what its body does, for the case of this number.
+    Case(Id, usize),
+    /// That a value of a type is another, since it comes to that where every lock is open. Both name no variable.
+    Opening,
+}
+
+impl From<&'static str> for Reason {
+    fn from(theorem: &'static str) -> Self {
+        Reason::Base(theorem)
+    }
+}
+
+impl<T> Line<T> {
+    pub fn map<U>(self, of: impl FnOnce(T) -> U) -> Line<U> {
+        match self {
+            Line::Of(it) => Line::Of(of(it)),
+            Line::By(reason, about) => Line::By(reason, about),
+        }
     }
 }
 
@@ -243,7 +296,7 @@ impl Term {
 }
 
 /// What no program can define.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Builtin {
     I32,
     Bool,

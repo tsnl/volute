@@ -193,8 +193,9 @@ fn checks(room: &str) {
     assert_eq!(checked, Ok(()), "{room}");
 }
 
-/// Each of these is the most of its kind that the compiler works out. The kernel gets no value that the compiler has
-/// worked out once and used twice, only the term for it in both places.
+/// Each of these is the most of its kind that the compiler works out, or of the names 1000: a value that is too long to
+/// work out goes by its name. The kernel gets no value that the compiler has worked out once and used twice, only the
+/// term for it in both places.
 #[test]
 fn the_kernel_works_out_all_that_the_compiler_does() {
     let functions = |first: &str, next: &dyn Fn(usize) -> String, count| {
@@ -214,14 +215,19 @@ fn the_kernel_works_out_all_that_the_compiler_does() {
     };
     let listed =
         |list: String| format!("{LISTS} main () i32 := below(sum({list}, 0), {GREATEST});");
-    let kinds: [(&dyn Fn(usize) -> String, usize); 10] = [
+    for next in [&|it| format!("x{it} + 1"), &|it| format!("x{it} + x{it}")] as [&dyn Fn(_) -> _; 2]
+    {
+        let program = format!("{} {BELOW}", locals(next, 1000));
+        assert_eq!(kernel::check(&export_of(&program).unwrap()), Ok(()));
+    }
+    let kinds: [(&dyn Fn(usize) -> String, usize); 8] = [
         (
             &|count| functions("x + 1", &|it| format!("d{it}(x) + d{it}(x)"), count),
             8,
         ),
         (
             &|count| functions("x", &|it| format!("d{it}(x + 1) + 1"), count),
-            525,
+            526,
         ),
         (
             &|count| {
@@ -231,16 +237,14 @@ fn the_kernel_works_out_all_that_the_compiler_does() {
                     count,
                 )
             },
-            453,
+            454,
         ),
         (
             &|count| functions("x", &|it| format!("d{it}(x + x)"), count),
-            831,
+            833,
         ),
-        (&|count| locals(&|it| format!("x{it} + 1"), count), 998),
-        (&|count| locals(&|it| format!("x{it} + x{it}"), count), 907),
-        (&|count| nested("(", " + 1)", count), 1248),
-        (&|count| nested("twice(", ")", count), 832),
+        (&|count| nested("(", " + 1)", count), 1247),
+        (&|count| nested("twice(", ")", count), 914),
         (
             &|count| {
                 listed(format!(
@@ -249,7 +253,7 @@ fn the_kernel_works_out_all_that_the_compiler_does() {
                     ")".repeat(count)
                 ))
             },
-            293,
+            454,
         ),
         (
             &|count| {
@@ -259,7 +263,7 @@ fn the_kernel_works_out_all_that_the_compiler_does() {
                     ")".repeat(count)
                 ))
             },
-            7,
+            8,
         ),
     ];
     for (number, (program, count)) in kinds.into_iter().enumerate() {
@@ -281,57 +285,143 @@ const LISTS: &str = "import { arc }
       match (xs) { List.Nil => ys; List.Cons {head, tail} => onto(arc.get(tail), cons(head, ys)); };
     twice (xs: List(T)) {T: Type} List(T) := onto(xs, xs);";
 
-/// The kernel lays two functions beside each other that wait for one list: as what `swap` is given, and as the fields of a case
-/// beside the arguments of a call. In the arms of both is the sum of a list that is more than it can compute, so it must tell them
-/// apart without a look at their arms.
+/// Before the kernel finds that two terms differ, it lays their parts beside each other: as what `swap` is given, and
+/// as the fields of a case beside the arguments of a call. Here a sum that is more than it can compute stands in both,
+/// wherever a program may put one. It is behind a lock, so the kernel does not begin.
 #[test]
-fn the_kernel_does_not_compute_what_stands_in_a_function_that_waits() {
-    let long = nested("twice", 20, "cons(1, List.Nil)");
+fn the_kernel_runs_no_loop_by_itself() {
+    let long = |list| nested("twice", 20, &format!("cons({list}, List.Nil)"));
     let waiting = |name, number| {
+        let long = long("1");
         format!(
-            "{name} (xs: List(i32)) i32 := match (xs) {{ List.Nil => sum({long}, {number}); List.Cons {{tail}} => 1 + {name}(arc.get(tail)); }};"
+            "{name} (xs: List(i32)) i32 :=
+              match (xs) {{ List.Nil => sum({long}, {number}); List.Cons {{tail}} => 1 + {name}(arc.get(tail)); }};
+            impl {name}_size: Size := {{size (it) := sum({long}, {number})}};"
         )
     };
-    let waiting = [LISTS, BELOW, &waiting("f", 0), &waiting("g", 1)].concat();
-    let rooms = [
-        "swap (xs: List(i32), a: i32, b: i32) i32 :=
-          match (xs) { List.Nil => a - b; List.Cons {tail} => swap(arc.get(tail), b, a); };
-        room (xs: List(i32), ys: List(i32)) i32 :=
-          if (swap(cons(1, xs), f(ys), g(ys)) < 45) below(swap(xs, g(ys), f(ys)), 45) else 0;",
-        "Two := enum { None, Some {a: i32, b: i32} };
-        seek (a: i32, b: i32) Two := if (a == 0) Two.None else seek(a - 1, b);
-        found (it: Two) i32 := match (it) { Two.None => 0; Two.Some {a} => a; };
-        turned (it: Two) i32 := match (it) { Two.None => 0; Two.Some {a, b} => found(seek(b, a)); };
-        room (ys: List(i32)) i32 :=
-          if (turned(Two.Some {a := f(ys), b := g(ys)}) < 45) below(found(seek(g(ys), f(ys))), 45) else 0;",
+    let waiting = [
+        LISTS,
+        BELOW,
+        "One := enum { Only };
+        only (o: One) List(i32) := match (o) { One.Only => List.Nil; };
+        Size := {size: Fn (i32) i32};
+        sized (n: i32, by: Size) i32 := if (n == 0) by.size(0) else sized(n - 1, by);
+        Pair := {left: i32, right: i32};
+        pair (n: i32, right: i32) Pair := if (n == 0) {left := sum(xs(), n), right := right} else pair(n - 1, right);
+        none (T: Type) List(T) := List.Nil;
+        length (xs: List(T), so_far: i32) {T: Type} i32 :=
+          match (xs) { List.Nil => so_far; List.Cons {tail} => length(arc.get(tail), so_far + 1); };",
+        &format!("xs () List(i32) := {};", long("1")),
+        &format!(
+            "sizes (T: Type, xs: List(i32)) i32 := match (xs) {{
+              List.Nil => length({}, 0);
+              List.Cons {{tail}} => 1 + sizes(T, arc.get(tail));
+            }};",
+            long("none(T)")
+        ),
+        &waiting("f", 0),
+        &waiting("g", 1),
     ];
-    for room in rooms {
-        let program = format!("{waiting} {room} main () i32 := 0;");
-        let checked = kernel::check(&export_of(&program).unwrap());
-        assert_eq!(checked, Ok(()), "{room}");
+    let ways = [
+        ("f(ys)", "g(ys)"),
+        ("f(only(o))", "g(only(o))"),
+        ("sized(n, f_size)", "sized(n, g_size)"),
+        ("sizes(i32, ys)", "sizes(bool, ys)"),
+        ("pair(n, 1).left", "pair(n, 2).left"),
+        ("sum(xs(), n)", "sum(xs(), n + 1)"),
+    ];
+    let rooms = [
+        ("swap(cons(1, ys), A, B)", "swap(ys, B, A)"),
+        ("turned(Two.Some {a := A, b := B})", "found(seek(B, A))"),
+    ];
+    for (one, other) in ways {
+        for (told, asked) in rooms {
+            let [told, asked] = [told, asked].map(|it| it.replace('A', one).replace('B', other));
+            let program = format!(
+                "{} Two := enum {{ None, Some {{a: i32, b: i32}} }};
+                swap (xs: List(i32), a: i32, b: i32) i32 :=
+                  match (xs) {{ List.Nil => a - b; List.Cons {{tail}} => swap(arc.get(tail), b, a); }};
+                seek (a: i32, b: i32) Two := if (a == 0) Two.None else seek(a - 1, b);
+                found (it: Two) i32 := match (it) {{ Two.None => 0; Two.Some {{a}} => a; }};
+                turned (it: Two) i32 := match (it) {{ Two.None => 0; Two.Some {{a, b}} => found(seek(b, a)); }};
+                room (ys: List(i32), o: One, n: i32) i32 := if ({told} < 45) below({asked}, 45) else 0;
+                main () i32 := 0;",
+                waiting.concat()
+            );
+            let checked = kernel::check(&export_of(&program).unwrap());
+            assert_eq!(checked, Ok(()), "{asked}");
+        }
     }
 }
 
-/// The compiler looks for a test in the same words before it works anything out. If it took these for the same, the kernel
-/// would have to sum the list.
+/// The words of this statement are more than `STEPS`, and what it comes to is `x < n`.
 #[test]
-fn other_words_are_not_taken_for_the_same() {
+fn what_is_long_to_say_may_come_to_little() {
+    let program = format!(
+        "{BELOW} once (i: i32) i32 := i;
+        room (x: i32, n: i32) i32 := if (x < n) below({}, n) else 0;
+        main () i32 := 0;",
+        nested("once", 2000, "x")
+    );
+    assert_eq!(kernel::check(&export_of(&program).unwrap()), Ok(()));
+}
+
+/// Of these lists the end is not known, or what lies between the first hundred elements and the last.
+#[test]
+fn a_long_list_may_be_known_but_for_a_part() {
+    let in_front = |count, list: &str| {
+        let [open, close] = ["cons(1, ", ")"].map(|it| it.repeat(count));
+        format!("{open}{list}{close}")
+    };
+    let hundred = in_front(100, "List.Nil");
+    let known_and_asked = [
+        (
+            "sum(xs, 200)".to_string(),
+            format!("sum({}, 0)", in_front(200, "xs")),
+        ),
+        (
+            format!("total(append({hundred}, append(xs, {hundred})))"),
+            format!(
+                "total({})",
+                in_front(100, &format!("append(xs, {hundred})"))
+            ),
+        ),
+    ];
+    for (known, asked) in known_and_asked {
+        let program = format!(
+            "{LISTS} {BELOW}
+            append (xs: List(i32), ys: List(i32)) List(i32) :=
+              match (xs) {{ List.Nil => ys; List.Cons {{head, tail}} => cons(head, append(arc.get(tail), ys)); }};
+            total (xs: List(i32)) i32 := match (xs) {{ List.Nil => 0; List.Cons {{head, tail}} => head + total(arc.get(tail)); }};
+            room (xs: List(i32), n: i32) i32 := if ({known} < n) below({asked}, n) else 0;
+            main () i32 := 0;"
+        );
+        assert_eq!(kernel::check(&export_of(&program).unwrap()), Ok(()));
+    }
+}
+
+/// Neither the compiler nor the kernel can sum this list, and neither has to, to find that these are the same.
+#[test]
+fn what_is_too_long_to_compute_is_known_in_other_words() {
     let long = nested("twice", 20, "cons(1, List.Nil)");
     let functions = format!(
         "long (xs: List(i32), n: i32) i32 :=
           match (xs) {{ List.Nil => sum({long}, n); List.Cons {{tail}} => long(arc.get(tail), n); }};
         size (n: i32) i32 := long(List.Nil, n);"
     );
+    let exported = |told| {
+        let main = format!("main () i32 := if ({told} < 45) below(long(List.Nil, 0), 45) else 0;");
+        export_of(&[LISTS, BELOW, &functions, &main].concat())
+    };
     let told = [
         "size(0)",
-        "(if (true) long(List.Nil, 0) else 0)",
         "(match (List.Cons {head := 1, tail := arc.new(List.Nil)}) { List.Nil => 0; _ => long(List.Nil, 0); })",
+        "(if (true) long(List.Nil, 0) else 0)",
     ];
     for told in told {
-        let main = format!("main () i32 := if ({told} < 45) below(long(List.Nil, 0), 45) else 0;");
-        let export = export_of(&[LISTS, BELOW, &functions, &main].concat());
-        assert_eq!(export, Err("unproved-fact"), "{told}");
+        assert_eq!(kernel::check(&exported(told).unwrap()), Ok(()), "{told}");
     }
+    assert_eq!(exported("size(1)"), Err("unproved-fact"));
 }
 
 fn nested(function: &str, times: usize, argument: &str) -> String {

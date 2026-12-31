@@ -1,0 +1,21 @@
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+room (a: i32, i: i32, n: i32) i32 := if (i < n)
+  (if (a < 1) 0 else if (a < 2) 1 else if (a < 3) 2 else if (a < 4) 3 else if (a < 5) 4 else if (a < 6) 5 else
+   if (a < 7) 6 else if (a < 8) 7 else if (a < 9) 8 else if (a < 10) 9 else if (a < 11) 10 else if (a < 12) 11 else
+   if (a < 13) 12 else if (a < 14) 13 else if (a < 15) 14 else if (a < 16) 15 else if (a < 17) 16 else if (a < 18) 17 else
+   if (a < 19) 18 else if (a < 20) 19 else if (a < 21) 20 else if (a < 22) 21 else if (a < 23) 22 else if (a < 24) 23 else
+   if (a < 25) 24 else if (a < 26) 25 else if (a < 27) 26 else if (a < 28) 27 else if (a < 29) 28 else if (a < 30) 29 else
+   if (a < 31) 30 else if (a < 32) 31 else if (a < 33) 32 else if (a < 34) 33 else if (a < 35) 34 else if (a < 36) 35 else
+   if (a < 37) 36 else if (a < 38) 37 else if (a < 39) 38 else if (a < 40) 39 else if (a < 41) 40 else if (a < 42) 41 else
+   if (a < 43) 42 else if (a < 44) 43 else if (a < 45) 44 else if (a < 46) 45 else if (a < 47) 46 else if (a < 48) 47 else
+   if (a < 49) 48 else if (a < 50) 49 else if (a < 51) 50 else if (a < 52) 51 else if (a < 53) 52 else if (a < 54) 53 else
+   if (a < 55) 54 else if (a < 56) 55 else if (a < 57) 56 else if (a < 58) 57 else if (a < 59) 58 else if (a < 60) 59 else
+   if (a < 61) 60 else if (a < 62) 61 else if (a < 63) 62 else if (a < 64) 63 else if (a < 65) 64 else if (a < 66) 65 else
+   if (a < 67) 66 else if (a < 68) 67 else if (a < 69) 68 else if (a < 70) 69 else if (a < 71) 70 else if (a < 72) 71 else
+   if (a < 73) 72 else if (a < 74) 73 else if (a < 75) 74 else if (a < 76) 75 else if (a < 77) 76 else if (a < 78) 77 else
+   if (a < 79) 78 else if (a < 80) 79 else if (a < 81) 80 else if (a < 82) 81 else if (a < 83) 82 else if (a < 84) 83 else
+   if (a < 85) 84 else if (a < 86) 85 else if (a < 87) 86 else if (a < 88) 87 else if (a < 89) 88 else if (a < 90) 89 else
+   if (a < 91) 90 else if (a < 92) 91 else if (a < 93) 92 else if (a < 94) 93 else if (a < 95) 94 else if (a < 96) 95 else
+   if (a < 97) 96 else if (a < 98) 97 else if (a < 99) 98 else if (a < 100) 99 else below(i, n))
+  else 0;
+main () i32 := room(100, 3, 45);

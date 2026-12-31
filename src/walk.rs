@@ -4,13 +4,13 @@ use std::mem;
 use tree_sitter::Node;
 
 use crate::core::{Builtin, Case, Definition, Definitions, Field, Id, Recursion, Term, What};
-use crate::eval::{evaluate, read_back_each};
+use crate::eval::{evaluate, fields as field_types, read_back_each};
 use crate::fill::Elaborator;
 use crate::known::{Binding, Group, builtin_type, function_type};
 use crate::primitives::PRIMITIVES;
 use crate::recursion::on_a_part;
 use crate::report::Diagnostic;
-use crate::scope::{Form, Learned, Operand, Typed, Variable};
+use crate::scope::{Form, Operand, Typed, Variable};
 use crate::signature::{Signature, bound_types};
 use crate::syntax::{field, fields, kind, path, unparenthesised};
 use crate::value::Value;
@@ -315,7 +315,7 @@ impl<'s> Elaborator<'s> {
     /// something of a variable of their own.
     fn ending(&mut self, node: Node<'s>, expected: Option<&Value>) -> Result<Typed, Diagnostic> {
         match (expected, self.term(node, expected)?) {
-            (None, (_, Value::Holds(_))) => Err(self.known.unstated(node)),
+            (None, (_, Value::Came(..))) => Err(self.known.unstated(node)),
             (_, ending) => Ok(ending),
         }
     }
@@ -353,7 +353,7 @@ impl<'s> Elaborator<'s> {
     /// there.
     fn term(&mut self, node: Node<'s>, expected: Option<&Value>) -> Result<Typed, Diagnostic> {
         let node = unparenthesised(node);
-        if let Some(goal @ Value::Holds(_)) = expected {
+        if let Some(goal @ Value::Came(..)) = expected {
             return self.show(node, goal);
         }
         let is_known_there = self.is_known_there(node, expected);
@@ -415,7 +415,7 @@ impl<'s> Elaborator<'s> {
             kind::MATCH => Err(inner.known.source.not_yet(node)),
             _ => {
                 let given = inner.infer(node)?;
-                if !matches!(given.1, Value::Holds(_)) {
+                if !matches!(given.1, Value::Came(..)) {
                     return Err(inner.known.mismatch(node, goal));
                 }
                 let _ = inner.scope.bind(None, Form::Value, given);
@@ -471,7 +471,7 @@ impl<'s> Elaborator<'s> {
                 let message = format!("`{name}` is a handler, which is handed on unwritten");
                 return Err(self.known.source.report("type-mismatch", node, message));
             }
-            Some((_, Value::Fact | Value::Holds(_))) => {
+            Some((_, Value::Fact | Value::Came(..))) => {
                 let message = format!(
                     "`{name}` is a fact, which proofs use without its name, and not a value"
                 );
@@ -531,8 +531,9 @@ impl<'s> Elaborator<'s> {
         outcome: bool,
         elaborate: impl FnOnce(&mut Self) -> Result<Typed, Diagnostic>,
     ) -> Result<Typed, Diagnostic> {
-        self.under([None], |inner| {
-            inner.scope.learn(Learned::Came(test.clone(), outcome));
+        self.under([("_", Value::Fact)], |inner| {
+            let fact = Term::Fact(Box::new(test.clone()), outcome);
+            inner.scope.learn(fact);
             elaborate(inner)
         })
     }
@@ -581,8 +582,8 @@ impl<'s> Elaborator<'s> {
             let name = name.map(|name| self.known.source.text_of(name));
             match (value, self.scope.variables.last_mut()) {
                 // An expression names no variable without a name, so this one is what a step gave.
-                ((Term::Local(0), ty), Some(innermost @ None)) => {
-                    *innermost = name.map(|name| (name, ty));
+                ((Term::Local(0), _), Some((innermost @ "_", _))) => {
+                    *innermost = name.unwrap_or("_");
                 }
                 (value, _) => {
                     let _ = self.scope.bind(name, Form::Value, value);
@@ -591,7 +592,7 @@ impl<'s> Elaborator<'s> {
         }
         match (node.child_by_field_name("result"), expected) {
             (Some(result), _) => self.elaborate(result, expected, form),
-            (None, Some(goal @ Value::Holds(_))) => self.search(node, goal),
+            (None, Some(goal @ Value::Came(..))) => self.search(node, goal),
             (None, _) => {
                 let unit = Value::Builtin(Builtin::Unit);
                 Ok((self.give(form, Term::Unit, &unit), unit))
@@ -661,11 +662,13 @@ impl<'s> Elaborator<'s> {
         let written: Vec<Written> = written.collect();
         let mut given = self.given(&written, false)?;
         self.reach(id, function)?;
-        let given = |inner: &mut Self, number| inner.placed(node, given.remove(&number).unwrap());
+        let given =
+            |inner: &mut Self, number| Ok(inner.scope.placed(given.remove(&number).unwrap()));
         let called = self.applied(node, id, &signature, &types, given)?;
         let result = match (result, &called) {
             (Value::Fact, Term::Call(_, given)) => {
-                self.said(node, &self.known.signature(id).unwrap().result, given)?
+                let signature = self.known.signature(id).unwrap();
+                self.stated(node, &signature.about(&signature.result, given))?
             }
             (result, _) => result,
         };
@@ -704,12 +707,11 @@ impl<'s> Elaborator<'s> {
         let written = arguments.into_iter().zip(taken).enumerate();
         let written = written.map(|(number, (argument, ty))| (number, argument, ty));
         let written: Vec<Written> = written.collect();
-        let [class, instance] = [class, instance].map(|it| self.scope.here(*it));
+        let instance = self.scope.here(*instance);
         let mut given = self.given(&written, false)?;
         let given = (0..written.len()).map(|it| self.scope.placed(given.remove(&it).unwrap()));
         let given = given.collect();
-        let instance = Box::new(self.placed(node, instance)?);
-        let class = Box::new(self.scope.placed(class));
+        let instance = Box::new(self.scope.placed(instance));
         let function = Term::Field(class, instance, number);
         Ok((Term::Call(Box::new(function), given), result))
     }
@@ -816,11 +818,10 @@ impl<'s> Elaborator<'s> {
             }
             let name = field(parameter, "name");
             let text = self.known.source.text_of(name);
-            let is_taken = |it: &Variable| it.as_ref().is_some_and(|(other, _)| *other == text);
-            if text != "_" && variables.iter().any(is_taken) {
+            if text != "_" && variables.iter().any(|(other, _)| *other == text) {
                 return Err(self.known.source.duplicate(name));
             }
-            variables.push(Some((text, self.unknowns.solved(ty))));
+            variables.push((text, self.unknowns.solved(ty)));
         }
         let body = field(node, "body");
         let (body, _) = self.arm(variables, body, Some(result), Form::Value)?;
@@ -986,10 +987,9 @@ impl<'s> Elaborator<'s> {
         if ty == Value::Type {
             return Err(self.second_name(node, receiver, kind::ENUM, (subject, ty)));
         }
-        let _ = self.known.data_of(&ty, kind::STRUCT, receiver)?;
-        let of = Box::new(self.scope.read_back(&ty));
+        let id = self.known.data_of(&ty, kind::STRUCT, receiver)?;
         let (number, ty) = self.known.member(&ty, 0, field(node, "member"))?;
-        Ok((Term::Field(of, Box::new(subject), number), ty))
+        Ok((Term::Field(id, Box::new(subject), number), ty))
     }
 }
 
@@ -1078,21 +1078,23 @@ impl<'s> Elaborator<'s> {
         of: &Value,
         case: usize,
     ) -> Result<Vec<Variable<'s>>, Diagnostic> {
-        let mut variables = vec![None; self.known.cases(of.data().0)[case].fields.len()];
+        let types = field_types(&self.known, of, case);
+        let mut names = vec![None; types.len()];
         for taken in fields(pattern, "field") {
             let name = field(taken, "name");
-            let (number, ty) = self.known.member(of, case, name)?;
-            if variables[number].is_some() {
+            let (number, _) = self.known.member(of, case, name)?;
+            if names[number].is_some() {
                 return Err(self.known.source.duplicate(name));
             }
             let variable = taken.child_by_field_name("binding").unwrap_or(name);
-            let text = self.known.source.text_of(variable);
-            if variables.iter().flatten().any(|(other, _)| *other == text) {
+            let text = Some(self.known.source.text_of(variable));
+            if names.contains(&text) {
                 return Err(self.known.source.duplicate(variable));
             }
-            variables[number] = Some((text, ty));
+            names[number] = text;
         }
-        Ok(variables)
+        let names = names.into_iter().map(|name| name.unwrap_or("_"));
+        Ok(names.zip(types).collect())
     }
 }
 

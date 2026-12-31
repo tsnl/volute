@@ -57,8 +57,9 @@ main () i32 := twice(Point {x := 1, y := 21}).y + twice(0);
 ```
 
 A function may also ask for a fact in `{...}`, and the compiler has to prove it
-at each call, from the numbers or from the tests around the call. Here it knows
-that `i >= n` came out false. Without the `if` the program does not compile:
+at each call, from the numbers or from the tests around the call. After a test
+`a == b` of two numbers it takes either for the other. Here it knows that
+`i >= n` came out false. Without the `if` the program does not compile:
 
 ```volute
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
@@ -119,10 +120,10 @@ sum (list: List(i32), total: i32) i32 :=
 main () i32 := sum(upto(1000000, List.Nil), 0) - 1784293622;
 ```
 
-A function is known to end if it returns a `match` on one of its parameters and
-calls itself only on parts of that one, at the same types, as `length` does here
-on the tail of its list. So a fact may be about what it gives, and `first` asks
-for a list that is not empty:
+A function is known to end if it calls itself only on parts of one of its
+parameters, which a `match` binds, at the same types, as `length` does here on
+the tail of its list. So a fact may be about what it gives, and `first` asks for
+a list that is not empty:
 
 ```volute
 import { arc }

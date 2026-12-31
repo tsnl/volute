@@ -1,0 +1,5 @@
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+nearest (i: i32, n: i32) {_: i < n} i32 := if (n - i < 9) i else nearest(i, n);
+room (i: i32, j: i32, n: i32) i32 :=
+  if (i == j and i < n) (if (nearest(i, n) < 45) below(nearest(j, n), 45) else 0) else 0;
+main () i32 := room(3, 3, 4);

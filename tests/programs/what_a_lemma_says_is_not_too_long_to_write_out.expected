@@ -1,2 +1,2 @@
-tests/programs/what_a_lemma_says_is_not_too_long_to_write_out.volute:3:3: error[unproved-fact]: a fact is to be shown, which says too much, with the proofs in it: name the value that it is about in a step before
+tests/programs/what_a_lemma_says_is_not_too_long_to_write_out.volute:3:3: error[unproved-fact]: a fact is to be shown, which is too long to write out: name the value that it is about in a step before
 build exit 1

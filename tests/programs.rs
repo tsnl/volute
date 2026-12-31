@@ -86,12 +86,11 @@ fn transcript(source: &Path) -> String {
     let text = fs::read_to_string(source).unwrap();
     let program = elab::elaborate(&modules::read(source, &text).unwrap()).unwrap();
     let reason = reason_not_to_compare(&program, &export);
-    let mut asked = lean::are_their_bodies(&program, &export);
     if reason.is_none() {
         let result = result_of_main(status, &complaint);
-        asked += &lean::main_gives(&[&*export, &asked].concat(), result);
+        let asked = lean::main_gives(&export, result);
+        assert_accepted(source, &package, &(export + &asked));
     }
-    assert_accepted(source, &package, &(export + &asked));
     match reason {
         Some(reason) => format!("{ending}not compared: {reason}\n"),
         None => ending,

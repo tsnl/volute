@@ -1,11 +1,11 @@
 use tree_sitter::Node;
 
 use crate::core::{Builtin, Id, Term};
-use crate::eval::{Extent, evaluate, fields as field_types, read_back_each};
+use crate::eval::{evaluate, fields as field_types, read_back_each};
 use crate::known::{Group, Known};
-use crate::prove::Prover;
+use crate::prove::Here;
 use crate::report::Diagnostic;
-use crate::scope::{Form, Learned, Operand, Scope, Typed, Variable};
+use crate::scope::{Form, Scope, Typed, Variable};
 use crate::search::Search;
 use crate::signature::{Pack, Parameter, Signature, bound_types};
 use crate::syntax::{kind, path};
@@ -96,10 +96,9 @@ impl<'s> Elaborator<'s> {
         if parameter.pack == Pack::Inferred && ![Value::Type, Value::Fact].contains(&ty) {
             self.scope.offered.push(self.scope.variables.len());
         }
-        self.scope.variables.push(Some((parameter.name, ty)));
-        if let Term::Fact(test, outcome) = stated {
-            let test = (**test).clone();
-            self.scope.learn(Learned::Came(test, *outcome));
+        self.scope.variables.push((parameter.name, ty));
+        if let Term::Fact(..) = stated {
+            self.scope.learn(stated.clone());
         }
     }
 
@@ -235,16 +234,6 @@ impl<'s> Elaborator<'s> {
         self.with_proofs(node, instance)
     }
 
-    /// What a call is given, under the variables bound since. The proofs in an instance are found again there.
-    pub fn placed(&mut self, node: Node<'s>, operand: Operand) -> Result<Term, Diagnostic> {
-        let is_further_in = self.scope.is_further_in(&operand);
-        let term = self.scope.placed(operand);
-        match is_further_in {
-            true => self.with_proofs(node, term),
-            false => Ok(term),
-        }
-    }
-
     /// The instance, once each `impl` in it is elaborated, with the proof of each fact that they ask for.
     fn with_proofs(&mut self, node: Node<'s>, instance: Term) -> Result<Term, Diagnostic> {
         let Term::Call(function, given) = instance else {
@@ -254,10 +243,7 @@ impl<'s> Elaborator<'s> {
         let mut arguments = Vec::new();
         for argument in given {
             arguments.push(match argument {
-                // A proof of a part of a test binds the proof of the whole one in front.
-                Term::Fact(..) | Term::Proof(_) | Term::Let { .. } => {
-                    self.proof(node, function.global(), &arguments)?
-                }
+                Term::Fact(..) => self.proof(node, function.global(), &arguments)?,
                 argument => self.with_proofs(node, argument)?,
             });
         }
@@ -276,7 +262,7 @@ impl<'s> Elaborator<'s> {
         if is_program || places.len() != taken.len() || places.iter().any(takes_a_type) {
             return Err(self.known.mismatch(node, &ty));
         }
-        let variables = taken.iter().map(|ty| Some(("_", ty.clone())));
+        let variables = taken.iter().map(|ty| ("_", ty.clone()));
         let (body, _) = self.under(variables, |inner| {
             let types = inner.unknowns.of(&signature, node);
             let own = |place: usize| {
@@ -309,23 +295,19 @@ impl<'s> Elaborator<'s> {
 impl<'s> Elaborator<'s> {
     /// The value of a type that stands here. A fact stays as it is written: only `prove` works one out.
     pub fn stated(&self, node: Node<'s>, ty: &Term) -> Result<Value, Diagnostic> {
-        match ty {
-            Term::Fact(..) => self.said(node, ty, &self.scope.all()),
-            ty => Ok(self.value_of(ty)),
+        if !matches!(ty, Term::Fact(..)) {
+            return Ok(self.value_of(ty));
         }
-    }
-
-    /// What a fact that is under a variable for each of these says of them, as that of a lemma does where it is called.
-    pub fn said(&self, node: Node<'s>, fact: &Term, given: &[Term]) -> Result<Value, Diagnostic> {
-        let test = self.prover(Extent::AsWritten).stated(fact, given);
-        let too_much = "which says too much, with the proofs in it: name the value that it is about in a step before";
-        let test = test.ok_or_else(|| self.known.unshown(node, too_much))?;
-        Ok(Value::Holds(Box::new(test)))
+        let said = self.here().said(ty);
+        let too_long =
+            "which is too long to write out: name the value that it is about in a step before";
+        said.ok_or_else(|| self.known.unshown(node, too_long))
     }
 
     /// The proof of a fact, from what is known here.
     pub fn search(&self, node: Node<'s>, goal: &Value) -> Result<Typed, Diagnostic> {
-        let found = self.prove(&self.scope.read_back(goal), &self.scope.all());
+        let fact = self.scope.read_back(goal);
+        let found = self.here().proof(&fact);
         let found = found.map_err(|why| self.known.unshown(node, &why))?;
         Ok((found, goal.clone()))
     }
@@ -334,23 +316,16 @@ impl<'s> Elaborator<'s> {
     fn proof(&self, node: Node<'s>, id: Id, arguments: &[Term]) -> Result<Term, Diagnostic> {
         let signature = self.known.signature(id).unwrap();
         let (parameter, fact) = &signature.parameters[arguments.len()];
-        let found = self.prove(fact, arguments);
+        let fact = signature.about(fact, arguments);
+        let found = self.here().proof(&fact);
         found.map_err(|why| self.known.unproved(node, id, parameter, &why))
     }
 
-    /// Looks for a test in the same words first, since there may be more to it than can be worked out.
-    fn prove(&self, fact: &Term, arguments: &[Term]) -> Result<Term, String> {
-        let proof = |extent| self.prover(extent).proof(fact, arguments);
-        let found = proof(Extent::ByName).or_else(|_| proof(Extent::SameWords));
-        found.or_else(|_| proof(Extent::All))
-    }
-
-    fn prover(&self, extent: Extent) -> Prover<'_, 's> {
-        Prover {
+    fn here(&self) -> Here<'_, 's> {
+        Here {
             known: &self.known,
             scope: &self.scope,
             unknowns: &self.unknowns,
-            extent,
         }
     }
 }
@@ -410,7 +385,6 @@ impl<'s> Elaborator<'s> {
         let Value::Fn(_, result) = &types[function] else {
             unreachable!("an operator is a function of its class")
         };
-        let class = Box::new(self.scope.read_back(&wanted));
         let function = Term::Field(class, Box::new(instance), function);
         Ok((Term::Call(Box::new(function), operands), (**result).clone()))
     }

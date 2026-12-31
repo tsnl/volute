@@ -1,0 +1,3 @@
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+room (x: i32) i32 := if (x == 3) below(x * x, 51) else 0;
+main () i32 := room(3);

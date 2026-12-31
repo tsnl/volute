@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::iter::successors;
 use std::path::Path;
 use std::time::Duration;
@@ -9,9 +10,9 @@ use volute::{elab, lean, modules};
 #[test]
 fn refuses_main_at_a_type_that_its_value_does_not_have() {
     let mut lines = parsed(&export_of("main () i32 := 42;"));
-    let main = lines.last_mut().unwrap();
-    assert_eq!(main["def"]["type"], term_of("Int32"));
-    main["def"]["type"] = term_of("Nat");
+    let ty = line_of(&lines, &lines.last().unwrap()["def"]["type"]);
+    assert_eq!(lines[ty]["forallE"]["body"], term_of("Int32"));
+    lines[ty]["forallE"]["body"] = term_of("Nat");
     assert_eq!(kernel::check(&written(&lines)), refused("user.main"));
 }
 
@@ -21,11 +22,9 @@ fn names_the_first_of_the_declarations_that_it_refuses() {
     let calls: Vec<String> = ('a'..='z').map(|name| format!("{name}()")).collect();
     let main = format!("main () i32 := {};", calls.join(" + "));
     let mut lines = parsed(&export_of(&functions.chain([main]).collect::<String>()));
-    let [stated, wrong] = ["Int32", "Nat"].map(term_of);
-    let lines_of_types = lines.iter_mut().map(|line| line.pointer_mut("/def/type"));
-    for ty in lines_of_types.flatten().filter(|ty| **ty == stated) {
-        *ty = wrong.clone();
-    }
+    // They have one type.
+    let ty = line_of(&lines, &lines.last().unwrap()["def"]["type"]);
+    lines[ty]["forallE"]["body"] = term_of("Nat");
     assert_eq!(kernel::check(&written(&lines)), refused("user.a"));
 }
 
@@ -122,8 +121,8 @@ fn agrees_only_with_the_fields_that_a_construction_gives() {
     let mut lines = parsed(&export);
     let is_bound = |line: &usize| lines[*line]["letE"].is_object();
     let bound: Vec<usize> = (0..lines.len()).filter(is_bound).collect();
-    let [y, x, _] = bound[..] else {
-        panic!("a value is bound for each field, and then the struct that one is read of")
+    let [y, x] = bound[..] else {
+        panic!("a value is bound for each field")
     };
     let value = lines[x]["letE"]["value"].take();
     lines[x]["letE"]["value"] = lines[y]["letE"]["value"].take();
@@ -168,29 +167,37 @@ fn agrees_only_with_what_a_function_that_calls_itself_on_a_part_gives() {
     assert_eq!(kernel::agrees(&export, 10), refused("user.main.result"));
 }
 
-/// Such a function is put together anew for the kernel, so the tests ask it whether each is its body. This one has the value
-/// of another.
+/// Such a function is put together anew for the kernel, and stands behind a lock. Here one has the value of another.
 #[test]
 fn refuses_a_function_that_calls_itself_on_a_part_and_is_not_its_body() {
-    let program = format!("{CHAIN} main () i32 := 0;");
-    let modules = modules::read(Path::new("main.volute"), &program).unwrap();
-    let program = elab::elaborate(&modules).unwrap();
-    let export = lean::export(&program);
-    let bodies = lean::are_their_bodies(&program, &export);
-    assert_eq!(kernel::check(&[&*export, &bodies].concat()), Ok(()));
+    let export = export_of(&format!(
+        "{CHAIN} main () i32 := sum(Chain.End) + difference(Chain.End);"
+    ));
+    assert_eq!(kernel::check(&export), Ok(()));
     let mut lines = parsed(&export);
-    let [sum, difference] = ["user.sum", "user.difference"].map(|name| {
+    let [sum, difference] = ["user.sum.1", "user.difference.1"].map(|name| {
         let name = name_in(&lines, name);
         let is_its = |line: &Value| line["def"]["name"] == name;
         lines.iter().position(is_its).unwrap()
     });
-    let mut wrong = lines[difference].clone();
-    wrong["def"]["name"] = lines[sum]["def"]["name"].clone();
-    wrong["def"]["all"] = lines[sum]["def"]["all"].clone();
-    lines.push(wrong);
-    lines.remove(sum);
-    let tampered = [written(&lines), bodies].concat();
-    assert_eq!(kernel::check(&tampered), refused("user.sum.1.1"));
+    lines[difference]["def"]["value"] = lines[sum]["def"]["value"].clone();
+    let link = "user.difference.1.1";
+    assert_eq!(kernel::check(&written(&lines)), refused(link));
+}
+
+/// What a function gives for a value that is known is worked out with the key that turns. With any other the kernel is not to
+/// see it, or it could run whatever a program does.
+#[test]
+fn does_not_look_behind_a_lock_with_a_key_that_may_not_turn() {
+    let export = export_of(&format!(
+        "{CHAIN} {BELOW} main () i32 := below(sum(link(7, Chain.End)), 45);"
+    ));
+    assert_eq!(kernel::check(&export), Ok(()));
+    let mut lines = parsed(&export);
+    let proof = *calls_of_main(&lines).last().unwrap();
+    let computed = *calls_of(&lines, "Eq.refl", 2).last().unwrap();
+    lines[proof]["app"]["arg"] = lines[computed]["ie"].clone();
+    assert_eq!(kernel::check(&written(&lines)), refused("user.main"));
 }
 
 #[test]
@@ -253,36 +260,76 @@ fn refuses_a_step_as_the_value_of_a_pure_definition() {
     assert_eq!(kernel::check(&export), Ok(()));
     let mut lines = parsed(&export);
     let mut main = lines.pop().unwrap();
-    let is_its_type = |line: &&Value| line["ie"] == main["def"]["type"];
-    let mut ty = lines.iter().find(is_its_type).unwrap().clone();
-    ty["forallE"]["body"] = term_of("Int32");
+    // A function of the key, and then of the handler.
+    let mut ty = lines[line_of(&lines, &main["def"]["type"])].clone();
+    let mut of_the_handler = lines[line_of(&lines, &ty["forallE"]["body"])].clone();
+    of_the_handler["forallE"]["body"] = term_of("Int32");
     let terms = lines.iter().filter_map(|line| line["ie"].as_u64());
-    ty["ie"] = json!(terms.max().unwrap() + 1);
-    main["def"]["type"] = ty["ie"].clone();
-    lines.extend([ty, main]);
+    let last = terms.max().unwrap();
+    of_the_handler["ie"] = json!(last + 1);
+    ty["forallE"]["body"] = json!(last + 1);
+    ty["ie"] = json!(last + 2);
+    main["def"]["type"] = json!(last + 2);
+    lines.extend([of_the_handler, ty, main]);
     assert_eq!(kernel::check(&written(&lines)), refused("user.main"));
 }
 
 const BELOW: &str = "below (i: i32, n: i32) {_: i < n} i32 := n - i;";
 
-/// Search is not trusted: these are the mistakes that it could make.
+/// Search is not trusted. Here it proves two things alike, each by a step with this theorem. Then in the last such step the
+/// argument of this number is that of the first: what the step rests on, or for `lt_is_not` what it is about. The step by
+/// evaluation is the last argument of `with_same`.
 #[test]
-fn refuses_the_proof_of_one_fact_as_that_of_another() {
-    let export = export_of(&format!(
-        "{BELOW} room (a: i32, b: i32, c: i32) i32 :=
-          if (a < b) (if (b < c) below(a, b) + below(b, c) else 0) else 0;
-        main () i32 := room(1, 2, 3);"
-    ));
-    assert_eq!(kernel::check(&export), Ok(()));
-    let lines = parsed(&export);
-    let [one, two] = calls_of(&lines, "Volute.as_evaluated", 3)[..] else {
-        panic!("the program has two proofs")
-    };
-    let whole = with_argument_for_another(&lines, &lines[one]["ie"], &lines[two]["ie"]);
-    assert_eq!(kernel::check(&whole), refused("user.room"));
-    let mut hypothesis = lines.clone();
-    hypothesis[two]["app"]["arg"] = lines[one]["app"]["arg"].clone();
-    assert_eq!(kernel::check(&written(&hypothesis)), refused("user.room"));
+fn refuses_a_step_of_a_proof_that_rests_on_what_another_does() {
+    let steps = [
+        ("as_evaluated", 4, "A < B", "A < B"),
+        ("turned", 4, "B == A and B < 9", "A < 9"),
+        ("then_same", 5, "A == B and A < 9", "B < 9"),
+        ("then_same", 6, "A == B and A < 9", "B < 9"),
+        ("with_same", 7, "A == B and A < 9", "B < 9"),
+        ("with_same", 8, "A == B and A < 9", "B < 9"),
+        ("ite_true", 5, "A < B and A < 9", "A < 9"),
+        ("ite_false", 5, "!(A < B or A < 9)", "9 <= A"),
+        (
+            "ite_same",
+            6,
+            "A == B and safe(A) < 5",
+            "(if (B < 9) kept(A) else 0) < 5",
+        ),
+        ("either", 5, "A < B", "if (A < 9) A < B else A < B"),
+        ("and_left", 3, "A < B and A < 9", "A < B"),
+        ("or_left", 3, "!(A < B or A < 9)", "B <= A"),
+        ("of_not", 3, "!(A < B)", "B <= A"),
+        ("i32.lt_is_not", 2, "A < B", "!(B <= A)"),
+        ("i32.same_of_eq", 3, "A == B and A < 9", "B < 9"),
+        ("i32.eq_of_same", 3, "A == B", "A + 1 == B + 1"),
+        ("i32.eq_turned", 2, "A != B", "B != A"),
+    ];
+    for (theorem, count, known, goal) in steps {
+        let export = export_of(&format!(
+            "so (it: bool) {{_: it}} i32 := 0;
+            kept (i: i32) {{_: i < 9}} i32 := if (i == 1) 4 else kept(i);
+            safe (i: i32) i32 := if (i < 9) kept(i) else 0;
+            room (a: i32, b: i32, c: i32, d: i32) {{_: {}, _: {}}} i32 := so({}) + so({});
+            main () i32 := 0;",
+            known.replace('A', "a").replace('B', "b"),
+            known.replace('A', "c").replace('B', "d"),
+            goal.replace('A', "a").replace('B', "b"),
+            goal.replace('A', "c").replace('B', "d"),
+        ));
+        assert_eq!(kernel::check(&export), Ok(()), "{theorem}");
+        let mut lines = parsed(&export);
+        let calls = calls_of(&lines, &format!("Volute.{theorem}"), count);
+        let [first, .., last] = calls[..] else {
+            panic!("each of the two is by {theorem}")
+        };
+        lines[last]["app"]["arg"] = lines[first]["app"]["arg"].clone();
+        assert_eq!(
+            kernel::check(&written(&lines)),
+            refused("user.room"),
+            "{theorem}"
+        );
+    }
 }
 
 #[test]
@@ -327,17 +374,19 @@ fn works_out_what_a_program_states_by_itself() {
 }
 
 #[test]
-fn refuses_each_lemma_of_comparisons_in_the_place_of_the_other() {
+fn refuses_that_anything_is_so_where_all_that_is_known_can_be() {
     let export = export_of(&format!(
-        "{BELOW} up_to (i: i32, n: i32) {{_: i <= n}} i32 := n - i;
-        room (i: i32, n: i32) i32 := if (n <= i) 0 else below(i, n);
-        other (i: i32, n: i32) i32 := if (n < i) 0 else up_to(i, n);
-        main () i32 := room(1, 2) + other(1, 2);"
+        "{BELOW} room (i: i32, n: i32) {{_: i < n, _: n <= i}} i32 := below(n, i);
+        main () i32 := 0;"
     ));
     assert_eq!(kernel::check(&export), Ok(()));
-    let [one, other] = ["Volute.i32.lt_of_not_le", "Volute.i32.le_of_not_lt"];
-    let tampered = with_two_constants_swapped(&export, one, other);
-    assert_eq!(kernel::check(&tampered), refused("user.room"));
+    let mut lines = parsed(&export);
+    let [never] = calls_of(&lines, "Volute.of_never", 4)[..] else {
+        panic!("the program has one proof")
+    };
+    let is_so = calls_of(&lines, "Volute.as_evaluated", 4)[0];
+    lines[never]["app"]["arg"] = lines[is_so]["ie"].clone();
+    assert_eq!(kernel::check(&written(&lines)), refused("user.room"));
 }
 
 #[test]
@@ -351,11 +400,11 @@ fn refuses_a_proof_by_evaluation_of_what_is_false_or_not_known() {
         room (i: i32, n: i32) i32 := below(3, 45) + (if (i < n) below(i, n) else 0);"
     ));
     assert_eq!(kernel::check(&export), Ok(()));
-    let lines = parsed(&export);
-    let evaluated = &lines[calls_of(&lines, "Volute.by_evaluation", 1)[0]]["ie"];
-    let found = &lines[calls_of(&lines, "Volute.as_evaluated", 3)[0]]["ie"];
-    let tampered = with_argument_for_another(&lines, evaluated, found);
-    assert_eq!(kernel::check(&tampered), refused("user.room"));
+    let mut lines = parsed(&export);
+    let evaluated = calls_of(&lines, "Volute.by_evaluation", 2)[0];
+    let found = *calls_of(&lines, "Volute.as_evaluated", 4).last().unwrap();
+    lines[found]["app"]["arg"] = lines[evaluated]["ie"].clone();
+    assert_eq!(kernel::check(&written(&lines)), refused("user.room"));
 }
 
 /// `Volute.IO` is opaque, so nothing but what `main` is handed is an `IO`.
@@ -396,23 +445,16 @@ fn refused(name: &str) -> Result<(), Refusal> {
 fn calls_of(lines: &[Value], name: &str, count: usize) -> Vec<usize> {
     let all = [parsed(lean::BASE), lines.to_vec()].concat();
     let name = name_in(&all, name);
-    let line_of = |term: &Value| all.iter().find(|line| line["ie"] == *term);
+    let terms: HashMap<Option<u64>, &Value> =
+        all.iter().map(|line| (line["ie"].as_u64(), line)).collect();
     let is_call = |line: &Value| {
-        let function = |line: &&Value| line_of(line.get("app")?.get("fn")?);
+        let function = |line: &&Value| Some(terms[&line.get("app")?["fn"].as_u64()]);
         let spine: Vec<&Value> = successors(Some(line), function).collect();
         spine.len() == count + 1 && spine[count]["const"]["name"] == name
     };
     (0..lines.len())
         .filter(|line| is_call(&lines[*line]))
         .collect()
-}
-
-/// The first call that is given `other` is given this argument.
-fn with_argument_for_another(lines: &[Value], argument: &Value, other: &Value) -> String {
-    let mut lines = lines.to_vec();
-    let given = lines.iter_mut().find(|line| line["app"]["arg"] == *other);
-    given.unwrap()["app"]["arg"] = argument.clone();
-    written(&lines)
 }
 
 fn export_of(program: &str) -> String {
@@ -457,17 +499,18 @@ fn with_the_statement_of(export: &str, earlier: &str, later: &str) -> String {
     written(&lines)
 }
 
-/// Each of the two definitions has the value of the other.
+/// Each of the two definitions has the value of the other, which is a constant of the base for any key.
 fn with_two_values_swapped(export: &str, one: &str, other: &str) -> String {
     let mut lines = parsed(export);
     let [one, other] = [one, other].map(|name| {
         let name = name_in(&lines, name);
-        let is_its = |line: &Value| line["def"]["name"] == name;
-        lines.iter().position(is_its).unwrap()
+        let is_its = |line: &&Value| line["def"]["name"] == name;
+        let definition = lines.iter().find(is_its).unwrap();
+        line_of(&lines, &definition["def"]["value"])
     });
-    let value = lines[one]["def"]["value"].take();
-    lines[one]["def"]["value"] = lines[other]["def"]["value"].take();
-    lines[other]["def"]["value"] = value;
+    let value = lines[one]["lam"]["body"].take();
+    lines[one]["lam"]["body"] = lines[other]["lam"]["body"].take();
+    lines[other]["lam"]["body"] = value;
     written(&lines)
 }
 
@@ -490,24 +533,40 @@ fn written(lines: &[Value]) -> String {
     lines.iter().map(|line| format!("{line}\n")).collect()
 }
 
-/// The lines of the calls that `main` is, one for each argument, the first argument's first.
+/// The lines of the calls that `main` is for any key, one for each argument but the key, the first argument's first.
 fn calls_of_main(lines: &[Value]) -> Vec<usize> {
-    let line_of = |term: &Value| lines.iter().position(|line| line["ie"] == *term);
-    let main = &lines.last().unwrap()["def"]["value"];
-    let called = |line: &usize| line_of(&lines[*line]["app"]["fn"]);
-    let mut calls: Vec<usize> = successors(line_of(main), called)
+    let find = |term: &Value| lines.iter().position(|line| line["ie"] == *term);
+    let main = &lines[line_of(lines, &lines.last().unwrap()["def"]["value"])];
+    let called = |line: &usize| find(&lines[*line]["app"]["fn"]);
+    let key = key_in(lines);
+    let mut calls: Vec<usize> = successors(find(&main["lam"]["body"]), called)
         .take_while(|line| lines[*line]["app"].is_object())
+        .filter(|line| lines[*line]["app"]["arg"] != key)
         .collect();
     calls.reverse();
     calls
 }
 
+/// The number of the variable that the key is in what `main` is.
+fn key_in(lines: &[Value]) -> Value {
+    let all = [parsed(lean::BASE), lines.to_vec()].concat();
+    let is_innermost = |line: &&Value| line["bvar"] == json!(0);
+    all.iter().find(is_innermost).unwrap()["ie"].clone()
+}
+
+fn line_of(lines: &[Value], term: &Value) -> usize {
+    let is_its = |line: &Value| line["ie"] == *term;
+    lines.iter().position(is_its).unwrap()
+}
+
 /// The number that these lines give the name.
 fn name_in(lines: &[Value], name: &str) -> Value {
     name.split('.').fold(json!(0), |prefix, part| {
-        let node = json!({"pre": prefix, "str": part});
-        let named = lines.iter().find(|line| line["str"] == node);
-        named.unwrap()["in"].clone()
+        let is_named = |line: &&Value| match part.parse::<u64>() {
+            Ok(number) => line["num"] == json!({"pre": prefix, "i": number}),
+            Err(_) => line["str"] == json!({"pre": prefix, "str": part}),
+        };
+        lines.iter().find(is_named).unwrap()["in"].clone()
     })
 }
 

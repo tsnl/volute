@@ -1,8 +1,10 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use crate::core::{BUILTIN_TYPES, Builtin, Definitions, Id, Proof, Recursion, Term, What};
-use crate::primitives::{Code, Operator, PRIMITIVES};
+use crate::core::{
+    BUILTIN_TYPES, Builtin, Definitions, Id, Line, Proof, Recursion, Term, Theorem, What,
+};
+use crate::primitives::{Code, Operator, PRIMITIVES, Primitive};
 use crate::value::{Arm, Value};
 
 //
@@ -19,11 +21,41 @@ pub fn evaluate(
 ) -> Value {
     let evaluation = Evaluation {
         definitions,
+        extent: Extent::Open,
         steps: None,
-        keeps_proofs: false,
-        extent: Extent::All,
     };
     evaluation.value(ty, variable)
+}
+
+/// What is made of a statement in at most `STEPS`. They are counted on from those that were `taken` already, so that what is
+/// bound in an arm has a number of its own.
+pub fn work_out<'d, D: Definitions>(
+    definitions: &'d D,
+    extent: Extent,
+    taken: &'d Cell<usize>,
+    work: impl FnOnce(&Evaluation<'d, D>) -> Value,
+) -> Option<Value> {
+    let evaluation = Evaluation {
+        definitions,
+        extent,
+        steps: Some((taken, taken.get() + STEPS)),
+    };
+    let value = work(&evaluation);
+    evaluation.pay_for(&value);
+    (!evaluation.is_spent()).then_some(value)
+}
+
+/// How far a statement is worked out, each further than the one before.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Extent {
+    /// Not at all. A name stands for itself.
+    AsWritten,
+    /// No function but an `impl`'s is looked into, and no `match` taken apart, however little is left to do.
+    SameWords,
+    /// All but what stands behind a lock: a function that calls itself.
+    Locked,
+    /// All, as the kernel does where every lock is open.
+    Open,
 }
 
 /// The variables whose values these are, the outermost first.
@@ -34,21 +66,22 @@ pub fn bound(values: &[Value]) -> impl Fn(usize) -> Value {
 /// The term that evaluates to this value under `depth` variables, and names only variables, structs, enums and what
 /// evaluation does not look into.
 pub fn read_back(value: &Value, depth: usize) -> Term {
-    read_back_where(value, depth, &[])
+    read_back_where(value, depth, &|_| {
+        unreachable!("the arm that binds it is around it")
+    })
 }
 
-/// The same, where what an arm binds stands outside of it, and is this instead.
-pub fn read_back_where(value: &Value, depth: usize, bound: &[(usize, Value)]) -> Term {
-    let boxed = |value: &Value| Box::new(read_back_where(value, depth, bound));
-    let each = |values: &[Value]| {
-        let terms = values.iter().map(|it| read_back_where(it, depth, bound));
-        terms.collect::<Vec<_>>()
-    };
-    let under = |Arm { first, count, body }: &Arm| {
-        let variable = |number| Value::Variable(depth + number, "_".into());
-        let own = (0..*count).map(|number| (first + number, variable(number)));
-        let bound: Vec<(usize, Value)> = bound.iter().cloned().chain(own).collect();
-        read_back_where(body, depth + count, &bound)
+/// The same, where `place` says how many variables are outside of what an arm binds.
+fn read_back_where(value: &Value, depth: usize, place: &dyn Fn(usize) -> usize) -> Term {
+    let read = |value: &Value| read_back_where(value, depth, place);
+    let boxed = |value: &Value| Box::new(read(value));
+    let each = |values: &[Value]| values.iter().map(read).collect::<Vec<_>>();
+    let under = |arm: &Arm| {
+        let own = |number: usize| match arm.binds(number) {
+            true => depth + number - arm.first,
+            false => place(number),
+        };
+        read_back_where(&arm.body, depth + arm.count, &own)
     };
     match value {
         Value::Type => Term::Type,
@@ -62,21 +95,18 @@ pub fn read_back_where(value: &Value, depth: usize, bound: &[(usize, Value)]) ->
             Term::Call(Box::new(Term::Global(*id)), each(arguments))
         }
         Value::Variable(before, _) => Term::Local(depth - 1 - before),
+        Value::Bound(number) => Term::Local(depth - 1 - place(*number)),
         Value::Unknown(number) => Term::Unknown {
             number: *number,
             depth,
         },
-        Value::Holds(test) => Term::Fact(boxed(test), true),
-        Value::Fact => Term::Proof(Proof {
-            theorem: "",
-            arguments: Vec::new(),
-        }),
+        Value::Fact => unreachable!("a proof is kept where it is read back"),
         Value::Number(number, ty) => Term::Number(*number, *ty),
         Value::Bool(value) => Term::Bool(*value),
         Value::Text(text) => Term::Text(text.to_string()),
         Value::Unit => Term::Unit,
         Value::Make(of, case, fields) => Term::Make(boxed(of), *case, each(fields)),
-        Value::Field(of, subject, number) => Term::Field(boxed(of), boxed(subject), *number),
+        Value::Field(id, subject, number) => Term::Field(*id, boxed(subject), *number),
         Value::Call(function, arguments) => Term::Call(boxed(function), each(arguments)),
         Value::Function(id) => Term::Global(*id),
         Value::Match {
@@ -92,19 +122,12 @@ pub fn read_back_where(value: &Value, depth: usize, bound: &[(usize, Value)]) ->
             rest: rest.as_ref().map(|rest| boxed(rest)),
             result: boxed(result),
         },
-        Value::Bound(number) => {
-            let mut inward = bound.iter().rev();
-            let (_, value) = inward.find(|(other, _)| other == number).unwrap();
-            read_back_where(value, depth, bound)
-        }
-        Value::Proof(theorem, arguments) => Term::Proof(Proof {
-            theorem,
+        Value::Proof(Proof { theorem, arguments }) => Term::Proof(Proof {
+            theorem: theorem.clone(),
             arguments: each(arguments),
         }),
-        Value::Given(test, outcome, arm) => Term::Lambda(
-            vec![Term::Fact(boxed(test), *outcome)],
-            Box::new(under(arm)),
-        ),
+        Value::Came(test, outcome) => Term::Fact(boxed(test), *outcome),
+        Value::Lambda(ty, arm) => Term::Lambda(vec![read(ty)], Box::new(under(arm))),
     }
 }
 
@@ -160,56 +183,40 @@ fn is_of_boxes(what: &What) -> bool {
 /// How much is worked out for one statement. The kernel does it all again, and must not run out of stack.
 pub const STEPS: usize = 10_000;
 
-/// The proof that a test came out as its value.
-pub const BY_EVALUATION: &str = "Volute.by_evaluation";
+/// The theorem that a value is itself. The kernel takes it for the proof that another is the same which it computes to that.
+pub const BY_EVALUATION: &str = "by_evaluation";
+
+/// That a test which is known came out as it did.
+fn by_evaluation(test: bool) -> Value {
+    let [ty, test] = [Term::Builtin(Builtin::Bool), Term::Bool(test)];
+    let is_so = Line::By(BY_EVALUATION.into(), vec![0, 1]);
+    let lines = (0..).zip([Line::Of(ty), Line::Of(test), is_so]).collect();
+    let (taken, arguments) = (Vec::new(), Vec::new());
+    let theorem = Rc::new(Theorem { taken, lines });
+    Value::Proof(Proof { theorem, arguments })
+}
 
 pub struct Evaluation<'d, D> {
     definitions: &'d D,
-    /// How many are left, for a statement. Where there is no count, values that run are not worked out.
-    steps: Option<Cell<usize>>,
-    keeps_proofs: bool,
-    pub extent: Extent,
+    extent: Extent,
+    /// How many were taken so far, and at how many this ends, for a statement. Where they are not counted, values that run are
+    /// not worked out.
+    steps: Option<(&'d Cell<usize>, usize)>,
 }
 
-/// How far a statement is worked out, each further than the one before.
-#[derive(Clone, Copy, PartialEq, PartialOrd)]
-pub enum Extent {
-    /// Not at all, and a name stands for itself, unless it is that of a test.
-    AsWritten,
-    /// No function but an `impl`'s is looked into, and no `match` taken apart, however little is left to do.
-    ByName,
-    /// The same, but that a name gives way to what it is bound to.
-    SameWords,
-    All,
-}
-
-impl<'d, D: Definitions> Evaluation<'d, D> {
-    /// Proofs are only kept in what is sent to the kernel, since they may be large and no statement differs by one.
-    pub fn of_a_statement(definitions: &'d D, keeps_proofs: bool, extent: Extent) -> Self {
-        Evaluation {
-            definitions,
-            steps: Some(Cell::new(STEPS)),
-            keeps_proofs,
-            extent,
-        }
-    }
-
-    /// Then nothing that it gave is to be used.
-    pub fn is_spent(&self) -> bool {
-        self.steps.as_ref().is_some_and(|left| left.get() == 0)
-    }
-
+impl<D: Definitions> Evaluation<'_, D> {
     /// Each term is a step, and so is each part of what a variable stands for. A made value is shared, and one step to
     /// name.
     pub fn value(&self, term: &Term, variable: &dyn Fn(usize) -> Value) -> Value {
-        self.pay(1);
+        let _ = self.pay(1);
         if self.is_spent() {
             return Value::Unit;
         }
-        let [is_as_written, is_whole] =
-            [Extent::AsWritten, Extent::All].map(|it| it == self.extent);
+        let is_worked_out = self.extent >= Extent::Locked;
         let boxed = |term: &Term| Box::new(self.value(term, variable));
-        let each = |terms: &[Term]| terms.iter().map(|it| self.value(it, variable)).collect();
+        let each = |terms: &[Term]| -> Vec<Value> {
+            terms.iter().map(|it| self.value(it, variable)).collect()
+        };
         let under = |inner: &[Value], term: &Term| {
             let variable = |index: usize| match index < inner.len() {
                 true => bound(inner)(index),
@@ -242,29 +249,24 @@ impl<'d, D: Definitions> Evaluation<'d, D> {
                 Value::Fn(types, Box::new(under(taken.len(), result)))
             }
             Term::Call(function, given) => match &**function {
+                Term::Lambda(_, body) => under(&each(given), body),
                 Term::Field(class, instance, number) => match *boxed(instance) {
                     Value::Instance(id, known) => {
                         self.apply_field(id, [known, each(given)].concat(), *number)
                     }
                     instance => {
-                        let function = Value::Field(boxed(class), Box::new(instance), *number);
+                        let function = Value::Field(*class, Box::new(instance), *number);
                         Value::Call(Box::new(function), each(given))
                     }
                 },
                 function => self.apply(function.global(), each(given)),
             },
-            Term::Fact(test, _) if self.keeps_proofs => Value::Holds(boxed(test)),
-            Term::Fact(..) => Value::Fact,
-            Term::Proof(Proof { theorem, arguments }) if self.keeps_proofs => {
-                Value::Proof(theorem, each(arguments))
-            }
-            Term::Proof(Proof { arguments, .. }) => {
-                // The kernel compares two proofs by what they say, so that is gone through too.
-                if self.steps.is_some() && is_whole {
-                    let _: Vec<Value> = each(arguments);
-                }
-                Value::Fact
-            }
+            Term::Fact(..) | Term::Proof(_) if self.steps.is_none() => Value::Fact,
+            Term::Fact(test, outcome) => Value::Came(boxed(test), *outcome),
+            Term::Proof(Proof { theorem, arguments }) => Value::Proof(Proof {
+                theorem: theorem.clone(),
+                arguments: each(arguments),
+            }),
             Term::Number(number, ty) => Value::Number(*number, *ty),
             Term::Bool(value) => Value::Bool(*value),
             Term::Text(text) => Value::Text(text.as_str().into()),
@@ -273,9 +275,11 @@ impl<'d, D: Definitions> Evaluation<'d, D> {
             Term::Make(of, case, fields) => {
                 Value::Make(self.value(of, variable).into(), *case, each(fields).into())
             }
-            Term::Field(of, subject, number) => match *boxed(subject) {
-                Value::Make(_, _, fields) if !is_as_written => fields[*number].clone(),
-                subject => Value::Field(boxed(of), Box::new(subject), *number),
+            Term::Field(id, subject, number) => match *boxed(subject) {
+                Value::Make(_, _, fields) if self.extent > Extent::AsWritten => {
+                    fields[*number].clone()
+                }
+                subject => Value::Field(*id, Box::new(subject), *number),
             },
             Term::Match {
                 subject,
@@ -286,11 +290,10 @@ impl<'d, D: Definitions> Evaluation<'d, D> {
             } => {
                 let subject = self.value(subject, variable);
                 let (case, bound): (usize, Rc<[Value]>) = match &subject {
-                    Value::Bool(value) if is_whole => {
-                        let fact = Value::Proof(BY_EVALUATION, vec![subject.clone()]);
-                        (*value as usize, [fact].into())
+                    Value::Bool(value) if is_worked_out => {
+                        (*value as usize, [by_evaluation(*value)].into())
                     }
-                    Value::Make(_, case, fields) if is_whole => (*case, fields.clone()),
+                    Value::Make(_, case, fields) if is_worked_out => (*case, fields.clone()),
                     _ => {
                         let arms = arms.iter().enumerate();
                         let arms = arms.map(|(case, body)| {
@@ -311,31 +314,40 @@ impl<'d, D: Definitions> Evaluation<'d, D> {
                     None => self.value(rest.as_ref().unwrap(), variable),
                 }
             }
-            Term::Lambda(taken, body) => match &taken[..] {
-                [Term::Fact(test, outcome)] => {
-                    Value::Given(boxed(test), *outcome, Box::new(arm(1, body)))
-                }
-                _ => unreachable!("only an `impl` holds a function"),
-            },
+            Term::Lambda(..) => unreachable!("a function is only called, or held by an `impl`"),
             Term::Run(_) | Term::Done { .. } | Term::Then { .. } | Term::SomeRun(_) => {
                 unreachable!("no type and no statement has a step in it")
             }
         }
     }
 
+    /// Then nothing that it gave is to be used.
+    fn is_spent(&self) -> bool {
+        self.steps.is_some_and(|(taken, end)| taken.get() >= end)
+    }
+
     /// So that nothing that is worked out is larger than the number of steps, however much of it is shared.
-    pub fn pay_for(&self, value: &Value) {
-        if self.pay(1) > 0 {
+    fn pay_for(&self, value: &Value) {
+        let _ = self.pay(1);
+        if !self.is_spent() {
             value.parts().for_each(|part| self.pay_for(part));
         }
     }
 
-    /// The count that is left is of steps that no one has taken, so those just taken have numbers of their own.
+    /// The number of the first of these steps.
     fn pay(&self, steps: usize) -> usize {
-        self.steps.as_ref().map_or(0, |left| {
-            left.set(left.get().saturating_sub(steps));
-            left.get()
-        })
+        self.steps
+            .map_or(0, |(taken, _)| taken.replace(taken.get() + steps))
+    }
+
+    /// What a call comes to where what it is given stays as it is.
+    pub fn called(&self, value: &Value) -> Value {
+        match value {
+            Value::Call(function, given) if let Value::Function(id) = **function => {
+                self.apply(id, given.clone())
+            }
+            value => value.clone(),
+        }
     }
 
     fn apply(&self, id: Id, mut given: Vec<Value>) -> Value {
@@ -346,17 +358,19 @@ impl<'d, D: Definitions> Evaluation<'d, D> {
         match self.definitions.what(id) {
             What::Data { .. } => Value::Data(id, given),
             _ if self.extent == Extent::AsWritten => call(given),
-            // A recursor waits for the case.
+            // A recursor waits for the case, and behind a lock for the key.
             What::Value {
                 recursion: Some(Recursion::OnAPart(place)),
                 ..
-            } if !matches!(given[*place], Value::Make(..)) => call(given),
+            } if self.extent != Extent::Open || !matches!(given[*place], Value::Make(..)) => {
+                call(given)
+            }
             What::Value { value, .. } => match value {
                 Term::Lambda(_, body) => match &**body {
                     Term::Make(of, ..) if self.definitions.is_class(of.global()) => {
                         Value::Instance(id, given)
                     }
-                    _ if self.extent != Extent::All => call(given),
+                    _ if self.extent < Extent::Locked => call(given),
                     body => self.value(body, &bound(&given)),
                 },
                 constant => self.value(constant, &bound(&[])),
@@ -460,8 +474,8 @@ pub fn written(definitions: &impl Definitions, value: &Value) -> String {
                 false => format!("{name} {{{}}}", fields.join(", ")),
             }
         }
-        Value::Field(of, subject, number) => {
-            let field = &definitions.cases(of.data().0)[0].fields[*number].name;
+        Value::Field(id, subject, number) => {
+            let field = &definitions.cases(*id)[0].fields[*number].name;
             format!("{}.{field}", operand(subject))
         }
         Value::Call(function, given) => match (operator(definitions, function), &given[..]) {
@@ -501,7 +515,7 @@ pub fn written(definitions: &impl Definitions, value: &Value) -> String {
             },
         },
         Value::Unit => "()".to_string(),
-        Value::Holds(_) => "a fact".to_string(),
+        Value::Came(..) => "a fact".to_string(),
         _ => "_".to_string(),
     }
 }
@@ -512,9 +526,15 @@ fn listed(definitions: &impl Definitions, values: &[Value]) -> String {
 }
 
 fn operator(definitions: &impl Definitions, function: &Value) -> Option<&'static str> {
+    let operator = &primitive(definitions, function)?.operator;
+    operator.as_ref().map(|it| it.symbol)
+}
+
+/// The row of a function that the compiler supplies.
+pub fn primitive(definitions: &impl Definitions, function: &Value) -> Option<&'static Primitive> {
     match function {
         Value::Function(id) if !definitions.is_opaque(*id) => match definitions.what(*id) {
-            What::Primitive { row, .. } => PRIMITIVES[*row].operator.as_ref().map(|it| it.symbol),
+            What::Primitive { row, .. } => Some(&PRIMITIVES[*row]),
             _ => None,
         },
         _ => None,

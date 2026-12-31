@@ -1,0 +1,5 @@
+Worker := {clock: i32, end: i32};
+is_on (it: Worker) bool := 0 <= it.clock and it.clock <= it.end;
+ends (n: i32) {_: 0 <= n} i32 := n;
+left (it: Worker) {_: is_on(it)} i32 := ends(it.end);
+main () i32 := 0;

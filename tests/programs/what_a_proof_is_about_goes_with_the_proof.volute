@@ -1,0 +1,6 @@
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+small (i: i32) {_: i < 40} i32 := if (i == 36) 5 else small(i);
+# The proof that `a * a < 40` is about `a`, and with `b` in the place of `a` everywhere it is one that `b * b < 40`.
+room (a: i32, b: i32, c: i32) i32 :=
+  if (a == b and (if (a * a < 40) small(a * a) else c) < 47) below(if (b * b < 40) small(b * b) else c, 47) else 0;
+main () i32 := room(6, 6, 7);

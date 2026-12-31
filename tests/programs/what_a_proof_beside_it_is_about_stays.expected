@@ -1,0 +1,2 @@
+tests/programs/what_a_proof_beside_it_is_about_stays.volute:4:50: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `nearest(j, n) < 45`; known here: `nearest(i, n) < 45`, `i == j and i < n`; `nearest` reaches itself, and is worked out only if it is a function that calls itself only by its name, at the same types, with a field from a `match` on a parameter in that parameter's place
+build exit 1

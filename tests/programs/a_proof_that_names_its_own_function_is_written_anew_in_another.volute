@@ -1,0 +1,15 @@
+import { arc }
+List := enum { Nil, Cons {head: i32, tail: Arc(List)} };
+cons (head: i32, tail: List) List := List.Cons {head := head, tail := arc.new(tail)};
+below (i: i32, n: i32) {_: i < n} i32 := if (n - i < 100) n - i else below(i, n);
+so (it: bool) {_: it} i32 := 42;
+f (xs: List, n: i32, m: i32) i32 := match (xs) {
+  List.Nil => n;
+  List.Cons {head, tail} => if (head < 2) (if (head < 3) (if (head < 4) (
+    if (f(arc.get(tail), n, m) < 5) below(f(arc.get(tail), n, m), 5) else 0
+  ) else 0) else 0) else 0;
+};
+# To the kernel its variables stand where those of the proof in `f` do.
+g (a: i32, b: i32, t: List, c: i32, n: i32, m: i32, d: i32) i32 :=
+  if (f(t, n, m) < 5) (if (below(f(t, n, m), 5) < 9) so(f(cons(1, t), n, m) < 9) else 0) else 0;
+main () i32 := g(0, 0, List.Nil, 0, 1, 2, 0);

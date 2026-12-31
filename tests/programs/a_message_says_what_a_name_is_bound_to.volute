@@ -1,0 +1,4 @@
+at_most (i: i32, n: i32) {_: i <= n} i32 := n - i;
+min (a: i32, b: i32) i32 := if (a <= b) a else b;
+room (a: i32, b: i32) i32 := (least := min(a, b); at_most(least, a));
+main () i32 := room(1, 2);

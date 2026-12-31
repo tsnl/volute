@@ -1,0 +1,3 @@
+within (low: i32, i: i32, high: i32) {_: low <= i and i < high} i32 := high - i;
+room (i: i32, n: i32) i32 := if (i < n) (if (0 <= i) within(0, i, n) else 1) else 2;
+main () i32 := room(3, 45);

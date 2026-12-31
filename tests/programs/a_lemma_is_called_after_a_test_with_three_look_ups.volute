@@ -8,9 +8,9 @@ get (xs: List, i: i32) {_: i < length(xs)} i32 :=
   { List.Nil => 0;
     List.Cons {head, tail} => if (i < length(arc.get(tail))) get(arc.get(tail), i) else head; };
 up_to (i: i32, n: i32) {_: i <= n} i32 := n - i;
-# To take `k < length(xs)` out of the test says all of the test again, with the proof that each `get` in it has.
+# `get(xs, k)` holds the proof that `k < length(xs)`, which is found in a test where each `get` holds another.
 room (xs: List, i: i32, j: i32, k: i32, n: i32) i32 :=
   if (i < length(xs) and get(xs, i) < n and j < length(xs) and get(xs, j) < n and k < length(xs) and get(xs, k) < n)
-    (last := get(xs, k); laws.lt_le(last, n); up_to(last, n))
+    (laws.lt_le(get(xs, k), n); up_to(get(xs, k), n))
   else 0;
 main () i32 := room(cons(3, cons(5, cons(4, List.Nil))), 0, 1, 2, 45);

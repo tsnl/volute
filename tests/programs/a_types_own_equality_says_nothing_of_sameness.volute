@@ -1,0 +1,6 @@
+Clock := {hour: i32, minute: i32};
+impl eq_clock: Eq(Clock) := {eq (a, b) := a.hour == b.hour};
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+hour (a: Clock, b: Clock) i32 := if (a == b and a.hour < 24) below(b.hour, 24) else 0;
+minute (a: Clock, b: Clock) i32 := if (a == b and a.minute < 60) below(b.minute, 60) else 0;
+main () i32 := hour({hour := 3, minute := 0}, {hour := 3, minute := 5});

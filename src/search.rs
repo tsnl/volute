@@ -126,8 +126,7 @@ impl<'k, 's> Search<'k, 's> {
     }
 
     fn type_of_parameter(&self, place: usize) -> Value {
-        let parameter = self.scope.variables[place].as_ref();
-        parameter.expect("a parameter has a type").1.clone()
+        self.scope.variables[place].1.clone()
     }
 
     /// What an `impl` takes, with an unknown for each type.

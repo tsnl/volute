@@ -1,2 +1,0 @@
-tests/programs/what_a_proof_within_a_fact_says_is_worked_out_too.volute:19:48: error[unproved-fact]: `below` asks for `i < n`, which is not worked out in 10000 steps
-build exit 1

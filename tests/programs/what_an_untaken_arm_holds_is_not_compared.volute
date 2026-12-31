@@ -1,0 +1,11 @@
+import { arc }
+Nat := enum { Zero, Next {before: Arc(Nat)} };
+next (n: Nat) Nat := Nat.Next {before := arc.new(n)};
+plus (a: Nat, b: Nat) Nat := match (a) { Nat.Zero => b; Nat.Next {before} => next(plus(arc.get(before), b)); };
+double (n: Nat) Nat := plus(n, n);
+more (n: Nat) Nat := double(double(double(double(double(n)))));
+# Neither the compiler nor the kernel can work this out.
+long () Nat := more(more(more(more(next(Nat.Zero)))));
+is_ready (n: Nat) bool := match (n) { Nat.Zero => true; Nat.Next => is_ready(plus(n, n)); };
+when_ready (n: Nat) {_: is_ready(n)} i32 := 42;
+main () i32 := if (is_ready(if (true) Nat.Zero else long())) when_ready(if (true) Nat.Zero else next(long())) else 7;

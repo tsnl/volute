@@ -1,2 +1,2 @@
-tests/programs/a_goal_of_a_value_that_shares_its_parts_is_as_long_as_it_would_be_written.volute:10:48: error[unproved-fact]: `once` asks for `seen(xs, it)`, which is not worked out in 10000 steps
+tests/programs/a_goal_of_a_value_that_shares_its_parts_is_as_long_as_it_would_be_written.volute:10:48: error[unproved-fact]: `once` asks for `seen(xs, it)`, and nothing proves `seen(xs, many(many(many(both(both(Tree.Leaf))))))`; known here: `other`; some of it is not worked out in 10000 steps
 build exit 1

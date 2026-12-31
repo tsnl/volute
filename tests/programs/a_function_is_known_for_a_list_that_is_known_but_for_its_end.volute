@@ -1,0 +1,11 @@
+import { arc }
+
+List := enum { Nil, Cons {head: i32, tail: Arc(List)} };
+cons (head: i32, tail: List) List := List.Cons {head := head, tail := arc.new(tail)};
+is_sorted (xs: List, least: i32) bool :=
+  match (xs) { List.Nil => true; List.Cons {head, tail} => least <= head and is_sorted(arc.get(tail), head); };
+append (xs: List, ys: List) List :=
+  match (xs) { List.Nil => ys; List.Cons {head, tail} => cons(head, append(arc.get(tail), ys)); };
+first (xs: List) {_: is_sorted(xs, 0)} i32 := match (xs) { List.Nil => 0; List.Cons {head} => head; };
+room (xs: List) i32 := if (is_sorted(xs, 7)) first(append(cons(3, cons(7, List.Nil)), xs)) else 0;
+main () i32 := 36 + room(List.Nil) + room(cons(8, List.Nil)) + room(cons(6, List.Nil));

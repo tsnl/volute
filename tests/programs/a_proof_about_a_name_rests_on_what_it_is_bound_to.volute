@@ -1,0 +1,3 @@
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+room (n: i32) i32 := if ((v: i32 := 0; (if (v <= below(v, 7)) 3 else below(3, below(v, 7)))) < 0) below(3, 3) else 0;
+main () i32 := 0;

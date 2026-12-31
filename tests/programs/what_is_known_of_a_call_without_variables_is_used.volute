@@ -1,0 +1,5 @@
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+count (n: i32, so_far: i32) i32 := if (n == 0) so_far else count(n - 1, so_far + 1);
+# Nothing but the test says what `count(5, 0)` gives, though nothing in it is unknown.
+room () i32 := if (count(5, 0) == 5) below(count(5, 0) + 1, 48) else 0;
+main () i32 := room();

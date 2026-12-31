@@ -2,8 +2,6 @@
 //! ends if every call of itself is on a part of what it was given (Giménez, "Codifying guarded definitions with recursive
 //! schemes", 1995).
 
-use std::mem;
-
 use crate::core::{Definitions, Id, Term, What};
 use crate::eval::{bound_in_arm, unboxed};
 
@@ -11,10 +9,10 @@ use crate::eval::{bound_in_arm, unboxed};
 // Public API
 //
 
-/// The parameter in whose place every call of itself has a part of it: a field that a `match` on the parameter binds,
-/// where the function returns what the `match` gives. Of several it is the one that is matched so first. The types that
-/// the function takes stay the same, and all else may change. Nothing is said of a function that reaches itself through
-/// others, which are in its `group` too.
+/// The parameter in whose place every call of itself has a part of it: a field that a `match` on the parameter binds. Of
+/// several it is the one that the function waits for, which is matched outermost. The types that the function takes stay
+/// the same, and all else may change. Nothing is said of a function that reaches itself through others, which are in its
+/// `group` too.
 pub fn on_a_part(definitions: &impl Definitions, group: &[Id]) -> Option<usize> {
     let [id] = group else { return None };
     let What::Value {
@@ -30,9 +28,8 @@ pub fn on_a_part(definitions: &impl Definitions, group: &[Id]) -> Option<usize> 
         calls: Vec::new(),
         matched: Vec::new(),
         scope: (0..taken.len()).map(Is::Parameter).collect(),
-        is_returned: true,
     };
-    uses.visit_in_place(body);
+    uses.visit(body);
     let each_has = |place, is| uses.calls.iter().all(|given: &Vec<Is>| given[place] == is);
     let is_kept = |place| taken[place] != Term::Type || each_has(place, Is::Parameter(place));
     let mut parameters = uses.matched.iter().copied();
@@ -48,12 +45,10 @@ struct Uses<'d, D> {
     itself: Term,
     /// What each call of itself is given.
     calls: Vec<Vec<Is>>,
-    /// The parameters that a returned `match` is on, in this order: the body waits for the first.
+    /// The parameters that a `match` is on, the outermost first.
     matched: Vec<usize>,
     /// The innermost is last.
     scope: Vec<Is>,
-    /// Whether what is visited is what the function returns, and not only something on the way to that.
-    is_returned: bool,
 }
 
 /// What a value is to the parameter at a place.
@@ -65,16 +60,9 @@ enum Is {
 }
 
 impl<D: Definitions> Uses<'_, D> {
-    /// A term on the way to what the one around it gives: an argument, a test.
+    /// What the function gives comes before what is on the way to that. Proofs are left out, since they only repeat calls
+    /// that the body makes, or that it states something of.
     fn visit(&mut self, term: &Term) {
-        let is_returned = mem::take(&mut self.is_returned);
-        self.visit_in_place(term);
-        self.is_returned = is_returned;
-    }
-
-    /// A term that gives what the one around it gives: what follows a binding, or an arm. Proofs are left out, since they
-    /// only repeat calls that the body makes, or that it states something of.
-    fn visit_in_place(&mut self, term: &Term) {
         match unboxed(self.definitions, term) {
             Term::Call(function, given) => {
                 self.visit(function);
@@ -87,9 +75,9 @@ impl<D: Definitions> Uses<'_, D> {
             Term::Make(_, _, fields) => fields.iter().for_each(|it| self.visit(it)),
             Term::Field(_, part, _) | Term::Fact(part, _) => self.visit(part),
             Term::Let { ty, value, body } => {
-                self.visit(ty);
-                self.visit(value);
                 self.visit_under(1, self.is(value), body);
+                self.visit(value);
+                self.visit(ty);
             }
             Term::Match {
                 subject,
@@ -98,10 +86,9 @@ impl<D: Definitions> Uses<'_, D> {
                 rest,
                 ..
             } => {
-                self.visit(subject);
                 let is_bool = matches!(**of, Term::Builtin(_));
                 let bound = match self.is(subject) {
-                    Is::Parameter(place) if self.is_returned && !is_bool => {
+                    Is::Parameter(place) if !is_bool => {
                         self.matched.push(place);
                         Is::PartOf(place)
                     }
@@ -111,7 +98,8 @@ impl<D: Definitions> Uses<'_, D> {
                     let count = bound_in_arm(self.definitions, of, case);
                     arm.iter().for_each(|it| self.visit_under(count, bound, it));
                 }
-                rest.iter().for_each(|it| self.visit_in_place(it));
+                rest.iter().for_each(|it| self.visit(it));
+                self.visit(subject);
             }
             _ => {}
         }
@@ -120,7 +108,7 @@ impl<D: Definitions> Uses<'_, D> {
     fn visit_under(&mut self, count: usize, is: Is, body: &Term) {
         let outside = self.scope.len();
         self.scope.resize(outside + count, is);
-        self.visit_in_place(body);
+        self.visit(body);
         self.scope.truncate(outside);
     }
 

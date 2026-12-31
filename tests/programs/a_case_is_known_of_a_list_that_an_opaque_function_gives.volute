@@ -1,0 +1,11 @@
+import { arc }
+List := enum { Nil, Cons {head: i32, tail: Arc(List)} };
+cons (head: i32, tail: List) List := List.Cons {head := head, tail := arc.new(tail)};
+length (xs: List) i32 := match (xs) { List.Nil => 0; List.Cons {tail} => 1 + length(arc.get(tail)); };
+# It counts, so nothing is known of what it gives.
+range (start: i32, end: i32) List := if (start < end) cons(start, range(start + 1, end)) else List.Nil;
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+# Nothing here names a variable, and yet there is something to wait for.
+longer (n: i32) i32 := if (1 + length(range(0, 5)) < n) below(length(cons(9, range(0, 5))), n) else 0;
+shorter (n: i32) i32 := if (length(cons(9, range(0, 5))) < n) below(1 + length(range(0, 5)), n) else 0;
+main () i32 := longer(27) + shorter(27);

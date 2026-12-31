@@ -17,6 +17,7 @@ pub type TermNumber = u64;
 /// Writes declarations as the lines that follow others.
 pub struct Export {
     numbers: HashMap<String, u64>,
+    names: HashMap<String, u64>,
     next: HashMap<&'static str, u64>,
     height: u64,
     pub lines: String,
@@ -26,6 +27,7 @@ impl Export {
     pub fn after(lines: &str) -> Export {
         let mut export = Export {
             numbers: HashMap::new(),
+            names: HashMap::new(),
             next: HashMap::new(),
             height: 0,
             lines: String::new(),
@@ -68,8 +70,8 @@ impl Export {
 // compares. After it comes for each type the recursor for it alone
 //
 
-/// Of the recursor for one type alone, where `name` is that of the type. The kernel's own is `rec` there.
-pub fn recursor_name(name: &str) -> String {
+/// What is made beside a binding: the recursor for a type alone, what is behind a lock, or a body that may not end.
+pub fn name_beside(name: &str) -> String {
     format!("{name}.1")
 }
 
@@ -93,7 +95,7 @@ impl Export {
         self.write(json!({"inductive": {"ctors": cases, "recs": recursors, "types": types}}));
         for (data, made) in group.iter().zip(&made.alone) {
             let [ty, value] = [&made.ty, &made.value].map(|term| self.tree(term));
-            self.define(&recursor_name(&data.name), ty, value);
+            self.define(&name_beside(&data.name), ty, value);
         }
     }
 
@@ -168,8 +170,6 @@ pub enum Binder {
     Takes(Kind, TermNumber),
     /// The variable is this value.
     Let(TermNumber, TermNumber),
-    /// The variable is what a function takes that is given this value at once. In the function only its type is known.
-    Given(TermNumber, TermNumber),
 }
 
 /// `lam` or `forallE`.
@@ -181,7 +181,7 @@ const ANONYMOUS: u64 = 0;
 impl Export {
     /// The variable of the binder that is this many further out than the innermost.
     pub fn variable(&mut self, index: usize) -> TermNumber {
-        self.term(json!({"bvar": index}))
+        self.number(TERM, format!(r#"{{"bvar":{index}}}"#))
     }
 
     /// The field of this number, of a value of the struct of this name.
@@ -198,7 +198,8 @@ impl Export {
 
     pub fn call(&mut self, function: TermNumber, arguments: &[TermNumber]) -> TermNumber {
         arguments.iter().fold(function, |function, argument| {
-            self.term(json!({"app": {"fn": function, "arg": argument}}))
+            let node = format!(r#"{{"app":{{"arg":{argument},"fn":{function}}}}}"#);
+            self.number(TERM, node)
         })
     }
 
@@ -206,7 +207,10 @@ impl Export {
     pub fn constant(&mut self, name: &str, levels: &[Level]) -> TermNumber {
         let levels: Vec<u64> = levels.iter().map(|level| self.level(*level)).collect();
         let name = self.name(name);
-        self.term(json!({"const": {"name": name, "us": levels}}))
+        // The nodes that there are most of are written without `json`.
+        let levels = json!(levels);
+        let node = format!(r#"{{"const":{{"name":{name},"us":{levels}}}}}"#);
+        self.number(TERM, node)
     }
 
     pub fn bind(&mut self, binder: Binder, body: TermNumber) -> TermNumber {
@@ -217,10 +221,6 @@ impl Export {
             Binder::Let(ty, value) => self.term(json!({"letE": {
                 "body": body, "name": ANONYMOUS, "nondep": false, "type": ty, "value": value,
             }})),
-            Binder::Given(ty, value) => {
-                let function = self.bind(Binder::Takes("lam", ty), body);
-                self.call(function, &[value])
-            }
         }
     }
 
@@ -266,37 +266,43 @@ const TERM: &str = "ie";
 
 impl Export {
     fn name(&mut self, name: &str) -> u64 {
-        name.split('.').fold(0, |prefix, part| {
+        if let Some(number) = self.names.get(name) {
+            return *number;
+        }
+        let number = name.split('.').fold(0, |prefix, part| {
             let node = match part.parse::<u64>() {
                 Ok(number) => json!({"num": {"i": number, "pre": prefix}}),
                 Err(_) => json!({"str": {"pre": prefix, "str": part}}),
             };
-            self.number(NAME, node)
-        })
+            self.number(NAME, node.to_string())
+        });
+        self.names.insert(name.to_string(), number);
+        number
     }
 
     fn level(&mut self, level: Level) -> u64 {
         let node = match level {
             Level::Zero => return 0,
             Level::One => json!({"succ": 0}),
+            Level::Two => json!({"succ": self.level(Level::One)}),
             Level::Parameter => json!({"param": self.name(LEVEL_PARAMETER)}),
         };
-        self.number(LEVEL, node)
+        self.number(LEVEL, node.to_string())
     }
 
     fn term(&mut self, node: Value) -> TermNumber {
-        self.number(TERM, node)
+        self.number(TERM, node.to_string())
     }
 
     /// nanoda ends the process when a node is written twice, so a node keeps the number it was first given.
-    fn number(&mut self, table: &'static str, mut node: Value) -> u64 {
-        if let Some(number) = self.numbers.get(&node.to_string()) {
+    fn number(&mut self, table: &'static str, node: String) -> u64 {
+        if let Some(number) = self.numbers.get(&node) {
             return *number;
         }
         let number = self.next[table];
-        node[table] = json!(number);
-        self.write(node.clone());
-        self.remember(node);
+        self.lines += &format!("{{\"{table}\":{number},{}\n", &node[1..]);
+        self.numbers.insert(node, number);
+        self.next.insert(table, number + 1);
         number
     }
 

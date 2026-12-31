@@ -1,0 +1,8 @@
+import { arc }
+List := enum { Nil, Cons {head: i32, tail: Arc(List)} };
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+walk (xs: List, i: i32, n: i32) {_: i < n, _: 2 < i} i32 :=
+  match (xs) { List.Nil => below(i, n) + below(2, i); List.Cons {tail} => walk(arc.get(tail), i, n); };
+room (xs: List, i: i32, n: i32) i32 :=
+  if (i < n and 2 < i and walk(xs, i, n) < 9) below(walk(List.Cons {head := 1, tail := arc.new(xs)}, i, n), 9) else 0;
+main () i32 := room(List.Nil, 3, 4);

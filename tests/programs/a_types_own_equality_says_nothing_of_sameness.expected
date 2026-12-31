@@ -1,0 +1,2 @@
+tests/programs/a_types_own_equality_says_nothing_of_sameness.volute:5:66: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `b.minute < 60`; known here: `a.hour == b.hour and a.minute < 60`
+build exit 1

@@ -1,9 +1,12 @@
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 use tree_sitter::Node;
 
 use crate::core::{BUILTIN_TYPES, Builtin, Definition, Definitions, Id, Term, What};
-use crate::eval::{bound, evaluate, fields as field_types, read_back_each, written};
+use crate::eval::{
+    Extent, bound, evaluate, fields as field_types, read_back_each, work_out, written,
+};
 use crate::modules::{GIVEN, PRELUDE, imports};
 use crate::report::Diagnostic;
 use crate::scope::Scope;
@@ -485,7 +488,7 @@ impl<'s> Known<'s> {
             Value::Fn(taken, result) => {
                 let outside = scope.variables.len();
                 let types = read_back_each(taken, outside);
-                let taken = taken.iter().map(|ty| Some(("_", ty.clone())));
+                let taken = taken.iter().map(|ty| ("_", ty.clone()));
                 scope.variables.extend(taken);
                 let result = self.witness(result, scope, inside);
                 scope.variables.truncate(outside);
@@ -494,6 +497,55 @@ impl<'s> Known<'s> {
             Value::Variable(..) | Value::Fact => None,
             _ => unreachable!("no function gives this"),
         }
+    }
+
+    /// Whether a fact that the function asks for names this parameter. Until the function is complete it may call itself only on
+    /// a part, so then nothing takes the place of what it is given.
+    pub fn is_in_a_fact(&self, function: Id, number: usize) -> bool {
+        let names = |(place, (_, ty)): (usize, &(Parameter, Term))| {
+            let Term::Fact(test, _) = ty else {
+                return false;
+            };
+            let variable = |index| Value::Variable(place - 1 - index, "".into());
+            let is_it = |it: &Value| matches!(it, Value::Variable(place, _) if *place == number);
+            let taken = Cell::new(0);
+            let test = work_out(self, Extent::AsWritten, &taken, |by| {
+                by.value(test, &variable)
+            });
+            test.is_none_or(|test| test.any(&is_it))
+        };
+        let signature = self.signature(function).unwrap();
+        self.is_open(function) || signature.parameters.iter().enumerate().any(names)
+    }
+
+    /// The type of a value, where `variable` says that of each variable. What an arm binds has none here, nor has a type of
+    /// types or a proof.
+    pub fn type_of(&self, value: &Value, variable: &dyn Fn(usize) -> Value) -> Option<Value> {
+        Some(match value {
+            Value::Unknown(_) => Value::Type,
+            Value::Variable(place, _) => variable(*place),
+            Value::Number(_, ty) => Value::Builtin(*ty),
+            Value::Bool(_) => Value::Builtin(Builtin::Bool),
+            Value::Text(_) => Value::Builtin(Builtin::Text),
+            Value::Unit => Value::Builtin(Builtin::Unit),
+            Value::Make(of, ..) => (**of).clone(),
+            Value::Match { result, .. } => (**result).clone(),
+            Value::Field(_, of, number) => {
+                let of = self.type_of(of, variable)?;
+                field_types(self, self.unboxed(&of), 0).swap_remove(*number)
+            }
+            Value::Call(function, given) => match &**function {
+                Value::Function(id) => {
+                    let result = &self.signature(*id).unwrap().result;
+                    evaluate(self, result, &bound(given))
+                }
+                function => match self.type_of(function, variable)? {
+                    Value::Fn(_, result) => *result,
+                    _ => unreachable!("only a function is called"),
+                },
+            },
+            _ => return None,
+        })
     }
 
     fn unboxed<'v>(&self, ty: &'v Value) -> &'v Value {
@@ -513,7 +565,7 @@ impl<'s> Known<'s> {
         let (written, expected) = (self.source.text_of(node), written(self, expected_type));
         let message = match *expected_type {
             Value::Type => format!("`{written}` is not a type"),
-            Value::Holds(_) => format!("`{written}` shows no fact, and one is to be shown here"),
+            Value::Came(..) => format!("`{written}` shows no fact, and one is to be shown here"),
             Value::Unknown(_) => format!("`{written}` is not of a type that fits here"),
             _ => format!("`{written}` is not of type `{expected}`"),
         };
@@ -554,6 +606,21 @@ impl<'s> Known<'s> {
         let fact = source.text_of(fact.ty);
         let message = format!("`{name}` asks for `{fact}`, {why}");
         self.source.report("unproved-fact", node, message)
+    }
+
+    /// Why a goal that looks plain is not worked out.
+    pub fn note_on(&self, goal: &Value) -> String {
+        let is_opaque = |it: &Value| matches!(it, Value::Function(id) if self.is_opaque(*id));
+        let Some(Value::Function(id)) = goal.find(&is_opaque) else {
+            return String::new();
+        };
+        let name = self.name_of(*id);
+        match self.is_open(*id) {
+            true => format!("; `{name}` is not worked out before its definition is complete"),
+            false => format!(
+                "; `{name}` reaches itself, and is worked out only if it is a function that calls itself only by its name, at the same types, with a field from a `match` on a parameter in that parameter's place"
+            ),
+        }
     }
 
     pub fn unshown(&self, node: Node, why: &str) -> Diagnostic {
