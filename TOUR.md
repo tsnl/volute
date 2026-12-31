@@ -81,7 +81,7 @@ given.
 
 [src/primitives.rs](src/primitives.rs) is the table of what no program can define. Each row says one operation three
 times: as a constant of the kernel's, as instructions, and as what `evaluate` makes of two numbers. The two rows that
-make a box and read one have no third form: to `evaluate` a box is what it holds. Four more are theorems, for which
+make a box and read one have no third form: to `evaluate` a box is what it holds. Six more are theorems, for which
 there is nothing to run. Only [prelude.volute](prelude.volute) and the library name a row, in an `extern` from
 `"volute"`, which also says its type.
 
@@ -205,24 +205,39 @@ A form that the compiler does not handle yet is the diagnostic `not-yet`.
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 room (i: i32, n: i32) i32 := if (i >= n) 0 else below(i, n);
 last (i: i32, j: i32, n: i32) i32 := if (i == j and i < n) below(j, n) else 0;
+chain (a: T, b: T, c: T) {T: Type, _: a = b, _: b = c} (a = c) := ();
 ```
 
-`below` asks for a *fact*: that `i < n`. A `bool` that stands for a type is the statement that it is `true`. So a
-statement is a type, and what has that type is a proof of it. A statement that is false is a type without values. This
-is called propositions as types (Howard, "The formulae-as-types notion of construction", written in 1969 and printed in
-1980), and it is why a checker of types can check proofs. So a function that asks for a fact has one more parameter, and
-no call of `below` is made without a proof that `i < n`. When the program runs nothing is left of it.
+`below` asks for a *fact*: that `i < n`. A statement is a type, and what has that type is a proof of it. A statement
+that is false is a type without values. This is called propositions as types (Howard, "The formulae-as-types notion of
+construction", written in 1969 and printed in 1980), and it is why a checker of types can check proofs. So a function
+that asks for a fact has one more parameter, and no call of `below` is made without a proof that `i < n`. When the
+program runs nothing is left of it.
 
-No one writes the proof. The compiler looks for it in what is known at the call: the facts that the calling function
-asks for itself, how each test came out that the call is in an arm of, and what each name is bound to. With these it
-puts equals for equals.
+There is one kind of statement: `a = b`, that two values of a type are one (Martin-Löf's *identity type*, "An
+intuitionistic theory of types: predicative part", 1975). A `bool` that stands for a type says that it is `true`, so
+`i < n` is short for `(i < n) = true`. Three signs look alike:
+
+| | | |
+|---|---|---|
+| `x := e` | defines | `x` is a name for `e` from here on |
+| `a == b` | tests | a `bool` that the program works out. What it means is up to the type's `Eq` |
+| `a = b` | states | the two are one value, so either may be put for the other. A type, and no value itself |
+
+`chain` says what no `bool` could. It is about values of any type, also of one without an `==`. And the `==` of a
+program's own type compares as it likes: it may call two clocks equal that differ in the minute. So only for `i32` and
+`bool` does `a == b` give `a = b`.
+
+No one writes the proof. The `()` of `chain` is an empty block. The compiler looks for the proof in what is known at the
+call: the facts that the calling function asks for itself, how each test came out that the call is in an arm of, and
+what each name is bound to. With these it puts equals for equals.
 
 Take `last`, where `below` asks for `j < n`, and nothing says that. [src/same.rs](src/same.rs) keeps each value that is
 spoken of, and each value in it, as a *node*. The nodes that are known to be the same are a *class*, and the plainest of
 them speaks for it: a made value, as a number or `true` is, or else the shortest. At first each node is a class by
 itself. Then:
 
-1. The test came out `true`. So `i == j and i < n` joins the class of `true`.
+1. What is known is that the test is `true`. So `i == j and i < n` joins the class of `true`.
 2. If an `and` is `true`, so is its left side, and the `and` is its right side. So `i == j` joins them, and `i < n`.
 3. If `i == j` is `true`, `i` is `j`. Their classes become one, and `j` speaks for it.
 4. *A node is what it comes to where each part is what speaks for its class.* With `j` for `i`, `i < n` comes to
@@ -241,10 +256,11 @@ of four reasons:
 - **A case.** A call of such a function that names something unknown is what the body gives for the case that is known:
   `length(cons(0, xs))` is `1 + length(xs)`, and there it stays.
 - **A rule** about one function, in `use_what_is_known`. `!a` is the other of what `a` is. `a == b` is `true` if the two
-  numbers are the same, and the other way around. `a < a` is `false`, and `n <= i` says of `i < n` that it is not so,
-  which is the proof in `room`. An `if` is the arm that its test gives, once that is known, and what its arms are if
-  they are the same. And where `true` and `false` come to be one, or 3 and 4, what is known cannot all be so. No run
-  comes to such a place, as to the arm of `if (false and i < n)`, and there anything has a proof.
+  numbers are the same, and the other way around, and it is what `b == a` is. `a < a` is `false`, and `n <= i` says of
+  `i < n` that it is not so, which is the proof in `room`. An `if` is the arm that its test gives, once that is known,
+  and what its arms are if they are the same. Two made values that are one have the same fields: `some(x) = some(y)`
+  gives `x = y`. And where two cases come to be one, or 3 and 4, or `true` and `false`, what is known cannot all be so.
+  No run comes to such a place, as to the arm of `if (false and i < n)`, and there anything has a proof.
 
 This ends: a node is looked at once for each choice of what speaks for its parts, each join leaves one class less, and
 there is a limit to the steps of one evaluation (`STEPS`) and of all together. The proof is written along the way
@@ -264,11 +280,12 @@ are kept that the last one rests on, for `j < n` these:
 
 So a proof is a small theorem of its own, about any `i`, `j` and `n`, and at the call it is given those that are there.
 Search knows nothing else. It has no arithmetic: `i + 1 < n` is not found where `1 + i < n` is known, nor `a < c` where
-`a < b` and `b < c` are. The `==` of a program's own type says nothing of what is the same, since its `impl` compares as
-it likes. And where a call took a proof, as `below(i, n)` did, nothing takes the place of `i` alone, or the proof would
-not fit. So of `final(append(xs, ys))`, where `final` calls itself and asks for a list that is not empty, search does
-not see what the `append` comes to. What search does not find, a program can test with an `if`, or prove by lemmas. Or
-else the call is the error `unproved-fact`, which says what was asked for, what that comes to, and what is known.
+`a < b` and `b < c` are. It does not know yet that a struct is made of its fields, so `swap(swap(p)) = p` is found only
+of a `p` that is written out, nor that two texts differ. And where a call took a proof, as `below(i, n)` did, nothing
+takes the place of `i` alone, or the proof would not fit. So of `final(append(xs, ys))`, where `final` calls itself and
+asks for a list that is not empty, search does not see what the `append` comes to. What search does not find, a program
+can test with an `if`, or prove by lemmas. Or else the call is the error `unproved-fact`, which says what was asked for,
+what that comes to, and what is known.
 
 ```volute
 import { laws }
@@ -285,13 +302,15 @@ one that is never run: a call of it makes known what it says, from there to the 
 calls lemmas in the same way: Leino, "Automating induction with an SMT solver", 2012.)
 
 Its body shows why, and is made of what every body is made of: calls of other lemmas, facts in between as in
-`small: (a < b) := ();`, and an `if`, which shows the whole in each of its arms. `()` stands for "the rest follows". If
+`_: (a < b) := ();`, and an `if`, which shows the whole in each of its arms. `()` stands for "the rest follows". If
 `min(a, b)` is `if (a < b) a else b`, then `min(a, b) <= a` has the proof `if (a < b) () else ()`. So a proof is never
 used by its name: a program says which facts to use, and search finds the proof in them. So may any function in front of
 a call that needs a fact, but it has to say what an `if` or an inner block is to show.
 
-No program can look into an `i32`. So the order of numbers is from the base, of which
-[library/laws.volute](library/laws.volute) names four theorems. A `match` proves nothing yet. Nor does a lemma that
+No program can look into an `i32`. So [library/laws.volute](library/laws.volute) begins with six theorems of the base,
+three about the order of numbers and three about `+`, and proves others from them. Of the two above, `i + 1 < n` is
+found once `laws.add_comm(i, 1)` is called, which says that `i + 1 = 1 + i`, and `a < c` once `laws.lt_lt_lt(a, b, c)`
+is. A `match` proves nothing yet, so what takes a proof for each case of an enum has to wait. Nor does a lemma that
 calls itself, which is the error `may-be-empty`: for a function that is not known to end the kernel is shown one of the
 same type that does (stop 7), and here that one would be a proof.
 
@@ -618,8 +637,10 @@ and one box that two lists share in
 For facts, begin with
 [the_else_arm_knows_the_test_failed](tests/programs/the_else_arm_knows_the_test_failed.volute),
 [equals_are_put_for_equals_both_ways](tests/programs/equals_are_put_for_equals_both_ways.volute) and
-[an_unproved_fact_prints_its_goal_and_scope](tests/programs/an_unproved_fact_prints_its_goal_and_scope.volute), and for
-lemmas with [a_lemma_gives_its_callers_a_fact](tests/programs/a_lemma_gives_its_callers_a_fact.volute) and
+[an_unproved_fact_prints_its_goal_and_scope](tests/programs/an_unproved_fact_prints_its_goal_and_scope.volute), for
+`a = b` with [equals_are_put_for_equals_at_any_type](tests/programs/equals_are_put_for_equals_at_any_type.volute) and
+[addition_has_its_laws](tests/programs/addition_has_its_laws.volute), and for lemmas with
+[a_lemma_gives_its_callers_a_fact](tests/programs/a_lemma_gives_its_callers_a_fact.volute) and
 [each_arm_of_a_lemma_shows_what_the_whole_says](tests/programs/each_arm_of_a_lemma_shows_what_the_whole_says.volute).
 A fact about a list is in [a_list_is_known_to_be_sorted](tests/programs/a_list_is_known_to_be_sorted.volute), and the
 edge of what is known in [a_part_of_a_part_is_not_a_part](tests/programs/a_part_of_a_part_is_not_a_part.volute).

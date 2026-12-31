@@ -1,0 +1,2 @@
+tests/programs/types_are_not_stated_to_be_the_same.volute:1:36: error[type-mismatch]: `T` is no value, and one is to stand here
+build exit 1

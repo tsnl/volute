@@ -74,7 +74,7 @@ impl<'k, 's> Search<'k, 's> {
         for (place, (_, ty)) in signature.parameters.iter().enumerate() {
             arguments.push(match (&types[place], ty) {
                 (Some(ty), _) => self.scope.read_back(ty),
-                (None, Term::Fact(..)) => ty.clone(),
+                (None, Term::Same(_)) => ty.clone(),
                 (None, ty) => {
                     let ty = evaluate(self.known, ty, &bound_types(&types[..place]));
                     self.instance(&ty)?

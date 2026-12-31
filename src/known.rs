@@ -357,6 +357,10 @@ impl Definitions for Known<'_> {
         self.name_of(id)
     }
 
+    fn round(&self, id: Id, _: usize) -> Vec<usize> {
+        self.signature(id).unwrap().round()
+    }
+
     fn what(&self, id: Id) -> &What {
         let definition = self.definitions[id.0].as_ref();
         &definition.expect("it is elaborated when it is named").what
@@ -503,16 +507,16 @@ impl<'s> Known<'s> {
     /// a part, so then nothing takes the place of what it is given.
     pub fn is_in_a_fact(&self, function: Id, number: usize) -> bool {
         let names = |(place, (_, ty)): (usize, &(Parameter, Term))| {
-            let Term::Fact(test, _) = ty else {
+            if !matches!(ty, Term::Same(_)) {
                 return false;
-            };
+            }
             let variable = |index| Value::Variable(place - 1 - index, "".into());
             let is_it = |it: &Value| matches!(it, Value::Variable(place, _) if *place == number);
             let taken = Cell::new(0);
-            let test = work_out(self, Extent::AsWritten, &taken, |by| {
-                by.value(test, &variable)
+            let fact = work_out(self, Extent::AsWritten, &taken, |by| {
+                by.value(ty, &variable)
             });
-            test.is_none_or(|test| test.any(&is_it))
+            fact.is_none_or(|fact| fact.any(&is_it))
         };
         let signature = self.signature(function).unwrap();
         self.is_open(function) || signature.parameters.iter().enumerate().any(names)
@@ -565,11 +569,19 @@ impl<'s> Known<'s> {
         let (written, expected) = (self.source.text_of(node), written(self, expected_type));
         let message = match *expected_type {
             Value::Type => format!("`{written}` is not a type"),
-            Value::Came(..) => format!("`{written}` shows no fact, and one is to be shown here"),
-            Value::Unknown(_) => format!("`{written}` is not of a type that fits here"),
+            Value::Same(_) => format!("`{written}` shows no fact, and one is to be shown here"),
+            Value::Unknown(_) => format!("`{written}` is no value, and one is to stand here"),
             _ => format!("`{written}` is not of type `{expected}`"),
         };
         self.source.report("type-mismatch", node, message)
+    }
+
+    pub fn no_test(&self, statement: Node) -> Diagnostic {
+        let message = format!(
+            "`{}` states that two values are one, and is no value itself: `==` tests it, and `:=` names a value",
+            self.source.text_of(statement)
+        );
+        self.source.report("type-mismatch", statement, message)
     }
 
     /// No value of the running program has a function in it yet.
@@ -609,9 +621,9 @@ impl<'s> Known<'s> {
     }
 
     /// Why a goal that looks plain is not worked out.
-    pub fn note_on(&self, goal: &Value) -> String {
+    pub fn note_on(&self, goal: &[Value]) -> String {
         let is_opaque = |it: &Value| matches!(it, Value::Function(id) if self.is_opaque(*id));
-        let Some(Value::Function(id)) = goal.find(&is_opaque) else {
+        let Some(Value::Function(id)) = goal.iter().find_map(|it| it.find(&is_opaque)) else {
             return String::new();
         };
         let name = self.name_of(*id);

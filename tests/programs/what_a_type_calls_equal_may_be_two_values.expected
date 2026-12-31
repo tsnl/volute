@@ -1,0 +1,2 @@
+tests/programs/what_a_type_calls_equal_may_be_two_values.volute:4:52: error[unproved-fact]: a fact is to be shown, and nothing proves `a = b`; known here: `a.hour == b.hour`
+build exit 1

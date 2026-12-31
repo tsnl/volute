@@ -20,6 +20,11 @@ pub trait Definitions {
     /// As messages write it.
     fn name(&self, id: Id) -> String;
 
+    /// Where the arguments that a call writes are among all that the function is given, in the order written.
+    fn round(&self, _: Id, count: usize) -> Vec<usize> {
+        (0..count).collect()
+    }
+
     fn what(&self, id: Id) -> &What;
 
     fn cases(&self, id: Id) -> &[Case] {
@@ -164,8 +169,8 @@ pub enum Term {
     Text(String),
     /// The value of `unit`.
     Unit,
-    /// The statement that a `bool` is `true`, or `false`. It is the type of its proofs, which are erased.
-    Fact(Box<Term>, bool),
+    /// The statement that two values of a type are one: the type, and the two. It is the type of its proofs, which are erased.
+    Same(Box<[Term; 3]>),
     Proof(Proof<Term>),
     /// The type of a function: the type of each parameter, under those before it, and its result's, under all of them.
     /// A type or an instance is known while compiling, and the function is copied for each.
@@ -233,7 +238,7 @@ impl<T> Hash for Proof<T> {
     fn hash<H: Hasher>(&self, _: &mut H) {}
 }
 
-/// That a test comes out some way, for any values of these types of which these facts hold. It names nothing of the place
+/// That two values are one, for any values of these types of which these facts hold. It names nothing of the place
 /// that it was found for.
 pub struct Theorem {
     /// The types and the facts, each under a variable for each of those before it.
@@ -277,11 +282,17 @@ impl<T> Line<T> {
 }
 
 impl Term {
+    /// The statement that a test comes out so.
+    pub fn came(test: Term, outcome: bool) -> Term {
+        let ty = Term::Builtin(Builtin::Bool);
+        Term::Same(Box::new([ty, test, Term::Bool(outcome)]))
+    }
+
     /// Whether this type is a fact, or that of a function that gives one.
     pub fn is_of_a_lemma(&self) -> bool {
         match self {
             Term::Fn(_, result) => result.is_of_a_lemma(),
-            ty => matches!(ty, Term::Fact(..)),
+            ty => matches!(ty, Term::Same(_)),
         }
     }
 

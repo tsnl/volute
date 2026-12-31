@@ -97,7 +97,7 @@ impl<'s> Elaborator<'s> {
             self.scope.offered.push(self.scope.variables.len());
         }
         self.scope.variables.push((parameter.name, ty));
-        if let Term::Fact(..) = stated {
+        if let Term::Same(_) = stated {
             self.scope.learn(stated.clone());
         }
     }
@@ -211,7 +211,7 @@ impl<'s> Elaborator<'s> {
                 (Some(ty), _) => self.scope.read_back(ty),
                 (None, Pack::Round(number)) => given(self, number)?,
                 (None, Pack::Handlers) => self.scope.nearest(|ty| *ty == io).unwrap().term,
-                (None, Pack::Inferred) if matches!(ty, Term::Fact(..)) => {
+                (None, Pack::Inferred) if matches!(ty, Term::Same(_)) => {
                     self.proof(node, id, &arguments)?
                 }
                 (None, Pack::Inferred) => {
@@ -243,7 +243,7 @@ impl<'s> Elaborator<'s> {
         let mut arguments = Vec::new();
         for argument in given {
             arguments.push(match argument {
-                Term::Fact(..) => self.proof(node, function.global(), &arguments)?,
+                Term::Same(_) => self.proof(node, function.global(), &arguments)?,
                 argument => self.with_proofs(node, argument)?,
             });
         }
@@ -295,10 +295,14 @@ impl<'s> Elaborator<'s> {
 impl<'s> Elaborator<'s> {
     /// The value of a type that stands here. A fact stays as it is written: only `prove` works one out.
     pub fn stated(&self, node: Node<'s>, ty: &Term) -> Result<Value, Diagnostic> {
-        if !matches!(ty, Term::Fact(..)) {
-            return Ok(self.value_of(ty));
+        match ty {
+            Term::Same(_) => self.said(node, ty),
+            ty => Ok(self.value_of(ty)),
         }
-        let said = self.here().said(ty);
+    }
+
+    pub fn said(&self, node: Node<'s>, fact: &Term) -> Result<Value, Diagnostic> {
+        let said = self.here().said(fact);
         let too_long =
             "which is too long to write out: name the value that it is about in a step before";
         said.ok_or_else(|| self.known.unshown(node, too_long))

@@ -1,0 +1,11 @@
+import { laws }
+
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+exchanged (a: i32, b: i32, c: i32) (a + (b + c) = b + (a + c)) :=
+  (laws.add_assoc(a, b, c);
+   laws.add_comm(a, b);
+   laws.add_assoc(b, a, c));
+room (a: i32, b: i32, c: i32, n: i32) i32 :=
+  if (b + (a + c) < n) (exchanged(a, b, c); below(a + (b + c), n)) else 0;
+from_zero (a: i32, n: i32) i32 := if (a < n) (laws.zero_add(a); below(0 + a, n)) else 0;
+main () i32 := room(1, 1, 1, 24) + from_zero(3, 24);

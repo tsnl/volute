@@ -126,7 +126,7 @@ fn read_back_where(value: &Value, depth: usize, place: &dyn Fn(usize) -> usize) 
             theorem: theorem.clone(),
             arguments: each(arguments),
         }),
-        Value::Came(test, outcome) => Term::Fact(boxed(test), *outcome),
+        Value::Same(sides) => Term::Same(Box::new(sides.each_ref().map(read))),
         Value::Lambda(ty, arm) => Term::Lambda(vec![read(ty)], Box::new(under(arm))),
     }
 }
@@ -261,8 +261,10 @@ impl<D: Definitions> Evaluation<'_, D> {
                 },
                 function => self.apply(function.global(), each(given)),
             },
-            Term::Fact(..) | Term::Proof(_) if self.steps.is_none() => Value::Fact,
-            Term::Fact(test, outcome) => Value::Came(boxed(test), *outcome),
+            Term::Same(_) | Term::Proof(_) if self.steps.is_none() => Value::Fact,
+            Term::Same(sides) => Value::Same(Box::new(
+                sides.each_ref().map(|it| self.value(it, variable)),
+            )),
             Term::Proof(Proof { theorem, arguments }) => Value::Proof(Proof {
                 theorem: theorem.clone(),
                 arguments: each(arguments),
@@ -484,18 +486,11 @@ pub fn written(definitions: &impl Definitions, value: &Value) -> String {
                 format!("{} {symbol} {}", operand(one), operand(other))
             }
             _ => {
-                let is_written = |it: &&Value| {
-                    !matches!(
-                        it,
-                        Value::Type
-                            | Value::Builtin(_)
-                            | Value::Data(..)
-                            | Value::Instance(..)
-                            | Value::Fact
-                            | Value::Proof(..)
-                    )
+                let places = match **function {
+                    Value::Function(id) => definitions.round(id, given.len()),
+                    _ => (0..given.len()).collect(),
                 };
-                let given: Vec<Value> = given.iter().filter(is_written).cloned().collect();
+                let given: Vec<Value> = places.into_iter().map(|it| given[it].clone()).collect();
                 format!("{}({})", written(function), listed(definitions, &given))
             }
         },
@@ -515,7 +510,7 @@ pub fn written(definitions: &impl Definitions, value: &Value) -> String {
             },
         },
         Value::Unit => "()".to_string(),
-        Value::Came(..) => "a fact".to_string(),
+        Value::Same(_) => "a fact".to_string(),
         _ => "_".to_string(),
     }
 }

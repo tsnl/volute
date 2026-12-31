@@ -1,0 +1,5 @@
+chain (a: T, b: T, c: T) {T: Type, _: a = b, _: b = c} (a = c) := ();
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+room (i: i32, j: i32, k: i32, n: i32) i32 :=
+  if (i == j and j == k and k < n) (chain(i, j, k); below(i, n)) else 0;
+main () i32 := room(3, 3, 3, 45);

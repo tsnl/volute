@@ -1,2 +1,2 @@
-tests/programs/a_fact_is_no_value_of_a_type_parameter.volute:3:28: error[type-mismatch]: `within(1, 2)` is not of a type that fits here
+tests/programs/a_fact_is_no_value_of_a_type_parameter.volute:3:28: error[type-mismatch]: `within(1, 2)` is no value, and one is to stand here
 build exit 1

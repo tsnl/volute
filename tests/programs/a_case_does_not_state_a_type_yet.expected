@@ -1,2 +1,0 @@
-tests/programs/a_case_does_not_state_a_type_yet.volute:1:29: error[not-yet]: the compiler does not handle this `name_expr` yet
-build exit 1

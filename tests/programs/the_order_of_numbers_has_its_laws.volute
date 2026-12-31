@@ -1,0 +1,9 @@
+import { laws }
+
+four (a: i32, b: i32, c: i32, d: i32) {_: a <= b, _: b <= c, _: c < d} (a < d) :=
+  (laws.le_le_le(a, b, c); laws.le_lt_lt(a, c, d));
+between (a: i32, b: i32, c: i32) {_: a < b, _: b < c, _: c <= a + 2} (a < a + 2) :=
+  (laws.lt_lt_lt(a, b, c); laws.lt_le_lt(a, c, a + 2));
+neither (a: i32, b: i32) {_: !(a < b), _: !(b < a)} (a = b) := laws.le_le_same(a, b);
+below (i: i32, n: i32) {_: i < n} i32 := n - i;
+main () i32 := (a := 1; d := 43; four(a, 2, 3, d); between(a, 2, 3); neither(d, 43); below(a, d));

@@ -1,0 +1,2 @@
+tests/programs/a_message_says_what_both_sides_come_to.volute:3:70: error[unproved-fact]: a fact is to be shown, and nothing proves `o = some(x + 1)`, which is `Option.Some {value := x} = Option.Some {value := x + 1}` here; known here: `o = some(x)`, which is `o = Option.Some {value := x}` here
+build exit 1

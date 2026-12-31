@@ -25,8 +25,8 @@ pub enum Value {
     Unknown(usize),
     /// The type of a proof, or a proof that is not kept.
     Fact,
-    /// The type of the proofs that a test came out so, where it is said which test.
-    Came(Box<Value>, bool),
+    /// The type of the proofs that two values are one, where it is said which: their type, and the two.
+    Same(Box<[Value; 3]>),
     //
     // What only a statement has in it
     //
@@ -124,7 +124,8 @@ impl Value {
             Value::Proof(proof) => (None, None, &proof.arguments),
             Value::Make(one, _, parts) => (Some(one), None, parts),
             Value::Call(one, parts) => (Some(one), None, parts),
-            Value::Field(_, one, _) | Value::Came(one, _) => (Some(one), None, &[]),
+            Value::Field(_, one, _) => (Some(one), None, &[]),
+            Value::Same(sides) => (None, None, &**sides),
             Value::Match { subject, rest, .. } => (Some(subject), rest.as_deref(), &[]),
             _ => (None, None, &[]),
         };
@@ -164,7 +165,8 @@ impl Value {
                 parts.chain(arms).chain(rest.as_deref_mut()).collect()
             }
             Value::Lambda(ty, arm) => vec![ty, &mut arm.body],
-            Value::Field(_, one, _) | Value::Came(one, _) => vec![one],
+            Value::Field(_, one, _) => vec![one],
+            Value::Same(sides) => sides.iter_mut().collect(),
             _ => Vec::new(),
         }
     }

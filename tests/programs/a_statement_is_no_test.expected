@@ -1,0 +1,2 @@
+tests/programs/a_statement_is_no_test.volute:1:37: error[type-mismatch]: `a = b` states that two values are one, and is no value itself: `==` tests it, and `:=` names a value
+build exit 1
