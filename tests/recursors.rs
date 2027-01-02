@@ -62,10 +62,9 @@ fn refuses_a_type_at_other_than_its_own_parameters() {
         module: "user".to_string(),
         name: "Grow".to_string(),
         place,
-        what: What::Data {
-            parameters: vec![Term::Type],
-            cases: vec![case],
-        },
+        taken: vec![Term::Type],
+        result: Term::Type,
+        what: What::Data(vec![case]),
     };
     let program = Program {
         definitions: vec![definition],

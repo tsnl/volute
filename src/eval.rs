@@ -202,7 +202,7 @@ impl<D: Definitions> Evaluation<'_, D> {
                 }
             }
             Term::Lambda(..) => unreachable!("a function is only called, or held by an `impl`"),
-            Term::Run(_) | Term::Done { .. } | Term::Then { .. } | Term::SomeRun(_) => {
+            Term::Run(_) | Term::Done { .. } | Term::SomeRun(_) => {
                 unreachable!("no type and no statement has a step in it")
             }
             Term::Unknown(_)
@@ -244,29 +244,27 @@ impl<D: Definitions> Evaluation<'_, D> {
         if self.extent == Extent::AsWritten || self.is_shut(id) {
             return term;
         }
-        match self.definitions.what(id) {
+        let definition = self.definitions.definition(id);
+        match &definition.what {
             // A recursor waits for the case, and behind a lock for the key.
-            What::Value {
+            What::Function {
                 recursion: Some(Recursion::OnAPart(place)),
                 ..
             } if self.extent != Extent::Open || !matches!(given[*place], Term::Make(..)) => term,
-            What::Value {
-                value: Term::Lambda(.., body),
-                ..
-            } => match self.definitions.instance_fields(id) {
+            What::Function { body, .. } => match self.definitions.instance_fields(id) {
                 None if self.extent >= Extent::Locked => self.value(body, &bound(given)),
                 _ => term,
             },
-            What::Value { value, .. } => self.value(value, &|_| None),
-            What::Primitive { ty, row } => {
+            What::Constant(value) => self.value(value, &|_| None),
+            What::Primitive(row) => {
                 let operands: Option<Vec<i32>> = given.iter().map(literal).collect();
                 match (&PRIMITIVES[*row].operator, operands) {
-                    (Some(operator), Some(operands)) => operate(operator, ty, operands),
+                    (Some(it), Some(operands)) => operate(it, &definition.result, operands),
                     _ => term,
                 }
             }
             What::Extern { .. } => unreachable!("one is opaque, and gives no type"),
-            What::Data { .. } => unreachable!("a type is no call"),
+            What::Data(_) => unreachable!("a type is no call"),
         }
     }
 
@@ -305,9 +303,9 @@ fn literal(value: &Term) -> Option<i32> {
 fn operate(operator: &Operator, ty: &Term, operands: Vec<i32>) -> Term {
     let second = operands.get(1).copied().unwrap_or(0);
     let given = (operator.gives)(operands[0], second);
-    match ty {
-        Term::Fn(.., result) if **result == Term::Builtin(Builtin::Bool) => Term::Bool(given != 0),
-        _ => Term::Number(given.into(), Builtin::I32),
+    match *ty == Term::Builtin(Builtin::Bool) {
+        true => Term::Bool(given != 0),
+        false => Term::Number(given.into(), Builtin::I32),
     }
 }
 
@@ -350,16 +348,10 @@ pub fn written(definitions: &impl Definitions, term: &Term) -> String {
         Term::Text(text) => format!("{text:?}"),
         Term::Make(of, case, parts) => {
             let id = of.data().0;
-            let (all, made) = (definitions.cases(id), &definitions.cases(id)[*case]);
-            let fields = made.fields.iter().zip(parts.iter());
+            let fields = definitions.cases(id)[*case].fields.iter().zip(parts.iter());
             let fields = fields.map(|(it, part)| format!("{} := {}", it.name, written(part)));
             let fields: Vec<String> = fields.collect();
-            let of = definitions.name(id);
-            let is_struct = all.len() == 1 && of.rsplit('.').next() == Some(&made.name);
-            let name = match is_struct {
-                true => of,
-                false => format!("{of}.{}", made.name),
-            };
+            let name = definitions.name_of_case(id, *case);
             match fields.is_empty() {
                 true => name,
                 false => format!("{name} {{ {} }}", fields.join(", ")),
@@ -421,8 +413,8 @@ fn operator(definitions: &impl Definitions, function: &Term) -> Option<&'static 
 /// The row of a function that the compiler supplies.
 pub fn primitive(definitions: &impl Definitions, function: &Term) -> Option<&'static Primitive> {
     match function {
-        Term::Global(id) if !definitions.is_opaque(*id) => match definitions.what(*id) {
-            What::Primitive { row, .. } => Some(&PRIMITIVES[*row]),
+        Term::Global(id) if !definitions.is_opaque(*id) => match definitions.definition(*id).what {
+            What::Primitive(row) => Some(&PRIMITIVES[row]),
             _ => None,
         },
         _ => None,

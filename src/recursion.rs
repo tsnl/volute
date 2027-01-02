@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use crate::core::{Definitions, Id, Term, What};
+use crate::core::{Definition, Definitions, Id, Term, What};
 
 //
 // Public API
@@ -16,11 +16,8 @@ use crate::core::{Definitions, Id, Term, What};
 /// `group` too.
 pub fn on_a_part(definitions: &impl Definitions, group: &[Id]) -> Option<usize> {
     let [id] = group else { return None };
-    let What::Value {
-        value: Term::Lambda(_, taken, body),
-        ..
-    } = definitions.what(*id)
-    else {
+    let Definition { taken, what, .. } = definitions.definition(*id);
+    let What::Function { body, .. } = what else {
         unreachable!("only a function reaches itself")
     };
     let mut uses = Uses {
@@ -66,34 +63,18 @@ impl Uses {
     /// that the body makes, or that it states something of.
     fn visit(&mut self, term: &Term) {
         match term {
-            Term::Call(function, given) => {
-                self.visit(function);
-                given.iter().for_each(|it| self.visit(it));
-                if **function == self.itself {
-                    self.calls
-                        .push(given.iter().map(|it| self.is(it)).collect());
-                }
+            Term::Proof(_) => return,
+            Term::Call(function, given) if **function == self.itself => {
+                let given = given.iter().map(|it| self.is(it)).collect();
+                self.calls.push(given);
             }
-            Term::Make(_, _, fields) => fields.iter().for_each(|it| self.visit(it)),
-            Term::Same(sides) => sides.iter().for_each(|it| self.visit(it)),
-            Term::Field(_, part, _) => self.visit(part),
             Term::Let {
-                variable,
-                ty,
-                value,
-                body,
+                variable, value, ..
             } => {
                 self.bound.insert(*variable, self.is(value));
-                self.visit(body);
-                self.visit(value);
-                self.visit(ty);
             }
             Term::Match {
-                subject,
-                of,
-                arms,
-                rest,
-                ..
+                subject, of, arms, ..
             } => {
                 let is_bool = matches!(**of, Term::Builtin(_));
                 let bound = match self.is(subject) {
@@ -103,22 +84,20 @@ impl Uses {
                     }
                     _ => Is::Neither,
                 };
-                for arm in arms.iter().flatten() {
-                    let own = arm.first..arm.first + arm.count;
-                    self.bound.extend(own.map(|number| (number, bound)));
-                    self.visit(&arm.body);
-                }
-                rest.iter().for_each(|it| self.visit(it));
-                self.visit(subject);
+                let own = arms.iter().flatten();
+                let own = own.flat_map(|arm| arm.first..arm.first + arm.count);
+                self.bound.extend(own.map(|number| (number, bound)));
             }
             _ => {}
         }
+        let parts = term.parts().into_iter();
+        parts.rev().for_each(|it| self.visit(it));
     }
 
     fn is(&self, term: &Term) -> Is {
         match term {
             Term::Variable(number, _) if *number < self.taken => Is::Parameter(*number),
-            Term::Variable(number, _) => self.bound[number],
+            Term::Variable(number, _) => self.bound.get(number).copied().unwrap_or(Is::Neither),
             _ => Is::Neither,
         }
     }

@@ -223,11 +223,10 @@ impl Search<'_, '_> {
         if let Term::Call(function, given) = &value
             && let Term::Global(id) = **function
             && !self.here.known.is_opaque(id)
-            && let What::Value {
-                value: Term::Lambda(.., body),
+            && let What::Function {
+                body,
                 recursion: Some(Recursion::OnAPart(place)),
-                ..
-            } = self.here.known.what(id)
+            } = &self.here.known.definition(id).what
             && let Term::Make(_, case, fields) = &given[*place]
             && (self.names_a_variable(&value)
                 || self.opened(&value).is_some_and(|it| self.waits(&it)))

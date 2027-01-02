@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::mem;
 use std::rc::Rc;
 
-use crate::core::{Arm, Term};
+use crate::core::{Arm, Form, Term};
 
 //
 // Public API
@@ -148,18 +148,14 @@ impl<'s> Scope<'s> {
     /// The term with all that was bound in front of it, under the first `count` of the variables that were added since.
     pub fn leave(&mut self, outer: Outer, count: usize, (term, ty): Typed) -> Body {
         let first = outer.first;
-        let mut before = mem::replace(&mut self.before, outer.before);
+        let before = mem::replace(&mut self.before, outer.before);
         self.variables.truncate(outer.variables);
         self.offered.retain(|number| *number < first);
         let _ = self.learned.split_off(&first);
-        let is_run = before.iter().any(|it| it.form == Form::Run);
-        let form = if is_run { Form::Run } else { Form::Value };
-        let last = before.pop_if(|it| it.form == Form::Run && it.variable == term);
-        let term = match last {
-            // A run whose last step gives what it does ends in that step.
-            Some(last) => last.term,
-            None if is_run => done(term, ty.clone()),
-            None => term,
+        let form = Form::of(before.iter().any(|it| it.form == Form::Run));
+        let term = match form {
+            Form::Value => term,
+            Form::Run => done(term, ty.clone()),
         };
         let before = before.into_iter();
         let term = before.rfold(term, |term, it| it.in_front_of(term, &ty));
@@ -189,6 +185,14 @@ impl<'s> Scope<'s> {
         (variable, ty)
     }
 
+    /// What stands for a term in the one around it. A run is bound in front of that, and its result stands for it.
+    pub fn standing(&mut self, form: Form, typed: Typed) -> Typed {
+        match form {
+            Form::Value => typed,
+            Form::Run => self.bind("_", Form::Run, typed),
+        }
+    }
+
     /// Names what a statement gives. If that is what a step gave, it is a variable already.
     pub fn name(&mut self, name: &'s str, (term, ty): Typed) {
         let is_last = |it: &mut Variable| it.name == "_" && it.term == term;
@@ -204,44 +208,23 @@ impl<'s> Scope<'s> {
         }
     }
 
-    /// What is bound in front where it is a run, whose result then stands for it.
-    pub fn standing(&mut self, body: Body) -> Typed {
-        let typed = (body.term, body.ty);
-        match body.form {
-            Form::Run => self.bind("_", Form::Run, typed),
-            Form::Value => typed,
-        }
+    /// From here on no one names the variables since this number, or knows the facts that were shown with them.
+    pub fn forget(&mut self, since: usize) {
+        let own = self.variables.iter_mut().filter(|it| it.number >= since);
+        own.for_each(|it| it.name = "_");
+        let is_kept = |number: &usize, it: &Term| *number < since || !matches!(it, Term::Same(_));
+        self.learned.retain(|number, it| is_kept(number, it));
     }
-}
-
-//
-// What a term of core is to its result
-//
-
-/// The result itself, or a run that gives it.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Form {
-    Value,
-    Run,
-}
-
-impl Form {
-    pub fn ty(self, result: Term) -> Term {
-        match self {
-            Form::Value => result,
-            Form::Run => Term::Run(Rc::new(result)),
-        }
-    }
-}
-
-fn done(value: Term, ty: Term) -> Term {
-    let [ty, value] = [ty, value].map(Rc::new);
-    Term::Done { ty, value }
 }
 
 //
 // What is bound
 //
+
+fn done(value: Term, ty: Term) -> Term {
+    let [ty, value] = [ty, value].map(Rc::new);
+    Term::Done { ty, value }
+}
 
 /// A value, or a step, the variable that is its result, and the type of that.
 struct Bound {
@@ -257,21 +240,14 @@ impl Bound {
         let Term::Variable(variable, _) = self.variable else {
             unreachable!("a result is bound to a variable")
         };
-        let [ty, term, body] = [self.ty, self.term, body].map(Rc::new);
-        match self.form {
-            Form::Value => Term::Let {
-                variable,
-                ty,
-                value: term,
-                body,
-            },
-            Form::Run => Term::Then {
-                variable,
-                ty,
-                result: Rc::new(result.clone()),
-                step: term,
-                rest: body,
-            },
+        let [ty, value, body] = [self.ty, self.term, body].map(Rc::new);
+        Term::Let {
+            form: self.form,
+            variable,
+            ty,
+            value,
+            body,
+            result: Rc::new(result.clone()),
         }
     }
 }

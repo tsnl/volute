@@ -1,2 +1,2 @@
-tests/programs/a_fact_names_no_step.volute:2:33: error[effect-in-type]: `next` needs a handler, and a type, a fact or a proof has none
+tests/programs/a_fact_names_no_step.volute:2:33: error[pure-calls-program]: `next` needs `IO`: a function without `[io: IO]` has none, nor has a type, a fact or a proof
 build exit 1

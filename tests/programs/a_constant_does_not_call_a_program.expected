@@ -1,2 +1,2 @@
-tests/programs/a_constant_does_not_call_a_program.volute:2:15: error[pure-calls-program]: `ask` needs `IO`, so only a function with `[io: IO]` may call it
+tests/programs/a_constant_does_not_call_a_program.volute:2:15: error[pure-calls-program]: `ask` needs `IO`: a function without `[io: IO]` has none, nor has a type, a fact or a proof
 build exit 1

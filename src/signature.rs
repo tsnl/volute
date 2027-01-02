@@ -1,8 +1,7 @@
 use tree_sitter::Node;
 
-use crate::core::Term;
+use crate::core::{Form, Term, What};
 use crate::report::Diagnostic;
-use crate::scope::Form;
 use crate::syntax::{Source, fields, kind};
 
 //
@@ -27,10 +26,7 @@ impl Signature<'_> {
     /// A function that asks for a handler is a program.
     pub fn form(&self) -> Form {
         let mut parameters = self.parameters.iter();
-        match parameters.any(|(it, _)| it.pack == Pack::Handlers) {
-            true => Form::Run,
-            false => Form::Value,
-        }
+        Form::of(parameters.any(|(it, _)| it.pack == Pack::Handlers))
     }
 
     /// Where each parameter of the round pack is among them all, in the order written.
@@ -53,11 +49,15 @@ impl Signature<'_> {
         Term::Call(of_any.into(), given.into())
     }
 
-    pub fn ty(&self) -> Term {
+    /// What is made of it, as a definition.
+    pub fn of(self, what: What) -> Made {
         let result = self.form().ty(self.result.clone());
-        Term::Fn(0, self.taken().into(), result.into())
+        (self.taken(), result, what)
     }
 }
+
+/// What a definition takes, the type of what it gives, and what it is.
+pub type Made = (Vec<Term>, Term, What);
 
 /// What stands for a fact until it is read, which takes the signatures of others. No fact is about a type.
 pub fn unread() -> Term {
@@ -95,34 +95,31 @@ pub fn parameters<'s>(
     source: &'s Source,
     function: Node<'s>,
 ) -> Result<Vec<Parameter<'s>>, Diagnostic> {
-    let pack = |name| {
-        let pack = function.child_by_field_name(name);
-        pack.map_or(vec![], |pack| fields(pack, "param"))
-    };
-    let round = pack("round").into_iter().enumerate();
-    let round = round.map(|(number, node)| (Pack::Round(number), node));
-    let handlers = pack("handlers").into_iter();
-    let inferred = pack("inferred").into_iter();
-    let packs = round
-        .chain(handlers.map(|node| (Pack::Handlers, node)))
-        .chain(inferred.map(|node| (Pack::Inferred, node)));
     let mut written: Vec<Parameter> = Vec::new();
-    for (pack, node) in packs {
-        let Some(ty) = node.child_by_field_name("type") else {
-            return Err(source.not_yet(node));
-        };
-        let named = node.child_by_field_name("name");
-        let name = named.map_or("_", |name| source.text_of(name));
-        let is_taken = name != "_" && written.iter().any(|other| other.name == name);
-        if let Some(named) = named.filter(|_| is_taken) {
-            return Err(source.duplicate(named));
+    for pack in ["round", "handlers", "inferred"] {
+        let parameters = function.child_by_field_name(pack);
+        let parameters = parameters.map_or(vec![], |it| fields(it, "param"));
+        for (number, node) in parameters.into_iter().enumerate() {
+            let Some(ty) = node.child_by_field_name("type") else {
+                return Err(source.not_yet(node));
+            };
+            let named = node.child_by_field_name("name");
+            let name = named.map_or("_", |name| source.text_of(name));
+            if name != "_" && written.iter().any(|other| other.name == name) {
+                return Err(source.duplicate(named.unwrap()));
+            }
+            let pack = match pack {
+                "round" => Pack::Round(number),
+                "handlers" => Pack::Handlers,
+                _ => Pack::Inferred,
+            };
+            written.push(Parameter {
+                pack,
+                name,
+                node,
+                ty,
+            });
         }
-        written.push(Parameter {
-            pack,
-            name,
-            node,
-            ty,
-        });
     }
     let mut ordered: Vec<Parameter> = Vec::new();
     while let Some(first) = written.first() {

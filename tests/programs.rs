@@ -6,7 +6,7 @@ use std::process::Command;
 use std::thread;
 
 use serde_json::{Value, json};
-use volute::core::{Builtin, Program, Term, What};
+use volute::core::{Builtin, Program, Term};
 use volute::{elab, lean, modules};
 
 /// `BLESS=1 cargo test` writes the transcripts instead of comparing them.
@@ -108,17 +108,11 @@ fn assert_accepted(source: &Path, package: &Path, asked: &str) {
 }
 
 fn reason_not_to_compare(program: &Program, export: &str) -> Option<&'static str> {
-    let What::Value {
-        ty: Term::Fn(_, handlers, result),
-        ..
-    } = &program.definitions[program.main.0].what
-    else {
-        panic!("`main` is the host's")
-    };
-    if !handlers.is_empty() {
+    let main = &program.definitions[program.main.0];
+    if !main.taken.is_empty() {
         return Some("main has a handler");
     }
-    if **result == Term::Builtin(Builtin::Unit) {
+    if main.result == Term::Builtin(Builtin::Unit) {
         return Some("main gives no number");
     }
     main_reaches_an_opaque_constant(export).then_some("main reaches an opaque function")

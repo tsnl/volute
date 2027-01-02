@@ -25,37 +25,44 @@ pub trait Definitions {
         (0..count).collect()
     }
 
-    fn what(&self, id: Id) -> &What;
+    fn definition(&self, id: Id) -> &Definition;
 
     fn cases(&self, id: Id) -> &[Case] {
-        match self.what(id) {
-            What::Data { cases, .. } => cases,
+        match &self.definition(id).what {
+            What::Data(cases) => cases,
             _ => unreachable!("only a struct and an enum have cases"),
+        }
+    }
+
+    /// As messages write it. That of a struct has the struct's own name.
+    fn name_of_case(&self, id: Id, case: usize) -> String {
+        let (of, cases) = (self.name(id), self.cases(id));
+        let case = &cases[case].name;
+        match cases.len() == 1 && of.rsplit('.').next() == Some(case) {
+            true => of,
+            false => format!("{of}.{case}"),
         }
     }
 
     /// Whether nothing is known of what this gives but its type.
     fn is_opaque(&self, id: Id) -> bool {
-        self.what(id).is_opaque()
+        self.definition(id).is_opaque()
     }
 
     /// The functions that an `impl` makes its instance of, under what it takes, if this is one that makes it.
     fn instance_fields(&self, id: Id) -> Option<&[Term]> {
-        let What::Value { value, .. } = self.what(id) else {
+        let What::Function { body, .. } = &self.definition(id).what else {
             return None;
         };
-        match value {
-            Term::Lambda(.., body) => match &**body {
-                Term::Make(of, _, fields) if self.is_class(of.data().0) => Some(fields),
-                _ => None,
-            },
+        match body {
+            Term::Make(of, _, fields) if self.is_class(of.data().0) => Some(fields),
             _ => None,
         }
     }
 
     /// Whether the type has a function for a field. A value of it is known while compiling.
     fn is_class(&self, id: Id) -> bool {
-        let What::Data { cases, .. } = self.what(id) else {
+        let What::Data(cases) = &self.definition(id).what else {
             return false;
         };
         let mut fields = cases.iter().flat_map(|case| &case.fields);
@@ -68,8 +75,8 @@ impl Definitions for Program {
         self.definitions[id.0].name.clone()
     }
 
-    fn what(&self, id: Id) -> &What {
-        &self.definitions[id.0].what
+    fn definition(&self, id: Id) -> &Definition {
+        &self.definitions[id.0]
     }
 }
 
@@ -83,33 +90,32 @@ pub struct Definition {
     pub module: String,
     pub name: String,
     pub place: Place,
+    /// The types of the parameters, which are the variables from 0 on.
+    pub taken: Vec<Term>,
+    /// The type of what this is, or of what it gives. A program gives a `Run`.
+    pub result: Term,
     pub what: What,
 }
 
 pub enum What {
-    /// A function, if its type is `Fn`, or else a constant. One that gives a `Run` is a program, and one that gives a
-    /// `Type` is there for types to name. An `impl` is a function of what it asks for, whose body makes the instance.
-    Value {
-        ty: Term,
-        value: Term,
-        /// For a function that reaches itself.
+    Constant(Term),
+    /// One that gives a `Type` is there for types to name. An `impl` is a function of what it asks for, whose body makes the
+    /// instance.
+    Function {
+        body: Term,
+        /// Where it reaches itself.
         recursion: Option<Recursion>,
     },
     /// A function that the compiler supplies, by its row in `primitives`.
-    Primitive { ty: Term, row: usize },
-    /// A function that the host supplies, named by a module and a name in it.
+    Primitive(usize),
+    /// A function that the host supplies, named by a module and a name in it, and some value that it could give.
     Extern {
-        ty: Term,
-        witness: Term,
         module: String,
         name: String,
+        witness: Term,
     },
-    /// A struct has one case, of its own name, and an enum any number. The fields' types are under the parameters, whose
-    /// types these are.
-    Data {
-        parameters: Vec<Term>,
-        cases: Vec<Case>,
-    },
+    /// A struct has one case, of its own name, and an enum any number.
+    Data(Vec<Case>),
 }
 
 /// What is known of a function that reaches itself.
@@ -120,16 +126,25 @@ pub enum Recursion {
     Unknown(Term),
 }
 
-impl What {
+impl Definition {
     /// Whether the kernel is told its type alone, and not that it is its body. A lemma counts as such: the kernel is told
     /// both, but any two proofs of a fact are equal to it.
     pub fn is_opaque(&self) -> bool {
+        let is_a_lemma = matches!(self.result, Term::Same(_));
+        is_a_lemma || self.what.witness().is_some()
+    }
+}
+
+impl What {
+    /// What shows the kernel that the type of an opaque function has a value.
+    pub fn witness(&self) -> Option<&Term> {
         match self {
-            What::Value { ty, recursion, .. } => {
-                ty.is_of_a_lemma() || matches!(recursion, Some(Recursion::Unknown(_)))
-            }
-            What::Extern { .. } => true,
-            What::Primitive { .. } | What::Data { .. } => false,
+            What::Extern { witness, .. }
+            | What::Function {
+                recursion: Some(Recursion::Unknown(witness)),
+                ..
+            } => Some(witness),
+            _ => None,
         }
     }
 }
@@ -177,12 +192,15 @@ pub enum Term {
     /// A `Global` that is a function, or the `Field` of an instance, and an argument for each parameter, those that no one
     /// wrote too.
     Call(Rc<Term>, Rc<[Term]>),
-    /// Binds its value in its body, as the variable of this number.
+    /// Binds a value in its body, as the variable of this number. Or, where the value is a step, a run of a program: runs
+    /// that, binds what it gave, of type `ty`, and goes on with the body, which is a run that gives a `result`.
     Let {
+        form: Form,
         variable: usize,
         ty: Rc<Term>,
         value: Rc<Term>,
         body: Rc<Term>,
+        result: Rc<Term>,
     },
     /// The type of a run of a program: what the program does until it gives a value of this type, if it ends.
     Run(Rc<Term>),
@@ -190,14 +208,6 @@ pub enum Term {
     Done {
         ty: Rc<Term>,
         value: Rc<Term>,
-    },
-    /// Runs the step, and then the rest, which gives a `result`. Binds what the step gave, of type `ty`, in the rest.
-    Then {
-        variable: usize,
-        ty: Rc<Term>,
-        result: Rc<Term>,
-        step: Rc<Term>,
-        rest: Rc<Term>,
     },
     /// Some run that gives a value of this type, of which nothing is said. It stands only as a witness.
     SomeRun(Rc<Term>),
@@ -215,6 +225,29 @@ pub enum Term {
     Make(Rc<Term>, usize, Rc<[Term]>),
     /// The field of this number of a value of the struct.
     Field(Id, Rc<Term>, usize),
+}
+
+/// What a term is to its result: the result itself, or a run that gives it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Form {
+    Value,
+    Run,
+}
+
+impl Form {
+    pub fn of(is_run: bool) -> Form {
+        match is_run {
+            true => Form::Run,
+            false => Form::Value,
+        }
+    }
+
+    pub fn ty(self, result: Term) -> Term {
+        match self {
+            Form::Value => result,
+            Form::Run => Term::Run(result.into()),
+        }
+    }
 }
 
 /// What is given for a case. It binds a variable for each field: this many, numbered from `first` on.
@@ -292,15 +325,12 @@ impl Term {
             Term::Run(one) | Term::SomeRun(one) | Term::Field(_, one, _) => vec![one],
             Term::Done { ty, value } => vec![ty, value],
             Term::Let {
-                ty, value, body, ..
-            } => vec![ty, value, body],
-            Term::Then {
                 ty,
+                value,
+                body,
                 result,
-                step,
-                rest,
                 ..
-            } => vec![ty, result, step, rest],
+            } => vec![ty, value, body, result],
             Term::Match {
                 subject,
                 of,
@@ -332,15 +362,12 @@ impl Term {
             Term::Run(one) | Term::SomeRun(one) | Term::Field(_, one, _) => vec![Rc::make_mut(one)],
             Term::Done { ty, value } => [ty, value].map(Rc::make_mut).into(),
             Term::Let {
-                ty, value, body, ..
-            } => [ty, value, body].map(Rc::make_mut).into(),
-            Term::Then {
                 ty,
+                value,
+                body,
                 result,
-                step,
-                rest,
                 ..
-            } => [ty, result, step, rest].map(Rc::make_mut).into(),
+            } => [ty, value, body, result].map(Rc::make_mut).into(),
             Term::Match {
                 subject,
                 of,
@@ -400,14 +427,6 @@ impl Term {
     pub fn came(test: Term, outcome: bool) -> Term {
         let ty = Term::Builtin(Builtin::Bool);
         Term::Same([ty, test, Term::Bool(outcome)].into())
-    }
-
-    /// Whether this type is a fact, or that of a function that gives one.
-    pub fn is_of_a_lemma(&self) -> bool {
-        match self {
-            Term::Fn(.., result) => result.is_of_a_lemma(),
-            ty => matches!(ty, Term::Same(_)),
-        }
     }
 
     /// The definition that this names, or is a call of.
