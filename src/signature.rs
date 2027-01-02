@@ -129,62 +129,29 @@ pub fn parameters<'s>(
             ty,
         });
     }
-    let mut order = Order {
-        source,
-        written: &written,
-        path: Vec::new(),
-        ordered: Vec::new(),
-    };
-    (0..written.len()).try_for_each(|number| order.add(number))?;
-    let ordered = order.ordered.into_iter();
-    Ok(ordered.map(|number| written[number]).collect())
+    let mut ordered: Vec<Parameter> = Vec::new();
+    while let Some(first) = written.first() {
+        let waits = |it: &Parameter| {
+            let names = names_in(source, it.ty);
+            let mut others = written.iter().filter(|other| other.name != it.name);
+            others.any(|other| names.contains(&other.name))
+        };
+        let Some(next) = written.iter().position(|it| !waits(it)) else {
+            let message = format!("the type of `{}` names what names it", first.name);
+            return Err(source.report("definition-cycle", first.node, message));
+        };
+        ordered.push(written.remove(next));
+    }
+    Ok(ordered)
 }
 
-//
-// The order: a parameter is added once those that its type names are
-//
-
-struct Order<'p, 's> {
-    source: &'s Source,
-    written: &'p [Parameter<'s>],
-    /// Each names the next in its type.
-    path: Vec<usize>,
-    ordered: Vec<usize>,
-}
-
-impl<'s> Order<'_, 's> {
-    fn add(&mut self, number: usize) -> Result<(), Diagnostic> {
-        if self.ordered.contains(&number) {
-            return Ok(());
-        }
-        if let Some(start) = self.path.iter().position(|it| *it == number) {
-            return Err(self.cycle(&self.path[start..]));
-        }
-        self.path.push(number);
-        for name in self.names_in(self.written[number].ty) {
-            let mut others = 0..self.written.len();
-            let named = others.find(|other| *other != number && self.written[*other].name == name);
-            named.map_or(Ok(()), |other| self.add(other))?;
-        }
-        self.path.pop();
-        self.ordered.push(number);
-        Ok(())
-    }
-
-    fn names_in(&self, node: Node<'s>) -> Vec<&'s str> {
-        if node.kind() == kind::NAME {
-            return vec![self.source.text_of(node)];
-        }
-        let children = node.children(&mut node.walk()).collect::<Vec<_>>();
-        children.iter().flat_map(|it| self.names_in(*it)).collect()
-    }
-
-    fn cycle(&self, path: &[usize]) -> Diagnostic {
-        let named = |number: &usize| format!("`{}`", self.written[*number].name);
-        let names: Vec<String> = path[1..].iter().chain(&path[..1]).map(named).collect();
-        let first = self.written[path[0]];
-        let (name, others) = (first.name, names.join(", whose type names "));
-        let message = format!("the type of `{name}` names {others}");
-        self.source.report("definition-cycle", first.node, message)
+fn names_in<'s>(source: &'s Source, node: Node) -> Vec<&'s str> {
+    let children: Vec<Node> = node.children(&mut node.walk()).collect();
+    match node.kind() {
+        kind::NAME => vec![source.text_of(node)],
+        _ => children
+            .iter()
+            .flat_map(|it| names_in(source, *it))
+            .collect(),
     }
 }

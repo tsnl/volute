@@ -1,2 +1,2 @@
-tests/programs/a_function_that_calls_itself_gives_a_type_with_a_value.volute:3:15: error[may-be-empty]: nothing says that `spin` ends, and `Both` has no value
+tests/programs/a_function_that_calls_itself_gives_a_type_with_a_value.volute:3:15: error[may-be-empty]: nothing says that `spin` ends, or that its type has a value
 build exit 1

@@ -125,7 +125,7 @@ impl Search<'_, '_> {
         }
         match self.follows(goal) {
             true => Ok(read_back(&self.theorem(goal), depth)),
-            false => Err(self.not_proved(fact, goal)),
+            false => Err(self.not_proved(goal)),
         }
     }
 
@@ -616,62 +616,34 @@ impl Search<'_, '_> {
 //
 
 impl Search<'_, '_> {
-    fn not_proved(&self, fact: &Term, goal: Two) -> String {
-        let said = |stated: Option<[Value; 3]>| match stated {
-            Some([_, one, other]) => self.quoted(&one, &other),
-            None => "a fact".to_string(),
-        };
-        let in_words = |fact, depth| said(self.stated(Extent::SameWords, fact, depth));
-        let with_what_it_is = |asked: String, here: String| match asked == here {
-            true => here,
-            false => format!("{asked}, which is {here} here"),
-        };
+    fn not_proved(&self, goal: Two) -> String {
+        let [ty, goal @ ..] = [self.same.nodes[&goal[0]].ty, goal[0], goal[1]];
         let goal = goal.map(|side| {
-            let side = self.same.plain(side);
             // Its names give way to what they are bound to.
+            let side = self.same.plain(side);
             self.evaluated(&side).unwrap_or(side)
         });
-        let has_given_up = self.has_given_up.get() || self.steps.get() >= MOST_STEPS;
-        let note = match has_given_up {
+        let is_known = |it: &Value| matches!(it, Value::Bool(_) | Value::Number(..));
+        if goal.iter().all(is_known) {
+            return "which is false here".to_string();
+        }
+        let note = match self.has_given_up.get() || self.steps.get() >= MOST_STEPS {
             true => format!("; some of it is not worked out in {STEPS} steps"),
             false => self.here.known.note_on(&goal),
         };
-        let is_known = |it: &Value| matches!(it, Value::Bool(_) | Value::Number(..));
-        let is_false = goal.iter().all(is_known);
-        let asked = in_words(fact, self.here.depth());
-        let goal = self.quoted(&goal[0], &goal[1]);
-        let goal = match is_false {
-            true if asked == goal => return "which is false here".to_string(),
-            true => format!("{asked} is false here"),
-            false => format!("nothing proves {}", with_what_it_is(asked, goal)),
+        let quoted = |fact: [Value; 3]| {
+            format!(
+                "`{}`",
+                written(self.here.known, &Value::Same(Box::new(fact)))
+            )
         };
-        let facts = self.here.scope.facts();
-        let known = |(place, fact)| match self.facts.get(&place) {
-            Some(stated) if !has_given_up => {
-                with_what_it_is(in_words(fact, place), said(Some(stated.clone())))
-            }
-            _ => in_words(fact, place),
+        let facts = self.facts.values().rev().cloned().map(quoted);
+        let known = match facts.collect::<Vec<_>>() {
+            facts if facts.is_empty() => "nothing is known here".to_string(),
+            facts => format!("known here: {}", facts.join(", ")),
         };
-        let facts: Vec<String> = facts.map(known).collect();
-        let known = match facts.is_empty() {
-            true => "nothing is known here".to_string(),
-            false => format!("known here: {}", facts.join(", ")),
-        };
-        format!("and {goal}; {known}{note}")
-    }
-
-    /// As a program states it, where a test stands for the statement that it is `true`.
-    fn quoted(&self, one: &Value, other: &Value) -> String {
-        let written = |value: &Value| written(self.here.known, value);
-        let side = |value: &Value| match value {
-            Value::Match { .. } => format!("({})", written(value)),
-            value => written(value),
-        };
-        let said = match other {
-            Value::Bool(true) => written(one),
-            Value::Bool(false) => written(&self.call("bool_not", vec![one.clone()])),
-            other => format!("{} = {}", side(one), side(other)),
-        };
-        format!("`{said}`")
+        let [one, other] = goal;
+        let goal = quoted([self.same.value(ty), one, other]);
+        format!("and nothing proves {goal}; {known}{note}")
     }
 }

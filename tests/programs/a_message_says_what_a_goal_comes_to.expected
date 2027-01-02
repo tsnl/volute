@@ -1,2 +1,2 @@
-tests/programs/a_message_says_what_a_goal_comes_to.volute:2:61: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `(x + 1) < (n * y)`, which is `4 < (n * 3)` here; known here: `x == 3 and y == x`
+tests/programs/a_message_says_what_a_goal_comes_to.volute:2:61: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `4 < (n * 3)`; known here: `x == 3 and y == x`
 build exit 1

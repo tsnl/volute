@@ -1,2 +1,2 @@
-tests/programs/a_type_function_may_not_need_itself.volute:3:24: error[definition-cycle]: `Stream` needs itself, in a cycle with `More`
+tests/programs/a_type_function_may_not_need_itself.volute:3:24: error[definition-cycle]: `Stream` needs itself, in a cycle of `Stream`, `More`
 build exit 1

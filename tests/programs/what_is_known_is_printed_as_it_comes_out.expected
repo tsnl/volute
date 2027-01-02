@@ -1,0 +1,2 @@
+tests/programs/what_is_known_is_printed_as_it_comes_out.volute:4:41: error[unproved-fact]: `ends` asks for `0 <= n`, and nothing proves `0 <= it.end`; known here: `0 <= it.clock and it.clock <= it.end`
+build exit 1

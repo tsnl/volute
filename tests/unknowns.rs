@@ -26,5 +26,6 @@ fn refuses(test: &str) {
     let program = format!("{unknown} main () i32 := if ({test}) 1 else 0;");
     let modules = modules::read(Path::new("main.volute"), &program).unwrap();
     let export = lean::export(&elab::elaborate(&modules).unwrap());
-    assert!(kernel::agrees(&export, 1).is_err(), "{test}");
+    let asked = [&*export, &lean::main_gives(&export, 1)].concat();
+    assert!(kernel::check(&asked).is_err(), "{test}");
 }

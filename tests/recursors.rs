@@ -40,7 +40,7 @@ fn refuses_a_recursor_whose_arms_are_in_each_others_place() {
     let side = plain("Side", vec![("Left", one.clone()), ("Right", one)]);
     let export = lean::types("", &[side], &[]);
     assert_eq!(kernel::check(&export), Ok(()));
-    let refusal = Refusal::Declaration("user.Side".to_string());
+    let refusal = Refusal::Of("user.Side".to_string());
     assert_eq!(
         kernel::check(&with_two_rules_swapped(&export)),
         Err(refusal)
@@ -56,7 +56,7 @@ fn refuses_a_type_at_other_than_its_own_parameters() {
         ty: function(&[a_type()], a_type()),
         ..plain("Grow", vec![("Grow", next)])
     };
-    let refusal = Refusal::Declaration("user.Grow".to_string());
+    let refusal = Refusal::Of("user.Grow".to_string());
     assert_eq!(kernel::check(&lean::types("", &[grow], &[])), Err(refusal));
 }
 

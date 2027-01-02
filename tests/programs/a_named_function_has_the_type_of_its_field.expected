@@ -1,2 +1,0 @@
-tests/programs/a_named_function_has_the_type_of_its_field.volute:3:37: error[type-mismatch]: `is_zero` is not of type `Fn (Point, Point) bool`
-build exit 1

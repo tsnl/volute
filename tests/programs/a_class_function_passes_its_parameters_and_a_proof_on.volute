@@ -1,4 +1,4 @@
 Less (T: Type) Type := { less: Fn (T, T) i32 };
 minus (a: i32, b: i32) {_: 1 < 2} i32 := a - b;
-impl less_i32: Less(i32) := { less := minus };
+impl less_i32: Less(i32) := { less (a, b) := minus(a, b) };
 main () i32 := less_i32.less(45, 3);

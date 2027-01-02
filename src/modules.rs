@@ -78,8 +78,8 @@ impl Reader<'_> {
             let named: PathBuf = source.texts_of(&path).iter().collect();
             let named = named.with_extension("volute");
             let file = self.directory.join(&named);
-            if let Some(start) = self.open.iter().position(|it| *it == file) {
-                let message = self.cycle(&self.open[start..]);
+            if self.open.contains(&file) {
+                let message = format!("`{}` imports what imports it", named.display());
                 return Err(source.report("import-cycle", path[0], message));
             }
             if self.read.iter().any(|it| it.module == module) {
@@ -101,15 +101,5 @@ impl Reader<'_> {
         self.open.pop();
         self.read.push(source);
         Ok(())
-    }
-
-    fn cycle(&self, files: &[PathBuf]) -> String {
-        let named = |file: &PathBuf| {
-            let file = file.strip_prefix(self.directory).unwrap();
-            format!("`{}`", file.display())
-        };
-        let chain: Vec<String> = files.iter().chain(&files[..1]).map(named).collect();
-        let (first, imported) = (&chain[0], chain[1..].join(", which imports "));
-        format!("{first} imports {imported}")
     }
 }

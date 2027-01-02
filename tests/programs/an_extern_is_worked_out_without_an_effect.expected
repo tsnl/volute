@@ -1,2 +1,2 @@
-tests/programs/an_extern_is_worked_out_without_an_effect.volute:2:43: error[effect-in-type]: a call of `extern` mentions no handler and no call that needs one
+tests/programs/an_extern_is_worked_out_without_an_effect.volute:2:43: error[effect-in-type]: `at` needs a handler, and a type, a fact or a proof has none
 build exit 1

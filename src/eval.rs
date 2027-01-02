@@ -118,7 +118,10 @@ fn read_back_where(value: &Value, depth: usize, place: &dyn Fn(usize) -> usize) 
         } => Term::Match {
             subject: boxed(subject),
             of: boxed(of),
-            arms: arms.iter().map(|arm| arm.as_ref().map(under)).collect(),
+            arms: arms
+                .iter()
+                .map(|arm| arm.as_ref().map(|it| (it.count, under(it))))
+                .collect(),
             rest: rest.as_ref().map(|rest| boxed(rest)),
             result: boxed(result),
         },
@@ -146,14 +149,6 @@ pub fn fields(definitions: &impl Definitions, of: &Value, case: usize) -> Vec<Va
     fields
         .map(|field| evaluate(definitions, &field.ty, &bound(arguments)))
         .collect()
-}
-
-/// How many variables an arm binds.
-pub fn bound_in_arm(definitions: &impl Definitions, of: &Term, case: usize) -> usize {
-    match of {
-        Term::Builtin(_) => 1,
-        of => definitions.cases(of.global())[case].fields.len(),
-    }
 }
 
 //
@@ -278,11 +273,9 @@ impl<D: Definitions> Evaluation<'_, D> {
                     }
                     Value::Make(_, case, fields) if is_worked_out => (*case, fields.clone()),
                     _ => {
-                        let arms = arms.iter().enumerate();
-                        let arms = arms.map(|(case, body)| {
-                            let count = bound_in_arm(self.definitions, of, case);
-                            body.as_ref().map(|body| arm(count, body))
-                        });
+                        let arms = arms.iter();
+                        let arms =
+                            arms.map(|it| it.as_ref().map(|(count, body)| arm(*count, body)));
                         return Value::Match {
                             subject: Box::new(subject),
                             of: boxed(of),
@@ -293,7 +286,7 @@ impl<D: Definitions> Evaluation<'_, D> {
                     }
                 };
                 match &arms[case] {
-                    Some(arm) => under(&bound, arm),
+                    Some((_, arm)) => under(&bound, arm),
                     None => self.value(rest.as_ref().unwrap(), variable),
                 }
             }
@@ -409,13 +402,9 @@ pub fn written(definitions: &impl Definitions, value: &Value) -> String {
         Value::Match { .. } => format!("({})", written(value)),
         value => written(value),
     };
-    let first = |value: &Value| match value {
+    let side = |value: &Value| match value {
         Value::Match { .. } => operand(value),
         value => written(value),
-    };
-    let last = |value: &Value, outcome| match value.sides(outcome) {
-        Some(_) => written(value),
-        None => first(value),
     };
     match value {
         Value::Type => "Type".to_string(),
@@ -473,23 +462,27 @@ pub fn written(definitions: &impl Definitions, value: &Value) -> String {
                 format!("{}({})", written(function), listed(definitions, &given))
             }
         },
-        Value::Match { subject, .. } => match (value.sides(true), value.sides(false)) {
-            (Some((left, right)), _) => {
-                format!("{} and {}", first(left), last(&right.body, true))
-            }
-            (_, Some((left, right))) => {
-                format!("{} or {}", first(left), last(&right.body, false))
-            }
-            _ => match value.choice() {
-                Some((test, arms)) => {
-                    let [no, yes] = arms.map(|arm| written(&arm.body));
-                    format!("if ({}) {yes} else {no}", written(test))
+        Value::Match { subject, .. } => match value.choice() {
+            Some((test, [no, yes])) => match (&no.body, &yes.body) {
+                (Value::Bool(false), other) => format!("{} and {}", side(test), side(other)),
+                (other, Value::Bool(true)) => format!("{} or {}", side(test), side(other)),
+                (no, yes) => {
+                    format!(
+                        "if ({}) {} else {}",
+                        written(test),
+                        written(yes),
+                        written(no)
+                    )
                 }
-                None => format!("match ({}) {{...}}", written(subject)),
             },
+            None => format!("match ({}) {{...}}", written(subject)),
+        },
+        Value::Same(sides) => match &**sides {
+            [_, test, Value::Bool(true)] => written(test),
+            [_, test, Value::Bool(false)] => format!("!{}", operand(test)),
+            [_, one, other] => format!("{} = {}", side(one), side(other)),
         },
         Value::Unit => "()".to_string(),
-        Value::Same(_) => "a fact".to_string(),
         _ => "_".to_string(),
     }
 }

@@ -1,2 +1,2 @@
-tests/programs/a_function_that_never_ends_needs_a_value_of_its_type.volute:1:25: error[may-be-empty]: nothing says that `loop` ends, and `T` has no value
+tests/programs/a_function_that_never_ends_needs_a_value_of_its_type.volute:1:25: error[may-be-empty]: nothing says that `loop` ends, or that its type has a value
 build exit 1

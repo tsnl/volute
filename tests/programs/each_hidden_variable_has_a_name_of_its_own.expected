@@ -1,2 +1,2 @@
-tests/programs/each_hidden_variable_has_a_name_of_its_own.volute:5:70: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `second < n`, which is `outer value < n` here; known here: `outer outer value < n`
+tests/programs/each_hidden_variable_has_a_name_of_its_own.volute:5:70: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `outer value < n`; known here: `outer outer value < n`
 build exit 1

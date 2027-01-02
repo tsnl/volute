@@ -6,5 +6,5 @@ Unit := { of: i32 };
 
 
 
-impl size_unit: sizes.Size(Unit) := { size := facts.small };
+impl size_unit: sizes.Size(Unit) := { size (it) := facts.small(it) };
 main () i32 := 0;

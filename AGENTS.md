@@ -57,10 +57,10 @@ In the order a program goes through them; `TOUR.md` says more.
 -   `src/primitives.rs` — the table of the functions that the compiler supplies: for each the name that an extern from
     `"volute"` in the prelude or the library gives it, and the base its constant, what it gives if it is an operator,
     and the instructions.
--   `src/scope.rs` — the variables in scope, and the steps and operands bound in front of a term.
+-   `src/scope.rs` — the variables in scope, and the steps and values bound in front of a term.
 -   `src/signature.rs` — what a call needs to know of a function, with its parameters in the order they are bound in.
 -   `src/unify.rs` — the types that a program leaves out, found by comparing types.
--   `src/known.rs` — what the elaborator knows of a program so far: its bindings, signatures, steps and types, and the
+-   `src/known.rs` — what the elaborator knows of a program so far: its bindings, signatures and types, and the
     diagnostics that say so.
 -   `src/search.rs` — the instance of a typeclass that a call or an operator leaves out, found by its type.
 -   `src/same.rs` — which values are known to be the same, and the steps by which they are.
@@ -104,11 +104,10 @@ In the order a program goes through them; `TOUR.md` says more.
     nothing else ties the kernel's constant in a row of `primitives.rs` to its instructions.
 -   `tests/` — also `kernel.rs`, what the kernel must refuse; `recursors.rs`, that it accepts what `recursor.rs` makes
     of containers that no program can write yet, and which types it must never be sent; `facts.rs`, that what the
-    compiler evaluates and proves the kernel does too, and that the kernel runs no loop by itself; `order.rs`, the order
-    of pure calls, which no program can show yet; `unknowns.rs`, that the kernel refuses at once to compute with a
-    number it does not know; `types.rs`, how many types and copies are left at run time; `syntax.rs` with
-    `syntax/every_form.volute` and `syntax/cut.volute`, the forms the parser takes and refuses; and `tour.rs`, that the
-    files `TOUR.md` links exist and that its programs are right.
+    compiler evaluates and proves the kernel does too, and that the kernel runs no loop by itself; `unknowns.rs`, that
+    the kernel refuses at once to compute with a number it does not know; `types.rs`, how many types and copies are left
+    at run time; `syntax.rs` with `syntax/every_form.volute` and `syntax/cut.volute`, the forms the parser takes and
+    refuses; and `tour.rs`, that the files `TOUR.md` links exist and that its programs are right.
 -   `tree-sitter-volute/` — `grammar.js`, and in `src/` the parser generated from it.
 -   `editors/zed/` — the Zed extension: its grammar's pin, highlights and snippets.
 

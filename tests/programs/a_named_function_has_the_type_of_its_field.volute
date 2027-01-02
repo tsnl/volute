@@ -1,4 +1,0 @@
-Point := { x: i32, y: i32 };
-is_zero (it: Point) bool := it.x == 0;
-impl eq_point: Eq(Point) := { eq := is_zero };
-main () i32 := 0;

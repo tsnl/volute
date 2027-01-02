@@ -45,16 +45,16 @@ fn names_the_declaration_that_it_has_no_answer_on() {
 #[test]
 fn agrees_only_with_the_number_that_main_gives() {
     let export = export_of("main () i32 := 42;");
-    assert_eq!(kernel::agrees(&export, 42), Ok(()));
-    assert_eq!(kernel::agrees(&export, 43), refused("user.main.result"));
+    assert_eq!(agrees(&export, 42), Ok(()));
+    assert_eq!(agrees(&export, 43), refused("user.main.result"));
 }
 
 #[test]
 fn agrees_with_neither_arm_of_an_if_in_the_place_of_the_other() {
     let export = export_of("main () i32 := if (1 < 2) 3 else 4;");
-    assert_eq!(kernel::agrees(&export, 3), Ok(()));
+    assert_eq!(agrees(&export, 3), Ok(()));
     let tampered = with_two_arguments_of_main_swapped(&export, 2, 3);
-    assert_eq!(kernel::agrees(&tampered, 4), refused("user.main"));
+    assert_eq!(agrees(&tampered, 4), refused("user.main"));
 }
 
 #[test]
@@ -63,31 +63,31 @@ fn agrees_only_with_each_arm_of_a_match_at_its_case() {
         "Side := enum { Left, Right, Neither };
         main () i32 := match (Side.Right) { Side.Left => 3; Side.Right => 4; Side.Neither => 5; };",
     );
-    assert_eq!(kernel::agrees(&export, 4), Ok(()));
+    assert_eq!(agrees(&export, 4), Ok(()));
     // The first argument is the type of the result.
     let tampered = with_two_arguments_of_main_swapped(&export, 1, 2);
-    assert_eq!(kernel::agrees(&tampered, 3), Ok(()));
-    assert_eq!(kernel::agrees(&tampered, 4), refused("user.main.result"));
+    assert_eq!(agrees(&tampered, 3), Ok(()));
+    assert_eq!(agrees(&tampered, 4), refused("user.main.result"));
 }
 
 #[test]
 fn agrees_only_with_the_order_of_a_calls_arguments() {
     let export =
         export_of("subtract (a: i32, b: i32) i32 := a - b; main () i32 := subtract(10, 3);");
-    assert_eq!(kernel::agrees(&export, 7), Ok(()));
+    assert_eq!(agrees(&export, 7), Ok(()));
     let tampered = with_two_arguments_of_main_swapped(&export, 0, 1);
-    assert_eq!(kernel::agrees(&tampered, -7), Ok(()));
-    assert_eq!(kernel::agrees(&tampered, 7), refused("user.main.result"));
+    assert_eq!(agrees(&tampered, -7), Ok(()));
+    assert_eq!(agrees(&tampered, 7), refused("user.main.result"));
 }
 
 /// A row of `primitives` is only a claim, so the wrong constant of the right type is found by what `main` gives.
 #[test]
 fn agrees_only_with_what_an_extern_of_the_compilers_is_in_the_base() {
     let export = export_of("main () i32 := if (2 < 2) 3 else 4;");
-    assert_eq!(kernel::agrees(&export, 4), Ok(()));
+    assert_eq!(agrees(&export, 4), Ok(()));
     let tampered = with_two_values_swapped(&export, "prelude.i32_lt", "prelude.i32_le");
-    assert_eq!(kernel::agrees(&tampered, 3), Ok(()));
-    assert_eq!(kernel::agrees(&tampered, 4), refused("user.main.result"));
+    assert_eq!(agrees(&tampered, 3), Ok(()));
+    assert_eq!(agrees(&tampered, 4), refused("user.main.result"));
 }
 
 #[test]
@@ -107,29 +107,20 @@ fn agrees_only_with_the_instance_that_a_call_is_given() {
         size (it: T, by: Size(T)) {T: Type} i32 := by.size(it);
         main () i32 := size(0, one) * 10 + size(0, two);",
     );
-    assert_eq!(kernel::agrees(&export, 12), Ok(()));
+    assert_eq!(agrees(&export, 12), Ok(()));
     let tampered = with_two_constants_swapped(&export, "user.one", "user.two");
-    assert_eq!(kernel::agrees(&tampered, 21), Ok(()));
-    assert_eq!(kernel::agrees(&tampered, 12), refused("user.main.result"));
+    assert_eq!(agrees(&tampered, 21), Ok(()));
+    assert_eq!(agrees(&tampered, 12), refused("user.main.result"));
 }
 
-/// A construction binds each value before it makes the struct of the variables.
 #[test]
 fn agrees_only_with_the_fields_that_a_construction_gives() {
-    let export = export_of("P := { x: i32, y: i32 }; main () i32 := P { x := 7, y := 3 }.x;");
-    assert_eq!(kernel::agrees(&export, 7), Ok(()));
-    let mut lines = parsed(&export);
-    let is_bound = |line: &usize| lines[*line]["letE"].is_object();
-    let bound: Vec<usize> = (0..lines.len()).filter(is_bound).collect();
-    let [y, x] = bound[..] else {
-        panic!("a value is bound for each field")
-    };
-    let value = lines[x]["letE"]["value"].take();
-    lines[x]["letE"]["value"] = lines[y]["letE"]["value"].take();
-    lines[y]["letE"]["value"] = value;
-    let tampered = written(&lines);
-    assert_eq!(kernel::agrees(&tampered, 3), Ok(()));
-    assert_eq!(kernel::agrees(&tampered, 7), refused("user.main.result"));
+    let export = export_of("P := { x: i32, y: i32 }; main () i32 := P { x := 7007, y := 3003 }.x;");
+    assert_eq!(agrees(&export, 7007), Ok(()));
+    let others = export.replace("7007", "other").replace("3003", "7007");
+    let tampered = others.replace("other", "3003");
+    assert_eq!(agrees(&tampered, 3003), Ok(()));
+    assert_eq!(agrees(&tampered, 7007), refused("user.main.result"));
 }
 
 const COUNT: &str = "count (n: i32) i32 := if (n == 0) 0 else 1 + count(n - 1);";
@@ -149,7 +140,7 @@ fn accepts_functions_that_reach_themselves() {
 #[test]
 fn does_not_know_what_a_function_that_may_not_end_gives() {
     let export = export_of(&format!("{COUNT} main () i32 := count(0);"));
-    assert_eq!(kernel::agrees(&export, 0), refused("user.main.result"));
+    assert_eq!(agrees(&export, 0), refused("user.main.result"));
 }
 
 const CHAIN: &str = "Chain := enum { End, Link { n: i32, rest: Chain } };
@@ -163,8 +154,8 @@ const CHAIN: &str = "Chain := enum { End, Link { n: i32, rest: Chain } };
 fn agrees_only_with_what_a_function_that_calls_itself_on_a_part_gives() {
     let main = "main () i32 := difference(link(7, link(3, Chain.End)));";
     let export = export_of(&format!("{CHAIN} {main}"));
-    assert_eq!(kernel::agrees(&export, 4), Ok(()));
-    assert_eq!(kernel::agrees(&export, 10), refused("user.main.result"));
+    assert_eq!(agrees(&export, 4), Ok(()));
+    assert_eq!(agrees(&export, 10), refused("user.main.result"));
 }
 
 /// Such a function is put together anew for the kernel, and stands behind a lock. Here one has the value of another.
@@ -245,7 +236,7 @@ fn refuses_a_case_at_another_argument_than_its_types() {
 #[test]
 fn refuses_a_call_at_another_type_than_its_argument_has() {
     let export = export_of("identity (x: T) {T: Type} T := x; main () i32 := identity(42);");
-    assert_eq!(kernel::agrees(&export, 42), Ok(()));
+    assert_eq!(agrees(&export, 42), Ok(()));
     let mut lines = parsed(&export);
     let at_a_type = calls_of_main(&lines)[0];
     assert_eq!(lines[at_a_type]["app"]["arg"], term_of("Int32"));
@@ -452,8 +443,13 @@ fn the_base_stays_under_two_megabytes() {
     assert!(lean::BASE.len() < 2_000_000);
 }
 
+/// Whether the kernel computes the result that running `main` gave.
+fn agrees(program: &str, result: i32) -> Result<(), Refusal> {
+    kernel::check(&[program, &lean::main_gives(program, result)].concat())
+}
+
 fn refused(name: &str) -> Result<(), Refusal> {
-    Err(Refusal::Declaration(name.to_string()))
+    Err(Refusal::Of(name.to_string()))
 }
 
 /// The lines of the calls of a constant with this many arguments.

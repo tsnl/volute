@@ -1,2 +1,0 @@
-tests/programs/a_case_is_made_of_the_type_unapplied.volute:2:38: error[type-mismatch]: write `Option.None`, not `Option(i32).None`
-build exit 1

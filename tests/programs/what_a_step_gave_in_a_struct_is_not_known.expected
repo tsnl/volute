@@ -1,0 +1,2 @@
+tests/programs/what_a_step_gave_in_a_struct_is_not_known.volute:6:25: error[unproved-fact]: `between` asks for `s.size(one) < s.size(other)`, and nothing proves `an unnamed value < 45`; nothing is known here
+build exit 1

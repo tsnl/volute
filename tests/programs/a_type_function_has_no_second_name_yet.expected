@@ -1,2 +1,2 @@
-tests/programs/a_type_function_has_no_second_name_yet.volute:2:8: error[type-mismatch]: `Option` is not a type until it is given its arguments
+tests/programs/a_type_function_has_no_second_name_yet.volute:2:8: error[type-mismatch]: `Option` is a function, and is not called here
 build exit 1

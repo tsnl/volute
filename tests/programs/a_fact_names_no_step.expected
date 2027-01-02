@@ -1,2 +1,2 @@
-tests/programs/a_fact_names_no_step.volute:2:29: error[effect-in-type]: a fact mentions no handler and no call that needs one
+tests/programs/a_fact_names_no_step.volute:2:33: error[effect-in-type]: `next` needs a handler, and a type, a fact or a proof has none
 build exit 1

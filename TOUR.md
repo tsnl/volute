@@ -97,9 +97,10 @@ and [src/recursion.rs](src/recursion.rs) tells whether a function that calls its
 [src/fill.rs](src/fill.rs) writes what a call leaves out, an operator's instance too. It is given the arguments
 elaborated already.
 
-[src/walk.rs](src/walk.rs) goes through the tree. [src/elab.rs](src/elab.rs) begins it, with every signature. `infer` finds the type of an expression, and `check` is told the type to
-expect, which goes down to the expression that gives the value. Going between the two is bidirectional typing
-(Dunfield and Krishnaswami, "Bidirectional typing", 2021).
+[src/walk.rs](src/walk.rs) goes through the tree, and [src/elab.rs](src/elab.rs) begins it, with every signature.
+`infer` finds the type of an expression, and `check` is told the type to expect, which goes down to the expression that
+gives the value. Going between the two is bidirectional typing (Dunfield and Krishnaswami, "Bidirectional typing",
+2021).
 
 A name is a local, or one of the file's own, or else the prelude's. Behind the name of a module that the file imports,
 it is one of that module's. The module's name counts as one of the file's own, so a local hides it, and a second module
@@ -132,9 +133,7 @@ A call is worked out in this order:
 1. Each type that the call leaves out becomes an unknown.
 2. The type expected of the call is unified with the one that the function gives.
 3. The arguments are elaborated from left to right, and the type of each is unified with its parameter's. One written
-   `{ x := 1, y := 2 }` cannot be read before its type is known. If that is still an unknown, it waits until the others
-   are done. It is computed in its turn all the same: its place is kept, as a variable whose value comes later.
-
+   `{ x := 1, y := 2 }` is of the type that its parameter has by then.
 4. Each instance that the call leaves out is searched for by its type.
 
 A construction is worked out in the same way, with its fields for arguments: so `Option.Some { value := 42 }` is an
@@ -151,9 +150,8 @@ Grow(Pair(T, T)) };` would be a new type at each step, and following it would ne
 kernel does not take such a type either, and it is the error `changed-parameters`. So every walk through what a type
 holds ends.
 
-A construction may give its fields in any order, and they are computed in that order. So each value is bound to a
-variable, and the struct is made of the variables. Where a construction does not name its struct, the expected type
-does. A case of an enum is made in the same way.
+A construction may give its fields in any order. Where it does not name its struct, the expected type does. A case of an
+enum is made in the same way.
 
 The arms of a `match` are laid against the cases one after another. An arm that finds its case taken can never run, and
 a case that is left when the arms end has none: both are errors, found where the match is put together.
@@ -279,8 +277,8 @@ Search knows nothing else. It has no arithmetic: `i + 1 < n` is not found where 
 of a `p` that is written out, nor that two texts differ. And where a call took a proof, as `below(i, n)` did, nothing
 takes the place of `i` alone, or the proof would not fit. So of `final(append(xs, ys))`, where `final` calls itself and
 asks for a list that is not empty, search does not see what the `append` comes to. What search does not find, a program
-can test with an `if`, or prove by lemmas. Or else the call is the error `unproved-fact`, which says what was asked for,
-what that comes to, and what is known.
+can test with an `if`, or prove by lemmas. Or else the call is the error `unproved-fact`, which says what was asked for
+and what is known, each as what it comes to.
 
 ```volute
 import { laws }
@@ -343,11 +341,11 @@ and nowhere else. The two make `Run` a *monad*, which Moggi found to be the shap
 ("Notions of computation and monads", 1991).
 
 The programmer writes neither. In `digits(n, next(), 3)` the elaborator takes the call of `next` out in front, as a
-`Then`, and puts the variable it binds where the call stood. What stands to the left of a step is computed before it, so
-it is bound in front too, with a `Let`. An `if` or a `match` with a step in an arm becomes a run as a whole, and the
-step stays in the arm. Nothing is known of what a run gives, so a test `a and next()` is made again of `a` and the
-result once the run is done, and its arms know both. So core has the steps in the order written, and both ways out of
-core read that order there.
+`Then`, and puts the variable it binds where the call stood. It goes through a call from left to right, so the steps
+come out in the order written. What is pure stays where it stands, since no one can tell when it is computed. An `if` or
+a `match` with a step in an arm becomes a run as a whole, and so a step of what is around it, and its own step stays in
+the arm. Nothing is known of what a run gives, so a test `a and next()` is made again of `a` and the result once the run
+is done, and its arms know both. So core has the steps in order, and both ways out of core read that order there.
 
 ## 7. Who checks the checker
 
@@ -361,11 +359,10 @@ read on its own: the de Bruijn criterion (Barendregt and Geuvers, "Proof-assista
 - [base/Volute.lean](base/Volute.lean) defines what `if`, the operators and a lock are to the kernel, where Lean's
   library has nothing as small, and the theorems that proofs are made of. [base/roots.txt](base/roots.txt) names what
   every export starts from, and [base/generate.sh](base/generate.sh) has Lean write it.
-- [src/kernel.rs](src/kernel.rs) calls nanoda, which checks each declaration by itself, on every thread of the machine.
-  A refusal is always a mistake in this compiler. A build has `volute check` read the export in a process of its own,
-  since where nanoda's stack ends its process does too. It is given up on when it had no answer for ten seconds, or
-  longer for a large program. Both are for what no lock, explained below, helps against: of thirty functions that each
-  call the one before twice, none calls itself, and yet the last takes a billion calls.
+- [src/kernel.rs](src/kernel.rs) has nanoda check one declaration after another. A refusal is always a mistake in this
+  compiler. nanoda is given up on when it has worked on one declaration for ten seconds. That is for what no lock,
+  explained below, helps against: of thirty functions that each call the one before twice, none calls itself, and yet
+  the last takes a billion calls.
 
 To the kernel all modules are one list of names, and one that is declared twice ends the compiler. What comes with a
 definition is under its name: the recursor of a type `T` of the module `a`, explained below, ends in `T.rec`. So that no
@@ -539,8 +536,8 @@ error `endless-copies` when what a function is copied for has grown to 200 types
 
 An instance is known while compiling too, so a function is copied for each instance as for each type. In a copy `a` is an
 `impl`, and `a.area(it)` calls the function that the `impl` holds, directly. `held` finds it. Where that function only
-passes on what it takes, as `{ add := i32_add }` does, `held` gives the one that it calls: so `1 + 2` is one
-instruction, as if there were no classes.
+passes on what it takes, as `{ add (a, b) := i32_add(a, b) }` does, `held` gives the one that it calls: so `1 + 2` is
+one instruction, as if there were no classes.
 
 ## 9. Bytes
 

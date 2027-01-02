@@ -1,2 +1,2 @@
-tests/programs/a_generic_function_is_not_a_value_yet.volute:2:6: error[not-yet]: the compiler does not handle this `name_expr` yet
+tests/programs/a_generic_function_is_not_a_value_yet.volute:2:6: error[type-mismatch]: `identity` is a function, and is not called here
 build exit 1

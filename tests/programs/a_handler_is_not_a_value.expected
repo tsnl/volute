@@ -1,2 +1,2 @@
-tests/programs/a_handler_is_not_a_value.volute:1:34: error[type-mismatch]: `io` is a handler, which is handed on unwritten
+tests/programs/a_handler_is_not_a_value.volute:1:34: error[type-mismatch]: `io` is a handler or a fact, which is given without its name
 build exit 1

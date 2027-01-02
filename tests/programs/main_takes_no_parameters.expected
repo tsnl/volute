@@ -1,2 +1,2 @@
-tests/programs/main_takes_no_parameters.volute:1:7: error[main-parameter]: nothing gives `main` an argument
+tests/programs/main_takes_no_parameters.volute:1:1: error[missing-main]: a program has a function `main` that is given nothing but handlers, and gives an `i32` or `unit`
 build exit 1
