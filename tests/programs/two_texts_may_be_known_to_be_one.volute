@@ -1,0 +1,3 @@
+named (a: Text, b: Text) {_: a = b} i32 := 42;
+same (a: Text) {_: a = "volute"} i32 := named(a, "volute");
+main () i32 := same("volute");
