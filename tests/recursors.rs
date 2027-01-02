@@ -1,126 +1,104 @@
-//! What the kernel makes of types that no program can write. It works out their recursors too, and compares.
+//! What the kernel makes of types that hold themselves and each other. It works out their recursors too, and compares.
+
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
+use volute::core::{Case, Definition, Field, Id, Program, Term, What};
 use volute::kernel::{self, Refusal};
-use volute::lean;
-use volute::recursor::{Case, Data, Level, Term, call, constant, function};
+use volute::report::Place;
+use volute::{elab, lean, modules};
+
+const CONTAINERS: &str = "List (T: Type) Type := enum { Nil, Cons { head: T, tail: List(T) } };
+    Option (T: Type) Type := enum { None, Some { value: T } };
+    Pair (A: Type, B: Type) Type := { first: A, second: B };
+    Even (T: Type) Type := enum { Nil, Cons { head: T, tail: Odd(T) } };
+    Odd (T: Type) Type := enum { Cons { head: T, tail: Even(T) } };";
 
 #[test]
-fn accepts_a_type_inside_a_container() {
-    let container = lean::types("", &[span()], &[]);
-    let children = call(&constant("user.Span"), &[constant("user.Tree")]);
-    let node = function(&[int32(), children], constant("user.Tree"));
-    let tree = plain("Tree", vec![("Node", node)]);
-    let nested = lean::types(&container, &[tree], &[vec![span()]]);
-    assert_eq!(kernel::check(&[container, nested].concat()), Ok(()));
-}
-
-/// A container is a member once, also where two fields hold it, and only where it holds the type.
-#[test]
-fn accepts_a_type_inside_containers_of_containers() {
-    let spans = lean::types("", &[span()], &[]);
-    let chains = lean::types(&spans, &[chain()], &[]);
-    let containers = [spans, chains].concat();
-    let of = |container: &str, held: Term| call(&constant(container), &[held]);
-    let children = of("user.Span", of("user.Chain", constant("user.Tree")));
-    let sizes = of("user.Span", int32());
-    let fields = [sizes, children.clone(), children];
-    let tree = plain(
-        "Tree",
-        vec![("Node", function(&fields, constant("user.Tree")))],
-    );
-    let nested = lean::types(&containers, &[tree], &[vec![span()], vec![chain()]]);
-    assert_eq!(kernel::check(&[containers, nested].concat()), Ok(()));
+fn accepts_types_that_hold_themselves_inside_containers() {
+    let types = [
+        "Tree := { children: List(Tree) };",
+        "Tree (T: Type) Type := { value: T, children: List(Tree(T)) };",
+        "Tree := { children: List(Option(Tree)), parent: Option(Tree) };",
+        // A container is a member once, also where two fields hold it, and only where it holds the type.
+        "Tree := enum { Leaf, Node { sizes: List(i32), some: List(Tree), others: List(Tree) } };",
+        // All that a container's own group has are members.
+        "Tree := { children: Even(Tree) };",
+        "Tree (A: Type, B: Type) Type := enum { Leaf { it: Pair(B, A) }, Node { all: List(Pair(A, Tree(A, B))) } };",
+        "One := { others: List(Two) }; Two := enum { None, Some { one: One, all: Pair(Two, Odd(One)) } };",
+    ];
+    for types in types {
+        let export = export_of(types);
+        assert_eq!(kernel::check(&export), Ok(()), "{types}");
+    }
 }
 
 #[test]
 fn refuses_a_recursor_whose_arms_are_in_each_others_place() {
-    let side = constant("user.Side");
-    let one = function(&[int32()], side);
-    let side = plain("Side", vec![("Left", one.clone()), ("Right", one)]);
-    let export = lean::types("", &[side], &[]);
-    assert_eq!(kernel::check(&export), Ok(()));
+    let export = export_of("Side := enum { Left { x: i32 }, Right { x: i32 } };");
+    let swapped = with_two_rules_swapped(&export, "user.Side.0.Left");
     let refusal = Refusal::Of("user.Side".to_string());
-    assert_eq!(
-        kernel::check(&with_two_rules_swapped(&export)),
-        Err(refusal)
-    );
+    assert_eq!(kernel::check(&swapped), Err(refusal));
 }
 
 /// So the elaborator must never send one. `Grow (T: Type) Type := { next: Grow(i32) };`
 #[test]
 fn refuses_a_type_at_other_than_its_own_parameters() {
-    let grow = |of| call(&constant("user.Grow"), &[of]);
-    let next = function(&[a_type(), grow(int32())], grow(Term::Bound(1)));
-    let grow = Data {
-        ty: function(&[a_type()], a_type()),
-        ..plain("Grow", vec![("Grow", next)])
+    let grow = |of| Term::Data(Id(0), [of].into());
+    let next = Field {
+        name: "next".to_string(),
+        ty: grow(Term::Builtin(volute::core::Builtin::I32)),
+    };
+    let case = Case {
+        name: "Grow".to_string(),
+        fields: vec![next],
+    };
+    let place = Place {
+        path: PathBuf::new(),
+        line: 1,
+        column: 1,
+    };
+    let definition = Definition {
+        module: "user".to_string(),
+        name: "Grow".to_string(),
+        place,
+        what: What::Data {
+            parameters: vec![Term::Type],
+            cases: vec![case],
+        },
+    };
+    let program = Program {
+        definitions: vec![definition],
+        groups: vec![vec![Id(0)]],
+        main: Id(0),
     };
     let refusal = Refusal::Of("user.Grow".to_string());
-    assert_eq!(kernel::check(&lean::types("", &[grow], &[])), Err(refusal));
+    assert_eq!(kernel::check(&lean::export(&program)), Err(refusal));
 }
 
-//
-// Types with a parameter
-//
-
-/// `Chain (T: Type) Type := enum { Nil, Cons { head: T, tail: Chain(T) } };`
-fn chain() -> Data {
-    let chain = |parameter| call(&constant("user.Chain"), &[Term::Bound(parameter)]);
-    let nil = function(&[a_type()], chain(0));
-    let cons = function(&[a_type(), Term::Bound(0), chain(1)], chain(2));
-    Data {
-        ty: function(&[a_type()], a_type()),
-        ..plain("Chain", vec![("Nil", nil), ("Cons", cons)])
-    }
+fn export_of(types: &str) -> String {
+    let program = format!("{CONTAINERS} {types} main () i32 := 0;");
+    let modules = modules::read(Path::new("main.volute"), &program).unwrap();
+    lean::export(&elab::elaborate(&modules).unwrap())
 }
 
-/// A length and a function to the elements, as spans will be: `Span (T: Type) Type := { len: i32, get: Fn (i32) T };`
-fn span() -> Data {
-    let get = function(&[int32()], Term::Bound(2));
-    let of = call(&constant("user.Span"), &[Term::Bound(2)]);
-    Data {
-        ty: function(&[a_type()], a_type()),
-        ..plain(
-            "Span",
-            vec![("Of", function(&[a_type(), int32(), get], of))],
-        )
-    }
-}
-
-//
-// Helpers
-//
-
-fn plain(name: &str, cases: Vec<(&str, Term)>) -> Data {
-    let case = |(case, ty): (&str, Term)| Case {
-        name: format!("user.{name}.0.{case}"),
-        ty,
-    };
-    Data {
-        name: format!("user.{name}"),
-        ty: a_type(),
-        cases: cases.into_iter().map(case).collect(),
-    }
-}
-
-fn int32() -> Term {
-    constant("Int32")
-}
-
-fn a_type() -> Term {
-    Term::Sort(Level::One)
-}
-
-fn with_two_rules_swapped(export: &str) -> String {
-    let swapped = export.lines().map(|line| {
-        let mut line: Value = serde_json::from_str(line).unwrap();
-        if let Some(rules) = line.pointer_mut("/inductive/recs/0/rules") {
-            let first = rules[0]["rhs"].take();
-            rules[0]["rhs"] = rules[1]["rhs"].take();
-            rules[1]["rhs"] = first;
-        }
-        format!("{line}\n")
+/// In the declaration of the type that has this case.
+fn with_two_rules_swapped(export: &str, case: &str) -> String {
+    let lines = export
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap());
+    let mut lines: Vec<Value> = lines.collect();
+    let last = case.rsplit('.').next().unwrap();
+    let is_it = |line: &&Value| line["str"]["str"] == last;
+    let name = lines.iter().find(is_it).unwrap()["in"].clone();
+    let rules = lines.iter_mut().find_map(|line| {
+        let rules = line.pointer_mut("/inductive/recs/0/rules")?;
+        (rules[0]["ctor"] == name).then_some(rules)
     });
-    swapped.collect()
+    let rules = rules.unwrap();
+    let first = rules[0]["rhs"].take();
+    rules[0]["rhs"] = rules[1]["rhs"].take();
+    rules[1]["rhs"] = first;
+    let lines = lines.iter().map(|line| format!("{line}\n"));
+    lines.collect()
 }

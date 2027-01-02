@@ -14,7 +14,6 @@ pub mod package;
 pub mod primitives;
 mod prove;
 mod recursion;
-pub mod recursor;
 pub mod report;
 mod same;
 mod scope;

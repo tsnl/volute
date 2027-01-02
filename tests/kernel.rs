@@ -281,12 +281,6 @@ fn refuses_a_step_of_a_proof_that_rests_on_what_another_does() {
         ("with_same", 8, "A == B and A < 9", "B < 9"),
         ("ite_true", 5, "A < B and A < 9", "A < 9"),
         ("ite_false", 5, "!(A < B or A < 9)", "9 <= A"),
-        (
-            "ite_same",
-            6,
-            "A == B and safe(A) < 5",
-            "(if (B < 9) kept(A) else 0) < 5",
-        ),
         ("either", 5, "A < B", "if (A < 9) A < B else A < B"),
         ("and_left", 3, "A < B and A < 9", "A < B"),
         ("or_left", 3, "!(A < B or A < 9)", "B <= A"),
@@ -302,8 +296,6 @@ fn refuses_a_step_of_a_proof_that_rests_on_what_another_does() {
     for (theorem, count, known, goal) in steps {
         let export = export_of(&format!(
             "so (it: bool) {{_: it}} i32 := 0;
-            kept (i: i32) {{_: i < 9}} i32 := if (i == 1) 4 else kept(i);
-            safe (i: i32) i32 := if (i < 9) kept(i) else 0;
             room (a: i32, b: i32, c: i32, d: i32) {{_: {}, _: {}}} i32 := so({}) + so({});
             main () i32 := 0;",
             known.replace('A', "a").replace('B', "b"),

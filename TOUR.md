@@ -408,12 +408,11 @@ is the same function giving a proof (Coquand and Paulin, "Inductively defined ty
 families", 1994, says what the recursor of any such type is). The kernel works it out as well, and compares. It wants
 the recursor sent so that an export says everything that a proof may use.
 
-[src/recursor.rs](src/recursor.rs) makes recursors, also for types that hold themselves or each other. In
-`Tree := { children: List(Tree) }` the tree holds itself inside a *container*, and to go through a tree is to go
-through such lists too. So the kernel makes one group of the tree and the container at that argument, and so does
-`members`. Beside each recursor it makes the same for that type alone, `T.1`, which is what a `match` calls: a recursor
-also wants arms for the other types of its group. [tests/recursors.rs](tests/recursors.rs) has the kernel accept
-containers that no program can write yet.
+A group of types that hold each other shares one set of arms. And in `Tree := { children: List(Tree) }` the tree holds
+itself inside a *container*, and to go through a tree is to go through such lists too. So the kernel makes one group of
+the tree and the container at that argument, and so does `members`. A `match` on a tree gives an arm for a tree, and for
+the others of its group arms that give nothing. [tests/recursors.rs](tests/recursors.rs) has the kernel accept such
+groups.
 
 A function that calls itself on parts is the recursor of the type that it goes through (Giménez, "Codifying guarded
 definitions with recursive schemes", 1995). The arm for a case is the whole body, where the parameter is that case, a
@@ -423,7 +422,7 @@ recursor gives is itself a function, of the other parameters, since those may ch
 
 ```lean
 def user.length.1 (key : Key) (T : Type) (xs : List T) : Int32 :=
-  user.List.1 T (fun xs => Int32) (nil := 0) (cons := fun head tail length_tail => add 1 length_tail) xs
+  user.List.rec T (fun xs => Int32) (nil := 0) (cons := fun head tail length_tail => add 1 length_tail) xs
 def user.length (key : Key) : (T : Type) → List T → Int32 := locked key (user.length.1 key)
 ```
 

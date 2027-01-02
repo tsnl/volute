@@ -47,7 +47,6 @@ impl<'s> Here<'_, 's> {
             },
             written: HashMap::new(),
             looked_at: HashSet::new(),
-            alike: HashMap::new(),
         };
         let found = search.proof(Extent::Locked, fact);
         found.or_else(|why| search.proof(Extent::SameWords, fact).map_err(|_| why))
@@ -80,8 +79,6 @@ struct Search<'p, 's> {
     written: HashMap<Term, usize>,
     /// The nodes that were looked at, each with the classes that its parts had.
     looked_at: HashSet<(usize, Vec<usize>)>,
-    /// The first `if` whose test is of this class, and whose arms are these, with its test.
-    alike: HashMap<(usize, Two), (usize, usize)>,
 }
 
 /// In all, for one search. A list of 200, one of them unknown, takes half as many.
@@ -387,11 +384,6 @@ impl Search<'_, '_> {
             self.function(arm.first, fact, arm.body.clone())
         });
         let test = self.line(test.clone());
-        let same_arms = arms.map(|arm| self.function(arm.first, Term::Unit, arm.body.clone()));
-        let key = (self.same.nodes[&test].class, same_arms);
-        let (other, its_test) = *self.alike.entry(key).or_insert((node, test));
-        let about = [ty, test, its_test, yes, no];
-        self.since([test, its_test], [node, other], "ite_same", &about);
         // What an arm gives that does not use the fact that the test came out so.
         let given = arms.map(|arm| {
             let is_free = !arm.body.names(arm.first);
