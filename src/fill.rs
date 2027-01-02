@@ -1,14 +1,16 @@
+use std::collections::HashMap;
+
 use tree_sitter::Node;
 
 use crate::core::{Builtin, Id, Term};
-use crate::eval::{evaluate, fields as field_types, read_back_each};
+use crate::eval::{evaluate, fields as field_types, written};
 use crate::known::{Group, Known};
 use crate::prove::Here;
 use crate::report::Diagnostic;
-use crate::scope::{Form, Scope, Typed, Variable};
+use crate::scope::{Body, Scope, Typed, Variable};
 use crate::search::Search;
 use crate::signature::{Pack, Parameter, Signature, bound_types};
-use crate::syntax::{kind, path};
+use crate::syntax::{field, kind, path};
 use crate::unify::Unknowns;
 use crate::value::Value;
 
@@ -40,6 +42,23 @@ impl<'s> Elaborator<'s> {
         }
     }
 
+    pub fn text(&self, node: Node) -> &'s str {
+        self.known.source.text_of(node)
+    }
+
+    pub fn error<T>(
+        &self,
+        id: &'static str,
+        node: Node,
+        message: impl Into<String>,
+    ) -> Result<T, Diagnostic> {
+        Err(self.known.source.report(id, node, message.into()))
+    }
+
+    pub fn not_yet<T>(&self, node: Node) -> Result<T, Diagnostic> {
+        Err(self.known.source.not_yet(node))
+    }
+
     /// This node names the definition, or search finds it there.
     pub fn reach(&mut self, id: Id, node: Node<'s>) -> Result<(), Diagnostic> {
         let is_member = |group: &Group| group.members.contains(&id);
@@ -61,7 +80,18 @@ impl<'s> Elaborator<'s> {
             self.known.is_constant(**id) || is_second_name || is_unread(**id)
         };
         if let Some(needed) = members.iter().find(needs_a_value) {
-            return Err(self.known.cycle(node, *needed, &members));
+            let names = members
+                .iter()
+                .map(|id| format!("`{}`", self.known.name_of(*id)));
+            let (names, needed) = (names.collect::<Vec<_>>(), self.known.name_of(*needed));
+            let message = match names.len() {
+                1 => format!("`{needed}` needs itself"),
+                _ => format!(
+                    "`{needed}` needs itself, in a cycle of {}",
+                    names.join(", ")
+                ),
+            };
+            return self.error("definition-cycle", node, message);
         }
         self.known.open.push(Group {
             members,
@@ -77,7 +107,11 @@ impl<'s> Elaborator<'s> {
         }
         let result = self.value_of(&signature.result);
         let found = self.known.witness(&result, &mut self.scope, &[]);
-        found.ok_or_else(|| self.known.may_be_empty(id, &result))
+        let node = self.known.value(id).child_by_field_name("result");
+        let node = node.unwrap_or_else(|| field(self.known.binding(id), "type"));
+        let name = self.known.name_of(id);
+        let message = format!("nothing says that `{name}` ends, or that its type has a value");
+        found.map_or_else(|| self.error("may-be-empty", node, message), Ok)
     }
 }
 
@@ -128,15 +162,10 @@ impl<'s> Elaborator<'s> {
         &mut self,
         variables: impl IntoIterator<Item = Variable<'s>>,
         elaborate: impl FnOnce(&mut Self) -> Result<Typed, Diagnostic>,
-    ) -> Result<Typed, Diagnostic> {
+    ) -> Result<Body, Diagnostic> {
         let outer = self.scope.enter(variables);
-        let (body, ty) = elaborate(self)?;
-        Ok((self.scope.leave(outer, body, &ty), ty))
-    }
-
-    /// The value as what the form asks for.
-    pub fn give(&self, form: Form, value: Term, ty: &Value) -> Term {
-        form.give(value, self.scope.read_back(ty))
+        let typed = elaborate(self)?;
+        Ok(self.scope.leave(outer, typed))
     }
 
     /// The type, once it is made one with what is expected.
@@ -156,15 +185,15 @@ impl<'s> Elaborator<'s> {
     }
 
     /// What a statement leaves out, the statement says.
-    pub fn settled(
+    pub fn settled<T>(
         &mut self,
-        elaborate: impl FnOnce(&mut Self) -> Result<Typed, Diagnostic>,
-    ) -> Result<Typed, Diagnostic> {
+        elaborate: impl FnOnce(&mut Self) -> Result<T, Diagnostic>,
+    ) -> Result<T, Diagnostic> {
         let before = self.unknowns.count();
-        let (term, ty) = elaborate(self)?;
+        let settled = elaborate(self)?;
         match self.unknowns.unsolved(before) {
             Some(unknown) => Err(self.known.unsolved(unknown)),
-            None => Ok((term, self.unknowns.solved(&ty))),
+            None => Ok(settled),
         }
     }
 
@@ -175,22 +204,10 @@ impl<'s> Elaborator<'s> {
         let may_be_one = self.is_name(node) || node.kind() == kind::FIELD_FUNCTION;
         may_be_one && expected.is_some_and(is_asked_for)
     }
-
-    /// The type `of` is applied, or is a second name.
-    pub fn second_name(&self, node: Node, of: Node, wanted: &str, (term, ty): Typed) -> Diagnostic {
-        if ty != Value::Type {
-            return self.known.mismatch(of, &Value::Type);
-        }
-        let named = self.value_of(&term);
-        match self.known.data_of(&named, wanted, of) {
-            Ok(id) => self.known.not_by_its_own_name(node, of, id),
-            Err(other) => other,
-        }
-    }
 }
 
 //
-// Calls: what no one wrote, and functions that are named and not called
+// Calls: what no one wrote
 //
 
 impl<'s> Elaborator<'s> {
@@ -202,15 +219,15 @@ impl<'s> Elaborator<'s> {
         id: Id,
         signature: &Signature<'s>,
         types: &[Option<Value>],
-        mut given: impl FnMut(&mut Self, usize) -> Result<Term, Diagnostic>,
+        mut given: HashMap<usize, Term>,
     ) -> Result<Term, Diagnostic> {
         let io = Value::Builtin(Builtin::Io);
         let mut arguments = Vec::new();
         for (place, (parameter, ty)) in signature.parameters.iter().enumerate() {
             arguments.push(match (&types[place], parameter.pack) {
                 (Some(ty), _) => self.scope.read_back(ty),
-                (None, Pack::Round(number)) => given(self, number)?,
-                (None, Pack::Handlers) => self.scope.nearest(|ty| *ty == io).unwrap().term,
+                (None, Pack::Round(number)) => given.remove(&number).unwrap(),
+                (None, Pack::Handlers) => self.scope.nearest(|ty| *ty == io).unwrap(),
                 (None, Pack::Inferred) if matches!(ty, Term::Same(_)) => {
                     self.proof(node, id, &arguments)?
                 }
@@ -249,43 +266,6 @@ impl<'s> Elaborator<'s> {
         }
         Ok(Term::Call(function, arguments))
     }
-
-    /// A function that is named where one of type `ty` is asked for: the function that passes on what it takes.
-    pub fn passed_on(&mut self, node: Node<'s>, id: Id, ty: Value) -> Result<Typed, Diagnostic> {
-        let Value::Fn(taken, result) = &ty else {
-            unreachable!("a function is asked for")
-        };
-        let signature = self.known.signature(id).unwrap().clone();
-        let places = signature.round();
-        let takes_a_type = |place: &usize| signature.parameters[*place].1 == Term::Type;
-        let is_program = matches!(signature.form(), Form::Run);
-        if is_program || places.len() != taken.len() || places.iter().any(takes_a_type) {
-            return Err(self.known.mismatch(node, &ty));
-        }
-        let variables = taken.iter().map(|ty| ("_", ty.clone()));
-        let (body, _) = self.under(variables, |inner| {
-            let types = inner.unknowns.of(&signature, node);
-            let own = |place: usize| {
-                let stated = &signature.parameters[place].1;
-                evaluate(&inner.known, stated, &bound_types(&types[..place]))
-            };
-            let own = Value::Fn(
-                places.iter().map(|place| own(*place)).collect(),
-                Box::new(evaluate(
-                    &inner.known,
-                    &signature.result,
-                    &bound_types(&types),
-                )),
-            );
-            let _ = inner.expect(node, Some(&ty), &own)?;
-            inner.reach(id, node)?;
-            let given = |_: &mut Self, number| Ok(Term::Local(taken.len() - 1 - number));
-            let call = inner.applied(node, id, &signature, &types, given)?;
-            Ok((call, (**result).clone()))
-        })?;
-        let types = read_back_each(taken, self.scope.variables.len());
-        Ok((Term::Lambda(types, Box::new(body)), ty))
-    }
 }
 
 //
@@ -303,17 +283,22 @@ impl<'s> Elaborator<'s> {
 
     pub fn said(&self, node: Node<'s>, fact: &Term) -> Result<Value, Diagnostic> {
         let said = self.here().said(fact);
-        let too_long =
-            "which is too long to write out: name the value that it is about in a step before";
-        said.ok_or_else(|| self.known.unshown(node, too_long))
+        let message =
+            "this fact is too long to write out: name the value that it is about in a step before";
+        said.map_or_else(|| self.error("unproved-fact", node, message), Ok)
     }
 
     /// The proof of a fact, from what is known here.
     pub fn search(&self, node: Node<'s>, goal: &Value) -> Result<Typed, Diagnostic> {
         let fact = self.scope.read_back(goal);
-        let found = self.here().proof(&fact);
-        let found = found.map_err(|why| self.known.unshown(node, &why))?;
-        Ok((found, goal.clone()))
+        match self.here().proof(&fact) {
+            Ok(proof) => Ok((proof, goal.clone())),
+            Err(why) => self.error(
+                "unproved-fact",
+                node,
+                format!("a fact is to be shown, {why}"),
+            ),
+        }
     }
 
     /// The proof of the fact that a definition asks for after these arguments.
@@ -321,8 +306,12 @@ impl<'s> Elaborator<'s> {
         let signature = self.known.signature(id).unwrap();
         let (parameter, fact) = &signature.parameters[arguments.len()];
         let fact = signature.about(fact, arguments);
-        let found = self.here().proof(&fact);
-        found.map_err(|why| self.known.unproved(node, id, parameter, &why))
+        self.here().proof(&fact).or_else(|why| {
+            let (name, source) = (self.known.name_of(id), self.known.bindings[id.0].source);
+            let asked = source.text_of(parameter.ty);
+            let message = format!("`{name}` asks for `{asked}`, {why}");
+            self.error("unproved-fact", node, message)
+        })
     }
 
     fn here(&self) -> Here<'_, 's> {
@@ -381,7 +370,16 @@ impl<'s> Elaborator<'s> {
         };
         if !self.has_offer(node, &wanted) {
             let wanted = self.unknowns.solved(&wanted);
-            return Err(self.known.no_operator(node, &wanted));
+            let (_, operands) = wanted.data();
+            let operands = operands.iter().take(2);
+            let mut operands: Vec<String> = operands
+                .map(|ty| format!("`{}`", written(&self.known, ty)))
+                .collect();
+            operands.dedup();
+            let (operands, class) = (operands.join(" and "), written(&self.known, &wanted));
+            let symbol = self.text(field(node, "operator"));
+            let message = format!("`{symbol}` does not take {operands}: no `impl` gives `{class}`");
+            return self.error("no-instance", node, message);
         }
         let instance = self.found(node, |search| search.instance(&wanted))?;
         let wanted = self.unknowns.solved(&wanted);

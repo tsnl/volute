@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// The npm package that runs a program is the program and these.
 const RUNTIME: [(&str, &str); 4] = [
@@ -21,10 +21,8 @@ pub fn write(directory: &Path, program: &[u8]) -> Result<(), String> {
 }
 
 /// Writes what the kernel is asked to check beside the package, where a refusal leaves it to be looked at.
-pub fn write_export(directory: &Path, export: &str) -> Result<PathBuf, String> {
-    let path = directory.with_added_extension("ndjson");
-    write_file(&path, export.as_bytes())?;
-    Ok(path)
+pub fn write_export(directory: &Path, export: &str) -> Result<(), String> {
+    write_file(&directory.with_added_extension("ndjson"), export.as_bytes())
 }
 
 fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {

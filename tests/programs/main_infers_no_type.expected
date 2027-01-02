@@ -1,2 +1,2 @@
-tests/programs/main_infers_no_type.volute:1:10: error[main-parameter]: nothing gives `main` an argument
+tests/programs/main_infers_no_type.volute:1:1: error[missing-main]: a program has a function `main` that is given nothing but handlers, and gives an `i32` or `unit`
 build exit 1

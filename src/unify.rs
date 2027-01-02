@@ -122,52 +122,11 @@ impl<'s> Unknowns<'s> {
             Term::Unknown { number, depth } => {
                 *term = read_back(&self.solved(&Value::Unknown(*number)), *depth);
             }
-            Term::Call(part, parts) | Term::Lambda(parts, part) | Term::Fn(parts, part) => {
-                self.fill(part);
-                self.fill_all(parts);
+            term => {
+                let parts = term.parts_mut().into_iter();
+                parts.for_each(|(_, part)| self.fill(part));
             }
-            Term::Make(of, _, fields) => {
-                self.fill(of);
-                self.fill_all(fields);
-            }
-            Term::Field(_, part, _) | Term::Run(part) => self.fill(part),
-            Term::Same(sides) => self.fill_all(sides.iter_mut()),
-            Term::Proof(proof) => self.fill_all(&mut proof.arguments),
-            Term::Done { ty, value } => self.fill_all([ty, value].map(|it| &mut **it)),
-            Term::Let { ty, value, body } => {
-                self.fill_all([ty, value, body].map(|it| &mut **it));
-            }
-            Term::Then {
-                ty,
-                result,
-                step,
-                rest,
-            } => self.fill_all([ty, result, step, rest].map(|it| &mut **it)),
-            Term::Match {
-                subject,
-                of,
-                arms,
-                rest,
-                result,
-            } => {
-                self.fill_all([subject, of, result].map(|it| &mut **it));
-                self.fill_all(arms.iter_mut().flatten());
-                self.fill_all(rest.as_deref_mut());
-            }
-            Term::Local(_)
-            | Term::Global(_)
-            | Term::Type
-            | Term::Builtin(_)
-            | Term::Number(..)
-            | Term::Bool(_)
-            | Term::Text(_)
-            | Term::Unit => {}
-            Term::SomeRun(_) => unreachable!("only a witness is one"),
         }
-    }
-
-    fn fill_all<'t>(&self, terms: impl IntoIterator<Item = &'t mut Term>) {
-        terms.into_iter().for_each(|term| self.fill(term));
     }
 
     //

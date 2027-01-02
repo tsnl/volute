@@ -1,0 +1,7 @@
+Pair := { first: i32, second: i32 };
+first (one: T, other: T) {T: Type} T := one;
+main () i32 := (
+  known := Pair { first := 30, second := 4 };
+  named := first(known, { first := 1, second := 2 });
+  first({ first := 1, second := 2 }, known).first
+);

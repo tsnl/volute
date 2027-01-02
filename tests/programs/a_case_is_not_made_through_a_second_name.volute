@@ -1,3 +1,0 @@
-Option (T: Type) Type := enum { None, Some { value: T } };
-Maybe := Option(i32);
-main () i32 := (some: Maybe := Maybe.Some { value := 1 }; 0);

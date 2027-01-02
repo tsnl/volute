@@ -1,6 +1,6 @@
 use std::error::Error;
 use std::path::Path;
-use std::process::{Command, ExitCode, exit};
+use std::process::ExitCode;
 use std::{env, fs, thread};
 
 use volute::{elab, emit, kernel, lean, modules, package, specialize, syntax, wasm};
@@ -51,21 +51,11 @@ fn build(path: &Path, directory: &Path) -> Result<(), Box<dyn Error>> {
     let text = modules::text_of_file(path)?;
     let modules = modules::read(path, &text)?;
     let program = elab::elaborate(&modules)?;
-    let export = package::write_export(directory, &lean::export(&program))?;
-    check_apart(&export)?;
+    let export = lean::export(&program);
+    package::write_export(directory, &export)?;
+    kernel::check(&export)?;
     let lowered = specialize::specialize(&program)?;
     let module = emit::emit(&lowered);
     package::write(directory, &wasm::encode(&module))?;
     Ok(())
-}
-
-/// Where nanoda runs out of stack, its process ends. So it has one of its own, which says itself what it refuses.
-fn check_apart(export: &Path) -> Result<(), Box<dyn Error>> {
-    let mut checker = Command::new(env::current_exe()?);
-    let checked = checker.arg("check").arg(export).status()?;
-    match checked.code() {
-        Some(0) => Ok(()),
-        Some(status) => exit(status),
-        None => Err(kernel::Refusal::NoAnswer.into()),
-    }
 }

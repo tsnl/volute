@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::mem;
 
-use crate::core::{Proof, Term};
+use crate::core::Term;
 use crate::eval::read_back;
 use crate::value::Value;
 
@@ -28,12 +28,8 @@ pub struct Scope<'s> {
     pub learned: BTreeMap<usize, Term>,
     /// Each binds the innermost variable of the scope as it was then.
     before: Vec<Bound>,
-}
-
-/// The variables taken out of scope while one that was reserved is elaborated, and what is known of them.
-pub struct Taken<'s> {
-    variables: Vec<Variable<'s>>,
-    learned: BTreeMap<usize, Term>,
+    /// Whether no handler is there for what is elaborated.
+    pub is_pure: bool,
 }
 
 /// What a term is not under, while it is elaborated under variables of its own.
@@ -42,25 +38,31 @@ pub struct Outer {
     before: Vec<Bound>,
 }
 
-/// A variable whose term is not elaborated yet, and how many were in scope before it.
-pub struct Reserved {
-    place: usize,
+/// A term under variables of its own, with all that was bound in front of it. With a step among that it is a run.
+pub struct Body {
+    pub term: Term,
+    pub ty: Value,
     pub form: Form,
+    /// How many variables are in scope for it.
+    depth: usize,
 }
 
-impl Reserved {
-    pub fn operand(&self) -> Operand {
-        Operand {
-            term: Term::Local(0),
-            depth: self.place + 1,
+impl Body {
+    /// A value as a run that does nothing and gives it, where a run is asked for.
+    pub fn in_form(self, form: Form) -> Term {
+        match (self.form, form) {
+            (Form::Value, Form::Run) => Term::Done {
+                ty: Box::new(read_back(&self.ty, self.depth)),
+                value: Box::new(self.term),
+            },
+            _ => self.term,
         }
     }
 }
 
 /// A term, and how many variables were in scope where it was elaborated.
-#[derive(Clone)]
 pub struct Operand {
-    pub term: Term,
+    term: Term,
     depth: usize,
 }
 
@@ -109,15 +111,20 @@ impl<'s> Scope<'s> {
     }
 
     /// The nearest variable of such a type.
-    pub fn nearest(&self, is_so: impl Fn(&Value) -> bool) -> Option<Operand> {
+    pub fn nearest(&self, is_so: impl Fn(&Value) -> bool) -> Option<Term> {
         let mut outward = self.variables.iter().rev();
-        let index = outward.position(|(_, ty)| is_so(ty))?;
-        Some(self.here(Term::Local(index)))
+        outward.position(|(_, ty)| is_so(ty)).map(Term::Local)
     }
 
     pub fn here(&self, term: Term) -> Operand {
         let depth = self.variables.len();
         Operand { term, depth }
+    }
+
+    /// The operand here, where a step may have been bound since.
+    pub fn placed(&self, Operand { mut term, depth }: Operand) -> Term {
+        term.shift(self.variables.len() - depth, 0);
+        term
     }
 
     pub fn enter(&mut self, variables: impl IntoIterator<Item = Variable<'s>>) -> Outer {
@@ -129,102 +136,62 @@ impl<'s> Scope<'s> {
         outer
     }
 
-    /// The body with all that was bound in front of it. It gives a `result`.
-    pub fn leave(&mut self, outer: Outer, body: Term, result: &Value) -> Term {
-        let first = self.variables.len() - self.before.len();
+    /// The term with all that was bound in front of it.
+    pub fn leave(&mut self, outer: Outer, (mut term, ty): Typed) -> Body {
+        let depth = self.variables.len() - self.before.len();
+        let mut before = mem::replace(&mut self.before, outer.before);
         self.variables.truncate(outer.variables);
         self.offered.retain(|place| *place < outer.variables);
         let _ = self.learned.split_off(&outer.variables);
-        let before = mem::replace(&mut self.before, outer.before).into_iter();
-        before.enumerate().rfold(body, |body, (number, bound)| {
-            bound.in_front_of(body, result, first + number)
-        })
+        let is_run = before.iter().any(|it| it.form == Form::Run);
+        let form = if is_run { Form::Run } else { Form::Value };
+        // A run whose last step gives what it does ends in that step, which takes its place.
+        let ends_in_a_step = before.last().is_some_and(|it| it.form == Form::Run);
+        if ends_in_a_step && term == Term::Local(0) {
+            term = before.pop().unwrap().term;
+        } else if is_run {
+            let ty = Box::new(read_back(&ty, depth + before.len()));
+            let value = Box::new(term);
+            term = Term::Done { ty, value };
+        }
+        let bound = before.into_iter().enumerate();
+        let term = bound.rfold(term, |term, (number, it)| {
+            it.in_front_of(term, &ty, depth + number)
+        });
+        Body {
+            term,
+            ty,
+            form,
+            depth,
+        }
     }
 
     pub fn bind(&mut self, name: Option<&'s str>, form: Form, (term, ty): Typed) -> Typed {
         let outside = self.variables.len();
         self.variables.push((name.unwrap_or("_"), ty.clone()));
-        if let Form::Value = form {
+        if form == Form::Value {
             self.learn(match &ty {
                 Value::Same(_) => read_back(&ty, outside),
                 _ => term.clone(),
             });
         }
         let result = (Term::Local(0), ty.clone());
-        let term = Some(term);
         self.before.push(Bound { form, term, ty });
         result
     }
 
-    /// Binds what is computed here, in its turn, and elaborated later.
-    pub fn reserve(&mut self, form: Form, ty: Value) -> Reserved {
-        let place = self.variables.len();
-        self.variables.push(("_", ty.clone()));
-        self.before.push(Bound {
-            form,
-            term: None,
-            ty,
-        });
-        Reserved { place, form }
-    }
-
-    /// Takes the reserved variable out of scope, and those bound after it.
-    pub fn go_back_to(&mut self, reserved: &Reserved) -> Taken<'s> {
-        Taken {
-            learned: self.learned.split_off(&reserved.place),
-            variables: self.variables.split_off(reserved.place),
+    /// What is bound in front where it is a run, whose result then stands for it.
+    pub fn standing(&mut self, body: Body) -> Typed {
+        let typed = (body.term, body.ty);
+        match body.form {
+            Form::Run => self.bind(None, Form::Run, typed),
+            Form::Value => typed,
         }
-    }
-
-    /// Gives the reserved variable, the first of those taken out, its term, and puts them back.
-    pub fn return_with(&mut self, taken: Taken<'s>, term: Term) {
-        let index = self.before.len() - taken.variables.len();
-        let bound = &mut self.before[index];
-        bound.term = Some(term.clone());
-        if let Form::Value = bound.form {
-            self.learned.insert(self.variables.len(), term);
-        }
-        self.variables.extend(taken.variables);
-        self.learned.extend(taken.learned);
     }
 
     /// Of the innermost variable.
     pub fn learn(&mut self, learned: Term) {
         self.learned.insert(self.variables.len() - 1, learned);
-    }
-
-    /// One that `goes_first` is bound, so that it is computed before what comes after it. A variable already is.
-    pub fn operand(&mut self, computed: Typed, goes_first: bool) -> Operand {
-        let (term, _) = match computed {
-            (Term::Local(index), ty) => (Term::Local(index), ty),
-            computed if goes_first => self.bind(None, Form::Value, computed),
-            computed => computed,
-        };
-        self.here(term)
-    }
-
-    /// The operand here, under the variables bound since. If there are any, it is a variable itself, or an instance.
-    pub fn placed(&self, operand: Operand) -> Term {
-        under(operand.term, self.variables.len() - operand.depth)
-    }
-}
-
-/// An instance under this many more variables. What it is made of is types, variables, other instances, and proofs, each
-/// a theorem at such as these.
-fn under(term: Term, more: usize) -> Term {
-    let each = |terms: Vec<Term>| terms.into_iter().map(|it| under(it, more)).collect();
-    match term {
-        Term::Local(index) => Term::Local(index + more),
-        Term::Unknown { number, depth } => Term::Unknown {
-            number,
-            depth: depth + more,
-        },
-        Term::Call(function, arguments) if more > 0 => Term::Call(function, each(arguments)),
-        Term::Proof(Proof { theorem, arguments }) => Term::Proof(Proof {
-            theorem,
-            arguments: each(arguments),
-        }),
-        term => term,
     }
 }
 
@@ -233,23 +200,13 @@ fn under(term: Term, more: usize) -> Term {
 //
 
 /// The result itself, or a run that gives it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Form {
     Value,
     Run,
 }
 
 impl Form {
-    pub fn give(self, value: Term, ty: Term) -> Term {
-        match self {
-            Form::Value => value,
-            Form::Run => Term::Done {
-                ty: Box::new(ty),
-                value: Box::new(value),
-            },
-        }
-    }
-
     pub fn ty(self, result: Term) -> Term {
         match self {
             Form::Value => result,
@@ -262,10 +219,10 @@ impl Form {
 // What is bound
 //
 
-/// A value, or a step, and the type of its result. There is no term while its place is only reserved.
+/// A value, or a step, and the type of its result.
 struct Bound {
     form: Form,
-    term: Option<Term>,
+    term: Term,
     ty: Value,
 }
 
@@ -274,7 +231,7 @@ impl Bound {
     fn in_front_of(self, body: Term, result: &Value, depth: usize) -> Term {
         let (ty, term, body) = (
             Box::new(read_back(&self.ty, depth)),
-            Box::new(self.term.expect("what is reserved is given its term")),
+            Box::new(self.term),
             Box::new(body),
         );
         match self.form {

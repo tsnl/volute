@@ -3,7 +3,6 @@
 //! schemes", 1995).
 
 use crate::core::{Definitions, Id, Term, What};
-use crate::eval::bound_in_arm;
 
 //
 // Public API
@@ -23,7 +22,6 @@ pub fn on_a_part(definitions: &impl Definitions, group: &[Id]) -> Option<usize> 
         unreachable!("only a function reaches itself")
     };
     let mut uses = Uses {
-        definitions,
         itself: Term::Global(*id),
         calls: Vec::new(),
         matched: Vec::new(),
@@ -40,8 +38,7 @@ pub fn on_a_part(definitions: &impl Definitions, group: &[Id]) -> Option<usize> 
 // What a body does with the parameters
 //
 
-struct Uses<'d, D> {
-    definitions: &'d D,
+struct Uses {
     itself: Term,
     /// What each call of itself is given.
     calls: Vec<Vec<Is>>,
@@ -59,7 +56,7 @@ enum Is {
     Neither,
 }
 
-impl<D: Definitions> Uses<'_, D> {
+impl Uses {
     /// What the function gives comes before what is on the way to that. Proofs are left out, since they only repeat calls
     /// that the body makes, or that it states something of.
     fn visit(&mut self, term: &Term) {
@@ -95,10 +92,8 @@ impl<D: Definitions> Uses<'_, D> {
                     }
                     _ => Is::Neither,
                 };
-                for (case, arm) in arms.iter().enumerate() {
-                    let count = bound_in_arm(self.definitions, of, case);
-                    arm.iter().for_each(|it| self.visit_under(count, bound, it));
-                }
+                let arms = arms.iter().flatten();
+                arms.for_each(|(count, arm)| self.visit_under(*count, bound, arm));
                 rest.iter().for_each(|it| self.visit(it));
                 self.visit(subject);
             }

@@ -6,6 +6,6 @@ within (i: i32, n: i32) {_: i < n} (i < n) := ();
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 main () [io: IO] i32 :=
 ( like(two(), 3);
-  like({ x := two() }, Point { x := 2 });
+  like(Point { x := two() }, Point { x := 2 });
   n := two();
   if (n < 44) (within(n, 44); below(n, 44)) else 0 );

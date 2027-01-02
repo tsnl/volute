@@ -1,2 +1,2 @@
-tests/programs/a_function_that_may_be_empty_is_reported_in_its_module/loops.volute:5:16: error[may-be-empty]: nothing says that `never` ends, and `Never` has no value
+tests/programs/a_function_that_may_be_empty_is_reported_in_its_module/loops.volute:5:16: error[may-be-empty]: nothing says that `never` ends, or that its type has a value
 build exit 1

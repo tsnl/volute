@@ -1,0 +1,2 @@
+Option (T: Type) Type := enum { None, Some { value: T } };
+main () i32 := (none := Option(i32).None; match (none) { Option.None => 42; Option.Some { value } => value; });

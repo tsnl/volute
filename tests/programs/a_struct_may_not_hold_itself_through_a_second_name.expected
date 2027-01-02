@@ -1,2 +1,2 @@
-tests/programs/a_struct_may_not_hold_itself_through_a_second_name.volute:2:9: error[definition-cycle]: `Link` needs itself, in a cycle with `Node`
+tests/programs/a_struct_may_not_hold_itself_through_a_second_name.volute:2:9: error[definition-cycle]: `Link` needs itself, in a cycle of `Node`, `Link`
 build exit 1

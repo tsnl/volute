@@ -193,13 +193,13 @@ pub enum Term {
     },
     /// Some run that gives a value of this type, of which nothing is said. It stands only as a witness.
     SomeRun(Box<Term>),
-    /// There is an arm for each case of the subject's type, in order, and it binds a variable for each field. A case
-    /// without one takes `rest`, which binds nothing. `if`, `and` and `or` are matches on a `bool`, whose cases are
+    /// There is an arm for each case of the subject's type, in order, and it binds a variable for each field: this many. A
+    /// case without one takes `rest`, which binds nothing. `if`, `and` and `or` are matches on a `bool`, whose cases are
     /// `false` and `true`: there an arm binds one variable, the fact that the subject is that case.
     Match {
         subject: Box<Term>,
         of: Box<Term>,
-        arms: Vec<Option<Term>>,
+        arms: Vec<Option<(usize, Term)>>,
         rest: Option<Box<Term>>,
         result: Box<Term>,
     },
@@ -273,6 +273,61 @@ impl<T> Line<T> {
 }
 
 impl Term {
+    /// Each term that this is made of, after how many variables it binds in that.
+    pub fn parts_mut(&mut self) -> Vec<(usize, &mut Term)> {
+        fn under_none<'t>(
+            terms: impl IntoIterator<Item = &'t mut Term>,
+        ) -> Vec<(usize, &'t mut Term)> {
+            terms.into_iter().map(|it| (0, it)).collect()
+        }
+        match self {
+            Term::Fn(taken, body) | Term::Lambda(taken, body) => {
+                let count = taken.len();
+                let taken = taken.iter_mut().enumerate();
+                taken.chain([(count, &mut **body)]).collect()
+            }
+            Term::Call(one, others) | Term::Make(one, _, others) => {
+                under_none(others.iter_mut().chain([&mut **one]))
+            }
+            Term::Same(sides) => under_none(&mut **sides),
+            Term::Proof(proof) => under_none(&mut proof.arguments),
+            Term::Run(it) | Term::SomeRun(it) | Term::Field(_, it, _) => vec![(0, it)],
+            Term::Done { ty, value } => under_none([&mut **ty, value]),
+            Term::Let { ty, value, body } => vec![(0, ty), (0, value), (1, body)],
+            Term::Then {
+                ty,
+                result,
+                step,
+                rest,
+            } => vec![(0, ty), (0, result), (0, step), (1, rest)],
+            Term::Match {
+                subject,
+                of,
+                arms,
+                rest,
+                result,
+            } => {
+                let arms = arms.iter_mut().flatten().map(|(count, arm)| (*count, arm));
+                let others = [Some(subject), Some(of), Some(result), rest.as_mut()];
+                let others = others.into_iter().flatten().map(|it| (0, &mut **it));
+                arms.chain(others).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// This where so many more variables are in scope, but for those that it binds itself: the innermost `own`.
+    pub fn shift(&mut self, more: usize, own: usize) {
+        match self {
+            Term::Local(index) if *index >= own => *index += more,
+            Term::Unknown { depth, .. } => *depth += more,
+            term => {
+                let parts = term.parts_mut().into_iter();
+                parts.for_each(|(bound, part)| part.shift(more, own + bound));
+            }
+        }
+    }
+
     /// The statement that a test comes out so.
     pub fn came(test: Term, outcome: bool) -> Term {
         let ty = Term::Builtin(Builtin::Bool);

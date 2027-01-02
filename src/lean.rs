@@ -242,7 +242,7 @@ impl<'p> Lowering<'p> {
                 result,
             } => match (self.settled(subject), &**of) {
                 (Some(arm), _) => match &arms[arm.case] {
-                    Some(body) => self.with(arm.fields, body),
+                    Some((_, body)) => self.with(arm.fields, body),
                     None => self.with([], rest.as_deref().unwrap()),
                 },
                 (None, core::Term::Builtin(_)) => self.if_else(subject, arms, result),
@@ -367,7 +367,7 @@ impl<'p> Lowering<'p> {
     fn if_else(
         &mut self,
         subject: &core::Term,
-        arms: &[Option<core::Term>],
+        arms: &[Option<(usize, core::Term)>],
         result: &core::Term,
     ) -> TermNumber {
         let level = match result {
@@ -379,7 +379,7 @@ impl<'p> Lowering<'p> {
             self.closed(|it| {
                 let fact = it.to.fact(subject, outcome);
                 let place = it.open(Binder::Takes("lam", fact));
-                it.with([place], arms[outcome as usize].as_ref().unwrap())
+                it.with([place], &arms[outcome as usize].as_ref().unwrap().1)
             })
         });
         let given = [result, subject, yes, no];
@@ -390,7 +390,7 @@ impl<'p> Lowering<'p> {
         &mut self,
         of: &core::Term,
         subject: &core::Term,
-        arms: &[Option<core::Term>],
+        arms: &[Option<(usize, core::Term)>],
         rest: Option<&core::Term>,
         result: &core::Term,
     ) -> TermNumber {
@@ -402,7 +402,7 @@ impl<'p> Lowering<'p> {
             });
             let gives = |it: &mut Self, _| it.lower(result);
             let body = |it: &mut Self, arm: &Arm| match &arms[arm.case] {
-                Some(body) => it.with(arm.fields.clone(), body),
+                Some((_, body)) => it.with(arm.fields.clone(), body),
                 None => it.variable(rest.unwrap()),
             };
             let function = it.recursor(of, &gives, &body);

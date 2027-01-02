@@ -1,2 +1,2 @@
-tests/programs/a_proof_has_no_step_in_it.volute:2:45: error[effect-in-type]: a proof mentions no handler and no call that needs one
+tests/programs/a_proof_has_no_step_in_it.volute:2:46: error[effect-in-type]: `put` needs a handler, and a type, a fact or a proof has none
 build exit 1

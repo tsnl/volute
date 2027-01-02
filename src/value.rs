@@ -93,14 +93,6 @@ impl Value {
             .is_some_and(|(_, arms)| arms.iter().any(uses_it))
     }
 
-    /// The left side and the right of `a and b`, which are both `true` if it is, or of `a or b`, which are both `false`
-    /// if it is.
-    pub fn sides(&self, outcome: bool) -> Option<(&Value, &Arm)> {
-        let (left, arms) = self.choice()?;
-        let settles = arms[!outcome as usize].body == Value::Bool(!outcome);
-        settles.then_some((left, arms[outcome as usize]))
-    }
-
     /// Whether this, or anything that it is made of, is so.
     pub fn any(&self, is_so: &dyn Fn(&Value) -> bool) -> bool {
         self.find(is_so).is_some()

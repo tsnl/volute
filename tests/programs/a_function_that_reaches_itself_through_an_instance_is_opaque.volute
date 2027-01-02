@@ -7,5 +7,5 @@ same (xs: List(T), ys: List(T)) {T: Type, e: Eq(T)} bool :=
     List.Cons { head, tail } => match (ys)
     { List.Nil => false;
       List.Cons { head := other, tail := others } => head == other and tail == others; }; };
-impl eq_list {T: Type, e: Eq(T)} Eq(List(T)) := { eq := same };
+impl eq_list {T: Type, e: Eq(T)} Eq(List(T)) := { eq (a, b) := same(a, b) };
 main () i32 := if (cons(1, List.Nil) == cons(1, List.Nil)) 42 else 0;

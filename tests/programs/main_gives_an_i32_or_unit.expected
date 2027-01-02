@@ -1,2 +1,2 @@
-tests/programs/main_gives_an_i32_or_unit.volute:1:9: error[type-mismatch]: `main` gives an `i32` or `unit`
+tests/programs/main_gives_an_i32_or_unit.volute:1:1: error[missing-main]: a program has a function `main` that is given nothing but handlers, and gives an `i32` or `unit`
 build exit 1

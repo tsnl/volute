@@ -1,2 +1,2 @@
-tests/programs/a_type_that_only_holds_itself_has_no_value.volute:2:15: error[may-be-empty]: nothing says that `make` ends, and `Loop` has no value
+tests/programs/a_type_that_only_holds_itself_has_no_value.volute:2:15: error[may-be-empty]: nothing says that `make` ends, or that its type has a value
 build exit 1

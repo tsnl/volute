@@ -542,14 +542,14 @@ impl Lowering<'_, '_> {
     fn switch(
         &mut self,
         subject: Local,
-        arms: &[Option<core::Term>],
+        arms: &[Option<(usize, core::Term)>],
         rest: Option<&core::Term>,
         target: Target,
     ) {
         let last = arms.iter().flatten().count();
         let (mut taken, mut blocks) = (Vec::new(), Vec::new());
         for (case, arm) in arms.iter().enumerate() {
-            let Some(arm) = arm else {
+            let Some((_, arm)) = arm else {
                 taken.push(last);
                 continue;
             };

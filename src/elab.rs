@@ -1,6 +1,7 @@
 use tree_sitter::Node;
 
 use crate::core::{Builtin, Id, Program, Term};
+use crate::eval::written;
 use crate::fill::Elaborator;
 use crate::known::{Binding, Known, function_type};
 use crate::report::Diagnostic;
@@ -75,8 +76,7 @@ impl<'s> Elaborator<'s> {
             }
             // A run is of a type, which a fact is not to the kernel.
             false if function.child_by_field_name("handlers").is_some() => {
-                self.has_no_effect(result, "fact")?;
-                return Err(source.not_yet(result));
+                return self.not_yet(result);
             }
             false => unread(),
         };
@@ -91,15 +91,22 @@ impl<'s> Elaborator<'s> {
         let ty = self.ty(stated)?;
         let ty = self.value_of(&ty);
         if !self.known.is_instance_type(&ty) {
-            return Err(self.known.not_a_class(stated, &ty));
+            let message = format!("`{}` is not a typeclass", written(&self.known, &ty));
+            return self.error("type-mismatch", stated, message);
         }
         if !self.known.may_give(id, &ty) {
-            return Err(self.known.foreign_impl(stated, &ty));
+            let message = format!(
+                "an `impl` of `{}` belongs in the module of its class, or of a type that it is for",
+                written(&self.known, &ty)
+            );
+            return self.error("foreign-impl", stated, message);
         }
         for (place, (parameter, stated)) in parameters.iter().enumerate() {
             let variable = Value::Variable(place, parameter.name.into());
             if *stated == Term::Type && !ty.any(&|part| *part == variable) {
-                return Err(self.known.not_in_the_result(parameter, id));
+                let name = parameter.name;
+                let message = format!("no use says what `{name}` is, which the type leaves out");
+                return self.error("cannot-infer", parameter.node, message);
             }
         }
         let result = self.scope.read_back(&ty);
@@ -146,12 +153,12 @@ impl<'s> Elaborator<'s> {
         let ty = self.ty(node)?;
         let ty = self.value_of(&ty);
         if only_types {
-            return Err(self.known.source.not_yet(node));
+            return self.not_yet(node);
         }
         if !self.known.is_instance_type(&ty) {
             self.known.runs(node, &ty)?;
             if parameter.pack == Pack::Inferred {
-                return Err(self.known.source.not_yet(node));
+                return self.not_yet(node);
             }
         }
         Ok(ty)

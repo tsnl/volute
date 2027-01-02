@@ -1,0 +1,2 @@
+tests/programs/a_construction_does_not_wait_for_what_says_its_type.volute:6:9: error[cannot-infer]: nothing says of which type `{ first := 1, second := 2 }` is
+build exit 1

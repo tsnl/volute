@@ -1,2 +1,2 @@
-tests/programs/a_second_name_for_a_type_applied_may_not_close_a_cycle.volute:3:30: error[definition-cycle]: `Kid` needs itself, in a cycle with `Tree`
+tests/programs/a_second_name_for_a_type_applied_may_not_close_a_cycle.volute:3:30: error[definition-cycle]: `Kid` needs itself, in a cycle of `Tree`, `Kid`
 build exit 1

@@ -2,4 +2,5 @@ Side := { length: i32 };
 Size (T: Type) Type := { size: Fn (T) i32 };
 impl size_side: Size(Side) := { size (it) := it.length };
 between (one: T, other: T) {T: Type, s: Size(T), _: s.size(one) < s.size(other)} i32 := s.size(other) - s.size(one);
-main () i32 := between({ length := 3 }, Side { length := 45 });
+three () [io: IO] i32 := (put("3"); 3);
+main () [io: IO] i32 := between(Side { length := three() }, Side { length := 45 });
