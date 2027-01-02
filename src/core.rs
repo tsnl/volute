@@ -62,10 +62,7 @@ pub trait Definitions {
 
     /// Whether the type has a function for a field. A value of it is known while compiling.
     fn is_class(&self, id: Id) -> bool {
-        let What::Data(cases) = &self.definition(id).what else {
-            return false;
-        };
-        let mut fields = cases.iter().flat_map(|case| &case.fields);
+        let mut fields = self.cases(id).iter().flat_map(|case| &case.fields);
         fields.any(|field| matches!(field.ty, Term::Fn(..)))
     }
 }

@@ -1,0 +1,2 @@
+tests/programs/a_field_that_is_a_number_is_given_no_function.volute:2:26: error[type-mismatch]: `(a) := a` is not of type `i32`
+build exit 1

@@ -1,0 +1,4 @@
+Size (T: Type) Type := { size: Fn (T) i32 };
+impl size_bool: Size(bool) := { size (it) := 1 };
+size (it: T, by: Size(T)) {T: Type} i32 := by.size(it);
+main () i32 := size(42, size_bool);

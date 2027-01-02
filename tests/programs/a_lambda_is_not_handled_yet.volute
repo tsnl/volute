@@ -1,0 +1,1 @@
+main () i32 := (double := lambda (x: i32) => x * 2; 42);

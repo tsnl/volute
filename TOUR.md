@@ -340,10 +340,10 @@ step and nowhere else. The two make `Run` a *monad*, which Moggi found to be the
 The programmer writes neither. In `digits(n, next(), 3)` the elaborator takes the call of `next` out in front, as such a
 `Let`, and puts the variable it binds where the call stood. It goes through a call from left to right, so the steps come
 out in the order written, and so do the bindings of a block that stands inside an expression. Any other pure value stays
-where it is, since no one can tell when it is computed. An `if` or
-a `match` with a step in an arm becomes a run as a whole, and so a step of what is around it, and its own step stays in
-the arm. Nothing is known of what a run gives, so a test `a and next()` is made again of `a` and the result once the run
-is done, and its arms know both. So core has the steps in order, and both ways out of core read that order there.
+where it is, since no one can tell when it is computed. An `if` or a `match` with a step in an arm becomes a run as a
+whole, and so a step of what is around it, and its own step stays in the arm. Nothing is known of what a run gives, so a
+test `a and next()` is made again of `a` and the result once the run is done, and its arms know both. So core has the
+steps in order, and both ways out of core read that order there.
 
 ## 7. Who checks the checker
 

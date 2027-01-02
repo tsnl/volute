@@ -1,0 +1,2 @@
+Log := { write: Fn (Text) unit };
+main () [io: IO] i32 := (using log: Log := { write (text) := put(text) }; 42);

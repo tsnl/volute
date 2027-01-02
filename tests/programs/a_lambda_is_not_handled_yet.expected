@@ -1,0 +1,2 @@
+tests/programs/a_lambda_is_not_handled_yet.volute:1:27: error[not-yet]: the compiler does not handle this `lambda_expr` yet
+build exit 1

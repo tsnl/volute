@@ -1,0 +1,2 @@
+Point := { x: i32 };
+main () i32 := Point { x (a) := a }.x;

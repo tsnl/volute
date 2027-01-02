@@ -1,0 +1,2 @@
+Number: Type := if (true) i32 else bool;
+main () i32 := 42;
