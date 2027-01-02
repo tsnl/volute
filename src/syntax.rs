@@ -146,7 +146,6 @@ kinds! {
     BINDING = "binding",
     IMPL = "impl_binding",
     FUNCTION = "function_definition",
-    EXTERN = "extern_expr",
     FN = "fn_expr",
     FIELD_FUNCTION = "field_function",
     STRUCT = "struct_expr",

@@ -82,8 +82,8 @@ given.
 [src/primitives.rs](src/primitives.rs) is the table of what no program can define. Each row says one operation three
 times: as a constant of the kernel's, as instructions, and as what `evaluate` makes of two numbers. The two rows that
 make a box and read one have no third form: to `evaluate` a box is what it holds. Six more are theorems, for which
-there is nothing to run. Only [prelude.volute](prelude.volute) and the library name a row, in an `extern` from
-`"volute"`, which also says its type.
+there is nothing to run. Only [prelude.volute](prelude.volute) and the library name a row, in a call of
+`extern`, which stands for the body of a function that says its type.
 
 ## 4. Filling in what was left out
 

@@ -17,7 +17,7 @@ export default grammar({
     reserved: {
         global: _ => [
             "enum", "impl", "using", "import", "match", "and", "or", "if", "else",
-            "true", "false", "extern", "struct", "from", "lambda", "Fn",
+            "true", "false", "lambda", "Fn",
         ],
     },
 
@@ -59,8 +59,8 @@ export default grammar({
             ";",
         ),
 
-        // A struct type, an enum and an extern are written only here.
-        _item_value: $ => choice($._expr, $._type_body, $.extern_expr, $.extern_struct_expr),
+        // A struct type and an enum are written only here and as a function's body.
+        _item_value: $ => choice($._expr, $._type_body),
         _type_body: $ => choice($.struct_expr, $.enum_expr),
 
         function_definition: $ => seq(
@@ -153,16 +153,6 @@ export default grammar({
             "else",
             field("alternative", $._expr),
         ),
-
-        extern_expr: $ => seq(
-            "extern",
-            field("type", $._type),
-            "from",
-            field("module", $.string_literal),
-            field("name", $.string_literal),
-        ),
-
-        extern_struct_expr: _ => seq("extern", "struct"),
 
         ...tier("or", "or", "and"),
         ...tier("and", "and", "sameness"),

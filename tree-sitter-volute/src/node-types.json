@@ -452,14 +452,6 @@
             "named": true
           },
           {
-            "type": "extern_expr",
-            "named": true
-          },
-          {
-            "type": "extern_struct_expr",
-            "named": true
-          },
-          {
             "type": "field_expr",
             "named": true
           },
@@ -872,87 +864,6 @@
         ]
       }
     }
-  },
-  {
-    "type": "extern_expr",
-    "named": true,
-    "fields": {
-      "module": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "string_literal",
-            "named": true
-          }
-        ]
-      },
-      "name": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "string_literal",
-            "named": true
-          }
-        ]
-      },
-      "type": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "block_expr",
-            "named": true
-          },
-          {
-            "type": "bool_expr",
-            "named": true
-          },
-          {
-            "type": "call_expr",
-            "named": true
-          },
-          {
-            "type": "construction_expr",
-            "named": true
-          },
-          {
-            "type": "field_expr",
-            "named": true
-          },
-          {
-            "type": "float_expr",
-            "named": true
-          },
-          {
-            "type": "fn_expr",
-            "named": true
-          },
-          {
-            "type": "int_expr",
-            "named": true
-          },
-          {
-            "type": "match_expr",
-            "named": true
-          },
-          {
-            "type": "name_expr",
-            "named": true
-          },
-          {
-            "type": "string_expr",
-            "named": true
-          }
-        ]
-      }
-    }
-  },
-  {
-    "type": "extern_struct_expr",
-    "named": true,
-    "fields": {}
   },
   {
     "type": "field_decl",
@@ -3167,20 +3078,12 @@
     "named": false
   },
   {
-    "type": "extern",
-    "named": false
-  },
-  {
     "type": "false",
     "named": false
   },
   {
     "type": "float_literal",
     "named": true
-  },
-  {
-    "type": "from",
-    "named": false
   },
   {
     "type": "hole",
@@ -3221,10 +3124,6 @@
   {
     "type": "string_literal",
     "named": true
-  },
-  {
-    "type": "struct",
-    "named": false
   },
   {
     "type": "true",

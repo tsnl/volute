@@ -28,7 +28,6 @@
   value: [
     (function_definition)
     (lambda_expr)
-    (extern_expr)
   ])
 
 (local_binding
@@ -76,7 +75,6 @@
 
 ; The grammar's reserved words but the booleans.
 [
-  "struct"
   "enum"
   "impl"
   "using"
@@ -86,8 +84,6 @@
   "or"
   "if"
   "else"
-  "extern"
-  "from"
   "lambda"
   "Fn"
 ] @keyword

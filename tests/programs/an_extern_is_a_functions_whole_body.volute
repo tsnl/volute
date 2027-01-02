@@ -1,0 +1,2 @@
+write (text: Text) [_: IO] unit := (1; extern({ module := "host", name := "put" }));
+main () [io: IO] unit := write("written\n");

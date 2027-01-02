@@ -1,13 +1,14 @@
 # Lemmas about every `i32`. An extern here is a theorem of the kernel's base, since no program can look into a number.
 
 # A lemma about the order is named by what it asks for, and then by what it gives.
-lt_le := extern Fn (a: i32, b: i32) {_: a < b} (a <= b) from "volute" "i32.le_of_lt";
-le_le_le := extern Fn (a: i32, b: i32, c: i32) {_: a <= b, _: b <= c} (a <= c) from "volute" "i32.le_trans";
-le_le_same := extern Fn (a: i32, b: i32) {_: a <= b, _: b <= a} (a = b) from "volute" "i32.same_of_le";
+lt_le (a: i32, b: i32) {_: a < b} (a <= b) := extern({ module := "volute", name := "i32.le_of_lt" });
+le_le_le (a: i32, b: i32, c: i32) {_: a <= b, _: b <= c} (a <= c) :=
+  extern({ module := "volute", name := "i32.le_trans" });
+le_le_same (a: i32, b: i32) {_: a <= b, _: b <= a} (a = b) := extern({ module := "volute", name := "i32.same_of_le" });
 lt_le_lt (a: i32, b: i32, c: i32) {_: a < b, _: b <= c} (a < c) := if (a < c) () else le_le_le(b, c, a);
 le_lt_lt (a: i32, b: i32, c: i32) {_: a <= b, _: b < c} (a < c) := if (a < c) () else le_le_le(c, a, b);
 lt_lt_lt (a: i32, b: i32, c: i32) {_: a < b, _: b < c} (a < c) := (lt_le(a, b); le_lt_lt(a, b, c));
 
-zero_add := extern Fn (a: i32) (0 + a = a) from "volute" "i32.zero_add";
-add_comm := extern Fn (a: i32, b: i32) (a + b = b + a) from "volute" "i32.add_comm";
-add_assoc := extern Fn (a: i32, b: i32, c: i32) (a + b + c = a + (b + c)) from "volute" "i32.add_assoc";
+zero_add (a: i32) (0 + a = a) := extern({ module := "volute", name := "i32.zero_add" });
+add_comm (a: i32, b: i32) (a + b = b + a) := extern({ module := "volute", name := "i32.add_comm" });
+add_assoc (a: i32, b: i32, c: i32) (a + b + c = a + (b + c)) := extern({ module := "volute", name := "i32.add_assoc" });

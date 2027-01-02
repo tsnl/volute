@@ -1,0 +1,3 @@
+at () [_: IO] Extern := (put("asked\n"); { module := "host", name := "put" });
+write (text: Text) [_: IO] unit := extern(at());
+main () [io: IO] unit := write("written\n");

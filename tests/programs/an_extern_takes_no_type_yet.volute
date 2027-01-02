@@ -1,2 +1,2 @@
-show := extern Fn (value: T) [IO] {T: Type} unit from "host" "show";
+show (value: T) [_: IO] {T: Type} unit := extern({ module := "host", name := "show" });
 main () i32 := 0;

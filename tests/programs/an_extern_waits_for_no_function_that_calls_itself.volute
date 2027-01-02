@@ -1,0 +1,3 @@
+at (n: i32) Extern := if (n == 0) { module := "host", name := "put" } else at(n - 1);
+write (text: Text) [_: IO] unit := extern(at(3));
+main () [io: IO] unit := write("written\n");

@@ -1,10 +1,11 @@
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::mem;
 
 use tree_sitter::Node;
 
 use crate::core::{Builtin, Case, Definition, Definitions, Field, Id, Recursion, Term, What};
-use crate::eval::{evaluate, fields as field_types, read_back_each};
+use crate::eval::{Extent, evaluate, fields as field_types, read_back_each, work_out};
 use crate::fill::Elaborator;
 use crate::known::{Binding, Group, builtin_type, function_type};
 use crate::primitives::PRIMITIVES;
@@ -60,11 +61,9 @@ impl<'s> Elaborator<'s> {
     }
 
     fn what(&mut self, id: Id) -> Result<What, Diagnostic> {
-        let is_extern = self.known.value(id).kind() == kind::EXTERN;
         let signature = self.whole_signature(id)?;
         match (self.known.data(id), signature) {
             (Some(node), signature) => self.data(id, node, signature),
-            (None, Some(signature)) if is_extern => self.supplied(id, signature),
             (None, Some(signature)) if self.known.is_impl(id) => self.instance_of(id, signature),
             (None, Some(signature)) => self.function(id, signature),
             (None, None) => self.constant(id),
@@ -127,6 +126,9 @@ impl<'s> Elaborator<'s> {
 
     fn function(&mut self, id: Id, signature: Signature<'s>) -> Result<What, Diagnostic> {
         let body = field(self.known.value(id), "body");
+        if self.is_extern(body) {
+            return self.supplied(body, signature);
+        }
         let result = self.stated(body, &signature.result)?;
         let form = signature.form();
         let (body, _) = self.whole(|inner| inner.elaborate(body, Some(&result), form))?;
@@ -154,18 +156,25 @@ impl<'s> Elaborator<'s> {
         })
     }
 
-    /// What the compiler supplies is an extern from `"volute"`, of one of its own modules.
-    fn supplied(&mut self, id: Id, signature: Signature<'s>) -> Result<What, Diagnostic> {
-        let value = self.known.value(id);
-        let [module, name] = ["module", "name"].map(|part| field(value, part));
-        if self.known.source.text_in(module)? != "volute" {
-            return self.host_function(id, signature);
+    /// Whether this body calls `extern`, which stands for a function that is made elsewhere.
+    fn is_extern(&self, body: Node) -> bool {
+        let called = body.child_by_field_name("function");
+        called.is_some_and(|it| {
+            let is_free = self.known.is_free(self.known.source, "extern") && !self.is_local(it);
+            is_free && self.known.source.text_of(it) == "extern"
+        })
+    }
+
+    /// What the compiler supplies is an extern of `"volute"`, in one of its own modules.
+    fn supplied(&mut self, node: Node<'s>, signature: Signature<'s>) -> Result<What, Diagnostic> {
+        let [module, name] = self.place_of_extern(node)?;
+        if module != "volute" {
+            return self.host_function(node, signature, [module, name]);
         }
         if !self.known.source.supplied {
             let message = "only the compiler's own modules name what it supplies".to_string();
-            return Err(self.known.source.report("reserved-module", module, message));
+            return Err(self.known.source.report("reserved-module", node, message));
         }
-        let name = self.known.source.text_in(name)?;
         let row = PRIMITIVES.iter().position(|row| row.name == name);
         Ok(What::Primitive {
             ty: signature.ty(),
@@ -173,26 +182,52 @@ impl<'s> Elaborator<'s> {
         })
     }
 
+    /// The module of an extern and its name there: the prelude's `Extern`, as it is worked out from what the call says.
+    fn place_of_extern(&mut self, call: Node<'s>) -> Result<[String; 2], Diagnostic> {
+        let arguments = fields(field(call, "arguments"), "argument");
+        let function = field(call, "function");
+        self.known
+            .count("argument-count", call, function, 1, arguments.len())?;
+        self.has_no_effect(arguments[0], "call of `extern`")?;
+        let id = self.known.in_the_prelude("Extern");
+        self.reach(id, call)?;
+        let ty = Value::Data(id, vec![]);
+        let (given, _) = self.whole(|inner| inner.term(arguments[0], Some(&ty)))?;
+        let given = work_out(&self.known, Extent::Open, &Cell::new(0), |by| {
+            by.value(&given, &|index| self.scope.variable(index))
+        });
+        if let Some(Value::Make(_, _, parts)) = given
+            && let [Value::Text(module), Value::Text(name)] = &parts[..]
+        {
+            return Ok([module, name].map(|it| it.to_string()));
+        }
+        let message = "the compiler cannot work out the module and the name of this".to_string();
+        Err(self
+            .known
+            .source
+            .report("unknown-extern", arguments[0], message))
+    }
+
     /// A value crosses to the host as its leaves, so its type is one whose leaves the host is told of. The host has
     /// nowhere to put the bytes of a text that it would give.
-    fn host_function(&mut self, id: Id, signature: Signature<'s>) -> Result<What, Diagnostic> {
-        let value = self.known.value(id);
-        if let Some(stated) = self.known.binding(id).child_by_field_name("type") {
-            return Err(self.known.source.not_yet(stated));
-        }
-        let ty = field(value, "type");
+    fn host_function(
+        &mut self,
+        node: Node<'s>,
+        signature: Signature<'s>,
+        [module, name]: [String; 2],
+    ) -> Result<What, Diagnostic> {
         let is_pure = matches!(signature.form(), Form::Value);
         let is_builtin = |ty: &Term| matches!(ty, Term::Builtin(_));
         let mut taken = signature.parameters.iter().map(|(_, ty)| ty);
         let gives_text = signature.result == Term::Builtin(Builtin::Text);
         if is_pure || gives_text || !taken.all(is_builtin) || !is_builtin(&signature.result) {
-            return Err(self.known.source.not_yet(ty));
+            return Err(self.known.source.not_yet(node));
         }
         Ok(What::Extern {
             ty: signature.ty(),
             witness: Term::SomeRun(Box::new(signature.result)),
-            module: self.known.source.text_in(field(value, "module"))?,
-            name: self.known.source.text_in(field(value, "name"))?,
+            module,
+            name,
         })
     }
 

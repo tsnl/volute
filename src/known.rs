@@ -225,14 +225,9 @@ impl<'s> Known<'s> {
     }
 }
 
-/// Where a function, defined here or the host's, states its packs and its result.
+/// Where a function states its packs and its result.
 pub fn function_type(binding: Node) -> Option<Node> {
-    let value = field(binding, "value");
-    match value.kind() {
-        kind::FUNCTION => Some(value),
-        kind::EXTERN => Some(field(value, "type")),
-        _ => None,
-    }
+    Some(field(binding, "value")).filter(|it| it.kind() == kind::FUNCTION)
 }
 
 //
@@ -718,6 +713,9 @@ impl<'s> Known<'s> {
             }
             ["Type"] => source.not_yet(path[0]),
             ["IO"] => mismatch("`IO` is a handler's type, which only `[...]` asks for".to_string()),
+            ["extern"] => {
+                mismatch("`extern` is called, and its call is a function's whole body".to_string())
+            }
             _ => unknown(
                 path[0],
                 format!("nothing here is named `{}`", names.join(".")),
