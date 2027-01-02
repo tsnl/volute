@@ -1,0 +1,2 @@
+tests/programs/an_extern_takes_no_parameter_for_its_name.volute:1:36: error[unknown-extern]: the module and the name of an extern are texts known here
+build exit 1

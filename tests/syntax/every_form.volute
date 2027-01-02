@@ -15,9 +15,9 @@ Tag := enum {};
 Vec (T: Type, n: i32) Type := enum { Nil { is: n = 0 }, Cons { m: i32, head: T, tail: Arc(Vec(T, m)), is: n = m + 1 } };
 
 Buffer := extern struct;
-put := extern Fn (text: Text) [IO] unit from "host" "put";
-sqrt := extern Fn (x: f64) f64 from "math" "sqrt";
-len := extern Fn (xs: Span(T)) {T: Type} usize from "volute" "span.len";
+put (text: Text) [_: IO] unit := extern { module := "host", name := "put" };
+sqrt (x: f64) f64 := extern { module := "math", name := "sqrt" };
+len (xs: Span(T)) {T: Type} usize := extern { module := "volute", name := "span.len" };
 
 double (x: i32) i32 := x * 2;
 identity (value: T) {T: Type} T := value;

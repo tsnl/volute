@@ -225,14 +225,9 @@ impl<'s> Known<'s> {
     }
 }
 
-/// Where a function, defined here or the host's, states its packs and its result.
+/// Where a function states its packs and its result.
 pub fn function_type(binding: Node) -> Option<Node> {
-    let value = field(binding, "value");
-    match value.kind() {
-        kind::FUNCTION => Some(value),
-        kind::EXTERN => Some(field(value, "type")),
-        _ => None,
-    }
+    Some(field(binding, "value")).filter(|it| it.kind() == kind::FUNCTION)
 }
 
 //

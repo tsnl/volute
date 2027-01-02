@@ -54,7 +54,7 @@ In the order a program goes through them; `TOUR.md` says more.
 -   `src/value.rs` — what a type, an instance or a statement evaluates to.
 -   `src/eval.rs` — a type, an instance or a statement evaluated, and a value read back as a term. A statement is worked
     out in a limited number of steps.
--   `src/primitives.rs` — the table of the functions that the compiler supplies: for each the name that an extern from
+-   `src/primitives.rs` — the table of the functions that the compiler supplies: for each the name that an extern of
     `"volute"` in the prelude or the library gives it, the kernel's constant, what it gives if it is an operator, and
     the instructions.
 -   `src/scope.rs` — the variables in scope, and the steps and operands bound in front of a term.

@@ -32,8 +32,9 @@ a (o: Option(i32)) i32 := match (o) { Option(i32).Some { value } => value; _ => 
 g () i32 := ( _ := f(); 1 );
 # A function type without its round pack.
 T := Fn { T: Type } Display(T);
-# An extern named by one text.
-x := extern Fn () unit from "one";
+# An extern that is no function's body, or is not given a struct.
+x := extern { module := "host", name := "x" };
+x () unit := extern "host" "x";
 # A struct type in a block.
 v := (s := { x: f32 }; 1);
 # `using` outside a block, and `impl` in one.

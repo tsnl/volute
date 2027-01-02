@@ -28,7 +28,6 @@
   value: [
     (function_definition)
     (lambda_expr)
-    (extern_expr)
   ])
 
 (local_binding
@@ -87,7 +86,6 @@
   "if"
   "else"
   "extern"
-  "from"
   "lambda"
   "Fn"
 ] @keyword

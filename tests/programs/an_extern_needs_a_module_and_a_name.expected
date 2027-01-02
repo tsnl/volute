@@ -1,0 +1,2 @@
+tests/programs/an_extern_needs_a_module_and_a_name.volute:1:43: error[missing-field]: `Extern` needs its field `name`
+build exit 1

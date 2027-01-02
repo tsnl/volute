@@ -60,11 +60,9 @@ impl<'s> Elaborator<'s> {
     }
 
     fn what(&mut self, id: Id) -> Result<What, Diagnostic> {
-        let is_extern = self.known.value(id).kind() == kind::EXTERN;
         let signature = self.whole_signature(id)?;
         match (self.known.data(id), signature) {
             (Some(node), signature) => self.data(id, node, signature),
-            (None, Some(signature)) if is_extern => self.supplied(id, signature),
             (None, Some(signature)) if self.known.is_impl(id) => self.instance_of(id, signature),
             (None, Some(signature)) => self.function(id, signature),
             (None, None) => self.constant(id),
@@ -127,6 +125,9 @@ impl<'s> Elaborator<'s> {
 
     fn function(&mut self, id: Id, signature: Signature<'s>) -> Result<What, Diagnostic> {
         let body = field(self.known.value(id), "body");
+        if body.kind() == kind::EXTERN {
+            return self.supplied(body, signature);
+        }
         let result = self.stated(body, &signature.result)?;
         let form = signature.form();
         let (body, _) = self.whole(|inner| inner.elaborate(body, Some(&result), form))?;
@@ -154,18 +155,16 @@ impl<'s> Elaborator<'s> {
         })
     }
 
-    /// What the compiler supplies is an extern from `"volute"`, of one of its own modules.
-    fn supplied(&mut self, id: Id, signature: Signature<'s>) -> Result<What, Diagnostic> {
-        let value = self.known.value(id);
-        let [module, name] = ["module", "name"].map(|part| field(value, part));
-        if self.known.source.text_in(module)? != "volute" {
-            return self.host_function(id, signature);
+    /// What the compiler supplies is an extern of `"volute"`, in one of its own modules.
+    fn supplied(&mut self, node: Node<'s>, signature: Signature<'s>) -> Result<What, Diagnostic> {
+        let [module, name] = self.place_of_extern(node)?;
+        if module != "volute" {
+            return self.host_function(node, signature, [module, name]);
         }
         if !self.known.source.supplied {
             let message = "only the compiler's own modules name what it supplies".to_string();
-            return Err(self.known.source.report("reserved-module", module, message));
+            return Err(self.known.source.report("reserved-module", node, message));
         }
-        let name = self.known.source.text_in(name)?;
         let row = PRIMITIVES.iter().position(|row| row.name == name);
         Ok(What::Primitive {
             ty: signature.ty(),
@@ -173,26 +172,46 @@ impl<'s> Elaborator<'s> {
         })
     }
 
+    /// The module of an extern and its name there: the prelude's `Extern`, with texts that are known here.
+    fn place_of_extern(&mut self, node: Node<'s>) -> Result<[String; 2], Diagnostic> {
+        let id = self.known.in_the_prelude("Extern");
+        self.reach(id, node)?;
+        let ty = Value::Data(id, vec![]);
+        let (made, _) =
+            self.whole(|inner| inner.construct(field(node, "value"), (ty, 0), Form::Value))?;
+        let Value::Make(_, _, parts) = self.value_of(&made) else {
+            unreachable!("a construction makes one")
+        };
+        match &parts[..] {
+            [Value::Text(module), Value::Text(name)] => Ok([module, name].map(|it| it.to_string())),
+            _ => {
+                let message =
+                    "the module and the name of an extern are texts known here".to_string();
+                Err(self.known.source.report("unknown-extern", node, message))
+            }
+        }
+    }
+
     /// A value crosses to the host as its leaves, so its type is one whose leaves the host is told of. The host has
     /// nowhere to put the bytes of a text that it would give.
-    fn host_function(&mut self, id: Id, signature: Signature<'s>) -> Result<What, Diagnostic> {
-        let value = self.known.value(id);
-        if let Some(stated) = self.known.binding(id).child_by_field_name("type") {
-            return Err(self.known.source.not_yet(stated));
-        }
-        let ty = field(value, "type");
+    fn host_function(
+        &mut self,
+        node: Node<'s>,
+        signature: Signature<'s>,
+        [module, name]: [String; 2],
+    ) -> Result<What, Diagnostic> {
         let is_pure = matches!(signature.form(), Form::Value);
         let is_builtin = |ty: &Term| matches!(ty, Term::Builtin(_));
         let mut taken = signature.parameters.iter().map(|(_, ty)| ty);
         let gives_text = signature.result == Term::Builtin(Builtin::Text);
         if is_pure || gives_text || !taken.all(is_builtin) || !is_builtin(&signature.result) {
-            return Err(self.known.source.not_yet(ty));
+            return Err(self.known.source.not_yet(node));
         }
         Ok(What::Extern {
             ty: signature.ty(),
             witness: Term::SomeRun(Box::new(signature.result)),
-            module: self.known.source.text_in(field(value, "module"))?,
-            name: self.known.source.text_in(field(value, "name"))?,
+            module,
+            name,
         })
     }
 

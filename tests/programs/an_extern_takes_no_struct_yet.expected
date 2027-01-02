@@ -1,2 +1,2 @@
-tests/programs/an_extern_takes_no_struct_yet.volute:2:16: error[not-yet]: the compiler does not handle this `fn_expr` yet
+tests/programs/an_extern_takes_no_struct_yet.volute:2:29: error[not-yet]: the compiler does not handle this `extern_expr` yet
 build exit 1
