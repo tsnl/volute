@@ -331,14 +331,6 @@ pub fn function(parameters: &[Term], result: Term) -> Term {
     })
 }
 
-/// A term where it stands under this many more binders.
-pub fn under(term: &Term, binders: usize) -> Term {
-    replace(term, 0, &|term, depth| match term {
-        Term::Bound(index) if *index >= depth => Some(Term::Bound(index + binders)),
-        _ => None,
-    })
-}
-
 pub fn call(function: &Term, arguments: &[Term]) -> Term {
     arguments
         .iter()
@@ -358,7 +350,7 @@ fn uncall(term: &Term) -> (Term, Vec<Term>) {
     }
 }
 
-fn pi(variables: &[Term], body: Term) -> Term {
+pub fn pi(variables: &[Term], body: Term) -> Term {
     bind(Term::Pi, variables, body)
 }
 

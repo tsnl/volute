@@ -50,9 +50,9 @@ In the order a program goes through them; `TOUR.md` says more.
     operator with its instances for `i32` and `bool`. It is elaborated before all of them.
 -   `library/` — the modules that a program may import without having a file for them, embedded in the compiler:
     `laws.volute`, lemmas about the order and the `+` of `i32`.
--   `src/core.rs` — the elaborator's terms, definitions, and the groups of definitions that reach each other.
--   `src/value.rs` — what a type, an instance or a statement evaluates to.
--   `src/eval.rs` — a type, an instance or a statement evaluated, and a value read back as a term. A statement is worked
+-   `src/core.rs` — the one kind of term, for types and values, and for what a program says and what that evaluates to;
+    definitions, and the groups of them that reach each other.
+-   `src/eval.rs` — a type, an instance or a statement evaluated, and a term as a program writes it. A statement is worked
     out in a limited number of steps.
 -   `src/primitives.rs` — the table of the functions that the compiler supplies: for each the name that an extern from
     `"volute"` in the prelude or the library gives it, and the base its constant, what it gives if it is an operator,

@@ -1,19 +1,15 @@
-use std::cell::Cell;
 use std::collections::HashMap;
 
 use tree_sitter::Node;
 
 use crate::core::{BUILTIN_TYPES, Builtin, Definition, Definitions, Id, Term, What};
-use crate::eval::{
-    Extent, bound, evaluate, fields as field_types, read_back_each, work_out, written,
-};
+use crate::eval::{bound, evaluate, fields as field_types, written};
 use crate::modules::{GIVEN, PRELUDE, imports};
 use crate::report::Diagnostic;
 use crate::scope::Scope;
-use crate::signature::{Parameter, Signature};
+use crate::signature::Signature;
 use crate::syntax::{Source, field, fields, kind, path, unparenthesised};
 use crate::unify::Unknown;
-use crate::value::Value;
 
 //
 // Public API
@@ -253,7 +249,7 @@ impl<'s> Known<'s> {
         }
         let path = path(head);
         if let Some((_, ty)) = scope.local(self.source.text_of(path[0])) {
-            return ty == Value::Type;
+            return ty == Term::Type;
         }
         let id = self.named(self.source, &path);
         let function = id.filter(|id| function_type(self.binding(*id)).is_some());
@@ -292,9 +288,9 @@ impl Definitions for Known<'_> {
 
 impl<'s> Known<'s> {
     /// Whether the type is a typeclass at types of values that run.
-    pub fn is_instance_type(&self, ty: &Value) -> bool {
+    pub fn is_instance_type(&self, ty: &Term) -> bool {
         match ty {
-            Value::Data(id, arguments) => {
+            Term::Data(id, arguments) => {
                 let is_struct = self.data(*id).is_some_and(|it| it.kind() == kind::STRUCT);
                 is_struct
                     && self.is_class(*id)
@@ -306,10 +302,10 @@ impl<'s> Known<'s> {
 
     /// A module may give an instance of its own class, or of any at a type of its own. The type of an operator's result
     /// does not count, so that no module says what `n * 2` is for a type of another.
-    pub fn may_give(&self, id: Id, class: &Value) -> bool {
+    pub fn may_give(&self, id: Id, class: &Term) -> bool {
         let module_of = |id: Id| &self.bindings[id.0].source.module;
         let is_own = |other: Id| module_of(other) == module_of(id);
-        let names_its_own = |ty: &Value| matches!(ty, Value::Data(id, _) if is_own(*id));
+        let names_its_own = |ty: &Term| matches!(ty, Term::Data(id, _) if is_own(*id));
         let (class, arguments) = class.data();
         let count = match self.is_of_the_prelude(class) {
             true => arguments.len().min(2),
@@ -321,10 +317,10 @@ impl<'s> Known<'s> {
 
     /// Whether a value of this type would have a function in it, which nothing can hold when the program runs. A field
     /// is a function itself or holds none, so this need not look further than the type and its arguments.
-    pub fn holds_a_function(&self, ty: &Value) -> bool {
+    pub fn holds_a_function(&self, ty: &Term) -> bool {
         ty.any(&|part| match part {
-            Value::Fn(..) => true,
-            Value::Data(id, _) => self.is_class(*id),
+            Term::Fn(..) => true,
+            Term::Data(id, _) => self.is_class(*id),
             _ => false,
         })
     }
@@ -340,12 +336,7 @@ impl<'s> Known<'s> {
     }
 
     /// The number and the type of the field that this node names.
-    pub fn member(
-        &self,
-        of: &Value,
-        case: usize,
-        name: Node,
-    ) -> Result<(usize, Value), Diagnostic> {
+    pub fn member(&self, of: &Term, case: usize, name: Node) -> Result<(usize, Term), Diagnostic> {
         let text = self.source.text_of(name);
         let (id, arguments) = of.data();
         let mut declared = self.cases(id)[case].fields.iter().enumerate();
@@ -359,11 +350,11 @@ impl<'s> Known<'s> {
     }
 
     /// The definition of the type, which must be a struct or an enum, whichever is asked for.
-    pub fn data_of(&self, ty: &Value, wanted: &str, node: Node) -> Result<Id, Diagnostic> {
+    pub fn data_of(&self, ty: &Term, wanted: &str, node: Node) -> Result<Id, Diagnostic> {
         let is_wanted = |id| self.data(id).is_some_and(|it| it.kind() == wanted);
         match ty {
-            Value::Data(id, _) if is_wanted(*id) => Ok(*id),
-            Value::Unknown(_) => Err(self.cannot_infer(node)),
+            Term::Data(id, _) if is_wanted(*id) => Ok(*id),
+            Term::Unknown(_) => Err(self.cannot_infer(node)),
             _ => {
                 let wanted = if wanted == kind::STRUCT {
                     "a struct"
@@ -378,40 +369,37 @@ impl<'s> Known<'s> {
 
     /// A value of the type, for the kernel alone: a variable in scope, or else a function that gives one, or one of the
     /// first case whose fields all have one. A type that this is `inside` of has none yet.
-    pub fn witness(&self, ty: &Value, scope: &mut Scope, inside: &[Value]) -> Option<Term> {
-        // A fact in scope is no proof of another.
-        let is_one = |other: &Value| *ty != Value::Fact && other == ty;
+    pub fn witness(&self, ty: &Term, scope: &mut Scope, inside: &[Term]) -> Option<Term> {
+        let is_one = |other: &Term| other == ty;
         if let Some(variable) = scope.nearest(is_one) {
             return Some(variable);
         }
         match ty {
-            Value::Builtin(Builtin::I32) => Some(Term::Number(0, Builtin::I32)),
-            Value::Builtin(Builtin::Bool) => Some(Term::Bool(false)),
-            Value::Builtin(Builtin::Text) => Some(Term::Text(String::new())),
-            Value::Builtin(Builtin::Unit) => Some(Term::Unit),
-            Value::Data(..) if inside.contains(ty) => None,
-            Value::Data(id, _) => {
+            Term::Builtin(Builtin::I32) => Some(Term::Number(0, Builtin::I32)),
+            Term::Builtin(Builtin::Bool) => Some(Term::Bool(false)),
+            Term::Builtin(Builtin::Text) => Some(Term::Text("".into())),
+            Term::Builtin(Builtin::Unit) => Some(Term::Unit),
+            Term::Data(..) if inside.contains(ty) => None,
+            Term::Data(id, _) => {
                 let inside = [inside, std::slice::from_ref(ty)].concat();
                 let mut cases = 0..self.cases(*id).len();
                 cases.find_map(|case| {
-                    let fields = field_types(self, ty, case);
-                    let of = Box::new(scope.read_back(ty));
-                    let fields = fields
-                        .iter()
-                        .map(|field| self.witness(field, scope, &inside));
-                    Some(Term::Make(of, case, fields.collect::<Option<_>>()?))
+                    let fields = field_types(self, ty, case).into_iter();
+                    let fields = fields.map(|field| self.witness(&field, scope, &inside));
+                    let fields = fields.collect::<Option<_>>()?;
+                    Some(Term::Make(ty.clone().into(), case, fields))
                 })
             }
-            Value::Fn(taken, result) => {
-                let outside = scope.variables.len();
-                let types = read_back_each(taken, outside);
-                let taken = taken.iter().map(|ty| ("_", ty.clone()));
-                scope.variables.extend(taken);
+            Term::Fn(_, taken, result) => {
+                let (outer, first) = (scope.enter(), scope.count);
+                taken.iter().for_each(|ty| {
+                    let _ = scope.add("_", ty.clone());
+                });
                 let result = self.witness(result, scope, inside);
-                scope.variables.truncate(outside);
-                Some(Term::Lambda(types, Box::new(result?)))
+                let _ = scope.leave(outer, 0, (Term::Unit, Term::Unit));
+                Some(Term::Lambda(first, taken.clone(), result?.into()))
             }
-            Value::Variable(..) | Value::Fact => None,
+            Term::Variable(..) | Term::Same(_) => None,
             _ => unreachable!("no function gives this"),
         }
     }
@@ -419,45 +407,33 @@ impl<'s> Known<'s> {
     /// Whether a fact that the function asks for names this parameter. Until the function is complete it may call itself only on
     /// a part, so then nothing takes the place of what it is given.
     pub fn is_in_a_fact(&self, function: Id, number: usize) -> bool {
-        let names = |(place, (_, ty)): (usize, &(Parameter, Term))| {
-            if !matches!(ty, Term::Same(_)) {
-                return false;
-            }
-            let variable = |index| Value::Variable(place - 1 - index, "".into());
-            let is_it = |it: &Value| matches!(it, Value::Variable(place, _) if *place == number);
-            let taken = Cell::new(0);
-            let fact = work_out(self, Extent::AsWritten, &taken, |by| {
-                by.value(ty, &variable)
-            });
-            fact.is_none_or(|fact| fact.any(&is_it))
-        };
-        let signature = self.signature(function).unwrap();
-        self.is_open(function) || signature.parameters.iter().enumerate().any(names)
+        let mut taken = self.signature(function).unwrap().parameters.iter();
+        let names = |ty: &Term| matches!(ty, Term::Same(_)) && ty.names(number);
+        self.is_open(function) || taken.any(|(_, ty)| names(ty))
     }
 
-    /// The type of a value, where `variable` says that of each variable. What an arm binds has none here, nor has a type of
-    /// types or a proof.
-    pub fn type_of(&self, value: &Value, variable: &dyn Fn(usize) -> Value) -> Option<Value> {
+    /// The type of a value, where `variable` says that of each variable. A type of types or a proof has none here.
+    pub fn type_of(&self, value: &Term, variable: &dyn Fn(usize) -> Term) -> Option<Term> {
         Some(match value {
-            Value::Unknown(_) => Value::Type,
-            Value::Variable(place, _) => variable(*place),
-            Value::Number(_, ty) => Value::Builtin(*ty),
-            Value::Bool(_) => Value::Builtin(Builtin::Bool),
-            Value::Text(_) => Value::Builtin(Builtin::Text),
-            Value::Unit => Value::Builtin(Builtin::Unit),
-            Value::Make(of, ..) => (**of).clone(),
-            Value::Match { result, .. } => (**result).clone(),
-            Value::Field(_, of, number) => {
+            Term::Unknown(_) => Term::Type,
+            Term::Variable(number, _) => variable(*number),
+            Term::Number(_, ty) => Term::Builtin(*ty),
+            Term::Bool(_) => Term::Builtin(Builtin::Bool),
+            Term::Text(_) => Term::Builtin(Builtin::Text),
+            Term::Unit => Term::Builtin(Builtin::Unit),
+            Term::Make(of, ..) => (**of).clone(),
+            Term::Match { result, .. } => (**result).clone(),
+            Term::Field(_, of, number) => {
                 let of = self.type_of(of, variable)?;
                 field_types(self, &of, 0).swap_remove(*number)
             }
-            Value::Call(function, given) => match &**function {
-                Value::Function(id) => {
+            Term::Call(function, given) => match &**function {
+                Term::Global(id) => {
                     let result = &self.signature(*id).unwrap().result;
                     evaluate(self, result, &bound(given))
                 }
                 function => match self.type_of(function, variable)? {
-                    Value::Fn(_, result) => *result,
+                    Term::Fn(.., result) => (*result).clone(),
                     _ => unreachable!("only a function is called"),
                 },
             },
@@ -471,19 +447,19 @@ impl<'s> Known<'s> {
 //
 
 impl<'s> Known<'s> {
-    pub fn mismatch(&self, node: Node, expected_type: &Value) -> Diagnostic {
+    pub fn mismatch(&self, node: Node, expected_type: &Term) -> Diagnostic {
         let (written, expected) = (self.source.text_of(node), written(self, expected_type));
         let message = match *expected_type {
-            Value::Type => format!("`{written}` is not a type"),
-            Value::Same(_) => format!("`{written}` shows no fact, and one is to be shown here"),
-            Value::Unknown(_) => format!("`{written}` is no value, and one is to stand here"),
+            Term::Type => format!("`{written}` is not a type"),
+            Term::Same(_) => format!("`{written}` shows no fact, and one is to be shown here"),
+            Term::Unknown(_) => format!("`{written}` is no value, and one is to stand here"),
             _ => format!("`{written}` is not of type `{expected}`"),
         };
         self.source.report("type-mismatch", node, message)
     }
 
     /// No value of the running program has a function in it yet.
-    pub fn runs(&self, node: Node, ty: &Value) -> Result<(), Diagnostic> {
+    pub fn runs(&self, node: Node, ty: &Term) -> Result<(), Diagnostic> {
         match self.holds_a_function(ty) {
             true => Err(self.source.not_yet(node)),
             false => Ok(()),
@@ -511,9 +487,9 @@ impl<'s> Known<'s> {
     }
 
     /// Why a goal that looks plain is not worked out.
-    pub fn note_on(&self, goal: &[Value]) -> String {
-        let is_opaque = |it: &Value| matches!(it, Value::Function(id) if self.is_opaque(*id));
-        let Some(Value::Function(id)) = goal.iter().find_map(|it| it.find(&is_opaque)) else {
+    pub fn note_on(&self, goal: &[Term]) -> String {
+        let is_opaque = |it: &Term| matches!(it, Term::Global(id) if self.is_opaque(*id));
+        let Some(Term::Global(id)) = goal.iter().find_map(|it| it.find(&is_opaque)) else {
             return String::new();
         };
         let name = self.name_of(*id);

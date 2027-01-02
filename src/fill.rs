@@ -7,12 +7,11 @@ use crate::eval::{evaluate, fields as field_types, written};
 use crate::known::{Group, Known};
 use crate::prove::Here;
 use crate::report::Diagnostic;
-use crate::scope::{Body, Scope, Typed, Variable};
+use crate::scope::{Body, Scope, Typed};
 use crate::search::Search;
 use crate::signature::{Pack, Parameter, Signature, bound_types};
 use crate::syntax::{field, kind, path};
 use crate::unify::Unknowns;
-use crate::value::Value;
 
 //
 // Public API
@@ -102,8 +101,9 @@ impl<'s> Elaborator<'s> {
 
     /// A value of the type that the function gives, under its parameters. Nothing is in scope yet.
     pub fn witness(&mut self, id: Id, signature: &Signature<'s>) -> Result<Term, Diagnostic> {
-        for (parameter, stated) in &signature.parameters {
-            self.enter_parameter(parameter, stated);
+        self.scope.count = signature.parameters.len();
+        for (number, (parameter, ty)) in signature.parameters.iter().enumerate() {
+            self.enter_parameter(number, parameter, ty);
         }
         let result = self.value_of(&signature.result);
         let found = self.known.witness(&result, &mut self.scope, &[]);
@@ -120,19 +120,17 @@ impl<'s> Elaborator<'s> {
 //
 
 impl<'s> Elaborator<'s> {
-    pub fn value_of(&self, ty: &Term) -> Value {
-        evaluate(&self.known, ty, &|index| self.scope.variable(index))
+    pub fn value_of(&self, ty: &Term) -> Term {
+        evaluate(&self.known, ty, &|_| None)
     }
 
     /// Search finds the instances that a function asks it for, and proofs start from the facts.
-    pub fn enter_parameter(&mut self, parameter: &Parameter<'s>, stated: &Term) {
-        let ty = self.value_of(stated);
-        if parameter.pack == Pack::Inferred && ![Value::Type, Value::Fact].contains(&ty) {
-            self.scope.offered.push(self.scope.variables.len());
-        }
-        self.scope.variables.push((parameter.name, ty));
-        if let Term::Same(_) = stated {
-            self.scope.learn(stated.clone());
+    pub fn enter_parameter(&mut self, number: usize, parameter: &Parameter<'s>, ty: &Term) {
+        let _ = (self.scope).add_parameter(number, parameter.name, ty.clone());
+        match ty {
+            Term::Same(_) => self.scope.learn(ty.clone()),
+            Term::Data(..) if parameter.pack == Pack::Inferred => self.scope.offered.push(number),
+            _ => {}
         }
     }
 
@@ -160,21 +158,23 @@ impl<'s> Elaborator<'s> {
     /// Elaborates a term under these variables, with all that it binds in front of it.
     pub fn under(
         &mut self,
-        variables: impl IntoIterator<Item = Variable<'s>>,
+        variables: impl IntoIterator<Item = (&'s str, Term)>,
         elaborate: impl FnOnce(&mut Self) -> Result<Typed, Diagnostic>,
     ) -> Result<Body, Diagnostic> {
-        let outer = self.scope.enter(variables);
+        let outer = self.scope.enter();
+        let variables = variables.into_iter();
+        let count = variables.map(|(name, ty)| self.scope.add(name, ty)).count();
         let typed = elaborate(self)?;
-        Ok(self.scope.leave(outer, typed))
+        Ok(self.scope.leave(outer, count, typed))
     }
 
     /// The type, once it is made one with what is expected.
     pub fn expect(
         &mut self,
         node: Node,
-        expected: Option<&Value>,
-        ty: &Value,
-    ) -> Result<Value, Diagnostic> {
+        expected: Option<&Term>,
+        ty: &Term,
+    ) -> Result<Term, Diagnostic> {
         match expected {
             Some(expected) if !self.unknowns.unify(expected, ty) => {
                 let expected = self.unknowns.solved(expected);
@@ -199,7 +199,7 @@ impl<'s> Elaborator<'s> {
 
     /// Whether a function may stand here, or a struct of functions. The program that runs has neither, so one is only
     /// written in an `impl`, or named where its type is asked for.
-    pub fn is_known_there(&self, node: Node, expected: Option<&Value>) -> bool {
+    pub fn is_known_there(&self, node: Node, expected: Option<&Term>) -> bool {
         let is_asked_for = |ty| self.known.holds_a_function(&self.unknowns.solved(ty));
         let may_be_one = self.is_name(node) || node.kind() == kind::FIELD_FUNCTION;
         may_be_one && expected.is_some_and(is_asked_for)
@@ -218,14 +218,14 @@ impl<'s> Elaborator<'s> {
         node: Node<'s>,
         id: Id,
         signature: &Signature<'s>,
-        types: &[Option<Value>],
+        types: &[Option<Term>],
         mut given: HashMap<usize, Term>,
     ) -> Result<Term, Diagnostic> {
-        let io = Value::Builtin(Builtin::Io);
+        let io = Term::Builtin(Builtin::Io);
         let mut arguments = Vec::new();
         for (place, (parameter, ty)) in signature.parameters.iter().enumerate() {
             arguments.push(match (&types[place], parameter.pack) {
-                (Some(ty), _) => self.scope.read_back(ty),
+                (Some(ty), _) => ty.clone(),
                 (None, Pack::Round(number)) => given.remove(&number).unwrap(),
                 (None, Pack::Handlers) => self.scope.nearest(|ty| *ty == io).unwrap(),
                 (None, Pack::Inferred) if matches!(ty, Term::Same(_)) => {
@@ -237,7 +237,10 @@ impl<'s> Elaborator<'s> {
                 }
             });
         }
-        Ok(Term::Call(Box::new(Term::Global(id)), arguments))
+        Ok(match self.known.data(id) {
+            Some(_) => Term::Data(id, arguments.into()),
+            None => Term::Call(Term::Global(id).into(), arguments.into()),
+        })
     }
 
     /// An instance that search finds here.
@@ -258,13 +261,13 @@ impl<'s> Elaborator<'s> {
         };
         self.reach(function.global(), node)?;
         let mut arguments = Vec::new();
-        for argument in given {
+        for argument in given.iter() {
             arguments.push(match argument {
                 Term::Same(_) => self.proof(node, function.global(), &arguments)?,
-                argument => self.with_proofs(node, argument)?,
+                argument => self.with_proofs(node, argument.clone())?,
             });
         }
-        Ok(Term::Call(function, arguments))
+        Ok(Term::Call(function, arguments.into()))
     }
 }
 
@@ -274,14 +277,14 @@ impl<'s> Elaborator<'s> {
 
 impl<'s> Elaborator<'s> {
     /// The value of a type that stands here. A fact stays as it is written: only `prove` works one out.
-    pub fn stated(&self, node: Node<'s>, ty: &Term) -> Result<Value, Diagnostic> {
+    pub fn stated(&self, node: Node<'s>, ty: &Term) -> Result<Term, Diagnostic> {
         match ty {
             Term::Same(_) => self.said(node, ty),
             ty => Ok(self.value_of(ty)),
         }
     }
 
-    pub fn said(&self, node: Node<'s>, fact: &Term) -> Result<Value, Diagnostic> {
+    pub fn said(&self, node: Node<'s>, fact: &Term) -> Result<Term, Diagnostic> {
         let said = self.here().said(fact);
         let message =
             "this fact is too long to write out: name the value that it is about in a step before";
@@ -289,9 +292,8 @@ impl<'s> Elaborator<'s> {
     }
 
     /// The proof of a fact, from what is known here.
-    pub fn search(&self, node: Node<'s>, goal: &Value) -> Result<Typed, Diagnostic> {
-        let fact = self.scope.read_back(goal);
-        match self.here().proof(&fact) {
+    pub fn search(&self, node: Node<'s>, goal: &Term) -> Result<Typed, Diagnostic> {
+        match self.here().proof(goal) {
             Ok(proof) => Ok((proof, goal.clone())),
             Err(why) => self.error(
                 "unproved-fact",
@@ -355,14 +357,14 @@ impl<'s> Elaborator<'s> {
         node: Node<'s>,
         symbol: &str,
         operands: Vec<Term>,
-        mut types: Vec<Value>,
-        expected: Option<&Value>,
+        mut types: Vec<Term>,
+        expected: Option<&Term>,
     ) -> Result<Typed, Diagnostic> {
         let (class, function) = self.class_of(symbol, operands.len());
         let wanted = match self.takes_one_type(class) {
-            true => Value::Data(class, vec![types.swap_remove(0)]),
+            true => Term::Data(class, [types.swap_remove(0)].into()),
             false => {
-                let with = |result| Value::Data(class, [&types[..], &[result]].concat());
+                let with = |result| Term::Data(class, [&types[..], &[result]].concat().into());
                 let expected = expected.map(|it| with(it.clone()));
                 let expected = expected.filter(|it| self.has_offer(node, it));
                 expected.unwrap_or_else(|| with(self.unknowns.add("the result", node)))
@@ -384,11 +386,12 @@ impl<'s> Elaborator<'s> {
         let instance = self.found(node, |search| search.instance(&wanted))?;
         let wanted = self.unknowns.solved(&wanted);
         let types = field_types(&self.known, &wanted, 0);
-        let Value::Fn(_, result) = &types[function] else {
+        let Term::Fn(.., result) = &types[function] else {
             unreachable!("an operator is a function of its class")
         };
-        let function = Term::Field(class, Box::new(instance), function);
-        Ok((Term::Call(Box::new(function), operands), (**result).clone()))
+        let function = Term::Field(class, instance.into(), function);
+        let call = Term::Call(function.into(), operands.into());
+        Ok((call, (**result).clone()))
     }
 
     /// Its class, and which of the class's functions it is.
@@ -404,7 +407,7 @@ impl<'s> Elaborator<'s> {
         class.unwrap().parameters.len() == 1
     }
 
-    fn has_offer(&mut self, node: Node<'s>, wanted: &Value) -> bool {
+    fn has_offer(&mut self, node: Node<'s>, wanted: &Term) -> bool {
         Search::new(&self.known, &self.scope, &mut self.unknowns, node).has_offer(wanted)
     }
 }

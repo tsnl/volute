@@ -4,17 +4,16 @@ use std::mem;
 
 use tree_sitter::Node;
 
-use crate::core::{Builtin, Case, Definition, Definitions, Field, Id, Recursion, Term, What};
-use crate::eval::{Extent, evaluate, fields as field_types, read_back_each, work_out, written};
+use crate::core::{Arm, Builtin, Case, Definition, Definitions, Field, Id, Recursion, Term, What};
+use crate::eval::{Extent, evaluate, fields as field_types, work_out, written};
 use crate::fill::Elaborator;
 use crate::known::{Binding, Group, builtin_type, function_type};
 use crate::primitives::PRIMITIVES;
 use crate::recursion::on_a_part;
 use crate::report::Diagnostic;
-use crate::scope::{Body, Form, Typed, Variable};
+use crate::scope::{Body, Form, Typed};
 use crate::signature::{Signature, bound_types};
 use crate::syntax::{field, fields, kind, path, unparenthesised};
-use crate::value::Value;
 
 //
 // Definitions: each is elaborated when something first names it, so that its group comes after those it uses. Naming
@@ -76,11 +75,12 @@ impl<'s> Elaborator<'s> {
         let Some(mut signature) = self.known.signature(id).cloned() else {
             return Ok(None);
         };
-        for (parameter, stated) in &mut signature.parameters {
+        self.scope.count = signature.parameters.len();
+        for (number, (parameter, stated)) in signature.parameters.iter_mut().enumerate() {
             if let Term::Same(_) = stated {
                 *stated = self.fact(parameter.ty)?;
             }
-            self.enter_parameter(parameter, stated);
+            self.enter_parameter(number, parameter, stated);
         }
         if let Term::Same(_) = signature.result {
             let function = function_type(self.known.binding(id)).unwrap();
@@ -111,7 +111,7 @@ impl<'s> Elaborator<'s> {
             }
             if let Some(signature) = signature.cloned() {
                 let found = match signature.form() {
-                    Form::Run => Recursion::Unknown(Term::SomeRun(Box::new(signature.result))),
+                    Form::Run => Recursion::Unknown(Term::SomeRun(signature.result.into())),
                     Form::Value => match on_a_part(&self.known, &group.members) {
                         Some(place) => Recursion::OnAPart(place),
                         None => Recursion::Unknown(
@@ -139,7 +139,7 @@ impl<'s> Elaborator<'s> {
         let body = body.in_form(signature.form());
         Ok(What::Value {
             ty: signature.ty(),
-            value: Term::Lambda(signature.taken(), Box::new(body)),
+            value: Term::Lambda(0, signature.taken().into(), body.into()),
             recursion: None,
         })
     }
@@ -154,7 +154,7 @@ impl<'s> Elaborator<'s> {
         })?;
         Ok(What::Value {
             ty: signature.ty(),
-            value: Term::Lambda(signature.taken(), Box::new(made.term)),
+            value: Term::Lambda(0, signature.taken().into(), made.term.into()),
             recursion: None,
         })
     }
@@ -193,13 +193,14 @@ impl<'s> Elaborator<'s> {
             .count("argument-count", call, function, 1, arguments.len())?;
         let id = self.known.in_the_prelude("Extern");
         self.reach(id, call)?;
-        let ty = Value::Data(id, vec![]);
+        let ty = Term::Data(id, [].into());
         let given = self.pure(|inner| inner.whole(|inner| inner.term(arguments[0], Some(&ty))))?;
-        let given = work_out(&self.known, Extent::Open, &Cell::new(0), |by| {
-            by.value(&given.term, &|index| self.scope.variable(index))
+        let taken = Cell::new(self.scope.count);
+        let given = work_out(&self.known, Extent::Open, &taken, |by| {
+            by.value(&given.term, &|_| None)
         });
-        if let Some(Value::Make(_, _, parts)) = given
-            && let [Value::Text(module), Value::Text(name)] = &parts[..]
+        if let Some(Term::Make(_, _, parts)) = given
+            && let [Term::Text(module), Term::Text(name)] = &parts[..]
         {
             return Ok([module, name].map(|it| it.to_string()));
         }
@@ -224,7 +225,7 @@ impl<'s> Elaborator<'s> {
         }
         Ok(What::Extern {
             ty: signature.ty(),
-            witness: Term::SomeRun(Box::new(signature.result)),
+            witness: Term::SomeRun(signature.result.into()),
             module,
             name,
         })
@@ -235,14 +236,14 @@ impl<'s> Elaborator<'s> {
         let stated = binding.child_by_field_name("type");
         let is_type = |stated| self.known.is_type_of_types(self.known.source, stated);
         let (value, ty) = match stated.is_some_and(is_type) {
-            true => (self.ty(field(binding, "value"))?, Value::Type),
+            true => (self.ty(field(binding, "value"))?, Term::Type),
             false => {
                 let made = self.whole(|inner| inner.bound_value(binding))?;
                 (made.term, made.ty)
             }
         };
         Ok(What::Value {
-            ty: self.scope.read_back(&ty),
+            ty,
             value,
             recursion: None,
         })
@@ -272,7 +273,7 @@ impl<'s> Elaborator<'s> {
         elaborate: impl FnOnce(&mut Self) -> Result<Typed, Diagnostic>,
     ) -> Result<Body, Diagnostic> {
         let mut body = self.settled(|inner| inner.under([], elaborate))?;
-        self.unknowns.fill(&mut body.term);
+        body.term = self.unknowns.solved(&body.term);
         body.ty = self.unknowns.solved(&body.ty);
         Ok(body)
     }
@@ -284,7 +285,7 @@ impl<'s> Elaborator<'s> {
 
 impl<'s> Elaborator<'s> {
     /// The type that this node says, of a value of the running program.
-    pub fn type_of_value(&mut self, node: Node<'s>) -> Result<Value, Diagnostic> {
+    pub fn type_of_value(&mut self, node: Node<'s>) -> Result<Term, Diagnostic> {
         let ty = self.ty(node)?;
         let ty = self.value_of(&ty);
         self.known.runs(node, &ty)?;
@@ -293,7 +294,7 @@ impl<'s> Elaborator<'s> {
 
     /// A type as it is written. What it names is defined before anything that names it.
     pub fn ty(&mut self, node: Node<'s>) -> Result<Term, Diagnostic> {
-        self.pure(|inner| inner.check(node, &Value::Type))
+        self.pure(|inner| inner.check(node, &Term::Type))
     }
 
     /// The fact that `a = b`, or that this `bool` is `true`.
@@ -307,14 +308,14 @@ impl<'s> Elaborator<'s> {
                         let ty = inner.unknowns.add("the type", node);
                         let one = inner.check(field(node, "left"), &ty)?;
                         let other = inner.check(field(node, "right"), &ty)?;
-                        Term::Same(Box::new([inner.scope.read_back(&ty), one, other]))
+                        Term::Same([ty, one, other].into())
                     }
                     false => {
-                        let bool = Value::Builtin(Builtin::Bool);
+                        let bool = Term::Builtin(Builtin::Bool);
                         Term::came(inner.check(node, &bool)?, true)
                     }
                 };
-                Ok((fact, Value::Fact))
+                Ok((fact, Term::Type))
             })
         })?;
         Ok(fact.term)
@@ -343,32 +344,32 @@ impl<'s> Elaborator<'s> {
         self.term(node, None)
     }
 
-    fn check(&mut self, node: Node<'s>, expected: &Value) -> Result<Term, Diagnostic> {
+    fn check(&mut self, node: Node<'s>, expected: &Term) -> Result<Term, Diagnostic> {
         self.term(node, Some(expected)).map(|(term, _)| term)
     }
 
     /// What is expected goes down to the innermost expression that gives the value, so that a mismatch is reported
     /// there.
-    fn term(&mut self, node: Node<'s>, expected: Option<&Value>) -> Result<Typed, Diagnostic> {
+    fn term(&mut self, node: Node<'s>, expected: Option<&Term>) -> Result<Typed, Diagnostic> {
         let node = unparenthesised(node);
-        if let Some(goal @ Value::Same(_)) = expected {
+        if let Some(goal @ Term::Same(_)) = expected {
             return self.show(node, goal);
         }
         let is_known_there = self.is_known_there(node, expected);
-        let builtin = |term, ty| (term, Value::Builtin(ty));
+        let builtin = |term, ty| (term, Term::Builtin(ty));
         let (term, ty) = match node.kind() {
             // It says a fact, which no value has in it yet.
-            kind::UNARY | kind::BINARY if expected == Some(&Value::Type) => {
+            kind::UNARY | kind::BINARY if expected == Some(&Term::Type) => {
                 return self.not_yet(node);
             }
             kind::INT => self.integer(node, self.text(node))?,
             kind::BOOL => builtin(Term::Bool(self.text(node) == "true"), Builtin::Bool),
             kind::TEXT => {
                 let text = self.known.source.text_in(node)?;
-                builtin(Term::Text(text), Builtin::Text)
+                builtin(Term::Text(text.into()), Builtin::Text)
             }
             _ if self.is_name(node) => self.name(node, &path(node), expected)?,
-            kind::FN => (self.function_type(node)?, Value::Type),
+            kind::FN => (self.function_type(node)?, Term::Type),
             kind::FIELD_FUNCTION => self.function_field(node, expected)?,
             kind::UNARY => self.unary(node, expected)?,
             kind::BINARY => self.binary(node, expected)?,
@@ -386,7 +387,7 @@ impl<'s> Elaborator<'s> {
             _ => return self.not_yet(node),
         };
         let may_be_a_type = self.is_name(node) || [kind::CALL, kind::FN].contains(&node.kind());
-        if ty == Value::Type && !may_be_a_type {
+        if ty == Term::Type && !may_be_a_type {
             return self.not_yet(node);
         }
         if !is_known_there {
@@ -397,9 +398,9 @@ impl<'s> Elaborator<'s> {
 
     /// What an arm or a block ends in. The fact that this shows is stated outside of them, since a lemma's call may say
     /// something of a variable of their own.
-    fn ending(&mut self, node: Node<'s>, expected: Option<&Value>) -> Result<Typed, Diagnostic> {
+    fn ending(&mut self, node: Node<'s>, expected: Option<&Term>) -> Result<Typed, Diagnostic> {
         let (term, ty) = self.term(node, expected)?;
-        if expected.is_none() && matches!(ty, Value::Same(_)) {
+        if expected.is_none() && matches!(ty, Term::Same(_)) {
             let call = self.text(node);
             let message =
                 format!("nothing states the fact that the arm or block with `{call}` shows");
@@ -409,17 +410,17 @@ impl<'s> Elaborator<'s> {
     }
 
     /// The proof of a fact. What stands there may show another: that is then known, and search goes on from it.
-    fn show(&mut self, node: Node<'s>, goal: &Value) -> Result<Typed, Diagnostic> {
+    fn show(&mut self, node: Node<'s>, goal: &Term) -> Result<Typed, Diagnostic> {
         let body = self.under([], |inner| match node.kind() {
             kind::IF => inner.if_else(node, Some(goal)),
             kind::BLOCK => inner.block(node, Some(goal)),
             kind::MATCH => inner.not_yet(node),
             _ => {
                 let given = inner.infer(node)?;
-                if !matches!(given.1, Value::Same(_)) {
+                if !matches!(given.1, Term::Same(_)) {
                     return Err(inner.known.mismatch(node, goal));
                 }
-                let _ = inner.scope.bind(None, Form::Value, given);
+                let _ = inner.scope.bind("_", Form::Value, given);
                 inner.search(node, goal)
             }
         })?;
@@ -427,7 +428,7 @@ impl<'s> Elaborator<'s> {
     }
 
     fn integer(&self, node: Node, text: &str) -> Result<Typed, Diagnostic> {
-        let ty = Value::Builtin(Builtin::I32);
+        let ty = Term::Builtin(Builtin::I32);
         match text.parse::<i32>() {
             Ok(number) => Ok((Term::Number(number.into(), Builtin::I32), ty)),
             Err(_) => Err(self.known.mismatch(node, &ty)),
@@ -439,12 +440,12 @@ impl<'s> Elaborator<'s> {
         &mut self,
         node: Node<'s>,
         path: &[Node<'s>],
-        expected: Option<&Value>,
+        expected: Option<&Term>,
     ) -> Result<Typed, Diagnostic> {
         let source = self.known.source;
         let name = source.text_of(path[0]);
         match self.scope.local(name) {
-            Some((_, Value::Builtin(Builtin::Io) | Value::Fact | Value::Same(_))) => {
+            Some((_, Term::Builtin(Builtin::Io) | Term::Same(_))) => {
                 let message =
                     format!("`{name}` is a handler or a fact, which is given without its name");
                 return self.error("type-mismatch", node, message);
@@ -459,7 +460,7 @@ impl<'s> Elaborator<'s> {
                 self.error("type-mismatch", node, message)
             }
             (Some(id), _) if self.known.is_impl(id) && self.known.signature(id).is_none() => {
-                Err(self.known.mismatch(node, &Value::Type))
+                Err(self.known.mismatch(node, &Term::Type))
             }
             (Some(id), _) if self.known.is_impl(id) => {
                 let ty = expected.cloned();
@@ -469,7 +470,7 @@ impl<'s> Elaborator<'s> {
             }
             (Some(id), _) if self.known.data(id).is_some() => {
                 self.reach(id, node)?;
-                Ok((Term::Global(id), Value::Type))
+                Ok((Term::Data(id, [].into()), Term::Type))
             }
             (Some(id), _) => {
                 self.reach(id, node)?;
@@ -478,7 +479,7 @@ impl<'s> Elaborator<'s> {
                 };
                 Ok((Term::Global(id), self.stated(node, ty)?))
             }
-            (None, Some(builtin)) => Ok((Term::Builtin(builtin), Value::Type)),
+            (None, Some(builtin)) => Ok((Term::Builtin(builtin), Term::Type)),
             (None, None) => {
                 let whole = source.texts_of(path).join(".");
                 let message = match whole.as_str() {
@@ -502,16 +503,17 @@ impl<'s> Elaborator<'s> {
         outcome: bool,
         elaborate: impl FnOnce(&mut Self) -> Result<Typed, Diagnostic>,
     ) -> Result<Body, Diagnostic> {
-        self.under([("_", Value::Fact)], |inner| {
-            inner.scope.learn(Term::came(test.clone(), outcome));
+        let came = Term::came(test.clone(), outcome);
+        self.under([("_", came.clone())], |inner| {
+            inner.scope.learn(came);
             elaborate(inner)
         })
     }
 
-    fn if_else(&mut self, node: Node<'s>, expected: Option<&Value>) -> Result<Typed, Diagnostic> {
+    fn if_else(&mut self, node: Node<'s>, expected: Option<&Term>) -> Result<Typed, Diagnostic> {
         let [condition, consequence, alternative] =
             ["condition", "consequence", "alternative"].map(|part| field(node, part));
-        let test = self.check(condition, &Value::Builtin(Builtin::Bool))?;
+        let test = self.check(condition, &Term::Builtin(Builtin::Bool))?;
         let yes = self.arm_of_test(&test, true, |inner| inner.ending(consequence, expected))?;
         let ty = yes.ty.clone();
         let no = self.arm_of_test(&test, false, |inner| inner.ending(alternative, Some(&ty)))?;
@@ -519,8 +521,8 @@ impl<'s> Elaborator<'s> {
     }
 
     /// A match on a `bool`, whose cases are `false` and `true`.
-    fn choice(&mut self, test: Term, arms: [Body; 2], ty: Value) -> Typed {
-        let arms = arms.map(|arm| Some((1, arm))).into();
+    fn choice(&mut self, test: Term, arms: [Body; 2], ty: Term) -> Typed {
+        let arms = arms.map(Some).into();
         self.matched(test, Term::Builtin(Builtin::Bool), arms, None, ty)
     }
 
@@ -529,31 +531,31 @@ impl<'s> Elaborator<'s> {
         &mut self,
         subject: Term,
         of: Term,
-        arms: Vec<Option<(usize, Body)>>,
+        arms: Vec<Option<Body>>,
         rest: Option<Body>,
-        ty: Value,
+        ty: Term,
     ) -> Typed {
-        let mut bodies = arms.iter().flatten().map(|(_, body)| body).chain(&rest);
+        let mut bodies = arms.iter().flatten().chain(&rest);
         let form = match bodies.any(|it| it.form == Form::Run) {
             true => Form::Run,
             false => Form::Value,
         };
-        let in_form = |(count, body): (usize, Body)| (count, body.in_form(form));
+        let arms = arms.into_iter().map(|arm| arm.map(|it| it.arm(form)));
         let matched = Term::Match {
-            subject: Box::new(subject),
-            of: Box::new(of),
-            arms: arms.into_iter().map(|arm| arm.map(in_form)).collect(),
-            rest: rest.map(|rest| Box::new(rest.in_form(form))),
-            result: Box::new(form.ty(self.scope.read_back(&ty))),
+            subject: subject.into(),
+            of: of.into(),
+            arms: arms.collect(),
+            rest: rest.map(|rest| rest.in_form(form).into()),
+            result: form.ty(ty.clone()).into(),
         };
         match form {
             Form::Value => (matched, ty),
-            Form::Run => self.scope.bind(None, Form::Run, (matched, ty)),
+            Form::Run => self.scope.bind("_", Form::Run, (matched, ty)),
         }
     }
 
     /// Each statement binds its value in those after it. One that ends in a step gives its name to the step's result.
-    fn block(&mut self, node: Node<'s>, expected: Option<&Value>) -> Result<Typed, Diagnostic> {
+    fn block(&mut self, node: Node<'s>, expected: Option<&Term>) -> Result<Typed, Diagnostic> {
         for statement in fields(node, "statement") {
             let name = statement.child_by_field_name("name");
             let name = name.map_or("_", |name| self.text(name));
@@ -562,22 +564,15 @@ impl<'s> Elaborator<'s> {
                 kind::DISCARD => inner.infer(field(statement, "value")),
                 _ => inner.not_yet(statement),
             })?;
-            if ty == Value::Type {
+            if ty == Term::Type {
                 return self.not_yet(field(statement, "value"));
             }
-            match (&term, self.scope.variables.last_mut()) {
-                // An expression names no variable without a name, so this one is what a step gave.
-                (Term::Local(0), Some((innermost @ "_", _))) => *innermost = name,
-                _ => {
-                    let ty = self.unknowns.solved(&ty);
-                    let _ = self.scope.bind(Some(name), Form::Value, (term, ty));
-                }
-            }
+            self.scope.name(name, (term, self.unknowns.solved(&ty)));
         }
         match (node.child_by_field_name("result"), expected) {
             (Some(result), _) => self.ending(result, expected),
-            (None, Some(goal @ Value::Same(_))) => self.search(node, goal),
-            (None, _) => Ok((Term::Unit, Value::Builtin(Builtin::Unit))),
+            (None, Some(goal @ Term::Same(_))) => self.search(node, goal),
+            (None, _) => Ok((Term::Unit, Term::Builtin(Builtin::Unit))),
         }
     }
 }
@@ -589,7 +584,7 @@ impl<'s> Elaborator<'s> {
 impl<'s> Elaborator<'s> {
     /// What is written says a type, and so does what is expected of the call. The arguments say the rest, from left to
     /// right.
-    fn call(&mut self, node: Node<'s>, expected: Option<&Value>) -> Result<Typed, Diagnostic> {
+    fn call(&mut self, node: Node<'s>, expected: Option<&Term>) -> Result<Typed, Diagnostic> {
         let function = field(node, "function");
         let named = self.named(&path(function));
         let signed = named.and_then(|id| Some((id, self.known.signature(id)?.clone())));
@@ -624,7 +619,7 @@ impl<'s> Elaborator<'s> {
         self.reach(id, function)?;
         let called = self.applied(node, id, &signature, &types, given)?;
         let result = match (result, &called) {
-            (Value::Fact, Term::Call(_, given)) => {
+            (Term::Same(_), Term::Call(_, given)) => {
                 let signature = self.known.signature(id).unwrap();
                 self.said(node, &signature.about(&signature.result, given))?
             }
@@ -632,13 +627,13 @@ impl<'s> Elaborator<'s> {
         };
         Ok(match form {
             Form::Value => (called, result),
-            Form::Run => self.scope.bind(None, Form::Run, (called, result)),
+            Form::Run => self.scope.bind("_", Form::Run, (called, result)),
         })
     }
 
     fn may_act(&self, program: Node) -> Result<(), Diagnostic> {
         let name = self.text(program);
-        let io = Value::Builtin(Builtin::Io);
+        let io = Term::Builtin(Builtin::Io);
         if self.scope.is_pure {
             let message =
                 format!("`{name}` needs a handler, and a type, a fact or a proof has none");
@@ -653,11 +648,7 @@ impl<'s> Elaborator<'s> {
     }
 
     /// `a.area(it)`, a call of a function that an instance holds.
-    fn call_field(
-        &mut self,
-        node: Node<'s>,
-        expected: Option<&Value>,
-    ) -> Result<Typed, Diagnostic> {
+    fn call_field(&mut self, node: Node<'s>, expected: Option<&Term>) -> Result<Typed, Diagnostic> {
         let function = field(node, "function");
         let receiver = function.child_by_field_name("receiver");
         let is_read = receiver.is_some_and(|it| self.data_at(&path(it)).is_none());
@@ -666,10 +657,10 @@ impl<'s> Elaborator<'s> {
             false => self.infer(function)?,
         };
         let (class, instance, number, (taken, result)) = match callee {
-            (Term::Field(class, instance, number), Value::Fn(taken, result)) => {
+            (Term::Field(class, instance, number), Term::Fn(_, taken, result)) => {
                 (class, instance, number, (taken, result))
             }
-            (_, Value::Type) => {
+            (_, Term::Type) => {
                 let name = self.text(function);
                 let message = format!("`{name}` is a type already, and takes no arguments");
                 return self.error("type-mismatch", node, message);
@@ -686,14 +677,12 @@ impl<'s> Elaborator<'s> {
         )?;
         let result = self.expect(node, expected, &result)?;
         let count = arguments.len();
-        let written = arguments.into_iter().zip(taken).enumerate();
+        let written = arguments.into_iter().zip(taken.iter().cloned()).enumerate();
         let written = written.map(|(number, (argument, ty))| (number, argument, ty));
-        let instance = self.scope.here(*instance);
         let mut given = self.given(written.collect())?;
         let given = (0..count).map(|number| given.remove(&number).unwrap());
-        let instance = Box::new(self.scope.placed(instance));
         let function = Term::Field(class, instance, number);
-        Ok((Term::Call(Box::new(function), given.collect()), result))
+        Ok((Term::Call(function.into(), given.collect()), result))
     }
 
     /// The argument for each parameter that is a type: the one written, or an unknown.
@@ -702,7 +691,7 @@ impl<'s> Elaborator<'s> {
         call: Node<'s>,
         signature: &Signature<'s>,
         arguments: &[Node<'s>],
-    ) -> Result<Vec<Option<Value>>, Diagnostic> {
+    ) -> Result<Vec<Option<Term>>, Diagnostic> {
         let mut types = self.unknowns.of(signature, call);
         for (place, argument) in signature.round().into_iter().zip(arguments) {
             if let Some(unknown) = &mut types[place] {
@@ -716,20 +705,16 @@ impl<'s> Elaborator<'s> {
 
     /// What a call or a construction is given, elaborated from left to right.
     fn given(&mut self, written: Vec<Written<'s>>) -> Result<HashMap<usize, Term>, Diagnostic> {
-        let mut given = Vec::new();
-        for (number, node, ty) in written {
+        let given = written.into_iter().map(|(number, node, ty)| {
             let ty = self.unknowns.solved(&ty);
-            let term = self.check(node, &ty)?;
-            given.push((number, self.scope.here(term)));
-        }
-        let given = given.into_iter();
-        let given = given.map(|(number, operand)| (number, self.scope.placed(operand)));
-        Ok(given.collect())
+            Ok((number, self.check(node, &ty)?))
+        });
+        given.collect()
     }
 }
 
 /// The number of a parameter or a field, what is written for it, and its type.
-type Written<'s> = (usize, Node<'s>, Value);
+type Written<'s> = (usize, Node<'s>, Term);
 
 //
 // Functions as values, which only an `impl` holds yet
@@ -743,20 +728,22 @@ impl<'s> Elaborator<'s> {
         }
         let taken = fields(field(node, "round"), "param").into_iter();
         let taken = taken.map(|parameter| self.type_of_value(field(parameter, "type")));
-        let taken = taken.collect::<Result<_, _>>()?;
+        let taken = taken.collect::<Result<Vec<_>, _>>()?;
         let result = self.type_of_value(field(node, "result"))?;
-        Ok(self.scope.read_back(&Value::Fn(taken, Box::new(result))))
+        let first = self.scope.count;
+        self.scope.count += taken.len();
+        Ok(Term::Fn(first, taken.into(), result.into()))
     }
 
     /// The function `(it) := it.side * it.side`, whose field says what it takes.
     fn function_field(
         &mut self,
         node: Node<'s>,
-        expected: Option<&Value>,
+        expected: Option<&Term>,
     ) -> Result<Typed, Diagnostic> {
         let expected = expected.expect("a field has a type");
         let expected = self.unknowns.solved(expected);
-        let Value::Fn(taken, result) = &expected else {
+        let Term::Fn(_, taken, result) = &expected else {
             return Err(self.known.mismatch(node, &expected));
         };
         if let Some(handlers) = node.child_by_field_name("handlers") {
@@ -766,8 +753,8 @@ impl<'s> Elaborator<'s> {
         let name = field(node.parent().unwrap(), "name");
         self.known
             .count("parameter-count", node, name, taken.len(), parameters.len())?;
-        let mut variables: Vec<Variable> = Vec::new();
-        for (parameter, ty) in parameters.into_iter().zip(taken) {
+        let mut variables: Vec<(&str, Term)> = Vec::new();
+        for (parameter, ty) in parameters.into_iter().zip(taken.iter()) {
             if let Some(stated) = parameter.child_by_field_name("type") {
                 let own = self.type_of_value(stated)?;
                 let _ = self.expect(stated, Some(ty), &own)?;
@@ -781,8 +768,9 @@ impl<'s> Elaborator<'s> {
         }
         let body = field(node, "body");
         let body = self.under(variables, |inner| inner.ending(body, Some(result)))?;
-        let types = read_back_each(taken, self.scope.variables.len());
-        Ok((Term::Lambda(types, Box::new(body.term)), expected))
+        let Arm { first, body, .. } = body.arm(Form::Value);
+        let function = Term::Lambda(first, taken.clone(), body.into());
+        Ok((function, expected))
     }
 }
 
@@ -831,8 +819,9 @@ impl<'s> Elaborator<'s> {
     /// To the kernel a type is made of its own values at the parameters that it has itself, and at no others. So the
     /// types that it holds are also finitely many.
     fn declared_fields(&mut self, id: Id, case: Node<'s>) -> Result<Vec<Field>, Diagnostic> {
-        let parameters = (0..self.scope.variables.len()).rev();
-        let parameters: Vec<Value> = parameters.map(|index| self.scope.variable(index)).collect();
+        let parameters = (0..self.known.signature(id).map_or(0, |it| it.parameters.len()))
+            .map(|number| self.scope.variable(number).term.clone());
+        let parameters: Vec<Term> = parameters.collect();
         let mut declared: Vec<Field> = Vec::new();
         for declaration in fields(case, "field") {
             if let Some(instance) = declaration.child_by_field_name("impl") {
@@ -846,11 +835,11 @@ impl<'s> Elaborator<'s> {
             let stated = field(declaration, "type");
             let ty = self.ty(stated)?;
             let ty = self.value_of(&ty);
-            if !matches!(ty, Value::Fn(..)) {
+            if !matches!(ty, Term::Fn(..)) {
                 self.known.runs(stated, &ty)?;
             }
-            let is_changed = |part: &Value| match part {
-                Value::Data(id, given) => self.known.is_open(*id) && *given != parameters,
+            let is_changed = |part: &Term| match part {
+                Term::Data(id, given) => self.known.is_open(*id) && **given != *parameters,
                 _ => false,
             };
             if let Some(changed) = ty.find(&is_changed) {
@@ -860,7 +849,6 @@ impl<'s> Elaborator<'s> {
                 );
                 return self.error("changed-parameters", stated, message);
             }
-            let ty = self.scope.read_back(&ty);
             declared.push(Field { name, ty });
         }
         Ok(declared)
@@ -871,8 +859,8 @@ impl<'s> Elaborator<'s> {
     fn made(
         &mut self,
         node: Node<'s>,
-        expected: Option<&Value>,
-    ) -> Result<(Value, usize), Diagnostic> {
+        expected: Option<&Term>,
+    ) -> Result<(Term, usize), Diagnostic> {
         let named = node.child_by_field_name("type").unwrap_or(node);
         let (of, wanted) = match named.child_by_field_name("receiver") {
             Some(receiver) if !self.is_name(named) => (receiver, kind::ENUM),
@@ -884,7 +872,7 @@ impl<'s> Elaborator<'s> {
                 let signature = self.known.signature(id);
                 let parameters = signature.iter().flat_map(|it| &it.parameters);
                 let arguments = parameters.map(|(it, _)| self.unknowns.add(it.name, node));
-                Value::Data(id, arguments.collect())
+                Term::Data(id, arguments.collect())
             }
             None => self.type_of_value(of)?,
         };
@@ -901,7 +889,7 @@ impl<'s> Elaborator<'s> {
     fn construction(
         &mut self,
         node: Node<'s>,
-        expected: Option<&Value>,
+        expected: Option<&Term>,
     ) -> Result<Typed, Diagnostic> {
         let (ty, case) = match node.kind() {
             kind::RECORD => {
@@ -920,7 +908,7 @@ impl<'s> Elaborator<'s> {
             if written.iter().any(|(other, ..)| *other == number) {
                 return Err(self.known.source.duplicate(name));
             }
-            if is_instance && !matches!(field_type, Value::Fn(..)) {
+            if is_instance && !matches!(field_type, Term::Fn(..)) {
                 return self.not_yet(init);
             }
             written.push((number, field(init, "value"), field_type));
@@ -939,22 +927,21 @@ impl<'s> Elaborator<'s> {
             };
             values.push(value);
         }
-        let of = Box::new(self.scope.read_back(&ty));
-        Ok((Term::Make(of, case, values), ty))
+        Ok((Term::Make(ty.clone().into(), case, values.into()), ty))
     }
 
-    fn read(&mut self, node: Node<'s>, expected: Option<&Value>) -> Result<Typed, Diagnostic> {
+    fn read(&mut self, node: Node<'s>, expected: Option<&Term>) -> Result<Typed, Diagnostic> {
         let receiver = field(node, "receiver");
         let (subject, ty) = match self.is_name(receiver) {
             true => self.name(receiver, &path(receiver), None)?,
             false => self.infer(receiver)?,
         };
-        if ty == Value::Type {
+        if ty == Term::Type {
             return self.construction(node, expected);
         }
         let id = self.known.data_of(&ty, kind::STRUCT, receiver)?;
         let (number, ty) = self.known.member(&ty, 0, field(node, "member"))?;
-        Ok((Term::Field(id, Box::new(subject), number), ty))
+        Ok((Term::Field(id, subject.into(), number), ty))
     }
 }
 
@@ -963,12 +950,11 @@ impl<'s> Elaborator<'s> {
 //
 
 impl<'s> Elaborator<'s> {
-    fn match_on(&mut self, node: Node<'s>, expected: Option<&Value>) -> Result<Typed, Diagnostic> {
+    fn match_on(&mut self, node: Node<'s>, expected: Option<&Term>) -> Result<Typed, Diagnostic> {
         let matched = field(node, "subject");
         let (subject, of) = self.infer(matched)?;
         let id = self.known.data_of(&of, kind::ENUM, matched)?;
-        let mut arms: Vec<Option<(usize, Body)>> =
-            self.known.cases(id).iter().map(|_| None).collect();
+        let mut arms: Vec<Option<Body>> = self.known.cases(id).iter().map(|_| None).collect();
         let (mut rest, mut result) = (None, expected.cloned());
         for arm in fields(node, "arm") {
             let pattern = field(arm, "pattern");
@@ -985,11 +971,11 @@ impl<'s> Elaborator<'s> {
                 Some(case) => self.variables(pattern, &of, case)?,
                 None => Vec::new(),
             };
-            let (count, body) = (variables.len(), field(arm, "body"));
+            let body = field(arm, "body");
             let body = self.under(variables, |inner| inner.ending(body, result.as_ref()))?;
             result = Some(body.ty.clone());
             match case {
-                Some(case) => arms[case] = Some((count, body)),
+                Some(case) => arms[case] = Some(body),
                 None => rest = Some(body),
             }
         }
@@ -1001,11 +987,10 @@ impl<'s> Elaborator<'s> {
             return self.error("missing-arm", node, message);
         }
         let result = result.ok_or_else(|| self.known.cannot_infer(node))?;
-        let of = self.scope.read_back(&of);
         Ok(self.matched(subject, of, arms, rest, result))
     }
 
-    fn case_of_pattern(&mut self, pattern: Node<'s>, subject: &Value) -> Result<usize, Diagnostic> {
+    fn case_of_pattern(&mut self, pattern: Node<'s>, subject: &Term) -> Result<usize, Diagnostic> {
         let node = field(pattern, "case");
         let path = path(node);
         let (case, of) = path.split_last().unwrap();
@@ -1015,7 +1000,7 @@ impl<'s> Elaborator<'s> {
             None => {
                 let (named, _) = self.name(node, of, None)?;
                 match self.value_of(&named) {
-                    Value::Data(named, _) => Some(named),
+                    Term::Data(named, _) => Some(named),
                     _ => None,
                 }
             }
@@ -1030,9 +1015,9 @@ impl<'s> Elaborator<'s> {
     fn variables(
         &self,
         pattern: Node<'s>,
-        of: &Value,
+        of: &Term,
         case: usize,
-    ) -> Result<Vec<Variable<'s>>, Diagnostic> {
+    ) -> Result<Vec<(&'s str, Term)>, Diagnostic> {
         let types = field_types(&self.known, of, case);
         let mut names = vec![None; types.len()];
         for taken in fields(pattern, "field") {
@@ -1058,7 +1043,7 @@ impl<'s> Elaborator<'s> {
 //
 
 impl<'s> Elaborator<'s> {
-    fn unary(&mut self, node: Node<'s>, expected: Option<&Value>) -> Result<Typed, Diagnostic> {
+    fn unary(&mut self, node: Node<'s>, expected: Option<&Term>) -> Result<Typed, Diagnostic> {
         let operator = self.text(field(node, "operator"));
         let operand = field(node, "operand");
         match (operator, operand.kind()) {
@@ -1067,7 +1052,7 @@ impl<'s> Elaborator<'s> {
         }
     }
 
-    fn binary(&mut self, node: Node<'s>, expected: Option<&Value>) -> Result<Typed, Diagnostic> {
+    fn binary(&mut self, node: Node<'s>, expected: Option<&Term>) -> Result<Typed, Diagnostic> {
         let sides = ["left", "right"].map(|side| field(node, side));
         match self.text(field(node, "operator")) {
             "and" => self.connect(sides, false),
@@ -1095,7 +1080,7 @@ impl<'s> Elaborator<'s> {
         [left, right]: [Node<'s>; 2],
         settling: bool,
     ) -> Result<Typed, Diagnostic> {
-        let bool = Value::Builtin(Builtin::Bool);
+        let bool = Term::Builtin(Builtin::Bool);
         let connected = |inner: &mut Self, left: Term, right: Body| {
             let settled = Ok((Term::Bool(settling), bool.clone()));
             let settled = inner.arm_of_test(&left, settling, |_| settled)?;
@@ -1107,14 +1092,12 @@ impl<'s> Elaborator<'s> {
         };
         let left = self.check(left, &bool)?;
         let right = self.arm_of_test(&left, !settling, |inner| inner.term(right, Some(&bool)))?;
-        let (is_run, before) = (right.form == Form::Run, self.scope.here(left.clone()));
-        let made = connected(self, left, right)?;
+        let is_run = right.form == Form::Run;
+        let made = connected(self, left.clone(), right)?;
         if !is_run {
             return Ok(made);
         }
-        let left = self.scope.placed(before);
-        let gave = Ok((Term::Local(1), bool.clone()));
-        let gave = self.arm_of_test(&left, !settling, |_| gave)?;
+        let gave = self.arm_of_test(&left, !settling, |_| Ok(made))?;
         connected(self, left, gave)
     }
 
@@ -1125,7 +1108,7 @@ impl<'s> Elaborator<'s> {
         node: Node<'s>,
         symbol: &str,
         operands: &[Node<'s>],
-        expected: Option<&Value>,
+        expected: Option<&Term>,
     ) -> Result<Typed, Diagnostic> {
         let (symbol, is_reversed) = match symbol {
             ">" => ("<", true),
@@ -1138,13 +1121,12 @@ impl<'s> Elaborator<'s> {
         for operand in operands {
             let wanted = types.first().filter(|_| is_of_one_type);
             let (operand, ty) = self.term(*operand, wanted)?;
-            given.push(self.scope.here(operand));
+            given.push(operand);
             types.push(ty);
         }
         if is_reversed {
             given.reverse();
         }
-        let given = given.into_iter().map(|it| self.scope.placed(it)).collect();
         self.call_operator(node, symbol, given, types, expected)
     }
 }

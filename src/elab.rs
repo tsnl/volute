@@ -8,7 +8,6 @@ use crate::report::Diagnostic;
 use crate::scope::Scope;
 use crate::signature::{self, Pack, Parameter, Signature, unread};
 use crate::syntax::{Source, field, kind};
-use crate::value::Value;
 
 //
 // Public API
@@ -70,10 +69,7 @@ impl<'s> Elaborator<'s> {
         let parameters = self.parameters(function, gives_a_type)?;
         let result = match self.known.says_a_type(result, &self.scope) {
             _ if gives_a_type => Term::Type,
-            true => {
-                let result = self.type_of_value(result)?;
-                self.scope.read_back(&result)
-            }
+            true => self.type_of_value(result)?,
             // A run is of a type, which a fact is not to the kernel.
             false if function.child_by_field_name("handlers").is_some() => {
                 return self.not_yet(result);
@@ -101,16 +97,17 @@ impl<'s> Elaborator<'s> {
             );
             return self.error("foreign-impl", stated, message);
         }
-        for (place, (parameter, stated)) in parameters.iter().enumerate() {
-            let variable = Value::Variable(place, parameter.name.into());
-            if *stated == Term::Type && !ty.any(&|part| *part == variable) {
+        for (number, (parameter, stated)) in parameters.iter().enumerate() {
+            if *stated == Term::Type && !ty.names(number) {
                 let name = parameter.name;
                 let message = format!("no use says what `{name}` is, which the type leaves out");
                 return self.error("cannot-infer", parameter.node, message);
             }
         }
-        let result = self.scope.read_back(&ty);
-        Ok(Signature { parameters, result })
+        Ok(Signature {
+            parameters,
+            result: ty,
+        })
     }
 
     /// Leaves the parameters in scope. What a fact says is read later.
@@ -119,20 +116,19 @@ impl<'s> Elaborator<'s> {
         function: Node<'s>,
         only_types: bool,
     ) -> Result<Vec<(Parameter<'s>, Term)>, Diagnostic> {
+        let written = signature::parameters(self.known.source, function)?;
+        self.scope.count = written.len();
         let mut parameters = Vec::new();
-        for parameter in signature::parameters(self.known.source, function)? {
+        for (number, parameter) in written.into_iter().enumerate() {
             let is_type = self.known.says_a_type(parameter.ty, &self.scope);
             let stated = match parameter.pack {
                 Pack::Inferred if !is_type => unread(),
                 Pack::Round(_) if !is_type => {
-                    return Err(self.known.mismatch(parameter.ty, &Value::Type));
+                    return Err(self.known.mismatch(parameter.ty, &Term::Type));
                 }
-                _ => {
-                    let ty = self.parameter_type(&parameter, only_types)?;
-                    self.scope.read_back(&ty)
-                }
+                _ => self.parameter_type(&parameter, only_types)?,
             };
-            self.enter_parameter(&parameter, &stated);
+            self.enter_parameter(number, &parameter, &stated);
             parameters.push((parameter, stated));
         }
         Ok(parameters)
@@ -142,13 +138,13 @@ impl<'s> Elaborator<'s> {
         &mut self,
         parameter: &Parameter<'s>,
         only_types: bool,
-    ) -> Result<Value, Diagnostic> {
+    ) -> Result<Term, Diagnostic> {
         let node = parameter.ty;
         if parameter.pack == Pack::Handlers {
             return self.handler_type(node);
         }
         if self.known.is_type_of_types(self.known.source, node) {
-            return Ok(Value::Type);
+            return Ok(Term::Type);
         }
         let ty = self.ty(node)?;
         let ty = self.value_of(&ty);
@@ -164,10 +160,10 @@ impl<'s> Elaborator<'s> {
         Ok(ty)
     }
 
-    fn handler_type(&mut self, node: Node<'s>) -> Result<Value, Diagnostic> {
+    fn handler_type(&mut self, node: Node<'s>) -> Result<Term, Diagnostic> {
         let source = self.known.source;
         match source.text_of(node) {
-            "IO" if self.known.is_free(source, "IO") => Ok(Value::Builtin(Builtin::Io)),
+            "IO" if self.known.is_free(source, "IO") => Ok(Term::Builtin(Builtin::Io)),
             _ => {
                 let _ = self.ty(node)?;
                 Err(source.not_yet(node))

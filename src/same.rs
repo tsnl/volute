@@ -4,11 +4,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
-use std::rc::Rc;
 
-use crate::core::{Line, Reason};
+use crate::core::{Line, Reason, Term};
 use crate::eval::BY_EVALUATION;
-use crate::value::Value;
 
 //
 // Public API
@@ -17,10 +15,10 @@ use crate::value::Value;
 /// The lines that are written so far, of which a proof needs only some. The number of a line stands for what is in it.
 #[derive(Default)]
 pub struct Same {
-    pub lines: Vec<Line<Rc<Value>>>,
+    pub lines: Vec<Line>,
     /// Each value of the running program that is in a line.
     pub nodes: BTreeMap<usize, Node>,
-    /// The places of the variables that are names for a value.
+    /// The numbers of the variables that are names for a value.
     pub names: BTreeSet<usize>,
 }
 
@@ -29,7 +27,7 @@ pub struct Node {
     /// The line of its type.
     pub ty: usize,
     /// The value with a hole for each of its parts, which are nodes too. Equal parts have one.
-    pub form: Rc<Value>,
+    pub form: Term,
     pub parts: BTreeSet<usize>,
     /// The nodes that are known to be the same are a class. The plainest of them speaks for it: this one.
     pub class: usize,
@@ -40,7 +38,7 @@ pub struct Node {
 }
 
 impl Same {
-    pub fn write(&mut self, line: Line<Rc<Value>>) -> usize {
+    pub fn write(&mut self, line: Line) -> usize {
         self.lines.push(line);
         self.lines.len() - 1
     }
@@ -49,23 +47,23 @@ impl Same {
         self.write(Line::By(reason.into(), about.to_vec()))
     }
 
-    pub fn value(&self, line: usize) -> Value {
+    pub fn value(&self, line: usize) -> Term {
         match &self.lines[line] {
-            Line::Of(value) => (**value).clone(),
+            Line::Of(value) => value.clone(),
             Line::By(..) => unreachable!("this line is a step"),
         }
     }
 
     /// What speaks for the class of a node.
-    pub fn plain(&self, node: usize) -> Value {
+    pub fn plain(&self, node: usize) -> Term {
         self.value(self.nodes[&node].class)
     }
 
     /// Makes a node of a line that is a value.
-    pub fn add(&mut self, line: usize, ty: usize, form: Value, parts: BTreeSet<usize>) {
+    pub fn add(&mut self, line: usize, ty: usize, form: Term, parts: BTreeSet<usize>) {
         let node = Node {
             ty,
-            form: Rc::new(form),
+            form,
             parts,
             class: line,
             is_its_class: self.by(BY_EVALUATION, &[ty, line]),
@@ -103,11 +101,11 @@ impl Same {
     /// since that may be a part of what it stands for.
     fn plainness(&self, node: usize) -> (bool, usize, usize) {
         let value = self.plain(node);
-        let place = match value {
-            Value::Variable(place, _) if self.names.contains(&place) => place,
+        let number = match value {
+            Term::Variable(number, _) if self.names.contains(&number) => number,
             _ => 0,
         };
-        (!value.is_made(), value.size(), place)
+        (!value.is_made(), value.size(), number)
     }
 
     /// Each node of the class of the one is what spoke for that, which is the one, which is the other, which is what speaks
@@ -141,7 +139,7 @@ impl Same {
     }
 
     /// The lines that this one rests on, by their numbers, and itself as the last.
-    pub fn proof(&self, last: usize) -> BTreeMap<usize, Line<Rc<Value>>> {
+    pub fn proof(&self, last: usize) -> BTreeMap<usize, Line> {
         let (mut needed, mut lines) = (BTreeSet::from([last]), BTreeMap::new());
         while let Some(line) = needed.pop_last() {
             if let Line::By(_, about) = &self.lines[line] {

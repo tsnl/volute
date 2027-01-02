@@ -109,7 +109,7 @@ fn assert_accepted(source: &Path, package: &Path, asked: &str) {
 
 fn reason_not_to_compare(program: &Program, export: &str) -> Option<&'static str> {
     let What::Value {
-        ty: Term::Fn(handlers, result),
+        ty: Term::Fn(_, handlers, result),
         ..
     } = &program.definitions[program.main.0].what
     else {

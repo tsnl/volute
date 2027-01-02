@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
+use std::mem;
 use std::rc::Rc;
 
 use crate::report::Place;
@@ -38,15 +39,18 @@ pub trait Definitions {
         self.what(id).is_opaque()
     }
 
-    /// The functions that an `impl` makes its instance of, under what it takes.
-    fn instance_fields(&self, id: Id) -> &[Term] {
-        if let What::Value { value, .. } = self.what(id)
-            && let Term::Lambda(_, body) = value
-            && let Term::Make(_, _, fields) = &**body
-        {
-            return fields;
+    /// The functions that an `impl` makes its instance of, under what it takes, if this is one that makes it.
+    fn instance_fields(&self, id: Id) -> Option<&[Term]> {
+        let What::Value { value, .. } = self.what(id) else {
+            return None;
+        };
+        match value {
+            Term::Lambda(.., body) => match &**body {
+                Term::Make(of, _, fields) if self.is_class(of.data().0) => Some(fields),
+                _ => None,
+            },
+            _ => None,
         }
-        unreachable!("evaluating it gave an instance")
     }
 
     /// Whether the type has a function for a field. A value of it is known while compiling.
@@ -100,8 +104,8 @@ pub enum What {
         module: String,
         name: String,
     },
-    /// A struct has one case, of its own name, and an enum any number. The fields' types are under a variable for each
-    /// parameter, whose types these are.
+    /// A struct has one case, of its own name, and an enum any number. The fields' types are under the parameters, whose
+    /// types these are.
     Data {
         parameters: Vec<Term>,
         cases: Vec<Case>,
@@ -142,107 +146,118 @@ pub struct Field {
     pub ty: Term,
 }
 
+/// What a program says, and what that evaluates to: types and values alike. A variable is a number that no other variable
+/// in scope has, so a term means the same wherever they are in scope. What a definition takes is numbered from 0 on.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub enum Term {
-    /// A de Bruijn index: how many binders lie between the variable and its own.
-    Local(usize),
-    /// A type that is not known yet, under this many variables. None is left when the elaborator ends.
-    Unknown {
-        number: usize,
-        depth: usize,
-    },
+    /// Its number, and its name as messages write it.
+    Variable(usize, Rc<str>),
+    /// A type that is not known yet, by its number in `unify`. None is left when the elaborator ends.
+    Unknown(usize),
+    /// A function, an `impl` or a constant.
     Global(Id),
     /// The type of types.
     Type,
     Builtin(Builtin),
+    /// A struct or an enum, at an argument for each of its parameters.
+    Data(Id, Rc<[Term]>),
     Number(i128, Builtin),
     Bool(bool),
-    Text(String),
+    Text(Rc<str>),
     /// The value of `unit`.
     Unit,
     /// The statement that two values of a type are one: the type, and the two. It is the type of its proofs, which are erased.
-    Same(Box<[Term; 3]>),
-    Proof(Proof<Term>),
-    /// The type of a function: the type of each parameter, under those before it, and its result's, under all of them.
+    Same(Rc<[Term; 3]>),
+    Proof(Proof),
+    /// The type of a function: the type of each parameter, which are numbered from the number on, and its result's.
     /// A type or an instance is known while compiling, and the function is copied for each.
-    Fn(Vec<Term>, Box<Term>),
-    /// Binds a variable of each type in its body, the first outermost.
-    Lambda(Vec<Term>, Box<Term>),
-    /// A `Global` that is a function or a type with parameters, or the `Field` of an instance, and an argument for each
-    /// parameter, those that no one wrote too.
-    Call(Box<Term>, Vec<Term>),
-    /// Binds its value in its body.
+    Fn(usize, Rc<[Term]>, Rc<Term>),
+    /// Binds a variable of each type in its body, numbered from the number on.
+    Lambda(usize, Rc<[Term]>, Rc<Term>),
+    /// A `Global` that is a function, or the `Field` of an instance, and an argument for each parameter, those that no one
+    /// wrote too.
+    Call(Rc<Term>, Rc<[Term]>),
+    /// Binds its value in its body, as the variable of this number.
     Let {
-        ty: Box<Term>,
-        value: Box<Term>,
-        body: Box<Term>,
+        variable: usize,
+        ty: Rc<Term>,
+        value: Rc<Term>,
+        body: Rc<Term>,
     },
     /// The type of a run of a program: what the program does until it gives a value of this type, if it ends.
-    Run(Box<Term>),
+    Run(Rc<Term>),
     /// The run that does nothing and gives this value.
     Done {
-        ty: Box<Term>,
-        value: Box<Term>,
+        ty: Rc<Term>,
+        value: Rc<Term>,
     },
     /// Runs the step, and then the rest, which gives a `result`. Binds what the step gave, of type `ty`, in the rest.
     Then {
-        ty: Box<Term>,
-        result: Box<Term>,
-        step: Box<Term>,
-        rest: Box<Term>,
+        variable: usize,
+        ty: Rc<Term>,
+        result: Rc<Term>,
+        step: Rc<Term>,
+        rest: Rc<Term>,
     },
     /// Some run that gives a value of this type, of which nothing is said. It stands only as a witness.
-    SomeRun(Box<Term>),
-    /// There is an arm for each case of the subject's type, in order, and it binds a variable for each field: this many. A
-    /// case without one takes `rest`, which binds nothing. `if`, `and` and `or` are matches on a `bool`, whose cases are
-    /// `false` and `true`: there an arm binds one variable, the fact that the subject is that case.
+    SomeRun(Rc<Term>),
+    /// There is an arm for each case of the subject's type, in order. A case without one takes `rest`, which binds nothing.
+    /// `if`, `and` and `or` are matches on a `bool`, whose cases are `false` and `true`: there an arm binds one variable, the
+    /// fact that the subject is that case.
     Match {
-        subject: Box<Term>,
-        of: Box<Term>,
-        arms: Vec<Option<(usize, Term)>>,
-        rest: Option<Box<Term>>,
-        result: Box<Term>,
+        subject: Rc<Term>,
+        of: Rc<Term>,
+        arms: Vec<Option<Arm>>,
+        rest: Option<Rc<Term>>,
+        result: Rc<Term>,
     },
     /// The case of this number of a type, of the values of its fields in the order it declares them.
-    Make(Box<Term>, usize, Vec<Term>),
+    Make(Rc<Term>, usize, Rc<[Term]>),
     /// The field of this number of a value of the struct.
-    Field(Id, Box<Term>, usize),
+    Field(Id, Rc<Term>, usize),
+}
+
+/// What is given for a case. It binds a variable for each field: this many, numbered from `first` on.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Arm {
+    pub first: usize,
+    pub count: usize,
+    pub body: Term,
 }
 
 /// A theorem, applied to the values that it is about and to proofs of the facts that it starts from.
 #[derive(Clone)]
-pub struct Proof<T> {
+pub struct Proof {
     pub theorem: Rc<Theorem>,
-    pub arguments: Vec<T>,
+    pub arguments: Rc<[Term]>,
 }
 
 /// Two proofs of one statement are equal to the kernel, so a term that has the one is a term that has the other.
-impl<T> PartialEq for Proof<T> {
+impl PartialEq for Proof {
     fn eq(&self, _: &Self) -> bool {
         true
     }
 }
 
-impl<T> Eq for Proof<T> {}
+impl Eq for Proof {}
 
-impl<T> Hash for Proof<T> {
+impl Hash for Proof {
     fn hash<H: Hasher>(&self, _: &mut H) {}
 }
 
 /// That two values are one, for any values of these types of which these facts hold. It names nothing of the place
 /// that it was found for.
 pub struct Theorem {
-    /// The types and the facts, each under a variable for each of those before it.
+    /// The types and the facts. What has them is numbered from 0 on.
     pub taken: Vec<Term>,
-    /// These are under all of them.
-    pub lines: BTreeMap<usize, Line<Term>>,
+    pub lines: BTreeMap<usize, Line>,
 }
 
 /// A proof is written in numbered lines, and the last is what it shows.
 #[derive(Clone)]
-pub enum Line<T> {
+pub enum Line {
     /// What a theorem of the base is about: a value, a type, a function, or one of the facts that are taken.
-    Of(T),
+    Of(Term),
     /// A theorem, applied to the lines of these numbers.
     By(Reason, Vec<usize>),
 }
@@ -263,43 +278,29 @@ impl From<&'static str> for Reason {
     }
 }
 
-impl<T> Line<T> {
-    pub fn map<U>(self, of: impl FnOnce(T) -> U) -> Line<U> {
-        match self {
-            Line::Of(it) => Line::Of(of(it)),
-            Line::By(reason, about) => Line::By(reason, about),
-        }
-    }
-}
-
 impl Term {
-    /// Each term that this is made of, after how many variables it binds in that.
-    pub fn parts_mut(&mut self) -> Vec<(usize, &mut Term)> {
-        fn under_none<'t>(
-            terms: impl IntoIterator<Item = &'t mut Term>,
-        ) -> Vec<(usize, &'t mut Term)> {
-            terms.into_iter().map(|it| (0, it)).collect()
-        }
+    /// All that it is made of.
+    pub fn parts(&self) -> Vec<&Term> {
         match self {
-            Term::Fn(taken, body) | Term::Lambda(taken, body) => {
-                let count = taken.len();
-                let taken = taken.iter_mut().enumerate();
-                taken.chain([(count, &mut **body)]).collect()
-            }
-            Term::Call(one, others) | Term::Make(one, _, others) => {
-                under_none(others.iter_mut().chain([&mut **one]))
-            }
-            Term::Same(sides) => under_none(&mut **sides),
-            Term::Proof(proof) => under_none(&mut proof.arguments),
-            Term::Run(it) | Term::SomeRun(it) | Term::Field(_, it, _) => vec![(0, it)],
-            Term::Done { ty, value } => under_none([&mut **ty, value]),
-            Term::Let { ty, value, body } => vec![(0, ty), (0, value), (1, body)],
+            Term::Fn(_, parts, one)
+            | Term::Lambda(_, parts, one)
+            | Term::Call(one, parts)
+            | Term::Make(one, _, parts) => parts.iter().chain([&**one]).collect(),
+            Term::Data(_, parts) => parts.iter().collect(),
+            Term::Same(sides) => sides.iter().collect(),
+            Term::Proof(proof) => proof.arguments.iter().collect(),
+            Term::Run(one) | Term::SomeRun(one) | Term::Field(_, one, _) => vec![one],
+            Term::Done { ty, value } => vec![ty, value],
+            Term::Let {
+                ty, value, body, ..
+            } => vec![ty, value, body],
             Term::Then {
                 ty,
                 result,
                 step,
                 rest,
-            } => vec![(0, ty), (0, result), (0, step), (1, rest)],
+                ..
+            } => vec![ty, result, step, rest],
             Term::Match {
                 subject,
                 of,
@@ -307,37 +308,104 @@ impl Term {
                 rest,
                 result,
             } => {
-                let arms = arms.iter_mut().flatten().map(|(count, arm)| (*count, arm));
-                let others = [Some(subject), Some(of), Some(result), rest.as_mut()];
-                let others = others.into_iter().flatten().map(|it| (0, &mut **it));
-                arms.chain(others).collect()
+                let arms = arms.iter().flatten().map(|arm| &arm.body);
+                let parts = [&**subject, of, result].into_iter();
+                parts.chain(arms).chain(rest.as_deref()).collect()
             }
             _ => Vec::new(),
         }
     }
 
-    /// This where so many more variables are in scope, but for those that it binds itself: the innermost `own`.
-    pub fn shift(&mut self, more: usize, own: usize) {
+    /// The same, to be changed.
+    pub fn parts_mut(&mut self) -> Vec<&mut Term> {
         match self {
-            Term::Local(index) if *index >= own => *index += more,
-            Term::Unknown { depth, .. } => *depth += more,
-            term => {
-                let parts = term.parts_mut().into_iter();
-                parts.for_each(|(bound, part)| part.shift(more, own + bound));
+            Term::Fn(_, parts, one)
+            | Term::Lambda(_, parts, one)
+            | Term::Call(one, parts)
+            | Term::Make(one, _, parts) => {
+                let parts = Rc::make_mut(parts).iter_mut();
+                parts.chain([Rc::make_mut(one)]).collect()
             }
+            Term::Data(_, parts) => Rc::make_mut(parts).iter_mut().collect(),
+            Term::Same(sides) => Rc::make_mut(sides).iter_mut().collect(),
+            Term::Proof(proof) => Rc::make_mut(&mut proof.arguments).iter_mut().collect(),
+            Term::Run(one) | Term::SomeRun(one) | Term::Field(_, one, _) => vec![Rc::make_mut(one)],
+            Term::Done { ty, value } => [ty, value].map(Rc::make_mut).into(),
+            Term::Let {
+                ty, value, body, ..
+            } => [ty, value, body].map(Rc::make_mut).into(),
+            Term::Then {
+                ty,
+                result,
+                step,
+                rest,
+                ..
+            } => [ty, result, step, rest].map(Rc::make_mut).into(),
+            Term::Match {
+                subject,
+                of,
+                arms,
+                rest,
+                result,
+            } => {
+                let arms = arms.iter_mut().flatten().map(|arm| &mut arm.body);
+                let parts = [subject, of, result].map(Rc::make_mut).into_iter();
+                let rest = rest.as_mut().map(Rc::make_mut);
+                parts.chain(arms).chain(rest).collect()
+            }
+            _ => Vec::new(),
         }
+    }
+
+    /// The same term but for the parts, or the whole, for which `other` has another.
+    pub fn but(mut self, other: &mut dyn FnMut(&Term) -> Option<Term>) -> Term {
+        if let Some(other) = other(&self) {
+            return other;
+        }
+        for part in self.parts_mut() {
+            *part = mem::replace(part, Term::Unit).but(other);
+        }
+        self
+    }
+
+    /// The same term, where the variables from `first` on are these values.
+    pub fn with(self, first: usize, values: &[Term]) -> Term {
+        self.but(&mut |it| match it {
+            Term::Variable(number, _) => values.get(number.checked_sub(first)?).cloned(),
+            _ => None,
+        })
+    }
+
+    /// The first of this and of all that it is made of that is so.
+    pub fn find(&self, is_so: &dyn Fn(&Term) -> bool) -> Option<&Term> {
+        let itself = is_so(self).then_some(self);
+        itself.or_else(|| self.parts().into_iter().find_map(|it| it.find(is_so)))
+    }
+
+    /// Whether this, or anything that it is made of, is so.
+    pub fn any(&self, is_so: &dyn Fn(&Term) -> bool) -> bool {
+        self.find(is_so).is_some()
+    }
+
+    /// How many terms it is made of.
+    pub fn size(&self) -> usize {
+        1 + self.parts().into_iter().map(Term::size).sum::<usize>()
+    }
+
+    pub fn names(&self, variable: usize) -> bool {
+        self.any(&|it| matches!(it, Term::Variable(number, _) if *number == variable))
     }
 
     /// The statement that a test comes out so.
     pub fn came(test: Term, outcome: bool) -> Term {
         let ty = Term::Builtin(Builtin::Bool);
-        Term::Same(Box::new([ty, test, Term::Bool(outcome)]))
+        Term::Same([ty, test, Term::Bool(outcome)].into())
     }
 
     /// Whether this type is a fact, or that of a function that gives one.
     pub fn is_of_a_lemma(&self) -> bool {
         match self {
-            Term::Fn(_, result) => result.is_of_a_lemma(),
+            Term::Fn(.., result) => result.is_of_a_lemma(),
             ty => matches!(ty, Term::Same(_)),
         }
     }
@@ -349,6 +417,42 @@ impl Term {
             Term::Call(function, _) => function.global(),
             _ => unreachable!("this names no definition"),
         }
+    }
+
+    /// The struct or the enum that this is, and its arguments.
+    pub fn data(&self) -> (Id, &[Term]) {
+        match self {
+            Term::Data(id, arguments) => (*id, arguments),
+            _ => unreachable!("only a struct and an enum have cases"),
+        }
+    }
+
+    /// What an `if` tests, and its arms, the second first.
+    pub fn choice(&self) -> Option<(&Term, [&Arm; 2])> {
+        match self {
+            Term::Match {
+                subject, of, arms, ..
+            } if **of == Term::Builtin(Builtin::Bool) => match &arms[..] {
+                [Some(no), Some(yes)] => Some((subject, [no, yes])),
+                _ => unreachable!("an `if` has two arms"),
+            },
+            _ => None,
+        }
+    }
+
+    /// Whether it waits for nothing.
+    pub fn is_made(&self) -> bool {
+        matches!(
+            self,
+            Term::Number(..) | Term::Bool(_) | Term::Text(_) | Term::Unit | Term::Make(..)
+        )
+    }
+}
+
+impl Arm {
+    /// What it gives for these values of what it binds.
+    pub fn given(&self, values: &[Term]) -> Term {
+        self.body.clone().with(self.first, values)
     }
 }
 

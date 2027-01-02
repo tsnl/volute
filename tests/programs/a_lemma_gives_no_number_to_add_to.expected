@@ -1,2 +1,2 @@
-tests/programs/a_lemma_gives_no_number_to_add_to.volute:2:16: error[no-instance]: `+` does not take `ord_i32().lt(1, 2)` and `i32`: no `impl` gives `Add(ord_i32().lt(1, 2), i32, _)`
+tests/programs/a_lemma_gives_no_number_to_add_to.volute:2:16: error[no-instance]: `+` does not take `1 < 2` and `i32`: no `impl` gives `Add(1 < 2, i32, _)`
 build exit 1
