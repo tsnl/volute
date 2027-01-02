@@ -6,13 +6,21 @@ use std::collections::HashMap;
 use num_bigint::BigUint;
 use serde_json::{Value, json};
 
-use crate::recursor::{Case, Data, Level, Recursor, Recursors, Rule, Term, recursors};
-
 //
 // Public API
 //
 
 pub type TermNumber = u64;
+
+/// The universe of a type. `Zero` is that of facts, `One` that of the types of values and `Two` that of what takes a type,
+/// and a declaration has one parameter at most.
+#[derive(Clone, Copy)]
+pub enum Level {
+    Zero,
+    One,
+    Two,
+    Parameter,
+}
 
 /// Writes declarations as the lines that follow others.
 pub struct Export {
@@ -66,98 +74,79 @@ impl Export {
 }
 
 //
-// Types: a declaration is the types of a group, their cases, and their recursors, which the kernel makes too and
-// compares. After it comes for each type the recursor for it alone
+// Types
 //
 
-/// What is made beside a binding: the recursor for a type alone, what is behind a lock, or a body that may not end.
-pub fn name_beside(name: &str) -> String {
-    format!("{name}.1")
+/// A type that holds itself, or several that hold each other, as functions of this many parameters.
+pub struct Types {
+    pub parameters: usize,
+    pub types: Vec<Type>,
+    /// One for each of the types, and then for each container at what it holds of them.
+    pub recursors: Vec<Recursor>,
+    /// Whether any case has a part.
+    pub is_recursive: bool,
+}
+
+pub struct Type {
+    pub name: String,
+    pub ty: TermNumber,
+    /// Each with its number of fields and its type.
+    pub cases: Vec<(String, usize, TermNumber)>,
+}
+
+pub struct Recursor {
+    pub name: String,
+    pub ty: TermNumber,
+    /// What it gives for a value of each case, as a function of all that it takes and then of this many fields.
+    pub rules: Vec<(String, usize, TermNumber)>,
 }
 
 impl Export {
-    pub fn types(&mut self, group: &[Data], containers: &[Vec<Data>]) {
-        let made = recursors(group, containers);
-        let own = || group.iter().zip(&made.recursors);
-        let all: Vec<u64> = group.iter().map(|data| self.name(&data.name)).collect();
-        let types: Vec<Value> = group
-            .iter()
-            .map(|data| self.type_line(data, &all, &made))
-            .collect();
-        let cases: Vec<Value> = own()
-            .flat_map(|(data, recursor)| self.case_lines(data, recursor, made.parameters))
-            .collect();
-        let recursors: Vec<Value> = made
-            .recursors
-            .iter()
-            .map(|recursor| self.recursor_line(recursor, &all, &made))
-            .collect();
+    pub fn types(&mut self, made: &Types) {
+        let all: Vec<u64> = made.types.iter().map(|it| self.name(&it.name)).collect();
+        let types = made.types.iter().map(|it| self.type_line(it, &all, made));
+        let types: Vec<Value> = types.collect();
+        let cases = made.types.iter().zip(&all);
+        let cases = cases.flat_map(|(it, name)| self.case_lines(it, *name, made.parameters));
+        let cases: Vec<Value> = cases.collect();
+        let recursors = made.recursors.iter();
+        let recursors = recursors.map(|it| self.recursor_line(it, &all, made));
+        let recursors: Vec<Value> = recursors.collect();
         self.write(json!({"inductive": {"ctors": cases, "recs": recursors, "types": types}}));
-        for (data, made) in group.iter().zip(&made.alone) {
-            let [ty, value] = [&made.ty, &made.value].map(|term| self.tree(term));
-            self.define(&name_beside(&data.name), ty, value);
-        }
     }
 
-    fn type_line(&mut self, data: &Data, all: &[u64], made: &Recursors) -> Value {
-        let cases = data.cases.iter();
-        let cases: Vec<u64> = cases.map(|case| self.name(&case.name)).collect();
+    fn type_line(&mut self, of: &Type, all: &[u64], made: &Types) -> Value {
+        let cases = of.cases.iter();
+        let cases: Vec<u64> = cases.map(|(name, ..)| self.name(name)).collect();
         json!({
             "all": all, "ctors": cases, "isRec": made.is_recursive, "isReflexive": false, "isUnsafe": false,
-            "levelParams": [], "name": self.name(&data.name), "numIndices": 0,
-            "numNested": made.recursors.len() - all.len(), "numParams": made.parameters, "type": self.tree(&data.ty),
+            "levelParams": [], "name": self.name(&of.name), "numIndices": 0,
+            "numNested": made.recursors.len() - all.len(), "numParams": made.parameters, "type": of.ty,
         })
     }
 
-    fn case_lines(&mut self, data: &Data, recursor: &Recursor, parameters: usize) -> Vec<Value> {
-        let cases = data.cases.iter().zip(&recursor.rules).enumerate();
-        let line = |(number, (case, rule)): (usize, (&Case, &Rule))| {
+    fn case_lines(&mut self, of: &Type, name: u64, parameters: usize) -> Vec<Value> {
+        let line = |(number, (case, fields, ty)): (usize, &(String, usize, TermNumber))| {
             json!({
-                "cidx": number, "induct": self.name(&data.name), "isUnsafe": false, "levelParams": [],
-                "name": self.name(&case.name), "numFields": rule.fields, "numParams": parameters,
-                "type": self.tree(&case.ty),
+                "cidx": number, "induct": name, "isUnsafe": false, "levelParams": [],
+                "name": self.name(case), "numFields": fields, "numParams": parameters, "type": ty,
             })
         };
-        cases.map(line).collect()
+        of.cases.iter().enumerate().map(line).collect()
     }
 
-    fn recursor_line(&mut self, recursor: &Recursor, all: &[u64], made: &Recursors) -> Value {
-        let rule = |rule: &Rule| {
-            let (case, value) = (self.name(&rule.case), self.tree(&rule.value));
-            json!({"ctor": case, "nfields": rule.fields, "rhs": value})
-        };
-        let rules: Vec<Value> = recursor.rules.iter().map(rule).collect();
+    fn recursor_line(&mut self, recursor: &Recursor, all: &[u64], made: &Types) -> Value {
+        let rules = recursor.rules.iter().map(|(case, fields, value)| {
+            json!({"ctor": self.name(case), "nfields": fields, "rhs": value})
+        });
+        let rules: Vec<Value> = rules.collect();
         let arms: usize = made.recursors.iter().map(|it| it.rules.len()).sum();
         json!({
             "all": all, "isUnsafe": false, "k": false, "levelParams": [self.name(LEVEL_PARAMETER)],
             "name": self.name(&recursor.name), "numIndices": 0, "numMinors": arms,
             "numMotives": made.recursors.len(), "numParams": made.parameters, "rules": rules,
-            "type": self.tree(&recursor.ty),
+            "type": recursor.ty,
         })
-    }
-
-    pub fn tree(&mut self, term: &Term) -> TermNumber {
-        match term {
-            Term::Bound(index) => self.variable(*index),
-            Term::Variable(..) => unreachable!("a variable is outside its binder"),
-            Term::Sort(level) => {
-                let level = self.level(*level);
-                self.term(json!({"sort": level}))
-            }
-            Term::Constant(name, levels) => self.constant(name, levels),
-            Term::Call(function, argument) => {
-                let [function, argument] = [function, argument].map(|term| self.tree(term));
-                self.call(function, &[argument])
-            }
-            Term::Lambda(ty, body) => {
-                let [ty, body] = [ty, body].map(|term| self.tree(term));
-                self.bind(Binder::Takes("lam", ty), body)
-            }
-            Term::Pi(ty, body) => {
-                let [ty, body] = [ty, body].map(|term| self.tree(term));
-                self.bind(Binder::Takes("forallE", ty), body)
-            }
-        }
     }
 }
 
@@ -222,6 +211,11 @@ impl Export {
                 "body": body, "name": ANONYMOUS, "nondep": false, "type": ty, "value": value,
             }})),
         }
+    }
+
+    pub fn sort(&mut self, level: Level) -> TermNumber {
+        let level = self.level(level);
+        self.term(json!({"sort": level}))
     }
 
     /// The type of the proofs that `test` came out as `outcome`.

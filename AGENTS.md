@@ -72,13 +72,11 @@ In the order a program goes through them; `TOUR.md` says more.
 -   `src/walk.rs` — each definition and each expression to core, with the calls that act on the world bound in the order
     written.
 -   `src/elab.rs` — a syntax tree to core: the signatures, and then every definition.
--   `src/lean.rs` — core as Lean's declarations, after those of the base. A function that calls itself on parts is a
-    recursor behind a lock there, with a theorem for each case that it gives what its body does. Any other that reaches
-    itself is opaque, and its body a declaration apart. One of the host's is opaque too, and has no body.
+-   `src/lean.rs` — core as Lean's declarations, after those of the base. Types are declared with the recursors that the
+    kernel wants, also types that hold each other, and themselves inside a container. A function that calls itself on
+    parts is a recursor behind a lock there, with a theorem for each case that it gives what its body does. Any other
+    that reaches itself is opaque, and its body a declaration apart. One of the host's is opaque too, and has no body.
 -   `src/export.rs` — Lean's export format, in which those declarations are lines, and equal terms have one number.
--   `src/recursor.rs` — the recursors that the kernel wants with a group of types, and beside each the same for one type
-    alone. It takes types that hold themselves or each other, also inside a container, whose own group then joins
-    theirs.
 -   `src/kernel.rs` — an export checked by nanoda.
 -   `src/ir.rs` — the first-order form that is left to run.
 -   `src/specialize.rs` — core to `ir`, with a type entered, and a function copied, once for each choice of the types
@@ -102,12 +100,12 @@ In the order a program goes through them; `TOUR.md` says more.
     check. An internal error of the compiler fails the test and is never a transcript. The programs of
     `at_the_edges_of_i32/` try each operator at the least, -1, 0, 1 and the greatest, with a bit for each result:
     nothing else ties the kernel's constant in a row of `primitives.rs` to its instructions.
--   `tests/` — also `kernel.rs`, what the kernel must refuse; `recursors.rs`, that it accepts what `recursor.rs` makes
-    of containers that no program can write yet, and which types it must never be sent; `facts.rs`, that what the
-    compiler evaluates and proves the kernel does too, and that the kernel runs no loop by itself; `unknowns.rs`, that
-    the kernel refuses at once to compute with a number it does not know; `types.rs`, how many types and copies are left
-    at run time; `syntax.rs` with `syntax/every_form.volute` and `syntax/cut.volute`, the forms the parser takes and
-    refuses; and `tour.rs`, that the files `TOUR.md` links exist and that its programs are right.
+-   `tests/` — also `kernel.rs`, what the kernel must refuse; `recursors.rs`, that it accepts what `lean.rs` makes of types
+    that hold themselves and each other, and which types it must never be sent; `facts.rs`, that what the compiler
+    evaluates and proves the kernel does too, and that the kernel runs no loop by itself; `unknowns.rs`, that the kernel
+    refuses at once to compute with a number it does not know; `types.rs`, how many types and copies are left at run
+    time; `syntax.rs` with `syntax/every_form.volute` and `syntax/cut.volute`, the forms the parser takes and refuses;
+    and `tour.rs`, that the files `TOUR.md` links exist and that its programs are right.
 -   `tree-sitter-volute/` — `grammar.js`, and in `src/` the parser generated from it.
 -   `editors/zed/` — the Zed extension: its grammar's pin, highlights and snippets.
 

@@ -27,7 +27,7 @@ Volute.Key Volute.Key.master Volute.locked Volute.by_opening Volute.unlocked
 Volute.ite
 Volute.bool.not Volute.bool.eq
 Volute.by_evaluation Volute.as_evaluated Volute.turned Volute.then_same Volute.with_same
-Volute.ite_true Volute.ite_false Volute.ite_same Volute.either
+Volute.ite_true Volute.ite_false Volute.either
 Volute.and_left Volute.or_left Volute.of_not Volute.of_never
 Volute.bool.eq_of_same Volute.bool.same_of_eq Volute.bool.eq_turned
 Volute.i32.eq_of_same Volute.i32.same_of_eq Volute.i32.eq_turned Volute.i32.lt_of_same Volute.i32.lt_is_not

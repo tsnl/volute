@@ -7,9 +7,8 @@ use crate::core::{
     self, Definition, Definitions, Line, Proof, Reason, Recursion, Term, Theorem, What,
 };
 use crate::eval;
-use crate::export::{Binder, Export, Kind, TermNumber, name_beside};
+use crate::export::{Binder, Export, Kind, Level, Recursor, TermNumber, Type, Types};
 use crate::primitives::PRIMITIVES;
-use crate::recursor::{self, Case, Data, Level};
 
 //
 // Public API
@@ -20,7 +19,6 @@ pub const BASE: &str = include_str!("../base/base.ndjson");
 
 /// The program's declarations in Lean's export format, as the lines that follow the base.
 pub fn export(program: &core::Program) -> String {
-    let mut declared: Vec<Vec<Data>> = Vec::new();
     let mut to = Export::after(BASE);
     let key = to.constant("Volute.Key", &[]);
     let mut lowering = Lowering {
@@ -32,23 +30,12 @@ pub fn export(program: &core::Program) -> String {
         proofs: HashMap::new(),
     };
     for group in &program.groups {
-        let types = data(program, group);
-        match types.is_empty() {
-            true => lowering.values(group),
-            false => {
-                lowering.to.types(&types, &declared);
-                declared.push(types);
-            }
+        match program.what(group[0]) {
+            What::Data { parameters, .. } => lowering.types(group, parameters),
+            _ => lowering.values(group),
         }
     }
     lowering.to.lines
-}
-
-/// The declaration of a group of types, as the lines that follow a program's.
-pub fn types(program: &str, group: &[Data], containers: &[Vec<Data>]) -> String {
-    let mut export = Export::after(&[BASE, program].concat());
-    export.types(group, containers);
-    export.lines
 }
 
 /// The theorem that `main` gives `result`, as the lines that follow a program's. Its proof is that both sides
@@ -78,6 +65,11 @@ fn kernel_name(Definition { module, name, .. }: &Definition) -> String {
 /// `name` is the kernel's name of the type.
 fn case_name(name: &str, case: &core::Case) -> String {
     format!("{name}.0.{}", case.name)
+}
+
+/// What is made beside a binding: what is behind a lock, or a body that may not end.
+fn name_beside(name: &str) -> String {
+    format!("{name}.1")
 }
 
 //
@@ -200,7 +192,17 @@ impl<'p> Lowering<'p> {
                 let name = kernel_name(&self.program.definitions[id.0]);
                 self.applied(&name, &**arguments)
             }
-            Term::Type | Term::Builtin(_) => self.to.tree(&type_of(self.program, term)),
+            Term::Type => self.to.sort(Level::One),
+            Term::Builtin(builtin) => {
+                let name = match builtin {
+                    core::Builtin::I32 => "Int32",
+                    core::Builtin::Bool => "Bool",
+                    core::Builtin::Text => "Volute.Text",
+                    core::Builtin::Unit => "Unit",
+                    core::Builtin::Io => "Volute.IO",
+                };
+                self.to.constant(name, &[])
+            }
             Term::Unknown(_) => unreachable!("the elaborator solves each"),
             Term::Number(number, _) => self.to.int32(*number as i32),
             Term::Bool(value) => self.to.bool(*value),
@@ -420,7 +422,7 @@ impl<'p> Lowering<'p> {
     }
 
     /// The function that has an arm for each case of a type. `gives` writes the type of what it gives for the value at a
-    /// place.
+    /// place. A recursor wants arms for the others of the type's group too, where this gives the one value of `PUnit`.
     fn recursor(
         &mut self,
         of: &Term,
@@ -428,44 +430,72 @@ impl<'p> Lowering<'p> {
         body: &dyn Fn(&mut Self, &Arm) -> TermNumber,
     ) -> TermNumber {
         let (id, arguments) = of.data();
+        let members = members(self.program, group_of(self.program, id)).into_iter();
+        let members: Vec<Term> = members.map(|it| it.with(0, arguments)).collect();
+        let gives = |it: &mut Self, member: usize, place: usize| match members[member] == *of {
+            true => gives(it, place),
+            false => it.to.apply("PUnit", &[Level::One], &[]),
+        };
         let mut given = self.each(arguments);
-        let ty = self.lower(of);
-        given.push(self.closed(|it| {
-            let subject = it.open(Binder::Takes("lam", ty));
-            gives(it, subject)
-        }));
-        for case in 0..self.program.cases(id).len() {
+        for (number, member) in members.iter().enumerate() {
             given.push(self.closed(|it| {
-                let arm = it.arm("lam", of, case, gives);
-                body(it, &arm)
+                let subject = it.take_one("lam", member);
+                gives(it, number, subject)
             }));
         }
-        let name = name_beside(&kernel_name(&self.program.definitions[id.0]));
-        self.to.apply(&name, &[], &given)
+        for (member, case) in self.cases(&members) {
+            given.push(self.closed(|it| {
+                let arm = it.arm("lam", &members, (member, case), &gives);
+                match members[member] == *of {
+                    true => body(it, &arm),
+                    false => it.to.apply("PUnit.unit", &[Level::One], &[]),
+                }
+            }));
+        }
+        let name = kernel_name(&self.program.definitions[id.0]);
+        self.to.apply(&format!("{name}.rec"), &[Level::One], &given)
     }
 
-    /// Opens a binder for each field of a case, and then one for what is given for each that is a part.
+    /// The cases of the members in the order that a recursor takes their arms in, each by the number of its member and its
+    /// own.
+    fn cases(&self, members: &[Term]) -> Vec<(usize, usize)> {
+        let count = |member: &Term| self.program.cases(member.data().0).len();
+        let members = members.iter().enumerate();
+        let cases = members.flat_map(|(number, it)| (0..count(it)).map(move |case| (number, case)));
+        cases.collect()
+    }
+
+    /// Opens a binder for each field of a case, and then one for what is given for each that is a part: a value of a
+    /// member. `gives` writes the type of that, for the member of this number and the field at this place.
     fn arm(
         &mut self,
         kind: Kind,
-        of: &Term,
-        case: usize,
-        gives: &dyn Fn(&mut Self, usize) -> TermNumber,
+        members: &[Term],
+        (member, case): (usize, usize),
+        gives: &dyn Fn(&mut Self, usize, usize) -> TermNumber,
     ) -> Arm {
-        let types = eval::fields(self.program, of, case);
+        let types = eval::fields(self.program, &members[member], case);
         let fields = self.take_fields(kind, &types);
-        let part = |(place, ty)| (ty == of).then_some(place);
-        let parts: Vec<usize> = fields.clone().zip(&types).filter_map(part).collect();
-        let gave = parts.into_iter().map(|part| {
-            let ty = gives(self, part);
+        let gave = parts(members, fields.clone(), &types).into_iter();
+        let gave = gave.map(|(part, member)| {
+            let ty = gives(self, member, part);
             (part, self.open(Binder::Takes(kind, ty)))
         });
         Arm {
             case,
-            fields,
             gave: gave.collect(),
+            fields,
         }
     }
+}
+
+/// The fields that are values of the members, by their places, each with the number of its member.
+fn parts(members: &[Term], fields: Range<usize>, types: &[Term]) -> Vec<(usize, usize)> {
+    let member = |ty: &Term| members.iter().position(|member| member == ty);
+    let fields = fields.zip(types);
+    fields
+        .filter_map(|(place, ty)| Some((place, member(ty)?)))
+        .collect()
 }
 
 /// What an arm of a recursor binds: the fields of its case, and then what the recursor gives for each that is a part.
@@ -686,70 +716,189 @@ impl<'p> Lowering<'p> {
 }
 
 //
-// Types, as the recursors are made of them
+// Types. Each is declared with its *recursor*, the one function on it that the kernel knows how to compute, and all others
+// are made of it. It takes an arm for each case, and an arm takes the case's fields and what the recursor gives for each
+// part: a field that is itself a value of the type. Types that hold each other share their arms. So do the containers that
+// hold them, as `List` in `children: List(Tree)`. All these are the *members* of a group
 //
 
-/// The types of a group, where it is not one of values.
-fn data(program: &core::Program, group: &[core::Id]) -> Vec<Data> {
-    let definitions = group.iter().map(|id| &program.definitions[id.0]);
-    let types = definitions.filter_map(|definition| match &definition.what {
-        What::Data { parameters, cases } => Some((kernel_name(definition), parameters, cases)),
-        _ => None,
-    });
-    types
-        .map(|(name, parameters, cases)| {
-            let parameters: Vec<_> = parameters.iter().map(|ty| type_of(program, ty)).collect();
-            let cases = cases.iter().map(|it| case(program, &name, &parameters, it));
-            Data {
-                cases: cases.collect(),
-                ty: recursor::function(&parameters, recursor::Term::Sort(Level::One)),
-                name,
-            }
-        })
-        .collect()
-}
-
-/// A function from the type's parameters and the fields to the type, whose name in the kernel is `name`.
-fn case(
-    program: &core::Program,
-    name: &str,
-    parameters: &[recursor::Term],
-    case: &core::Case,
-) -> Case {
-    let fields = case.fields.iter().map(|it| type_of(program, &it.ty));
-    let taken = parameters.iter().cloned().chain(fields).enumerate();
-    let taken = taken.map(|(number, ty)| recursor::Term::Variable(number, Rc::new(ty)));
-    let taken: Vec<recursor::Term> = taken.collect();
-    let of = recursor::call(&recursor::constant(name), &taken[..parameters.len()]);
-    Case {
-        name: case_name(name, case),
-        ty: recursor::pi(&taken, of),
-    }
-}
-
-/// A type takes only types.
-fn type_of(program: &core::Program, ty: &Term) -> recursor::Term {
-    let each = |types: &[Term]| {
-        let types = types.iter().map(|ty| type_of(program, ty));
-        types.collect::<Vec<_>>()
+/// The types of a group at their own parameters, and then those of each container that a field applies to one, also a field
+/// of such a container. The kernel adds all the types of a container at once, in the order that they are declared in.
+fn members(program: &core::Program, group: &[core::Id]) -> Vec<Term> {
+    let What::Data { parameters, .. } = program.what(group[0]) else {
+        unreachable!("this is a group of types")
     };
-    match ty {
-        Term::Type => recursor::Term::Sort(Level::One),
-        Term::Builtin(builtin) => recursor::constant(match builtin {
-            core::Builtin::I32 => "Int32",
-            core::Builtin::Bool => "Bool",
-            core::Builtin::Text => "Volute.Text",
-            core::Builtin::Unit => "Unit",
-            core::Builtin::Io => "Volute.IO",
-        }),
-        Term::Variable(number, _) => {
-            recursor::Term::Variable(*number, Rc::new(recursor::Term::Sort(Level::One)))
+    let own = (0..parameters.len()).map(|number| Term::Variable(number, "".into()));
+    let own: Rc<[Term]> = own.collect();
+    let of_the_group = |it: &Term| matches!(it, Term::Data(id, _) if group.contains(id));
+    let mut members: Vec<Term> = Vec::new();
+    members.extend(group.iter().map(|id| Term::Data(*id, own.clone())));
+    let mut next = 0;
+    while next < members.len() {
+        for ty in held(program, &members[next]) {
+            if let Term::Data(id, arguments) = &ty
+                && !members.contains(&ty)
+                && arguments.iter().any(|it| it.any(&of_the_group))
+            {
+                let container = group_of(program, *id).iter();
+                members.extend(container.map(|id| Term::Data(*id, arguments.clone())));
+            }
         }
-        Term::Data(id, arguments) => {
-            let name = kernel_name(&program.definitions[id.0]);
-            recursor::call(&recursor::constant(&name), &each(arguments))
+        next += 1;
+    }
+    members
+}
+
+/// The types of all that a value of this one may hold.
+fn held(program: &core::Program, of: &Term) -> Vec<Term> {
+    let cases = 0..program.cases(of.data().0).len();
+    let fields = cases.flat_map(|case| eval::fields(program, of, case));
+    fields.collect()
+}
+
+fn group_of(program: &core::Program, id: core::Id) -> &[core::Id] {
+    let mut groups = program.groups.iter();
+    groups.find(|group| group.contains(&id)).unwrap()
+}
+
+/// What every recursor of a group takes before its subject, by the places.
+struct Taken {
+    /// The parameters, then for each member its motive, the type of what is given for a value of it, and then the arms.
+    all: Range<usize>,
+    motives: Range<usize>,
+    arms: Range<usize>,
+}
+
+impl Lowering<'_> {
+    /// The kernel makes the recursors too, and compares.
+    fn types(&mut self, group: &[core::Id], parameters: &[Term]) {
+        let members = members(self.program, group);
+        let types = members[..group.len()].iter();
+        let types = types.map(|ty| self.data(ty, parameters)).collect();
+        let first = kernel_name(&self.program.definitions[group[0].0]);
+        let names = members.iter().enumerate().map(|(number, member)| {
+            match number.checked_sub(group.len()) {
+                Some(container) => format!("{first}.rec_{}", container + 1),
+                None => format!(
+                    "{}.rec",
+                    kernel_name(&self.program.definitions[member.data().0.0])
+                ),
+            }
+        });
+        let names: Vec<String> = names.collect();
+        let recursors = (0..members.len())
+            .map(|number| self.recursor_of(number, &members, &names, parameters))
+            .collect();
+        let is_recursive = members.iter().any(|it| {
+            let held = held(self.program, it);
+            held.iter().any(|ty| members.contains(ty))
+        });
+        self.to.types(&Types {
+            parameters: parameters.len(),
+            types,
+            recursors,
+            is_recursive,
+        });
+    }
+
+    fn data(&mut self, of: &Term, parameters: &[Term]) -> Type {
+        let program = self.program;
+        let id = of.data().0;
+        let name = kernel_name(&program.definitions[id.0]);
+        let cases = program.cases(id).iter().enumerate();
+        let cases = cases.map(|(number, case)| {
+            let fields = eval::fields(program, of, number);
+            let ty = self.closed(|it| {
+                it.take("forallE", 0, parameters);
+                let _ = it.take_fields("forallE", &fields);
+                it.lower(of)
+            });
+            (case_name(&name, case), fields.len(), ty)
+        });
+        Type {
+            cases: cases.collect(),
+            ty: self.under("forallE", 0, parameters, &Term::Type),
+            name,
         }
-        Term::Fn(_, taken, result) => recursor::function(&each(taken), type_of(program, result)),
-        _ => unreachable!("this is not a type"),
+    }
+
+    fn recursor_of(
+        &mut self,
+        number: usize,
+        members: &[Term],
+        names: &[String],
+        parameters: &[Term],
+    ) -> Recursor {
+        let (program, member) = (self.program, &members[number]);
+        let ty = self.closed(|it| {
+            let motives = it.take_members("forallE", members, parameters).motives;
+            let subject = it.take_one("forallE", member);
+            it.given_to(motives.start + number, [subject])
+        });
+        let id = member.data().0;
+        let name = kernel_name(&program.definitions[id.0]);
+        let cases = self.cases(members).into_iter().enumerate();
+        let own = cases.filter(|(_, (member, _))| *member == number);
+        let rules = own.map(|(arm, (_, case))| {
+            let types = eval::fields(program, member, case);
+            let value = self.closed(|it| {
+                let taken = it.take_members("lam", members, parameters);
+                let fields = it.take_fields("lam", &types);
+                let mut given = it.variables(fields.clone());
+                for (part, member) in parts(members, fields, &types) {
+                    let recursor = it.to.constant(&names[member], &[Level::Parameter]);
+                    let own = it.variables(taken.all.clone().chain([part]));
+                    given.push(it.to.call(recursor, &own));
+                }
+                let arm = it.variable(taken.arms.start + arm);
+                it.to.call(arm, &given)
+            });
+            (
+                case_name(&name, &program.cases(id)[case]),
+                types.len(),
+                value,
+            )
+        });
+        Recursor {
+            rules: rules.collect(),
+            name: names[number].clone(),
+            ty,
+        }
+    }
+
+    fn take_members(&mut self, kind: Kind, members: &[Term], parameters: &[Term]) -> Taken {
+        let first = self.around.len();
+        self.take(kind, 0, parameters);
+        let motives = self.around.len();
+        for member in members {
+            let motive = self.closed(|it| {
+                let _ = it.take_one("forallE", member);
+                it.to.sort(Level::Parameter)
+            });
+            let _ = self.open(Binder::Takes(kind, motive));
+        }
+        let arms = self.around.len();
+        let gives = |it: &mut Self, member, part| it.given_to(motives + member, [part]);
+        for (member, case) in self.cases(members) {
+            let arm = self.closed(|it| {
+                let arm = it.arm("forallE", members, (member, case), &gives);
+                let fields = it.variables(arm.fields);
+                let made = it.case_of(&members[member], case, &fields);
+                let motive = it.variable(motives + member);
+                it.to.call(motive, &[made])
+            });
+            let _ = self.open(Binder::Takes(kind, arm));
+        }
+        Taken {
+            all: first..self.around.len(),
+            motives: motives..arms,
+            arms: arms..self.around.len(),
+        }
+    }
+
+    /// The variable at a place, applied to those at others.
+    fn given_to(&mut self, function: usize, given: impl IntoIterator<Item = usize>) -> TermNumber {
+        let (function, given) = (self.variable(function), self.variables(given));
+        self.to.call(function, &given)
     }
 }

@@ -63,11 +63,6 @@ theorem ite_false (R : Type) (a : Bool) (yes : a = true → R) (no : a = false �
   @Bool.rec (fun x => (yes : x = true → R) → (no : x = false → R) → (h : x = false) → ite x yes no = no h)
     (fun _ no h => Eq.refl (no h)) (fun _ _ h => Bool.noConfusion h) a yes no h
 
-/-- Two proofs of one fact are the same, so the arms on the right are those on the left. -/
-theorem ite_same (R : Type) (a b : Bool) (yes : a = true → R) (no : a = false → R) (h : a = b) :
-    ite a yes no = ite b (fun k => yes (h.trans k)) (fun k => no (h.trans k)) :=
-  @Eq.rec Bool a (fun x e => ite a yes no = ite x (fun k => yes (e.trans k)) (fun k => no (e.trans k))) (Eq.refl _) b h
-
 theorem either (R : Type) (a : Bool) (yes no : R) (h : no = yes) : ite a (fun _ => yes) (fun _ => no) = yes :=
   @Bool.rec (fun x => ite x (fun _ => yes) (fun _ => no) = yes) h (Eq.refl yes) a
 
