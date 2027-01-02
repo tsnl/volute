@@ -319,7 +319,7 @@ impl Lowering<'_, '_> {
                     ..
                 },
                 _,
-            ) => match gives(body, *variable) {
+            ) => match gives(body, *variable, ty) {
                 true => self.put(value, target),
                 false => {
                     self.bind(*variable, ty, value);
@@ -565,13 +565,16 @@ impl Lowering<'_, '_> {
     }
 }
 
-/// Whether a body gives this variable. Then what is bound to it has the target of the whole, and a call may be the last
-/// thing done.
-fn gives(body: &Term, variable: usize) -> bool {
+/// Whether a body gives this variable, or the one value that its type has. Then what is bound to it has the target of the
+/// whole, and a call may be the last thing done.
+fn gives(body: &Term, variable: usize, ty: &Term) -> bool {
     match body {
         Term::Variable(number, _) => *number == variable,
-        Term::Done { value, .. } => gives(value, variable),
-        Term::Let { ty, body, .. } if matches!(**ty, Term::Same(_)) => gives(body, variable),
+        Term::Unit => *ty == Term::Builtin(core::Builtin::Unit),
+        Term::Done { value, .. } => gives(value, variable, ty),
+        Term::Let { ty: of, body, .. } if matches!(**of, Term::Same(_)) => {
+            gives(body, variable, ty)
+        }
         _ => false,
     }
 }

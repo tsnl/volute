@@ -1,0 +1,3 @@
+tick (n: i32) [io: IO] unit := if (n % 250000 == 0) put(".") else ();
+loop (n: i32) [io: IO] unit := if (n == 0) () else (tick(n); loop(n - 1););
+main () [io: IO] unit := (loop(1000000); put("\n"););
