@@ -1,35 +1,33 @@
-import { arc }
-
-List := enum { Nil, Cons { tail: Arc(List) } };
+List := enum { Nil, Cons { tail: List } };
 Pair := { one: i32, other: i32 };
 # Each of these goes through a part at every call but one, which is on the whole list, and is never made.
 in_a_subject (xs: List, n: i32) List :=
   match (if (n < 9) xs else in_a_subject(xs, n - 1))
   { List.Nil => xs;
-    List.Cons => match (xs) { List.Nil => xs; List.Cons { tail } => in_a_subject(arc.get(tail), n); }; };
+    List.Cons => match (xs) { List.Nil => xs; List.Cons { tail } => in_a_subject(tail, n); }; };
 in_the_rest_arm (xs: List, n: i32) i32 :=
   match (xs)
-  { List.Cons { tail } => 1 + in_the_rest_arm(arc.get(tail), n);
+  { List.Cons { tail } => 1 + in_the_rest_arm(tail, n);
     _ => if (n < 9) 0 else in_the_rest_arm(xs, n - 1); };
 in_its_own_argument (xs: List, n: i32) i32 :=
   match (xs)
   { List.Nil => n;
-    List.Cons { tail } => in_its_own_argument(arc.get(tail), if (n < 9) n + 1 else in_its_own_argument(xs, n - 1)); };
+    List.Cons { tail } => in_its_own_argument(tail, if (n < 9) n + 1 else in_its_own_argument(xs, n - 1)); };
 under_a_field (xs: List, n: i32) Pair :=
   match (xs)
   { List.Nil => Pair { one := n, other := 0 };
     List.Cons { tail } =>
-      if (n < 9) under_a_field(arc.get(tail), n + 1) else Pair { one := under_a_field(xs, n - 1).other, other := 0 }; };
+      if (n < 9) under_a_field(tail, n + 1) else Pair { one := under_a_field(xs, n - 1).other, other := 0 }; };
 in_a_binding (xs: List, n: i32) i32 :=
   match (xs)
   { List.Nil => n;
     List.Cons { tail } => (
       before := if (n < 9) 1 else in_a_binding(xs, n - 1);
-      in_a_binding(arc.get(tail), n + before)
+      in_a_binding(tail, n + before)
     ); };
-length (xs: List) i32 := match (xs) { List.Nil => 0; List.Cons { tail } => 1 + length(arc.get(tail)); };
+length (xs: List) i32 := match (xs) { List.Nil => 0; List.Cons { tail } => 1 + length(tail); };
 main () i32 := (
-  xs := List.Cons { tail := arc.new(List.Cons { tail := arc.new(List.Nil) }) };
+  xs := List.Cons { tail := List.Cons { tail := List.Nil } };
   gone_through := length(in_a_subject(xs, 0)) + in_the_rest_arm(xs, 0) + in_its_own_argument(xs, 1);
   30 + gone_through + under_a_field(xs, 0).one + in_a_binding(xs, 3)
 );

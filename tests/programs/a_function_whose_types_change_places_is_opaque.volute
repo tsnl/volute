@@ -1,6 +1,4 @@
-import { arc }
-
-List := enum { Nil, Cons { tail: Arc(List) } };
+List := enum { Nil, Cons { tail: List } };
 Side (A: Type, B: Type) Type := enum { Left { it: A }, Right { it: B } };
 is_left (it: Side(A, B)) {A: Type, B: Type} bool := match (it) { Side.Left => true; Side.Right => false; };
 turned (it: Side(A, B)) {A: Type, B: Type} Side(B, A) :=
@@ -8,8 +6,8 @@ turned (it: Side(A, B)) {A: Type, B: Type} Side(B, A) :=
 turns_left (xs: List, it: Side(A, B)) {A: Type, B: Type} bool :=
   match (xs)
   { List.Nil => is_left(it);
-    List.Cons { tail } => turns_left(arc.get(tail), turned(it)); };
+    List.Cons { tail } => turns_left(tail, turned(it)); };
 main () i32 := (
   right: Side(i32, bool) := Side.Right { it := true };
-  if (turns_left(List.Cons { tail := arc.new(List.Nil) }, right)) 42 else 0
+  if (turns_left(List.Cons { tail := List.Nil }, right)) 42 else 0
 );

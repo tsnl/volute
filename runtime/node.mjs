@@ -1,7 +1,6 @@
-// The modules that a program imports, as Node supplies them.
-export const hosts = (memory) => ({
+// The modules that a program imports, as Node supplies them. A text is a string.
+export const hosts = {
   host: {
-    // Node may write the bytes later, when the memory may hold others, so it is given a copy.
-    put: (address, length) => process.stdout.write(memory.bytes(address, length).slice()),
+    put: (text) => void process.stdout.write(text),
   },
-});
+};

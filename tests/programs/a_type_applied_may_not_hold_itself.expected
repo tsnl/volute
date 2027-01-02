@@ -1,2 +1,0 @@
-tests/programs/a_type_applied_may_not_hold_itself.volute:1:1: error[no-size]: `Loop(i32)` has no size: it holds `Loop(i32)`, with no `Arc` in between
-build exit 1

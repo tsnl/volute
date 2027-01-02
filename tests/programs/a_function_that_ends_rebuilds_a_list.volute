@@ -1,0 +1,7 @@
+List := enum { Nil, Cons { head: i32, tail: List } };
+raised (xs: List) List :=
+  match (xs)
+  { List.Nil => List.Nil;
+    List.Cons { head, tail } => List.Cons { head := head + 1, tail := raised(tail) }; };
+sum (xs: List) i32 := match (xs) { List.Nil => 0; List.Cons { head, tail } => head + sum(tail); };
+main () i32 := sum(raised(List.Cons { head := 19, tail := List.Cons { head := 21, tail := List.Nil } }));

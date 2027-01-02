@@ -1,10 +1,9 @@
-import { arc }
-List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
-cons (head: i32, tail: List) List := List.Cons { head := head, tail := arc.new(tail) };
-onto (xs: List, ys: List) List := match (xs) { List.Nil => ys; List.Cons { head, tail } => onto(arc.get(tail), cons(head, ys)); };
+List := enum { Nil, Cons { head: i32, tail: List } };
+cons (head: i32, tail: List) List := List.Cons { head := head, tail := tail };
+onto (xs: List, ys: List) List := match (xs) { List.Nil => ys; List.Cons { head, tail } => onto(tail, cons(head, ys)); };
 again (xs: List) List := onto(xs, xs);
 long: List := again(again(again(again(again(again(again(again(cons(1, List.Nil)))))))));
-length (xs: List) i32 := match (xs) { List.Nil => 0; List.Cons { tail } => 1 + length(arc.get(tail)); };
+length (xs: List) i32 := match (xs) { List.Nil => 0; List.Cons { tail } => 1 + length(tail); };
 upto (i: i32, n: i32) {_: i <= n} i32 := n - i;
 # `upto` took a proof about `length(long)`, so nothing takes the place of that.
 room (m: i32, a: i32) i32 := (

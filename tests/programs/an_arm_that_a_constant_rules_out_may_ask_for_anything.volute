@@ -1,16 +1,14 @@
-import { arc }
-
-List (T: Type) Type := enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
-cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := arc.new(tail) };
+List (T: Type) Type := enum { Nil, Cons { head: T, tail: List(T) } };
+cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := tail };
 length (xs: List(T)) {T: Type} i32 :=
   match (xs)
   { List.Nil => 0;
-    List.Cons { tail } => 1 + length(arc.get(tail)); };
+    List.Cons { tail } => 1 + length(tail); };
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 last (xs: List(i32)) {_: 0 < length(xs)} i32 :=
   match (xs)
   { List.Nil => 0;
-    List.Cons { head, tail } => if (0 < length(arc.get(tail))) last(arc.get(tail)) else head; };
+    List.Cons { head, tail } => if (0 < length(tail)) last(tail) else head; };
 defaults: List(i32) := cons(1, cons(2, List.Nil));
 # The first arm is never taken. What it asks for has a proof in it, of what `last` asks for.
 room (xs: List(i32)) {_: 0 < length(xs)} i32 := if (length(defaults) == 0) below(last(xs), 45) else last(xs);

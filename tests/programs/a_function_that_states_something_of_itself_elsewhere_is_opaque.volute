@@ -1,10 +1,8 @@
-import { arc }
-
-List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
-cons (head: i32, tail: List) List := List.Cons { head := head, tail := arc.new(tail) };
+List := enum { Nil, Cons { head: i32, tail: List } };
+cons (head: i32, tail: List) List := List.Cons { head := head, tail := tail };
 # What is stated has a call in it that is not on a part, so the kernel could not be told this as a recursor.
 length (xs: List) i32 :=
   match (xs)
   { List.Nil => 0;
-    List.Cons { tail } => (small: (true or length(xs) < 3) := (); 1 + length(arc.get(tail))); };
+    List.Cons { tail } => (small: (true or length(xs) < 3) := (); 1 + length(tail)); };
 main () i32 := length(cons(1, cons(2, List.Nil)));

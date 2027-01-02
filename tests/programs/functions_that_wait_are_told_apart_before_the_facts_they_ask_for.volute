@@ -1,26 +1,24 @@
-import { arc }
-
-List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
-cons (head: i32, tail: List) List := List.Cons { head := head, tail := arc.new(tail) };
+List := enum { Nil, Cons { head: i32, tail: List } };
+cons (head: i32, tail: List) List := List.Cons { head := head, tail := tail };
 onto (xs: List, ys: List) List :=
-  match (xs) { List.Nil => ys; List.Cons { head, tail } => onto(arc.get(tail), cons(head, ys)); };
+  match (xs) { List.Nil => ys; List.Cons { head, tail } => onto(tail, cons(head, ys)); };
 x4 (xs: List) List := (x2 := onto(xs, xs); onto(x2, x2));
 sum (xs: List, so_far: i32) i32 :=
-  match (xs) { List.Nil => so_far; List.Cons { head, tail } => sum(arc.get(tail), so_far + head); };
+  match (xs) { List.Nil => so_far; List.Cons { head, tail } => sum(tail, so_far + head); };
 
 # What these give for the empty list is more than the kernel can compute.
 f (xs: List) i32 := match (xs)
-  { List.Nil => sum(x4(x4(x4(x4(x4(x4(x4(x4(x4(x4(cons(1, List.Nil))))))))))), 0); List.Cons { tail } => f(arc.get(tail)); };
+  { List.Nil => sum(x4(x4(x4(x4(x4(x4(x4(x4(x4(x4(cons(1, List.Nil))))))))))), 0); List.Cons { tail } => f(tail); };
 g (xs: List) i32 := match (xs)
-  { List.Nil => sum(x4(x4(x4(x4(x4(x4(x4(x4(x4(x4(cons(1, List.Nil))))))))))), 1); List.Cons { tail } => g(arc.get(tail)); };
+  { List.Nil => sum(x4(x4(x4(x4(x4(x4(x4(x4(x4(x4(cons(1, List.Nil))))))))))), 1); List.Cons { tail } => g(tail); };
 
 any (n: i32) bool := true;
-by_f (xs: List) {_: any(f(xs))} i32 := match (xs) { List.Nil => 0; List.Cons { tail } => by_f(arc.get(tail)); };
-by_g (xs: List) {_: any(g(xs))} i32 := match (xs) { List.Nil => 1; List.Cons { tail } => by_g(arc.get(tail)); };
+by_f (xs: List) {_: any(f(xs))} i32 := match (xs) { List.Nil => 0; List.Cons { tail } => by_f(tail); };
+by_g (xs: List) {_: any(g(xs))} i32 := match (xs) { List.Nil => 1; List.Cons { tail } => by_g(tail); };
 
 # On its way through the proof the kernel lays `by_f(ys)` beside `by_g(ys)`.
 swap (xs: List, a: i32, b: i32) i32 :=
-  match (xs) { List.Nil => a - b; List.Cons { tail } => swap(arc.get(tail), b, a); };
+  match (xs) { List.Nil => a - b; List.Cons { tail } => swap(tail, b, a); };
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 room (xs: List, ys: List) i32 :=
   if (swap(cons(1, xs), by_f(ys), by_g(ys)) < 45) below(swap(xs, by_g(ys), by_f(ys)), 45) else 0;

@@ -1,12 +1,10 @@
-import { arc }
-
-List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
-cons (head: i32, tail: List) List := List.Cons { head := head, tail := arc.new(tail) };
+List := enum { Nil, Cons { head: i32, tail: List } };
+cons (head: i32, tail: List) List := List.Cons { head := head, tail := tail };
 onto (xs: List, ys: List) List :=
-  match (xs) { List.Nil => ys; List.Cons { head, tail } => onto(arc.get(tail), cons(head, ys)); };
+  match (xs) { List.Nil => ys; List.Cons { head, tail } => onto(tail, cons(head, ys)); };
 x4 (xs: List) List := (x2 := onto(xs, xs); onto(x2, x2));
 sum (xs: List, so_far: i32) i32 :=
-  match (xs) { List.Nil => so_far; List.Cons { head, tail } => sum(arc.get(tail), so_far + head); };
+  match (xs) { List.Nil => so_far; List.Cons { head, tail } => sum(tail, so_far + head); };
 many () i32 := sum(x4(x4(x4(x4(x4(cons(1, List.Nil)))))), 0);
 
 kept (i: i32) {_: i < 45} i32 := i;

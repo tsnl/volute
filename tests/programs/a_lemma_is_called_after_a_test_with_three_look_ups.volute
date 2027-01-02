@@ -1,12 +1,12 @@
-import { arc, laws }
+import { laws }
 
-List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
-cons (head: i32, tail: List) List := List.Cons { head := head, tail := arc.new(tail) };
-length (xs: List) i32 := match (xs) { List.Nil => 0; List.Cons { tail } => 1 + length(arc.get(tail)); };
+List := enum { Nil, Cons { head: i32, tail: List } };
+cons (head: i32, tail: List) List := List.Cons { head := head, tail := tail };
+length (xs: List) i32 := match (xs) { List.Nil => 0; List.Cons { tail } => 1 + length(tail); };
 get (xs: List, i: i32) {_: i < length(xs)} i32 :=
   match (xs)
   { List.Nil => 0;
-    List.Cons { head, tail } => if (i < length(arc.get(tail))) get(arc.get(tail), i) else head; };
+    List.Cons { head, tail } => if (i < length(tail)) get(tail, i) else head; };
 up_to (i: i32, n: i32) {_: i <= n} i32 := n - i;
 # `get(xs, k)` holds the proof that `k < length(xs)`, which is found in a test where each `get` holds another.
 room (xs: List, i: i32, j: i32, k: i32, n: i32) i32 :=

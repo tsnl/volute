@@ -1,22 +1,47 @@
+use std::iter::once;
+
 //
 // A WebAssembly module
 //
 
 pub struct Module {
+    /// They may hold each other.
+    pub structs: Vec<Struct>,
     pub imports: Vec<Import>,
+    /// The first globals. Each is the string that the host makes of these characters.
+    pub texts: Vec<String>,
+    /// The globals after those.
+    pub globals: Vec<Global>,
     pub functions: Vec<Function>,
-    /// Each starts as zero.
-    pub globals: Vec<ValType>,
-    pub exports: Vec<Export>,
-    /// What the memory starts with, at address 0. An address is an `i64`.
-    pub data: Vec<u8>,
+    /// The number of the function that the host calls.
+    pub main: usize,
 }
 
+/// What a value is that the host keeps for as long as something holds it. Nothing changes its fields.
+pub struct Struct {
+    pub kind: Kind,
+    pub fields: Vec<ValType>,
+}
+
+pub enum Kind {
+    /// Others are cases of it, which begin with the same fields.
+    Open,
+    /// A case of the struct of this number.
+    CaseOf(usize),
+}
+
+/// A function of the host's. It is numbered before the module's own.
 pub struct Import {
     pub module: String,
     pub name: String,
     pub parameters: Vec<ValType>,
     pub results: Vec<ValType>,
+}
+
+pub struct Global {
+    pub ty: ValType,
+    /// What it is until something sets it.
+    pub value: Vec<Instr>,
 }
 
 pub struct Function {
@@ -26,17 +51,13 @@ pub struct Function {
     pub body: Vec<Instr>,
 }
 
-pub enum Export {
-    Function(&'static str, usize),
-    Global(&'static str, usize),
-    Memory(&'static str),
-}
-
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy)]
 pub enum ValType {
-    I32 = 0x7F,
-    I64 = 0x7E,
-    F64 = 0x7C,
+    I32,
+    /// Something of the host's, or null.
+    Extern,
+    /// A struct of this number, or null.
+    Ref(usize),
 }
 
 #[derive(Clone)]
@@ -52,30 +73,21 @@ pub enum Instr {
     BrTable(Vec<usize>),
     Return,
     Call(usize),
-    /// Calls an import, by its number among the imports.
-    CallImport(usize),
     /// A call that takes the place of the function that makes it, so that it uses no stack.
     ReturnCall(usize),
     LocalGet(usize),
     LocalSet(usize),
     GlobalGet(usize),
     GlobalSet(usize),
-    /// These take an address, and what to store. Each goes this many bytes further.
-    I32Load(usize),
-    I32Load8U(usize),
-    I64Load(usize),
-    I32Store(usize),
-    I32Store8(usize),
-    I64Store(usize),
-    /// How many pages there are.
-    MemorySize,
-    /// Adds this many pages, and gives how many there were, or -1 if there is no room.
-    MemoryGrow,
-    /// These change the number at an address in one step, and give what it was.
-    I64AtomicRmwAdd,
-    I64AtomicRmwSub,
+    NullExtern,
+    NullRef(usize),
+    /// Takes the fields of a struct of this number.
+    StructNew(usize),
+    /// Takes a struct of the first number, and gives the field of the second.
+    StructGet(usize, usize),
+    /// Takes a struct that has cases, which must be of the case of this number.
+    RefCast(usize),
     I32Const(i32),
-    I64Const(i64),
     I32Eqz,
     I32Eq,
     I32LtS,
@@ -90,27 +102,15 @@ pub enum Instr {
     I32Xor,
     I32Shl,
     I32ShrS,
-    I64Eqz,
-    I64Eq,
-    I64LtS,
-    I64GtU,
-    I64Add,
-    I64Sub,
-    I64ShrU,
-    I32WrapI64,
-    I64ExtendI32U,
-    F64ConvertI64U,
 }
 
 //
 // Its bytes: a header, then sections in the order of their numbers
 //
 
-/// Imports are numbered before functions, and each of either has a type of its own, of the same number.
+/// The first types are the structs, in one group. Each import and each function has a type of its own after them.
 pub fn encode(module: &Module) -> Vec<u8> {
-    let imported = module.imports.len();
-    let imports: Vec<(usize, &Import)> = module.imports.iter().enumerate().collect();
-    let functions: Vec<usize> = (imported..imported + module.functions.len()).collect();
+    let (structs, imports) = (module.structs.len(), module.imports.len());
     let of_imports = module
         .imports
         .iter()
@@ -119,138 +119,132 @@ pub fn encode(module: &Module) -> Vec<u8> {
         .functions
         .iter()
         .map(|it| [&it.parameters, &it.results]);
-    let signatures: Vec<[&Vec<ValType>; 2]> = of_imports.chain(of_functions).collect();
+    let signatures = of_imports.chain(of_functions).map(signature);
+    let imported = (structs..).zip(&module.imports).map(import);
+    let texts = module.texts.iter().map(|it| text(it));
+    let functions = (structs + imports..).take(module.functions.len());
     [
         b"\0asm\x01\0\0\0".to_vec(),
-        section(1, vector(&signatures, signature)),
-        section(2, vector(&imports, |(number, it)| import(it, *number))),
-        section(3, vector(&functions, |number| unsigned(*number as u64))),
-        section(5, vector(&[module.data.len()], |length| memory(*length))),
-        section(6, vector(&module.globals, global)),
-        section(7, vector(&module.exports, |it| export(it, imported))),
-        section(10, vector(&module.functions, |it| code(it, imported))),
-        section(11, vector(&[&module.data], |data| segment(data))),
+        section(1, once(group(&module.structs)).chain(signatures)),
+        section(2, imported.chain(texts)),
+        section(3, functions.map(unsigned)),
+        section(6, module.globals.iter().map(global)),
+        section(7, once(export("main", module.main))),
+        section(10, module.functions.iter().map(code)),
     ]
     .concat()
 }
 
+/// Structs that may hold each other.
+fn group(structs: &[Struct]) -> Vec<u8> {
+    [vec![0x4E], vector(structs.iter().map(structure))].concat()
+}
+
+fn structure(structure: &Struct) -> Vec<u8> {
+    let kind = match structure.kind {
+        Kind::Open => vec![0x50, 0],
+        Kind::CaseOf(number) => [vec![0x4F, 1], unsigned(number)].concat(),
+    };
+    let fields = structure.fields.iter();
+    let fields = fields.map(|ty| [val_type(*ty), vec![CONSTANT]].concat());
+    [kind, vec![0x5F], vector(fields)].concat()
+}
+
+/// A global or a field that nothing changes.
+const CONSTANT: u8 = 0x00;
+const VARIABLE: u8 = 0x01;
+
 /// The parameters and the results.
-fn signature(types: &[&Vec<ValType>; 2]) -> Vec<u8> {
-    let [parameters, results] = types.map(|types| vector(types, |ty| vec![*ty as u8]));
+fn signature(types: [&Vec<ValType>; 2]) -> Vec<u8> {
+    let [parameters, results] = types.map(|types| vector(types.iter().copied().map(val_type)));
     [vec![0x60], parameters, results].concat()
 }
 
-fn import(import: &Import, ty: usize) -> Vec<u8> {
-    let [module, name] = [&import.module, &import.name].map(|text| sized(text.clone().into()));
-    [module, name, vec![FUNCTION], unsigned(ty as u64)].concat()
-}
-
-/// Of as many pages as the data needs, with no most that it may grow to.
-fn memory(data: usize) -> Vec<u8> {
-    const OF_64_BITS: u8 = 0x04;
-    let pages = data.div_ceil(PAGE) as u64;
-    [vec![OF_64_BITS], unsigned(pages)].concat()
-}
-
-pub const PAGE: usize = 1 << 16;
-
-fn global(ty: &ValType) -> Vec<u8> {
-    let (is_mutable, zero) = (0x01, instruction(&zero(*ty), 0));
-    [vec![*ty as u8, is_mutable], zero, vec![END]].concat()
-}
-
-pub fn zero(ty: ValType) -> Instr {
+fn val_type(ty: ValType) -> Vec<u8> {
     match ty {
-        ValType::I32 => Instr::I32Const(0),
-        ValType::I64 => Instr::I64Const(0),
-        ValType::F64 => unreachable!("only what crosses to the host is one"),
+        ValType::I32 => vec![0x7F],
+        ValType::Extern => vec![EXTERN],
+        ValType::Ref(number) => [vec![0x63], signed(number as i64)].concat(),
     }
 }
 
-fn export(export: &Export, imported: usize) -> Vec<u8> {
-    let (name, kind, number) = match export {
-        Export::Function(name, number) => (name, FUNCTION, imported + number),
-        Export::Global(name, number) => (name, GLOBAL, *number),
-        Export::Memory(name) => (name, MEMORY, 0),
-    };
-    let name = sized(name.as_bytes().to_vec());
-    [name, vec![kind], unsigned(number as u64)].concat()
+const EXTERN: u8 = 0x6F;
+
+fn import((ty, import): (usize, &Import)) -> Vec<u8> {
+    let [module, name] = [&import.module, &import.name].map(|it| name(it));
+    [module, name, vec![FUNCTION], unsigned(ty)].concat()
+}
+
+/// The host is told that what is imported from this module is a string, and looks for it nowhere.
+const TEXTS: &str = "volute";
+
+fn text(text: &str) -> Vec<u8> {
+    [name(TEXTS), name(text), vec![GLOBAL, EXTERN, CONSTANT]].concat()
+}
+
+fn export(exported: &str, function: usize) -> Vec<u8> {
+    [name(exported), vec![FUNCTION], unsigned(function)].concat()
 }
 
 const FUNCTION: u8 = 0x00;
-const MEMORY: u8 = 0x02;
 const GLOBAL: u8 = 0x03;
 
-fn code(function: &Function, imported: usize) -> Vec<u8> {
-    let locals = vector(&function.locals, |ty| vec![1, *ty as u8]);
-    let body = function.body.iter();
-    let body = body.flat_map(|it| instruction(it, imported)).collect();
-    sized([locals, body, vec![END]].concat())
+fn global(global: &Global) -> Vec<u8> {
+    let value = instructions(&global.value);
+    [val_type(global.ty), vec![VARIABLE], value].concat()
 }
 
-fn segment(data: &[u8]) -> Vec<u8> {
-    const AT_AN_ADDRESS: u8 = 0x00;
-    let address = instruction(&Instr::I64Const(0), 0);
-    [
-        vec![AT_AN_ADDRESS],
-        address,
-        vec![END],
-        sized(data.to_vec()),
-    ]
-    .concat()
+fn code(function: &Function) -> Vec<u8> {
+    let locals = function.locals.iter();
+    let locals = vector(locals.map(|ty| [vec![1], val_type(*ty)].concat()));
+    sized([locals, instructions(&function.body)].concat())
 }
+
+fn instructions(body: &[Instr]) -> Vec<u8> {
+    let body = body.iter().flat_map(instruction);
+    body.chain([END]).collect()
+}
+
+const END: u8 = 0x0B;
 
 /// The type of a `Block` or an `If` that leaves nothing on the stack.
 const NO_RESULT: u8 = 0x40;
 
-const END: u8 = 0x0B;
+/// What every instruction on a struct begins with.
+const STRUCT: u8 = 0xFB;
 
-/// What every atomic instruction begins with.
-const ATOMIC: u8 = 0xFE;
-
-fn instruction(instruction: &Instr, imported: usize) -> Vec<u8> {
-    let function = |number: &usize| unsigned((imported + number) as u64);
-    // The address is a multiple of 2 to the power of `align`.
-    let place = |align: u8, offset: &usize| [vec![align], unsigned(*offset as u64)].concat();
+fn instruction(instruction: &Instr) -> Vec<u8> {
     let (code, operand) = match instruction {
         Instr::Unreachable => (0x00, vec![]),
         Instr::Block => (0x02, vec![NO_RESULT]),
         Instr::If => (0x04, vec![NO_RESULT]),
         Instr::Else => (0x05, vec![]),
         Instr::End => (END, vec![]),
-        Instr::Br(depth) => (0x0C, unsigned(*depth as u64)),
+        Instr::Br(depth) => (0x0C, unsigned(*depth)),
         Instr::BrTable(depths) => {
-            let depths = vector(depths, |depth| unsigned(*depth as u64));
+            let depths = vector(depths.iter().copied().map(unsigned));
             (0x0E, [depths, unsigned(0)].concat())
         }
         Instr::Return => (0x0F, vec![]),
-        Instr::Call(number) => (0x10, function(number)),
-        Instr::CallImport(number) => (0x10, unsigned(*number as u64)),
-        Instr::ReturnCall(number) => (0x12, function(number)),
-        Instr::LocalGet(local) => (0x20, unsigned(*local as u64)),
-        Instr::LocalSet(local) => (0x21, unsigned(*local as u64)),
-        Instr::GlobalGet(global) => (0x23, unsigned(*global as u64)),
-        Instr::GlobalSet(global) => (0x24, unsigned(*global as u64)),
-        Instr::I32Load(offset) => (0x28, place(2, offset)),
-        Instr::I64Load(offset) => (0x29, place(3, offset)),
-        Instr::I32Load8U(offset) => (0x2D, place(0, offset)),
-        Instr::I32Store(offset) => (0x36, place(2, offset)),
-        Instr::I64Store(offset) => (0x37, place(3, offset)),
-        Instr::I32Store8(offset) => (0x3A, place(0, offset)),
-        Instr::MemorySize => (0x3F, vec![0]),
-        Instr::MemoryGrow => (0x40, vec![0]),
-        Instr::I64AtomicRmwAdd => (ATOMIC, [vec![0x1F], place(3, &0)].concat()),
-        Instr::I64AtomicRmwSub => (ATOMIC, [vec![0x26], place(3, &0)].concat()),
+        Instr::Call(function) => (0x10, unsigned(*function)),
+        Instr::ReturnCall(function) => (0x12, unsigned(*function)),
+        Instr::LocalGet(local) => (0x20, unsigned(*local)),
+        Instr::LocalSet(local) => (0x21, unsigned(*local)),
+        Instr::GlobalGet(global) => (0x23, unsigned(*global)),
+        Instr::GlobalSet(global) => (0x24, unsigned(*global)),
+        Instr::NullExtern => (0xD0, vec![EXTERN]),
+        Instr::NullRef(number) => (0xD0, signed(*number as i64)),
+        Instr::StructNew(number) => (STRUCT, [vec![0x00], unsigned(*number)].concat()),
+        Instr::StructGet(number, field) => {
+            let place = [unsigned(*number), unsigned(*field)].concat();
+            (STRUCT, [vec![0x02], place].concat())
+        }
+        Instr::RefCast(number) => (STRUCT, [vec![0x16], signed(*number as i64)].concat()),
         Instr::I32Const(number) => (0x41, signed((*number).into())),
-        Instr::I64Const(number) => (0x42, signed(*number)),
         Instr::I32Eqz => (0x45, vec![]),
         Instr::I32Eq => (0x46, vec![]),
         Instr::I32LtS => (0x48, vec![]),
         Instr::I32LeS => (0x4C, vec![]),
-        Instr::I64Eqz => (0x50, vec![]),
-        Instr::I64Eq => (0x51, vec![]),
-        Instr::I64LtS => (0x53, vec![]),
-        Instr::I64GtU => (0x56, vec![]),
         Instr::I32Add => (0x6A, vec![]),
         Instr::I32Sub => (0x6B, vec![]),
         Instr::I32Mul => (0x6C, vec![]),
@@ -261,12 +255,6 @@ fn instruction(instruction: &Instr, imported: usize) -> Vec<u8> {
         Instr::I32Xor => (0x73, vec![]),
         Instr::I32Shl => (0x74, vec![]),
         Instr::I32ShrS => (0x75, vec![]),
-        Instr::I64Add => (0x7C, vec![]),
-        Instr::I64Sub => (0x7D, vec![]),
-        Instr::I64ShrU => (0x88, vec![]),
-        Instr::I32WrapI64 => (0xA7, vec![]),
-        Instr::I64ExtendI32U => (0xAD, vec![]),
-        Instr::F64ConvertI64U => (0xBA, vec![]),
     };
     [vec![code], operand].concat()
 }
@@ -276,23 +264,24 @@ fn instruction(instruction: &Instr, imported: usize) -> Vec<u8> {
 // byte but the last
 //
 
-fn section(number: u8, content: Vec<u8>) -> Vec<u8> {
-    [vec![number], sized(content)].concat()
+fn section(number: u8, items: impl Iterator<Item = Vec<u8>>) -> Vec<u8> {
+    [vec![number], sized(vector(items))].concat()
 }
 
-fn vector<T>(items: &[T], encode: impl Fn(&T) -> Vec<u8>) -> Vec<u8> {
-    let count = unsigned(items.len() as u64);
-    count
-        .into_iter()
-        .chain(items.iter().flat_map(encode))
-        .collect()
+fn vector(items: impl Iterator<Item = Vec<u8>>) -> Vec<u8> {
+    let items: Vec<Vec<u8>> = items.collect();
+    [unsigned(items.len()), items.concat()].concat()
+}
+
+fn name(text: &str) -> Vec<u8> {
+    sized(text.as_bytes().to_vec())
 }
 
 fn sized(content: Vec<u8>) -> Vec<u8> {
-    [unsigned(content.len() as u64), content].concat()
+    [unsigned(content.len()), content].concat()
 }
 
-fn unsigned(number: u64) -> Vec<u8> {
+fn unsigned(number: usize) -> Vec<u8> {
     let (low, rest) = (number as u8 & 0x7F, number >> 7);
     match rest {
         0 => vec![low],

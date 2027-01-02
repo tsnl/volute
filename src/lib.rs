@@ -12,7 +12,6 @@ pub mod layout;
 pub mod lean;
 pub mod modules;
 pub mod package;
-pub mod perceus;
 pub mod primitives;
 mod prove;
 mod recursion;

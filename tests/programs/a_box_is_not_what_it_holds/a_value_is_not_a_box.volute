@@ -1,2 +1,0 @@
-List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
-main () i32 := match (List.Cons { head := 1, tail := List.Nil }) { List.Cons { head } => head; List.Nil => 0; };

@@ -1,2 +1,2 @@
-Machine := { state: i32, next: Arc(Machine), step: Fn (i32) i32 };
+Machine := { state: i32, next: Machine, step: Fn (i32) i32 };
 main () i32 := 0;

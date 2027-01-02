@@ -1,12 +1,10 @@
-import { arc }
-
-List (T: Type) Type := enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
-cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := arc.new(tail) };
+List (T: Type) Type := enum { Nil, Cons { head: T, tail: List(T) } };
+cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := tail };
 # Every other one. The kernel is given what the function gives for the tail, and not for the tail's tail.
 sum (xs: List(i32)) i32 :=
   match (xs)
   { List.Nil => 0;
-    List.Cons { head, tail } => match (arc.get(tail))
+    List.Cons { head, tail } => match (tail)
     { List.Nil => head;
-      List.Cons { tail := others } => head + sum(arc.get(others)); }; };
+      List.Cons { tail := others } => head + sum(others); }; };
 main () i32 := sum(cons(20, cons(7, cons(22, List.Nil))));

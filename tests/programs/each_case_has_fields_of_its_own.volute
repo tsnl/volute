@@ -5,7 +5,6 @@ code (token: Token) i32 :=
     Token.Number { value } => value;
     Token.Range { start, end, is_open } => start * 10 + end + (if (is_open) 100 else 200);
     Token.Flag { is_set } => if (is_set) 5 else 6; };
-# The second token is where the first was, with fewer leaves.
 both (one: Token, other: Token) i32 := code(one) * 1000 + code(other);
 main () i32 :=
   both(Token.Range { start := 3, end := 4, is_open := true }, Token.Flag { is_set := true })

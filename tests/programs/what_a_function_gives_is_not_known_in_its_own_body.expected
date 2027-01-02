@@ -1,2 +1,2 @@
-tests/programs/what_a_function_gives_is_not_known_in_its_own_body.volute:8:27: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `length(tail) < 45`; nothing is known here; `length` is not worked out before its definition is complete
+tests/programs/what_a_function_gives_is_not_known_in_its_own_body.volute:6:27: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `length(tail) < 45`; nothing is known here; `length` is not worked out before its definition is complete
 build exit 1

@@ -126,23 +126,21 @@ import { geometry }
 main () i32 := geometry.area({ width := 6, height := 7 });
 ```
 
-A type may hold itself through an `Arc`, a box that counts who holds it.
-`arc.new` makes a box and `arc.get` reads one. Nothing frees one by hand: it is
-gone as soon as nothing needs it. This builds a list of a million numbers in one
-loop and adds them up in another, each in constant stack:
+A type may hold itself. Nothing says when a value is done with: the engine that
+runs the program collects what nothing holds any more, as it does for
+JavaScript. This builds a list of a million numbers in one loop and adds them up
+in another, each in constant stack:
 
 ```volute
-import { arc }
-
-List (T: Type) Type := enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
+List (T: Type) Type := enum { Nil, Cons { head: T, tail: List(T) } };
 
 upto (n: i32, list: List(i32)) List(i32) :=
-  if (n == 0) list else upto(n - 1, List.Cons { head := n, tail := arc.new(list) });
+  if (n == 0) list else upto(n - 1, List.Cons { head := n, tail := list });
 
 sum (list: List(i32), total: i32) i32 :=
   match (list)
   { List.Nil => total;
-    List.Cons { head, tail } => sum(arc.get(tail), total + head); };
+    List.Cons { head, tail } => sum(tail, total + head); };
 
 main () i32 := sum(upto(1000000, List.Nil), 0) - 1784293622;
 ```
@@ -153,21 +151,19 @@ the tail of its list. So a fact may be about what it gives, and `first` asks for
 a list that is not empty:
 
 ```volute
-import { arc }
-
-List (T: Type) Type := enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
+List (T: Type) Type := enum { Nil, Cons { head: T, tail: List(T) } };
 
 length (list: List(T)) {T: Type} i32 :=
   match (list)
   { List.Nil => 0;
-    List.Cons { tail } => 1 + length(arc.get(tail)); };
+    List.Cons { tail } => 1 + length(tail); };
 
 first (list: List(i32)) {_: 0 < length(list)} i32 :=
   match (list)
   { List.Nil => 0;
     List.Cons { head } => head; };
 
-main () i32 := first(List.Cons { head := 42, tail := arc.new(List.Nil) });
+main () i32 := first(List.Cons { head := 42, tail := List.Nil });
 ```
 
 Any other function may call itself too, as `upto` does, but nothing is known of

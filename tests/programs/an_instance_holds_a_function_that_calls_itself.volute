@@ -1,14 +1,12 @@
-import { arc }
-
-List (T: Type) Type := enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
-cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := arc.new(tail) };
+List (T: Type) Type := enum { Nil, Cons { head: T, tail: List(T) } };
+cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := tail };
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 same (xs: List(T), ys: List(T)) {T: Type, e: Eq(T)} bool :=
   match (xs)
   { List.Nil => match (ys) { List.Nil => true; _ => false; };
     List.Cons { head, tail } => match (ys)
     { List.Nil => false;
-      List.Cons { head := other, tail := others } => head == other and same(arc.get(tail), arc.get(others)); }; };
+      List.Cons { head := other, tail := others } => head == other and same(tail, others); }; };
 impl eq_list {T: Type, e: Eq(T)} Eq(List(T)) := { eq := same };
 main () i32 := (
   row := cons(1, cons(2, List.Nil));

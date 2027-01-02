@@ -1,11 +1,9 @@
-import { arc }
-
-List := enum { Nil, Cons { tail: Arc(List) } };
+List := enum { Nil, Cons { tail: List } };
 Way := enum { Stop, Count };
 counted (xs: List, way: Way) i32 :=
   match (way)
   { Way.Stop => 0;
-    Way.Count => match (xs) { List.Nil => 0; List.Cons { tail } => 1 + counted(arc.get(tail), way); }; };
+    Way.Count => match (xs) { List.Nil => 0; List.Cons { tail } => 1 + counted(tail, way); }; };
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 # Whatever `xs` is, the body gives 0. To the kernel the function goes through `xs`, and waits for it.
 room (xs: List) i32 := below(counted(xs, Way.Stop), 45);

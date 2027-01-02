@@ -1,7 +1,5 @@
-import { arc }
-
-Route := enum { End, Stop { name: i32, miles: i32, is_open: bool, rest: Arc(Route) } };
+Route := enum { End, Stop { name: i32, miles: i32, is_open: bool, rest: Route } };
 miles (route: Route) i32 :=
-  match (route) { Route.End => 0; Route.Stop { miles := here, rest } => here + miles(arc.get(rest)); };
+  match (route) { Route.End => 0; Route.Stop { miles := here, rest } => here + miles(rest); };
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
-main () i32 := below(miles(Route.Stop { name := 7, miles := 3, is_open := true, rest := arc.new(Route.End) }), 45);
+main () i32 := below(miles(Route.Stop { name := 7, miles := 3, is_open := true, rest := Route.End }), 45);

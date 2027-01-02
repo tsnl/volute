@@ -1,3 +1,3 @@
-import { arc }
+import { laws }
 
-main () i32 := arc.new(41);
+main () i32 := laws.next(41);

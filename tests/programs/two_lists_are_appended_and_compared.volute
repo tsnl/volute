@@ -1,17 +1,15 @@
-import { arc }
-
-List (T: Type) Type := enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
-cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := arc.new(tail) };
+List (T: Type) Type := enum { Nil, Cons { head: T, tail: List(T) } };
+cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := tail };
 append (xs: List(T), ys: List(T)) {T: Type} List(T) :=
   match (xs)
   { List.Nil => ys;
-    List.Cons { head, tail } => cons(head, append(arc.get(tail), ys)); };
+    List.Cons { head, tail } => cons(head, append(tail, ys)); };
 same (xs: List(T), ys: List(T)) {T: Type, e: Eq(T)} bool :=
   match (xs)
   { List.Nil => match (ys) { List.Nil => true; _ => false; };
     List.Cons { head, tail } => match (ys)
     { List.Nil => false;
-      List.Cons { head := other, tail := others } => head == other and same(arc.get(tail), arc.get(others)); }; };
+      List.Cons { head := other, tail := others } => head == other and same(tail, others); }; };
 bit (it: bool, value: i32) i32 := if (it) value else 0;
 main () i32 := (
   one := cons(1, cons(2, List.Nil));

@@ -1,0 +1,11 @@
+Pair (A: Type, B: Type) Type := { first: A, second: B };
+List := enum { Nil, Cons { both: Pair(List, i32) } };
+
+push (list: List, last: i32) List := List.Cons { both := { first := list, second := last } };
+
+sum (list: List, total: i32) i32 :=
+  match (list)
+  { List.Nil => total;
+    List.Cons { both } => (pair := both; sum(pair.first, total + pair.second)); };
+
+main () i32 := sum(push(push(push(List.Nil, 7), 14), 21), 0);

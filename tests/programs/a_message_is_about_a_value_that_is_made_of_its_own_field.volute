@@ -1,13 +1,11 @@
-import { arc }
-
-List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
+List := enum { Nil, Cons { head: i32, tail: List } };
 Pair := { left: i32, right: i32 };
 turned (it: Pair) Pair := Pair { left := it.right, right := it.left };
 # For `cons(1, xs)` its `right` is the `left` of what it gives for `xs`, which is longer to say.
 swapped (xs: List, n: i32) Pair := match (xs) {
   List.Nil => Pair { left := n, right := n };
-  List.Cons { tail } => turned(swapped(arc.get(tail), n + n + n + n));
+  List.Cons { tail } => turned(swapped(tail, n + n + n + n));
 };
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
-room (xs: List, n: i32) i32 := below(swapped(List.Cons { head := 1, tail := arc.new(xs) }, n).right, 45);
+room (xs: List, n: i32) i32 := below(swapped(List.Cons { head := 1, tail := xs }, n).right, 45);
 main () i32 := room(List.Nil, 0);

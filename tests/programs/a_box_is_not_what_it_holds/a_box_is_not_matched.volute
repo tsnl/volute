@@ -1,4 +1,0 @@
-import { arc }
-
-List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
-main () i32 := match (arc.new(List.Nil)) { _ => 1; };

@@ -1,16 +1,14 @@
-import { arc }
-
-Tree := enum { Leaf { value: i32 }, Node { left: Arc(Tree), right: Arc(Tree) } };
+Tree := enum { Leaf { value: i32 }, Node { left: Tree, right: Tree } };
 leaf (value: i32) Tree := Tree.Leaf { value := value };
-node (left: Tree, right: Tree) Tree := Tree.Node { left := arc.new(left), right := arc.new(right) };
+node (left: Tree, right: Tree) Tree := Tree.Node { left := left, right := right };
 folded (tree: Tree) i32 :=
   match (tree)
   { Tree.Leaf { value } => value;
-    Tree.Node { left, right } => folded(arc.get(left)) * 2 - folded(arc.get(right)); };
+    Tree.Node { left, right } => folded(left) * 2 - folded(right); };
 turned (tree: Tree) Tree :=
   match (tree)
   { Tree.Leaf => tree;
-    Tree.Node { left, right } => node(turned(arc.get(right)), turned(arc.get(left))); };
+    Tree.Node { left, right } => node(turned(right), turned(left)); };
 main () i32 := (
   tree := node(node(leaf(5), leaf(3)), leaf(4));
   folded(tree) * 100 + folded(turned(tree))

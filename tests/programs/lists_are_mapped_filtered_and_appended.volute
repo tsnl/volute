@@ -1,36 +1,34 @@
-import { arc }
+List (T: Type) Type := enum { Nil, Cons { head: T, tail: List(T) } };
 
-List (T: Type) Type := enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
-
-cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := arc.new(tail) };
+cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := tail };
 
 upto (n: i32, list: List(i32)) List(i32) := if (n == 0) list else upto(n - 1, cons(n, list));
 
-boxed (list: List(i32)) List(Arc(i32)) :=
+doubled (list: List(i32)) List(i32) :=
   match (list)
   { List.Nil => List.Nil;
-    List.Cons { head, tail } => cons(arc.new(head * 2), boxed(arc.get(tail))); };
+    List.Cons { head, tail } => cons(head * 2, doubled(tail)); };
 
-only_threes (list: List(Arc(i32))) List(Arc(i32)) :=
+only_threes (list: List(i32)) List(i32) :=
   match (list)
   { List.Nil => list;
     List.Cons { head, tail } => (
-      rest := only_threes(arc.get(tail));
-      if (arc.get(head) % 3 == 0) cons(head, rest) else rest
+      rest := only_threes(tail);
+      if (head % 3 == 0) cons(head, rest) else rest
     ); };
 
 append (one: List(T), other: List(T)) {T: Type} List(T) :=
   match (one)
   { List.Nil => other;
-    List.Cons { head, tail } => cons(head, append(arc.get(tail), other)); };
+    List.Cons { head, tail } => cons(head, append(tail, other)); };
 
-sum (list: List(Arc(i32)), total: i32) i32 :=
+sum (list: List(i32), total: i32) i32 :=
   match (list)
   { List.Nil => total;
-    List.Cons { head, tail } => sum(arc.get(tail), total + arc.get(head)); };
+    List.Cons { head, tail } => sum(tail, total + head); };
 
 main () i32 := (
-  all := boxed(upto(1000, List.Nil));
+  all := doubled(upto(1000, List.Nil));
   threes := only_threes(all);
   # 1001000 from all of them, and 333666 from every third, twice.
   sum(append(threes, append(all, threes)), 0) - 1668332 + 42

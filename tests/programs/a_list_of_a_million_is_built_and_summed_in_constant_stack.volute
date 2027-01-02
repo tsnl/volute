@@ -1,0 +1,11 @@
+List (T: Type) Type := enum { Nil, Cons { head: T, tail: List(T) } };
+
+upto (n: i32, list: List(i32)) List(i32) :=
+  if (n == 0) list else upto(n - 1, List.Cons { head := n, tail := list });
+
+sum (list: List(i32), total: i32) i32 :=
+  match (list)
+  { List.Nil => total;
+    List.Cons { head, tail } => sum(tail, total + head); };
+
+main () i32 := sum(upto(1000000, List.Nil), 0) - 1784293622;

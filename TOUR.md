@@ -16,8 +16,8 @@ node target/out/main.mjs
 
 ```text
 text ──modules──► trees ──elab──► core ──┬──lean──► export ──kernel──► yes / no
-                                         └─specialize─► ir ─perceus─► ir ─emit─► module ─wasm─► bytes ─package─► DIRECTORY
-                                                        └─layout─► leaves and memory, for perceus and emit
+                                         └─specialize─► ir ─emit─► module ─wasm─► bytes ─package─► DIRECTORY
+                                                        └─layout─► leaves, for emit
 ```
 
 [src/main.rs](src/main.rs) is this picture as code: `build` has a line for each arrow.
@@ -42,7 +42,7 @@ each file, depth first, before it adds the file itself. So a module comes once, 
 all that it names. One that is met again while it is still being read reaches itself, which is the error `import-cycle`.
 Every import starts from the directory of the given file, so a path means the same module wherever it is written. The
 prelude comes first, and is the one module whose names need no prefix. Where the program has no file for an import, the
-compiler's own *library* may have the module, and `import { arc }` finds [library/arc.volute](library/arc.volute).
+compiler's own *library* may have the module, and `import { laws }` finds [library/laws.volute](library/laws.volute).
 
 ## 3. What a term is, and what it evaluates to
 
@@ -80,10 +80,9 @@ type is a *typeclass*. Stop 4 says how one is found. Its value is the `impl` tha
 given.
 
 [src/primitives.rs](src/primitives.rs) is the table of what no program can define. Each row says one operation three
-times: as a constant of the kernel's, as instructions, and as what `evaluate` makes of two numbers. The two rows that
-make a box and read one have no third form: to `evaluate` a box is what it holds. Six more are theorems, for which
-there is nothing to run. Only [prelude.volute](prelude.volute) and the library name a row, in a call of
-`extern`, which stands for the body of a function that says its type.
+times: as a constant of the kernel's, as instructions, and as what `evaluate` makes of two numbers. Six rows are
+theorems, for which there is nothing to run. Only [prelude.volute](prelude.volute) and the library name a row, in a call
+of `extern`, which stands for the body of a function that says its type.
 
 ## 4. Filling in what was left out
 
@@ -144,16 +143,12 @@ A construction is worked out in the same way, with its fields for arguments: so 
 one that is still open at its end is the error `cannot-infer`. The terms made before then have the unknown in them, and
 when a definition is done `fill` writes what was found in its place.
 
-A struct or an enum may reach itself, as `List (T: Type) Type := enum { Nil, Cons { head: T, tail: Arc(List(T)) } };`
-does. The definition is entered without its cases before its fields are read, so that they can name it. `Arc(T)` is a
-*box*, which holds a `T` somewhere else in memory. The prelude declares it, as an enum without cases, so to the
-elaborator it is a type like any other, and `List(i32)` and `Arc(List(i32))` are two types. Four places ask `is_box` for
-what no declaration can say. Whether a value of a type that reaches itself would have an end is not decided here: stop 8
-finds it, where the value's parts are counted.
+A struct or an enum may reach itself, as `List (T: Type) Type := enum { Nil, Cons { head: T, tail: List(T) } };` does.
+The definition is entered without its cases before its fields are read, so that they can name it.
 
 A type holds itself, or a type that holds it back, only at its own parameters. `Grow (T: Type) Type := { next:
-Arc(Grow(Pair(T, T))) };` would be a new type at each step, and following it would never come back to one already seen.
-The kernel does not take such a type either, and it is the error `changed-parameters`. So every walk through what a type
+Grow(Pair(T, T)) };` would be a new type at each step, and following it would never come back to one already seen. The
+kernel does not take such a type either, and it is the error `changed-parameters`. So every walk through what a type
 holds ends.
 
 A construction may give its fields in any order, and they are computed in that order. So each value is bound to a
@@ -416,12 +411,10 @@ it. For a list it takes what to give for the empty one, and what to give for a l
 what the recursor gave for the tail. It is recursion on the parts of a value, which always ends, and proof by induction
 is the same function giving a proof (Coquand and Paulin, "Inductively defined types", 1990; Dybjer, "Inductive
 families", 1994, says what the recursor of any such type is). The kernel works it out as well, and compares. It wants
-the recursor sent so that an export says everything that a proof may use. A box is nothing to it: it is told that
-`Arc(T)` is `T`, and that `arc.new` and `arc.get` give back what they take. Who else holds a value is no property of the
-value. So a list there is a type that holds itself directly, which is the form that the kernel knows.
+the recursor sent so that an export says everything that a proof may use.
 
 [src/recursor.rs](src/recursor.rs) makes recursors, also for types that hold themselves or each other. In
-`Tree := { children: Arc(List(Tree)) }` the tree holds itself inside a *container*, and to go through a tree is to go
+`Tree := { children: List(Tree) }` the tree holds itself inside a *container*, and to go through a tree is to go
 through such lists too. So the kernel makes one group of the tree and the container at that argument, and so does
 `members`. Beside each recursor it makes the same for that type alone, `T.1`, which is what a `match` calls: a recursor
 also wants arms for the other types of its group. [tests/recursors.rs](tests/recursors.rs) has the kernel accept
@@ -508,30 +501,31 @@ where it is met, also in the arm of an `if`, and becomes a `Tail`. A loop is a f
 it runs in constant stack because `emit` writes every `Tail` as WebAssembly's `return_call`, which gives up the caller's
 place on the stack.
 
-A type is its leaves, the numbers of the machine that a value of it is. [src/layout.rs](src/layout.rs) lists them: an
-`i32` is one, a `bool` is one, and a struct is the leaves of its fields, in order, also where a field is a struct. An
-enum is a *tag*, the number of the case, and then leaves that the cases share: each case's fields start at the first,
-and those that a case does not need are 0. So `Shape` with a circle of one number and a rectangle of two is three
-leaves. A text is three leaves of 64 bits: the address of its bytes, how many there are, and the address of the block
-they lie in, which is 0 for a text written in the program. A leaf that an `i32` of one case shares with an address of
-another has 64 bits. A box is one leaf, the address of what is in it, whatever that is. `unit` has no leaves, and
-neither has a handler. A `match` is a `Switch` on the tag, which `emit` writes as a jump through a table, or as an `if`
-where there are two cases. A type of one case needs no tag, which is why a struct has none. In a function a value is a
+A type is its leaves, the values of the machine that a value of it is. [src/layout.rs](src/layout.rs) lists them: an
+`i32` is one, a `bool` is one, and a struct is the leaves of its fields, in order, also where a field is a struct. A
+text is one, a string of the host's. `unit` has no leaves, and neither has a handler. In a function a value is a
 WebAssembly local for each leaf, a call takes and gives leaves, and a constant is a global for each. So making a struct
-and reading a field only move leaves. Memory holds the bytes of texts, and what is in a box.
+and reading a field only move leaves.
 
-A value of `List := { head: i32, tail: List };` would be its head, and then all the leaves of another list, without end.
-`layout` meets such a type while it lists its leaves, and that is the error `no-size`. With `tail: Arc(List)` the walk
-stops at the box. A type that nothing in the running program holds is not laid out, so its size is not asked for.
+An enum is one leaf too, a reference to what the host keeps: a struct of WebAssembly's, with a *tag*, the number of the
+case, and then the leaves of that case's fields. A `match` is a `Switch` on the tag, which `emit` writes as a jump
+through a table, or as an `if` where there are two cases. An arm then reads the fields of its case, after a cast that
+the tag has shown to hold. All values of a case without fields are alike, so the module makes one when it starts, and
+`List.Nil` is that one wherever it is written. An enum none of whose cases has a field is its tag, and no reference.
 
-In memory a struct lies as C lays it out: each field at the next multiple of its alignment, a `bool` in one byte, an
-`i32` in four and an address in eight. An enum of several cases is C's struct of the tag and the shared leaves. So every
-leaf has one place whatever the case, and a value is read and written without a look at its tag.
+Nobody says when a value is done with. The engine that runs the program collects what nothing holds any more, as it does
+for JavaScript (Rossberg and others, the garbage collection proposal of WebAssembly, in every browser since 2024). So
+the compiler writes nothing for it, and the module has no memory of its own.
 
-`Option(i32)` is two leaves and `Option(Text)` is four, so to the machine they are two types. `specialize` enters a type
-in `ir` when something first has it, once for each choice of its arguments, and finds it again by its value:
-`Twice(i32)`
-and `Pair(i32, i32)` are one entry. A function that gives a type is run while compiling, and nothing is left of it.
+So a type may hold itself, since a list takes no more room for the list in its tail. Only a struct that holds itself
+with no enum in between, as `Loop := { next: Loop };` does, would have leaves without end. But a value is made of values
+that were there before it, so such a type has none. `layout` makes it a reference like an enum, and nothing ever makes
+one.
+
+`Option(i32)` holds a number and `Option(Text)` a string, so to the machine they are two types. `specialize` enters a
+type in `ir` when something first has it, once for each choice of its arguments, and finds it again by its value:
+`Twice(i32)` and `Pair(i32, i32)` are one entry. A function that gives a type is run while compiling, and nothing is
+left of it.
 
 `or_else` at `i32` and at `Text` takes different leaves, so it is two functions. A function is copied for each choice of
 its type arguments, when a call first asks for that choice, beginning with the constants and `main`. The copy is in the
@@ -546,62 +540,18 @@ An instance is known while compiling too, so a function is copied for each insta
 passes on what it takes, as `{ add := i32_add }` does, `held` gives the one that it calls: so `1 + 2` is one
 instruction, as if there were no classes.
 
-## 9. Who frees memory
-
-A box is made by `arc.new`, and nobody says when it is done with. So each has a *count* of those that hold it: the
-locals, the constants, and the other boxes. To *retain* a value is to add one to the count of each box in it, and to
-*release* it is to take one away. A box whose count comes to 0 is freed, after which what was in it is released too. A
-value is made of values that were there before it, so no box ever holds itself, and counting frees them all.
-
-The plain way to count is to retain a value at each copy, and to release every local where its block ends. Then a box is
-kept longer than it is needed. And a function that ends by calling itself is no loop, since it still has its locals to
-release after the call. [src/perceus.rs](src/perceus.rs) writes where the counts change, into `ir`, by the rules of
-Perceus (Reinking, Xie, de Moura and Leijen, "Perceus: garbage free reference counting with reuse", 2021). A function
-owns what it is passed. Every local that may hold a box is held once, from where it is made to the last thing that uses
-it, which takes it over. So the pass goes through a block backward, with the set of locals that something later still
-needs:
-
-- A use that takes a local over is its last if nothing later needs it, and then no count moves. Otherwise the local is
-  retained first. In `{ left := box, right := box }` the box is retained once.
-- Reading a field, or what is in a box, gives a value that something else holds. It is retained if it is needed, and what
-  it was read from is released if that was the last use.
-- What only one arm of a `Switch` uses, every other arm releases first.
-
-`origin` is the table of which form does which, and the rest of the file is the walk. A tail call stays the last thing a
-function does, since all that it does not pass on was released before it. A loop that builds a list moves no count at
-all: each step takes over the list so far. The paper goes on from here, to use a freed box again for the next one that
-is made.
-
-[src/helpers.rs](src/helpers.rs) has what is the same in every module, written as WebAssembly. In front of what a box
-holds are its size and its count. The allocator keeps a list of the free blocks of each size, each with the address of
-the next, and otherwise takes the next bytes that were never used. Counts change by one atomic instruction, so that
-threads can share a box one day. A count that was already below 1 is a mistake of the compiler, and stops the program.
-
-Which boxes are in a value depends on its type, and for an enum on its case, so [src/emit.rs](src/emit.rs) writes a
-function to retain and one to release each type that may hold a box. A list of a million is a million boxes, each held
-by the one before. Its release must not take a million frames of the stack, so the last thing that a release calls, it
-calls by a tail call. A plain call only deepens the stack where it comes back to the same type, as the calls for a
-tree's children do. So `released` in `layout` puts the fields that lead back to the type last, whatever order they are
-declared in. A tree has two, and one of them is released by a plain call: a tree is dropped in as much stack as it is
-deep on the sides that are not last.
-
-When `main` has returned, no box should be held. The module counts how many are, and
-[runtime/main.mjs](runtime/main.mjs) complains if any is left. No transcript may have that line, so every program in
-`tests/programs` is also a test that nothing leaks. [tests/counts.rs](tests/counts.rs) takes a release out of a program,
-and a retain, and shows that both are seen.
-
-## 10. Bytes
+## 9. Bytes
 
 - [src/wasm.rs](src/wasm.rs): a module as data, then its bytes.
-- [src/emit.rs](src/emit.rs): `ir` as such a module, with the functions of `helpers` and those for each type in front.
-  Two of `helpers` divide without trapping.
+- [src/emit.rs](src/emit.rs): `ir` as such a module. In front stand two functions of
+  [src/helpers.rs](src/helpers.rs), which divide without trapping.
 - [src/package.rs](src/package.rs): the npm package around it, with its JavaScript,
   [runtime/main.mjs](runtime/main.mjs) and [runtime/program.mjs](runtime/program.mjs).
 - [runtime/node.mjs](runtime/node.mjs): what `extern` names, as Node supplies it. A value crosses to the host as its
-  leaves. JavaScript's numbers are floats, so `emit` writes a function around each import that makes an address or a
-  length one, and back. `put` is handed an address and a length, and reads the bytes out of the module's memory.
+  leaves, and so a text as a JavaScript string. A text that the program writes is a global that the module imports, whose
+  name is what it says: the engine makes the string (the proposal of string builtins for JavaScript, 2025).
 
-## 11. Worked examples
+## 10. Worked examples
 
 Each program in [tests/programs](tests/programs) has a claim for a name, and its whole transcript beside it. One of
 several files is a directory, and its `main.volute` is the file that the compiler is given.
@@ -616,8 +566,8 @@ Start with [hello_world](tests/programs/hello_world.volute) and
 [a_block_binds_in_order](tests/programs/a_block_binds_in_order.volute),
 [a_function_is_called_with_its_arguments](tests/programs/a_function_is_called_with_its_arguments.volute) and
 [a_constant_may_call_a_function_that_uses_a_constant](tests/programs/a_constant_may_call_a_function_that_uses_a_constant.volute).
-Structs are in [a_struct_in_a_struct_is_its_leaves](tests/programs/a_struct_in_a_struct_is_its_leaves.volute), and enums
-in [every_case_is_made_and_matched](tests/programs/every_case_is_made_and_matched.volute). A type that takes a type is in
+Structs are in [a_struct_may_hold_structs](tests/programs/a_struct_may_hold_structs.volute), and enums in
+[every_case_is_made_and_matched](tests/programs/every_case_is_made_and_matched.volute). A type that takes a type is in
 [a_type_function_makes_a_type_for_each_argument](tests/programs/a_type_function_makes_a_type_for_each_argument.volute),
 and a function that does in
 [a_type_is_inferred_from_an_argument](tests/programs/a_type_is_inferred_from_an_argument.volute).
@@ -631,9 +581,7 @@ has its own `+` in
 goes wrong. The order of steps is in
 [calls_run_in_the_order_written](tests/programs/calls_run_in_the_order_written.volute). A list, built and summed by two
 loops, is in
-[a_million_boxes_are_built_and_summed_in_constant_stack](tests/programs/a_million_boxes_are_built_and_summed_in_constant_stack.volute),
-and one box that two lists share in
-[a_shared_tail_is_counted_twice_and_freed_once](tests/programs/a_shared_tail_is_counted_twice_and_freed_once.volute).
+[a_list_of_a_million_is_built_and_summed_in_constant_stack](tests/programs/a_list_of_a_million_is_built_and_summed_in_constant_stack.volute).
 For facts, begin with
 [the_else_arm_knows_the_test_failed](tests/programs/the_else_arm_knows_the_test_failed.volute),
 [equals_are_put_for_equals_both_ways](tests/programs/equals_are_put_for_equals_both_ways.volute) and

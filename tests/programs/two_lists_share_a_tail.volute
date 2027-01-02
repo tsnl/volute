@@ -1,0 +1,17 @@
+List (T: Type) Type := enum { Nil, Cons { head: T, tail: List(T) } };
+
+sum (list: List(i32), total: i32) i32 :=
+  match (list)
+  { List.Nil => total;
+    List.Cons { head, tail } => sum(tail, total + head); };
+
+both (tail: List(i32)) i32 := (
+  one := List.Cons { head := 1, tail := tail };
+  two := List.Cons { head := 2, tail := tail };
+  sum(one, 0) * 10 + sum(two, 0)
+);
+
+main () i32 := (
+  tail := List.Cons { head := 3, tail := List.Nil };
+  both(tail) - sum(tail, 0)
+);

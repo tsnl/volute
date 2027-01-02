@@ -1,2 +1,2 @@
-tests/programs/a_message_is_about_a_value_that_is_made_of_its_own_field.volute:12:32: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `swapped(List.Cons { head := 1, tail := xs }, n).right < 45`; nothing is known here
+tests/programs/a_message_is_about_a_value_that_is_made_of_its_own_field.volute:10:32: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `swapped(List.Cons { head := 1, tail := xs }, n).right < 45`; nothing is known here
 build exit 1

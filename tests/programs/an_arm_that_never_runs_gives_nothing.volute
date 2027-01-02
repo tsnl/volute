@@ -1,0 +1,9 @@
+Never := enum {};
+Outcome := enum { Good { value: i32 }, Bad { never: Never } };
+
+value (outcome: Outcome) i32 := (
+  good := match (outcome) { Outcome.Good { value } => value; Outcome.Bad { never } => match (never) {}; };
+  good + 1
+);
+
+main () i32 := value(Outcome.Good { value := 41 });

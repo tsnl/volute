@@ -1,7 +1,5 @@
-import { arc }
-
-List (T: Type) Type := enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
-cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := arc.new(tail) };
+List (T: Type) Type := enum { Nil, Cons { head: T, tail: List(T) } };
+cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := tail };
 
 Weight (T: Type) Type := { of: Fn (it: T) i32 };
 impl once: Weight(i32) := { of (it) := it };
@@ -11,5 +9,5 @@ impl twice: Weight(i32) := { of (it) := it * 2 };
 weight (xs: List(i32), w: Weight(i32)) i32 :=
   match (xs)
   { List.Nil => 0;
-    List.Cons { head, tail } => w.of(head) + weight(arc.get(tail), twice); };
+    List.Cons { head, tail } => w.of(head) + weight(tail, twice); };
 main () i32 := weight(cons(2, cons(7, cons(13, List.Nil))), once);

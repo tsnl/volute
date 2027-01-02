@@ -31,10 +31,6 @@ pub struct Operator {
 pub enum Code {
     Inline(&'static [Instr]),
     Call(Helper),
-    /// Puts its operand in a block of memory of its own.
-    Box,
-    /// Reads what is in one.
-    Unbox,
 }
 
 //
@@ -83,7 +79,4 @@ primitives! {
     "i32.zero_add" = "Volute.i32.zero_add" => Inline(&[]);
     "i32.add_comm" = "Volute.i32.add_comm" => Inline(&[]);
     "i32.add_assoc" = "Volute.i32.add_assoc" => Inline(&[]);
-
-    "arc.new" = "Volute.arc.new" => Code::Box;
-    "arc.get" = "Volute.arc.get" => Code::Unbox;
 }

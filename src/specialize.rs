@@ -4,8 +4,8 @@ use std::mem;
 use crate::core::{self, Definitions, What};
 use crate::eval::{self, written};
 use crate::ir::{
-    ArcId, Block, Body, ConstantId, Data, DataId, Function, FunctionId, Local, Program, Statement,
-    Type, Value,
+    Block, Body, ConstantId, Data, DataId, Function, FunctionId, Local, Program, Statement, Type,
+    Value,
 };
 use crate::primitives::PRIMITIVES;
 use crate::report::Diagnostic;
@@ -21,10 +21,9 @@ pub fn specialize(program: &core::Program) -> Result<Program, Diagnostic> {
     let mut made = Made {
         program,
         types: Vec::new(),
-        arcs: Vec::new(),
         copies: Vec::new(),
         waiting: Vec::new(),
-        data: Vec::new(),
+        texts: Vec::new(),
     };
     let constants = constants(program).map(|id| made.copy(Origin::Definition(id), vec![], None));
     let constants = constants.collect();
@@ -38,8 +37,7 @@ pub fn specialize(program: &core::Program) -> Result<Program, Diagnostic> {
     Ok(Program {
         functions: functions.into_iter().map(|(_, it)| it).collect(),
         types: made.types.into_iter().map(|(_, data)| data).collect(),
-        arcs: made.arcs,
-        data: made.data,
+        texts: made.texts,
         constants,
         main,
     })
@@ -59,14 +57,12 @@ fn constants(program: &core::Program) -> impl Iterator<Item = core::Id> {
 struct Made<'p> {
     program: &'p core::Program,
     types: Vec<(value::Value, Data)>,
-    /// What each kind of box holds, by which it is found again.
-    arcs: Vec<Type>,
     /// Each at the index of its function.
     copies: Vec<Copy>,
     /// Those whose bodies are not lowered yet. The last is next, so that a chain without end is followed before the
     /// many that branch from it.
     waiting: Vec<FunctionId>,
-    data: Vec<u8>,
+    texts: Vec<String>,
 }
 
 //
@@ -90,32 +86,14 @@ impl Made<'_> {
         if let Some(number) = self.types.iter().position(|(other, _)| *other == ty) {
             return Type::Data(DataId(number));
         }
-        let (id, arguments) = ty.data();
-        if self.program.is_box(id) {
-            let held = self.enter(arguments[0].clone());
-            return self.enter_box(held);
-        }
         let number = self.types.len();
-        let data = Data {
-            name: written(self.program, &ty),
-            place: self.program.definitions[id.0].place.clone(),
-            cases: Vec::new(),
-        };
-        self.types.push((ty.clone(), data));
-        for case in 0..self.program.cases(id).len() {
+        self.types.push((ty.clone(), Data::new()));
+        for case in 0..self.program.cases(ty.data().0).len() {
             let fields = eval::fields(self.program, &ty, case).into_iter();
             let fields = fields.map(|field| self.enter(field)).collect();
-            self.types[number].1.cases.push(fields);
+            self.types[number].1.push(fields);
         }
         Type::Data(DataId(number))
-    }
-
-    fn enter_box(&mut self, held: Type) -> Type {
-        let entered = self.arcs.iter().position(|other| *other == held);
-        Type::Arc(ArcId(entered.unwrap_or_else(|| {
-            self.arcs.push(held);
-            self.arcs.len() - 1
-        })))
     }
 }
 
@@ -482,9 +460,8 @@ impl Lowering<'_, '_> {
             }
             core::Term::Bool(value) => self.name(Type::Bool, Value::Number(*value as u64)),
             core::Term::Text(text) => {
-                let start = self.made.data.len();
-                self.made.data.extend(text.bytes());
-                self.name(Type::Text, Value::Text(start..self.made.data.len()))
+                self.made.texts.push(text.clone());
+                self.name(Type::Text, Value::Text(self.made.texts.len() - 1))
             }
             core::Term::Unit => self.name(Type::Unit, Value::Unit),
             core::Term::Let { ty, value, body }
@@ -633,7 +610,7 @@ impl Lowering<'_, '_> {
         let Type::Data(id) = self.locals[subject.0] else {
             return vec![Variable::Fact];
         };
-        let fields = 0..self.made.types[id.0].1.cases[case].len();
+        let fields = 0..self.made.types[id.0].1[case].len();
         fields
             .map(|number| Variable::Local(self.field(subject, case, number)))
             .collect()
@@ -643,7 +620,7 @@ impl Lowering<'_, '_> {
         let Type::Data(id) = self.locals[subject.0] else {
             unreachable!("only a struct and an enum have fields")
         };
-        let ty = self.made.types[id.0].1.cases[case][number];
+        let ty = self.made.types[id.0].1[case][number];
         self.name(ty, Value::Field(subject, case, number))
     }
 

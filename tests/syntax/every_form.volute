@@ -12,7 +12,7 @@ Ord (T: Type) Type := { impl eq: Eq(T), lt: Fn (T, T) bool, le: Fn (T, T) bool }
 Shape := enum { Circle { radius: f64 }, Rect { width: f64, height: f64 }, Empty };
 Option (T: Type) Type := enum { None, Some { value: T } };
 Tag := enum {};
-Vec (T: Type, n: i32) Type := enum { Nil { is: n = 0 }, Cons { m: i32, head: T, tail: Arc(Vec(T, m)), is: n = m + 1 } };
+Vec (T: Type, n: i32) Type := enum { Nil { is: n = 0 }, Cons { m: i32, head: T, tail: Vec(T, m), is: n = m + 1 } };
 
 put (text: Text) [_: IO] unit := extern({ module := "host", name := "put" });
 sqrt (x: f64) f64 := extern({ module := "math", name := "sqrt" });

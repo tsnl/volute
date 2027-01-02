@@ -3,7 +3,7 @@
 //! schemes", 1995).
 
 use crate::core::{Definitions, Id, Term, What};
-use crate::eval::{bound_in_arm, unboxed};
+use crate::eval::bound_in_arm;
 
 //
 // Public API
@@ -63,7 +63,7 @@ impl<D: Definitions> Uses<'_, D> {
     /// What the function gives comes before what is on the way to that. Proofs are left out, since they only repeat calls
     /// that the body makes, or that it states something of.
     fn visit(&mut self, term: &Term) {
-        match unboxed(self.definitions, term) {
+        match term {
             Term::Call(function, given) => {
                 self.visit(function);
                 given.iter().for_each(|it| self.visit(it));
@@ -114,7 +114,7 @@ impl<D: Definitions> Uses<'_, D> {
     }
 
     fn is(&self, term: &Term) -> Is {
-        match unboxed(self.definitions, term) {
+        match term {
             Term::Local(index) => self.scope[self.scope.len() - 1 - index],
             _ => Is::Neither,
         }
