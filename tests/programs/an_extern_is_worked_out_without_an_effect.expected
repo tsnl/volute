@@ -1,2 +1,2 @@
-tests/programs/an_extern_is_worked_out_without_an_effect.volute:2:43: error[effect-in-type]: `at` needs a handler, and a type, a fact or a proof has none
+tests/programs/an_extern_is_worked_out_without_an_effect.volute:2:43: error[pure-calls-program]: `at` needs `IO`: a function without `[io: IO]` has none, nor has a type, a fact or a proof
 build exit 1

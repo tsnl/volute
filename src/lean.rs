@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::{iter, mem, slice};
 
 use crate::core::{
-    self, Definition, Definitions, Line, Proof, Reason, Recursion, Term, Theorem, What,
+    self, Definition, Definitions, Form, Line, Proof, Reason, Recursion, Term, Theorem, What,
 };
 use crate::eval;
 use crate::export::{Binder, Export, Kind, Level, Recursor, TermNumber, Type, Types};
@@ -30,8 +30,9 @@ pub fn export(program: &core::Program) -> String {
         proofs: HashMap::new(),
     };
     for group in &program.groups {
-        match program.what(group[0]) {
-            What::Data { parameters, .. } => lowering.types(group, parameters),
+        let Definition { taken, what, .. } = program.definition(group[0]);
+        match what {
+            What::Data(_) => lowering.types(group, taken),
             _ => lowering.values(group),
         }
     }
@@ -103,58 +104,48 @@ type Declare = fn(&mut Export, &str, TermNumber, TermNumber);
 impl<'p> Lowering<'p> {
     fn values(&mut self, group: &[core::Id]) {
         let program = self.program;
-        let definitions = || group.iter().map(|id| (*id, &program.definitions[id.0]));
-        for (_, definition) in definitions() {
-            if let What::Extern {
-                ty: ty @ Term::Fn(_, taken, _),
-                witness,
-                ..
-            }
-            | What::Value {
-                ty: ty @ Term::Fn(_, taken, _),
-                recursion: Some(Recursion::Unknown(witness)),
-                ..
-            } = &definition.what
-            {
-                let (ty, value) = (self.lower(ty), self.under("lam", 0, taken, witness));
+        for definition in group.iter().map(|id| program.definition(*id)) {
+            if let Some(witness) = definition.what.witness() {
+                let ty = self.under("forallE", 0, &definition.taken, &definition.result);
+                let value = self.under("lam", 0, &definition.taken, witness);
                 self.declare(Export::hide, &kernel_name(definition), ty, value);
             }
         }
-        for (id, definition) in definitions() {
-            let name = kernel_name(definition);
-            let (name, ty, value) = match &definition.what {
-                What::Value {
-                    ty: Term::Fn(_, taken, result),
-                    value: Term::Lambda(.., body),
+        for id in group {
+            let definition = program.definition(*id);
+            let mut name = kernel_name(definition);
+            let value = match &definition.what {
+                What::Function {
+                    body,
                     recursion: Some(Recursion::OnAPart(on)),
                 } => {
+                    let (id, on) = (*id, *on);
                     self.recursive(Itself {
                         id,
-                        taken,
-                        result,
+                        definition,
                         body,
-                        on: *on,
-                        of: &taken[*on],
+                        on,
                     });
                     continue;
                 }
-                What::Value {
-                    ty,
-                    value,
-                    recursion: Some(Recursion::Unknown(_)),
-                } => (name_beside(&name), ty, self.lower(value)),
-                What::Value { ty, value, .. } => (name, ty, self.lower(value)),
-                What::Primitive { ty, row } => {
-                    let constant = format!("Volute.{}", PRIMITIVES[*row].name);
-                    (name, ty, self.to.constant(&constant, &[]))
+                What::Function { body, recursion } => {
+                    if recursion.is_some() {
+                        name = name_beside(&name);
+                    }
+                    self.under("lam", 0, &definition.taken, body)
                 }
-                What::Extern { .. } | What::Data { .. } => continue,
+                What::Constant(value) => self.lower(value),
+                What::Primitive(row) => {
+                    let constant = format!("Volute.{}", PRIMITIVES[*row].name);
+                    self.to.constant(&constant, &[])
+                }
+                What::Extern { .. } | What::Data(_) => continue,
             };
-            let how = match ty.is_of_a_lemma() {
-                true => Export::prove,
-                false => Export::define,
+            let how = match definition.result {
+                Term::Same(_) => Export::prove,
+                _ => Export::define,
             };
-            let ty = self.lower(ty);
+            let ty = self.under("forallE", 0, &definition.taken, &definition.result);
             self.declare(how, &name, ty, value);
         }
     }
@@ -185,11 +176,11 @@ impl<'p> Lowering<'p> {
                 self.variable(place)
             }
             Term::Global(id) => {
-                let name = kernel_name(&self.program.definitions[id.0]);
+                let name = kernel_name(self.program.definition(*id));
                 self.with_the_key(&name)
             }
             Term::Data(id, arguments) => {
-                let name = kernel_name(&self.program.definitions[id.0]);
+                let name = kernel_name(self.program.definition(*id));
                 self.applied(&name, &**arguments)
             }
             Term::Type => self.to.sort(Level::One),
@@ -217,10 +208,12 @@ impl<'p> Lowering<'p> {
             Term::Lambda(first, taken, body) => self.under("lam", *first, taken, body),
             Term::Call(function, given) => self.call(function, given),
             Term::Let {
+                form: Form::Value,
                 variable,
                 ty,
                 value,
                 body,
+                ..
             } => self.closed(|it| {
                 // A second name of a variable is that variable.
                 let place = it.place(value).unwrap_or_else(|| {
@@ -229,19 +222,20 @@ impl<'p> Lowering<'p> {
                 });
                 it.with([(*variable, place)], body)
             }),
-            Term::Run(result) => self.applied("Volute.Run", [&**result]),
-            Term::Done { ty, value } => self.applied("Volute.Run.done", [&**ty, value]),
-            Term::Then {
+            Term::Let {
+                form: Form::Run,
                 variable,
                 ty,
+                value: step,
+                body,
                 result,
-                step,
-                rest,
             } => {
                 let run = self.applied("Volute.Run.bind", [&**ty, result, step]);
-                let rest = self.under("lam", *variable, slice::from_ref(&**ty), rest);
+                let rest = self.under("lam", *variable, slice::from_ref(&**ty), body);
                 self.to.call(run, &[rest])
             }
+            Term::Run(result) => self.applied("Volute.Run", [&**result]),
+            Term::Done { ty, value } => self.applied("Volute.Run.done", [&**ty, value]),
             Term::SomeRun(result) => self.applied("Volute.Run.mk", [&**result]),
             Term::Match {
                 subject,
@@ -263,7 +257,7 @@ impl<'p> Lowering<'p> {
             }
             Term::Field(id, subject, number) => {
                 let subject = self.lower(subject);
-                let ty = kernel_name(&self.program.definitions[id.0]);
+                let ty = kernel_name(self.program.definition(*id));
                 self.to.field(&ty, *number, subject)
             }
         }
@@ -295,7 +289,7 @@ impl<'p> Lowering<'p> {
                         it.to.apply(&format!("Volute.{name}"), &[], &given)
                     }
                     Line::By(Reason::Case(id, case), about) => {
-                        let name = kernel_name(&it.program.definitions[id.0]);
+                        let name = kernel_name(it.program.definition(*id));
                         let theorem = it.with_the_key(&format!("{}.{case}", name_beside(&name)));
                         let given: Vec<TermNumber> = about.iter().map(|it| lines[it]).collect();
                         it.to.call(theorem, &given)
@@ -365,7 +359,7 @@ impl<'p> Lowering<'p> {
 
     fn case_of(&mut self, of: &Term, case: usize, fields: &[TermNumber]) -> TermNumber {
         let (id, arguments) = of.data();
-        let name = kernel_name(&self.program.definitions[id.0]);
+        let name = kernel_name(self.program.definition(id));
         let case = self.applied(&case_name(&name, &self.program.cases(id)[case]), arguments);
         self.to.call(case, fields)
     }
@@ -452,7 +446,7 @@ impl<'p> Lowering<'p> {
                 }
             }));
         }
-        let name = kernel_name(&self.program.definitions[id.0]);
+        let name = kernel_name(self.program.definition(id));
         self.to.apply(&format!("{name}.rec"), &[Level::One], &given)
     }
 
@@ -599,19 +593,23 @@ impl Lowering<'_> {
 #[derive(Clone, Copy)]
 struct Itself<'p> {
     id: core::Id,
-    taken: &'p [Term],
-    result: &'p Term,
+    definition: &'p Definition,
     body: &'p Term,
-    /// The number of the parameter that the function goes through, and its type.
+    /// The number of the parameter that the function goes through.
     on: usize,
-    of: &'p Term,
 }
 
-impl Itself<'_> {
+impl<'p> Itself<'p> {
+    /// The type of that parameter.
+    fn of(&self) -> &'p Term {
+        &self.definition.taken[self.on]
+    }
+
     /// The parameters that may change from call to call.
     fn others(&self) -> impl Iterator<Item = usize> {
-        let is_type = |number: &usize| self.taken[*number] == Term::Type;
-        (0..self.taken.len()).filter(move |number| *number != self.on && !is_type(number))
+        let taken = self.definition.taken.iter().enumerate();
+        let others = taken.filter(|(number, ty)| *number != self.on && **ty != Term::Type);
+        others.map(|(number, _)| number)
     }
 }
 
@@ -619,20 +617,21 @@ impl<'p> Lowering<'p> {
     /// The recursor, the function, which is that behind a lock, and for each case that it gives what its body does. It
     /// does so behind a lock because the recursor does, where both sides compute to the same.
     fn recursive(&mut self, itself: Itself<'p>) {
-        let name = kernel_name(&self.program.definitions[itself.id.0]);
+        let Definition { taken, result, .. } = itself.definition;
+        let name = kernel_name(itself.definition);
         let behind = name_beside(&name);
-        let ty = self.under("forallE", 0, itself.taken, itself.result);
+        let ty = self.under("forallE", 0, taken, result);
         let recursor = self.recursion(itself);
         self.declare(Export::define, &behind, ty, recursor);
         let (key, recursor) = (self.variable(KEY), self.with_the_key(&behind));
         // The type of a function that takes a type is of a higher universe.
-        let takes_a_type = itself.taken.contains(&Term::Type);
+        let takes_a_type = taken.contains(&Term::Type);
         let level = [[Level::One], [Level::Two]][takes_a_type as usize];
         let value = (self.to).apply("Volute.locked", &level, &[ty, key, recursor]);
         self.declare(Export::define, &name, ty, value);
-        let own = (0..itself.taken.len()).map(|number| Term::Variable(number, "".into()));
+        let own = (0..taken.len()).map(|number| Term::Variable(number, "".into()));
         let call = Term::Call(Term::Global(itself.id).into(), own.collect());
-        for case in 0..self.program.cases(itself.of.data().0).len() {
+        for case in 0..self.program.cases(itself.of().data().0).len() {
             let mut of_any = |kind, equality, terms: &[&Term]| {
                 self.closed(|it| {
                     let _ = it.open(Binder::Takes("lam", ty));
@@ -641,8 +640,8 @@ impl<'p> Lowering<'p> {
                     it.to.apply(equality, &[Level::One], &given)
                 })
             };
-            let is_so = of_any("forallE", "Eq", &[itself.result, &call, itself.body]);
-            let same = of_any("lam", "Eq.refl", &[itself.result, &call]);
+            let is_so = of_any("forallE", "Eq", &[result, &call, itself.body]);
+            let same = of_any("lam", "Eq.refl", &[result, &call]);
             let same = self.to.call(same, &[recursor]);
             let given = [ty, key, recursor, is_so, same];
             let proof = self.to.apply("Volute.unlocked", &level, &given);
@@ -654,14 +653,14 @@ impl<'p> Lowering<'p> {
 
     fn recursion(&mut self, itself: Itself<'p>) -> TermNumber {
         self.closed(|it| {
-            it.take("lam", 0, itself.taken);
+            it.take("lam", 0, &itself.definition.taken);
             let gives = |it: &mut Self, whole| {
                 it.closed(|it| {
                     it.take_anew("forallE", itself, whole);
-                    it.lower(itself.result)
+                    it.lower(&itself.definition.result)
                 })
             };
-            let function = it.recursor(itself.of, &gives, &|it, arm| {
+            let function = it.recursor(itself.of(), &gives, &|it, arm| {
                 let whole = it.take_the_case(itself, arm);
                 it.take_anew("lam", itself, whole);
                 it.in_the_arm((itself, arm.clone()), &[itself.body])[0]
@@ -684,27 +683,28 @@ impl<'p> Lowering<'p> {
 
     /// Takes the parameters, and for the one that the function goes through the fields of a case, which it is.
     fn take_at(&mut self, kind: Kind, itself: Itself<'p>, case: usize) -> Arm {
-        self.take(kind, 0, &itself.taken[..itself.on]);
-        let types = eval::fields(self.program, itself.of, case);
+        let (before, after) = itself.definition.taken.split_at(itself.on);
+        self.take(kind, 0, before);
+        let types = eval::fields(self.program, itself.of(), case);
         let (fields, gave) = (self.take_fields(kind, &types), HashMap::new());
         let arm = Arm { case, fields, gave };
         let whole = self.take_the_case(itself, &arm);
         self.scope.push((itself.on, whole));
-        self.take(kind, itself.on + 1, &itself.taken[itself.on + 1..]);
+        self.take(kind, itself.on + 1, &after[1..]);
         arm
     }
 
     fn take_the_case(&mut self, itself: Itself<'p>, arm: &Arm) -> usize {
         let fields = self.variables(arm.fields.clone());
-        let ty = self.lower(itself.of);
-        let made = self.case_of(itself.of, arm.case, &fields);
+        let ty = self.lower(itself.of());
+        let made = self.case_of(itself.of(), arm.case, &fields);
         self.open(Binder::Let(ty, made))
     }
 
     /// Takes the parameters again, where the one that the function goes through is the variable at `whole`. Those that
     /// may change from call to call have binders of their own.
     fn take_anew(&mut self, kind: Kind, itself: Itself<'p>, whole: usize) {
-        for (number, ty) in itself.taken.iter().enumerate() {
+        for (number, ty) in itself.definition.taken.iter().enumerate() {
             let place = match ty {
                 _ if number == itself.on => whole,
                 Term::Type => PARAMETERS + number,
@@ -725,10 +725,8 @@ impl<'p> Lowering<'p> {
 /// The types of a group at their own parameters, and then those of each container that a field applies to one, also a field
 /// of such a container. The kernel adds all the types of a container at once, in the order that they are declared in.
 fn members(program: &core::Program, group: &[core::Id]) -> Vec<Term> {
-    let What::Data { parameters, .. } = program.what(group[0]) else {
-        unreachable!("this is a group of types")
-    };
-    let own = (0..parameters.len()).map(|number| Term::Variable(number, "".into()));
+    let own = (0..program.definition(group[0]).taken.len())
+        .map(|number| Term::Variable(number, "".into()));
     let own: Rc<[Term]> = own.collect();
     let of_the_group = |it: &Term| matches!(it, Term::Data(id, _) if group.contains(id));
     let mut members: Vec<Term> = Vec::new();
@@ -775,13 +773,13 @@ impl Lowering<'_> {
         let members = members(self.program, group);
         let types = members[..group.len()].iter();
         let types = types.map(|ty| self.data(ty, parameters)).collect();
-        let first = kernel_name(&self.program.definitions[group[0].0]);
+        let first = kernel_name(self.program.definition(group[0]));
         let names = members.iter().enumerate().map(|(number, member)| {
             match number.checked_sub(group.len()) {
                 Some(container) => format!("{first}.rec_{}", container + 1),
                 None => format!(
                     "{}.rec",
-                    kernel_name(&self.program.definitions[member.data().0.0])
+                    kernel_name(self.program.definition(member.data().0))
                 ),
             }
         });
@@ -804,7 +802,7 @@ impl Lowering<'_> {
     fn data(&mut self, of: &Term, parameters: &[Term]) -> Type {
         let program = self.program;
         let id = of.data().0;
-        let name = kernel_name(&program.definitions[id.0]);
+        let name = kernel_name(program.definition(id));
         let cases = program.cases(id).iter().enumerate();
         let cases = cases.map(|(number, case)| {
             let fields = eval::fields(program, of, number);
@@ -836,7 +834,7 @@ impl Lowering<'_> {
             it.given_to(motives.start + number, [subject])
         });
         let id = member.data().0;
-        let name = kernel_name(&program.definitions[id.0]);
+        let name = kernel_name(program.definition(id));
         let cases = self.cases(members).into_iter().enumerate();
         let own = cases.filter(|(_, (member, _))| *member == number);
         let rules = own.map(|(arm, (_, case))| {

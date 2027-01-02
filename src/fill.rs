@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use tree_sitter::Node;
 
-use crate::core::{Builtin, Id, Term};
+use crate::core::{Builtin, Definitions, Id, Term};
 use crate::eval::{evaluate, fields as field_types, written};
 use crate::known::{Group, Known};
 use crate::prove::Here;
@@ -81,8 +81,8 @@ impl<'s> Elaborator<'s> {
         if let Some(needed) = members.iter().find(needs_a_value) {
             let names = members
                 .iter()
-                .map(|id| format!("`{}`", self.known.name_of(*id)));
-            let (names, needed) = (names.collect::<Vec<_>>(), self.known.name_of(*needed));
+                .map(|id| format!("`{}`", self.known.name(*id)));
+            let (names, needed) = (names.collect::<Vec<_>>(), self.known.name(*needed));
             let message = match names.len() {
                 1 => format!("`{needed}` needs itself"),
                 _ => format!(
@@ -109,7 +109,7 @@ impl<'s> Elaborator<'s> {
         let found = self.known.witness(&result, &mut self.scope, &[]);
         let node = self.known.value(id).child_by_field_name("result");
         let node = node.unwrap_or_else(|| field(self.known.binding(id), "type"));
-        let name = self.known.name_of(id);
+        let name = self.known.name(id);
         let message = format!("nothing says that `{name}` ends, or that its type has a value");
         found.map_or_else(|| self.error("may-be-empty", node, message), Ok)
     }
@@ -309,7 +309,7 @@ impl<'s> Elaborator<'s> {
         let (parameter, fact) = &signature.parameters[arguments.len()];
         let fact = signature.about(fact, arguments);
         self.here().proof(&fact).or_else(|why| {
-            let (name, source) = (self.known.name_of(id), self.known.bindings[id.0].source);
+            let (name, source) = (self.known.name(id), self.known.bindings[id.0].source);
             let asked = source.text_of(parameter.ty);
             let message = format!("`{name}` asks for `{asked}`, {why}");
             self.error("unproved-fact", node, message)

@@ -1,2 +1,2 @@
-tests/programs/a_proof_has_no_step_in_it.volute:2:46: error[effect-in-type]: `put` needs a handler, and a type, a fact or a proof has none
+tests/programs/a_proof_has_no_step_in_it.volute:2:46: error[pure-calls-program]: `put` needs `IO`: a function without `[io: IO]` has none, nor has a type, a fact or a proof
 build exit 1

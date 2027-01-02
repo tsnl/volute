@@ -4,15 +4,17 @@ use std::mem;
 
 use tree_sitter::Node;
 
-use crate::core::{Arm, Builtin, Case, Definition, Definitions, Field, Id, Recursion, Term, What};
+use crate::core::{
+    Arm, Builtin, Case, Definition, Definitions, Field, Form, Id, Recursion, Term, What,
+};
 use crate::eval::{Extent, evaluate, fields as field_types, work_out, written};
 use crate::fill::Elaborator;
 use crate::known::{Binding, Group, builtin_type, function_type};
 use crate::primitives::PRIMITIVES;
 use crate::recursion::on_a_part;
 use crate::report::Diagnostic;
-use crate::scope::{Body, Form, Typed};
-use crate::signature::{Signature, bound_types};
+use crate::scope::{Body, Typed};
+use crate::signature::{Made, Signature, bound_types};
 use crate::syntax::{field, fields, kind, path, unparenthesised};
 
 //
@@ -27,20 +29,22 @@ impl<'s> Elaborator<'s> {
             members: vec![id],
             reaches_itself: false,
         });
-        let what = self.apart(id, |inner| inner.what(id))?;
-        self.add(id, what);
+        let made = self.apart(id, |inner| inner.made_of(id))?;
+        self.add(id, made);
         match self.known.open.pop_if(|group| group.members[0] == id) {
             Some(group) => self.complete(group),
             None => Ok(()),
         }
     }
 
-    fn add(&mut self, id: Id, what: What) {
+    fn add(&mut self, id: Id, (taken, result, what): Made) {
         let Binding { source, node } = self.known.bindings[id.0];
         self.known.definitions[id.0] = Some(Definition {
             module: source.module.clone(),
             name: source.text_of(field(node, "name")).to_string(),
             place: source.place(field(node, "name")),
+            taken,
+            result,
             what,
         });
     }
@@ -59,7 +63,7 @@ impl<'s> Elaborator<'s> {
         Ok(elaborated)
     }
 
-    fn what(&mut self, id: Id) -> Result<What, Diagnostic> {
+    fn made_of(&mut self, id: Id) -> Result<Made, Diagnostic> {
         let signature = self.whole_signature(id)?;
         match (self.known.data(id), signature) {
             (Some(node), signature) => self.data(id, node, signature),
@@ -97,7 +101,7 @@ impl<'s> Elaborator<'s> {
                 let first = self.known.signature(group.members[0]);
                 let [count, first] = [signature, first].map(|it| it.map(|it| it.parameters.len()));
                 if count != first {
-                    let [one, other] = [group.members[0], *id].map(|id| self.known.name_of(id));
+                    let [one, other] = [group.members[0], *id].map(|id| self.known.name(id));
                     let message = format!(
                         "`{one}` and `{other}` name each other, so they take the same parameters"
                     );
@@ -120,7 +124,7 @@ impl<'s> Elaborator<'s> {
                     },
                 };
                 let definition = self.known.definitions[id.0].as_mut();
-                if let Some(What::Value { recursion, .. }) = definition.map(|it| &mut it.what) {
+                if let Some(What::Function { recursion, .. }) = definition.map(|it| &mut it.what) {
                     *recursion = Some(found);
                 }
             }
@@ -129,7 +133,7 @@ impl<'s> Elaborator<'s> {
         Ok(())
     }
 
-    fn function(&mut self, id: Id, signature: Signature<'s>) -> Result<What, Diagnostic> {
+    fn function(&mut self, id: Id, signature: Signature<'s>) -> Result<Made, Diagnostic> {
         let body = field(self.known.value(id), "body");
         if self.is_extern(body) {
             return self.supplied(body, signature);
@@ -137,26 +141,20 @@ impl<'s> Elaborator<'s> {
         let result = self.stated(body, &signature.result)?;
         let body = self.whole(|inner| inner.ending(body, Some(&result)))?;
         let body = body.in_form(signature.form());
-        Ok(What::Value {
-            ty: signature.ty(),
-            value: Term::Lambda(0, signature.taken().into(), body.into()),
-            recursion: None,
-        })
+        let recursion = None;
+        Ok(signature.of(What::Function { body, recursion }))
     }
 
     /// An `impl` is where an instance is made. One that only names another is that one.
-    fn instance_of(&mut self, id: Id, signature: Signature<'s>) -> Result<What, Diagnostic> {
+    fn instance_of(&mut self, id: Id, signature: Signature<'s>) -> Result<Made, Diagnostic> {
         let value = self.known.value(id);
         let class = self.value_of(&signature.result);
         let made = self.whole(|inner| match value.kind() {
             kind::RECORD | kind::CONSTRUCTION => inner.construction(value, Some(&class)),
             _ => inner.term(value, Some(&class)),
         })?;
-        Ok(What::Value {
-            ty: signature.ty(),
-            value: Term::Lambda(0, signature.taken().into(), made.term.into()),
-            recursion: None,
-        })
+        let (body, recursion) = (made.term, None);
+        Ok(signature.of(What::Function { body, recursion }))
     }
 
     /// Whether this body calls `extern`, which stands for a function that is made elsewhere.
@@ -169,7 +167,7 @@ impl<'s> Elaborator<'s> {
     }
 
     /// What the compiler supplies is an extern of `"volute"`, in one of its own modules.
-    fn supplied(&mut self, node: Node<'s>, signature: Signature<'s>) -> Result<What, Diagnostic> {
+    fn supplied(&mut self, node: Node<'s>, signature: Signature<'s>) -> Result<Made, Diagnostic> {
         let [module, name] = self.place_of_extern(node)?;
         if module != "volute" {
             return self.host_function(node, signature, [module, name]);
@@ -179,10 +177,8 @@ impl<'s> Elaborator<'s> {
             return self.error("reserved-module", node, message);
         }
         let row = PRIMITIVES.iter().position(|row| row.name == name);
-        Ok(What::Primitive {
-            ty: signature.ty(),
-            row: row.expect("the compiler names only rows that are there"),
-        })
+        let row = row.expect("the compiler names only rows that are there");
+        Ok(signature.of(What::Primitive(row)))
     }
 
     /// The module of an extern and its name there: the prelude's `Extern`, as it is worked out from what the call says.
@@ -215,7 +211,7 @@ impl<'s> Elaborator<'s> {
         node: Node<'s>,
         signature: Signature<'s>,
         [module, name]: [String; 2],
-    ) -> Result<What, Diagnostic> {
+    ) -> Result<Made, Diagnostic> {
         let is_pure = matches!(signature.form(), Form::Value);
         let is_builtin = |ty: &Term| matches!(ty, Term::Builtin(_));
         let mut taken = signature.parameters.iter().map(|(_, ty)| ty);
@@ -223,15 +219,15 @@ impl<'s> Elaborator<'s> {
         if is_pure || gives_text || !taken.all(is_builtin) || !is_builtin(&signature.result) {
             return self.not_yet(node);
         }
-        Ok(What::Extern {
-            ty: signature.ty(),
-            witness: Term::SomeRun(signature.result.into()),
+        let witness = Term::SomeRun(signature.result.clone().into());
+        Ok(signature.of(What::Extern {
             module,
             name,
-        })
+            witness,
+        }))
     }
 
-    fn constant(&mut self, id: Id) -> Result<What, Diagnostic> {
+    fn constant(&mut self, id: Id) -> Result<Made, Diagnostic> {
         let binding = self.known.binding(id);
         let stated = binding.child_by_field_name("type");
         let is_type = |stated| self.known.is_type_of_types(self.known.source, stated);
@@ -242,11 +238,7 @@ impl<'s> Elaborator<'s> {
                 (made.term, made.ty)
             }
         };
-        Ok(What::Value {
-            ty,
-            value,
-            recursion: None,
-        })
+        Ok((vec![], ty, What::Constant(value)))
     }
 
     /// The value of `name := value;` or `name: Type := value;`, at the top of a file or in a block. The type may be a
@@ -306,19 +298,22 @@ impl<'s> Elaborator<'s> {
                 let fact = match is_sameness {
                     true => {
                         let ty = inner.unknowns.add("the type", node);
-                        let one = inner.check(field(node, "left"), &ty)?;
-                        let other = inner.check(field(node, "right"), &ty)?;
+                        let one = inner.side(field(node, "left"), &ty)?;
+                        let other = inner.side(field(node, "right"), &ty)?;
                         Term::Same([ty, one, other].into())
                     }
-                    false => {
-                        let bool = Term::Builtin(Builtin::Bool);
-                        Term::came(inner.check(node, &bool)?, true)
-                    }
+                    false => Term::came(inner.side(node, &Term::Builtin(Builtin::Bool))?, true),
                 };
                 Ok((fact, Term::Type))
             })
         })?;
         Ok(fact.term)
+    }
+
+    /// What is bound in a side of a fact stays in it.
+    fn side(&mut self, node: Node<'s>, ty: &Term) -> Result<Term, Diagnostic> {
+        let side = self.under([], |inner| inner.term(node, Some(ty)))?;
+        Ok(side.term)
     }
 
     /// What a type, a fact or a proof says does not act on the world.
@@ -380,10 +375,7 @@ impl<'s> Elaborator<'s> {
             kind::FIELD | kind::CONSTRUCTION | kind::RECORD => self.construction(node, expected)?,
             kind::IF => self.if_else(node, expected)?,
             kind::MATCH => self.match_on(node, expected)?,
-            kind::BLOCK => {
-                let body = self.under([], |inner| inner.block(node, expected))?;
-                self.scope.standing(body)
-            }
+            kind::BLOCK => self.block(node, expected)?,
             _ => return self.not_yet(node),
         };
         let may_be_a_type = self.is_name(node) || [kind::CALL, kind::FN].contains(&node.kind());
@@ -474,9 +466,7 @@ impl<'s> Elaborator<'s> {
             }
             (Some(id), _) => {
                 self.reach(id, node)?;
-                let What::Value { ty, .. } = self.known.what(id) else {
-                    unreachable!("a constant is a value")
-                };
+                let ty = &self.known.definition(id).result;
                 Ok((Term::Global(id), self.stated(node, ty)?))
             }
             (None, Some(builtin)) => Ok((Term::Builtin(builtin), Term::Type)),
@@ -536,10 +526,7 @@ impl<'s> Elaborator<'s> {
         ty: Term,
     ) -> Typed {
         let mut bodies = arms.iter().flatten().chain(&rest);
-        let form = match bodies.any(|it| it.form == Form::Run) {
-            true => Form::Run,
-            false => Form::Value,
-        };
+        let form = Form::of(bodies.any(|it| it.form == Form::Run));
         let arms = arms.into_iter().map(|arm| arm.map(|it| it.arm(form)));
         let matched = Term::Match {
             subject: subject.into(),
@@ -548,14 +535,12 @@ impl<'s> Elaborator<'s> {
             rest: rest.map(|rest| rest.in_form(form).into()),
             result: form.ty(ty.clone()).into(),
         };
-        match form {
-            Form::Value => (matched, ty),
-            Form::Run => self.scope.bind("_", Form::Run, (matched, ty)),
-        }
+        self.scope.standing(form, (matched, ty))
     }
 
-    /// Each statement binds its value in those after it. One that ends in a step gives its name to the step's result.
+    /// Each statement binds its value in those after it, in front of all that the block stands in.
     fn block(&mut self, node: Node<'s>, expected: Option<&Term>) -> Result<Typed, Diagnostic> {
+        let outside = self.scope.count;
         for statement in fields(node, "statement") {
             let name = statement.child_by_field_name("name");
             let name = name.map_or("_", |name| self.text(name));
@@ -569,11 +554,13 @@ impl<'s> Elaborator<'s> {
             }
             self.scope.name(name, (term, self.unknowns.solved(&ty)));
         }
-        match (node.child_by_field_name("result"), expected) {
-            (Some(result), _) => self.ending(result, expected),
-            (None, Some(goal @ Term::Same(_))) => self.search(node, goal),
-            (None, _) => Ok((Term::Unit, Term::Builtin(Builtin::Unit))),
-        }
+        let gives = match (node.child_by_field_name("result"), expected) {
+            (Some(result), _) => self.ending(result, expected)?,
+            (None, Some(goal @ Term::Same(_))) => self.search(node, goal)?,
+            (None, _) => (Term::Unit, Term::Builtin(Builtin::Unit)),
+        };
+        self.scope.forget(outside);
+        Ok(gives)
     }
 }
 
@@ -625,26 +612,19 @@ impl<'s> Elaborator<'s> {
             }
             (result, _) => result,
         };
-        Ok(match form {
-            Form::Value => (called, result),
-            Form::Run => self.scope.bind("_", Form::Run, (called, result)),
-        })
+        Ok(self.scope.standing(form, (called, result)))
     }
 
     fn may_act(&self, program: Node) -> Result<(), Diagnostic> {
-        let name = self.text(program);
         let io = Term::Builtin(Builtin::Io);
-        if self.scope.is_pure {
-            let message =
-                format!("`{name}` needs a handler, and a type, a fact or a proof has none");
-            return self.error("effect-in-type", program, message);
+        if !self.scope.is_pure && self.scope.nearest(|ty| *ty == io).is_some() {
+            return Ok(());
         }
-        if self.scope.nearest(|ty| *ty == io).is_none() {
-            let message =
-                format!("`{name}` needs `IO`, so only a function with `[io: IO]` may call it");
-            return self.error("pure-calls-program", program, message);
-        }
-        Ok(())
+        let message = format!(
+            "`{}` needs `IO`: a function without `[io: IO]` has none, nor has a type, a fact or a proof",
+            self.text(program)
+        );
+        self.error("pure-calls-program", program, message)
     }
 
     /// `a.area(it)`, a call of a function that an instance holds.
@@ -786,17 +766,14 @@ impl<'s> Elaborator<'s> {
         id: Id,
         value: Node<'s>,
         signature: Option<Signature<'s>>,
-    ) -> Result<What, Diagnostic> {
+    ) -> Result<Made, Diagnostic> {
         let parameters = signature.as_ref().map_or(vec![], Signature::taken);
         let binding = self.known.binding(id);
         if let Some(stated) = binding.child_by_field_name("type") {
             return self.not_yet(stated);
         }
-        let itself = What::Data {
-            parameters: parameters.clone(),
-            cases: vec![],
-        };
-        self.add(id, itself);
+        let made_of = |cases| (parameters.clone(), Term::Type, What::Data(cases));
+        self.add(id, made_of(vec![]));
         let written = match value.kind() {
             kind::STRUCT => vec![(field(binding, "name"), value)],
             _ => fields(value, "case")
@@ -810,17 +787,21 @@ impl<'s> Elaborator<'s> {
             if cases.iter().any(|other| other.name == name) {
                 return Err(self.known.source.duplicate(node));
             }
-            let fields = self.declared_fields(id, case)?;
+            let fields = self.declared_fields(id, case, parameters.len())?;
             cases.push(Case { name, fields });
         }
-        Ok(What::Data { parameters, cases })
+        Ok(made_of(cases))
     }
 
     /// To the kernel a type is made of its own values at the parameters that it has itself, and at no others. So the
     /// types that it holds are also finitely many.
-    fn declared_fields(&mut self, id: Id, case: Node<'s>) -> Result<Vec<Field>, Diagnostic> {
-        let parameters = (0..self.known.signature(id).map_or(0, |it| it.parameters.len()))
-            .map(|number| self.scope.variable(number).term.clone());
+    fn declared_fields(
+        &mut self,
+        id: Id,
+        case: Node<'s>,
+        parameters: usize,
+    ) -> Result<Vec<Field>, Diagnostic> {
+        let parameters = (0..parameters).map(|number| self.scope.variable(number).term.clone());
         let parameters: Vec<Term> = parameters.collect();
         let mut declared: Vec<Field> = Vec::new();
         for declaration in fields(case, "field") {
@@ -843,7 +824,7 @@ impl<'s> Elaborator<'s> {
                 _ => false,
             };
             if let Some(changed) = ty.find(&is_changed) {
-                let (name, held) = (self.known.name_of(id), written(&self.known, changed));
+                let (name, held) = (self.known.name(id), written(&self.known, changed));
                 let message = format!(
                     "`{name}` holds `{held}`: a type holds itself, or one that holds it back, only at its own parameters"
                 );

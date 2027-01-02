@@ -242,7 +242,7 @@ impl Export {
         self.apply("Volute.Text.mk", &[], &[bytes])
     }
 
-    pub fn natural(&mut self, number: &BigUint) -> TermNumber {
+    fn natural(&mut self, number: &BigUint) -> TermNumber {
         self.term(json!({"natVal": number.to_string()}))
     }
 }

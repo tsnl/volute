@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::mem;
+use std::ops::Range;
 
-use crate::core::{self, Definitions, Term, What};
+use crate::core::{self, Definition, Definitions, Term, What};
 use crate::eval;
 use crate::ir::{
     Block, Data, DataId, Function, FunctionId, Host, Local, Program, Statement, Type, Value,
@@ -46,9 +47,9 @@ pub fn specialize(program: &core::Program) -> Result<Program, Diagnostic> {
 /// Groups come after those they use, so this is also the order to compute the constants in.
 fn constants(program: &core::Program) -> impl Iterator<Item = core::Id> {
     let ids = program.groups.iter().flatten().copied();
-    ids.filter(|id| match program.what(*id) {
-        What::Value { ty, .. } => time(program, ty) == Time::Running,
-        What::Primitive { .. } | What::Extern { .. } | What::Data { .. } => false,
+    ids.filter(|id| {
+        let Definition { result, what, .. } = program.definition(*id);
+        matches!(what, What::Constant(_)) && time(program, result) == Time::Running
     })
 }
 
@@ -58,8 +59,8 @@ struct Made<'p> {
     program: &'p core::Program,
     types: Vec<(Term, Data)>,
     hosts: Vec<Host>,
-    /// Each at the index of its function.
-    copies: Vec<Copy>,
+    /// Each at the index of its function: where that is written, and the types and the instances that it takes here.
+    copies: Vec<(Origin, Vec<Term>)>,
     /// Those whose bodies are not lowered yet. The last is next, so that a chain without end is followed before the
     /// many that branch from it.
     waiting: Vec<FunctionId>,
@@ -138,18 +139,6 @@ fn builtin_type(builtin: core::Builtin) -> Type {
 // Copies
 //
 
-/// A function at one choice of the types and the instances that it takes.
-struct Copy {
-    of: Origin,
-    known: Vec<Term>,
-    /// What each parameter is in the body.
-    scope: Scope,
-    /// The types of those that are there at run time.
-    parameters: Vec<Type>,
-    /// The type of a constant, or of what a function gives.
-    result: Type,
-}
-
 /// Where a function is written.
 #[derive(Clone, Copy, PartialEq)]
 enum Origin {
@@ -165,21 +154,11 @@ const LARGEST: usize = 200;
 impl Made<'_> {
     /// It is entered before its body is lowered, so that a call of itself finds it.
     fn copy(&mut self, of: Origin, known: Vec<Term>) -> FunctionId {
-        let is_it = |other: &Copy| other.of == of && other.known == known;
-        if let Some(number) = self.copies.iter().position(is_it) {
+        let copy = (of, known);
+        if let Some(number) = self.copies.iter().position(|other| *other == copy) {
             return FunctionId(number);
         }
-        let (scope, parameters, result) = match of {
-            Origin::Definition(id) => self.definition(id, &known),
-            Origin::Field(id, number) => self.field(id, number, &known),
-        };
-        self.copies.push(Copy {
-            of,
-            known,
-            scope,
-            parameters,
-            result,
-        });
+        self.copies.push(copy);
         let copy = FunctionId(self.copies.len() - 1);
         self.waiting.push(copy);
         copy
@@ -193,9 +172,16 @@ impl Made<'_> {
         })
     }
 
-    /// What each parameter of a definition is, the types of those that are there at run time, and the result's.
+    /// What each parameter is, the types of those that are there at run time, and the type of what it gives.
+    fn signature(&mut self, of: Origin, known: &[Term]) -> (Scope, Vec<Type>, Type) {
+        match of {
+            Origin::Definition(id) => self.definition(id, known),
+            Origin::Field(id, number) => self.field(id, number, known),
+        }
+    }
+
     fn definition(&mut self, id: core::Id, known: &[Term]) -> (Scope, Vec<Type>, Type) {
-        let (taken, result) = signature(self.program, id);
+        let Definition { taken, result, .. } = self.program.definition(id);
         let (mut scope, mut parameters) = (Scope::new(), Vec::new());
         let mut known = known.iter();
         for (number, ty) in taken.iter().enumerate() {
@@ -213,24 +199,24 @@ impl Made<'_> {
         (scope, parameters, result)
     }
 
-    /// The same of a function in an instance, which is under what the `impl` takes. Its class says its type.
+    /// This one is under what the `impl` takes, and its class says its type.
     fn field(&mut self, id: core::Id, number: usize, known: &[Term]) -> (Scope, Vec<Type>, Type) {
-        let (_, class) = signature(self.program, id);
+        let class = &self.program.definition(id).result;
         let class = eval::evaluate(self.program, class, &eval::bound(known));
         let fields = eval::fields(self.program, &class, 0);
         let Term::Fn(_, taken, result) = &fields[number] else {
             unreachable!("an instance holds only functions")
         };
-        let (first, _) = held(self.program, id, number);
+        let (own, _) = held(self.program, id, number);
         let parameters: Vec<Type> = taken.iter().map(|ty| self.enter(ty.clone())).collect();
-        let locals = (0..parameters.len()).map(|it| (first + it, Variable::Local(Local(it))));
+        let locals = own.zip((0..).map(|number| Variable::Local(Local(number))));
         let known = known.iter().cloned().map(Variable::Known).enumerate();
         let result = self.enter((**result).clone());
         (known.chain(locals).collect(), parameters, result)
     }
 
     fn limit(&self, last: FunctionId) -> Result<(), Diagnostic> {
-        let Copy { of, known, .. } = &self.copies[last.0];
+        let (of, known) = &self.copies[last.0];
         let (Origin::Definition(id) | Origin::Field(id, _)) = *of;
         match known.iter().map(Term::size).sum::<usize>() > LARGEST {
             true => Err(Diagnostic {
@@ -252,27 +238,26 @@ impl Made<'_> {
 
 impl Made<'_> {
     fn function(&mut self, id: FunctionId) -> Function {
-        let copy = &self.copies[id.0];
-        let (value, asks) = match copy.of {
+        let (of, known) = self.copies[id.0].clone();
+        let (scope, locals, result) = self.signature(of, &known);
+        let (value, asks) = match of {
             Origin::Field(instance, number) => (held(self.program, instance, number).1, false),
-            Origin::Definition(definition) => match self.program.what(definition) {
-                What::Value { value, .. } => {
-                    let (_, result) = signature(self.program, definition);
-                    (value, matches!(result, Term::Run(_)))
+            Origin::Definition(definition) => {
+                let Definition { result, what, .. } = self.program.definition(definition);
+                match what {
+                    What::Function { body, .. } | What::Constant(body) => {
+                        (body, matches!(result, Term::Run(_)))
+                    }
+                    _ => unreachable!("this has no body"),
                 }
-                _ => unreachable!("this has no body"),
-            },
+            }
         };
-        let (parameters, result) = (copy.parameters.len(), copy.result);
+        let parameters = locals.len();
         let mut body = Lowering {
-            scope: copy.scope.clone(),
-            locals: copy.parameters.clone(),
+            scope,
+            locals,
             block: Vec::new(),
             made: self,
-        };
-        let value = match value {
-            Term::Lambda(.., body) => body,
-            value => value,
         };
         body.put(value, Target::Return);
         Function {
@@ -285,22 +270,11 @@ impl Made<'_> {
     }
 }
 
-/// What a definition takes, and the type of what it is or gives.
-fn signature(program: &core::Program, id: core::Id) -> (&[Term], &Term) {
-    match program.what(id) {
-        What::Value { ty, .. } | What::Primitive { ty, .. } | What::Extern { ty, .. } => match ty {
-            Term::Fn(_, taken, result) => (taken, result),
-            ty => (&[], ty),
-        },
-        What::Data { .. } => unreachable!("a type is not there at run time"),
-    }
-}
-
-/// The function in the field of this number of what an `impl` makes, and the number of the first variable that it takes.
-fn held(program: &core::Program, id: core::Id, number: usize) -> (usize, &Term) {
+/// The function in the field of this number of what an `impl` makes: the numbers of what it takes, and its body.
+fn held(program: &core::Program, id: core::Id, number: usize) -> (Range<usize>, &Term) {
     let fields = program.instance_fields(id).expect("an `impl` makes one");
     match &fields[number] {
-        function @ Term::Lambda(first, ..) => (*first, function),
+        Term::Lambda(first, taken, body) => (*first..first + taken.len(), body),
         _ => unreachable!("an instance holds only functions"),
     }
 }
@@ -342,12 +316,6 @@ impl Lowering<'_, '_> {
                     ty,
                     value,
                     body,
-                }
-                | Term::Then {
-                    variable,
-                    ty,
-                    step: value,
-                    rest: body,
                     ..
                 },
                 _,
@@ -372,23 +340,19 @@ impl Lowering<'_, '_> {
                 self.switch(subject, arms, rest.as_deref(), target);
             }
             (Term::Call(function, arguments), Target::Return) => {
-                match self.call(function, arguments) {
-                    (_, Value::Call(function, arguments)) => {
-                        self.block.push(Statement::Tail(function, arguments));
-                    }
-                    (ty, operation) => {
-                        let value = self.name(ty, operation);
-                        self.block.push(Statement::Return(value));
-                    }
-                }
+                let (ty, called) = self.call(function, arguments);
+                let last = match called {
+                    Value::Call(function, arguments) => Statement::Tail(function, arguments),
+                    operation => Statement::Return(self.name(ty, operation)),
+                };
+                self.block.push(last);
             }
-            (_, Target::Return) => {
+            _ => {
                 let value = self.term(term);
-                self.block.push(Statement::Return(value));
-            }
-            (_, Target::Local(local)) => {
-                let value = self.term(term);
-                self.block.push(Statement::Let(local, Value::Copy(value)));
+                self.block.push(match target {
+                    Target::Return => Statement::Return(value),
+                    Target::Local(local) => Statement::Let(local, Value::Copy(value)),
+                });
             }
         }
     }
@@ -402,8 +366,7 @@ impl Lowering<'_, '_> {
             Term::Global(id) => {
                 let mut constants = constants(self.made.program);
                 let constant = constants.position(|it| it == *id).unwrap();
-                let function = self.made.copy(Origin::Definition(*id), vec![]);
-                let ty = self.made.copies[function.0].result;
+                let (_, _, ty) = self.made.definition(*id, &[]);
                 self.name(ty, Value::Constant(constant))
             }
             Term::Call(function, arguments) => {
@@ -417,23 +380,6 @@ impl Lowering<'_, '_> {
                 self.name(Type::Text, Value::Text(self.made.texts.len() - 1))
             }
             Term::Unit => self.name(Type::Unit, Value::Unit),
-            Term::Let {
-                variable,
-                ty,
-                value,
-                body,
-            }
-            | Term::Then {
-                variable,
-                ty,
-                step: value,
-                rest: body,
-                ..
-            } => {
-                self.bind(*variable, ty, value);
-                self.term(body)
-            }
-            Term::Done { value, .. } => self.term(value),
             Term::Match { result, .. } => {
                 let result = self.run_time(result);
                 let result = self.local(result);
@@ -449,16 +395,19 @@ impl Lowering<'_, '_> {
                 let subject = self.term(subject);
                 self.field(subject, 0, *number)
             }
+            Term::Let { .. } | Term::Done { .. } => {
+                unreachable!("what is bound stands in front of a body")
+            }
             Term::Type
             | Term::Data(..)
             | Term::Builtin(_)
             | Term::Fn(..)
             | Term::Run(_)
             | Term::Same(_)
-            | Term::Proof(_) => unreachable!("no type and no proof is there at run time"),
-            Term::Unknown(_) => unreachable!("the elaborator solves each"),
-            Term::SomeRun(_) => unreachable!("a witness is not run"),
-            Term::Lambda(..) => unreachable!("a function is only defined and called"),
+            | Term::Proof(_)
+            | Term::Unknown(_)
+            | Term::SomeRun(_)
+            | Term::Lambda(..) => unreachable!("this is not there at run time"),
         }
     }
 
@@ -481,7 +430,7 @@ impl Lowering<'_, '_> {
                 (origin, known, locals)
             }
             function => {
-                let (taken, _) = signature(program, function.global());
+                let taken = &program.definition(function.global()).taken;
                 let (mut known, mut locals) = (Vec::new(), Vec::new());
                 for (ty, argument) in taken.iter().zip(arguments) {
                     match time(program, ty) {
@@ -493,10 +442,10 @@ impl Lowering<'_, '_> {
                 (Origin::Definition(function.global()), known, locals)
             }
         };
+        let (_, parameters, result) = self.made.signature(origin, &known);
         if let Origin::Definition(id) = origin {
-            let (_, parameters, result) = self.made.definition(id, &known);
-            match program.what(id) {
-                What::Primitive { row, .. } => {
+            match &program.definition(id).what {
+                What::Primitive(row) => {
                     return (result, Value::Operate(&PRIMITIVES[*row], locals));
                 }
                 What::Extern { module, name, .. } => {
@@ -512,9 +461,7 @@ impl Lowering<'_, '_> {
                 _ => {}
             }
         }
-        let copy = self.made.copy(origin, known);
-        let result = self.made.copies[copy.0].result;
-        (result, Value::Call(copy, locals))
+        (result, Value::Call(self.made.copy(origin, known), locals))
     }
 
     /// The function that an instance holds in the field of this number. One that only passes on what it takes is the
@@ -525,20 +472,17 @@ impl Lowering<'_, '_> {
             unreachable!("only an `impl` makes an instance")
         };
         let id = function.global();
-        let (first, Term::Lambda(_, own, body)) = held(program, id, number) else {
-            unreachable!("an instance holds only functions")
-        };
-        if let Term::Call(function, arguments) = &**body
+        let (mut own, body) = held(program, id, number);
+        if let Term::Call(function, arguments) = body
             && let Term::Global(called) = **function
         {
-            let given = || signature(program, called).0.iter().zip(arguments.iter());
+            let taken = &program.definition(called).taken;
+            let given = || taken.iter().zip(arguments.iter());
             let at = |when| given().filter(move |it| time(program, it.0) == when);
             let (of_known, mut passed) = (at(Time::Compiling), at(Time::Running));
-            let is_own = |number| {
-                let given = passed.next();
-                given.is_some_and(|(_, it)| matches!(it, Term::Variable(it, _) if *it == number))
-            };
-            if (first..first + own.len()).all(is_own) && passed.next().is_none() {
+            let mut is_next =
+                |it: &Term| matches!(it, Term::Variable(number, _) if own.next() == Some(*number));
+            if passed.all(|it| is_next(it.1)) && own.next().is_none() {
                 let of_known =
                     of_known.map(|it| eval::evaluate(program, it.1, &eval::bound(&known)));
                 return (Origin::Definition(called), of_known.collect());

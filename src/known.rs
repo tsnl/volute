@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use tree_sitter::Node;
 
-use crate::core::{BUILTIN_TYPES, Builtin, Definition, Definitions, Id, Term, What};
+use crate::core::{BUILTIN_TYPES, Builtin, Definition, Definitions, Id, Term};
 use crate::eval::{bound, evaluate, fields as field_types, written};
 use crate::modules::{GIVEN, PRELUDE, imports};
 use crate::report::Diagnostic;
@@ -78,7 +78,7 @@ impl<'s> Known<'s> {
                 takes_only_handlers && results.contains(&it.result)
             })
         };
-        let main = self.definition(GIVEN, "main");
+        let main = self.defined(GIVEN, "main");
         main.filter(is_main).ok_or_else(|| {
             let message = "a program has a function `main` that is given nothing but handlers, and gives an `i32` or `unit`";
             let node = main.map_or(self.source.tree.root_node(), |id| self.binding(id));
@@ -111,9 +111,9 @@ impl<'s> Known<'s> {
     /// The definition that a path names in a file, `area` or `shapes.area`. A file's own names hide the prelude's.
     pub fn named(&self, source: &Source, path: &[Node]) -> Option<Id> {
         match source.texts_of(path)[..] {
-            [name] if self.is_free(source, name) => self.definition(PRELUDE, name),
-            [name] => self.definition(&source.module, name),
-            [module, name] => self.definition(self.module(source, module)?, name),
+            [name] if self.is_free(source, name) => self.defined(PRELUDE, name),
+            [name] => self.defined(&source.module, name),
+            [module, name] => self.defined(self.module(source, module)?, name),
             _ => None,
         }
     }
@@ -126,7 +126,7 @@ impl<'s> Known<'s> {
         }
     }
 
-    fn definition(&self, module: &str, name: &str) -> Option<Id> {
+    fn defined(&self, module: &str, name: &str) -> Option<Id> {
         match self.names[module].get(name) {
             Some(Named::Definition(id)) => Some(*id),
             _ => None,
@@ -149,28 +149,15 @@ impl<'s> Known<'s> {
 
     /// The prelude's own, whatever a program names so.
     pub fn in_the_prelude(&self, name: &str) -> Id {
-        self.definition(PRELUDE, name).unwrap()
+        self.defined(PRELUDE, name).unwrap()
     }
 
     pub fn signature(&self, id: Id) -> Option<&Signature<'s>> {
         self.signatures[id.0].as_ref()
     }
 
-    pub fn is_of_the_prelude(&self, id: Id) -> bool {
+    fn is_of_the_prelude(&self, id: Id) -> bool {
         self.bindings[id.0].source.module == PRELUDE
-    }
-
-    /// The name as the file being elaborated writes it, once it imports the module.
-    pub fn name_of(&self, id: Id) -> String {
-        let Binding { source, node } = self.bindings[id.0];
-        let name = source.text_of(field(node, "name"));
-        match [PRELUDE, &self.source.module].contains(&&*source.module) {
-            true => name.to_string(),
-            false => {
-                let module = source.path.file_stem().unwrap();
-                format!("{}.{name}", module.display())
-            }
-        }
     }
 
     /// Whether the definition is still being elaborated, or one that reaches it and is reached from it is.
@@ -266,23 +253,32 @@ impl<'s> Known<'s> {
 //
 
 impl Definitions for Known<'_> {
+    /// The name as the file being elaborated writes it, once it imports the module.
     fn name(&self, id: Id) -> String {
-        self.name_of(id)
+        let Binding { source, node } = self.bindings[id.0];
+        let name = source.text_of(field(node, "name"));
+        match [PRELUDE, &self.source.module].contains(&&*source.module) {
+            true => name.to_string(),
+            false => {
+                let module = source.path.file_stem().unwrap();
+                format!("{}.{name}", module.display())
+            }
+        }
     }
 
     fn round(&self, id: Id, _: usize) -> Vec<usize> {
         self.signature(id).unwrap().round()
     }
 
-    fn what(&self, id: Id) -> &What {
+    fn definition(&self, id: Id) -> &Definition {
         let definition = self.definitions[id.0].as_ref();
-        &definition.expect("it is elaborated when it is named").what
+        definition.expect("it is elaborated when it is named")
     }
 
     /// One in a group that is not complete reaches itself, though it is not marked so yet: only what is being elaborated
     /// joins a group with it.
     fn is_opaque(&self, id: Id) -> bool {
-        self.is_open(id) || self.what(id).is_opaque()
+        self.is_open(id) || self.definition(id).is_opaque()
     }
 }
 
@@ -330,7 +326,7 @@ impl<'s> Known<'s> {
         let text = self.source.text_of(name);
         let found = self.cases(id).iter().position(|case| case.name == text);
         found.ok_or_else(|| {
-            let message = format!("`{}` has no case `{text}`", self.name_of(id));
+            let message = format!("`{}` has no case `{text}`", self.name(id));
             self.source.report("unknown-case", name, message)
         })
     }
@@ -492,7 +488,7 @@ impl<'s> Known<'s> {
         let Some(Term::Global(id)) = goal.iter().find_map(|it| it.find(&is_opaque)) else {
             return String::new();
         };
-        let name = self.name_of(*id);
+        let name = self.name(*id);
         match self.is_open(*id) {
             true => format!("; `{name}` is not worked out before its definition is complete"),
             false => format!(
@@ -511,13 +507,5 @@ impl<'s> Known<'s> {
         let (parameter, written) = (unknown.parameter, self.source.text_of(unknown.node));
         let message = format!("nothing says what `{parameter}` is in `{written}`");
         self.source.report("cannot-infer", unknown.node, message)
-    }
-
-    pub fn name_of_case(&self, id: Id, case: usize) -> String {
-        let (of, case) = (self.name_of(id), &self.cases(id)[case].name);
-        match self.data(id).map(|it| it.kind()) {
-            Some(kind::ENUM) => format!("{of}.{case}"),
-            _ => of,
-        }
     }
 }

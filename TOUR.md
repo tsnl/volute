@@ -332,14 +332,15 @@ hand on, so it can call no program: that is the error `pure-calls-program`.
 
 In core a program is typed by what it gives when called, which is a *run*. `Run(i32)` is the type of the runs that give
 an `i32` if they end. That is another type than `i32`, so nothing can take a run for a number, and two calls of one
-program are not thought to give the same. A run is made in two ways. `Done` does nothing and gives a value. `Then` takes
-a run, called a *step*, and what follows, which is a function of what the step gave: a result is in scope after its step
-and nowhere else. The two make `Run` a *monad*, which Moggi found to be the shape that effects of all kinds share
+program are not thought to give the same. A run is made in two ways. `Done` does nothing and gives a value. A `Let` binds
+a value in what follows, and one of the form `Run` runs a *step* and binds what that gave: a result is in scope after its
+step and nowhere else. The two make `Run` a *monad*, which Moggi found to be the shape that effects of all kinds share
 ("Notions of computation and monads", 1991).
 
-The programmer writes neither. In `digits(n, next(), 3)` the elaborator takes the call of `next` out in front, as a
-`Then`, and puts the variable it binds where the call stood. It goes through a call from left to right, so the steps
-come out in the order written. What is pure stays where it stands, since no one can tell when it is computed. An `if` or
+The programmer writes neither. In `digits(n, next(), 3)` the elaborator takes the call of `next` out in front, as such a
+`Let`, and puts the variable it binds where the call stood. It goes through a call from left to right, so the steps come
+out in the order written, and so do the bindings of a block that stands inside an expression. Any other pure value stays
+where it is, since no one can tell when it is computed. An `if` or
 a `match` with a step in an arm becomes a run as a whole, and so a step of what is around it, and its own step stays in
 the arm. Nothing is known of what a run gives, so a test `a and next()` is made again of `a` and the result once the run
 is done, and its arms know both. So core has the steps in order, and both ways out of core read that order there.
@@ -486,7 +487,7 @@ that calls itself on parts and is not what its body says, and a look behind a lo
 
 [src/ir.rs](src/ir.rs) and [src/specialize.rs](src/specialize.rs). Every intermediate result gets a name, which is
 A-normal form (Flanagan, Sabry, Duba and Felleisen, "The essence of compiling with continuations", 1993). Facts are
-gone, a match is a `Switch`, a `Then` is the step's call and then the rest, and a function's parameters are its first
+gone, a match is a `Switch`, a step is its call and then what follows, and a function's parameters are its first
 locals. A constant is a function of no parameters that is called once, when the program starts. The order of the groups
 is the order to compute the constants in: one comes after every constant it uses, also through the functions it calls.
 

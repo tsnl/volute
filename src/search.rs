@@ -1,6 +1,6 @@
 use tree_sitter::Node;
 
-use crate::core::{Id, Term};
+use crate::core::{Definitions, Id, Term};
 use crate::eval::{evaluate, written};
 use crate::known::Known;
 use crate::report::Diagnostic;
@@ -149,7 +149,7 @@ impl Search<'_, '_> {
             return Err(self.known.unsolved(unknown));
         }
         let [before, after] = [before, wanted].map(|ty| written(self.known, ty));
-        let name = self.known.name_of(id);
+        let name = self.known.name(id);
         let message = format!(
             "the search has no end: for `{before}`, `{name}` asks for `{after}`, and so on"
         );
@@ -158,7 +158,7 @@ impl Search<'_, '_> {
 
     fn no_instance(&self, wanted: &Term) -> Diagnostic {
         let wanted = written(self.known, &self.unknowns.solved(wanted));
-        let asking = self.path.last().map(|(id, _)| self.known.name_of(*id));
+        let asking = self.path.last().map(|(id, _)| self.known.name(*id));
         let asking = asking.map_or(String::new(), |name| format!(", which `{name}` asks for"));
         self.report("no-instance", format!("no `impl` gives `{wanted}`{asking}"))
     }
@@ -169,7 +169,7 @@ impl Search<'_, '_> {
             return self.known.unsolved(unknown);
         }
         let names = offers.iter().filter_map(|offer| match offer {
-            Offer::Impl(id) => Some(format!("`{}`", self.known.name_of(*id))),
+            Offer::Impl(id) => Some(format!("`{}`", self.known.name(*id))),
             Offer::Parameter(_) => None,
         });
         let names = names.collect::<Vec<_>>().join(" and ");
