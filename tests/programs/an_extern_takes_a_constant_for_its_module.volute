@@ -1,3 +1,0 @@
-host := "host";
-write (text: Text) [_: IO] unit := extern { name := "put", module := host };
-main () [io: IO] unit := write("written\n");

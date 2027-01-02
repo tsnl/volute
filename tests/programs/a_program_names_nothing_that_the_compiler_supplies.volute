@@ -1,2 +1,2 @@
-add (a: i32, b: i32) i32 := extern { module := "volute", name := "i32.add" };
+add (a: i32, b: i32) i32 := extern({ module := "volute", name := "i32.add" });
 main () i32 := add(1, 2);

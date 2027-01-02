@@ -75,7 +75,6 @@
 
 ; The grammar's reserved words but the booleans.
 [
-  "struct"
   "enum"
   "impl"
   "using"
@@ -85,7 +84,6 @@
   "or"
   "if"
   "else"
-  "extern"
   "lambda"
   "Fn"
 ] @keyword

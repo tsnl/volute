@@ -452,10 +452,6 @@
             "named": true
           },
           {
-            "type": "extern_struct_expr",
-            "named": true
-          },
-          {
             "type": "field_expr",
             "named": true
           },
@@ -868,27 +864,6 @@
         ]
       }
     }
-  },
-  {
-    "type": "extern_expr",
-    "named": true,
-    "fields": {
-      "value": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "record_expr",
-            "named": true
-          }
-        ]
-      }
-    }
-  },
-  {
-    "type": "extern_struct_expr",
-    "named": true,
-    "fields": {}
   },
   {
     "type": "field_decl",
@@ -1439,10 +1414,6 @@
           },
           {
             "type": "enum_expr",
-            "named": true
-          },
-          {
-            "type": "extern_expr",
             "named": true
           },
           {
@@ -3107,10 +3078,6 @@
     "named": false
   },
   {
-    "type": "extern",
-    "named": false
-  },
-  {
     "type": "false",
     "named": false
   },
@@ -3157,10 +3124,6 @@
   {
     "type": "string_literal",
     "named": true
-  },
-  {
-    "type": "struct",
-    "named": false
   },
   {
     "type": "true",

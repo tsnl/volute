@@ -1,2 +1,2 @@
-sqrt (x: i32) i32 := extern { module := "math", name := "sqrt" };
+sqrt (x: i32) i32 := extern({ module := "math", name := "sqrt" });
 main () i32 := sqrt(4);

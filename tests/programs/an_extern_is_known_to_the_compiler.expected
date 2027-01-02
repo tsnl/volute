@@ -1,0 +1,2 @@
+tests/programs/an_extern_is_known_to_the_compiler.volute:1:43: error[unknown-extern]: the compiler cannot work out the module and the name of this
+build exit 1

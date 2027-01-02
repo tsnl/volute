@@ -277,10 +277,6 @@
         {
           "type": "SYMBOL",
           "name": "_type_body"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "extern_struct_expr"
         }
       ]
     },
@@ -370,10 +366,6 @@
               {
                 "type": "SYMBOL",
                 "name": "_type_body"
-              },
-              {
-                "type": "SYMBOL",
-                "name": "extern_expr"
               }
             ]
           }
@@ -1247,36 +1239,6 @@
             "type": "SYMBOL",
             "name": "_expr"
           }
-        }
-      ]
-    },
-    "extern_expr": {
-      "type": "SEQ",
-      "members": [
-        {
-          "type": "STRING",
-          "value": "extern"
-        },
-        {
-          "type": "FIELD",
-          "name": "value",
-          "content": {
-            "type": "SYMBOL",
-            "name": "record_expr"
-          }
-        }
-      ]
-    },
-    "extern_struct_expr": {
-      "type": "SEQ",
-      "members": [
-        {
-          "type": "STRING",
-          "value": "extern"
-        },
-        {
-          "type": "STRING",
-          "value": "struct"
         }
       ]
     },
@@ -3152,14 +3114,6 @@
       {
         "type": "STRING",
         "value": "false"
-      },
-      {
-        "type": "STRING",
-        "value": "extern"
-      },
-      {
-        "type": "STRING",
-        "value": "struct"
       },
       {
         "type": "STRING",

@@ -1,0 +1,2 @@
+tests/programs/an_extern_is_a_functions_whole_body.volute:1:40: error[type-mismatch]: `extern` is called, and its call is a function's whole body
+build exit 1

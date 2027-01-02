@@ -1,0 +1,8 @@
+Target := enum { Node, Browser };
+target := Target.Node;
+
+module_of (it: Target) Text := match (it) { Target.Node => "host"; Target.Browser => "web"; };
+host (name: Text) Extern := { module := module_of(target), name := name };
+
+write (text: Text) [_: IO] unit := extern(host("put"));
+main () [io: IO] unit := write("written\n");

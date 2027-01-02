@@ -1,2 +1,2 @@
-ask () [_: IO] Text := extern { module := "host", name := "ask" };
+ask () [_: IO] Text := extern({ module := "host", name := "ask" });
 main () [io: IO] unit := put(ask());

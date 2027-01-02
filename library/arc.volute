@@ -1,4 +1,4 @@
 # What makes a box and what reads one. A type that holds itself holds a box of itself.
 
-new (value: T) {T: Type} Arc(T) := extern { module := "volute", name := "arc.new" };
-get (box: Arc(T)) {T: Type} T := extern { module := "volute", name := "arc.get" };
+new (value: T) {T: Type} Arc(T) := extern({ module := "volute", name := "arc.new" });
+get (box: Arc(T)) {T: Type} T := extern({ module := "volute", name := "arc.get" });

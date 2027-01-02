@@ -713,6 +713,9 @@ impl<'s> Known<'s> {
             }
             ["Type"] => source.not_yet(path[0]),
             ["IO"] => mismatch("`IO` is a handler's type, which only `[...]` asks for".to_string()),
+            ["extern"] => {
+                mismatch("`extern` is called, and its call is a function's whole body".to_string())
+            }
             _ => unknown(
                 path[0],
                 format!("nothing here is named `{}`", names.join(".")),

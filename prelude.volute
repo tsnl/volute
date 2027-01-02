@@ -1,7 +1,7 @@
-# What an `extern` is given: the module that has the function, and its name there.
+# What `extern` is given: the module that has the function, and its name there.
 Extern := { module: Text, name: Text };
 
-put (text: Text) [_: IO] unit := extern { module := "host", name := "put" };
+put (text: Text) [_: IO] unit := extern({ module := "host", name := "put" });
 
 # A box holds one value, and counts who holds the box. It has no case to make or to match: `arc.new` makes one and
 # `arc.get` reads one, in the library's `arc`. To the kernel a box is what it holds.
@@ -28,21 +28,21 @@ Ord (T: Type) Type := { lt: Fn (T, T) bool, le: Fn (T, T) bool };
 
 # `i32`
 
-i32_add (a: i32, b: i32) i32 := extern { module := "volute", name := "i32.add" };
-i32_sub (a: i32, b: i32) i32 := extern { module := "volute", name := "i32.sub" };
-i32_mul (a: i32, b: i32) i32 := extern { module := "volute", name := "i32.mul" };
-i32_quo (a: i32, b: i32) i32 := extern { module := "volute", name := "i32.quo" };
-i32_rem (a: i32, b: i32) i32 := extern { module := "volute", name := "i32.rem" };
-i32_and (a: i32, b: i32) i32 := extern { module := "volute", name := "i32.and" };
-i32_or (a: i32, b: i32) i32 := extern { module := "volute", name := "i32.or" };
-i32_xor (a: i32, b: i32) i32 := extern { module := "volute", name := "i32.xor" };
-i32_shl (a: i32, b: i32) i32 := extern { module := "volute", name := "i32.shl" };
-i32_shr (a: i32, b: i32) i32 := extern { module := "volute", name := "i32.shr" };
-i32_neg (a: i32) i32 := extern { module := "volute", name := "i32.neg" };
-i32_not (a: i32) i32 := extern { module := "volute", name := "i32.not" };
-i32_eq (a: i32, b: i32) bool := extern { module := "volute", name := "i32.eq" };
-i32_lt (a: i32, b: i32) bool := extern { module := "volute", name := "i32.lt" };
-i32_le (a: i32, b: i32) bool := extern { module := "volute", name := "i32.le" };
+i32_add (a: i32, b: i32) i32 := extern({ module := "volute", name := "i32.add" });
+i32_sub (a: i32, b: i32) i32 := extern({ module := "volute", name := "i32.sub" });
+i32_mul (a: i32, b: i32) i32 := extern({ module := "volute", name := "i32.mul" });
+i32_quo (a: i32, b: i32) i32 := extern({ module := "volute", name := "i32.quo" });
+i32_rem (a: i32, b: i32) i32 := extern({ module := "volute", name := "i32.rem" });
+i32_and (a: i32, b: i32) i32 := extern({ module := "volute", name := "i32.and" });
+i32_or (a: i32, b: i32) i32 := extern({ module := "volute", name := "i32.or" });
+i32_xor (a: i32, b: i32) i32 := extern({ module := "volute", name := "i32.xor" });
+i32_shl (a: i32, b: i32) i32 := extern({ module := "volute", name := "i32.shl" });
+i32_shr (a: i32, b: i32) i32 := extern({ module := "volute", name := "i32.shr" });
+i32_neg (a: i32) i32 := extern({ module := "volute", name := "i32.neg" });
+i32_not (a: i32) i32 := extern({ module := "volute", name := "i32.not" });
+i32_eq (a: i32, b: i32) bool := extern({ module := "volute", name := "i32.eq" });
+i32_lt (a: i32, b: i32) bool := extern({ module := "volute", name := "i32.lt" });
+i32_le (a: i32, b: i32) bool := extern({ module := "volute", name := "i32.le" });
 
 impl add_i32: Add(i32, i32, i32) := { add := i32_add };
 impl sub_i32: Sub(i32, i32, i32) := { sub := i32_sub };
@@ -61,8 +61,8 @@ impl ord_i32: Ord(i32) := { lt := i32_lt, le := i32_le };
 
 # `bool`
 
-bool_eq (a: bool, b: bool) bool := extern { module := "volute", name := "bool.eq" };
-bool_not (a: bool) bool := extern { module := "volute", name := "bool.not" };
+bool_eq (a: bool, b: bool) bool := extern({ module := "volute", name := "bool.eq" });
+bool_not (a: bool) bool := extern({ module := "volute", name := "bool.not" });
 
 impl eq_bool: Eq(bool) := { eq := bool_eq };
 impl not_bool: Not(bool) := { not := bool_not };

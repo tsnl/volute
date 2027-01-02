@@ -1,10 +1,11 @@
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::mem;
 
 use tree_sitter::Node;
 
 use crate::core::{Builtin, Case, Definition, Definitions, Field, Id, Recursion, Term, What};
-use crate::eval::{evaluate, fields as field_types, read_back_each};
+use crate::eval::{Extent, evaluate, fields as field_types, read_back_each, work_out};
 use crate::fill::Elaborator;
 use crate::known::{Binding, Group, builtin_type, function_type};
 use crate::primitives::PRIMITIVES;
@@ -125,7 +126,7 @@ impl<'s> Elaborator<'s> {
 
     fn function(&mut self, id: Id, signature: Signature<'s>) -> Result<What, Diagnostic> {
         let body = field(self.known.value(id), "body");
-        if body.kind() == kind::EXTERN {
+        if self.is_extern(body) {
             return self.supplied(body, signature);
         }
         let result = self.stated(body, &signature.result)?;
@@ -155,6 +156,15 @@ impl<'s> Elaborator<'s> {
         })
     }
 
+    /// Whether this body calls `extern`, which stands for a function that is made elsewhere.
+    fn is_extern(&self, body: Node) -> bool {
+        let called = body.child_by_field_name("function");
+        called.is_some_and(|it| {
+            let is_free = self.known.is_free(self.known.source, "extern") && !self.is_local(it);
+            is_free && self.known.source.text_of(it) == "extern"
+        })
+    }
+
     /// What the compiler supplies is an extern of `"volute"`, in one of its own modules.
     fn supplied(&mut self, node: Node<'s>, signature: Signature<'s>) -> Result<What, Diagnostic> {
         let [module, name] = self.place_of_extern(node)?;
@@ -172,24 +182,30 @@ impl<'s> Elaborator<'s> {
         })
     }
 
-    /// The module of an extern and its name there: the prelude's `Extern`, with texts that are known here.
-    fn place_of_extern(&mut self, node: Node<'s>) -> Result<[String; 2], Diagnostic> {
+    /// The module of an extern and its name there: the prelude's `Extern`, as it is worked out from what the call says.
+    fn place_of_extern(&mut self, call: Node<'s>) -> Result<[String; 2], Diagnostic> {
+        let arguments = fields(field(call, "arguments"), "argument");
+        let function = field(call, "function");
+        self.known
+            .count("argument-count", call, function, 1, arguments.len())?;
+        self.has_no_effect(arguments[0], "call of `extern`")?;
         let id = self.known.in_the_prelude("Extern");
-        self.reach(id, node)?;
+        self.reach(id, call)?;
         let ty = Value::Data(id, vec![]);
-        let (made, _) =
-            self.whole(|inner| inner.construct(field(node, "value"), (ty, 0), Form::Value))?;
-        let Value::Make(_, _, parts) = self.value_of(&made) else {
-            unreachable!("a construction makes one")
-        };
-        match &parts[..] {
-            [Value::Text(module), Value::Text(name)] => Ok([module, name].map(|it| it.to_string())),
-            _ => {
-                let message =
-                    "the module and the name of an extern are texts known here".to_string();
-                Err(self.known.source.report("unknown-extern", node, message))
-            }
+        let (given, _) = self.whole(|inner| inner.term(arguments[0], Some(&ty)))?;
+        let given = work_out(&self.known, Extent::Open, &Cell::new(0), |by| {
+            by.value(&given, &|index| self.scope.variable(index))
+        });
+        if let Some(Value::Make(_, _, parts)) = given
+            && let [Value::Text(module), Value::Text(name)] = &parts[..]
+        {
+            return Ok([module, name].map(|it| it.to_string()));
         }
+        let message = "the compiler cannot work out the module and the name of this".to_string();
+        Err(self
+            .known
+            .source
+            .report("unknown-extern", arguments[0], message))
     }
 
     /// A value crosses to the host as its leaves, so its type is one whose leaves the host is told of. The host has
