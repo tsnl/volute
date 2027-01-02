@@ -4,7 +4,6 @@ pub mod emit;
 mod eval;
 mod export;
 mod fill;
-pub mod helpers;
 pub mod ir;
 pub mod kernel;
 mod known;

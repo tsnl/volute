@@ -19,15 +19,9 @@ pub struct Module {
 
 /// What a value is that the host keeps for as long as something holds it. Nothing changes its fields.
 pub struct Struct {
-    pub kind: Kind,
+    /// The number of the struct whose fields it begins with, if it is a case of one.
+    pub case_of: Option<usize>,
     pub fields: Vec<ValType>,
-}
-
-pub enum Kind {
-    /// Others are cases of it, which begin with the same fields.
-    Open,
-    /// A case of the struct of this number.
-    CaseOf(usize),
 }
 
 /// A function of the host's. It is numbered before the module's own.
@@ -65,6 +59,8 @@ pub enum Instr {
     Unreachable,
     Block,
     If,
+    /// An `If` whose arms each leave an `i32` on the stack.
+    IfNumber,
     Else,
     End,
     /// Goes to the end of a `Block` or an `If` around it, with this many others in between.
@@ -81,6 +77,8 @@ pub enum Instr {
     GlobalSet(usize),
     NullExtern,
     NullRef(usize),
+    /// Makes a reference to a struct something of the host's.
+    AsExtern,
     /// Takes the fields of a struct of this number.
     StructNew(usize),
     /// Takes a struct of the first number, and gives the field of the second.
@@ -88,20 +86,27 @@ pub enum Instr {
     /// Takes a struct that has cases, which must be of the case of this number.
     RefCast(usize),
     I32Const(i32),
-    I32Eqz,
-    I32Eq,
-    I32LtS,
-    I32LeS,
-    I32Add,
-    I32Sub,
-    I32Mul,
-    I32DivS,
-    I32RemS,
-    I32And,
-    I32Or,
-    I32Xor,
-    I32Shl,
-    I32ShrS,
+    Number(Numeric),
+}
+
+/// What is done with one `i32` or two, by its code.
+#[derive(Clone, Copy)]
+pub enum Numeric {
+    Eqz = 0x45,
+    Eq = 0x46,
+    LtS = 0x48,
+    LtU = 0x49,
+    LeS = 0x4C,
+    Add = 0x6A,
+    Sub = 0x6B,
+    Mul = 0x6C,
+    DivS = 0x6D,
+    RemS = 0x6F,
+    And = 0x71,
+    Or = 0x72,
+    Xor = 0x73,
+    Shl = 0x74,
+    ShrS = 0x75,
 }
 
 //
@@ -111,14 +116,10 @@ pub enum Instr {
 /// The first types are the structs, in one group. Each import and each function has a type of its own after them.
 pub fn encode(module: &Module) -> Vec<u8> {
     let (structs, imports) = (module.structs.len(), module.imports.len());
-    let of_imports = module
-        .imports
-        .iter()
-        .map(|it| [&it.parameters, &it.results]);
-    let of_functions = module
-        .functions
-        .iter()
-        .map(|it| [&it.parameters, &it.results]);
+    let of_imports = module.imports.iter();
+    let of_imports = of_imports.map(|it| [&it.parameters, &it.results]);
+    let of_functions = module.functions.iter();
+    let of_functions = of_functions.map(|it| [&it.parameters, &it.results]);
     let signatures = of_imports.chain(of_functions).map(signature);
     let imported = (structs..).zip(&module.imports).map(import);
     let texts = module.texts.iter().map(|it| text(it));
@@ -129,7 +130,10 @@ pub fn encode(module: &Module) -> Vec<u8> {
         section(2, imported.chain(texts)),
         section(3, functions.map(unsigned)),
         section(6, module.globals.iter().map(global)),
-        section(7, once(export("main", module.main))),
+        section(
+            7,
+            once([name("main"), vec![FUNCTION], unsigned(module.main)].concat()),
+        ),
         section(10, module.functions.iter().map(code)),
     ]
     .concat()
@@ -140,10 +144,11 @@ fn group(structs: &[Struct]) -> Vec<u8> {
     [vec![0x4E], vector(structs.iter().map(structure))].concat()
 }
 
+/// One that is no case of another may have cases.
 fn structure(structure: &Struct) -> Vec<u8> {
-    let kind = match structure.kind {
-        Kind::Open => vec![0x50, 0],
-        Kind::CaseOf(number) => [vec![0x4F, 1], unsigned(number)].concat(),
+    let kind = match structure.case_of {
+        Some(number) => [vec![0x4F, 1], unsigned(number)].concat(),
+        None => vec![0x50, 0],
     };
     let fields = structure.fields.iter();
     let fields = fields.map(|ty| [val_type(*ty), vec![CONSTANT]].concat());
@@ -162,12 +167,13 @@ fn signature(types: [&Vec<ValType>; 2]) -> Vec<u8> {
 
 fn val_type(ty: ValType) -> Vec<u8> {
     match ty {
-        ValType::I32 => vec![0x7F],
+        ValType::I32 => vec![I32],
         ValType::Extern => vec![EXTERN],
         ValType::Ref(number) => [vec![0x63], signed(number as i64)].concat(),
     }
 }
 
+const I32: u8 = 0x7F;
 const EXTERN: u8 = 0x6F;
 
 fn import((ty, import): (usize, &Import)) -> Vec<u8> {
@@ -180,10 +186,6 @@ const TEXTS: &str = "volute";
 
 fn text(text: &str) -> Vec<u8> {
     [name(TEXTS), name(text), vec![GLOBAL, EXTERN, CONSTANT]].concat()
-}
-
-fn export(exported: &str, function: usize) -> Vec<u8> {
-    [name(exported), vec![FUNCTION], unsigned(function)].concat()
 }
 
 const FUNCTION: u8 = 0x00;
@@ -218,6 +220,7 @@ fn instruction(instruction: &Instr) -> Vec<u8> {
         Instr::Unreachable => (0x00, vec![]),
         Instr::Block => (0x02, vec![NO_RESULT]),
         Instr::If => (0x04, vec![NO_RESULT]),
+        Instr::IfNumber => (0x04, vec![I32]),
         Instr::Else => (0x05, vec![]),
         Instr::End => (END, vec![]),
         Instr::Br(depth) => (0x0C, unsigned(*depth)),
@@ -234,6 +237,7 @@ fn instruction(instruction: &Instr) -> Vec<u8> {
         Instr::GlobalSet(global) => (0x24, unsigned(*global)),
         Instr::NullExtern => (0xD0, vec![EXTERN]),
         Instr::NullRef(number) => (0xD0, signed(*number as i64)),
+        Instr::AsExtern => (STRUCT, vec![0x1B]),
         Instr::StructNew(number) => (STRUCT, [vec![0x00], unsigned(*number)].concat()),
         Instr::StructGet(number, field) => {
             let place = [unsigned(*number), unsigned(*field)].concat();
@@ -241,20 +245,7 @@ fn instruction(instruction: &Instr) -> Vec<u8> {
         }
         Instr::RefCast(number) => (STRUCT, [vec![0x16], signed(*number as i64)].concat()),
         Instr::I32Const(number) => (0x41, signed((*number).into())),
-        Instr::I32Eqz => (0x45, vec![]),
-        Instr::I32Eq => (0x46, vec![]),
-        Instr::I32LtS => (0x48, vec![]),
-        Instr::I32LeS => (0x4C, vec![]),
-        Instr::I32Add => (0x6A, vec![]),
-        Instr::I32Sub => (0x6B, vec![]),
-        Instr::I32Mul => (0x6C, vec![]),
-        Instr::I32DivS => (0x6D, vec![]),
-        Instr::I32RemS => (0x6F, vec![]),
-        Instr::I32And => (0x71, vec![]),
-        Instr::I32Or => (0x72, vec![]),
-        Instr::I32Xor => (0x73, vec![]),
-        Instr::I32Shl => (0x74, vec![]),
-        Instr::I32ShrS => (0x75, vec![]),
+        Instr::Number(numeric) => (*numeric as u8, vec![]),
     };
     [vec![code], operand].concat()
 }

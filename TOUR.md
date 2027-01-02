@@ -515,7 +515,10 @@ the tag has shown to hold. All values of a case without fields are alike, so the
 
 Nobody says when a value is done with. The engine that runs the program collects what nothing holds any more, as it does
 for JavaScript (Rossberg and others, the garbage collection proposal of WebAssembly, in every browser since 2024). So
-the compiler writes nothing for it, and the module has no memory of its own.
+the compiler writes nothing for it, and the module has no memory of its own. But an engine goes through what is alive
+while the program runs, and looks at the stack only once it has stopped the program to finish. A loop holds all that it
+has in its parameters, which are on the stack. So a function that asks the host for something, where a program may wait,
+has what it was given in globals too (`hold` in `emit`), and the stop is short: 2 ms and not 80, with a million objects.
 
 So a type may hold itself, since a list takes no more room for the list in its tail. Only a struct that holds itself
 with no enum in between, as `Loop := { next: Loop };` does, would have leaves without end. But a value is made of values
@@ -532,8 +535,7 @@ its type arguments, when a call first asks for that choice, beginning with the c
 table before its body is lowered, so one that calls itself at the same types finds itself there. In the copy each `T` is
 a type like any other, and no parameter is left of it. This is monomorphization. A function that calls itself at a type
 made of its own `T` would be copied without end, which the kernel does not mind and the machine would. So it is the
-error `endless-copies` when a function is copied more than eight times in one chain of calls, for types that do not
-shrink. A comparison of a pair in a pair may go as deep as the type does.
+error `endless-copies` when what a function is copied for has grown to 200 types.
 
 An instance is known while compiling too, so a function is copied for each instance as for each type. In a copy `a` is an
 `impl`, and `a.area(it)` calls the function that the `impl` holds, directly. `held` finds it. Where that function only
@@ -543,10 +545,9 @@ instruction, as if there were no classes.
 ## 9. Bytes
 
 - [src/wasm.rs](src/wasm.rs): a module as data, then its bytes.
-- [src/emit.rs](src/emit.rs): `ir` as such a module. In front stand two functions of
-  [src/helpers.rs](src/helpers.rs), which divide without trapping.
-- [src/package.rs](src/package.rs): the npm package around it, with its JavaScript,
-  [runtime/main.mjs](runtime/main.mjs) and [runtime/program.mjs](runtime/program.mjs).
+- [src/emit.rs](src/emit.rs): `ir` as such a module. What an operator runs is in its row of `primitives`.
+- [src/package.rs](src/package.rs): the npm package around it, with what is in [runtime](runtime): its manifest and its
+  JavaScript, [main.mjs](runtime/main.mjs) and [program.mjs](runtime/program.mjs).
 - [runtime/node.mjs](runtime/node.mjs): what `extern` names, as Node supplies it. A value crosses to the host as its
   leaves, and so a text as a JavaScript string. A text that the program writes is a global that the module imports, whose
   name is what it says: the engine makes the string (the proposal of string builtins for JavaScript, 2025).

@@ -1,11 +1,9 @@
-use std::iter::successors;
 use std::mem;
 
 use crate::core::{self, Definitions, What};
-use crate::eval::{self, written};
+use crate::eval;
 use crate::ir::{
-    Block, Body, ConstantId, Data, DataId, Function, FunctionId, Local, Program, Statement, Type,
-    Value,
+    Block, Data, DataId, Function, FunctionId, Host, Local, Program, Statement, Type, Value,
 };
 use crate::primitives::PRIMITIVES;
 use crate::report::Diagnostic;
@@ -21,13 +19,14 @@ pub fn specialize(program: &core::Program) -> Result<Program, Diagnostic> {
     let mut made = Made {
         program,
         types: Vec::new(),
+        hosts: Vec::new(),
         copies: Vec::new(),
         waiting: Vec::new(),
         texts: Vec::new(),
     };
-    let constants = constants(program).map(|id| made.copy(Origin::Definition(id), vec![], None));
+    let constants = constants(program).map(|id| made.copy(Origin::Definition(id), vec![]));
     let constants = constants.collect();
-    let main = made.copy(Origin::Definition(program.main), vec![], None);
+    let main = made.copy(Origin::Definition(program.main), vec![]);
     let mut functions = Vec::new();
     while let Some(next) = made.waiting.pop() {
         made.limit(next)?;
@@ -37,6 +36,7 @@ pub fn specialize(program: &core::Program) -> Result<Program, Diagnostic> {
     Ok(Program {
         functions: functions.into_iter().map(|(_, it)| it).collect(),
         types: made.types.into_iter().map(|(_, data)| data).collect(),
+        hosts: made.hosts,
         texts: made.texts,
         constants,
         main,
@@ -57,6 +57,7 @@ fn constants(program: &core::Program) -> impl Iterator<Item = core::Id> {
 struct Made<'p> {
     program: &'p core::Program,
     types: Vec<(value::Value, Data)>,
+    hosts: Vec<Host>,
     /// Each at the index of its function.
     copies: Vec<Copy>,
     /// Those whose bodies are not lowered yet. The last is next, so that a chain without end is followed before the
@@ -147,21 +148,12 @@ fn builtin_type(builtin: core::Builtin) -> Type {
 struct Copy {
     of: Origin,
     known: Vec<value::Value>,
-    /// Whose call first asked for it.
-    caller: Option<FunctionId>,
     /// What each parameter is in the body.
     scope: Scope,
     /// The types of those that are there at run time.
     parameters: Vec<Type>,
     /// The type of a constant, or of what a function gives.
     result: Type,
-}
-
-impl Copy {
-    /// How many types and instances what it takes is made of.
-    fn size(&self) -> usize {
-        self.known.iter().map(value::Value::size).sum()
-    }
 }
 
 /// Where a function is written.
@@ -172,19 +164,13 @@ enum Origin {
     Field(core::Id, usize),
 }
 
-/// How many copies of one function may each be asked for by the one before, none for less than the last. A function
-/// that calls itself at a type made of its own would need another without end, and one that takes a type apart would
-/// not.
-const COPIES_IN_A_ROW: usize = 8;
+/// How many types and instances what a copy takes may be made of. A function that calls itself at a type made of its own
+/// would need another copy without end, each at a larger one.
+const LARGEST: usize = 200;
 
 impl Made<'_> {
     /// It is entered before its body is lowered, so that a call of itself finds it.
-    fn copy(
-        &mut self,
-        of: Origin,
-        known: Vec<value::Value>,
-        caller: Option<FunctionId>,
-    ) -> FunctionId {
+    fn copy(&mut self, of: Origin, known: Vec<value::Value>) -> FunctionId {
         let is_it = |other: &Copy| other.of == of && other.known == known;
         if let Some(number) = self.copies.iter().position(is_it) {
             return FunctionId(number);
@@ -196,7 +182,6 @@ impl Made<'_> {
         self.copies.push(Copy {
             of,
             known,
-            caller,
             scope,
             parameters,
             result,
@@ -204,6 +189,14 @@ impl Made<'_> {
         let copy = FunctionId(self.copies.len() - 1);
         self.waiting.push(copy);
         copy
+    }
+
+    fn host(&mut self, host: Host) -> usize {
+        let found = self.hosts.iter().position(|it| *it == host);
+        found.unwrap_or_else(|| {
+            self.hosts.push(host);
+            self.hosts.len() - 1
+        })
     }
 
     /// What each parameter of a definition is, the types of those that are there at run time, and the result's.
@@ -247,48 +240,18 @@ impl Made<'_> {
     }
 
     fn limit(&self, last: FunctionId) -> Result<(), Diagnostic> {
-        let caller = |copy: &&Copy| copy.caller.map(|it| &self.copies[it.0]);
-        let mut calls: Vec<&Copy> = successors(Some(&self.copies[last.0]), caller).collect();
-        let (repeated, size) = (calls[0].of, calls[0].size());
-        calls.reverse();
-        let is_repeated = |call: &Copy| call.of == repeated && call.size() <= size;
-        let same = (0..calls.len()).filter(|index| is_repeated(calls[*index]));
-        let same: Vec<usize> = same.collect();
-        if same.len() <= COPIES_IN_A_ROW {
-            return Ok(());
-        }
-        let calls = &calls[same[0]..=same[1]];
-        let calls: Vec<String> = calls.iter().map(|it| self.name(it)).collect();
-        let (Origin::Definition(id) | Origin::Field(id, _)) = repeated;
-        let (name, calls) = (self.written(repeated), calls.join(", which calls "));
-        Err(Diagnostic {
-            id: "endless-copies",
-            place: self.program.definitions[id.0].place.clone(),
-            message: format!("`{name}` would be copied without end: {calls}, and so on"),
-        })
-    }
-
-    fn name(&self, copy: &Copy) -> String {
-        let name = self.written(copy.of);
-        let types: Vec<String> = copy
-            .known
-            .iter()
-            .map(|ty| written(self.program, ty))
-            .collect();
-        match types.is_empty() {
-            true => format!("`{name}`"),
-            false => format!("`{name}` at `{}`", types.join("`, `")),
-        }
-    }
-
-    fn written(&self, origin: Origin) -> String {
-        match origin {
-            Origin::Definition(id) => self.program.name(id),
-            Origin::Field(id, number) => {
-                let class = signature(self.program, id).1.global();
-                let field = &self.program.cases(class)[0].fields[number].name;
-                format!("{}.{field}", self.program.name(id))
-            }
+        let Copy { of, known, .. } = &self.copies[last.0];
+        let (Origin::Definition(id) | Origin::Field(id, _)) = *of;
+        match known.iter().map(value::Value::size).sum::<usize>() > LARGEST {
+            true => Err(Diagnostic {
+                id: "endless-copies",
+                place: self.program.definitions[id.0].place.clone(),
+                message: format!(
+                    "`{}` would be copied without end, each time for a larger type",
+                    self.program.name(id)
+                ),
+            }),
+            false => Ok(()),
         }
     }
 }
@@ -300,36 +263,23 @@ impl Made<'_> {
 impl Made<'_> {
     fn function(&mut self, id: FunctionId) -> Function {
         let copy = &self.copies[id.0];
-        let (parameters, result) = (copy.parameters.len(), copy.result);
-        let (locals, body) = match copy.of {
+        let (value, asks) = match copy.of {
             Origin::Field(instance, number) => {
-                self.body(id, &self.program.instance_fields(instance)[number])
+                (&self.program.instance_fields(instance)[number], false)
             }
             Origin::Definition(definition) => match self.program.what(definition) {
-                What::Value { value, .. } => self.body(id, value),
-                What::Extern { module, name, .. } => {
-                    let (module, name) = (module.clone(), name.clone());
-                    (copy.parameters.clone(), Body::Host { module, name })
+                What::Value { value, .. } => {
+                    let (_, result) = signature(self.program, definition);
+                    (value, matches!(result, core::Term::Run(_)))
                 }
-                What::Primitive { .. } => unreachable!("a call of it is an instruction"),
-                What::Data { .. } => unreachable!("a type is not there at run time"),
+                _ => unreachable!("this has no body"),
             },
         };
-        Function {
-            parameters,
-            locals,
-            result,
-            body,
-        }
-    }
-
-    fn body(&mut self, id: FunctionId, value: &core::Term) -> (Vec<Type>, Body) {
-        let copy = &self.copies[id.0];
+        let (parameters, result) = (copy.parameters.len(), copy.result);
         let mut body = Lowering {
             scope: copy.scope.clone(),
             locals: copy.parameters.clone(),
             block: Vec::new(),
-            id,
             made: self,
         };
         let value = match value {
@@ -337,7 +287,13 @@ impl Made<'_> {
             value => value,
         };
         body.put(value, Target::Return);
-        (body.locals, Body::Block(body.block))
+        Function {
+            asks,
+            parameters,
+            locals: body.locals,
+            result,
+            body: body.block,
+        }
     }
 }
 
@@ -354,8 +310,6 @@ fn signature(program: &core::Program, id: core::Id) -> (&[core::Term], &core::Te
 
 struct Lowering<'f, 'p> {
     made: &'f mut Made<'p>,
-    /// The function that this is the body of.
-    id: FunctionId,
     /// The innermost is last.
     scope: Scope,
     locals: Vec<Type>,
@@ -444,10 +398,8 @@ impl Lowering<'_, '_> {
             },
             core::Term::Global(id) => {
                 let mut constants = constants(self.made.program);
-                let constant = ConstantId(constants.position(|it| it == *id).unwrap());
-                let function = self
-                    .made
-                    .copy(Origin::Definition(*id), vec![], Some(self.id));
+                let constant = constants.position(|it| it == *id).unwrap();
+                let function = self.made.copy(Origin::Definition(*id), vec![]);
                 let ty = self.made.copies[function.0].result;
                 self.name(ty, Value::Constant(constant))
             }
@@ -532,13 +484,26 @@ impl Lowering<'_, '_> {
                 (Origin::Definition(function.global()), known, locals)
             }
         };
-        if let Origin::Definition(id) = origin
-            && let What::Primitive { row, .. } = program.what(id)
-        {
-            let (.., result) = self.made.definition(id, &known);
-            return (result, Value::Operate(&PRIMITIVES[*row], locals));
+        if let Origin::Definition(id) = origin {
+            let (_, parameters, result) = self.made.definition(id, &known);
+            match program.what(id) {
+                What::Primitive { row, .. } => {
+                    return (result, Value::Operate(&PRIMITIVES[*row], locals));
+                }
+                What::Extern { module, name, .. } => {
+                    let (module, name) = (module.clone(), name.clone());
+                    let host = Host {
+                        module,
+                        name,
+                        parameters,
+                        result,
+                    };
+                    return (result, Value::Ask(self.made.host(host), locals));
+                }
+                _ => {}
+            }
         }
-        let copy = self.made.copy(origin, known, Some(self.id));
+        let copy = self.made.copy(origin, known);
         let result = self.made.copies[copy.0].result;
         (result, Value::Call(copy, locals))
     }

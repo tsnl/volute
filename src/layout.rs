@@ -2,7 +2,7 @@ use std::iter::once;
 use std::ops::Range;
 
 use crate::ir::{Data, DataId, Type};
-use crate::wasm::{Kind, Struct, ValType};
+use crate::wasm::{Struct, ValType};
 
 //
 // Public API
@@ -39,11 +39,24 @@ pub fn layouts(types: &[Data]) -> Layouts<'_> {
         next += 1 + cases.len();
         Form::Reference(number)
     };
-    let forms = types.iter().zip(finite_structs(types)).map(form);
+    let forms = types.iter().zip(are_fields(types)).map(form);
     Layouts {
         types,
         forms: forms.collect(),
     }
+}
+
+/// Whether each type is a struct whose fields come to an end. Those of one that holds itself with no enum in between do
+/// not. It has no value either, so it may be anything. Each round finds the structs of those found before.
+fn are_fields(types: &[Data]) -> Vec<bool> {
+    (0..types.len()).fold(vec![false; types.len()], |found, _| {
+        let ends = |field: &Type| match field {
+            Type::Data(id) => types[id.0].len() != 1 || found[id.0],
+            _ => true,
+        };
+        let ends = |cases: &Data| cases.len() == 1 && cases[0].iter().all(ends);
+        types.iter().map(ends).collect()
+    })
 }
 
 impl Layouts<'_> {
@@ -76,52 +89,35 @@ impl Layouts<'_> {
 
     /// All structs of WebAssembly's, in the order of their numbers.
     pub fn structs(&self) -> Vec<Struct> {
-        let types = self.forms.iter().zip(self.types);
-        let references = types.filter_map(|(form, cases)| match form {
-            Form::Reference(number) => Some((*number, cases)),
-            _ => None,
-        });
-        let structs = references.flat_map(|(number, cases)| {
-            let tag = vec![ValType::I32];
-            let of_case = |fields: &Vec<Type>| Struct {
-                kind: Kind::CaseOf(number),
-                fields: [&tag[..], &self.leaves_of_each(fields)].concat(),
+        let tag = [ValType::I32];
+        let of_a_type = |(form, cases): (&Form, &Data)| {
+            let Form::Reference(number) = *form else {
+                return vec![];
             };
-            let of_cases: Vec<Struct> = cases.iter().map(of_case).collect();
-            let (kind, fields) = (Kind::Open, tag);
-            once(Struct { kind, fields }).chain(of_cases)
-        });
-        structs.collect()
+            let structs = once((None, vec![]));
+            let cases = cases
+                .iter()
+                .map(|it| (Some(number), self.leaves_of_each(it)));
+            let structs = structs.chain(cases).map(|(case_of, leaves)| Struct {
+                case_of,
+                fields: [&tag[..], &leaves].concat(),
+            });
+            structs.collect()
+        };
+        self.forms
+            .iter()
+            .zip(self.types)
+            .flat_map(of_a_type)
+            .collect()
     }
 }
 
 /// Where each of these many things is, when they are put one after another.
-pub fn ranges(counts: impl Iterator<Item = usize>) -> Vec<Range<usize>> {
+pub fn ranges(counts: impl IntoIterator<Item = usize>) -> Vec<Range<usize>> {
     let mut end = 0;
     let after_the_last = |count| {
         end += count;
         end - count..end
     };
-    counts.map(after_the_last).collect()
-}
-
-/// Which types have one case, whose fields come to an end. Those of a struct that holds itself with no enum in between do
-/// not. It has no value either, so it may be anything. Each round finds the structs of those found before.
-fn finite_structs(types: &[Data]) -> Vec<bool> {
-    let mut found = vec![false; types.len()];
-    loop {
-        let is_finite = |field: &Type| match field {
-            Type::Data(id) => types[id.0].len() != 1 || found[id.0],
-            _ => true,
-        };
-        let next = types.iter().map(|cases| match &cases[..] {
-            [fields] => fields.iter().all(is_finite),
-            _ => false,
-        });
-        let next: Vec<bool> = next.collect();
-        if next == found {
-            return found;
-        }
-        found = next;
-    }
+    counts.into_iter().map(after_the_last).collect()
 }

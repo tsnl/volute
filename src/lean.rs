@@ -152,7 +152,8 @@ impl<'p> Lowering<'p> {
                 } => (name_beside(&name), ty, self.lower(value)),
                 What::Value { ty, value, .. } => (name, ty, self.lower(value)),
                 What::Primitive { ty, row } => {
-                    (name, ty, self.to.constant(PRIMITIVES[*row].kernel, &[]))
+                    let constant = format!("Volute.{}", PRIMITIVES[*row].name);
+                    (name, ty, self.to.constant(&constant, &[]))
                 }
                 What::Extern { .. } | What::Data { .. } => continue,
             };

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use volute::ir::{Body, FunctionId, Statement, Value};
+use volute::ir::{FunctionId, Statement, Value};
 use volute::{elab, modules, specialize};
 
 #[test]
@@ -20,10 +20,7 @@ fn a_comparison_computes_its_left_side_first() {
 fn calls_of_main(program: &str) -> Vec<u64> {
     let modules = modules::read(Path::new("main.volute"), program).unwrap();
     let program = specialize::specialize(&elab::elaborate(&modules).unwrap()).unwrap();
-    let block = |function: FunctionId| match &program.functions[function.0].body {
-        Body::Block(block) => block,
-        Body::Host { .. } => panic!("the function is the program's"),
-    };
+    let block = |function: FunctionId| &program.functions[function.0].body;
     let calls = block(program.main).iter();
     let calls = calls.filter_map(|statement| match statement {
         Statement::Let(_, Value::Call(function, _)) => Some(block(*function)),

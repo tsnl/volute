@@ -39,6 +39,7 @@ theorem unlocked {R : Sort u} (key : Key) (it : R) (P : R → Prop) (h : P it) :
 def ite {R : Sort u} (test : Bool) (yes : test = true → R) (no : test = false → R) : R :=
   @Bool.rec (fun b => test = b → R) no yes test (Eq.refl test)
 
+def bool.not (a : Bool) : Bool := Bool.not a
 def bool.eq (a b : Bool) : Bool := @Bool.rec (fun _ => Bool) (Bool.not b) b a
 
 /-!

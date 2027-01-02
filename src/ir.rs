@@ -4,6 +4,7 @@ use crate::primitives::Primitive;
 
 pub struct Program {
     pub types: Vec<Data>,
+    pub hosts: Vec<Host>,
     pub functions: Vec<Function>,
     /// Functions of no parameters that are called once, when the program starts. Each comes after those it reaches.
     pub constants: Vec<FunctionId>,
@@ -12,37 +13,12 @@ pub struct Program {
     pub main: FunctionId,
 }
 
-/// An index into a program's types.
-#[derive(Clone, Copy, PartialEq)]
-pub struct DataId(pub usize);
-
 /// A struct, which has one case, or an enum, at one choice of its type arguments: the types of each case's fields.
 pub type Data = Vec<Vec<Type>>;
 
-/// An index into a program's functions.
-#[derive(Clone, Copy)]
-pub struct FunctionId(pub usize);
-
-/// An index into a program's constants.
-#[derive(Clone, Copy)]
-pub struct ConstantId(pub usize);
-
-pub struct Function {
-    /// How many of the locals are parameters, which come first.
-    pub parameters: usize,
-    pub locals: Vec<Type>,
-    pub result: Type,
-    pub body: Body,
-}
-
-pub enum Body {
-    Block(Block),
-    /// The host's function of this name in this module. Its parameters are all the locals.
-    Host {
-        module: String,
-        name: String,
-    },
-}
+/// An index into a program's types.
+#[derive(Clone, Copy, PartialEq)]
+pub struct DataId(pub usize);
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Type {
@@ -53,6 +29,29 @@ pub enum Type {
     Unit,
     Data(DataId),
 }
+
+/// The host's function of this name in this module.
+#[derive(PartialEq)]
+pub struct Host {
+    pub module: String,
+    pub name: String,
+    pub parameters: Vec<Type>,
+    pub result: Type,
+}
+
+pub struct Function {
+    /// Whether it asks the host for something, itself or through others.
+    pub asks: bool,
+    /// How many of the locals are parameters, which come first.
+    pub parameters: usize,
+    pub locals: Vec<Type>,
+    pub result: Type,
+    pub body: Block,
+}
+
+/// An index into a program's functions.
+#[derive(Clone, Copy)]
+pub struct FunctionId(pub usize);
 
 pub type Block = Vec<Statement>;
 
@@ -79,8 +78,10 @@ pub enum Value {
     Copy(Local),
     Operate(&'static Primitive, Vec<Local>),
     Call(FunctionId, Vec<Local>),
-    /// What a constant's function gave when the program started.
-    Constant(ConstantId),
+    /// What the host's function of this number gives.
+    Ask(usize, Vec<Local>),
+    /// What the constant of this number came to when the program started.
+    Constant(usize),
     /// The case of this number, of its fields. The type is the local's.
     Make(usize, Vec<Local>),
     /// Of the case of the first number, the field of the second.

@@ -1,42 +1,37 @@
+use std::iter::{once, repeat};
 use std::ops::Range;
 
-use crate::helpers::{HELPERS, helpers};
 use crate::ir::{self, DataId, FunctionId, Local, Program, Statement, Type, Value};
 use crate::layout::{Form, Layouts, layouts, ranges};
-use crate::primitives::Code;
 use crate::wasm::{Function, Global, Import, Instr, Module, ValType};
 
 //
 // Public API
 //
 
+/// The host's functions are numbered first, then the program's, and then the one that starts it.
 pub fn emit(program: &Program) -> Module {
     let layouts = layouts(&program.types);
-    let functions = program.functions.iter();
-    let hosts = functions.clone().filter(|it| is_hosts(it)).count();
-    let results = program
-        .constants
-        .iter()
-        .map(|id| program.functions[id.0].result);
-    let constants: Vec<Vec<ValType>> = results.map(|ty| layouts.leaves(ty)).collect();
+    let of_constant = |id: &FunctionId| layouts.leaves(program.functions[id.0].result).len();
+    let constants = program.constants.iter().map(of_constant);
+    let bare = bare_cases(program, &layouts);
+    let given = program.functions.iter().map(|it| references(it, &layouts));
+    let held = given.map(|it| it.len()).max().unwrap_or(0);
+    let counts = once(program.texts.len()).chain(constants);
     let emitter = Emitter {
         program,
-        constants: ranges(constants.iter().map(Vec::len)),
-        bare: bare_cases(program, &layouts),
+        globals: ranges(counts.chain([bare.len(), held])),
         layouts,
-        hosts,
-        functions: numbers(program, hosts),
+        bare,
     };
-    let defined = functions.clone().filter_map(|it| emitter.defined(it));
-    let own = helpers().into_iter().chain(defined);
-    let own: Vec<Function> = own.chain([emitter.start()]).collect();
+    let defined = program.functions.iter().map(|it| emitter.defined(it));
     Module {
         structs: emitter.layouts.structs(),
-        imports: functions.filter_map(|it| emitter.import(it)).collect(),
+        imports: program.hosts.iter().map(|it| emitter.import(it)).collect(),
         texts: program.texts.clone(),
-        globals: emitter.globals(constants.concat()),
-        main: hosts + own.len() - 1,
-        functions: own,
+        globals: emitter.globals(),
+        functions: defined.chain([emitter.start()]).collect(),
+        main: program.hosts.len() + program.functions.len(),
     }
 }
 
@@ -44,18 +39,14 @@ pub fn emit(program: &Program) -> Module {
 struct Emitter<'p> {
     program: &'p Program,
     layouts: Layouts<'p>,
-    /// Which globals after the texts are the leaves of each constant.
-    constants: Vec<Range<usize>>,
-    /// The enums' cases without fields. All values of one are alike, so there is one, in a global after the constants.
+    /// The enums' cases without fields. All values of one are alike, so there is one, in a global.
     bare: Vec<(DataId, usize)>,
-    /// How many functions are the host's.
-    hosts: usize,
-    /// The number of each function.
-    functions: Vec<usize>,
+    /// Which are the texts, which are the leaves of each constant, which are the bare cases, and which hold references.
+    globals: Vec<Range<usize>>,
 }
 
 //
-// Globals: the texts, then the constants, and then the bare cases
+// Globals
 //
 
 fn bare_cases(program: &Program, layouts: &Layouts) -> Vec<(DataId, usize)> {
@@ -70,33 +61,105 @@ fn bare_cases(program: &Program, layouts: &Layouts) -> Vec<(DataId, usize)> {
 }
 
 impl Emitter<'_> {
-    /// A constant is null or 0 until `start` has computed it.
-    fn globals(&self, constants: Vec<ValType>) -> Vec<Global> {
-        let constants = constants.into_iter().map(|ty| {
-            let nothing_yet = match ty {
-                ValType::I32 => Instr::I32Const(0),
-                ValType::Extern => Instr::NullExtern,
-                ValType::Ref(number) => Instr::NullRef(number),
-            };
-            let value = vec![nothing_yet];
-            Global { ty, value }
-        });
+    /// All but the texts. Those that are set later are null or 0 until then.
+    fn globals(&self) -> Vec<Global> {
+        let constants = self.program.constants.iter();
+        let constants = constants.map(|id| self.program.functions[id.0].result);
+        let constants = constants.flat_map(|ty| self.layouts.leaves(ty));
+        let constants = constants.map(nothing_yet);
         let bare = self.bare.iter().map(|(id, case)| Global {
             ty: self.layouts.leaves(Type::Data(*id))[0],
             value: self.made(*id, *case, vec![]),
         });
-        constants.chain(bare).collect()
+        let held = self.held().map(|_| nothing_yet(ValType::Extern));
+        constants.chain(bare).chain(held).collect()
     }
 
-    fn constant(&self, number: usize) -> impl DoubleEndedIterator<Item = usize> {
-        let texts = self.program.texts.len();
-        self.constants[number].clone().map(move |it| texts + it)
+    fn held(&self) -> Range<usize> {
+        self.globals.last().unwrap().clone()
     }
 
     fn bare(&self, id: DataId, case: usize) -> Option<usize> {
-        let constants = self.constants.last().map_or(0, |last| last.end);
+        let first = self.globals[1 + self.program.constants.len()].start;
         let place = self.bare.iter().position(|it| *it == (id, case));
-        place.map(|place| self.program.texts.len() + constants + place)
+        place.map(|place| first + place)
+    }
+
+    /// Computes each constant, and then calls `main`.
+    fn start(&self) -> Function {
+        let constants = self.program.constants.iter().zip(&self.globals[1..]);
+        let compute = constants.flat_map(|(id, globals)| {
+            let store = globals.clone().rev().map(Instr::GlobalSet);
+            once(self.call(*id)).chain(store)
+        });
+        let main = self.program.main;
+        Function {
+            parameters: vec![],
+            results: self.layouts.leaves(self.program.functions[main.0].result),
+            locals: vec![],
+            body: compute.chain([self.call(main)]).collect(),
+        }
+    }
+}
+
+fn nothing_yet(ty: ValType) -> Global {
+    let nothing = match ty {
+        ValType::I32 => Instr::I32Const(0),
+        ValType::Extern => Instr::NullExtern,
+        ValType::Ref(number) => Instr::NullRef(number),
+    };
+    let value = vec![nothing];
+    Global { ty, value }
+}
+
+//
+// Functions
+//
+
+/// The references that a function which asks the host for something is given, by their places among the leaves.
+fn references(function: &ir::Function, layouts: &Layouts) -> Vec<usize> {
+    let leaves = layouts.leaves_of_each(&function.locals[..function.parameters]);
+    let leaves = leaves.into_iter().enumerate().filter(|_| function.asks);
+    let references = leaves.filter(|(_, ty)| matches!(ty, ValType::Ref(_)));
+    references.map(|(leaf, _)| leaf).collect()
+}
+
+impl Emitter<'_> {
+    fn number(&self, function: FunctionId) -> usize {
+        self.program.hosts.len() + function.0
+    }
+
+    fn call(&self, function: FunctionId) -> Instr {
+        Instr::Call(self.number(function))
+    }
+
+    fn import(&self, host: &ir::Host) -> Import {
+        Import {
+            module: host.module.clone(),
+            name: host.name.clone(),
+            parameters: self.layouts.leaves_of_each(&host.parameters),
+            results: self.layouts.leaves(host.result),
+        }
+    }
+
+    /// Parameters are the first locals here too. Every path through the body returns, which WebAssembly's validator
+    /// does not see where the paths are the arms of an `if`: the last instruction tells it.
+    fn defined(&self, function: &ir::Function) -> Function {
+        let locals = function.locals.iter();
+        let body = Body {
+            emitter: self,
+            types: &function.locals,
+            leaves: ranges(locals.map(|ty| self.layouts.leaves(*ty).len())),
+            given: references(function, &self.layouts),
+        };
+        let (parameters, locals) = function.locals.split_at(function.parameters);
+        let (begin, block) = (body.hold(&body.given), body.block(&function.body));
+        Function {
+            parameters: self.layouts.leaves_of_each(parameters),
+            results: self.layouts.leaves(function.result),
+            locals: self.layouts.leaves_of_each(locals),
+            body: [begin, block, vec![Instr::Unreachable]].concat(),
+        }
     }
 
     /// A value of a case, made of the leaves of its fields.
@@ -111,80 +174,6 @@ impl Emitter<'_> {
             }
         }
     }
-
-    /// Computes each constant, and then calls `main`.
-    fn start(&self) -> Function {
-        let constants = self.program.constants.iter().enumerate();
-        let compute = constants.flat_map(|(number, id)| {
-            let store = self.constant(number).rev().map(Instr::GlobalSet);
-            [self.call(*id)].into_iter().chain(store)
-        });
-        let main = self.program.main;
-        Function {
-            parameters: vec![],
-            results: self.layouts.leaves(self.program.functions[main.0].result),
-            locals: vec![],
-            body: compute.chain([self.call(main)]).collect(),
-        }
-    }
-}
-
-//
-// Functions: the host's come first, then the helpers, and then the program's
-//
-
-fn is_hosts(function: &ir::Function) -> bool {
-    matches!(function.body, ir::Body::Host { .. })
-}
-
-fn numbers(program: &Program, hosts: usize) -> Vec<usize> {
-    let functions = program.functions.iter();
-    let numbers = functions.scan([hosts + HELPERS, 0], |next, function| {
-        let next = &mut next[usize::from(is_hosts(function))];
-        *next += 1;
-        Some(*next - 1)
-    });
-    numbers.collect()
-}
-
-impl Emitter<'_> {
-    fn call(&self, function: FunctionId) -> Instr {
-        Instr::Call(self.functions[function.0])
-    }
-
-    fn import(&self, function: &ir::Function) -> Option<Import> {
-        let ir::Body::Host { module, name } = &function.body else {
-            return None;
-        };
-        Some(Import {
-            module: module.clone(),
-            name: name.clone(),
-            parameters: self.layouts.leaves_of_each(&function.locals),
-            results: self.layouts.leaves(function.result),
-        })
-    }
-
-    /// Parameters are the first locals here too. Every path through the body returns, which WebAssembly's validator
-    /// does not see where the paths are the arms of an `if`: the last instruction tells it.
-    fn defined(&self, function: &ir::Function) -> Option<Function> {
-        let ir::Body::Block(block) = &function.body else {
-            return None;
-        };
-        let locals = function.locals.iter();
-        let counts = locals.map(|ty| self.layouts.leaves(*ty).len());
-        let body = Body {
-            emitter: self,
-            types: &function.locals,
-            leaves: ranges(counts),
-        };
-        let (parameters, locals) = function.locals.split_at(function.parameters);
-        Some(Function {
-            parameters: self.layouts.leaves_of_each(parameters),
-            results: self.layouts.leaves(function.result),
-            locals: self.layouts.leaves_of_each(locals),
-            body: [body.block(block), vec![Instr::Unreachable]].concat(),
-        })
-    }
 }
 
 /// A value on the stack is its leaves, the first deepest. So one is stored last leaf first.
@@ -193,9 +182,25 @@ struct Body<'p> {
     types: &'p [Type],
     /// Which of WebAssembly's locals are the leaves of each local.
     leaves: Vec<Range<usize>>,
+    /// Which of them are held while the function runs.
+    given: Vec<usize>,
 }
 
 impl Body<'_> {
+    /// The host looks last for what the stack holds, when it has stopped the program to collect, and would go through all of
+    /// that then. So a function that asks it for something, and may wait, has what it was given in globals too, where the
+    /// host finds it while the program runs.
+    fn hold(&self, given: &[usize]) -> Vec<Instr> {
+        let given = given
+            .iter()
+            .map(|leaf| vec![Instr::LocalGet(*leaf), Instr::AsExtern]);
+        let values = given.chain(repeat(vec![Instr::NullExtern]));
+        let held = self.emitter.held().filter(|_| !self.given.is_empty());
+        let held = held.zip(values);
+        held.flat_map(|(global, value)| [value, vec![Instr::GlobalSet(global)]].concat())
+            .collect()
+    }
+
     fn block(&self, statements: &[Statement]) -> Vec<Instr> {
         let statements = statements.iter();
         statements.flat_map(|it| self.statement(it)).collect()
@@ -205,40 +210,52 @@ impl Body<'_> {
         match statement {
             Statement::Let(local, value) => {
                 let store = self.leaves[local.0].clone().rev().map(Instr::LocalSet);
-                let value = self.compute(value, local).into_iter();
-                value.chain(store).collect()
+                [self.compute(value, local), store.collect()].concat()
             }
             Statement::Switch(local, taken, blocks) => {
                 let blocks = blocks.iter().map(|block| self.block(block)).collect();
                 switch(&self.get(local), taken, blocks)
             }
-            Statement::Return(local) => [self.get(local), vec![Instr::Return]].concat(),
+            Statement::Return(local) => {
+                [self.get(local), self.hold(&[]), vec![Instr::Return]].concat()
+            }
             Statement::Tail(function, arguments) => {
-                let call = Instr::ReturnCall(self.emitter.functions[function.0]);
-                [self.get_all(arguments), vec![call]].concat()
+                let call = Instr::ReturnCall(self.emitter.number(*function));
+                [self.get_all(arguments), self.hold(&[]), vec![call]].concat()
             }
         }
     }
 
     /// The value that a local is to hold.
     fn compute(&self, value: &Value, local: &Local) -> Vec<Instr> {
+        let Emitter {
+            program, layouts, ..
+        } = self.emitter;
         match value {
             Value::Number(bits) => vec![Instr::I32Const(*bits as i32)],
             Value::Text(number) => vec![Instr::GlobalGet(*number)],
             Value::Unit => vec![],
             Value::Copy(from) => self.get(from),
             Value::Operate(primitive, operands) => {
-                let operation = match primitive.code {
-                    Code::Inline(instructions) => instructions.to_vec(),
-                    Code::Call(helper) => vec![Instr::Call(self.emitter.hosts + helper as usize)],
-                };
-                [self.get_all(operands), operation].concat()
+                let code = primitive.code.iter().flat_map(|it| match it {
+                    Instr::LocalGet(number) => self.get(&operands[*number]),
+                    it => vec![it.clone()],
+                });
+                code.collect()
             }
             Value::Call(function, arguments) => {
-                [self.get_all(arguments), vec![self.emitter.call(*function)]].concat()
+                let hold = match program.functions[function.0].asks {
+                    true => self.hold(&self.given),
+                    false => vec![],
+                };
+                let call = vec![self.emitter.call(*function)];
+                [self.get_all(arguments), call, hold].concat()
             }
-            Value::Constant(constant) => {
-                let globals = self.emitter.constant(constant.0);
+            Value::Ask(host, arguments) => {
+                [self.get_all(arguments), vec![Instr::Call(*host)]].concat()
+            }
+            Value::Constant(number) => {
+                let globals = self.emitter.globals[1 + number].clone();
                 globals.map(Instr::GlobalGet).collect()
             }
             Value::Make(case, fields) => {
@@ -248,28 +265,25 @@ impl Body<'_> {
                     None => self.emitter.made(id, *case, self.get_all(fields)),
                 }
             }
-            Value::Field(subject, case, number) => self.field(subject, *case, *number),
-            Value::Tag(subject) => match self.emitter.layouts.form(self.data(subject)) {
+            Value::Field(subject, case, number) => {
+                let (id, subject) = (self.data(subject), self.get(subject));
+                let leaves = layouts.field(id, *case, *number);
+                let Form::Reference(number) = layouts.form(id) else {
+                    return subject[leaves].to_vec();
+                };
+                let of_case = number + 1 + case;
+                let gets = leaves.map(|leaf| {
+                    let after_tag = Instr::StructGet(of_case, 1 + leaf);
+                    [&subject[..], &[Instr::RefCast(of_case), after_tag]].concat()
+                });
+                gets.flatten().collect()
+            }
+            Value::Tag(subject) => match layouts.form(self.data(subject)) {
                 Form::Reference(number) => {
                     [self.get(subject), vec![Instr::StructGet(number, 0)]].concat()
                 }
                 _ => self.get(subject),
             },
-        }
-    }
-
-    fn field(&self, subject: &Local, case: usize, number: usize) -> Vec<Instr> {
-        let (id, subject) = (self.data(subject), self.get(subject));
-        let leaves = self.emitter.layouts.field(id, case, number);
-        match self.emitter.layouts.form(id) {
-            Form::Reference(number) => {
-                let of_case = number + 1 + case;
-                let subject = [subject, vec![Instr::RefCast(of_case)]].concat();
-                let after_tag = leaves.map(|leaf| Instr::StructGet(of_case, 1 + leaf));
-                let gets = after_tag.map(|get| [&subject[..], &[get]].concat());
-                gets.flatten().collect()
-            }
-            _ => subject[leaves].to_vec(),
         }
     }
 
