@@ -1,13 +1,13 @@
+use std::collections::HashMap;
 use std::mem;
 
-use crate::core::{self, Definitions, What};
+use crate::core::{self, Definitions, Term, What};
 use crate::eval;
 use crate::ir::{
     Block, Data, DataId, Function, FunctionId, Host, Local, Program, Statement, Type, Value,
 };
 use crate::primitives::PRIMITIVES;
 use crate::report::Diagnostic;
-use crate::value;
 
 //
 // Public API
@@ -56,7 +56,7 @@ fn constants(program: &core::Program) -> impl Iterator<Item = core::Id> {
 /// found again by its value.
 struct Made<'p> {
     program: &'p core::Program,
-    types: Vec<(value::Value, Data)>,
+    types: Vec<(Term, Data)>,
     hosts: Vec<Host>,
     /// Each at the index of its function.
     copies: Vec<Copy>,
@@ -72,16 +72,16 @@ struct Made<'p> {
 
 impl Made<'_> {
     /// The type of a value, or of what a run gives, once the types that it names are known.
-    fn run_time(&mut self, ty: &core::Term, scope: &[Variable]) -> Type {
+    fn run_time(&mut self, ty: &Term, scope: &Scope) -> Type {
         match ty {
-            core::Term::Run(result) => self.run_time(result, scope),
+            Term::Run(result) => self.run_time(result, scope),
             ty => self.enter(known_in(self.program, ty, scope)),
         }
     }
 
     /// A type may hold itself, so it has its place before its fields are entered.
-    fn enter(&mut self, ty: value::Value) -> Type {
-        if let value::Value::Builtin(builtin) = ty {
+    fn enter(&mut self, ty: Term) -> Type {
+        if let Term::Builtin(builtin) = ty {
             return builtin_type(builtin);
         }
         if let Some(number) = self.types.iter().position(|(other, _)| *other == ty) {
@@ -99,15 +99,11 @@ impl Made<'_> {
 }
 
 /// What a type or an instance is here.
-fn known_in(program: &core::Program, term: &core::Term, scope: &[Variable]) -> value::Value {
-    eval::evaluate(
-        program,
-        term,
-        &|index| match &scope[scope.len() - 1 - index] {
-            Variable::Known(value) => value.clone(),
-            _ => unreachable!("what is known names only what is"),
-        },
-    )
+fn known_in(program: &core::Program, term: &Term, scope: &Scope) -> Term {
+    eval::evaluate(program, term, &|number| match &scope[&number] {
+        Variable::Known(value) => Some(value.clone()),
+        _ => unreachable!("what is known names only what is"),
+    })
 }
 
 /// When what has a type is there.
@@ -120,13 +116,11 @@ enum Time {
     Never,
 }
 
-fn time(program: &core::Program, ty: &core::Term) -> Time {
+fn time(program: &core::Program, ty: &Term) -> Time {
     match ty {
-        core::Term::Type | core::Term::Fn(..) => Time::Compiling,
-        core::Term::Same(_) => Time::Never,
-        core::Term::Global(_) | core::Term::Call(..) if program.is_class(ty.global()) => {
-            Time::Compiling
-        }
+        Term::Type | Term::Fn(..) => Time::Compiling,
+        Term::Same(_) => Time::Never,
+        Term::Data(id, _) if program.is_class(*id) => Time::Compiling,
         _ => Time::Running,
     }
 }
@@ -147,7 +141,7 @@ fn builtin_type(builtin: core::Builtin) -> Type {
 /// A function at one choice of the types and the instances that it takes.
 struct Copy {
     of: Origin,
-    known: Vec<value::Value>,
+    known: Vec<Term>,
     /// What each parameter is in the body.
     scope: Scope,
     /// The types of those that are there at run time.
@@ -170,7 +164,7 @@ const LARGEST: usize = 200;
 
 impl Made<'_> {
     /// It is entered before its body is lowered, so that a call of itself finds it.
-    fn copy(&mut self, of: Origin, known: Vec<value::Value>) -> FunctionId {
+    fn copy(&mut self, of: Origin, known: Vec<Term>) -> FunctionId {
         let is_it = |other: &Copy| other.of == of && other.known == known;
         if let Some(number) = self.copies.iter().position(is_it) {
             return FunctionId(number);
@@ -200,11 +194,11 @@ impl Made<'_> {
     }
 
     /// What each parameter of a definition is, the types of those that are there at run time, and the result's.
-    fn definition(&mut self, id: core::Id, known: &[value::Value]) -> (Scope, Vec<Type>, Type) {
+    fn definition(&mut self, id: core::Id, known: &[Term]) -> (Scope, Vec<Type>, Type) {
         let (taken, result) = signature(self.program, id);
-        let (mut scope, mut parameters) = (Vec::new(), Vec::new());
+        let (mut scope, mut parameters) = (Scope::new(), Vec::new());
         let mut known = known.iter();
-        for ty in taken {
+        for (number, ty) in taken.iter().enumerate() {
             let variable = match time(self.program, ty) {
                 Time::Compiling => Variable::Known(known.next().unwrap().clone()),
                 Time::Never => Variable::Fact,
@@ -213,28 +207,24 @@ impl Made<'_> {
                     Variable::Local(Local(parameters.len() - 1))
                 }
             };
-            scope.push(variable);
+            scope.insert(number, variable);
         }
         let result = self.run_time(result, &scope);
         (scope, parameters, result)
     }
 
     /// The same of a function in an instance, which is under what the `impl` takes. Its class says its type.
-    fn field(
-        &mut self,
-        id: core::Id,
-        number: usize,
-        known: &[value::Value],
-    ) -> (Scope, Vec<Type>, Type) {
+    fn field(&mut self, id: core::Id, number: usize, known: &[Term]) -> (Scope, Vec<Type>, Type) {
         let (_, class) = signature(self.program, id);
         let class = eval::evaluate(self.program, class, &eval::bound(known));
         let fields = eval::fields(self.program, &class, 0);
-        let value::Value::Fn(taken, result) = &fields[number] else {
+        let Term::Fn(_, taken, result) = &fields[number] else {
             unreachable!("an instance holds only functions")
         };
+        let (first, _) = held(self.program, id, number);
         let parameters: Vec<Type> = taken.iter().map(|ty| self.enter(ty.clone())).collect();
-        let locals = (0..parameters.len()).map(|number| Variable::Local(Local(number)));
-        let known = known.iter().cloned().map(Variable::Known);
+        let locals = (0..parameters.len()).map(|it| (first + it, Variable::Local(Local(it))));
+        let known = known.iter().cloned().map(Variable::Known).enumerate();
         let result = self.enter((**result).clone());
         (known.chain(locals).collect(), parameters, result)
     }
@@ -242,7 +232,7 @@ impl Made<'_> {
     fn limit(&self, last: FunctionId) -> Result<(), Diagnostic> {
         let Copy { of, known, .. } = &self.copies[last.0];
         let (Origin::Definition(id) | Origin::Field(id, _)) = *of;
-        match known.iter().map(value::Value::size).sum::<usize>() > LARGEST {
+        match known.iter().map(Term::size).sum::<usize>() > LARGEST {
             true => Err(Diagnostic {
                 id: "endless-copies",
                 place: self.program.definitions[id.0].place.clone(),
@@ -264,13 +254,11 @@ impl Made<'_> {
     fn function(&mut self, id: FunctionId) -> Function {
         let copy = &self.copies[id.0];
         let (value, asks) = match copy.of {
-            Origin::Field(instance, number) => {
-                (&self.program.instance_fields(instance)[number], false)
-            }
+            Origin::Field(instance, number) => (held(self.program, instance, number).1, false),
             Origin::Definition(definition) => match self.program.what(definition) {
                 What::Value { value, .. } => {
                     let (_, result) = signature(self.program, definition);
-                    (value, matches!(result, core::Term::Run(_)))
+                    (value, matches!(result, Term::Run(_)))
                 }
                 _ => unreachable!("this has no body"),
             },
@@ -283,7 +271,7 @@ impl Made<'_> {
             made: self,
         };
         let value = match value {
-            core::Term::Lambda(_, body) => body,
+            Term::Lambda(.., body) => body,
             value => value,
         };
         body.put(value, Target::Return);
@@ -298,32 +286,41 @@ impl Made<'_> {
 }
 
 /// What a definition takes, and the type of what it is or gives.
-fn signature(program: &core::Program, id: core::Id) -> (&[core::Term], &core::Term) {
+fn signature(program: &core::Program, id: core::Id) -> (&[Term], &Term) {
     match program.what(id) {
         What::Value { ty, .. } | What::Primitive { ty, .. } | What::Extern { ty, .. } => match ty {
-            core::Term::Fn(taken, result) => (taken, result),
+            Term::Fn(_, taken, result) => (taken, result),
             ty => (&[], ty),
         },
         What::Data { .. } => unreachable!("a type is not there at run time"),
     }
 }
 
+/// The function in the field of this number of what an `impl` makes, and the number of the first variable that it takes.
+fn held(program: &core::Program, id: core::Id, number: usize) -> (usize, &Term) {
+    let fields = program.instance_fields(id).expect("an `impl` makes one");
+    match &fields[number] {
+        function @ Term::Lambda(first, ..) => (*first, function),
+        _ => unreachable!("an instance holds only functions"),
+    }
+}
+
 struct Lowering<'f, 'p> {
     made: &'f mut Made<'p>,
-    /// The innermost is last.
     scope: Scope,
     locals: Vec<Type>,
     block: Block,
 }
 
-type Scope = Vec<Variable>;
+/// What each variable is, by its number.
+type Scope = HashMap<usize, Variable>;
 
 /// What a variable in scope is.
 #[derive(Clone)]
 enum Variable {
     Local(Local),
     /// A type or an instance.
-    Known(value::Value),
+    Known(Term),
     /// Nothing is there at run time.
     Fact,
 }
@@ -337,27 +334,33 @@ enum Target {
 
 /// A step is there to be run, so each is lowered once, where it stands, also if nothing uses what it gives.
 impl Lowering<'_, '_> {
-    fn put(&mut self, term: &core::Term, target: Target) {
+    fn put(&mut self, term: &Term, target: Target) {
         match (term, target) {
-            (core::Term::Let { ty, value, body }, _)
-            | (
-                core::Term::Then {
+            (
+                Term::Let {
+                    variable,
+                    ty,
+                    value,
+                    body,
+                }
+                | Term::Then {
+                    variable,
                     ty,
                     step: value,
                     rest: body,
                     ..
                 },
                 _,
-            ) => match gives(body, 0) {
+            ) => match gives(body, *variable) {
                 true => self.put(value, target),
                 false => {
-                    let variable = self.variable(ty, value);
-                    self.under([variable], |inner| inner.put(body, target));
+                    self.bind(*variable, ty, value);
+                    self.put(body, target);
                 }
             },
-            (core::Term::Done { value, .. }, _) => self.put(value, target),
+            (Term::Done { value, .. }, _) => self.put(value, target),
             (
-                core::Term::Match {
+                Term::Match {
                     subject,
                     arms,
                     rest,
@@ -368,7 +371,7 @@ impl Lowering<'_, '_> {
                 let subject = self.term(subject);
                 self.switch(subject, arms, rest.as_deref(), target);
             }
-            (core::Term::Call(function, arguments), Target::Return) => {
+            (Term::Call(function, arguments), Target::Return) => {
                 match self.call(function, arguments) {
                     (_, Value::Call(function, arguments)) => {
                         self.block.push(Statement::Tail(function, arguments));
@@ -390,84 +393,90 @@ impl Lowering<'_, '_> {
         }
     }
 
-    fn term(&mut self, term: &core::Term) -> Local {
+    fn term(&mut self, term: &Term) -> Local {
         match term {
-            core::Term::Local(index) => match self.scope[self.scope.len() - 1 - index] {
+            Term::Variable(number, _) => match self.scope[number] {
                 Variable::Local(local) => local,
                 _ => unreachable!("what is known, and a fact, are not there at run time"),
             },
-            core::Term::Global(id) => {
+            Term::Global(id) => {
                 let mut constants = constants(self.made.program);
                 let constant = constants.position(|it| it == *id).unwrap();
                 let function = self.made.copy(Origin::Definition(*id), vec![]);
                 let ty = self.made.copies[function.0].result;
                 self.name(ty, Value::Constant(constant))
             }
-            core::Term::Call(function, arguments) => {
+            Term::Call(function, arguments) => {
                 let (ty, called) = self.call(function, arguments);
                 self.name(ty, called)
             }
-            core::Term::Number(number, ty) => {
-                self.name(builtin_type(*ty), Value::Number(*number as u64))
-            }
-            core::Term::Bool(value) => self.name(Type::Bool, Value::Number(*value as u64)),
-            core::Term::Text(text) => {
-                self.made.texts.push(text.clone());
+            Term::Number(number, ty) => self.name(builtin_type(*ty), Value::Number(*number as u64)),
+            Term::Bool(value) => self.name(Type::Bool, Value::Number(*value as u64)),
+            Term::Text(text) => {
+                self.made.texts.push(text.to_string());
                 self.name(Type::Text, Value::Text(self.made.texts.len() - 1))
             }
-            core::Term::Unit => self.name(Type::Unit, Value::Unit),
-            core::Term::Let { ty, value, body }
-            | core::Term::Then {
+            Term::Unit => self.name(Type::Unit, Value::Unit),
+            Term::Let {
+                variable,
+                ty,
+                value,
+                body,
+            }
+            | Term::Then {
+                variable,
                 ty,
                 step: value,
                 rest: body,
                 ..
             } => {
-                let variable = self.variable(ty, value);
-                self.under([variable], |inner| inner.term(body))
+                self.bind(*variable, ty, value);
+                self.term(body)
             }
-            core::Term::Done { value, .. } => self.term(value),
-            core::Term::Match { result, .. } => {
+            Term::Done { value, .. } => self.term(value),
+            Term::Match { result, .. } => {
                 let result = self.run_time(result);
                 let result = self.local(result);
                 self.put(term, Target::Local(result));
                 result
             }
-            core::Term::Make(of, case, fields) => {
+            Term::Make(of, case, fields) => {
                 let fields = fields.iter().map(|field| self.term(field)).collect();
                 let ty = self.run_time(of);
                 self.name(ty, Value::Make(*case, fields))
             }
-            core::Term::Field(_, subject, number) => {
+            Term::Field(_, subject, number) => {
                 let subject = self.term(subject);
                 self.field(subject, 0, *number)
             }
-            core::Term::Type
-            | core::Term::Builtin(_)
-            | core::Term::Fn(..)
-            | core::Term::Run(_)
-            | core::Term::Same(_)
-            | core::Term::Proof(_) => unreachable!("no type and no proof is there at run time"),
-            core::Term::Unknown { .. } => unreachable!("the elaborator solves each"),
-            core::Term::SomeRun(_) => unreachable!("a witness is not run"),
-            core::Term::Lambda(..) => unreachable!("a function is only defined and called"),
+            Term::Type
+            | Term::Data(..)
+            | Term::Builtin(_)
+            | Term::Fn(..)
+            | Term::Run(_)
+            | Term::Same(_)
+            | Term::Proof(_) => unreachable!("no type and no proof is there at run time"),
+            Term::Unknown(_) => unreachable!("the elaborator solves each"),
+            Term::SomeRun(_) => unreachable!("a witness is not run"),
+            Term::Lambda(..) => unreachable!("a function is only defined and called"),
         }
     }
 
-    /// What a binding of a value of this type binds. A proof is not made.
-    fn variable(&mut self, ty: &core::Term, value: &core::Term) -> Variable {
-        match time(self.made.program, ty) {
+    /// Binds a value of this type. A proof is not made.
+    fn bind(&mut self, variable: usize, ty: &Term, value: &Term) {
+        let bound = match time(self.made.program, ty) {
             Time::Never => Variable::Fact,
             _ => Variable::Local(self.term(value)),
-        }
+        };
+        self.scope.insert(variable, bound);
     }
 
     /// An instruction, or a call of the copy at what is known among the arguments, and the type of what it gives.
-    fn call(&mut self, function: &core::Term, arguments: &[core::Term]) -> (Type, Value) {
+    fn call(&mut self, function: &Term, arguments: &[Term]) -> (Type, Value) {
         let program = self.made.program;
         let (origin, known, locals) = match function {
-            core::Term::Field(_, instance, number) => {
-                let (origin, known) = self.held(instance, *number);
+            Term::Field(_, instance, number) => {
+                let (origin, known) = self.origin(instance, *number);
                 let locals = arguments.iter().map(|it| self.term(it)).collect();
                 (origin, known, locals)
             }
@@ -510,31 +519,35 @@ impl Lowering<'_, '_> {
 
     /// The function that an instance holds in the field of this number. One that only passes on what it takes is the
     /// function that it calls, so an operator on numbers is an instruction and not a call.
-    fn held(&self, instance: &core::Term, number: usize) -> (Origin, Vec<value::Value>) {
+    fn origin(&self, instance: &Term, number: usize) -> (Origin, Vec<Term>) {
         let program = self.made.program;
-        let value::Value::Instance(id, known) = known_in(program, instance, &self.scope) else {
+        let Term::Call(function, known) = known_in(program, instance, &self.scope) else {
             unreachable!("only an `impl` makes an instance")
         };
-        let core::Term::Lambda(own, body) = &program.instance_fields(id)[number] else {
+        let id = function.global();
+        let (first, Term::Lambda(_, own, body)) = held(program, id, number) else {
             unreachable!("an instance holds only functions")
         };
-        if let core::Term::Call(function, arguments) = &**body
-            && let core::Term::Global(called) = **function
+        if let Term::Call(function, arguments) = &**body
+            && let Term::Global(called) = **function
         {
-            let given = || signature(program, called).0.iter().zip(arguments);
+            let given = || signature(program, called).0.iter().zip(arguments.iter());
             let at = |when| given().filter(move |it| time(program, it.0) == when);
-            let (of_known, passed) = (at(Time::Compiling), at(Time::Running));
-            let own_locals = (0..own.len()).rev().map(core::Term::Local);
-            if passed.map(|it| it.1.clone()).eq(own_locals) {
-                let variable = |index: usize| eval::bound(&known)(index - own.len());
-                let of_known = of_known.map(|it| eval::evaluate(program, it.1, &variable));
+            let (of_known, mut passed) = (at(Time::Compiling), at(Time::Running));
+            let is_own = |number| {
+                let given = passed.next();
+                given.is_some_and(|(_, it)| matches!(it, Term::Variable(it, _) if *it == number))
+            };
+            if (first..first + own.len()).all(is_own) && passed.next().is_none() {
+                let of_known =
+                    of_known.map(|it| eval::evaluate(program, it.1, &eval::bound(&known)));
                 return (Origin::Definition(called), of_known.collect());
             }
         }
-        (Origin::Field(id, number), known)
+        (Origin::Field(id, number), known.to_vec())
     }
 
-    fn run_time(&mut self, ty: &core::Term) -> Type {
+    fn run_time(&mut self, ty: &Term) -> Type {
         self.made.run_time(ty, &self.scope)
     }
 
@@ -542,21 +555,22 @@ impl Lowering<'_, '_> {
     fn switch(
         &mut self,
         subject: Local,
-        arms: &[Option<(usize, core::Term)>],
-        rest: Option<&core::Term>,
+        arms: &[Option<core::Arm>],
+        rest: Option<&Term>,
         target: Target,
     ) {
         let last = arms.iter().flatten().count();
         let (mut taken, mut blocks) = (Vec::new(), Vec::new());
         for (case, arm) in arms.iter().enumerate() {
-            let Some((_, arm)) = arm else {
+            let Some(arm) = arm else {
                 taken.push(last);
                 continue;
             };
             taken.push(blocks.len());
             blocks.push(self.block(|inner| {
-                let fields = inner.variables(subject, case);
-                inner.under(fields, |inner| inner.put(arm, target));
+                let fields = inner.variables(subject, case).into_iter();
+                inner.scope.extend((arm.first..).zip(fields));
+                inner.put(&arm.body, target);
             }));
         }
         blocks.extend(rest.map(|rest| self.block(|inner| inner.put(rest, target))));
@@ -595,18 +609,6 @@ impl Lowering<'_, '_> {
         mem::replace(&mut self.block, outer)
     }
 
-    fn under<T>(
-        &mut self,
-        variables: impl IntoIterator<Item = Variable>,
-        lower: impl FnOnce(&mut Self) -> T,
-    ) -> T {
-        let outer = self.scope.len();
-        self.scope.extend(variables);
-        let lowered = lower(self);
-        self.scope.truncate(outer);
-        lowered
-    }
-
     fn name(&mut self, ty: Type, value: Value) -> Local {
         let local = self.local(ty);
         self.block.push(Statement::Let(local, value));
@@ -619,15 +621,13 @@ impl Lowering<'_, '_> {
     }
 }
 
-/// Whether a body gives the variable at an index. Then what is bound to it has the target of the whole, and a call may be
-/// the last thing done.
-fn gives(body: &core::Term, variable: usize) -> bool {
+/// Whether a body gives this variable. Then what is bound to it has the target of the whole, and a call may be the last
+/// thing done.
+fn gives(body: &Term, variable: usize) -> bool {
     match body {
-        core::Term::Local(index) => *index == variable,
-        core::Term::Done { value, .. } => gives(value, variable),
-        core::Term::Let { ty, body, .. } if matches!(**ty, core::Term::Same(_)) => {
-            gives(body, variable + 1)
-        }
+        Term::Variable(number, _) => *number == variable,
+        Term::Done { value, .. } => gives(value, variable),
+        Term::Let { ty, body, .. } if matches!(**ty, Term::Same(_)) => gives(body, variable),
         _ => false,
     }
 }

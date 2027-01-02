@@ -2,6 +2,8 @@
 //! ends if every call of itself is on a part of what it was given (Giménez, "Codifying guarded definitions with recursive
 //! schemes", 1995).
 
+use std::collections::HashMap;
+
 use crate::core::{Definitions, Id, Term, What};
 
 //
@@ -15,7 +17,7 @@ use crate::core::{Definitions, Id, Term, What};
 pub fn on_a_part(definitions: &impl Definitions, group: &[Id]) -> Option<usize> {
     let [id] = group else { return None };
     let What::Value {
-        value: Term::Lambda(taken, body),
+        value: Term::Lambda(_, taken, body),
         ..
     } = definitions.what(*id)
     else {
@@ -25,7 +27,8 @@ pub fn on_a_part(definitions: &impl Definitions, group: &[Id]) -> Option<usize> 
         itself: Term::Global(*id),
         calls: Vec::new(),
         matched: Vec::new(),
-        scope: (0..taken.len()).map(Is::Parameter).collect(),
+        bound: HashMap::new(),
+        taken: taken.len(),
     };
     uses.visit(body);
     let each_has = |place, is| uses.calls.iter().all(|given: &Vec<Is>| given[place] == is);
@@ -44,8 +47,10 @@ struct Uses {
     calls: Vec<Vec<Is>>,
     /// The parameters that a `match` is on, the outermost first.
     matched: Vec<usize>,
-    /// The innermost is last.
-    scope: Vec<Is>,
+    /// What is bound in the body, by the numbers of the variables.
+    bound: HashMap<usize, Is>,
+    /// How many parameters there are, which are the variables before those.
+    taken: usize,
 }
 
 /// What a value is to the parameter at a place.
@@ -72,8 +77,14 @@ impl Uses {
             Term::Make(_, _, fields) => fields.iter().for_each(|it| self.visit(it)),
             Term::Same(sides) => sides.iter().for_each(|it| self.visit(it)),
             Term::Field(_, part, _) => self.visit(part),
-            Term::Let { ty, value, body } => {
-                self.visit_under(1, self.is(value), body);
+            Term::Let {
+                variable,
+                ty,
+                value,
+                body,
+            } => {
+                self.bound.insert(*variable, self.is(value));
+                self.visit(body);
                 self.visit(value);
                 self.visit(ty);
             }
@@ -92,8 +103,11 @@ impl Uses {
                     }
                     _ => Is::Neither,
                 };
-                let arms = arms.iter().flatten();
-                arms.for_each(|(count, arm)| self.visit_under(*count, bound, arm));
+                for arm in arms.iter().flatten() {
+                    let own = arm.first..arm.first + arm.count;
+                    self.bound.extend(own.map(|number| (number, bound)));
+                    self.visit(&arm.body);
+                }
                 rest.iter().for_each(|it| self.visit(it));
                 self.visit(subject);
             }
@@ -101,16 +115,10 @@ impl Uses {
         }
     }
 
-    fn visit_under(&mut self, count: usize, is: Is, body: &Term) {
-        let outside = self.scope.len();
-        self.scope.resize(outside + count, is);
-        self.visit(body);
-        self.scope.truncate(outside);
-    }
-
     fn is(&self, term: &Term) -> Is {
         match term {
-            Term::Local(index) => self.scope[self.scope.len() - 1 - index],
+            Term::Variable(number, _) if *number < self.taken => Is::Parameter(*number),
+            Term::Variable(number, _) => self.bound[number],
             _ => Is::Neither,
         }
     }

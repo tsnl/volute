@@ -7,7 +7,6 @@ use crate::report::Diagnostic;
 use crate::scope::Scope;
 use crate::signature::{Signature, bound_types};
 use crate::unify::Unknowns;
-use crate::value::Value;
 
 //
 // Public API
@@ -22,7 +21,7 @@ pub struct Search<'k, 's> {
     /// What asks.
     node: Node<'s>,
     /// The `impl`s whose own parameters are being filled, each with the type that it was chosen for.
-    path: Vec<(Id, Value)>,
+    path: Vec<(Id, Term)>,
 }
 
 impl<'k, 's> Search<'k, 's> {
@@ -43,25 +42,26 @@ impl<'k, 's> Search<'k, 's> {
 
     /// The one offer that fits. Which it is follows from the type that it gives, and what it asks for in turn is looked
     /// for afterwards: if that is not found, no other offer is tried.
-    pub fn instance(&mut self, wanted: &Value) -> Result<Term, Diagnostic> {
+    pub fn instance(&mut self, wanted: &Term) -> Result<Term, Diagnostic> {
         match self.fitting(wanted)[..] {
             [] => Err(self.no_instance(wanted)),
-            [Offer::Parameter(place)] => {
-                let _ = self.unknowns.unify(&self.type_of_parameter(place), wanted);
-                Ok(Term::Local(self.scope.variables.len() - 1 - place))
+            [Offer::Parameter(number)] => {
+                let parameter = self.scope.variable(number);
+                let _ = self.unknowns.unify(&parameter.ty, wanted);
+                Ok(parameter.term.clone())
             }
             [Offer::Impl(id)] => self.apply(id, wanted),
             ref several => Err(self.overlapping(wanted, several)),
         }
     }
 
-    pub fn has_offer(&mut self, wanted: &Value) -> bool {
+    pub fn has_offer(&mut self, wanted: &Term) -> bool {
         !self.fitting(wanted).is_empty()
     }
 
     /// The instance that an `impl` makes for a type, with what it asks for found. A fact that it asks for stands where
     /// its proof is to be.
-    pub fn apply(&mut self, id: Id, wanted: &Value) -> Result<Term, Diagnostic> {
+    pub fn apply(&mut self, id: Id, wanted: &Term) -> Result<Term, Diagnostic> {
         let (signature, types) = self.open(id);
         let given = evaluate(self.known, &signature.result, &bound_types(&types));
         if !self.unknowns.unify(&given, wanted) {
@@ -73,7 +73,7 @@ impl<'k, 's> Search<'k, 's> {
         let mut arguments = Vec::new();
         for (place, (_, ty)) in signature.parameters.iter().enumerate() {
             arguments.push(match (&types[place], ty) {
-                (Some(ty), _) => self.scope.read_back(ty),
+                (Some(ty), _) => ty.clone(),
                 (None, Term::Same(_)) => ty.clone(),
                 (None, ty) => {
                     let ty = evaluate(self.known, ty, &bound_types(&types[..place]));
@@ -82,7 +82,7 @@ impl<'k, 's> Search<'k, 's> {
             });
         }
         self.path.pop();
-        Ok(Term::Call(Box::new(Term::Global(id)), arguments))
+        Ok(Term::Call(Term::Global(id).into(), arguments.into()))
     }
 }
 
@@ -92,16 +92,16 @@ impl<'k, 's> Search<'k, 's> {
 
 #[derive(Clone, Copy)]
 enum Offer {
-    /// By how many variables were in scope before it.
+    /// By its number.
     Parameter(usize),
     Impl(Id),
 }
 
 impl<'k, 's> Search<'k, 's> {
     /// The nearest parameter that fits hides everything else, unless it would have to say what is unknown.
-    fn fitting(&mut self, wanted: &Value) -> Vec<Offer> {
+    fn fitting(&mut self, wanted: &Term) -> Vec<Offer> {
         let nearest = self.scope.offered.iter().rev();
-        let nearest = nearest.map(|place| Offer::Parameter(*place));
+        let nearest = nearest.map(|number| Offer::Parameter(*number));
         let impls = self.known.impls().map(Offer::Impl);
         let mut fitting: Vec<Offer> = nearest.chain(impls).collect();
         fitting.retain(|it| self.fits(*it, wanted));
@@ -113,10 +113,10 @@ impl<'k, 's> Search<'k, 's> {
         fitting
     }
 
-    fn fits(&mut self, offer: Offer, wanted: &Value) -> bool {
+    fn fits(&mut self, offer: Offer, wanted: &Term) -> bool {
         let before = self.unknowns.count();
         let given = match offer {
-            Offer::Parameter(place) => self.type_of_parameter(place),
+            Offer::Parameter(number) => self.scope.variable(number).ty.clone(),
             Offer::Impl(id) => {
                 let (signature, types) = self.open(id);
                 evaluate(self.known, &signature.result, &bound_types(&types))
@@ -125,12 +125,8 @@ impl<'k, 's> Search<'k, 's> {
         self.unknowns.could_unify(&given, wanted, before)
     }
 
-    fn type_of_parameter(&self, place: usize) -> Value {
-        self.scope.variables[place].1.clone()
-    }
-
     /// What an `impl` takes, with an unknown for each type.
-    fn open(&mut self, id: Id) -> (&'k Signature<'s>, Vec<Option<Value>>) {
+    fn open(&mut self, id: Id) -> (&'k Signature<'s>, Vec<Option<Term>>) {
         let signature = self.known.signature(id).expect("an `impl` has one");
         (signature, self.unknowns.of(signature, self.node))
     }
@@ -143,9 +139,9 @@ impl<'k, 's> Search<'k, 's> {
 impl Search<'_, '_> {
     /// An `impl` that is asked for again while its own parameters are filled must be asked for a smaller type, or the
     /// search might never end.
-    fn ends(&self, id: Id, wanted: &Value) -> Result<(), Diagnostic> {
+    fn ends(&self, id: Id, wanted: &Term) -> Result<(), Diagnostic> {
         let mut path = self.path.iter();
-        let is_larger = |(other, ty): &&(Id, Value)| *other == id && ty.size() <= wanted.size();
+        let is_larger = |(other, ty): &&(Id, Term)| *other == id && ty.size() <= wanted.size();
         let Some((_, before)) = path.find(is_larger) else {
             return Ok(());
         };
@@ -160,7 +156,7 @@ impl Search<'_, '_> {
         Err(self.report("endless-search", message))
     }
 
-    fn no_instance(&self, wanted: &Value) -> Diagnostic {
+    fn no_instance(&self, wanted: &Term) -> Diagnostic {
         let wanted = written(self.known, &self.unknowns.solved(wanted));
         let asking = self.path.last().map(|(id, _)| self.known.name_of(*id));
         let asking = asking.map_or(String::new(), |name| format!(", which `{name}` asks for"));
@@ -168,7 +164,7 @@ impl Search<'_, '_> {
     }
 
     /// With a type still unknown, several may fit where one would if it were known.
-    fn overlapping(&self, wanted: &Value, offers: &[Offer]) -> Diagnostic {
+    fn overlapping(&self, wanted: &Term, offers: &[Offer]) -> Diagnostic {
         if let Some(unknown) = self.unknowns.unsolved_in(wanted) {
             return self.known.unsolved(unknown);
         }

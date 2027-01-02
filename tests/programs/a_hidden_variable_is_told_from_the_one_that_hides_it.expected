@@ -1,2 +1,2 @@
-tests/programs/a_hidden_variable_is_told_from_the_one_that_hides_it.volute:4:77: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `value < n`; known here: `outer value < n`
+tests/programs/a_hidden_variable_is_told_from_the_one_that_hides_it.volute:4:77: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `value' < n`; known here: `value < n`
 build exit 1

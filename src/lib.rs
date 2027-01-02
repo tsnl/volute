@@ -23,6 +23,5 @@ mod signature;
 pub mod specialize;
 pub mod syntax;
 mod unify;
-mod value;
 mod walk;
 pub mod wasm;

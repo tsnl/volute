@@ -46,38 +46,35 @@ compiler's own *library* may have the module, and `import { laws }` finds [libra
 
 ## 3. What a term is, and what it evaluates to
 
-[src/core.rs](src/core.rs). It holds data and no behaviour, as every file of a form does. A variable is a number, how
-many binders lie between it and its own, so nothing is ever renamed (de Bruijn, "Lambda calculus notation with nameless
-dummies", 1972).
+[src/core.rs](src/core.rs) has one kind of term: for values and for types, and for what a program says and for what that
+comes to. A variable is a number. What a definition takes is numbered from 0 on, and all that is bound inside of it has a
+number that no other variable in scope has. So a term means the same wherever its variables are in scope, and may be
+moved as it is. The kernel does not name a variable so, but counts the binders between it and its own (de Bruijn, "Lambda
+calculus notation with nameless dummies", 1972). Only `lean` has to know of that (stop 7).
 
 A `match` has an arm for each case of an enum, which binds the case's fields. The arm `_` is kept once, for all the
 cases it takes. An `if` is a match on a `bool`, as `and` and `or` are, and each arm binds the fact that the test came
 out its way. Stop 5 is about facts.
 
 A definition is a function if its type is an `Fn`, even one of no parameters, and a constant otherwise. Its parameters
-are all bound in one list, whichever brackets they were written in, and each after those that its type names. A binder
-says how a call fills it, and whether the argument is known while compiling, as a type is. A call names the function and
-has an argument for each binder.
+are in one list, whichever brackets they were written in, and each after those that its type names. A call names the
+function and has an argument for each.
 
 An enum is a definition too, of its cases, and a struct is one of a single case. A type is the definition's number, so
 two structs of the same fields are two types. One with parameters is a function from types to a type, and `Option(i32)`
 is a call of it. In `Twice (T: Type) Type := Pair(T, T);` the function's body is another call.
 
 So one type can be written in many ways: `Twice(i32)` is `Pair(i32, i32)`. To find out whether two terms are one type,
-we run both and compare what comes out. What comes out is a value, of [src/value.rs](src/value.rs): in it no call is
-left to do, only structs and enums at their arguments. [src/eval.rs](src/eval.rs) has the two ways across. `evaluate`
-runs a term, with a value for each variable in scope, so that nothing is ever substituted into a term. `read_back`
-writes the term that says a value, which names only structs, enums and what no program defines. One after the other they
-give each type one way to be written, its *normal form*. This is normalization by evaluation (Coquand, "An algorithm for
-type-checking dependent types", 1996; Abel's "Normalization by evaluation: dependent types and impredicativity", 2013,
-surveys it). The elaborator holds types as values, and reads them back where core says a type. In the body of
-`identity (value: T) {T: Type} T := value;` nothing says what `T` is, so its value is the variable itself. A value
-counts a variable from the outermost binder and not from where it stands, so it stays the same under more binders, and
-only `read_back` has to know how many there are.
+we run both and compare what comes out. In that no call is left to do, only structs and enums at their arguments: it is
+the type's *normal form*. `evaluate` in [src/eval.rs](src/eval.rs) gives it. It is told what stands for which variable,
+so nothing has to be put into a term before it is run. A variable of which it is told nothing stands for itself, as `T`
+does in the body of `identity (value: T) {T: Type} T := value;`, where nothing says what it is. The elaborator keeps every
+type in its normal form. Larger languages have a form of their own for what a term comes to, and read a term back from it
+when they need one. That is normalization by evaluation (Coquand, "An algorithm for type-checking dependent types", 1996;
+Abel's "Normalization by evaluation: dependent types and impredicativity", 2013, surveys it).
 
 What is known while compiling is not only types. A function may also take a struct of functions, an *instance*, whose
-type is a *typeclass*. Stop 4 says how one is found. Its value is the `impl` that made it, with what that `impl` was
-given.
+type is a *typeclass*. Stop 4 says how one is found. It comes to a call of the `impl` that makes it.
 
 [src/primitives.rs](src/primitives.rs) is the table of what no program can define. Each row says one operation three
 times: as a constant of the kernel's, as instructions, and as what `evaluate` makes of two numbers. Six rows are
@@ -354,8 +351,9 @@ read on its own: the de Bruijn criterion (Barendregt and Geuvers, "Proof-assista
 2001). Ours is [nanoda](https://github.com/ammkrn/nanoda_lib), which implements the logic of Lean 4. Chris Bailey's
 [Type Checking in Lean 4](https://ammkrn.github.io/type_checking_in_lean4/) explains it.
 
-- [src/lean.rs](src/lean.rs) says what core is as Lean's declarations. [src/export.rs](src/export.rs) writes them in
-  Lean's export format, and gives equal nodes one number, which the kernel demands.
+- [src/lean.rs](src/lean.rs) says what core is as Lean's declarations. It keeps the *place* of each variable, how many
+  binders are outside of its own, and counts from there. [src/export.rs](src/export.rs) writes the declarations in Lean's
+  export format, and gives equal nodes one number, which the kernel demands.
 - [base/Volute.lean](base/Volute.lean) defines what `if`, the operators and a lock are to the kernel, where Lean's
   library has nothing as small, and the theorems that proofs are made of. [base/roots.txt](base/roots.txt) names what
   every export starts from, and [base/generate.sh](base/generate.sh) has Lean write it.

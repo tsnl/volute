@@ -4,7 +4,6 @@ use crate::core::Term;
 use crate::report::Diagnostic;
 use crate::scope::Form;
 use crate::syntax::{Source, fields, kind};
-use crate::value::Value;
 
 //
 // Public API
@@ -13,9 +12,8 @@ use crate::value::Value;
 /// What a call needs to know of a function.
 #[derive(Clone)]
 pub struct Signature<'s> {
-    /// Those of every pack, each after those that its type names, and its type under them.
+    /// Those of every pack, each after those that its type names, and its type. They are the variables from 0 on.
     pub parameters: Vec<(Parameter<'s>, Term)>,
-    /// Under all of the parameters.
     pub result: Term,
 }
 
@@ -50,14 +48,14 @@ impl Signature<'_> {
 
     /// A fact that it asks for, or the one that it gives, about what it takes in a call.
     pub fn about(&self, fact: &Term, given: &[Term]) -> Term {
-        let taken = self.taken()[..given.len()].to_vec();
-        let of_any = Term::Lambda(taken, Box::new(fact.clone()));
-        Term::Call(Box::new(of_any), given.to_vec())
+        let taken = &self.taken()[..given.len()];
+        let of_any = Term::Lambda(0, taken.into(), fact.clone().into());
+        Term::Call(of_any.into(), given.into())
     }
 
     pub fn ty(&self) -> Term {
         let result = self.form().ty(self.result.clone());
-        Term::Fn(self.taken(), Box::new(result))
+        Term::Fn(0, self.taken().into(), result.into())
     }
 }
 
@@ -87,12 +85,9 @@ pub enum Pack {
     Inferred,
 }
 
-/// The variables of a function's parameters, given the arguments of those before some parameter. Only a type is known.
-pub fn bound_types(arguments: &[Option<Value>]) -> impl Fn(usize) -> Value {
-    |index| {
-        let argument = arguments[arguments.len() - 1 - index].clone();
-        argument.expect("a type names only types")
-    }
+/// What a function takes, where these are the arguments that are known: the types.
+pub fn bound_types(arguments: &[Option<Term>]) -> impl Fn(usize) -> Option<Term> {
+    |number| arguments[number].clone()
 }
 
 /// The parameters of a function, or of an `impl`, each after those that its type names, and else in the order written.
