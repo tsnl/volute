@@ -361,10 +361,6 @@ impl Definitions for Known<'_> {
         &definition.expect("it is elaborated when it is named").what
     }
 
-    fn is_box(&self, id: Id) -> bool {
-        id == self.in_the_prelude("Arc")
-    }
-
     /// One in a group that is not complete reaches itself, though it is not marked so yet: only what is being elaborated
     /// joins a group with it.
     fn is_opaque(&self, id: Id) -> bool {
@@ -439,8 +435,7 @@ impl<'s> Known<'s> {
 
     /// The definition of the type, which must be a struct or an enum, whichever is asked for.
     pub fn data_of(&self, ty: &Value, wanted: &str, node: Node) -> Result<Id, Diagnostic> {
-        let is_wanted =
-            |id| !self.is_box(id) && self.data(id).is_some_and(|it| it.kind() == wanted);
+        let is_wanted = |id| self.data(id).is_some_and(|it| it.kind() == wanted);
         match ty {
             Value::Data(id, _) if is_wanted(*id) => Ok(*id),
             Value::Unknown(_) => Err(self.cannot_infer(node)),
@@ -457,12 +452,10 @@ impl<'s> Known<'s> {
     }
 
     /// A value of the type, for the kernel alone: a variable in scope, or else a function that gives one, or one of the
-    /// first case whose fields all have one. A type that this is `inside` of has none yet. To the kernel a box is what
-    /// it holds, so a value of either is one of the other.
+    /// first case whose fields all have one. A type that this is `inside` of has none yet.
     pub fn witness(&self, ty: &Value, scope: &mut Scope, inside: &[Value]) -> Option<Term> {
-        let ty = self.unboxed(ty);
         // A fact in scope is no proof of another.
-        let is_one = |other: &Value| *ty != Value::Fact && self.unboxed(other) == ty;
+        let is_one = |other: &Value| *ty != Value::Fact && other == ty;
         if let Some(variable) = scope.nearest(is_one) {
             return Some(variable.term);
         }
@@ -531,7 +524,7 @@ impl<'s> Known<'s> {
             Value::Match { result, .. } => (**result).clone(),
             Value::Field(_, of, number) => {
                 let of = self.type_of(of, variable)?;
-                field_types(self, self.unboxed(&of), 0).swap_remove(*number)
+                field_types(self, &of, 0).swap_remove(*number)
             }
             Value::Call(function, given) => match &**function {
                 Value::Function(id) => {
@@ -545,13 +538,6 @@ impl<'s> Known<'s> {
             },
             _ => return None,
         })
-    }
-
-    fn unboxed<'v>(&self, ty: &'v Value) -> &'v Value {
-        match ty {
-            Value::Data(id, held) if self.is_box(*id) => self.unboxed(&held[0]),
-            ty => ty,
-        }
     }
 }
 

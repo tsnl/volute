@@ -1,7 +1,5 @@
-import { arc }
-
-List (T: Type) Type := enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
-cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := arc.new(tail) };
+List (T: Type) Type := enum { Nil, Cons { head: T, tail: List(T) } };
+cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := tail };
 Pair (A: Type, B: Type) Type := { first: A, second: B };
 zipped (xs: List(A), ys: List(B)) {A: Type, B: Type} List(Pair(A, B)) :=
   match (xs)
@@ -9,9 +7,9 @@ zipped (xs: List(A), ys: List(B)) {A: Type, B: Type} List(Pair(A, B)) :=
     List.Cons { head, tail } => match (ys)
     { List.Nil => List.Nil;
       List.Cons { head := other, tail := others } =>
-        cons(Pair { first := head, second := other }, zipped(arc.get(tail), arc.get(others))); }; };
+        cons(Pair { first := head, second := other }, zipped(tail, others)); }; };
 chosen (pairs: List(Pair(i32, bool)), so_far: i32) i32 :=
   match (pairs)
   { List.Nil => so_far;
-    List.Cons { head, tail } => chosen(arc.get(tail), if (head.second) so_far * 10 + head.first else so_far); };
+    List.Cons { head, tail } => chosen(tail, if (head.second) so_far * 10 + head.first else so_far); };
 main () i32 := chosen(zipped(cons(4, cons(7, cons(2, cons(9, List.Nil)))), cons(true, cons(false, cons(true, List.Nil)))), 0);

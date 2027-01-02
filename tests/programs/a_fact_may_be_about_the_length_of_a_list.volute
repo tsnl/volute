@@ -1,10 +1,8 @@
-import { arc }
-
-List (T: Type) Type := enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
-cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := arc.new(tail) };
+List (T: Type) Type := enum { Nil, Cons { head: T, tail: List(T) } };
+cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := tail };
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 length (xs: List(T)) {T: Type} i32 :=
   match (xs)
   { List.Nil => 0;
-    List.Cons { tail } => 1 + length(arc.get(tail)); };
+    List.Cons { tail } => 1 + length(tail); };
 main () i32 := below(length(cons(7, cons(8, cons(9, List.Nil)))), 45);

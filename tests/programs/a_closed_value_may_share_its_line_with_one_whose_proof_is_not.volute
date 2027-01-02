@@ -1,6 +1,5 @@
-import { arc }
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
-List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
-f (it: List, k: i32) i32 := match (it) { List.Nil => k; List.Cons { head, tail } => f(arc.get(tail), head); };
+List := enum { Nil, Cons { head: i32, tail: List } };
+f (it: List, k: i32) i32 := match (it) { List.Nil => k; List.Cons { head, tail } => f(tail, head); };
 room (q: List) i32 := if ((if (0 <= 9) f(q, 0) else below(2, 5)) < 0) below((if (0 <= 9) f(q, 0) else (if (below(2, 5) < 2) below(3, below(2, 5)) else 0)), 0) else 0;
 main () i32 := 0;

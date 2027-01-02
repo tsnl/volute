@@ -152,12 +152,12 @@ fn does_not_know_what_a_function_that_may_not_end_gives() {
     assert_eq!(kernel::agrees(&export, 0), refused("user.main.result"));
 }
 
-const CHAIN: &str = "import { arc } Chain := enum { End, Link { n: i32, rest: Arc(Chain) } };
-    link (n: i32, rest: Chain) Chain := Chain.Link { n := n, rest := arc.new(rest) };
+const CHAIN: &str = "Chain := enum { End, Link { n: i32, rest: Chain } };
+    link (n: i32, rest: Chain) Chain := Chain.Link { n := n, rest := rest };
     sum (it: Chain) i32 :=
-      match (it) { Chain.End => 0; Chain.Link { n, rest } => n + sum(arc.get(rest)); };
+      match (it) { Chain.End => 0; Chain.Link { n, rest } => n + sum(rest); };
     difference (it: Chain) i32 :=
-      match (it) { Chain.End => 0; Chain.Link { n, rest } => n - difference(arc.get(rest)); };";
+      match (it) { Chain.End => 0; Chain.Link { n, rest } => n - difference(rest); };";
 
 #[test]
 fn agrees_only_with_what_a_function_that_calls_itself_on_a_part_gives() {

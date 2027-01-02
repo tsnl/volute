@@ -1,16 +1,15 @@
-import { arc }
-List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
+List := enum { Nil, Cons { head: i32, tail: List } };
 Option := enum { None, Some { value: i32 } };
-cons (head: i32, tail: List) List := List.Cons { head := head, tail := arc.new(tail) };
-length (xs: List) i32 := match (xs) { List.Nil => 0; List.Cons { tail } => 1 + length(arc.get(tail)); };
-append (xs: List, ys: List) List := match (xs) { List.Nil => ys; List.Cons { head, tail } => cons(head, append(arc.get(tail), ys)); };
+cons (head: i32, tail: List) List := List.Cons { head := head, tail := tail };
+length (xs: List) i32 := match (xs) { List.Nil => 0; List.Cons { tail } => 1 + length(tail); };
+append (xs: List, ys: List) List := match (xs) { List.Nil => ys; List.Cons { head, tail } => cons(head, append(tail, ys)); };
 # It counts, so nothing is known of what it gives.
 count (n: i32) i32 := if (n == 0) 0 else count(n - 1);
 # The fact is about the list, so nothing takes the list's place in a call.
 last (xs: List) {_: 0 < length(xs)} Option :=
   match (xs)
   { List.Nil => Option.None;
-    List.Cons { head, tail } => if (0 < length(arc.get(tail))) last(arc.get(tail)) else Option.Some { value := head }; };
+    List.Cons { head, tail } => if (0 < length(tail)) last(tail) else Option.Some { value := head }; };
 or_zero (o: Option) i32 := match (o) { Option.None => 0; Option.Some { value } => value; };
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 room (n: i32) i32 := if (or_zero(last(append(cons(3, List.Nil), cons(count(1), List.Nil)))) < n) below(count(1), n) else 0;

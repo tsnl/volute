@@ -1,0 +1,12 @@
+Tree := enum { Leaf, Node { left: Tree, right: Tree } };
+
+left (nodes: i32, tree: Tree) Tree :=
+  if (nodes == 0) tree else left(nodes - 1, Tree.Node { left := tree, right := Tree.Leaf });
+right (nodes: i32, tree: Tree) Tree :=
+  if (nodes == 0) tree else right(nodes - 1, Tree.Node { left := Tree.Leaf, right := tree });
+
+main () i32 := (
+  one := left(1000000, Tree.Leaf);
+  other := right(1000000, Tree.Leaf);
+  42
+);

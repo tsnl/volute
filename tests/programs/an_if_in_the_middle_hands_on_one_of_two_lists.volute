@@ -1,13 +1,11 @@
-import { arc }
-
-List (T: Type) Type := enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
+List (T: Type) Type := enum { Nil, Cons { head: T, tail: List(T) } };
 
 upto (n: i32, list: List(i32)) List(i32) :=
-  if (n == 0) list else upto(n - 1, List.Cons { head := n, tail := arc.new(list) });
+  if (n == 0) list else upto(n - 1, List.Cons { head := n, tail := list });
 sum (list: List(i32), total: i32) i32 :=
   match (list)
   { List.Nil => total;
-    List.Cons { head, tail } => sum(arc.get(tail), total + head); };
+    List.Cons { head, tail } => sum(tail, total + head); };
 
 chosen (flag: bool, one: List(i32), other: List(i32)) i32 := (
   list := if (flag) one else other;

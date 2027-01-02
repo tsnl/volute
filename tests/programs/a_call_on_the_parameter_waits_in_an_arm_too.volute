@@ -1,23 +1,21 @@
-import { arc }
-
-List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
-cons (head: i32, tail: List) List := List.Cons { head := head, tail := arc.new(tail) };
-onto (xs: List, ys: List) List := match (xs) { List.Nil => ys; List.Cons { head, tail } => onto(arc.get(tail), cons(head, ys)); };
+List := enum { Nil, Cons { head: i32, tail: List } };
+cons (head: i32, tail: List) List := List.Cons { head := head, tail := tail };
+onto (xs: List, ys: List) List := match (xs) { List.Nil => ys; List.Cons { head, tail } => onto(tail, cons(head, ys)); };
 twice (xs: List) List := onto(xs, xs);
 sixteen_times (xs: List) List := twice(twice(twice(twice(xs))));
-sum (xs: List, so_far: i32) i32 := match (xs) { List.Nil => so_far; List.Cons { head, tail } => sum(arc.get(tail), so_far + head); };
+sum (xs: List, so_far: i32) i32 := match (xs) { List.Nil => so_far; List.Cons { head, tail } => sum(tail, so_far + head); };
 # These are more numbers than the kernel can add.
 total (n: i32) i32 := sum(sixteen_times(sixteen_times(sixteen_times(sixteen_times(sixteen_times(cons(1, List.Nil)))))), n);
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 is_counted := true;
-price (xs: List) i32 := match (xs) { List.Nil => 0; List.Cons { head, tail } => total(head) + price(arc.get(tail)); };
+price (xs: List) i32 := match (xs) { List.Nil => 0; List.Cons { head, tail } => total(head) + price(tail); };
 # In this arm `xs` has a head, and `price(xs)` would add them all.
 walk (xs: List) i32 :=
   match (xs)
   { List.Nil => 0;
     List.Cons { tail } => (
       seen := price(xs);
-      if (seen < 45) below(if (is_counted) seen else 0, 45) else walk(arc.get(tail))
+      if (seen < 45) below(if (is_counted) seen else 0, 45) else walk(tail)
     ); };
 # So would the `match` here, which is the same in the test and in the fact.
 asks (xs: List) {_: (match (xs) { List.Nil => 0; List.Cons { head } => total(head); }) < 45} i32 := 1;
@@ -25,5 +23,5 @@ search (xs: List) i32 :=
   match (xs)
   { List.Nil => 0;
     List.Cons { tail } =>
-      if ((match (xs) { List.Nil => 0; List.Cons { head } => total(head); }) < 45) asks(xs) else search(arc.get(tail)); };
+      if ((match (xs) { List.Nil => 0; List.Cons { head } => total(head); }) < 45) asks(xs) else search(tail); };
 main () i32 := 42;

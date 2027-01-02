@@ -4,7 +4,7 @@ use std::rc::Rc;
 use crate::core::{
     BUILTIN_TYPES, Builtin, Definitions, Id, Line, Proof, Recursion, Term, Theorem, What,
 };
-use crate::primitives::{Code, Operator, PRIMITIVES, Primitive};
+use crate::primitives::{Operator, PRIMITIVES, Primitive};
 use crate::value::{Arm, Value};
 
 //
@@ -154,25 +154,6 @@ pub fn bound_in_arm(definitions: &impl Definitions, of: &Term, case: usize) -> u
         Term::Builtin(_) => 1,
         of => definitions.cases(of.global())[case].fields.len(),
     }
-}
-
-/// What is in a box, for a type as for a value. To the kernel a box is what it holds, and nothing is done to make or read one.
-pub fn unboxed<'t>(definitions: &impl Definitions, term: &'t Term) -> &'t Term {
-    match term {
-        Term::Call(function, given) => match **function {
-            Term::Global(id) if definitions.is_box(id) || is_of_boxes(definitions.what(id)) => {
-                unboxed(definitions, given.last().unwrap())
-            }
-            _ => term,
-        },
-        _ => term,
-    }
-}
-
-/// Whether this makes a box or reads one.
-fn is_of_boxes(what: &What) -> bool {
-    let is_code = |row: usize| matches!(PRIMITIVES[row].code, Code::Box | Code::Unbox);
-    matches!(what, What::Primitive { row, .. } if is_code(*row))
 }
 
 //
@@ -352,7 +333,7 @@ impl<D: Definitions> Evaluation<'_, D> {
         }
     }
 
-    fn apply(&self, id: Id, mut given: Vec<Value>) -> Value {
+    fn apply(&self, id: Id, given: Vec<Value>) -> Value {
         let call = |given| Value::Call(Box::new(Value::Function(id)), given);
         if self.steps.is_some() && self.definitions.is_opaque(id) {
             return call(given);
@@ -377,8 +358,6 @@ impl<D: Definitions> Evaluation<'_, D> {
                 },
                 constant => self.value(constant, &bound(&[])),
             },
-            // To the kernel a box is what it holds.
-            what if is_of_boxes(what) => given.pop().unwrap(),
             What::Primitive { ty, row } => {
                 let operands: Option<Vec<i32>> = given.iter().map(literal).collect();
                 match (&PRIMITIVES[*row].operator, operands) {

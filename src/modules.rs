@@ -49,10 +49,7 @@ pub fn imports(source: &Source) -> Vec<(Vec<Node<'_>>, String)> {
 //
 
 /// Each is found by its path where the program has no file of its own there.
-const LIBRARY: [(&str, &str); 2] = [
-    ("arc.volute", include_str!("../library/arc.volute")),
-    ("laws.volute", include_str!("../library/laws.volute")),
-];
+const LIBRARY: [(&str, &str); 1] = [("laws.volute", include_str!("../library/laws.volute"))];
 
 fn supplied(module: &str, path: &str, text: &str) -> Result<Source, Diagnostic> {
     let source = syntax::parse(module, Path::new(path), text)?;

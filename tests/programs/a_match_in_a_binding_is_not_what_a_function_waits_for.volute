@@ -1,6 +1,4 @@
-import { arc }
-
-List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
+List := enum { Nil, Cons { head: i32, tail: List } };
 sure (it: bool) {_: it} i32 := 42;
 # Every call of itself is on a part of both lists. It waits for `prefix`, since it does not give what the first `match` gives.
 starts_with (xs: List, prefix: List) bool := (
@@ -9,7 +7,7 @@ starts_with (xs: List, prefix: List) bool := (
   { List.Nil => true;
     List.Cons { head, tail } => match (xs)
     { List.Nil => false;
-      List.Cons { tail := others } => first == head and starts_with(arc.get(others), arc.get(tail)); }; }
+      List.Cons { tail := others } => first == head and starts_with(others, tail); }; }
 );
 room (xs: List) i32 := sure(starts_with(xs, List.Nil));
 main () i32 := room(List.Nil);

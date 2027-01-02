@@ -1,63 +1,24 @@
 //! What is left to run: every type is known, every function is first-order, and every result has a name.
 
-use std::ops::Range;
-
 use crate::primitives::Primitive;
-use crate::report::Place;
 
 pub struct Program {
     pub types: Vec<Data>,
-    /// What each kind of box holds.
-    pub arcs: Vec<Type>,
+    pub hosts: Vec<Host>,
     pub functions: Vec<Function>,
     /// Functions of no parameters that are called once, when the program starts. Each comes after those it reaches.
     pub constants: Vec<FunctionId>,
-    /// The bytes of every text that is written in the program.
-    pub data: Vec<u8>,
+    /// Every text that is written in the program.
+    pub texts: Vec<String>,
     pub main: FunctionId,
 }
+
+/// A struct, which has one case, or an enum, at one choice of its type arguments: the types of each case's fields.
+pub type Data = Vec<Vec<Type>>;
 
 /// An index into a program's types.
 #[derive(Clone, Copy, PartialEq)]
 pub struct DataId(pub usize);
-
-/// A struct, which has one case, or an enum, at one choice of its type arguments.
-pub struct Data {
-    /// As messages write it, and where it is defined.
-    pub name: String,
-    pub place: Place,
-    /// The types of each case's fields.
-    pub cases: Vec<Vec<Type>>,
-}
-
-/// An index into a program's kinds of boxes.
-#[derive(Clone, Copy, PartialEq)]
-pub struct ArcId(pub usize);
-
-/// An index into a program's functions.
-#[derive(Clone, Copy)]
-pub struct FunctionId(pub usize);
-
-/// An index into a program's constants.
-#[derive(Clone, Copy)]
-pub struct ConstantId(pub usize);
-
-pub struct Function {
-    /// How many of the locals are parameters, which come first.
-    pub parameters: usize,
-    pub locals: Vec<Type>,
-    pub result: Type,
-    pub body: Body,
-}
-
-pub enum Body {
-    Block(Block),
-    /// The host's function of this name in this module. Its parameters are all the locals.
-    Host {
-        module: String,
-        name: String,
-    },
-}
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Type {
@@ -67,14 +28,35 @@ pub enum Type {
     /// Nothing is there at run time.
     Unit,
     Data(DataId),
-    /// A box, which counts who holds it.
-    Arc(ArcId),
 }
+
+/// The host's function of this name in this module.
+#[derive(PartialEq)]
+pub struct Host {
+    pub module: String,
+    pub name: String,
+    pub parameters: Vec<Type>,
+    pub result: Type,
+}
+
+pub struct Function {
+    /// Whether it asks the host for something, itself or through others.
+    pub asks: bool,
+    /// How many of the locals are parameters, which come first.
+    pub parameters: usize,
+    pub locals: Vec<Type>,
+    pub result: Type,
+    pub body: Block,
+}
+
+/// An index into a program's functions.
+#[derive(Clone, Copy)]
+pub struct FunctionId(pub usize);
 
 pub type Block = Vec<Statement>;
 
 /// An index into a function's locals.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Local(pub usize);
 
 pub enum Statement {
@@ -85,23 +67,21 @@ pub enum Statement {
     Return(Local),
     /// Returns what a call gives, which needs nothing of this function any more.
     Tail(FunctionId, Vec<Local>),
-    /// One more holds each box that is in the value. `perceus` adds this and the next.
-    Retain(Local),
-    /// One fewer does, and a box that no one holds is freed.
-    Release(Local),
 }
 
 pub enum Value {
     /// The bits of a number, which the type of its local says how to read.
     Number(u64),
-    /// Which bytes of the program's data.
-    Text(Range<usize>),
+    /// An index into the program's texts.
+    Text(usize),
     Unit,
     Copy(Local),
     Operate(&'static Primitive, Vec<Local>),
     Call(FunctionId, Vec<Local>),
-    /// What a constant's function gave when the program started.
-    Constant(ConstantId),
+    /// What the host's function of this number gives.
+    Ask(usize, Vec<Local>),
+    /// What the constant of this number came to when the program started.
+    Constant(usize),
     /// The case of this number, of its fields. The type is the local's.
     Make(usize, Vec<Local>),
     /// Of the case of the first number, the field of the second.

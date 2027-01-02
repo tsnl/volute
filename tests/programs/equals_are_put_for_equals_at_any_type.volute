@@ -1,16 +1,13 @@
-import { arc }
-
-List (T: Type) Type := enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
+List (T: Type) Type := enum { Nil, Cons { head: T, tail: List(T) } };
 Pair (A: Type, B: Type) Type := { left: A, right: B };
 length (xs: List(T)) {T: Type} i32 :=
-  match (xs) { List.Nil => 0; List.Cons { tail } => 1 + length(arc.get(tail)); };
-cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := arc.new(tail) };
+  match (xs) { List.Nil => 0; List.Cons { tail } => 1 + length(tail); };
+cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := tail };
 swapped (pair: Pair(A, B)) {A: Type, B: Type} Pair(B, A) := { left := pair.right, right := pair.left };
 
 lists (xs: List(T), ys: List(T), x: T) {T: Type, _: xs = ys} (length(cons(x, ys)) = 1 + length(xs)) := ();
 pairs (p: Pair(A, B), q: Pair(B, A)) {A: Type, B: Type, _: q = swapped(p)} (q.right = p.left) := ();
 texts (greeting: Text, name: Text) {_: greeting = name} (cons(name, List.Nil) = cons(greeting, List.Nil)) := ();
-boxes (box: Arc(i32), n: i32) {_: arc.get(box) = n} (box = arc.new(n)) := ();
 first (xs: List(i32)) {_: xs = cons(42, List.Nil)} i32 :=
   match (xs) { List.Nil => 0; List.Cons { head } => head; };
 main () i32 := first(cons(42, List.Nil));

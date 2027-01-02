@@ -253,7 +253,7 @@ fn the_kernel_works_out_all_that_the_compiler_does() {
                     ")".repeat(count)
                 ))
             },
-            454,
+            525,
         ),
         (
             &|count| {
@@ -263,7 +263,7 @@ fn the_kernel_works_out_all_that_the_compiler_does() {
                     ")".repeat(count)
                 ))
             },
-            8,
+            9,
         ),
     ];
     for (number, (program, count)) in kinds.into_iter().enumerate() {
@@ -276,13 +276,12 @@ fn the_kernel_works_out_all_that_the_compiler_does() {
 
 const GREATEST: i32 = i32::MAX;
 
-const LISTS: &str = "import { arc }
-    List (T: Type) Type := enum { Nil, Cons { head: T, tail: Arc(List(T)) } };
-    cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := arc.new(tail) };
+const LISTS: &str = "List (T: Type) Type := enum { Nil, Cons { head: T, tail: List(T) } };
+    cons (head: T, tail: List(T)) {T: Type} List(T) := List.Cons { head := head, tail := tail };
     sum (xs: List(i32), so_far: i32) i32 :=
-      match (xs) { List.Nil => so_far; List.Cons { head, tail } => sum(arc.get(tail), so_far + head); };
+      match (xs) { List.Nil => so_far; List.Cons { head, tail } => sum(tail, so_far + head); };
     onto (xs: List(T), ys: List(T)) {T: Type} List(T) :=
-      match (xs) { List.Nil => ys; List.Cons { head, tail } => onto(arc.get(tail), cons(head, ys)); };
+      match (xs) { List.Nil => ys; List.Cons { head, tail } => onto(tail, cons(head, ys)); };
     twice (xs: List(T)) {T: Type} List(T) := onto(xs, xs);";
 
 /// Before the kernel finds that two terms differ, it lays their parts beside each other: as what `swap` is given, and
@@ -295,7 +294,7 @@ fn the_kernel_runs_no_loop_by_itself() {
         let long = long("1");
         format!(
             "{name} (xs: List(i32)) i32 :=
-              match (xs) {{ List.Nil => sum({long}, {number}); List.Cons {{ tail }} => 1 + {name}(arc.get(tail)); }};
+              match (xs) {{ List.Nil => sum({long}, {number}); List.Cons {{ tail }} => 1 + {name}(tail); }};
             impl {name}_size: Size := {{ size (it) := sum({long}, {number}) }};"
         )
     };
@@ -310,12 +309,12 @@ fn the_kernel_runs_no_loop_by_itself() {
         pair (n: i32, right: i32) Pair := if (n == 0) { left := sum(xs(), n), right := right } else pair(n - 1, right);
         none (T: Type) List(T) := List.Nil;
         length (xs: List(T), so_far: i32) {T: Type} i32 :=
-          match (xs) { List.Nil => so_far; List.Cons { tail } => length(arc.get(tail), so_far + 1); };",
+          match (xs) { List.Nil => so_far; List.Cons { tail } => length(tail, so_far + 1); };",
         &format!("xs () List(i32) := {};", long("1")),
         &format!(
             "sizes (T: Type, xs: List(i32)) i32 := match (xs) {{
               List.Nil => length({}, 0);
-              List.Cons {{ tail }} => 1 + sizes(T, arc.get(tail));
+              List.Cons {{ tail }} => 1 + sizes(T, tail);
             }};",
             long("none(T)")
         ),
@@ -340,7 +339,7 @@ fn the_kernel_runs_no_loop_by_itself() {
             let program = format!(
                 "{} Two := enum {{ None, Some {{ a: i32, b: i32 }} }};
                 swap (xs: List(i32), a: i32, b: i32) i32 :=
-                  match (xs) {{ List.Nil => a - b; List.Cons {{ tail }} => swap(arc.get(tail), b, a); }};
+                  match (xs) {{ List.Nil => a - b; List.Cons {{ tail }} => swap(tail, b, a); }};
                 seek (a: i32, b: i32) Two := if (a == 0) Two.None else seek(a - 1, b);
                 found (it: Two) i32 := match (it) {{ Two.None => 0; Two.Some {{ a }} => a; }};
                 turned (it: Two) i32 := match (it) {{ Two.None => 0; Two.Some {{ a, b }} => found(seek(b, a)); }};
@@ -391,8 +390,8 @@ fn a_long_list_may_be_known_but_for_a_part() {
         let program = format!(
             "{LISTS} {BELOW}
             append (xs: List(i32), ys: List(i32)) List(i32) :=
-              match (xs) {{ List.Nil => ys; List.Cons {{ head, tail }} => cons(head, append(arc.get(tail), ys)); }};
-            total (xs: List(i32)) i32 := match (xs) {{ List.Nil => 0; List.Cons {{ head, tail }} => head + total(arc.get(tail)); }};
+              match (xs) {{ List.Nil => ys; List.Cons {{ head, tail }} => cons(head, append(tail, ys)); }};
+            total (xs: List(i32)) i32 := match (xs) {{ List.Nil => 0; List.Cons {{ head, tail }} => head + total(tail); }};
             room (xs: List(i32), n: i32) i32 := if ({known} < n) below({asked}, n) else 0;
             main () i32 := 0;"
         );
@@ -406,7 +405,7 @@ fn what_is_too_long_to_compute_is_known_in_other_words() {
     let long = nested("twice", 20, "cons(1, List.Nil)");
     let functions = format!(
         "long (xs: List(i32), n: i32) i32 :=
-          match (xs) {{ List.Nil => sum({long}, n); List.Cons {{ tail }} => long(arc.get(tail), n); }};
+          match (xs) {{ List.Nil => sum({long}, n); List.Cons {{ tail }} => long(tail, n); }};
         size (n: i32) i32 := long(List.Nil, n);"
     );
     let exported = |told| {
@@ -415,7 +414,7 @@ fn what_is_too_long_to_compute_is_known_in_other_words() {
     };
     let told = [
         "size(0)",
-        "(match (List.Cons { head := 1, tail := arc.new(List.Nil) }) { List.Nil => 0; _ => long(List.Nil, 0); })",
+        "(match (List.Cons { head := 1, tail := List.Nil }) { List.Nil => 0; _ => long(List.Nil, 0); })",
         "(if (true) long(List.Nil, 0) else 0)",
     ];
     for told in told {

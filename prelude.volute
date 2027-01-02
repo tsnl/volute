@@ -3,10 +3,6 @@ Extern := { module: Text, name: Text };
 
 put (text: Text) [_: IO] unit := extern({ module := "host", name := "put" });
 
-# A box holds one value, and counts who holds the box. It has no case to make or to match: `arc.new` makes one and
-# `arc.get` reads one, in the library's `arc`. To the kernel a box is what it holds.
-Arc (T: Type) Type := enum {};
-
 # The class of each operator, `and` and `or` apart. That of a binary one takes the types of both operands and of the
 # result. `a != b` is `!(a == b)`, `a > b` is `b < a`, and `a >= b` is `b <= a`.
 

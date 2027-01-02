@@ -1,3 +1,0 @@
-import { arc }
-
-main () i32 := arc.get(arc.new(42));

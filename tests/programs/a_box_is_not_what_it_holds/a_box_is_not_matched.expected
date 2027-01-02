@@ -1,2 +1,0 @@
-tests/programs/a_box_is_not_what_it_holds/a_box_is_not_matched.volute:4:23: error[type-mismatch]: `Arc(List)` is not an enum
-build exit 1

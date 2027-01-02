@@ -1,20 +1,19 @@
-import { arc }
-List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
-cons (head: i32, tail: List) List := List.Cons { head := head, tail := arc.new(tail) };
-onto (xs: List, ys: List) List := match (xs) { List.Nil => ys; List.Cons { head, tail } => onto(arc.get(tail), cons(head, ys)); };
+List := enum { Nil, Cons { head: i32, tail: List } };
+cons (head: i32, tail: List) List := List.Cons { head := head, tail := tail };
+onto (xs: List, ys: List) List := match (xs) { List.Nil => ys; List.Cons { head, tail } => onto(tail, cons(head, ys)); };
 again (xs: List) List := onto(xs, xs);
 eight_times (xs: List) List := again(again(again(xs)));
 # Four million elements.
 long () List := again(eight_times(eight_times(eight_times(eight_times(eight_times(eight_times(eight_times(cons(1, List.Nil)))))))));
-length (xs: List) i32 := match (xs) { List.Nil => 0; List.Cons { tail } => 1 + length(arc.get(tail)); };
+length (xs: List) i32 := match (xs) { List.Nil => 0; List.Cons { tail } => 1 + length(tail); };
 Option := enum { None, Some { value: i32 } };
 One := enum { Only };
 one (n: i32) One := if (n == 0) One.Only else one(n);
 some (n: i32) List := if (n == 0) List.Nil else some(n);
 none (o: One) List := match (o) { One.Only => List.Nil; };
-f (xs: List) i32 := match (xs) { List.Nil => length(long()); List.Cons { tail } => 1 + f(arc.get(tail)); };
-g (xs: List) i32 := match (xs) { List.Nil => length(cons(1, long())); List.Cons { tail } => 1 + g(arc.get(tail)); };
-swap (xs: List, a: i32, b: i32) i32 := match (xs) { List.Nil => a - b; List.Cons { tail } => swap(arc.get(tail), b, a); };
+f (xs: List) i32 := match (xs) { List.Nil => length(long()); List.Cons { tail } => 1 + f(tail); };
+g (xs: List) i32 := match (xs) { List.Nil => length(cons(1, long())); List.Cons { tail } => 1 + g(tail); };
+swap (xs: List, a: i32, b: i32) i32 := match (xs) { List.Nil => a - b; List.Cons { tail } => swap(tail, b, a); };
 seek (o: Option, n: i32) i32 := if (n == 0) 1 else seek(o, n);
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 # With the locks open the kernel would lay `f(none(one(1)))` beside `g(none(one(1)))`, and `none` gives `List.Nil` for any `One`.

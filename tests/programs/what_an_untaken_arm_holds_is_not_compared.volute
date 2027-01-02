@@ -1,7 +1,6 @@
-import { arc }
-Nat := enum { Zero, Next { before: Arc(Nat) } };
-next (n: Nat) Nat := Nat.Next { before := arc.new(n) };
-plus (a: Nat, b: Nat) Nat := match (a) { Nat.Zero => b; Nat.Next { before } => next(plus(arc.get(before), b)); };
+Nat := enum { Zero, Next { before: Nat } };
+next (n: Nat) Nat := Nat.Next { before := n };
+plus (a: Nat, b: Nat) Nat := match (a) { Nat.Zero => b; Nat.Next { before } => next(plus(before, b)); };
 double (n: Nat) Nat := plus(n, n);
 more (n: Nat) Nat := double(double(double(double(double(n)))));
 # Neither the compiler nor the kernel can work this out.

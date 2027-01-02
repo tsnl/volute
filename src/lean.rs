@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::{iter, mem, slice};
 
 use crate::core::{self, Definition, Definitions, Line, Proof, Reason, Recursion, Theorem, What};
-use crate::eval::{self, evaluate, read_back, unboxed};
+use crate::eval::{self, evaluate, read_back};
 use crate::export::{Binder, Export, Kind, TermNumber, name_beside};
 use crate::primitives::PRIMITIVES;
 use crate::recursor::{self, Case, Data, Level};
@@ -141,7 +141,7 @@ impl<'p> Lowering<'p> {
                         result,
                         body,
                         on: *on,
-                        of: unboxed(program, &taken[*on]),
+                        of: &taken[*on],
                     });
                     continue;
                 }
@@ -152,7 +152,8 @@ impl<'p> Lowering<'p> {
                 } => (name_beside(&name), ty, self.lower(value)),
                 What::Value { ty, value, .. } => (name, ty, self.lower(value)),
                 What::Primitive { ty, row } => {
-                    (name, ty, self.to.constant(PRIMITIVES[*row].kernel, &[]))
+                    let constant = format!("Volute.{}", PRIMITIVES[*row].name);
+                    (name, ty, self.to.constant(&constant, &[]))
                 }
                 What::Extern { .. } | What::Data { .. } => continue,
             };
@@ -185,7 +186,6 @@ impl<'p> Lowering<'p> {
     }
 
     fn lower(&mut self, term: &core::Term) -> TermNumber {
-        let term = unboxed(self.program, term);
         match term {
             core::Term::Local(_) => {
                 let place = self.place(term).unwrap();
@@ -454,7 +454,7 @@ impl<'p> Lowering<'p> {
     ) -> Arm {
         let types = self.field_types(of, case);
         let fields = self.take_fields(kind, &types);
-        let part = |(place, ty)| (unboxed(self.program, ty) == of).then_some(place);
+        let part = |(place, ty)| (ty == of).then_some(place);
         let parts: Vec<usize> = fields.clone().zip(&types).filter_map(part).collect();
         let gave = parts.into_iter().map(|part| {
             let ty = gives(self, part);
@@ -500,9 +500,9 @@ fn head(of: &core::Term) -> (core::Id, &[core::Term]) {
 //
 
 impl Lowering<'_> {
-    /// The place of a variable, also where a box in it is read.
+    /// The place of a variable.
     fn place(&self, term: &core::Term) -> Option<usize> {
-        match unboxed(self.program, term) {
+        match term {
             core::Term::Local(index) => Some(self.scope[self.scope.len() - 1 - index]),
             _ => None,
         }
@@ -702,11 +702,9 @@ impl<'p> Lowering<'p> {
 // Types, as the recursors are made of them
 //
 
-/// The types of a group, where it is not one of values. The kernel is told nothing of `Arc`: a box is what it holds, so
-/// a type that holds a box of itself is there one that holds itself.
+/// The types of a group, where it is not one of values.
 fn data(program: &core::Program, group: &[core::Id]) -> Vec<Data> {
-    let told = group.iter().filter(|id| !program.is_box(**id));
-    let definitions = told.map(|id| &program.definitions[id.0]);
+    let definitions = group.iter().map(|id| &program.definitions[id.0]);
     let types = definitions.filter_map(|definition| match &definition.what {
         What::Data { parameters, cases } => Some((kernel_name(definition), parameters, cases)),
         _ => None,
@@ -748,7 +746,7 @@ fn type_of(program: &core::Program, ty: &core::Term) -> recursor::Term {
         let types = types.iter().map(|ty| type_of(program, ty));
         types.collect::<Vec<_>>()
     };
-    match unboxed(program, ty) {
+    match ty {
         core::Term::Type => recursor::Term::Sort(Level::One),
         core::Term::Builtin(builtin) => recursor::constant(match builtin {
             core::Builtin::I32 => "Int32",

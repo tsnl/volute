@@ -1,2 +1,2 @@
-tests/programs/a_function_waits_for_what_it_goes_through_and_nothing_else.volute:11:24: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `counted(xs, Way.Stop) < 45`; nothing is known here
+tests/programs/a_function_waits_for_what_it_goes_through_and_nothing_else.volute:9:24: error[unproved-fact]: `below` asks for `i < n`, and nothing proves `counted(xs, Way.Stop) < 45`; nothing is known here
 build exit 1

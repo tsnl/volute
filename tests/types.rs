@@ -1,10 +1,11 @@
 //! What is left of types and copies at run time, which no program can show: one that is there twice only makes a module
-//! longer, and one that lies elsewhere in memory is read back all the same.
+//! longer, and a struct that were a reference would only be slower.
 
 use std::path::Path;
 
-use volute::ir::{DataId, Program, Type};
+use volute::ir::Program;
 use volute::layout::layouts;
+use volute::wasm::ValType;
 use volute::{elab, modules, specialize};
 
 #[test]
@@ -53,43 +54,39 @@ fn an_operator_on_numbers_is_an_instruction_and_no_function() {
     assert_eq!(program.functions.len(), 1);
 }
 
-const LIST: &str = "List (T: Type) Type := enum { Nil, Cons { head: T, tail: Arc(List(T)) } };";
+const LIST: &str = "List (T: Type) Type := enum { Nil, Cons { head: T, tail: List(T) } };";
 
 #[test]
 fn a_type_that_holds_itself_is_entered_once() {
     let main = "main () i32 := match (List.Nil) { List.Nil => 0; List.Cons { head } => head; };";
     let program = specialized(&[LIST, main].concat());
-    assert_eq!((program.types.len(), program.arcs.len()), (1, 1));
+    assert_eq!(program.types.len(), 1);
 }
 
-/// But for the tag, C has no enum with fields. It is here a struct of the tag and the leaves that the cases share.
+/// Each of the functions but `main` takes one of the types.
 #[test]
-fn a_value_lies_in_memory_as_c_lays_it_out() {
-    let types = "Tree := enum { Leaf, Node { left: Arc(Tree), value: i32, right: Arc(Tree) } };
-        Token := enum { End, Word { text: Text }, Mark { line: i32, column: i32, bold: bool } };
-        Narrow := enum { None, Flag { on: bool }, Both { on: bool, count: i32 } };
-        Inner := { wide: i32, narrow: bool };
-        Outer := { first: bool, inner: Inner, last: bool, only: Only };
-        Only := enum { Only { on: bool, nothing: unit } };
-        All := { list: List(i32), tree: Tree, token: Token, narrow: Narrow, outer: Outer };
-        main () i32 := all(Option.None);
-        Option := enum { None, Some { value: All } };
-        all (option: Option) i32 := 0;";
+fn a_struct_is_its_fields_and_an_enum_is_one_reference() {
+    let types = "Point := { x: i32, y: i32 };
+        Line := { start: Point, end: Point, name: Text, nothing: unit };
+        Color := enum { Red, Green };
+        Loop := { next: Loop };
+        Option := enum { None, Some { line: Line, color: Color, lines: List(Line), loop: Loop } };
+        of_line (it: Line) i32 := 0;
+        of_color (it: Color) i32 := 0;
+        of_list (it: List(Line)) i32 := 0;
+        of_loop (it: Loop) i32 := 0;
+        main () i32 := match (Option.None)
+          { Option.None => 0;
+            Option.Some { line, color, lines, loop } =>
+              of_line(line) + of_color(color) + of_list(lines) + of_loop(loop); };";
     let program = specialized(&[LIST, types].concat());
-    let layouts = layouts(&program).unwrap();
-    let memory = |name: &str| {
-        let number = program.types.iter().position(|data| data.name == name);
-        let memory = layouts.memory(Type::Data(DataId(number.unwrap())));
-        let places = memory.places.iter().map(|(_, place)| *place);
-        (memory.size, memory.align, places.collect())
-    };
-    let expected = |size, align, places: &[usize]| (size, align, places.to_vec());
-    assert_eq!(memory("List(i32)"), expected(16, 8, &[0, 4, 8]));
-    assert_eq!(memory("Tree"), expected(32, 8, &[0, 8, 16, 24]));
-    assert_eq!(memory("Token"), expected(32, 8, &[0, 8, 16, 24]));
-    assert_eq!(memory("Narrow"), expected(12, 4, &[0, 4, 8]));
-    assert_eq!(memory("Inner"), expected(8, 4, &[0, 4]));
-    assert_eq!(memory("Outer"), expected(16, 4, &[0, 4, 8, 12, 13]));
+    let layouts = layouts(&program.types);
+    let functions = program.functions[1..].iter();
+    let taken: Vec<Vec<ValType>> = functions.map(|it| layouts.leaves(it.locals[0])).collect();
+    assert_eq!(taken[0].len(), 5);
+    assert!(matches!(taken[1][..], [ValType::I32]));
+    assert!(matches!(taken[2][..], [ValType::Ref(_)]));
+    assert!(matches!(taken[3][..], [ValType::Ref(_)]));
 }
 
 fn specialized(program: &str) -> Program {

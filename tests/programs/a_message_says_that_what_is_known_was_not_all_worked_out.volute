@@ -1,11 +1,10 @@
-import { arc }
-List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
-cons (head: i32, tail: List) List := List.Cons { head := head, tail := arc.new(tail) };
-onto (xs: List, ys: List) List := match (xs) { List.Nil => ys; List.Cons { head, tail } => onto(arc.get(tail), cons(head, ys)); };
+List := enum { Nil, Cons { head: i32, tail: List } };
+cons (head: i32, tail: List) List := List.Cons { head := head, tail := tail };
+onto (xs: List, ys: List) List := match (xs) { List.Nil => ys; List.Cons { head, tail } => onto(tail, cons(head, ys)); };
 more (xs: List) List := onto(onto(xs, xs), onto(xs, xs));
 long () List := more(more(more(cons(1, List.Nil))));
-total (xs: List, so_far: i32) i32 := match (xs) { List.Nil => so_far; List.Cons { head, tail } => total(arc.get(tail), so_far + head); };
-squared (xs: List, all: List) i32 := match (xs) { List.Nil => 0; List.Cons { tail } => total(all, squared(arc.get(tail), all)); };
+total (xs: List, so_far: i32) i32 := match (xs) { List.Nil => so_far; List.Cons { head, tail } => total(tail, so_far + head); };
+squared (xs: List, all: List) i32 := match (xs) { List.Nil => 0; List.Cons { tail } => total(all, squared(tail, all)); };
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 room (n: i32, m: i32) i32 := if (n == 3 and squared(if (n == 3) long() else List.Nil, long()) < 5) below(n, m) else 0;
 main () i32 := room(3, 4);

@@ -1,10 +1,9 @@
-import { arc }
-List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
-one (head: i32) List := List.Cons { head := head, tail := arc.new(List.Nil) };
+List := enum { Nil, Cons { head: i32, tail: List } };
+one (head: i32) List := List.Cons { head := head, tail := List.Nil };
 onto (xs: List, ys: List) List := match (xs)
-  { List.Nil => ys; List.Cons { head, tail } => onto(arc.get(tail), List.Cons { head := head, tail := arc.new(ys) }); };
+  { List.Nil => ys; List.Cons { head, tail } => onto(tail, List.Cons { head := head, tail := ys }); };
 twice (xs: List) List := onto(xs, xs);
-total (xs: List, so_far: i32) i32 := match (xs) { List.Nil => so_far; List.Cons { head, tail } => total(arc.get(tail), so_far + head); };
+total (xs: List, so_far: i32) i32 := match (xs) { List.Nil => so_far; List.Cons { head, tail } => total(tail, so_far + head); };
 # Neither the compiler nor the kernel can work this out.
 long () i32 := total(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(one(1))))))))))))))))))))))), 0);
 Way := enum { Here, There { far: i32 } };

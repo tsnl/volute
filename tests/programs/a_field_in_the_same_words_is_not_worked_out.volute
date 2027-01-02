@@ -1,9 +1,7 @@
-import { arc }
-
-List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
-cons (head: i32, tail: List) List := List.Cons { head := head, tail := arc.new(tail) };
+List := enum { Nil, Cons { head: i32, tail: List } };
+cons (head: i32, tail: List) List := List.Cons { head := head, tail := tail };
 onto (xs: List, ys: List) List :=
-  match (xs) { List.Nil => ys; List.Cons { head, tail } => onto(arc.get(tail), cons(head, ys)); };
+  match (xs) { List.Nil => ys; List.Cons { head, tail } => onto(tail, cons(head, ys)); };
 x4 (xs: List) List := (x2 := onto(xs, xs); onto(x2, x2));
 # These are more numbers than the kernel can add.
 many () List := x4(x4(x4(x4(x4(x4(x4(x4(x4(x4(cons(1, List.Nil)))))))))));
@@ -12,7 +10,7 @@ Pair (A: Type, B: Type) Type := { name: A, sum: B };
 added (xs: List, so_far: i32, to: Pair(i32, i32)) Pair(i32, i32) :=
   match (xs)
   { List.Nil => { name := to.name, sum := to.sum + so_far };
-    List.Cons { head, tail } => added(arc.get(tail), so_far + head, to); };
+    List.Cons { head, tail } => added(tail, so_far + head, to); };
 impl by_sum: Ord(Pair(i32, i32)) := { lt (one, other) := one.sum < other.sum, le (one, other) := one.sum <= other.sum };
 
 below (i: i32, n: i32) {_: i < n} i32 := n - i;

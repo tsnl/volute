@@ -1,11 +1,9 @@
-import { arc }
-
-List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
-cons (head: i32, tail: List) List := List.Cons { head := head, tail := arc.new(tail) };
+List := enum { Nil, Cons { head: i32, tail: List } };
+cons (head: i32, tail: List) List := List.Cons { head := head, tail := tail };
 append (xs: List, ys: List) List :=
   match (xs)
   { List.Nil => ys;
-    List.Cons { head, tail } => cons(head, append(arc.get(tail), ys)); };
+    List.Cons { head, tail } => cons(head, append(tail, ys)); };
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 # No list is so, but nothing says that yet.
 room (xs: List, ys: List, i: i32, j: i32, n: i32) {_: xs = cons(i, append(xs, ys))} i32 :=

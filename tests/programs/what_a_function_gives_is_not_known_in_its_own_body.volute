@@ -1,9 +1,7 @@
-import { arc }
-
-List := enum { Nil, Cons { tail: Arc(List) } };
+List := enum { Nil, Cons { tail: List } };
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 length (xs: List) i32 :=
   match (xs)
   { List.Nil => 0;
-    List.Cons { tail } => below(length(arc.get(tail)), 45); };
+    List.Cons { tail } => below(length(tail), 45); };
 main () i32 := length(List.Nil);

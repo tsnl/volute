@@ -1,10 +1,9 @@
-import { arc }
-List := enum { Nil, Cons { head: i32, tail: Arc(List) } };
-length (it: List) i32 := match (it) { List.Nil => 0; List.Cons { tail } => 1 + length(arc.get(tail)); };
+List := enum { Nil, Cons { head: i32, tail: List } };
+length (it: List) i32 := match (it) { List.Nil => 0; List.Cons { tail } => 1 + length(tail); };
 get (it: List, i: i32) {_: i < length(it)} i32 :=
   match (it)
   { List.Nil => 0;
-    List.Cons { head, tail } => if (i <= 0) head else if (i - 1 < length(arc.get(tail))) get(arc.get(tail), i - 1) else 0; };
+    List.Cons { head, tail } => if (i <= 0) head else if (i - 1 < length(tail)) get(tail, i - 1) else 0; };
 look (it: List, i: i32) i32 := if (i < length(it)) get(it, i) else 0;
 below (i: i32, n: i32) {_: i < n} i32 := n - i;
 # The root of a tree is above itself.
